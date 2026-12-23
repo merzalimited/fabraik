@@ -70,11 +70,9 @@ For the workflow's jobs and what the deploy job refuses, read
    Secure Hash Algorithm. Here the logged value identifies the checked-out Git commit.
 2. In Cloudflare Workers & Pages > `fabraik-docs` > Deployments, open the current production deployment and compare
    its recorded source commit with that log. The workflow sets this metadata from `git rev-parse HEAD`.
-3. Confirm the deployed site through the production link in a signed-out browser. Open one page under a
-   dot folder, such as `/.agents/skills/resume/SKILL/`, because this check observes production serving of those
-   routes. Record the deployment identifier, source commit and bounded reading observations in the
-   private hosting records.
-   A local build or configured workflow alone does not establish this external result.
+3. Confirm the deployed site through the production link in a signed-out browser. Open one page the site publishes, such
+   as the Get Started guide. Record the deployment identifier, source commit and bounded reading observations in the
+   private hosting records. A local build or configured workflow alone does not establish this external result.
 
 ## Release addresses
 
@@ -163,7 +161,6 @@ observed result in the private hosting records.
   site.
 - [The design system](DESIGN-SYSTEM.md) holds the tokens and component patterns the site uses.
 - [The documentation standard](../src/docs/DOCUMENTATION-STANDARD.md) says how the documents the site renders are written.
-- [The Fabraik documentation addition](../.agents/DOCUMENTATION.md) adds this repository's writing and page rules.
 - [AGENTS.md](../AGENTS.md) owns the workflow rules.
 - [The repository profile's conventions](../.agents/REPOSITORY.md#conventions) describe visual verification.
 - [The coding standards](CODING-STANDARDS.md) govern how the implementation is written.

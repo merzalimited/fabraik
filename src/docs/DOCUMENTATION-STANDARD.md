@@ -1,184 +1,98 @@
 ---
-description: This standard describes how a repository's human-facing documentation teaches the system as it stands. Read it before you write or review a page.
+description: How a repository's documents are written and reviewed, in three tiers. Read it before you write or review one.
 ---
 
 # Documentation standard
 
-This standard says how a repository's human-facing documentation teaches the system as it stands. It covers what a
-page is for, what it covers, where it lives, how it links and draws relationships, and how it stays true. Read it
-before you write or review human-facing documentation.
+This standard says how to write and review a repository's documents. Find the document's kind, follow the rules of its
+tier, then follow the rules for every tier.
 
-It overrides no instruction. Where an agent instruction, a skill or a routine manual gives a rule, that rule wins, and
-this standard grants nobody a permission. [The document index](../docs/README.md) names each document and its kind.
-Where the project has a user interface, presentation follows [the design system](DESIGN-SYSTEM.md).
+An agent instruction or a skill still decides who reviews a change, what may be published and what an agent may do. This
+standard decides what a documentation review looks for. Where the project has a user interface,
+[the design system](DESIGN-SYSTEM.md) decides how pages look.
 
-## The documentation format
+## Kinds and tiers
 
-A repository keeps four kinds of page, each answering one reader's question:
+[The document index](../docs/README.md) gives each document one kind, and the kind sets the tier:
 
-| Page | The reader's question | Purpose |
+| Kind | What it does | Tier |
 |---|---|---|
-| The document index, `docs/README.md` | Which page answers my question? | Reference |
-| The architecture overview | How is this system built, and why? | Explanation |
-| The tours | How do I follow one thing the system does, from start to finish? | Learning |
-| The diagram page | What does the system look like, part by part and step by step? | Explanation, each diagram with its text equivalent |
+| **explanation** | A guide that helps a person understand something or get it done | 1 |
+| **reference** | Holds exact facts to look up, or problems and their fixes | 2 |
+| **instruction** | Tells an agent or a maintainer what to do | 3 |
+| **record** | Keeps a decision, a measurement or a release as it was | 2 when written for users, such as release notes; otherwise 3 |
 
-Only ordinary planned work adds a page.
+The workflow reads these names. A link in an **explanation** or **record** row does not make its page an agent
+instruction, so never give either kind to a page that agents must follow.
 
-## One page, one place
+An index that lists only **explanation**, **instruction** and **record** still works. Leave its kinds as they are, and
+pick a document's tier by what the document is for.
 
-The site renders each document in place. The Markdown file in the repository is the page, whether a reader opens it on
-the rendered site or on the code host. No second copy of a page exists in another format, so no copy can drift from it.
+## Tier 1: public guides for people
 
-Give each fact one home. A rule document, which an agent follows, links that home and never restates the fact, even
-in a paraphrase. Two wordings of one rule drift apart, and an agent cannot tell which one governs.
+- **Show the common path only.** Start with what the reader gets, then give the steps most people take. Put rare cases,
+  exact detail and troubleshooting on a reference page and link it. A guide needs no list of empty, failure or recovery
+  states, and no note about what it leaves out.
+- **Warn before a hazard.** Put a short warning right before a step that can lose data, expose a secret or cost money.
+- **Keep paragraphs short.** About four lines on the page is the ceiling.
+- **Write plain English.** Say "Run the command", not "Where the condition holds, the command may be run unless
+  otherwise stated". Leave standard acronyms such as JSON, API and URL as they are.
+- **Use everyday words freely.** "Now" and "new" are fine. Never promise future work with words such as "coming soon"
+  or "in a later release".
+- **Show the screen first.** Put an annotated screenshot before the steps of an interface walkthrough. Use made-up data,
+  and give the picture alternative text that says what to notice.
+- **Keep one subject together.** Split a page when its readers want different things, not because it is long.
 
-A Learning or Explanation page, or a decision record, may add one plain sentence beside its link to the home. That
-sentence summarises the fact for this page's reader and adds no condition, number or exception the home lacks. Check
-the sentence against its home before a change that alters either one ships. A reader who needs the detail follows the
-link. A page may also say why the fact matters to its own reader.
+**Review: a fact check only.** Report a statement that is wrong, a command or link that does not work, and a hazard with
+no warning. Never report a rare edge case the guide leaves out.
 
-Write each prose link as a relative Markdown link to the document. The reader then stays on the rendered site, and the
-same link resolves on the code host. Use a code-host address only for a file the site does not show, such as a script
-or a settings file.
+## Tier 2: reference and troubleshooting
 
-## Start with the reader's question
+- **Use tables people can scan.** Give each command flag, settings key and exit code its own row, with what it accepts,
+  its default and what it does.
+- **Cover the edges here.** Limits, refusals, empty results and failures belong on these pages.
+- **Start troubleshooting from the symptom.** Give what the reader sees, then the cause, then the fix.
+- **Change it with the code.** The change that alters a flag, key or exit code updates its row.
 
-Choose a purpose before choosing headings. [Diataxis](https://diataxis.fr/) separates four needs, and each page serves
-one of them:
+**Review: facts and edge cases.** Check each value against the code that defines it, and look for a missing limit,
+refusal or failure.
 
-| Purpose | What the reader needs |
-|---|---|
-| Learning | A bounded worked example with prerequisites, observable progress and an explicit real or hypothetical boundary |
-| Task | A route from a known starting state to a named outcome, including the relevant refusal and recovery |
-| Reference | Exact significant contracts that can be consulted without following a story |
-| Explanation | Relationships, boundaries and supported reasons that make the system understandable |
+## Tier 3: internal agent rules and governance
 
-Purpose and authority are independent. An explanation describes, an instruction governs action, and a record captures
-evidence or a decision. A reference may carry an instruction contract. Where mixing them would mislead the reader, say
-which a passage is, and link the instruction that governs it.
+These are the files that agents and maintainers work from: `AGENTS.md`, skills, seat charters, standards, maintainer
+manuals and internal records.
 
-Lead with the answer in plain language. Introduce the project's fixed terms through [GLOSSARY.md](../GLOSSARY.md), and
-explain an abbreviation on first use. Connect each paragraph to the reader's next question. Keep a task's required
-steps in order, and put branch-specific detail beside the branch that needs it. Link the next useful page with a reason
-to follow it, since a list of filenames alone does not explain a reading path.
+- **Keep them in the repository.** Never add one to the pages a public documentation site publishes, so users do not
+  mistake agent rules for product help. A public page may link to one.
+- **Give each rule one home.** Everywhere else, link to that home and do not repeat the rule, even in other words. Two
+  wordings drift apart, and an agent cannot tell which one governs.
+- **State the exact condition.** An agent follows what the sentence says, so name when the rule applies and when it
+  stops.
 
-On a page that is not a rule document, lead with the journey most readers take. Put fallbacks, refusals and recovery
-for rarer cases after that journey, and link each from the step where it branches off.
+**Review: facts and edge cases.** Look for two rules that conflict, a case no rule covers and a sentence an agent could
+read two ways.
 
-## Cover the system at the useful boundary
+## Every tier
 
-Use [arc42's architecture coverage](https://arc42.org/overview/) as questions to investigate: goals and constraints,
-context, parts and interfaces, runtime scenarios, deployment boundaries, decisions, quality, risks and terminology.
-Select the questions that change this reader's understanding or action. An absent answer becomes a named gap with its
-consequence, and an irrelevant question gets a reason for exclusion. Headings follow the answers, so an empty template
-section adds nothing. Fill or remove a starter section before its page is complete.
+- **Start from the source.** Read the code, setting or decision before you describe it, and never rely on another
+  document's summary. Code shows what happens, not why. If you infer a reason or cannot confirm a fact, say so.
+- **Describe the system as it is.** Leave out dates, backstory and replaced behaviour, because version control keeps the
+  history. A record is the exception: it keeps its dates and stays as written.
+- **Use the active voice.** Name who or what acts, and lead with the answer.
+- **Use the project's terms.** [The glossary](../GLOSSARY.md) holds the words with a fixed meaning.
+- **Make commands ready to copy.** Each one runs as shown. Write a value the reader supplies as a placeholder, such as
+  `{{PROJECT_NAME}}`, and keep a command's output in a separate block.
+- **Link by relative path.** Every link and anchor resolves. Use a full web address for something outside the
+  repository, or for a claim that depends on a fixed tag, commit or receipt.
+- **Give a diagram a name, a description and a takeaway.** Draw it as a Mermaid block with an `accTitle` line and a
+  one-sentence `accDescr` line. Follow it with one or two sentences saying what to notice, not a full retelling.
+- **Update it with the change.** The change that alters a behaviour updates the pages, pictures and diagrams that show
+  it.
 
-Separate the facts of this repository from what it reuses from elsewhere, and say which is which. At a significant
-interface, supply or link the contract that actually applies. That contract covers its accepted inputs, prerequisites
-and outputs. It covers success, valid zero, no-op, incomplete and failure states, side effects and recovery. Explain
-the important callers and ownership. Examples help but do not replace the contract. An exit status for incomplete input
-differs from one for an empty result, and a queued action differs from a confirmed one. Private functions need no
-individual documentation unless their boundary matters to the reader.
-
-## Show what the reader will see
-
-Where the project has a visual user interface, apply this practice to current human-facing documentation. Rule
-documents and past release notes follow their own review requirements.
-
-Show a state or result beside the text that explains it when recognising it helps the reader act. Choose the smallest
-example that answers the reader's question, such as a screenshot or cropped control for an interface state, a swatch
-beside a colour value, or captured output for a command.
-
-Keep exact values in text. Give informative images alternative text that names the detail the reader should notice.
-Capture the behaviour the page describes using public or synthetic data. Label mockups and hypothetical results as
-illustrative. Check captures for secrets and private data before publishing.
-
-Recheck affected captures in the same change. Replace a stale capture or describe the state in text after removing it.
-
-## Draw relationships that prose alone obscures
-
-Choose a view to answer a question. [C4](https://c4model.com/diagrams) offers context, container and component levels,
-and supporting dynamic and deployment views. Use only the levels that add value. A context view shows the people and
-outside systems the project exchanges data or control with. A container view shows its deployable parts and data
-stores. A dynamic view shows who sends which message in one runtime scenario. These are choices for the subject, not a
-universal set.
-
-Give each diagram a question or caption, a boundary and scope, the project's own terms as labels, and labelled
-relationships with their meaning and direction. Explain conditional paths, and distinguish decision flow, data flow and
-enforcement. Draw each diagram as a Mermaid block in the Markdown, so the rendered site and the code host both draw it.
-Put a full text equivalent directly beneath it: a relationship list for a map, or the messages in order for a
-sequence. Check the diagram, its text equivalent and the sources together, since a picture and prose that match can
-still share a wrong assumption.
-
-## Reconstruct from sources
-
-Read sources before reusing prose. [AGENTS.md](../AGENTS.md) indexes the sources of truth, and
-[the repository profile](../.agents/REPOSITORY.md) names the grounding authorities:
-
-| Claim | Source that can establish it | Limit |
-|---|---|---|
-| Governing policy, approval, review or permitted action | The owning instruction, skill or specification | It establishes what should happen, not that an agent followed it |
-| Implemented behavior, configuration or exact interface | Authored code and configuration, with relevant tests | Code shows implementation; a test supports only its exercised contract |
-| A decision or its reason | An accepted decision or capture record actually read | Implementation alone cannot recover why a choice was made |
-| An execution result or external state | A scoped receipt, observation or read-back record | A configured workflow, schedule or green status is not proof of the intended outcome |
-| Runtime or provider behavior | Relevant primary documentation, versioned source or a bounded probe | Local registration does not establish runtime trust or unsupported-platform behavior |
-
-Cite the source section or symbol that answers the question, close to the claim. A claim about how something is
-implemented points to the authored source. An installed or generated path fits a claim about what the runtime reads.
-Where two sources disagree, show the difference rather than choose an invented policy. A reason nobody recorded stays
-unknown. Label a reasoned inference as one.
-
-Reuse only verified meaning. Changing typography or rearranging paragraphs cannot show that a missing interface,
-recovery path or piece of evidence exists. An audit or assessment record supplies leads and dispositions, not rules.
-Check its answers against the sources before you reuse them.
-
-## Evidence and maintenance
-
-State evidence at the level it actually supports. A hypothetical example, an inspected test, an executed local check, a
-historical probe and a current external read are different kinds of support. Qualify an unavailable observation next to
-the affected claim, and say what evidence would settle it. Keep evidence limits visible without attaching a formulaic
-badge to every paragraph. Rendering and link checks show neither that a reader understands nor that a system works.
-
-[The testing strategy](TESTING-STRATEGY.md) owns the evidence a text-only change needs. Review meaning against
-independently read sources, and ask whether a reviewer would notice a plausible wrong claim or a missing section.
-Confirm cited paths and anchors, because a document lint does not show that a link's target means what the text says.
-
-Maintain affected documentation with the change that alters the behavior it explains. Recheck answers, diagrams, their
-text equivalents, screenshots, exact contracts and connected links against the changed source. Respect the owning instruction's edit
-and publication route. Write current manuals, and leave history to version control.
-
-A review finishes when three things hold. Each consequential claim has an inspected source or a visible gap. The reader
-can reach the next relevant page. The review records the applicable evidence.
-
-## The documentation site
-
-This section binds a routine that writes or repairs documentation, in a repository that runs one.
-
-The settings file `.agents/factory-settings.json` decides whether the documentation site is on. A missing file
-leaves the site off. A file the settings check refuses, such as one that cannot be parsed, is not one JSON object, or
-holds a version other than 1, a key the check does not know or a `docsSite` value other than `off`, `local` and
-`online`, leaves the setting unknown, and the routine stops. In a file the settings check accepts, a `docsSite` key
-holding `local` or `online` turns the site on, and a missing key or `off` leaves it off. With the site off, this
-section asks nothing.
-
-With the site on, a repair to a document the site renders keeps these page rules:
-
-- Front matter, where the page has it, stays YAML and gains no key.
-- An existing `description` still says what the page covers. Correct it within the edit permission that governs the
-  page. A page without a description needs none.
-- The page keeps exactly one h1, its title.
-- Each link to another rendered document stays a relative Markdown link to that file, and each anchor names a
-  heading the target holds.
-
-A change these rules call for outside the governing edit permission is reported as a finding, never made.
-
-The site build, `npm --prefix docs-site run docs:build`, fails on a link or anchor that does not resolve. Where the
-site is on and a routine's manual names the site build, the manual says where in its procedure the build runs, and a
-repaired candidate passes it before its pull request opens. A routine whose manual names no site build runs none
-until the repository adds the step to that manual by hand.
+Before a public page ships, the site build passes with every link and anchor resolved, the page has one top-level
+heading, and its text has a contrast ratio of at least 4.5:1 against its background.
 
 ## Where to go next
 
 - [The testing strategy](TESTING-STRATEGY.md) says what evidence a documentation change needs.
-- [The glossary](../GLOSSARY.md) defines the fixed terms a page introduces.
+- [The glossary](../GLOSSARY.md) defines the project's fixed terms.
