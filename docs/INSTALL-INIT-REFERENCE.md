@@ -609,11 +609,11 @@ endings, legacy exports and executable configurations without executing them.
 
 ## The documentation format pages
 
-Every install writes the documentation format.
+Every install writes the documentation standard and three starter pages.
 
 - **Shared file.** The [documentation standard](../src/docs/DOCUMENTATION-STANDARD.md), `docs/DOCUMENTATION-STANDARD.md`. A later
   update keeps it current.
-- **The project's own files.** Three starter pages hold the format: docs/ARCHITECTURE.md, docs/TOURS.md and
+- **The project's own files.** The three starter pages are docs/ARCHITECTURE.md, docs/TOURS.md and
   docs/DIAGRAMS.md. Init writes their rows of the document index with them. Once written, the pages belong to the
   project, and no update touches them.
 - **Filling the pages.** The `fabraik-setup` skill fills the three starter pages from the product sources.

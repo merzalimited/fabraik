@@ -7,7 +7,7 @@ description: The theme mapping and component patterns of the repository document
 ## Repository documents site
 
 These patterns govern the generated pages that show the repository's own documents. Those pages are the README as the
-front page, `AGENTS.md`, the glossary, the guide pages, the manuals, the skills and the seats. They take the
+front page, the glossary, the workflow guide, the install pages, the reference pages and the release notes. They take the
 [tokens](DESIGN-SYSTEM.md#tokens). Their text is set in Instrument Sans, the typeface of the brand's wordmark, served by the site itself
 from the `@fontsource-variable/instrument-sans` package, so no page asks another site for a font. The implementation
 lives in `docs-site/src/css/custom.css` and `docs-site/docusaurus.config.mjs`. The reference menu is in
@@ -81,12 +81,13 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   - Two values differ, to reach 4.5:1: vsLight's attribute-name red is `#ee0000`, darker than the library's `#ff0000`,
     and oceanicNext's namespace tokens are not dimmed with `opacity: 0.7`.
   - The docs site test holds the plain colour and every token colour at 4.5:1 or more against its theme's background.
+- A code block's `title` names its file or its role: Terminal for a shell command, Usage for a command synopsis and
+  Output for printed output.
 - Diagrams are Mermaid blocks, drawn with Mermaid's `neutral` theme in light mode and its `dark` theme in dark mode.
   - Their text is in `font-text`. The site config test checks that the diagram font equals the `font-text` token.
   - In dark mode an edge label's text is the body text colour, `ink` in its dark value, so it keeps 4.5:1 on Mermaid's
     label background.
-  - Each first-party diagram has an `accTitle` line naming it and an `accDescr` line of one sentence, taken from the
-    text beneath it. Mermaid turns them into the drawing's accessible name and description.
+  - Mermaid turns a diagram's `accTitle` and `accDescr` lines into the drawing's accessible name and description.
 - The logo shows the full logo `logo-height` tall. The navbar title gives its link the accessible name Fabraik
   documentation. The title is visually clipped and remains available to assistive technology. The decorative images are
   `logo-on-light.svg` in light mode and `logo-on-dark.svg` under `data-theme="dark"`. The 24px floor is the brand's

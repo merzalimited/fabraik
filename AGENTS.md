@@ -93,7 +93,7 @@ Every rule this file does not hold in full has one home:
 | The tracker and triage vocabulary the vendored skills expect | [docs/ISSUE-TRACKER.md](docs/ISSUE-TRACKER.md) |
 | What to ask the owner and what agents decide when `to-spec` or an interview for it shapes a specification: read before asking anything | [`to-tickets`](.agents/skills/to-tickets/SKILL.md), "Specification entry" |
 | The vendored skills' count, upstream repositories and commits | [shared-files](.agents/skills/shared-files/SKILL.md#vendored-skills-and-libraries) |
-| Writing or reviewing new human-facing documentation | [docs/DOCUMENTATION-STANDARD.md](docs/DOCUMENTATION-STANDARD.md) |
+| Writing or reviewing documentation | [docs/DOCUMENTATION-STANDARD.md](docs/DOCUMENTATION-STANDARD.md) |
 | The weekly retro, in a repository whose `docs/ISSUE-TRACKER.md` records it | [docs/WEEKLY-RETRO.md](docs/WEEKLY-RETRO.md) |
 
 ## Owner gates
@@ -188,10 +188,9 @@ Adopters receive the shared docs-site utility only to build and publish their ow
 installed workflow still gives an adopter the skills, charters and rules it runs, but the utility never publishes
 them, nor Fabraik's guides or reference pages, on an adopter's site: a build whose profile names a repository other
 than the manifest's canonical one refuses to render any file the manifest lists. Only Fabraik's own site publishes
-Fabraik's guides, reference pages and workflow files.
+Fabraik's guides and reference pages.
 
-Authors and reviewers of Fabraik-local documentation read the documentation standard and its local addition,
-[.agents/DOCUMENTATION.md](.agents/DOCUMENTATION.md); the shared topic pages keep their own format.
+Authors and reviewers of Fabraik's documentation read [the documentation standard](src/docs/DOCUMENTATION-STANDARD.md).
 
 The repository checks are `npm run test:scripts`, `npm run lint` and `npm run lint:docs`;
 [Evidence routes](docs/TESTING-STRATEGY.md#2-evidence-routes) names the cheapest observer for each kind of claim.

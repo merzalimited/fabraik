@@ -11,6 +11,8 @@ from `runtimes`, `greptile` and `planApproval`, each once.
 
 The release build reads only the `fabraikRelease` front matter; the body below it is ordinary Markdown, so it may use numbered lists, fenced code blocks, links and HTML comments. Write the front matter exactly as `JSON.stringify(value, null, 2)` prints it: two-space indentation, each list entry on its own line and no key twice; the build refuses any other spelling. It holds only `fabraikRelease`, which holds exactly `decisions`, `requiredSettings` and `adoptable`. Keep the body a short changelog of about 30 to 50 lines.
 
+Write the body to Tier 2 of [the documentation standard](../src/docs/DOCUMENTATION-STANDARD.md#tier-2-reference-and-troubleshooting). Lead with what changed for the reader.
+
 Each `decisions` entry is one line of plain text with no Markdown link syntax; a bare URL is plain text. `update` prints the decisions before it writes anything. List at least one. Cover these where they apply:
 
 - Runtimes: Claude Code, Codex or both, and, for both, whether to authorize cross-family sharing.

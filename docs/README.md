@@ -6,16 +6,15 @@ description: This page lists every Fabraik document with its kind and one line o
 
 One line per document, so you or an agent can find the right one without opening several.
 
-Kinds: **explanation** describes the system as built; **instruction** tells you or an agent what to do; **record**
-captures a decision or measurement.
+[The documentation standard](../src/docs/DOCUMENTATION-STANDARD.md#kinds-and-tiers) defines the four kinds:
+**explanation**, **reference**, **instruction** and **record**.
 
 | Document | Kind | What it is |
 |---|---|---|
 | [AGENTS.md](../AGENTS.md) | instruction | The index every agent loads: the rules every session needs in full and a pointer to the skill or document that owns every other rule, in the shared workflow region followed by Fabraik's own product tail. |
 | [.agents/REPOSITORY.md](../.agents/REPOSITORY.md) | instruction | Fabraik's profile file: its product, where its own facts live, its grounding authorities and its Conventions table. |
 | [.agents/GUARD-LOOSENINGS.md](../.agents/GUARD-LOOSENINGS.md) | instruction | The one home of the guard loosenings the owner has approved, which the first standing security guarantee in `AGENTS.md` points to: an index linking the files under `.agents/guard-loosenings/` that hold each loosening's exact boundary. |
-| [DOCUMENTATION-STANDARD.md](../src/docs/DOCUMENTATION-STANDARD.md) | instruction | The shared standard for human-facing documentation: the format pages, documents rendered in place with one home per fact and relative links, reader purpose, coverage, Mermaid diagrams with text equivalents, reconstruction from sources, evidence and maintenance. |
-| [.agents/DOCUMENTATION.md](../.agents/DOCUMENTATION.md) | instruction | Fabraik's local addition to the documentation standard: the documents it renders in place, its examples, sources and maintenance, and the quality bar that judges its pages, the shared guide pages and the landing page. |
+| [DOCUMENTATION-STANDARD.md](../src/docs/DOCUMENTATION-STANDARD.md) | instruction | How documents are written and reviewed, in three tiers: public guides for people, reference and troubleshooting, and internal agent rules. |
 | [RESEARCH-factory-record-storage.md](RESEARCH-factory-record-storage.md) | record | Storage and capture research comparing SQLite, Collector files, SigNoz Community, Langfuse, LangSmith and Arize Phoenix, including local session content, inline child prompts in Claude and Codex, standalone and Herdr child capture, the default Codex child-tool gap, the installed Claude and Codex child assignment recorders and independent event evidence. |
 | [RESEARCH-review-pair-benchmark.md](RESEARCH-review-pair-benchmark.md) | record | The method, pre-declared target, budget, coverage limits and recorded results of the benchmark that replays frozen pull requests through the review pair: sealing, leak detection, adjudication and metrics. |
 | [RESEARCH-workflow-job-baseline.md](RESEARCH-workflow-job-baseline.md) | record | The baseline of three merged jobs under the workflow before any pilot change: elapsed time by step, coordinator and worker tokens, attempts and retries, missed, stale or invalid evidence, unavailable measurements and recurring friction. |
@@ -33,28 +32,28 @@ captures a decision or measurement.
 | [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | instruction | The theme mapping and component patterns of the repository documents site. |
 | [DESIGN-SYSTEM-HERDR.md](DESIGN-SYSTEM-HERDR.md) | instruction | The Agents delivery controls, queue panel and spaces list patterns of the Herdr add-on. |
 | [DESIGN-SYSTEM-VIEWS.md](DESIGN-SYSTEM-VIEWS.md) | instruction | The Decisions, Floor, Board and Settings views the Herdr queue panel draws over the window. |
-| [BRAND.md](BRAND.md) | explanation | The Fabraik logo set: which logo, mark, icon or favicon file to use where, with its clear space, smallest size, colours and type. |
+| [BRAND.md](BRAND.md) | reference | The Fabraik logo set: which logo, mark, icon or favicon file to use where, with its clear space, smallest size, colours and type. |
 | [HTML-RENDERING.md](HTML-RENDERING.md) | instruction | Build and preview the site locally, verify a hosted release address, find public release documentation and recover a failed deployment. |
 | [DOCS-CREDENTIAL.md](DOCS-CREDENTIAL.md) | instruction | How to configure, replace or revoke the token that publishes the documentation site, and what that token reaches. |
-| [DOCS-SITE.md](DOCS-SITE.md) | explanation | Background to the documentation site: which file owns each part of it, how a build and a deployment work, hosting cost and evidence limits, why Docusaurus renders it and what its tests prove. |
-| [INSTALL.md](INSTALL.md) | instruction | Routing page: the page and section that hold each part of the install guide. |
-| [GETTING-STARTED.md](GETTING-STARTED.md) | instruction | Tutorial: install Fabraik into a new GitHub repository, ship its setup card, then pick your first product card. |
-| [INSTALL-WORKFLOW.md](INSTALL-WORKFLOW.md) | instruction | Install the Fabraik workflow into a new GitHub repository on a branch, from a fixed release. |
-| [INSTALL-HOME-CHIEF.md](INSTALL-HOME-CHIEF.md) | instruction | Add an optional Chief advisor tab to a home, beside its Coordinator, with a portable starter charter. |
-| [INSTALL-RUNTIME-TRUST.md](INSTALL-RUNTIME-TRUST.md) | instruction | Start each selected runtime with its supported permissions, and trust the installed project. |
-| [INSTALL-SETUP.md](INSTALL-SETUP.md) | instruction | Confirm the safety floor through guided setup that waits for your confirmation, then complete the other starter documents through follow-up cards. |
-| [INSTALL-ISSUE-TYPES.md](INSTALL-ISSUE-TYPES.md) | instruction | Make each card's kind a native GitHub issue type instead of a label, after installation. |
-| [INSTALL-CHECK.md](INSTALL-CHECK.md) | instruction | Check an installed repository for blank starter pages, changed shared files, newer releases and manual size. |
-| [INSTALL-UPDATE.md](INSTALL-UPDATE.md) | instruction | Update an installed repository to a named release, so its shared files match that release's verified bytes. |
-| [INSTALL-QUEUE-PANEL.md](INSTALL-QUEUE-PANEL.md) | instruction | Install the Herdr add-on's queue panel on a machine, from the panel files a named release carries. |
+| [DOCS-SITE.md](DOCS-SITE.md) | reference | Background to the documentation site: which file owns each part of it, how a build and a deployment work, hosting cost and evidence limits, why Docusaurus renders it and what its tests prove. |
+| [INSTALL.md](INSTALL.md) | explanation | Routing page: the page and section that hold each part of the install guide. |
+| [GETTING-STARTED.md](GETTING-STARTED.md) | explanation | Tutorial: install Fabraik into a new GitHub repository, ship its setup card, then pick your first product card. |
+| [INSTALL-WORKFLOW.md](INSTALL-WORKFLOW.md) | explanation | Install the Fabraik workflow into a new GitHub repository on a branch, from a fixed release. |
+| [INSTALL-HOME-CHIEF.md](INSTALL-HOME-CHIEF.md) | explanation | Add an optional Chief advisor tab to a home, beside its Coordinator, with a portable starter charter. |
+| [INSTALL-RUNTIME-TRUST.md](INSTALL-RUNTIME-TRUST.md) | explanation | Start each selected runtime with its supported permissions, and trust the installed project. |
+| [INSTALL-SETUP.md](INSTALL-SETUP.md) | explanation | Confirm the safety floor through guided setup that waits for your confirmation, then complete the other starter documents through follow-up cards. |
+| [INSTALL-ISSUE-TYPES.md](INSTALL-ISSUE-TYPES.md) | explanation | Make each card's kind a native GitHub issue type instead of a label, after installation. |
+| [INSTALL-CHECK.md](INSTALL-CHECK.md) | reference | Check an installed repository for blank starter pages, changed shared files, newer releases and manual size. |
+| [INSTALL-UPDATE.md](INSTALL-UPDATE.md) | explanation | Update an installed repository to a named release, so its shared files match that release's verified bytes. |
+| [INSTALL-QUEUE-PANEL.md](INSTALL-QUEUE-PANEL.md) | reference | Install the Herdr add-on's queue panel on a machine, from the panel files a named release carries. |
 | [QUEUE-PANEL.md](QUEUE-PANEL.md) | explanation | What the Herdr add-on's queue panel shows and gathers, where its data comes from and its limits. |
-| [INSTALL-DOCS-SITE.md](INSTALL-DOCS-SITE.md) | instruction | Open the docs site on your computer, or publish it on a host you choose, with Cloudflare Pages as a worked example. |
-| [INSTALL-INIT-REFERENCE.md](INSTALL-INIT-REFERENCE.md) | instruction | The `init` command: what it installs and writes, its questions, refusals and exit codes. |
-| [INSTALL-SETTINGS-REFERENCE.md](INSTALL-SETTINGS-REFERENCE.md) | instruction | Every key of `.agents/factory-settings.json` with its accepted values, default and purpose, and when finished work waits for the owner. |
-| [JOB-HISTORY.md](JOB-HISTORY.md) | instruction | The opt-in content-free per-job history: the v1 JSONL record and its golden fixture, where the files live, how to delete them, when each event is recorded, the failure line and the coverage limits. |
-| [INSTALL-RELEASE-REFERENCE.md](INSTALL-RELEASE-REFERENCE.md) | instruction | The release format that `check` and `update` accept, and what a release number and its records mean. |
-| [INSTALL-EVIDENCE.md](INSTALL-EVIDENCE.md) | explanation | What Fabraik's own tests show about `init` on each platform, and what an install does not prove. |
-| [INSTALL-DOC-ROUTE.md](INSTALL-DOC-ROUTE.md) | explanation | How a documentation-only change reaches `main` by a direct push, and its permission limits. |
+| [INSTALL-DOCS-SITE.md](INSTALL-DOCS-SITE.md) | explanation | Open the docs site on your computer, or publish it on a host you choose, with Cloudflare Pages as a worked example. |
+| [INSTALL-INIT-REFERENCE.md](INSTALL-INIT-REFERENCE.md) | reference | The `init` command: what it installs and writes, its questions, refusals and exit codes. |
+| [INSTALL-SETTINGS-REFERENCE.md](INSTALL-SETTINGS-REFERENCE.md) | reference | Every key of `.agents/factory-settings.json` with its accepted values, default and purpose, and when finished work waits for the owner. |
+| [JOB-HISTORY.md](JOB-HISTORY.md) | reference | The opt-in content-free per-job history: the v1 JSONL record and its golden fixture, where the files live, how to delete them, when each event is recorded, the failure line and the coverage limits. |
+| [INSTALL-RELEASE-REFERENCE.md](INSTALL-RELEASE-REFERENCE.md) | reference | The release format that `check` and `update` accept, and what a release number and its records mean. |
+| [INSTALL-EVIDENCE.md](INSTALL-EVIDENCE.md) | reference | What Fabraik's own tests show about `init` on each platform, and what an install does not prove. |
+| [INSTALL-DOC-ROUTE.md](INSTALL-DOC-ROUTE.md) | reference | How a documentation-only change reaches `main` by a direct push, and its permission limits. |
 | `LICENSE` | record | Apache License 2.0 for first-party public Fabraik. Read it at the root of the [selected tag's checkout](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). |
 | `COPYRIGHT` | record | Merza Limited's copyright notice in the same tagged checkout. |
 | `THIRD-PARTY-NOTICES.md` | record | Upstream origins, licences, retained credits and distribution inventory in the same tagged checkout. |
@@ -97,10 +96,10 @@ captures a decision or measurement.
 | [ISSUE-TRACKER.md](ISSUE-TRACKER.md) | instruction | The tracker, triage and wayfinding vocabulary the vendored intake skills expect: how an issue, a map and its tickets land on the board, and the entry the weekly retro reads before it files a proposal. |
 | [WEEKLY-RETRO.md](../src/docs/WEEKLY-RETRO.md) | instruction | The manual the weekly retro follows. Whether the routine is scheduled is for the documentation routines row of the Conventions table in `.agents/REPOSITORY.md` to say. |
 | [EXTRACTION-RECORD.md](EXTRACTION-RECORD.md) | record | How Fabraik was extracted, what happened to the captured sources, how the profile was set up, the limits of the setup evidence, and where the working standards live. |
-| [.githooks/README.md](../src/.githooks/README.md) | explanation | The committed Git hooks that check commits, merges and pushes before they leave your machine, how to turn them on, and what the main-branch gate may rely on. |
-| [docs-site/fabraik-reference/what-ships.mdx](../docs-site/fabraik-reference/what-ships.mdx) | explanation | Every shared file an install can write, grouped by the runtime that receives it. |
-| [docs-site/fabraik-reference/seat-models.mdx](../docs-site/fabraik-reference/seat-models.mdx) | explanation | The model, effort and turn-limit settings each seat file holds. |
-| [docs-site/fabraik-reference/settings-keys.mdx](../docs-site/fabraik-reference/settings-keys.mdx) | explanation | The keys a repository's settings file may hold. |
+| [.githooks/README.md](../src/.githooks/README.md) | reference | The committed Git hooks that check commits, merges and pushes before they leave your machine, how to turn them on, and what the main-branch gate may rely on. |
+| [docs-site/fabraik-reference/what-ships.mdx](../docs-site/fabraik-reference/what-ships.mdx) | reference | Every shared file an install can write, grouped by the runtime that receives it. |
+| [docs-site/fabraik-reference/seat-models.mdx](../docs-site/fabraik-reference/seat-models.mdx) | reference | The model, effort and turn-limit settings each seat file holds. |
+| [docs-site/fabraik-reference/settings-keys.mdx](../docs-site/fabraik-reference/settings-keys.mdx) | reference | The keys a repository's settings file may hold. |
 
 ## Where to go next
 

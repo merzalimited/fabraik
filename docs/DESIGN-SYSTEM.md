@@ -9,7 +9,7 @@ This page holds the documentation's tokens and indexes the component patterns of
 ## Documentation identity
 
 These tokens define the documentation's identity, which [the repository documents site](DESIGN-SYSTEM-SITE.md#repository-documents-site)
-takes. The [documentation standard](../src/docs/DOCUMENTATION-STANDARD.md), with [its Fabraik addition](../.agents/DOCUMENTATION.md), owns content; these tokens and the site's patterns own its presentation.
+takes. The [documentation standard](../src/docs/DOCUMENTATION-STANDARD.md) owns content; these tokens and the site's patterns own its presentation.
 
 ### Tokens
 
