@@ -1,8 +1,8 @@
 # Inbox
 
 The Inbox is the Fabraik Queue panel's home view. It opens in the panel area of the `fabraik` layout and lists the
-sessions that need the owner and the open weekly retros as cards on a recessed list, then the answered asks under Handled
-as flat rows and the running sessions under Running as boxes. Its header holds the icon buttons that open the other views, Refresh and Close.
+sessions that need the owner and the open weekly retros as cards on a recessed list, then the running sessions under
+Running as boxes and one Handled today line that opens to the answered asks as flat rows. Its header holds the icon buttons that open the other views, Refresh and Close.
 
 ## Sub-features
 
@@ -16,8 +16,8 @@ as flat rows and the running sessions under Running as boxes. Its header holds t
 - `inbox.retro`: an open weekly retro's card, with "Open in Decisions".
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card, before and after a read draws its card's merge.
-- `inbox.handled`: the Handled section. Answer a card, see it leave Needs you and appear under Handled with its
-  receipt, and press its Undo where one is offered.
+- `inbox.handled`: the Handled today line. Answer a card, see it leave Needs you and be counted on the line, open the
+  line to its row with its receipt and the time it was asked, and press its Undo where one is offered.
 - `inbox.running`: the Running section. A job's row shows its space and card number, its card's title, a bar of four steps,
   the step's word and how long it has run; any other session's row shows its space and tab. Open is each row's one control.
 - `inbox.problems`: a problem line for each read that failed, such as "Queue cache unreadable: ...", "Waiting menus
@@ -42,8 +42,8 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   and "Esc", on one line with nothing overlapping or cut off; "Nobody needs you. 0 running." at the top of the recessed
   list, since the private core runs no agent, and no problem line. On a scene whose saved queue holds a problem or an
   open retro, expect the line or card that `inbox.needs` and `inbox.retro` name instead. Board is drawn off while the
-  saved queue lists no project. A Handled or Running
-  heading is drawn only when it has a row. Where a deliver ask waits, its "Awaiting your yes" chip is green, and a chip's text
+  saved queue lists no project. The Running
+  heading and the Handled today line are each drawn only when they have a row. Where a deliver ask waits, its "Awaiting your yes" chip is green, and a chip's text
   is in its role's text shade on the chip tint. This proves the entry point and the empty display only: the Inbox draws the
   same text before its waiting-menu read returns, so that read is unverified here.
 - Failed read: a problem line such as "Queue cache unreadable: ..." or "Waiting menus unread: ..." in place of or above
@@ -77,9 +77,10 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   card and the screenshot in its well, and no "Read it in Decisions". Capture as `<slice>-inbox-marker-after`. A merge
   drawn before the read, or "Read it in Decisions" still drawn after it, fails the proof.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
-  longer counts it, and its Handled row shows the receipt with no Undo, since a sent answer cannot be taken back.
+  longer counts it, and the closed Handled today line counts it. Press the line: its Handled row shows the receipt and
+  "Asked" with a time, with no Undo, since a sent answer cannot be taken back. Press the line again and the row goes.
 - Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you
-  and its Handled row shows a ghost Undo. Press Undo and the card returns to Needs you.
+  and the Handled today line counts one undoable. Press the line: its Handled row shows a ghost Undo. Press Undo and the card returns to Needs you.
 - Running (`inbox.running`), on a stand-in board read as [board.md](board.md) describes, whose cards include three In
   progress. The rows need no agent: each is a sleeping terminal that carries a job's labels and reports itself working.
   - Write `$R/job.sh`, which holds `printf '\033]7501;state=working:app=claude\007'` and then `sleep 3600`. Take `<time>`
@@ -127,7 +128,7 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 
 - The stand-in scene in [board.md](board.md) has no native agent, so the Inbox draws no ask. Record the populated Inbox
   and its live contrast as Untested.
-- The default private core runs no agent, so Needs you, Handled and Running are empty unless the drive adds stand-in
+- The default private core runs no agent, so Needs you, Handled today and Running are empty unless the drive adds stand-in
   sessions, with saved asks for the first two. An answer through a waiting menu writes to a live session and is unverified here: the run cannot
   safely meet a waiting agent without starting one against the live board.
 - "0 running" counts the private core's agents. A count above the sessions the drive started means the window is reading another core, so stop.

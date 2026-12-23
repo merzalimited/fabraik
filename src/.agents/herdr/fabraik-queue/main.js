@@ -1,6 +1,8 @@
 // The Fabraik queue panel. Its inbox draws blocked sessions and working Codex and Antigravity sessions with verified pending questions
 // and the saved queue's open weekly retros under Needs you, and other working sessions under Running, a job there with its card,
-// the furthest of its four steps and how long it has run, read from its terminal's labels and the saved queue. Open selects the session's space, tab and pane. The inbox
+// the furthest of its four steps and how long it has run, read from its terminal's labels and the saved queue. Open selects the session's space, tab and pane. The asks
+// the owner has handled collapse into one Handled today line below Running, which counts them and opens to their rows; a
+// row whose press was refused stays drawn while the line is closed. The inbox
 // reads `queue.mjs menus` with Herdr's terminal list at start-up, when ask files change and when a session enters or leaves
 // an answerable state, never on a timer; it reads the tracker only at a press of its Refresh control. A deliver menu offers its yes only where the saved queue
 // `queue.mjs refresh` wrote holds the decision card of the version its job asked about, else the control that opens
@@ -610,6 +612,9 @@ const countPill = (t, role, count, outlined = false) => div().flex_none().h(18).
 const slimRow = (t, parts) => h_flex().flex_none().h(34).px(12).gap(10).items_center().bg(t.surface).border_b(1).border_color(t.border)
   .children(parts);
 
+// Whether a handled item's receipt offers Undo: a mark only this panel holds, or a written one with a record.
+const offersUndo = (mark) => mark.local || Boolean(mark.record);
+
 // A button pressed by `onClick`, or, where it is null, a button beneath the open sheet, which takes no press and no Tab.
 const pressedBy = (button, onClick) => (onClick === null ? button.tab_stop(false) : button.on_click(onClick));
 
@@ -743,6 +748,9 @@ function waitUnread(item) {
 
 // The same wait as a line whose clock time is monospace.
 const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting since ", item.askedAt) : div().child(waitUnread(item)));
+
+// When a handled ask was asked, which is not when it was answered.
+const askedLine = (at) => (Number.isNaN(new Date(at).getTime()) ? div().child("ask time unreadable") : timeLine("Asked ", at));
 
 // The kind chip, the item's reference and its wait time, which lead a row and an open card.
 function cardHeading(t, item) {
@@ -1686,6 +1694,8 @@ export default class Queue extends View {
     // settings when the first load shows it.
     this.scroll = ScrollHandle.new();
     this.dockOpen = true;
+    // Whether the Inbox's Handled today line is open on its rows.
+    this.handledOpen = false;
     const dock = this.view === "decisions" ? props()?.dock : undefined;
     /** @type {Set<string>} */
     this.dockRows = new Set(typeof dock === "string" ? [dock] : []);
@@ -3464,13 +3474,12 @@ export default class Queue extends View {
     }
   }
 
-  // A handled card: its chip and title, with Undo where the answer can be taken back (a local mark, or a written one
-  // with a record), above what was done, which wraps inside the card; then the line saying why Undo failed, and where
+  // A handled card: its chip and title, with Undo where the answer can be taken back, above what was done, which wraps inside the card; then the line saying why Undo failed, and where
   // the answer cannot be taken back the line saying why. The Inbox draws it as a flat Handled row: a check, the reference
-  // and the title, with a ghost Undo, above those lines indented.
+  // and the title, with a ghost Undo, above those lines indented, when it was asked among them.
   receipt(item, mark, t, fromSheet = false) {
     const refused = this.failures.get(item.key);
-    const undoable = mark.local || Boolean(mark.record);
+    const undoable = offersUndo(mark);
     const why = item.category === "menu" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
       : mark.action !== "answer" ? `No Undo: ${folderName(item.repository)}'s queue reader predates it`
       : NO_UNDO_COORDINATOR;
@@ -3487,6 +3496,7 @@ export default class Queue extends View {
           .when(undoable, (el) => el.child(undo())))
         .child(v_flex().w_full().min_w(0).pl(20).gap(3)
           .child(div().w_full().min_w(0).text_size(12).child(mark.receipt))
+          .child(askedLine(item.askedAt).text_color(t.dim).w_full().min_w(0).text_size(11.5))
           .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
           .when(!undoable, (el) => el.child(mutedLine(t, why).text_color(t.dim).w_full().min_w(0).text_size(11.5))));
     }
@@ -5174,6 +5184,22 @@ export default class Queue extends View {
     }
   }
 
+  // The Inbox's Handled today line, which opens the rows of the handled `asks` and closes them. It counts those asked
+  // today, then, where there are any, those asked earlier or at a time that cannot be read, and those with Undo.
+  handledToggle(t, asks) {
+    const today = asks.filter((ask) => isToday(ask.askedAt)).length;
+    const undoable = asks.filter((ask) => offersUndo(this.answerReceipt(ask))).length;
+    const text = [`Handled today (${today})`, ...(asks.length > today ? [`${asks.length - today} from earlier`] : []),
+      ...(undoable > 0 ? [`${undoable} undoable`] : [])].join(", ");
+    return pressedBy(Button.new("fabraik-queue-handled").w_full().min_h(24).px(10).py(7).flex().items_center().justify_between().gap(6)
+      .rounded(6).border_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted)
+      .focus((s) => s.border_color(t.foreground)).accessibility_label(`${text}, ${this.handledOpen ? "open" : "closed"}`),
+    (_event, cx) => { this.handledOpen = !this.handledOpen; cx.notify(); })
+      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .child(div().min_w(0).child(text))
+      .child(svg(this.handledOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted));
+  }
+
   // The saved queue's card `number` of the one project the local space `id` opens, undefined where none is read.
   spaceCard(id, number) {
     const space = spaces().find((entry) => entry.id === id && entry.machine === null);
@@ -5299,12 +5325,6 @@ export default class Queue extends View {
     const empty = unreadProjects ? `No session needs you. ${running.length} running. Some projects were not read.`
       : `Nobody needs you. ${running.length} running.`;
     const { jobs, cause } = this.runningJobs(running);
-    // A Handled or Running section: its heading with its count at the right, over its rows.
-    const section = (name, rows) => v_flex()
-      .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
-        .child(div().text_size(12.5).font_semibold().text_color(t.muted).child(name))
-        .child(div().font_family(monoFace()).text_size(11).text_color(t.muted).child(String(rows.length))))
-      .children(rows);
     return [
       ...(this.menusFailure ? [problemLine(t, `Waiting menus unread: ${this.menusFailure}`)] : []),
       ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
@@ -5315,8 +5335,17 @@ export default class Queue extends View {
       ...(waiting === 0 && (unreadable > 0 || this.state.kind === "unreadable") ? [] : [v_flex().gap(12)
         .children(waiting === 0 ? [mutedLine(t, empty)]
           : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...retros.map((item) => this.retroCard(t, item))])]),
-      ...(handled.length === 0 ? [] : [section("Handled", handled.map(({ ask }) => this.handledRow(ask, t)))]),
-      ...(running.length === 0 ? [] : [section("Running", running.map((agent, at) => this.runningLine(t, agent, jobs[at])))]),
+      // Running: its heading with its count at the right, over its rows.
+      ...(running.length === 0 ? [] : [v_flex()
+        .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
+          .child(div().text_size(12.5).font_semibold().text_color(t.muted).child("Running"))
+          .child(div().font_family(monoFace()).text_size(11).text_color(t.muted).child(String(running.length))))
+        .children(running.map((agent, at) => this.runningLine(t, agent, jobs[at])))]),
+      // A refused press stays in view: its row is drawn while the line is closed.
+      ...(handled.length === 0 ? [] : [v_flex()
+        .child(this.handledToggle(t, handled.map(({ ask }) => ask)))
+        .children(handled.filter(({ ask }) => this.handledOpen || this.failures.has(ask.key))
+          .map(({ ask }) => this.handledRow(ask, t)))]),
     ];
   }
 

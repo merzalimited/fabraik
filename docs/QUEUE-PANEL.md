@@ -37,8 +37,11 @@ With nothing in Needs you the list says "Nobody needs you" and how many sessions
 problem it says "No session needs you" and that some projects were not read. While a session or the saved queue cannot be
 read it says neither, and a problem line names what was not read.
 
-An ask you have answered leaves Needs you and the header count. It shows under Handled with its receipt and, where the
-answer can be taken back, an Undo. A blocked session's answered ask also leaves Herdr's next and previous agent order;
+An ask you have answered leaves Needs you and the header count. It is counted on one line under Running, "Handled today
+(<n>)": the answered asks that were asked today. The line adds how many were asked earlier, or at a time it cannot read,
+and how many can still be undone. Press it to open their rows, and again to close them. Each row holds its receipt, the
+time the question was asked (not when you answered it) and, where the answer can be taken back, an Undo. A row whose
+answer or Undo was refused stays in view while the line is closed. A blocked session's answered ask also leaves Herdr's next and previous agent order;
 a working session whose question you answered stays under Running, and so in that order. Undo on a dismissed handoff that was never delivered returns it to Needs you.
 
 For a coordinated delivery, the job's Agents row shows **Open** in green or confirmed **Merged** in purple. Activate

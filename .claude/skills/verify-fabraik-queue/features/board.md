@@ -58,7 +58,7 @@ progress on the board.
     Remove the file.
   - Order: the write log's line for `show-first --card=951 --state=off` is earlier than the ask folder's `answer.json`,
     by `stat` of each, and that `answer.json` is written `by` `panel` with the choice `I removed the marker`.
-  - After the next read the switch stays off, 951 has left Needs you, and the Inbox lists it under Handled as "card 951
+  - After the next read the switch stays off, 951 has left Needs you, and the Inbox's Handled today line, once pressed open, lists it as "card 951
     Show me first" with "Sent; waiting for the job to take it".
   - An `answer.json` before the logged write, another outcome line, or 951 still in Needs you fails the proof. A real
     job's wake and merge are not driven: the private core runs no agent.

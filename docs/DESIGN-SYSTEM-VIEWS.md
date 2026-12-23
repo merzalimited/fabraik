@@ -170,7 +170,7 @@ panel.
   answer box ends in a solid "Send", labelled "Send answer for card <n>". Send is off while the box is empty or a
   command of the card runs, and has the spinner before its word while the answer is sent; Enter in the box presses
   it.
-- A handled card's receipt stands in the rail's Handled section, as in the panel, until the queue confirms it or
+- A handled card's receipt stands in the rail's Handled section until the queue confirms it or
   Undo restores it.
 - When no card is waiting and no problem line shows, the detail pane holds the empty block. It reads "Nothing
   waiting on you" in semibold and, once the owner has handled a card today, "You handled <n> cards today. Cards
