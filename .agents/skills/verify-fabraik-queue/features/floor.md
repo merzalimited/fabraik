@@ -27,7 +27,7 @@ Preconditions: the Inbox shows, as in [inbox.md](inbox.md). The job's card `<n>`
 with `gh issue view <n> --json projectItems`, and `<folder>` is the worktree's folder name: card 52 and `job-52` when
 this page was proved.
 
-- Open the Floor: take a fresh `shot`, find the "Floor" control at the Inbox header's right end, then `swaymsg -s
+- Open the Floor: take a fresh `shot`, find the Floor icon, the second of the four view icons at the right of the Inbox header, then `swaymsg -s
   $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows.
 - Open card `<n>`'s sheet: take a fresh `shot`, find the tile marked `#<n>` under "Building" in the `<folder>` row and
   press it the same way. The side sheet slides in over a shade, headed "<folder> card #<n>".

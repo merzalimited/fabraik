@@ -40,7 +40,7 @@ name is written in its place.
 
 Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.md).
 
-- Open Decisions: take a fresh `shot`, find the "Decisions" control at the Inbox header's right end, and press it
+- Open Decisions: take a fresh `shot`, find the Decisions icon, the first of the four view icons at the right of the Inbox header, and press it
   with `swaymsg -s $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.

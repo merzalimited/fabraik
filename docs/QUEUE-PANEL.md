@@ -11,11 +11,25 @@ you read it or wonder why a card is missing. To install it, follow [Install the 
 
 The panel is the Inbox. The install adds an Inbox button beside Files in Herdr's tab bar. It switches the window to the
 `fabraik` layout it derives from your own. The Inbox then opens in the panel area beside Herdr's Files and Changes, which
-stay as they are. The Inbox reads Herdr's live agent list. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
-with a verified pending question, with the waiting menu and its answers. The remaining working sessions appear under
-Running. Every entry has an Open button that takes you to its space, tab and pane. A blocked session with no queue menu
+stay as they are. The Inbox reads Herdr's live agent list and the saved queue. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
+with a verified pending question, with the waiting menu and its answers. A question that was not delivered says so and
+offers Dismiss where it can no longer be answered. After the sessions, Needs you shows each open weekly retro as a card with "Open in Decisions", where you
+answer it. The remaining working sessions appear under
+Running. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
+its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
-`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It never reads the tracker and never runs on a timer.
+`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker only when you press Refresh, and never on a timer.
+
+The Inbox's header reads "<n> need you", counting the sessions and retros that wait, or "Inbox". Its dot is in the
+blocked colour while something waits and in the done colour while nothing does. It is in the idle colour while nothing is
+known to wait and the panel could not read a session, the saved queue or a project in it. Beside it are icon buttons for Decisions, Floor,
+Board and Settings, then Refresh, whose tooltip gives the time of the last read, then Close. Board opens the first
+project the saved queue lists and is off while it lists none. Close or Esc hides the panel and keeps what you typed in
+an answer box; the Inbox button shows the panel again.
+
+With nothing in Needs you the list says "Nobody needs you" and how many sessions run. While the saved queue has a
+problem it says "No session needs you" and that some projects were not read. While a session or the saved queue cannot be
+read it says neither, and a problem line names what was not read.
 
 An ask you have answered leaves Needs you and the header count. It shows under Handled with its receipt and, where the
 answer can be taken back, an Undo. A blocked session's answered ask also leaves Herdr's next and previous agent order;

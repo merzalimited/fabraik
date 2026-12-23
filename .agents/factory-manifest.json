@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "ad338855c7389c66159d7945fbb54972404650c5ae4974018d3dd4e4ffd9f781"
+      "sha256": "ccf37b2f3a394a6d07a140960686bb1dc741ab69a9c7c95f9fa6c03c7230a05e"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "3f794efbd7cb1131ae1559745fdb72e9e614e751d05496e9667cd41b221f3847"
+      "sha256": "189387320bd724dca9d5e3a0fcf3a9cfba1813a7f830863968e81a8da950332a"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -855,7 +855,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "3f794efbd7cb1131ae1559745fdb72e9e614e751d05496e9667cd41b221f3847"
+      "sha256": "189387320bd724dca9d5e3a0fcf3a9cfba1813a7f830863968e81a8da950332a"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",

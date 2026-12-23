@@ -1,9 +1,9 @@
 // The Fabraik queue panel. Its inbox draws blocked sessions and working Codex and Antigravity sessions with verified pending questions
-// under Needs you, and other working sessions under Running. Open selects the session's space, tab and pane. The inbox
+// and the saved queue's open weekly retros under Needs you, and other working sessions under Running. Open selects the session's space, tab and pane. The inbox
 // reads `queue.mjs menus` with Herdr's terminal list at start-up, when ask files change and when a session enters or leaves
-// an answerable state, never on a timer or from the tracker. A deliver menu offers its yes only where the saved queue
+// an answerable state, never on a timer; it reads the tracker only at a press of its Refresh control. A deliver menu offers its yes only where the saved queue
 // `queue.mjs refresh` wrote holds the decision card of the version its job asked about, else the control that opens
-// Decisions to read it. `queue.mjs` beside this file builds that saved queue, which the views draw. Nothing here reads the
+// Decisions to read it. `queue.mjs` beside this file builds that saved queue, which the inbox and the views draw. Nothing here reads the
 // tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
@@ -35,12 +35,12 @@
 // through `settings-save` where the reader's tier allows and otherwise by pull request through `settings-pull`; a tightening
 // saved is undone by pull request through `settings-undo`, and `settings-pulls` reads the project's settings pull requests as
 // its scope is first shown, at each Refresh and after one is opened. Opened with a `repository` too, it starts on that
-// project's scope. The inbox's Decisions, Floor and Settings controls, the Board strip's last control and the Floor's Open board
+// project's scope. The inbox's Decisions, Floor, Board and Settings controls, a retro card's Open in Decisions, the Board strip's last control and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's top bar counts what waits,
 // what runs and what merged today, and shows when it read, with Refresh and Close. Esc in a view ends a drag, else closes
-// its open sheet, else closes the overlay, as its Close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
+// its open sheet, else closes the overlay, as its Close control does; in the inbox it hides the panel, as the panel's close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
@@ -626,13 +626,13 @@ function ghostButton(t, id, label, onClick, disabled = false) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).child(label);
 }
 
-// The one close control of a view header and the side sheet: a ghost control outlined on `surface`, 28 high, holding
-// the x icon and an "Esc" keycap on `canvas`.
-function closeControl(t, id, label, tooltip, onClick) {
+// The one close control of a view header, the side sheet and, `compact`, the inbox header: a ghost control outlined on
+// `surface`, 28 high or 26 where compact, holding the x icon and an "Esc" keycap on `canvas`.
+function closeControl(t, id, label, tooltip, onClick, compact = false) {
   return ghostButton(t, id, h_flex().items_center().gap(5).child(svg(X).size(14).flex_none())
     .child(div().px(4).py(1).rounded(4).border_1().border_color(t.border).bg(t.canvas).font_family(monoFace())
       .text_size(10).child("Esc")), onClick)
-    .flex_none().h(28).px(8).bg(t.surface).border_color(t.border).accessibility_label(label).tooltip(tooltip);
+    .flex_none().h(compact ? 26 : 28).px(compact ? 6 : 8).bg(t.surface).border_color(t.border).accessibility_label(label).tooltip(tooltip);
 }
 
 // The main answer's solid face: filled and outlined in `solid`, in `accent` on focus.
@@ -894,6 +894,11 @@ const isMerge = (merge) => typeof merge?.sha === "string" && typeof merge.subjec
 // A merge's report as `queue.mjs report` prints it, checked field by field before it is drawn: a field the reader could
 // not read is `{ unread }`, and each outcome carries only its own fields. Anything else is a report the panel cannot read.
 const isText = (value) => typeof value === "string";
+// A field of a cache item as text; anything else throws, since loading the cache does not check it.
+function textField(item, field) {
+  if (!isText(item[field])) throw new Error(`its ${field} is not text`);
+  return item[field];
+}
 const isUnreadField = (value) => typeof value === "object" && value !== null && isText(value.unread);
 const isPlainField = (value) => typeof value === "object" && value !== null && isText(value.plain);
 const isReadOr = (value, isRead) => isUnreadField(value) || isRead(value);
@@ -1742,7 +1747,7 @@ export default class Queue extends View {
     // the Settings view's reaches.
     /** @type {SettingsState} */
     this.settings = /** @type {SettingsState} */ (this.view === "settings" ? this.newSettings() : null);
-    // The panel only loads the saved queue it finds, for its deliver menus. A view opening draws a clean read begun under 30
+    // The panel starts by loading the saved queue it finds and reads the tracker only on Refresh. A view opening draws a clean read begun under 30
     // seconds ago, unless its props ask it to read fresh, and otherwise reads the tracker; a read a press began as it
     // loaded, running or ended, answers the opening too.
     cx.spawn(async (cx) => {
@@ -1830,7 +1835,7 @@ export default class Queue extends View {
   }
 
   // Loads the saved queue again at each batch of changes under its folder, so a read a view makes in an overlay reaches the
-  // inbox's deliver menus. The next watch starts before each load, so a write during that load starts another.
+  // inbox's deliver menus and retros. The next watch starts before each load, so a write during that load starts another.
   watchCache(cx) {
     cx.spawn(async (cx) => {
       let watch = this.watch(`${this.home}/fabraik-queue`);
@@ -2956,6 +2961,11 @@ export default class Queue extends View {
     else closeOverlay(this.overlay);
   }
 
+  // Hides the panel in Herdr's layout, which keeps this copy alive.
+  hidePanel() {
+    run("layout.hide", { id: "panel" });
+  }
+
   // Whether Close and Esc return to Decisions: this copy is Settings that a dock row's Project settings opened.
   returnsToDecisions() {
     return this.view === "settings" && props()?.from === "decisions";
@@ -3039,7 +3049,7 @@ export default class Queue extends View {
   // Esc ends a drag, closes the sheet, is consumed during its exit, in Settings collapses the open seat, giving the keyboard to
   // its Edit, or closes the add-ons editor, giving the keyboard to its button (the view while a write runs), or closes this
   // copy's overlay, or returns to
-  // Decisions where a dock row's Project settings opened it. In Decisions c clears the digest, and j selects the next
+  // Decisions where a dock row's Project settings opened it, or hides the panel, whose drafts Herdr keeps. In Decisions c clears the digest, and j selects the next
   // waiting card and k the one before, stopping at each end, with no modifier held; none of them acts while an input holds
   // the keyboard, where it is typed text, or while the sheet is open, which keeps every key from the view beneath.
   keyDown({ key, modifiers }, cx) {
@@ -3050,6 +3060,7 @@ export default class Queue extends View {
       else if (this.view === "settings" && this.settings.open !== null) this.leaveSeat(cx);
       else if (this.view === "settings" && this.settings.editing !== null) this.closeAddons(cx);
       else if (this.overlay !== null) this.closeView();
+      else if (this.view === "panel") this.hidePanel();
       return;
     }
     if (this.view !== "decisions" || this.state.kind !== "read") return;
@@ -4289,7 +4300,7 @@ export default class Queue extends View {
       .child(group(merged, "merged today", t.done));
   }
 
-  // The project the Board button opens from Decisions or the Floor: in Decisions the selected card's, else the first the
+  // The project the Board button opens from the inbox, Decisions or the Floor: in Decisions the selected card's, else the first the
   // read lists, boards before items; none while no project has been read.
   boardTarget(cache) {
     if (cache === null) return undefined;
@@ -4335,30 +4346,44 @@ export default class Queue extends View {
     return failure === null ? null : oneLine(failure).slice(0, 500);
   }
 
-  // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
-  // a read is loaded; the Refresh icon, drawn in working's shade while a read runs and in blocked's while the last read
-  // failed and none runs, which stays on but in Settings, where it is off while a read, a save or a pull request runs, since
-  // Settings runs one read at a time and reads once a save ends; then, in an overlay, the close control, which in Settings
-  // opened from a dock row is named for its return to Decisions. Both are beneath the sheet, so inert, while one is open.
-  headerEnd(t, readAt) {
+  // Where this copy's read stands: the word its header says while one runs, the Refresh icon's colour, none at rest, and
+  // the Refresh control's name.
+  refreshState(t) {
+    const again = this.view !== "settings" && this.refreshAgain;
+    if (this.view === "settings" ? this.settings.reading : this.refreshing) {
+      return { word: again ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: again ? "Refresh, one more read queued" : "Refresh, reading now" };
+    }
+    return this.readFailure() !== null ? { word: null, icon: ink(t, t.blocked), label: "Refresh, the last read failed" } : { word: null, icon: null, label: "Refresh" };
+  }
+
+  // The one Refresh control of the view headers and the inbox: its icon, drawn in working's shade while a read runs and in
+  // blocked's while the last read failed and none runs. It stays on but in Settings, where it is off while a read, a save or
+  // a pull request runs, since Settings runs one read at a time and reads once a save ends. It is beneath the sheet, so
+  // inert, while one is open.
+  refreshControl(t) {
     const settings = this.view === "settings";
-    const again = !settings && this.refreshAgain;
-    const { word = null, icon = null, label } = (settings ? this.settings.reading : this.refreshing)
-      ? { word: again ? "Reading, one more queued" : "Reading", icon: ink(t, t.working), label: again ? "Refresh, one more read queued" : "Refresh, reading now" }
-      : this.readFailure() !== null ? { icon: ink(t, t.blocked), label: "Refresh, the last read failed" } : { label: "Refresh" };
+    const { icon, label } = this.refreshState(t);
     const off = settings && (this.settings.reading || this.writing());
+    return ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none().when(icon !== null, (el) => el.text_color(icon)),
+      this.sheetOpen ? null : (_event, cx) => {
+        if (!settings) this.refresh(cx);
+        else {
+          this.takeKeyboardInSettings();
+          this.readSettings(cx, true);
+        }
+      }, off).w(26).h(26).px(0).rounded(5)
+      .accessibility_label(label);
+  }
+
+  // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
+  // a read is loaded; Refresh; then, in an overlay, the close control, which in Settings opened from a dock row is named
+  // for its return to Decisions and is beneath the sheet, so inert, while one is open.
+  headerEnd(t, readAt) {
+    const { word } = this.refreshState(t);
     return h_flex().flex_1().justify_end().items_center().gap(4)
       .when(word !== null, (el) => el.child(div().flex_none().text_size(11).text_color(ink(t, t.working)).child(word)))
       .when(readAt !== null, (el) => el.child(stampLine("Read", readAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
-      .child(ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none().when(icon !== null, (el) => el.text_color(icon)),
-        this.sheetOpen ? null : (_event, cx) => {
-          if (!settings) this.refresh(cx);
-          else {
-            this.takeKeyboardInSettings();
-            this.readSettings(cx, true);
-          }
-        }, off).w(26).h(26).px(0).rounded(5)
-        .accessibility_label(label))
+      .child(this.refreshControl(t))
       .when(this.overlay !== null, (el) => el.child(closeControl(t, VIEW_CLOSE_ID,
         this.returnsToDecisions() ? "Close settings and return to Decisions" : "Close overlay",
         this.returnsToDecisions() ? "Back to Decisions (Esc)" : "Close (Esc)",
@@ -5021,7 +5046,8 @@ export default class Queue extends View {
   }
 
   // A Needs you card, also holding a working Codex or Antigravity session's unanswered question: the bar in its kind's role,
-  // then its head row of pill, anchors and Open, its title, its meta line and its body, over its footer band. A session
+  // then its head row of pill, anchors and Open, its title, its meta line, which ends with the runtime's mark, or its name
+  // where Herdr gives no icon, and its body, over its footer band. A session
   // with no ask is a compact card on the surface sending the owner to its tab.
   needsCard(t, agent, ask) {
     const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
@@ -5030,7 +5056,10 @@ export default class Queue extends View {
     const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
       .child(open);
-    const meta = h_flex().min_w(0).flex_wrap().text_size(12).text_color(t.muted).child(source).child(", ").child(agent.program.name);
+    const { program } = agent;
+    const meta = h_flex().min_w(0).flex_wrap().items_center().text_size(12).text_color(t.muted)
+      .when(Boolean(program.icon), (el) => el.gap(6)).child(source)
+      .children(program.icon ? [agentMark(program, t.muted, 13)] : [", ", program.name]);
     const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden().text_size(12.5)
       .child(div().flex_none().w(3).bg(t[role]));
     if (ask === undefined) {
@@ -5049,6 +5078,27 @@ export default class Queue extends View {
         .children(footer))));
   }
 
+  // An open weekly retro's Needs you card: its kind chip and project, its title and its one control, which opens Decisions
+  // without selecting it there; or one problem line in its place where it cannot be read.
+  retroCard(t, item) {
+    try {
+      return v_flex().w_full().px(10).py(9).gap(7).rounded(7).bg(t.surface).border_1().border_color(t.border)
+        .child(h_flex().min_w(0).items_center().gap(8).child(kindChip(t, item, false))
+          .child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(folderName(item.repository))))
+        .child(div().text_size(13).font_semibold().child(textField(item, "title")))
+        .child(h_flex().child(controlButton(t, `fabraik-queue-retro-${textField(item, "key")}`, "Open in Decisions",
+          () => openView("decisions", undefined, { fresh: true }))));
+    } catch (error) {
+      return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+    }
+  }
+
+  // The saved queue's retros with no handled mark. One whose key or version is not text matches no mark, so it stays open.
+  openRetros() {
+    return this.cachedItems().filter((item) => isRetro(item)
+      && !(isText(item.key) && isText(item.version) && this.handledMark(item) !== undefined));
+  }
+
   // A Handled row, or one problem line in its place where its ask cannot be read, so the rest of the Inbox still draws.
   handledRow(ask, t) {
     try {
@@ -5058,21 +5108,18 @@ export default class Queue extends View {
     }
   }
 
-  // A Running row: the working dot, the session's space and tab, its program muted, and Open; under it any answer its ask
-  // still offers.
-  runningLine(t, agent, ask) {
-    const row = h_flex().w_full().items_center().gap(8).px(4).py(6).border_b(1).border_color(t.border).text_size(12.5)
+  // A Running row: the working dot, the session's space and tab, its program muted, and Open.
+  runningLine(t, agent) {
+    return h_flex().w_full().items_center().gap(8).px(4).py(6).border_b(1).border_color(t.border).text_size(12.5)
       .child(div().flex_none().size(6).rounded(3).bg(t.working))
       .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${agent.space_name}, ${agent.tab_name}`))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(agent.program.name))
       .child(this.goControl(t, agent));
-    if (ask === undefined) return row;
-    const { lines, buttons } = this.responses(ask, t);
-    return v_flex().w_full().gap(6).child(row).children(lines)
-      .when(buttons.length > 0, (el) => el.child(h_flex().flex_wrap().gap(6).children(buttons)));
   }
 
-  // The header, the two sections and Herdr's agent navigation use the same partition.
+  // What the header and the list draw: the sessions that need the owner, with the open retros, those whose ask is handled and
+  // those running, which Herdr's agent navigation follows without the retros. `waiting` counts the first two, and `unsure`
+  // says that a session, the saved queue or a project in it was not read, so more may wait.
   inboxItems(cx) {
     const inbox = inboxAgents();
     const reports = inbox.running.some(workingHeldAgent) ? menuTerminalReports() : undefined;
@@ -5095,15 +5142,45 @@ export default class Queue extends View {
         && (terminal.state === undefined || terminal.state === "live") ? latest : undefined;
       if (ask !== undefined && this.answeredAsk(ask)) {
         handled.push({ agent, ask });
-        running.push({ agent, ask: undefined });
-      } else (ask?.answerable ? needs : running).push({ agent, ask });
+        running.push(agent);
+      } else if (ask?.answerable || ask?.delivery === "undelivered") needs.push({ agent, ask });
+      else running.push(agent);
     }
-    return { needs, handled, running, unreadable: inbox.unreadable };
+    const retros = this.openRetros();
+    const unreadProjects = this.state.kind === "read" && problemTexts(this.state.cache).length > 0;
+    return {
+      needs, retros, handled, running, unreadable: inbox.unreadable, unreadProjects,
+      waiting: needs.length + retros.length,
+      unsure: inbox.unreadable > 0 || unreadProjects || this.state.kind === "unreadable",
+    };
   }
 
-  // A session the app could not read may still need the owner, so the empty state requires a complete read.
-  inboxLines(t, { needs, handled, running, unreadable }) {
-    setAgentOrder([...needs, ...running].map(({ agent }) => agent.address));
+  // The inbox's header: its hero, the count of what waits, which never reads zero since an unread session or project could
+  // make that untrue, behind a dot in blocked while something waits, in idle while the panel cannot tell and in done
+  // otherwise; then the view buttons, the Board's off while it has no project to open, Refresh, whose tooltip gives the last
+  // read's time, and the close control. In a narrow panel the hero is cut short first.
+  inboxHeader(t, cache, { waiting, unsure }) {
+    const repository = this.boardTarget(cache);
+    const views = [["decisions", "Decisions"], ["floor", "Floor"], ["board", "Board"], ["settings", "Settings"]];
+    return h_flex().flex_none().px(12).py(10).gap(8).justify_between().items_center().bg(t.surface).border_b(1).border_color(t.border)
+      .child(h_flex().min_w(0).items_center().gap(7)
+        .child(div().flex_none().size(7).rounded(3.5).bg(waiting > 0 ? t.blocked : unsure ? t.idle : t.done))
+        .child(div().min_w(0).truncate().text_size(13).font_semibold().text_color(t.foreground)
+          .child(waiting > 0 ? `${waiting} need you` : "Inbox")))
+      .child(h_flex().flex_none().items_center().gap(3)
+        .children(views.map(([view, name]) => ghostButton(t, `fabraik-queue-open-${view}`, svg(VIEW_ICONS[view]).size(14).flex_none(),
+          () => openView(view, view === "board" ? repository : undefined), view === "board" && repository === undefined)
+          .w(26).h(26).px(0).rounded(5).accessibility_label(name).tooltip(name)))
+        .child(this.refreshControl(t).tooltip(cache === null ? "Refresh" : `Refresh, ${stamp("last read", cache.refreshedAt)}`))
+        .child(closeControl(t, "fabraik-queue-panel-close", "Close Side Panel", "Close (Esc)", () => this.hidePanel(), true)));
+  }
+
+  // A session or a saved queue the panel could not read may still need the owner, so the empty state is not drawn then, and
+  // it claims only the sessions while a project was not read.
+  inboxLines(t, { needs, retros, handled, running, unreadable, unreadProjects, waiting }) {
+    setAgentOrder([...needs.map(({ agent }) => agent), ...running].map((agent) => agent.address));
+    const empty = unreadProjects ? `No session needs you. ${running.length} running. Some projects were not read.`
+      : `Nobody needs you. ${running.length} running.`;
     // A Handled or Running section: its heading with its count at the right, over its flat rows.
     const section = (name, rows) => v_flex()
       .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
@@ -5116,10 +5193,11 @@ export default class Queue extends View {
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
       ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
-      ...(needs.length === 0 && unreadable > 0 ? [] : [v_flex().gap(8)
-        .children(needs.length === 0 ? [mutedLine(t, `Nobody needs you. ${running.length} running.`)] : needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)))]),
+      ...(waiting === 0 && (unreadable > 0 || this.state.kind === "unreadable") ? [] : [v_flex().gap(12)
+        .children(waiting === 0 ? [mutedLine(t, empty)]
+          : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...retros.map((item) => this.retroCard(t, item))])]),
       ...(handled.length === 0 ? [] : [section("Handled", handled.map(({ ask }) => this.handledRow(ask, t)))]),
-      ...(running.length === 0 ? [] : [section("Running", running.map(({ agent, ask }) => this.runningLine(t, agent, ask)))]),
+      ...(running.length === 0 ? [] : [section("Running", running.map((agent) => this.runningLine(t, agent)))]),
     ];
   }
 
@@ -5192,18 +5270,10 @@ export default class Queue extends View {
         .child(v_flex().flex_1().min_h(0).children(this.settingsLines(t)))
         .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
     }
-    const viewControl = (view, label) => ghostButton(t, `fabraik-queue-open-${view}`, label, () => openView(view));
     const inbox = this.inboxItems(cx);
     return page
-      .child(h_flex().flex_none().px(12).py(10).gap(8).justify_between().items_center().bg(t.surface).border_b(1).border_color(t.border)
-        // The hero never reads a zero count, which a session the panel cannot read could make untrue.
-        .child(div().min_w(0).text_size(16).font_semibold().text_color(t.foreground)
-          .child(inbox.needs.length > 0 ? `${inbox.needs.length} need you` : "Inbox"))
-        .child(h_flex().items_center().gap(2)
-          .child(viewControl("decisions", "Decisions"))
-          .child(viewControl("floor", "Floor"))
-          .child(viewControl("settings", "Settings"))))
-      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(16)
-        .children(this.inboxLines(t, inbox)));
+      .child(this.inboxHeader(t, cache, inbox))
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(12)
+        .children(failures).children(this.inboxLines(t, inbox)));
   }
 }

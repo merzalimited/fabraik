@@ -8,8 +8,8 @@ description: The Decisions, Floor, Board and Settings views the Herdr queue pane
 
 These patterns govern the four views the queue panel's mod draws over the window: Decisions, Floor, a project's
 Board and Settings. A view is drawn when the mod is opened as a window overlay with the props `{ view: "decisions" }`,
-`{ view: "floor" }`, `{ view: "settings" }`, `{ view: "settings", repository }`, which opens on that project's scope, or `{ view: "board", repository }`, where `repository` is the project's folder, and Read it in Decisions adds `fresh: true`; the Inbox's Decisions,
-Floor and Settings controls, the Board strip's "<n> more" control and the Floor's Open board control open them. Any other props
+`{ view: "floor" }`, `{ view: "settings" }`, `{ view: "settings", repository }`, which opens on that project's scope, or `{ view: "board", repository }`, where `repository` is the project's folder, and Read it in Decisions and a retro's Open in Decisions add `fresh: true`; the Inbox's Decisions,
+Floor, Board and Settings controls, a retro's Open in Decisions, the Board strip's "<n> more" control and the Floor's Open board control open them. Any other props
 draw the [Inbox](DESIGN-SYSTEM-HERDR.md#queue-panel). Each view reads the saved queue as the Inbox's deliver menus do and the tracker as [the queue panel page](QUEUE-PANEL.md#what-the-panel-shows) says, and takes the [panel's theme roles](DESIGN-SYSTEM-HERDR.md#queue-panel), so it follows the owner's Herdr theme and
 adds no colour value of its own beyond [the per-theme palette](DESIGN-SYSTEM-HERDR.md#per-theme-palette). Each uses Herdr's interface font and sets only sizes and weights, except the monospace parts that the
 [shared header](#the-shared-header) names, and the Board's column titles, which are capitals.
@@ -54,7 +54,7 @@ sides and 10 between its parts. It holds the Board's project and Coordinator, or
 At the right of the bar are the read time, "Read at 14:02", in monospace 11 `dim`, then the Refresh icon, the panel's
 own refresh.svg at 14 in a 26 by 26 ghost control labelled "Refresh", which stays on while a read runs but in Settings, where it is off while a settings read, a save or a
 settings pull request runs, and, in the overlay, the close control, labelled "Close overlay" with the tooltip "Close (Esc)", except in Settings opened from a dock row, where it returns to Decisions as the dock's controls say. The view buttons, Refresh and Close show before a cache
-is read. The close control is one pattern, shared with the side sheet: a ghost control 28 high with 8 at its sides, a 6
+is read. The close control is one pattern, shared with the side sheet and, 26 high with 6 at its sides, the Inbox header: a ghost control 28 high with 8 at its sides, a 6
 radius and a 1 `border` outline on `surface`, holding the 14 x icon and 5 beside it an "Esc" keycap, with no "Close"
 word. The keycap is monospace 10, padded 1 by 4, with a 4 radius and its own 1 `border` outline on `canvas`. The icon
 and keycap are `muted` at rest and `foreground` under the pointer, where the control's fill is `hover`; on focus its
