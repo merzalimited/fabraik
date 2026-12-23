@@ -187,7 +187,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/references/macos.md",
-      "sha256": "3a60e59c9b40e39fe1d8bbfcfea64a8e38e3665966d0c90b59c6944800f2fa5d"
+      "sha256": "2addef5a616623d5ebfad08a772b0bfe08c0a520431cea8386cd60a7e97048d7"
     },
     {
       "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -867,7 +867,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/references/macos.md",
-      "sha256": "3a60e59c9b40e39fe1d8bbfcfea64a8e38e3665966d0c90b59c6944800f2fa5d"
+      "sha256": "2addef5a616623d5ebfad08a772b0bfe08c0a520431cea8386cd60a7e97048d7"
     },
     {
       "path": ".claude/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
-      "sha256": "720bafd6c8608f0ec3b40d17875103954040b1f6f6df8e467cd55af80f2a8dd5"
+      "sha256": "8b909a438dd30849ec19dcc2a8c9d89d53142002910136284c91649060bfbf14"
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "ef8674c36a6034bbb23210fbf1567a1cdbb18c15532515e4eb57751e9da38413"
+      "sha256": "afe8cfb76279584a2a634acf49811df54088163458269df0740db2f3053c8ae7"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
-      "sha256": "2c00a385e93f29a7bc86dadcbd2b683b0fef2fd717f864de730a3d27c532427d"
+      "sha256": "e29f1c1332c3529896fe261cb78618684dbb1b0be1821c0589954d30064e96dd"
     },
     {
       "path": "scripts/lib/doc-lint-citations.mjs",
@@ -1789,7 +1789,7 @@
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
-      "sha256": "dc62b51d6e5183b804f0c65d5bba1d6846743edd0fcf39270c5409bbd2218d25"
+      "sha256": "1485212a80a03bd00f0c631cfa35629655434a0ca5d6446fdece5b473f035899"
     },
     {
       "path": "scripts/lib/lane-classify.test.mjs",
