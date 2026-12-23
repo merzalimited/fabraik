@@ -28,7 +28,7 @@ import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from
 import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
-import { aclGrantsOthers, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, changeableAncestor, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
@@ -4711,13 +4711,17 @@ function checkedLaneDirectory(path, create, { accountHome, platform }) {
 
 function checkedStateDirectory(path, { accountHome, excluded, platform }) {
   const posix = platform !== 'win32';
-  if (!managedPath(path) || excluded.some((folder) => (posix ? beneath(path, folder) : insideFolder(path, folder)))) {
+  // macOS volumes are case-insensitive, so the excluded folders match in any spelling.
+  const fold = (value) => (platform === 'darwin' ? value.toLowerCase() : value);
+  const ancestorRefusal = 'the merge-watch state directory has an ancestor another account can change.';
+  if (!managedPath(path) || excluded.some((folder) => (posix ? beneath(fold(path), fold(folder)) : insideFolder(path, folder)))) {
     throw deliveryError('the merge-watch state path is within a writable job or temporary directory.');
   }
   if (entryAt(path)) {
     if (!isCanonicalLeadFolder(path, platform)) throw deliveryError('the merge-watch state directory must be physical, owned and private.');
     // On macOS the folder's own access control list can let another account change the state records.
     if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', path], { encoding: 'utf8' }), userInfo().username, true)) throw deliveryError('the merge-watch state directory must be physical, owned and private.');
+    if (platform === 'darwin' && changeableAncestor(path)) throw deliveryError(ancestorRefusal);
     if (!posix && !insideWindowsProfile(accountHome, path)) throw deliveryError('the merge-watch state directory must be inside the user profile on Windows.');
     return true;
   }
@@ -4728,6 +4732,10 @@ function checkedStateDirectory(path, { accountHome, excluded, platform }) {
   // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, self-check that the existing ancestor is its own physical path
   if (!ancestor.isDirectory() || (posix && (ancestor.uid !== deliveryUid() || (ancestor.mode & 0o022) !== 0)) || realpathSync(existing) !== existing) {
     throw deliveryError('the merge-watch state ancestor must be physical and owned by this account.');
+  }
+  // On macOS the nearest existing ancestor's own access control list and its ancestors must also keep other accounts out.
+  if (platform === 'darwin' && (changeableAncestor(existing) || (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', existing], { encoding: 'utf8' }), userInfo().username, true)))) {
+    throw deliveryError(ancestorRefusal);
   }
   return false;
 }

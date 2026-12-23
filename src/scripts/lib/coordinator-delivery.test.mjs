@@ -1530,6 +1530,59 @@ test('ANTI-REGRESSION: on macOS a merge-watch state folder under /private/tmp is
   }
 });
 
+// new behaviour: on macOS a state folder is trusted only when every ancestor is closed to other accounts, as the cap lock's
+// folder is; the observer is the hold, whose state folder check runs before any reservation.
+test('ANTI-REGRESSION: on macOS a merge-watch state folder beneath a folder another account can change is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const refusal = ['Delivery stopped: the merge-watch state directory has an ancestor another account can change.'];
+  const setup = (parentMode, missing) => {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const parent = join(accountHome, 'xdg');
+    const owned = missing ? join(parent, 'state') : parent;
+    mkdirSync(missing ? owned : join(owned, 'fabraik-merge-watch'), { mode: 0o700, recursive: true });
+    chmodSync(parent, parentMode);
+    const watchStateDir = join(owned, 'fabraik-merge-watch');
+    return { world, job: world.job(17), options: { platform: 'darwin', accountHome, lockRoot: undefined, watchStateDir } };
+  };
+  for (const missing of [false, true]) {
+    const { world, job, options } = setup(0o777, missing);
+    const hold = job.go(HOLD, options);
+    // Without the refusal the hold reserves the lane and waits; stop it so the test fails instead of hanging.
+    await world.observed(() => hold.done || existsSync(join(options.accountHome, 'Library', 'Application Support', 'fabraik-delivery')));
+    job.stop();
+    assert.equal(await hold.result, 1, `${missing ? 'missing' : 'existing'} leaf: ${job.output.join('\n')}`);
+    assert.deepEqual(job.output, refusal, missing ? 'missing leaf' : 'existing leaf');
+  }
+
+  const { world, job, options } = setup(0o755, false);
+  const readyPath = join(options.accountHome, 'Library', 'Application Support', 'fabraik-delivery', DELIVERY_LOCK_LEAF, 'ready.json');
+  const hold = job.go(HOLD, options);
+  try {
+    await world.observed(() => hold.done || existsSync(readyPath));
+    assert.equal(hold.done, false, job.output.join('\n'));
+    assert.ok(existsSync(readyPath), 'a parent closed to other accounts is accepted');
+  } finally {
+    job.stop();
+  }
+  assert.equal(await hold.result, 0, job.output.join('\n'));
+});
+
+// new behaviour: macOS volumes are case-insensitive, so the shared temporary folders are excluded in any spelling; the check
+// is lexical and the test creates nothing under /private.
+test('ANTI-REGRESSION: on macOS a merge-watch state folder under the temporary folders spelled in other capitals is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  for (const watchStateDir of ['/private/TMP/fabraik-merge-watch', '/PRIVATE/var/Tmp/fabraik-merge-watch']) {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const job = world.job(17);
+    assert.equal(await job.run(HOLD, { platform: 'darwin', accountHome, lockRoot: undefined, watchStateDir }), 1, job.output.join('\n'));
+    assert.deepEqual(job.output, ['Delivery stopped: the merge-watch state path is within a writable job or temporary directory.'], watchStateDir);
+  }
+});
+
 // new behaviour: macOS has no /proc, so the delivery reads its own start time and state from ps, in the C locale and UTC.
 test('on macOS the delivery process start time is read through ps', () => {
   const calls = [];
