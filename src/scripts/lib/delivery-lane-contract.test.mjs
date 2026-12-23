@@ -10,7 +10,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { lockLeadFile, openLeadFile } from './cap-lock.mjs';
+import { changeableAncestor, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { deliveryProcessStart, runDelivery } from './coordinator.mjs';
 import { coordinatedWatchIsLive } from './merge-watch.mjs';
 import { isCanonicalLeadFolder, readManagedRecordSnapshot } from './pre-approved-run.mjs';
@@ -421,6 +421,20 @@ test('the delivery lane refuses a lock file that belongs to another account', as
   assert.throws(() => lock.check(), /belongs to another user/);
   restore();
   assert.doesNotThrow(() => lock.check());
+});
+
+// existing behaviour: a folder above a state or lock folder that another account owns is one that account can change;
+// the observer is changeableAncestor's return value, with process.getuid standing in for that account.
+test('ANTI-REGRESSION: a folder above a state or lock folder that belongs to another account counts as changeable', (t) => {
+  if (typeof process.getuid !== 'function') return t.skip('requires POSIX owner IDs');
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-ancestor-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  chmodSync(folder, 0o700);
+  const target = join(folder, 'state');
+  assert.equal(changeableAncestor(target), undefined, 'this account owns the private folder above the target');
+  const restore = otherAccount(t);
+  assert.equal(changeableAncestor(target), folder, 'another account does not own the private folder above the target');
+  restore();
 });
 
 // new behaviour: a macOS access control list can let another account change a state folder whose mode bits are private;
