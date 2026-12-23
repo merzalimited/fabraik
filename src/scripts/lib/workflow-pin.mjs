@@ -28,11 +28,25 @@ const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 // The marker naming what a workflow version's code supports; a version without it supports nothing it names.
 const CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
+const PIN_MODULE = 'scripts/lib/workflow-pin.mjs';
 // The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
-const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
-// The paths whose change the follow-main drain holds on: the marker counts here but not for pin drift, where a path
-// absent on both sides would read as drift though it is none.
-const DRAIN_CONTRACTS = [...SHARED_CONTRACTS, CAPABILITIES];
+const CLAUDE_SHARED_CONTRACTS = [SETTINGS, PIN_MODULE, DELIVERY_LANE_CONTRACT];
+// The paths every open Codex job shares with the root checkout: what runs there before a workflow version is chosen,
+// and the delivery lane.
+export const CODEX_SHARED_CONTRACTS = [
+  '.codex/hooks.json',
+  '.codex/hooks/block-unsafe-git.mjs',
+  '.codex/hooks/check-builder-handoff.mjs',
+  '.codex/hooks/owner-menu.mjs',
+  '.codex/hooks/record-factory-dispatch.mjs',
+  '.codex/hooks/verify-green.sh',
+  PIN_MODULE,
+  'scripts/lib/process-inspection.mjs',
+  DELIVERY_LANE_CONTRACT,
+];
+/** @typedef {'claude' | 'codex'} JobRuntime */
+/** @type {Record<JobRuntime, string[]>} */
+const SHARED_CONTRACTS = { claude: CLAUDE_SHARED_CONTRACTS, codex: CODEX_SHARED_CONTRACTS };
 
 /**
  * @param {string} cwd
@@ -410,14 +424,14 @@ const sameLines = (/** @type {Buffer} */ a, /** @type {Buffer} */ b) => {
 };
 
 /**
- * Returns the shared contracts, as repository-relative paths, whose copy under `root` differs from the commit's or
- * cannot be read from either. The settings file is compared by its parsed `hooks` value, every other path by bytes, CRLF and LF counting as the same.
- * Throws an Error naming the settings copy that is not JSON.
- * @param {{ cwd: string, commit: string, root: string }} options
+ * Returns the shared contracts of `runtime`'s jobs, as repository-relative paths, whose copy under `root` differs from
+ * the commit's or cannot be read from either. The settings file is compared by its parsed `hooks` value, every other
+ * path by bytes, CRLF and LF counting as the same. Throws an Error naming the settings copy that is not JSON.
+ * @param {{ cwd: string, commit: string, root: string, runtime?: JobRuntime }} options
  * @returns {string[]}
  */
-export function workflowDrift({ cwd, commit, root }) {
-  return SHARED_CONTRACTS.filter((path) => {
+export function workflowDrift({ cwd, commit, root, runtime = 'claude' }) {
+  return SHARED_CONTRACTS[runtime].filter((path) => {
     /** @type {Buffer} */
     let pinned;
     /** @type {Buffer} */
@@ -458,15 +472,17 @@ const readContract = (cwd, commit, path, what = 'the shared contract') => {
 };
 
 /**
- * Returns the shared contracts and the capability marker, as repository-relative paths, that differ between the commits
- * `from` and `to`. The settings file is compared by its parsed `hooks` value, every other path by its blob ID, so a
- * line-ending-only change counts. A path absent at both is unchanged. Throws an Error naming `<commit>:<path>` for any
- * contract it cannot read.
- * @param {{ cwd: string, from: string, to: string }} options
+ * Returns the shared contracts of the named runtimes' jobs and the capability marker, as repository-relative paths, that
+ * differ between the commits `from` and `to`. The marker counts here but not in workflowDrift, where a path absent on
+ * both sides would read as drift though it is none. The settings file is compared by its parsed `hooks` value, every
+ * other path by its blob ID, so a line-ending-only change counts. A path absent at both is unchanged. Throws an Error
+ * naming `<commit>:<path>` for any contract it cannot read.
+ * @param {{ cwd: string, from: string, to: string, runtimes?: JobRuntime[] }} options
  * @returns {string[]}
  */
-export function contractChanges({ cwd, from, to }) {
-  return DRAIN_CONTRACTS.filter((path) => {
+export function contractChanges({ cwd, from, to, runtimes = ['claude'] }) {
+  const paths = new Set([...runtimes.flatMap((runtime) => SHARED_CONTRACTS[runtime]), CAPABILITIES]);
+  return [...paths].filter((path) => {
     const before = readContract(cwd, from, path);
     const after = readContract(cwd, to, path);
     if (before === undefined || after === undefined) return before !== after;
@@ -510,6 +526,13 @@ export function pinCapabilities({ cwd, commit }) {
 export const watchDriftAllowed = (args) => args.length === 1 && /^[1-9][0-9]*$/.test(args[0]);
 
 /**
+ * True only for the delivery modes that withdraw a queue entry or read its status, so submit nothing.
+ * @param {string | undefined} mode
+ * @returns {boolean}
+ */
+export const queueRecoveryMode = (mode) => mode === 'queue-withdraw' || mode === 'queue-status';
+
+/**
  * Returns the checkout a module runs from, `code`, and the checkout it acts on, `operating`. Code inside the store
  * `<common-dir>/fabraik-workflow/<commit>` operates on the checkout that owns the common directory; any other code
  * operates on its own checkout. Path arithmetic only.
@@ -524,32 +547,48 @@ export function workflowRoots(moduleUrl) {
 }
 
 /**
+ * Throws an Error naming `root`, a Codex job's claimed workflow root, unless it is spelled exactly as `canonical`, the
+ * store path of a full commit, and a directory stands there rather than a symbolic link. Reads nothing inside it.
+ * @param {string} root
+ * @param {string} canonical
+ */
+const requireExactPin = (root, canonical) => {
+  if (!COMMIT_ID.test(basename(canonical)) || root !== canonical) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
+  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${root}: the workflow root is missing or not a directory`);
+};
+
+/**
  * Checks the job's pinned workflow root, `env.FABRAIK_WORKFLOW_ROOT`: it must be the canonical store path of the
- * commit it names and hold that commit's tree intact. With `drift`, it also refuses when a shared contract in the
- * checkout owning the common directory differs from the pinned commit's. The workflow owner is `cwd`'s repository,
- * or the home where `cwd` is a home job's worktree, as homeJobOf finds it. Throws an Error naming the root and the
- * cause, or the recovery message when no root is recorded.
- * @param {{ env: NodeJS.ProcessEnv, cwd: string, drift: boolean }} options
+ * commit it names and hold that commit's tree intact. A Claude job's root may reach that path through an alias; a
+ * Codex job's must be its exact spelling and no symbolic link. With `drift`, it also refuses when a shared contract of
+ * `runtime`'s jobs in the checkout owning the common directory differs from the pinned commit's. The workflow owner is
+ * `cwd`'s repository, or the home where `cwd` is a home job's worktree, as homeJobOf finds it. Throws an Error naming
+ * the root and the cause, or the recovery message when no root is recorded.
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string, drift: boolean, runtime?: JobRuntime }} options
  * @returns {{ commit: string, root: string }}
  */
-export function verifyJobPin({ env, cwd: at, drift }) {
+export function verifyJobPin({ env, cwd: at, drift, runtime = 'claude' }) {
   const root = env.FABRAIK_WORKFLOW_ROOT;
   if (root === undefined || root === '') throw new Error('this job has no recorded workflow version; resume it through the coordinator');
   const cwd = homeJobOf(at)?.home ?? at;
   const common = commonDir(cwd);
   const commit = basename(root);
   const canonical = join(common, STORE, commit);
-  /** @type {boolean} */
-  let same;
-  try {
-    same = COMMIT_ID.test(commit) && realpathSync(root) === realpathSync(canonical);
-  } catch (error) {
-    throw new Error(`${root}: cannot resolve the workflow root or ${canonical} (${/** @type {Error} */ (error).message})`);
+  if (runtime === 'codex') {
+    requireExactPin(root, canonical);
+  } else {
+    /** @type {boolean} */
+    let same;
+    try {
+      same = COMMIT_ID.test(commit) && realpathSync(root) === realpathSync(canonical);
+    } catch (error) {
+      throw new Error(`${root}: cannot resolve the workflow root or ${canonical} (${/** @type {Error} */ (error).message})`);
+    }
+    if (!same) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
   }
-  if (!same) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
   verifyWorkflowSnapshot({ cwd, commit, dir: root });
   if (drift) {
-    const drifted = workflowDrift({ cwd, commit, root: dirname(common) });
+    const drifted = workflowDrift({ cwd, commit, root: dirname(common), runtime });
     if (drifted.length > 0) throw new Error(`${root}: the integration checkout's ${drifted.join(', ')} differ from ${commit}`);
   }
   return { commit, root };
