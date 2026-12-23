@@ -523,7 +523,7 @@ test("a view's Close is the x icon labelled Close overlay, with the tooltip Clos
     assert.equal(close.length, 1, `${view.name}: one control is labelled Close overlay`);
     assert.deepEqual([...walk(close[0])].map(([node]) => node).filter((node) => node.kind === 'svg').map((node) => node.path),
       ['mods/workspace-chrome/x.svg'], `${view.name}: Close is the x icon`);
-    assert.equal(nameOf(close[0]), '', `${view.name}: Close shows no word`);
+    assert.equal(nameOf(close[0]), 'Esc', `${view.name}: Close draws Esc and no word`);
     assert.equal(tooltipOf(close[0]), 'Close (Esc)', `${view.name}: Close carries the tooltip Close (Esc)`);
   }
 });

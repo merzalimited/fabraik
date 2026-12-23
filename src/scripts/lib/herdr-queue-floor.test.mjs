@@ -8,7 +8,7 @@ import { terminalList, element, called, isDisabled, loadPanel, flatText, walk, b
   selectCard, itemScene, selectedScene, DELIVER_VERSION, waitingMenu, SINGLE_QUESTION, MULTI_QUESTION, herdrAgent, READ_IN_DECISIONS, commandsRun,
   inboxScene, FLOOR, FLOOR_ID, UNREADABLE_ENTRY, floorBoard, floorCard, herdrTab, herdrSpace, herdrPane, localTime, NOON_12TH, floorScene,
   inColumnOrder, floorRows, floorGrid, floorTileFace, floorTiles, tooltipOf, colourOf, sizeOf, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS,
-  sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
+  sheetCache, nodeWithId, iconPaths, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
   CODEX, KNOWN_AGENTS, decisionsAgentScene, boardCard, titleOf, boardScene, lastCall, declared, MOVED_TO_READY, moveCache, MOCKUP, MOCKUP_SHADES,
   GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
@@ -183,6 +183,30 @@ test('Esc, Close and a press outside each close the Floor sheet and give focus b
   }
   assert.deepEqual(host.runs, [], 'the sheet runs no Herdr command');
   assert.ok(onlyRefreshes(host), 'the sheet runs no queue command but a refresh');
+});
+
+// new behaviour
+test('the overlay and the side sheet close through one x Esc control that draws no Close word', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await loadPanel(OK, { ...FLOOR, overlay: 'overlay-7' });
+  host.setCache(sheetCache(SHEET_CARDS));
+  await host.panel.load();
+  await host.click(cardTileOf(host.render(), 2));
+  const tree = host.render();
+  const header = () => named(host.render(), 'Close overlay');
+  const sheet = () => nodeWithId(host.render(), SHEET_CLOSE_ID);
+  for (const [name, control] of Object.entries({ "the view header's Close": header(), "the sheet's Close": sheet() })) {
+    assert.deepEqual(iconPaths(control), ['mods/workspace-chrome/x.svg'], `${name} is the x icon`);
+    assert.equal(nameOf(control), 'Esc', `${name} draws Esc`);
+    assert.equal(tooltipOf(control), 'Close (Esc)', `${name} carries the tooltip Close (Esc)`);
+  }
+  assert.ok(!strings(tree).includes('Close'), 'no Close word is drawn');
+  assert.equal(labelOf(sheet()), 'Close', "the sheet's control is named Close");
+  await host.click(sheet());
+  assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, "the sheet's control closes the sheet");
+  assert.deepEqual(host.closedOverlays, [], 'and leaves the overlay open');
+  await host.click(header());
+  assert.deepEqual(host.closedOverlays, ['overlay-7'], "with the sheet closed, the view header's control closes the overlay");
 });
 
 test('a Floor sheet whose card is no longer drawn gives focus back to the Floor when it closes', async (t) => {
