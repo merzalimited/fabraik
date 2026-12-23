@@ -871,6 +871,32 @@ else {
   assert.equal(drifted.status, 1, drifted.stdout + drifted.stderr);
   workerRefusal(drifted.stdout.trimEnd().split('\n'), 'checkout', 'a worker one commit ahead');
 
+  // The worker clone holds each removed object, so a read allowed to fetch would add it and pass this check.
+  git(root, 'remote', 'add', 'origin', disk);
+  git(root, 'config', 'core.repositoryFormatVersion', '1');
+  git(root, 'config', 'extensions.partialClone', 'origin');
+  git(root, 'config', 'remote.origin.promisor', 'true');
+  const store = join(root, '.git', 'objects');
+  const stored = () => readdirSync(store, { recursive: true }).sort();
+  const driftedCalls = hcCalls().length;
+  for (const [row, object] of [
+    ['the project list missing from a partial clone', git(root, 'rev-parse', 'HEAD:.agents/home-projects.json')],
+    ['the reviewed commit missing from a partial clone', commit],
+  ]) {
+    const file = join(store, object.slice(0, 2), object.slice(2));
+    const held = join(dirname(root), 'held-object');
+    renameSync(file, held);
+    const before = stored();
+    const incomplete = run(command);
+    // A fetched object arrives in a pack, so the whole store is compared.
+    assert.deepEqual(stored(), before, `${row}: the check fetched an object into the coordinator's Home`);
+    assert.ok(!existsSync(file), row);
+    assert.equal(incomplete.status, 1, `${row}: ${incomplete.stdout}${incomplete.stderr}`);
+    workerRefusal(incomplete.stdout.trimEnd().split('\n'), 'home', row);
+    assert.equal(hcCalls().length, driftedCalls, `${row}: an incomplete Home reaches no worker`);
+    renameSync(held, file);
+  }
+
   assert.deepEqual(hcCalls().filter((line) => !allowed.includes(line)), []);
   assert.deepEqual(calls().filter(({ tool }) => tool === 'herdr-app'), []);
   assert.deepEqual([...new Set(calls().filter(({ tool }) => tool === 'gh').map(({ args }) => args.join(' ')))].sort(),
@@ -906,6 +932,13 @@ test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does
         pinGit(home, 'commit', '--allow-empty', '-m', 'Unreviewed');
         pinGit(worker, 'fetch', '--quiet', home, 'main');
         pinGit(worker, 'merge', '--quiet', '--ff-only', 'FETCH_HEAD');
+      }],
+      ['an entry the reviewed list keeps local', 'entry', ({ home }) => {
+        const list = join(home, '.agents', 'home-projects.json');
+        const { projects: [entry] } = JSON.parse(readFileSync(list, 'utf8'));
+        writeFileSync(list, JSON.stringify({ projects: [{ ...entry, coordinated: false }] }));
+        pinGit(home, 'commit', '--quiet', '-m', 'Local only', '--', '.agents/home-projects.json');
+        pinGit(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
       }],
       ['the reviewed commit on another branch', 'checkout', ({ worker }) => { pinGit(worker, 'switch', '--quiet', '-c', 'other'); }],
       ['a common directory elsewhere', 'checkout', ({ folder, worker }) => {
@@ -1020,6 +1053,17 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
   assert.deepEqual(ready.printed.map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit: OID }]);
   assert.equal(ready.status, 0);
 
+  const sshOrigin = workerReply('ssh://ghp_fixture@github.com/Enrolled-Owner/enrolled.git\n');
+  const overSsh = judge({ replies: { [pushOrigin]: sshOrigin, [fetchOrigin]: sshOrigin } });
+  assert.equal(overSsh.status, 0, overSsh.printed.join('\n'));
+  assert.deepEqual(overSsh.lookups, [[...REPOSITORY_LOOKUP, ENROLLED_ORIGIN]], "the worker's own origin text never reaches the local gh");
+
+  // The Home asked for holds a literal replacement character where the worker's Git prints the byte 0xff, which is not UTF-8.
+  const UNDECODABLE_HOME = '/Users/worker/Home\ufffd';
+  const UNDECODABLE_CLONE = `${UNDECODABLE_HOME}/projects/enrolled`;
+  const [undecodableProbe, undecodablePush, undecodableFetch] = productReads(UNDECODABLE_HOME);
+  const undecodableReply = (text) => workerReply('', { stdout: Buffer.from(text.replaceAll('\ufffd', '\xff'), 'latin1').toString('base64') });
+
   const nodeReply = (reply) => ({ replies: { 'node --version': workerReply(NODE, reply) } });
   /** @type {[string, string, WorkerFacts, RegExp?][]} */
   const rows = [
@@ -1037,6 +1081,8 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     ['no Claude Code', 'claude', { replies: { 'claude --version': hcRun('', 1, HOSTILE) } }],
     ['Git 2.44', 'git', { replies: { 'git --version': workerReply('git version 2.44.4\n') } }],
     ['Node.js 26.13.0', 'node', { replies: { 'node --version': workerReply('v26.13.0\n') } }],
+    ['a prerelease of the lowest Node.js', 'node', { replies: { 'node --version': workerReply('v26.13.1-pre\n') } }],
+    ['a release candidate of the lowest Git', 'git', { replies: { 'git --version': workerReply('git version 2.45.0.rc1\n') } }],
     ['a version reply that names no version', 'node', { replies: { 'node --version': workerReply(HOSTILE) } }],
     // Each of these replies carries an acceptable version, so only the named field can refuse it.
     ['hc exit 1', 'node', { replies: { 'node --version': { ...workerReply(NODE), status: 1, stderr: HOSTILE } } }],
@@ -1046,6 +1092,13 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     ['a command that timed out', 'node', nodeReply({ timed_out: true, stderr: HOSTILE })],
     ['truncated output', 'node', nodeReply({ truncated: true, stderr: HOSTILE })],
     ['output that is not base64', 'node', nodeReply({ stdout: `!${Buffer.from(NODE).toString('base64')}` })],
+    ['a Home path that is not UTF-8', 'checkout', { workerHome: UNDECODABLE_HOME, projects: [{ ...listed, path: UNDECODABLE_CLONE }], replies: {
+      [homeProbe(UNDECODABLE_HOME)]: undecodableReply(`${UNDECODABLE_HOME}\n${UNDECODABLE_HOME}/.git\n${UNDECODABLE_HOME}/.git\n${OID}\nrefs/heads/main\n`),
+      [homeStatus(UNDECODABLE_HOME)]: soundReplies[homeStatus(WORKER_HOME)],
+      [undecodableProbe]: undecodableReply(`${UNDECODABLE_CLONE}\n${UNDECODABLE_CLONE}/.git\n${UNDECODABLE_CLONE}/.git\n`),
+      [undecodablePush]: soundReplies[pushOrigin],
+      [undecodableFetch]: soundReplies[fetchOrigin],
+    } }],
     ['a changed file', 'clean', { replies: { [homeStatus(WORKER_HOME)]: workerReply(` M ${HOSTILE}\0`) } }, /has changes/],
     ['a status warning with no change', 'clean', { replies: { [homeStatus(WORKER_HOME)]: workerReply('', { stderr: `warning: could not open directory '${HOSTILE}/': Permission denied\n` }) } },
       /could not be read completely/],
@@ -1066,4 +1119,20 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     for (const text of ['wire-leak', 'ghp_fixture', '\u001b']) assert.ok(!cause.includes(text), `${row}: the cause prints the worker's text; ${printed[0]}`);
     if (row === 'another origin') assert.deepEqual(lookups, [], 'an origin that does not match is never looked up on GitHub');
   }
+});
+
+// new behaviour: card #608. Oracle: the command's documented usage. Each malformed shape changes one thing in a valid one.
+test('check-worker arguments: only the documented order, valid names and a normalized absolute Home are accepted', () => {
+  assert.equal(typeof coordinatorModule.parseWorkerCheck, 'function');
+  const words = (project, machine, home) => ['--project', project, '--machine', machine, '--home', home];
+  assert.deepEqual(coordinatorModule.parseWorkerCheck(words('enrolled', 'worker', '/Users/worker/Worker Home')),
+    { project: 'enrolled', machine: 'worker', workerHome: '/Users/worker/Worker Home' });
+  for (const malformed of [
+    ['--project', 'enrolled', '--machine', 'worker'],
+    ['--machine', 'worker', '--project', 'enrolled', '--home', '/srv/home'],
+    [...words('enrolled', 'worker', '/srv/home'), 'extra'],
+    words('enrolled\nother', 'worker', '/srv/home'),
+    ...['a/b', '-x'].map((machine) => words('enrolled', machine, '/srv/home')),
+    ...['relative', '/', '/a/../b', '/a/', '/a\nb'].map((home) => words('enrolled', 'worker', home)),
+  ]) assert.equal(coordinatorModule.parseWorkerCheck(malformed), undefined, JSON.stringify(malformed));
 });
