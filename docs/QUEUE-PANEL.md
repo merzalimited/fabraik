@@ -15,10 +15,16 @@ stay as they are. The Inbox reads Herdr's live agent list and the saved queue. N
 with a verified pending question, with the waiting menu and its answers. A question that was not delivered says so and
 offers Dismiss where it can no longer be answered. After the sessions, Needs you shows each open weekly retro as a card with "Open in Decisions", where you
 answer it. The remaining working sessions appear under
-Running. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
+Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
-`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker only when you press Refresh, and never on a timer.
+`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker only when you press Refresh, and never on a timer. Once a minute, while the window shows, it redraws, so the
+running times stay true, and reads nothing.
+
+A running job's bar has four steps: Started, Building, Proof ready and Merging. It shows the furthest one that the card's
+column or the job's own delivery report gives, and never moves back during a run, so a job whose delivery was withdrawn
+can still read Merging. A row reads "Step not read" where the job's labels cannot be read, or where neither they nor the
+saved queue give a step. "Card title not read" means the saved queue has no readable board holding that card.
 
 The Inbox's header reads "<n> need you", counting the sessions and retros that wait, or "Inbox". Its dot is in the
 blocked colour while something waits and in the done colour while nothing does. It is in the idle colour while nothing is

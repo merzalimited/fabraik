@@ -109,24 +109,24 @@ tint of one or a text shade of one.
 | Role | Use |
 |---|---|
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows; the "Esc" keycap's background |
-| `surface` | The Inbox header's background, a compact Needs you card's, a Retro card's, an option tile's and the header's close control's background; the outline of a digest line at rest |
-| `foreground` | Text, including the Inbox hero, a Retro card's title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
-| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program, a section count, a ghost control's text or icon at rest, the empty Needs you line, the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, and a Handled or Running heading and its count |
-| `dim` | A disabled control, a disabled send control's icon included; a wait time and the no-Undo line of a Handled row |
+| `surface` | The Inbox header's background, a compact Needs you card's, a Retro card's, a Running row's, an option tile's and the header's close control's background; the outline of a digest line at rest |
+| `foreground` | Text, including the Inbox hero, a Retro card's title, a Running row's space, tab, card number and card title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile and of a focused digest line; a ghost control's text under the pointer |
+| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program icon or name, its step word, "Step not read" and "Card title not read", a section count, a ghost control's text or icon at rest, the empty Needs you line, the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, and a Handled or Running heading and its count |
+| `dim` | A disabled control, a disabled send control's icon included; a wait time, a Running row's duration and the no-Undo line of a Handled row |
 | `raised` | Background of a Needs you card with an ask and of a card drawn whole |
 | `popover` | Background of a card's response footer band |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with the alpha `a6`, 65 percent, appended |
-| `selected` | The Inbox button while the Inbox is open |
-| `border` | Outline of a Needs you card, a Retro card, the header's close control and its keycap, a detail well, an option tile, a card drawn whole, a receipt; the digest strip's upper edge, the Inbox header's bottom edge, a section heading's and each Handled and Running row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
-| `accent` | The chip tint of a suggested card's chip; a focused main answer's background and outline |
+| `selected` | The Inbox button while the Inbox is open; the later steps of a Running row's bar |
+| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, a card drawn whole, a receipt; the digest strip's upper edge, the Inbox header's bottom edge, a section heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
+| `accent` | The chip tint of a suggested card's chip; the Merging step of a Running row's bar; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
 | `blocked` | The hero's dot while something waits; the header's Refresh icon, in its text shade, after a failed read; the bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
-| `working` | The header's Refresh icon, in its text shade, while a read runs; a Running row's dot; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
+| `working` | The header's Refresh icon, in its text shade, while a read runs; a Running row's spinner and the current step of its bar before Merging; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
 | `hover` | Background of an outlined, ghost or send control, of an option tile and of a digest line, under the pointer |
 | `idle` | The hero's dot while nothing is known to wait and the panel cannot tell |
-| `done` | The hero's dot while nothing waits; the bar and pill of an Awaiting your yes card; the chip tint of a merge's chip and of the New chip on an unseen merge; a Handled row's check; the digest's marker bar |
+| `done` | The hero's dot while nothing waits; the bar and pill of an Awaiting your yes card; the chip tint of a merge's chip and of the New chip on an unseen merge; a Handled row's check; the passed steps of a Running row's bar; the digest's marker bar |
 | `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and, as its faint tint, its fill |
 
 A chip's fill is its role's chip tint and its outline is that same tint; its text is the role's text shade, which reaches 4.5:1 on the tint, so the kind shows through the tint and the words, never the role colour as text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
@@ -154,7 +154,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | Ghost control | At least 24 by 24; 8 horizontal padding; 6 radius; a 1 px outline; text 12 |
 | Section heading | The name at 12.5 semibold and the count in monospace 11 at the right; 2 at the sides, 6 below |
 | Handled row | 4 at the sides, 8 above and below; 6 between its first line's parts, whose check is 14; 3 between its lines; later lines indented 20; receipt 12; the no-Undo line 11.5 |
-| Running row | 4 at the sides, 6 above and below; 8 between its parts; a 6 dot; text 12.5 |
+| Running row | 7 radius; 10 at the sides, 8 above and below; 6 between its lines and between the parts of its first; 8 above each row; a 13 spinner and a 13 program icon; the space 12.5 semibold; the card title 12 medium; four equal segments 4 high, 2 radius, 3 apart; the step word and the duration 11 |
 
 ### Component patterns
 
@@ -228,10 +228,22 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   not a card. Its first line is a 14 check in `done`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
   receipt, any problem line, and the `dim` no-Undo reason. It has no Open control. A section heading is the name at 12.5 semibold in `muted` with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
-- A Running row is flat on `canvas` over a `border` bottom edge: a 6 `working` dot, "<space>, <tab>" in semibold
-  `foreground`, the program in `muted` cut when too long, and a ghost "Open". A Running row offers no answers: a
-  working session whose question can be answered or was not delivered is in Needs you instead. A Running section with no session is not
-  drawn.
+- A Running row is a box on `surface` in a `border` outline. Its first line holds a spinner in `working`, where the
+  session runs in semibold `foreground`, the program marked as on a Needs you card's meta line, and a ghost "Open" at
+  the right. A job's row names its space, then "#<card>" in monospace; any other session's row reads "<space>, <tab>"
+  and has no other line.
+  - A job's row then holds its card's title, cut short, the bar of its step, and a last line with the step's word in
+    `muted` at the left and how long the run has gone on in monospace `dim` at the right: "under 1m", "42m" or
+    "3h 12m", named "Running for <duration>".
+  - The bar is a native progress bar named "Step <n> of 4, <word>", drawn as four segments: passed steps in `done`, the
+    current one in `working`, or in `accent` at Merging, and later ones in `selected`. The step is the furthest that the
+    card's column and the job's delivery label give: Started; Building, for In progress; Proof ready, for Awaiting push
+    or a delivery that waits or stopped; Merging, for In review or a pull request that is open or merged. It never moves
+    back within one run, so a job whose delivery was withdrawn can still read Merging; a new run starts over.
+  - A job's labels are text any program can set. Each is checked for shape, and only the card number, the step's word and
+    the duration are drawn from them.
+  - A Running row offers nothing but Open: a working session whose question can be answered or was not delivered is in
+    Needs you instead. A Running section with no session is not drawn.
 - Decisions, Floor, Board and Settings open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
   and a view opened while another shows takes its place. The Inbox's Decisions, Floor, Board and Settings controls, its Open in Decisions and Read it in Decisions, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its view buttons switch between the
@@ -347,7 +359,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   in the same form; a sent one leaves its receipt, as above. A draft kept for a question the
   queue has changed reads "This question changed; your draft was cleared." above the new box.
 - Colour never carries meaning alone. A problem line starts with its label, "Problem:", "Proof missing:", "Refresh
-  failed:", "Clear failed:", "Waiting menus unread:", "<button> failed:", "Queue cache unreadable:",
+  failed:", "Clear failed:", "Waiting menus unread:", "Job steps not read:", "<button> failed:", "Queue cache unreadable:",
   "<folder> card <number> cannot be read:", "Merges not read for" or "Not read:", and says the cause and, where there is
   one, the next step.
 - The digest is a strip on a `border` upper edge at the foot of the Decisions view's detail pane. Its heading "Merged in the last day" is followed by a muted note on how stale the digest
@@ -368,10 +380,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   open every control beneath it, an answer box included, takes no press and no Tab, and no key reaches the panel. Where
   a repository's digest was not read, the digest shows it as a problem line naming the repository folders: "Merges not
   read for <folders>" in place of the empty-digest line, or "Not read: <folders>" after the digest lines.
-- Motion is the merge sheet's slide, as on the Floor.
+- Motion is the merge sheet's slide, as on the Floor, and a spinner, which turns once every 900 ms on each Running row
+  and while an answer is sent.
+- The Inbox redraws once a minute while Herdr's window shows, so a Running row's duration stays true. That redraw reads
+  nothing.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. The one exception is the `dim` middle dot
   between the three counts of the views' top bar. Monospace sets only the Inbox's anchors, its header's "Esc" keycap,
-  its permission well, its section counts, a Handled row's reference and, in the views, the parts
+  its permission well, its section counts, a Handled row's reference, a Running row's card number and duration and, in the views, the parts
   [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) names.
 
 ### States
@@ -390,6 +405,10 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An ask the owner answered | It leaves Needs you and the header count, and shows in Handled with its receipt and, where allowed, Undo; a blocked session's answered ask also leaves Herdr's agent order, and a working session whose question was answered stays a Running row, so in that order |
 | An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you |
 | No Handled item | No Handled section |
+| A running job whose labels do not say which run it is | A Running row with "<space>, <tab>", Open and "Step not read", with no card, title, bar or duration |
+| A running job whose delivery label cannot be read | Its card, title and duration, with the step its run last reached, else "Step not read" and no bar |
+| A running job whose card is on no board the saved queue could read | "Card title not read" in place of the title, with the step its delivery label gives, else "Step not read" and no bar |
+| A terminal list that could not be read | "Job steps not read: <cause>" as a problem line, and each Running row with its space, tab, program and Open alone |
 | A deliver menu whose asked version is not the saved card's | A single-question menu: each choice but "Yes, deliver" and the control "Read it in Decisions" in the row, with the muted line under the row. A menu of several questions: no choice, the control "Read it in Decisions" alone, with the muted line above it. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
 | An approval the queue cannot record | Its choice drawn off in `dim`, never solid or preferred, and the muted line "This approval cannot be recorded: <cause>" first in its footer |
 | Waiting menus that could not be read | "Waiting menus unread: <cause>" as a problem line (its label leads it), above the sessions, which are still shown |

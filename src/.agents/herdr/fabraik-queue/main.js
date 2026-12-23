@@ -1,5 +1,6 @@
 // The Fabraik queue panel. Its inbox draws blocked sessions and working Codex and Antigravity sessions with verified pending questions
-// and the saved queue's open weekly retros under Needs you, and other working sessions under Running. Open selects the session's space, tab and pane. The inbox
+// and the saved queue's open weekly retros under Needs you, and other working sessions under Running, a job there with its card,
+// the furthest of its four steps and how long it has run, read from its terminal's labels and the saved queue. Open selects the session's space, tab and pane. The inbox
 // reads `queue.mjs menus` with Herdr's terminal list at start-up, when ask files change and when a session enters or leaves
 // an answerable state, never on a timer; it reads the tracker only at a press of its Refresh control. A deliver menu offers its yes only where the saved queue
 // `queue.mjs refresh` wrote holds the decision card of the version its job asked about, else the control that opens
@@ -7,7 +8,8 @@
 // tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
-// clock times, which stay true with no timer. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
+// clock times, which stay true with no timer. The panel's one timer redraws it each minute while the window shows, for how
+// long each job has run, and reads nothing. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
 // a view draws is a button that opens its merge's sheet, which shows at once the report `queue.mjs report`
@@ -44,9 +46,9 @@
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, InputState, Input, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, InputState, Input, Progress, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
+import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings, window as appWindow } from "herdr";
 
 // Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once.
 const EXEC_OPTIONS = { timeout: 600000 };
@@ -994,6 +996,53 @@ function claimProgram(claim, programs) {
   return typeof program.name === "string" && program.name.trim() !== "" ? program : { ...program, name: claim.runtime };
 }
 
+// A job's four steps in order, and the step each board column and each phase of its delivery label puts it at. A card in any
+// other column has started and no more.
+const JOB_STEPS = ["Started", "Building", "Proof ready", "Merging"];
+const COLUMN_STEPS = new Map([["In progress", 2], ["Awaiting push", 3], ["In review", 4]]);
+const PHASE_STEPS = new Map([["waiting", 3], ["stopped", 3], ["open", 4], ["merged", 4]]);
+const RUN_START = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+// The phase a job's delivery label names: "" where the label is absent or blank, null where it cannot be read.
+function deliveryPhase(label) {
+  if (label === undefined || label === "") return "";
+  try {
+    const phase = JSON.parse(label)?.phase;
+    return PHASE_STEPS.has(phase) ? phase : null;
+  } catch {
+    return null;
+  }
+}
+
+// The job a terminal's labels name, null where the terminal runs none. Any program can set a label, so each is checked for
+// shape: `{ unread: true }` where the labels, the card or the run's start cannot be read, and a null `phase` where only the
+// delivery label cannot.
+/** @returns {{ unread: true } | { unread?: undefined, card: string, runStart: string, phase: string | null } | null} */
+function jobRun(terminal, now) {
+  if (terminal === undefined) return null;
+  const { labels } = terminal;
+  if (typeof labels !== "object" || labels === null || Array.isArray(labels)) return { unread: true };
+  if (labels["fabraik.role"] !== "job") return null;
+  const card = labels["fabraik.card"];
+  const runStart = labels["fabraik.runstart"];
+  if (typeof card !== "string" || !/^[1-9]\d*$/.test(card)) return { unread: true };
+  if (typeof runStart !== "string" || !RUN_START.test(runStart) || !(Date.parse(runStart) <= now)) return { unread: true };
+  return { card, runStart, phase: deliveryPhase(labels["fabraik.delivery"]) };
+}
+
+// The furthest step a job's board column (undefined where its card was not read) and its phase put it at, or null where
+// neither gives one.
+function jobStep(column, phase) {
+  return Math.max(column === undefined ? 0 : COLUMN_STEPS.get(column) ?? 1, PHASE_STEPS.get(phase) ?? 0) || null;
+}
+
+// How long a run has gone on: "under 1m", "42m" or "3h 12m".
+function runDuration(runStart, now) {
+  const minutes = Math.floor((now - Date.parse(runStart)) / 60000);
+  if (minutes < 1) return "under 1m";
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
 const UNKNOWN_AGENT = { name: "Agent unknown", icon: null };
 
 // The program the newest claim of an item's card names, from the cache's boards; "Agent unknown" where the read gives none:
@@ -1036,6 +1085,18 @@ function agentMark(program, colour, size) {
   if (!program.icon) return agentWord(program, colour);
   return div().flex_none().accessibility_label(program.name).tooltip(program.name).child(programIcon(program, colour, size));
 }
+
+// Where a session runs, then its program: Herdr's 13 icon, or its name in words where Herdr gives no icon.
+const sourceLine = (t, program, source) => h_flex().min_w(0).items_center().text_color(t.muted)
+  .when(Boolean(program.icon), (el) => el.gap(6)).child(source)
+  .children(program.icon ? [agentMark(program, t.muted, 13)] : [", ", program.name]);
+
+// A job's bar: four equal segments, the passed steps in done, the current one in working, or in accent at the last, and the
+// later ones in selected, announced as "Step 2 of 4, Building".
+const stepBar = (t, id, step) => Progress.new(id).value(step * 100 / JOB_STEPS.length).w_full()
+  .accessibility_label(`Step ${step} of ${JOB_STEPS.length}, ${JOB_STEPS[step - 1]}`)
+  .child(h_flex().w_full().gap(3).children(JOB_STEPS.map((_name, at) => div().flex_1().h(4).rounded(2)
+    .bg(at + 1 < step ? t.done : at + 1 > step ? t.selected : step === JOB_STEPS.length ? t.accent : t.working))));
 
 // Why a project's Floor row or Board cannot draw its cards, or null where it can.
 function boardCause(board) {
@@ -1768,15 +1829,23 @@ export default class Queue extends View {
       if (props()?.fresh !== true && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
       else this.refresh(cx);
     });
+    // The furthest step each Running job has reached, by its terminal's address, with the start of the run it belongs to.
+    /** @type {Map<string, { runStart: string, step: number }>} */
+    this.steps = new Map();
+    // The panel's minute redraw, null in the other views.
+    /** @type {{ cancel(): void } | null} */
+    this.minute = null;
     if (this.view === "panel") {
       this.watchAsks(cx);
       this.watchCache(cx);
+      this.minute = cx.timer.every(60000, (cx) => { if (appWindow()?.visible) cx.notify(); });
     }
   }
 
   async close() {
     this.closed = true;
     for (const watch of this.watches) watch.cancel();
+    this.minute?.cancel();
   }
 
   // A second request during a read runs after it, to observe a change the first request might have missed.
@@ -5056,10 +5125,7 @@ export default class Queue extends View {
     const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
       .child(open);
-    const { program } = agent;
-    const meta = h_flex().min_w(0).flex_wrap().items_center().text_size(12).text_color(t.muted)
-      .when(Boolean(program.icon), (el) => el.gap(6)).child(source)
-      .children(program.icon ? [agentMark(program, t.muted, 13)] : [", ", program.name]);
+    const meta = sourceLine(t, agent.program, source).flex_wrap().text_size(12);
     const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden().text_size(12.5)
       .child(div().flex_none().w(3).bg(t[role]));
     if (ask === undefined) {
@@ -5108,13 +5174,64 @@ export default class Queue extends View {
     }
   }
 
-  // A Running row: the working dot, the session's space and tab, its program muted, and Open.
-  runningLine(t, agent) {
-    return h_flex().w_full().items_center().gap(8).px(4).py(6).border_b(1).border_color(t.border).text_size(12.5)
-      .child(div().flex_none().size(6).rounded(3).bg(t.working))
-      .child(div().min_w(0).truncate().font_semibold().text_color(t.foreground).child(`${agent.space_name}, ${agent.tab_name}`))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(agent.program.name))
-      .child(this.goControl(t, agent));
+  // The saved queue's card `number` of the one project the local space `id` opens, undefined where none is read.
+  spaceCard(id, number) {
+    const space = spaces().find((entry) => entry.id === id && entry.machine === null);
+    if (space === undefined) return undefined;
+    const boards = this.state.kind === "read" && Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [];
+    const matches = boards.filter((board) => isProject(board) && [board.repository, board.folder].includes(space.folder));
+    return matches.length === 1 && boardCause(matches[0]) === null ? matches[0].cards.find((card) => String(card.card) === number) : undefined;
+  }
+
+  // The job a Running row draws, as `jobRun` reads it, with its card's title, its step and its duration. The step is the
+  // furthest its run has reached, since the coordinator blanks the delivery label before it writes the next phase; a
+  // delivery label that cannot be read leaves the step as it was.
+  runningJob(agent, terminal) {
+    const now = Date.now();
+    const job = jobRun(terminal, now);
+    if (job === null || job.unread) return job;
+    const card = this.spaceCard(agent.space, job.card);
+    const kept = this.steps.get(agent.address);
+    const reached = kept?.runStart === job.runStart ? kept.step : null;
+    const step = job.phase === null ? reached : Math.max(reached ?? 0, jobStep(card?.column, job.phase) ?? 0) || null;
+    if (step !== null) this.steps.set(agent.address, { runStart: job.runStart, step });
+    return { card: job.card, title: card?.title, step, duration: runDuration(job.runStart, now) };
+  }
+
+  // The job of each Running session, null for one that is no job, and why the terminal list, which names them, was not read.
+  // The step kept for a terminal that is gone is dropped.
+  runningJobs(running) {
+    let listed;
+    try {
+      listed = new Map(terminals().map((terminal) => [terminal?.address, terminal]));
+    } catch (error) {
+      return { jobs: running.map(() => null), cause: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
+    }
+    for (const address of this.steps.keys()) if (!listed.has(address)) this.steps.delete(address);
+    return { jobs: running.map((agent) => this.runningJob(agent, listed.get(agent.address))), cause: null };
+  }
+
+  // A Running row, which offers nothing but Open: the spinner, where the session runs and its program; for a job, its space
+  // and card, then the card's title, the bar of its step, and the step beside how long it has run. A job whose labels do not
+  // say which run it is keeps its space and tab and says its step is not read.
+  runningLine(t, agent, job) {
+    const known = job !== null && !job.unread;
+    const place = div().min_w(0).truncate().font_semibold().text_color(t.foreground);
+    const source = known
+      ? h_flex().min_w(0).overflow_hidden().gap(6).child(place.child(agent.space_name)).child(monoSpan(`#${job.card}`).flex_none().text_color(t.foreground))
+      : place.child(`${agent.space_name}, ${agent.tab_name}`);
+    const step = known ? job.step : null;
+    return v_flex().w_full().mt(8).px(10).py(8).gap(6).rounded(7).bg(t.surface).border_1().border_color(t.border).text_size(12.5)
+      .child(h_flex().w_full().items_center().gap(6)
+        .child(svg(SPINNER).size(13).flex_none().text_color(t.working).spin(900))
+        .child(sourceLine(t, agent.program, source).flex_1())
+        .child(this.goControl(t, agent)))
+      .when(known, (el) => el.child(div().w_full().min_w(0).truncate().text_size(12).font_medium()
+        .text_color(job.title === undefined ? t.muted : t.foreground).child(job.title ?? "Card title not read")))
+      .when(step !== null, (el) => el.child(stepBar(t, `fabraik-queue-step-${agent.address}`, step)))
+      .when(job !== null, (el) => el.child(h_flex().w_full().justify_between().items_center().gap(8).text_size(11).text_color(t.muted)
+        .child(step === null ? "Step not read" : JOB_STEPS[step - 1])
+        .when(known, (line) => line.child(monoSpan(job.duration).flex_none().text_color(t.dim).accessibility_label(`Running for ${job.duration}`)))));
   }
 
   // What the header and the list draw: the sessions that need the owner, with the open retros, those whose ask is handled and
@@ -5181,7 +5298,8 @@ export default class Queue extends View {
     setAgentOrder([...needs.map(({ agent }) => agent), ...running].map((agent) => agent.address));
     const empty = unreadProjects ? `No session needs you. ${running.length} running. Some projects were not read.`
       : `Nobody needs you. ${running.length} running.`;
-    // A Handled or Running section: its heading with its count at the right, over its flat rows.
+    const { jobs, cause } = this.runningJobs(running);
+    // A Handled or Running section: its heading with its count at the right, over its rows.
     const section = (name, rows) => v_flex()
       .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
         .child(div().text_size(12.5).font_semibold().text_color(t.muted).child(name))
@@ -5193,11 +5311,12 @@ export default class Queue extends View {
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
       ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
+      ...(cause !== null && running.length > 0 ? [problemLine(t, `Job steps not read: ${cause}`)] : []),
       ...(waiting === 0 && (unreadable > 0 || this.state.kind === "unreadable") ? [] : [v_flex().gap(12)
         .children(waiting === 0 ? [mutedLine(t, empty)]
           : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...retros.map((item) => this.retroCard(t, item))])]),
       ...(handled.length === 0 ? [] : [section("Handled", handled.map(({ ask }) => this.handledRow(ask, t)))]),
-      ...(running.length === 0 ? [] : [section("Running", running.map((agent) => this.runningLine(t, agent)))]),
+      ...(running.length === 0 ? [] : [section("Running", running.map((agent, at) => this.runningLine(t, agent, jobs[at])))]),
     ];
   }
 

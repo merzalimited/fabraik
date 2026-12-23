@@ -2,7 +2,7 @@
 
 The Inbox is the Fabraik Queue panel's home view. It opens in the panel area of the `fabraik` layout and lists the
 sessions that need the owner and the open weekly retros as cards on a recessed list, then the answered asks under Handled
-and the sessions running as flat rows. Its header holds the icon buttons that open the other views, Refresh and Close.
+as flat rows and the running sessions under Running as boxes. Its header holds the icon buttons that open the other views, Refresh and Close.
 
 ## Sub-features
 
@@ -18,6 +18,8 @@ and the sessions running as flat rows. Its header holds the icon buttons that op
 - `inbox.marker`: a Show me first marker question's Needs you card, before and after a read draws its card's merge.
 - `inbox.handled`: the Handled section. Answer a card, see it leave Needs you and appear under Handled with its
   receipt, and press its Undo where one is offered.
+- `inbox.running`: the Running section. A job's row shows its space and card number, its card's title, a bar of four steps,
+  the step's word and how long it has run; any other session's row shows its space and tab. Open is each row's one control.
 - `inbox.problems`: a problem line for each read that failed, such as "Queue cache unreadable: ...", "Waiting menus
   unread: ..." or "Refresh failed: ...".
 
@@ -78,6 +80,23 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   longer counts it, and its Handled row shows the receipt with no Undo, since a sent answer cannot be taken back.
 - Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you
   and its Handled row shows a ghost Undo. Press Undo and the card returns to Needs you.
+- Running (`inbox.running`), on a stand-in board read as [board.md](board.md) describes, whose cards include three In
+  progress. The rows need no agent: each is a sleeping terminal that carries a job's labels and reports itself working.
+  - Write `$R/job.sh`, which holds `printf '\033]7501;state=working:app=claude\007'` and then `sleep 3600`. Take `<time>`
+    from `date -u -d '-42 minutes' +%Y-%m-%dT%H:%M:%SZ`.
+  - Open a space on the stand-in board's folder with `herdr-app do space.new --name running-check --folder <folder>`,
+    then start three terminals with the private environment, each with its own name and card: `hc run --bg --name <name>
+    --cwd <folder> --label fabraik.role=job --label fabraik.card=<n> --label fabraik.runstart=<time> sh $R/job.sh`. The
+    first has no delivery label, the second adds `--label 'fabraik.delivery={"phase":"waiting"}'` and the third adds
+    `--label 'fabraik.delivery={"phase":'`. Give each a pane with `herdr-app do terminal.keep --terminal <terminal>`.
+  - The first row reads Building with one segment passed and the second in the working colour; the second reads Proof
+    ready with two passed; the third reads "Step not read" with no bar. All three show the space, "#<n>", the card's
+    title, a turning spinner, the program's icon, Open and a duration of 42m or a little more. Capture as
+    `<slice>-inbox-running`.
+  - Leave the panel untouched for over a minute and take another `shot`: each duration has grown. Press Open on one row:
+    its terminal takes the keyboard and nothing else changes.
+  - Label text drawn in a row, a bar on the third row or a control besides Open fails the proof. Close with `hc kill
+    <name>` and `hc rm <name>` for each of the three.
 - Paste, with one live session: run it only where the owner has approved a live session for this job, since the
   session runs on the owner's account; otherwise record the Inbox paste and the Decisions toggle as Untested with that
   cause. An Inbox answer box and a waiting menu's choices exist only for a real session whose ask hook writes into the
@@ -108,7 +127,7 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 
 - The stand-in scene in [board.md](board.md) has no native agent, so the Inbox draws no ask. Record the populated Inbox
   and its live contrast as Untested.
-- The default private core runs no agent, so Needs you and Handled are empty unless the drive adds stand-in sessions
-  with saved asks. An answer through a waiting menu writes to a live session and is unverified here: the run cannot
+- The default private core runs no agent, so Needs you, Handled and Running are empty unless the drive adds stand-in
+  sessions, with saved asks for the first two. An answer through a waiting menu writes to a live session and is unverified here: the run cannot
   safely meet a waiting agent without starting one against the live board.
-- "0 running" counts the private core's agents. A higher count means the window is reading another core, so stop.
+- "0 running" counts the private core's agents. A count above the sessions the drive started means the window is reading another core, so stop.
