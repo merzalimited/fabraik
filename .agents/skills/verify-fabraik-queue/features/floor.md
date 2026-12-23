@@ -8,8 +8,8 @@ build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens 
 
 - `floor.read`: the header's "Read at" time, with Refresh and the close control, an x with "Esc".
 - `floor.counts`: the header's view buttons and its waiting, running and merged today counts, as in
-  [decisions.md](decisions.md). Merged today equals the count over the "Merged today" stage, and reads "merged today not
-  read" where that stage shows no count.
+  [decisions.md](decisions.md). Merged today equals the count over the "Merged today" stage, or reads "merged today not
+  read" where that stage shows no count or the read may be missing or repeating a project's merges.
 - `floor.row`: one row per project, named by its folder, with Open board.
 - `floor.tile`: a card's tile under its stage; an In progress card sits under "Building".
 - `floor.sheet`: a tile opens the card's side sheet, and Esc closes it.

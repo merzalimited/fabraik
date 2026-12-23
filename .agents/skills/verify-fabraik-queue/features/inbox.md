@@ -12,7 +12,7 @@ Running as boxes and one Handled today line that opens to the answered asks as f
 - `inbox.hide`: the close control and Esc each hide the panel, and the Inbox button shows it again.
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when nothing waits, or "No session needs you. N running. Some projects were not read." while the saved queue has a
-  problem.
+  problem. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
 - `inbox.retro`: an open weekly retro's card, with "Open in Decisions".
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card, before and after a read draws its card's merge.

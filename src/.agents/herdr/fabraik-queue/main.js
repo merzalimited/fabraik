@@ -244,6 +244,8 @@ const LIT_KINDS = [...TIER_1, "suggested", "failure"];
 const PROJECT_WIDTH = 184;
 const UNREADABLE_ENTRY = "Board unreadable: its board entry is not one this view can read";
 const ORDER_MALFORMED = "the cache's build order is malformed";
+// What stands for the saved queue while it loads and where none is saved.
+const QUEUE_PENDING = { loading: "Reading the queue", absent: "No queue read yet" };
 // A card's version as queue.mjs writes it.
 const CARD_VERSION = /^[0-9a-f]{64}$/;
 const BOARD_ID = "fabraik-queue-board-";
@@ -741,18 +743,20 @@ function waitedText(item) {
   return `waiting since ${isToday(item.askedAt) ? clock(item.askedAt) : datedClock(item.askedAt)}`;
 }
 
+// Whether the time of an ask can be read: a date that is not later than now.
+const askTimeReadable = (at) => Number.isFinite(at) && at <= Date.now() && !Number.isNaN(new Date(at).getTime());
+
 // Why a card's wait time is not drawn as a clock, or null where it is.
 function waitUnread(item) {
   if (item.category !== "menu") return "wait time not recorded";
-  if (!Number.isFinite(item.askedAt) || item.askedAt > Date.now() || Number.isNaN(new Date(item.askedAt).getTime())) return "wait time unreadable";
-  return null;
+  return askTimeReadable(item.askedAt) ? null : "wait time unreadable";
 }
 
 // The same wait as a line whose clock time is monospace.
 const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting since ", item.askedAt) : div().child(waitUnread(item)));
 
 // When a handled ask was asked, which is not when it was answered.
-const askedLine = (at) => (Number.isNaN(new Date(at).getTime()) ? div().child("ask time unreadable") : timeLine("Asked ", at));
+const askedLine = (at) => (askTimeReadable(at) ? timeLine("Asked ", at) : div().child("ask time unreadable"));
 
 // The kind chip, the item's reference and its wait time, which lead a row and an open card.
 function cardHeading(t, item) {
@@ -1037,6 +1041,8 @@ function jobRun(terminal, now) {
   const runStart = labels["fabraik.runstart"];
   if (typeof card !== "string" || !/^[1-9]\d*$/.test(card)) return { unread: true };
   if (typeof runStart !== "string" || !RUN_START.test(runStart) || !(Date.parse(runStart) <= now)) return { unread: true };
+  // Date.parse carries a day its month lacks into the next month, so the time must print back as the label.
+  if (new Date(runStart).toISOString() !== runStart.replace("Z", ".000Z")) return { unread: true };
   return { card, runStart, phase: deliveryPhase(labels["fabraik.delivery"]) };
 }
 
@@ -1585,15 +1591,19 @@ function saveReceipt(stdout) {
   }
 }
 
+// Whether an optional list of problems or unread names is absent or empty.
+const noneListed = (list) => list === undefined || (Array.isArray(list) && list.length === 0);
+const repeatsRepository = (boards) => new Set(boards.map((board) => board?.repository)).size !== boards.length;
+
 // Whether a loaded cache may be drawn instead of reading again: nothing in it is a problem, unread, repeated, failed or
 // not drawn.
 function cleanRead(cache) {
   return problemTexts(cache).length === 0 && cache.digestUnread.length === 0 && cache.failedRead === undefined
-    && (cache.machineProblems === undefined || (Array.isArray(cache.machineProblems) && cache.machineProblems.length === 0))
-    && Array.isArray(cache.boards) && new Set(cache.boards.map((board) => board?.repository)).size === cache.boards.length
+    && noneListed(cache.machineProblems)
+    && Array.isArray(cache.boards) && !repeatsRepository(cache.boards)
     && cache.boards.every((board) => isProject(board) && boardCause(board) === null
       && orderCause(board) === null
-      && board.waitsOnUnread === undefined && (board.problems === undefined || (Array.isArray(board.problems) && board.problems.length === 0))
+      && board.waitsOnUnread === undefined && noneListed(board.problems)
       && mergesCause(board.merged) === null && coordinatorChoice(board)?.unread === undefined
       && board.cards.every((card) => boardColumn(card) !== null && card.unread === undefined && card.worktree !== undefined
         && typeof card.showFirst !== "object" && typeof card.outcome?.unread !== "string"));
@@ -3557,8 +3567,8 @@ export default class Queue extends View {
 
   body(t) {
     const state = this.state;
-    if (state.kind === "loading") return [mutedLine(t, "Reading the queue")];
-    if (state.kind === "absent") return [div().child("No queue read yet")];
+    if (state.kind === "loading") return [mutedLine(t, QUEUE_PENDING.loading)];
+    if (state.kind === "absent") return [div().child(QUEUE_PENDING.absent)];
     if (state.kind === "unreadable") return [problemLine(t, `Queue cache unreadable: ${state.error}`)];
     try {
       if (this.view === "floor") return this.floorLines(state.cache, t);
@@ -4355,12 +4365,15 @@ export default class Queue extends View {
     }
   }
 
-  // The count of today's merges over every board of the read, or null where any board's cannot be told.
+  // The count of today's merges over every board of the read, or null where any project of it may be missing, repeated or
+  // not read whole.
   mergedTodayCount(cache) {
     if (!Array.isArray(cache?.boards) || !isToday(cache.refreshedAt)) return null;
+    if (cache.boards.length === 0 && problemTexts(cache).length > 0) return null;
+    if (!noneListed(cache.digestUnread) || repeatsRepository(cache.boards)) return null;
     let count = 0;
     for (const board of cache.boards) {
-      if (!isProject(board) || boardCause(board) !== null) return null;
+      if (!isProject(board) || boardCause(board) !== null || !noneListed(board.problems)) return null;
       const { cause, entries } = mergesToday(board, true);
       if (cause !== null) return null;
       count += entries.length;
@@ -5167,7 +5180,8 @@ export default class Queue extends View {
         .child(h_flex().child(controlButton(t, `fabraik-queue-retro-${textField(item, "key")}`, "Open in Decisions",
           () => openView("decisions", undefined, { fresh: true }))));
     } catch (error) {
-      return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+      const name = isText(item.repository) ? cardRef(item) : "A weekly retro";
+      return problemLine(t, `${name} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
     }
   }
 
@@ -5189,7 +5203,7 @@ export default class Queue extends View {
   // The Inbox's Handled today line, which opens the rows of the handled `asks` and closes them. It counts those asked
   // today, then, where there are any, those asked earlier or at a time that cannot be read, and those with Undo.
   handledToggle(t, asks) {
-    const today = asks.filter((ask) => isToday(ask.askedAt)).length;
+    const today = asks.filter((ask) => askTimeReadable(ask.askedAt) && isToday(ask.askedAt)).length;
     const undoable = asks.filter((ask) => offersUndo(this.answerReceipt(ask))).length;
     const text = [`Handled today (${today})`, ...(asks.length > today ? [`${asks.length - today} from earlier`] : []),
       ...(undoable > 0 ? [`${undoable} undoable`] : [])].join(", ");
@@ -5205,7 +5219,7 @@ export default class Queue extends View {
   // The saved queue's card `number` of the one project the local space `id` opens, undefined where none is read.
   spaceCard(id, number) {
     const space = spaces().find((entry) => entry.id === id && entry.machine === null);
-    if (space === undefined) return undefined;
+    if (space === undefined || !isText(space.folder) || space.folder === "") return undefined;
     const boards = this.state.kind === "read" && Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [];
     const matches = boards.filter((board) => isProject(board) && [board.repository, board.folder].includes(space.folder));
     return matches.length === 1 && boardCause(matches[0]) === null ? matches[0].cards.find((card) => String(card.card) === number) : undefined;
@@ -5296,7 +5310,7 @@ export default class Queue extends View {
     return {
       needs, retros, handled, running, unreadable: inbox.unreadable, unreadProjects,
       waiting: needs.length + retros.length,
-      unsure: inbox.unreadable > 0 || unreadProjects || this.state.kind === "unreadable",
+      unsure: inbox.unreadable > 0 || unreadProjects || this.state.kind !== "read",
     };
   }
 
@@ -5320,7 +5334,7 @@ export default class Queue extends View {
         .child(closeControl(t, "fabraik-queue-panel-close", "Close Side Panel", "Close (Esc)", () => this.hidePanel(), true)));
   }
 
-  // A session or a saved queue the panel could not read may still need the owner, so the empty state is not drawn then, and
+  // A session or a saved queue the panel has not read may still need the owner, so the empty state is not drawn then, and
   // it claims only the sessions while a project was not read.
   inboxLines(t, { needs, retros, handled, running, unreadable, unreadProjects, waiting }) {
     setAgentOrder([...needs.map(({ agent }) => agent), ...running].map((agent) => agent.address));
@@ -5332,9 +5346,10 @@ export default class Queue extends View {
       ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
       ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
+      ...(Object.hasOwn(QUEUE_PENDING, this.state.kind) ? [mutedLine(t, QUEUE_PENDING[this.state.kind])] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
       ...(cause !== null && running.length > 0 ? [problemLine(t, `Job steps not read: ${cause}`)] : []),
-      ...(waiting === 0 && (unreadable > 0 || this.state.kind === "unreadable") ? [] : [v_flex().gap(12)
+      ...(waiting === 0 && (unreadable > 0 || this.state.kind !== "read") ? [] : [v_flex().gap(12)
         .children(waiting === 0 ? [mutedLine(t, empty)]
           : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...retros.map((item) => this.retroCard(t, item))])]),
       // Running: its heading with its count at the right, over its rows.

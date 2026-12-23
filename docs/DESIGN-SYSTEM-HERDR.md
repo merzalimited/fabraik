@@ -163,7 +163,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   13 semibold, reads "<n> need you" while something waits, else "Inbox"; it never reads a zero count, which a session or
   a project the panel cannot read could make untrue. The dot before it is `blocked` while something waits and `done`
   while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: a session or the saved queue
-  cannot be read, or the saved queue has a problem. A narrow panel cuts the hero short first.
+  cannot be read, the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the
+  hero short first.
 - At the header's other end are six ghost controls. Four show only the icon of
   [their view button](DESIGN-SYSTEM-VIEWS.md#the-shared-header), are labelled and tooltipped "Decisions", "Floor",
   "Board" and "Settings", and open that view; none is drawn as current. Board opens the first project the saved queue
@@ -180,7 +181,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   counts in "Herdr reported <n> sessions this panel cannot read".
 - With nothing in Needs you the list opens with one muted line: "Nobody needs you. <n> running.", or "No session needs
   you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while a session or
-  the saved queue cannot be read, since something there may need the owner.
+  the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need
+  the owner. While the queue loads a muted line reads "Reading the queue", and with no saved queue "No queue read yet";
+  any waiting session still draws.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
   Inbox is open and `chrome` at rest, with the icon and the label "Inbox" and no count.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
@@ -234,8 +237,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - Open, it draws each answered ask as a flat row on `canvas` over a `border` bottom edge,
   not a card. Closed, it draws only the rows whose last press was refused, so the cause stays in view. A row's first line is a 14 check in `done`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
-  receipt, the `dim` time the ask was asked ("Asked 14:02", with the date for another day, or "ask time unreadable"; never
-  the time it was answered), any problem line, and the `dim` no-Undo reason. It has no Open control. A section heading is the name at 12.5 semibold in `muted` with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
+  receipt, the `dim` time the ask was asked ("Asked 14:02", with the date for another day, or "ask time unreadable" where
+  it is not a readable past time; never the time it was answered), any problem line, and the `dim` no-Undo reason. It has no Open control. A section heading is the name at 12.5 semibold in `muted` with its count in monospace 11 `muted` at the right, over a `border` bottom edge.
 - A Running row is a box on `surface` in a `border` outline. Its first line holds a spinner in `working`, where the
   session runs in semibold `foreground`, the program marked as on a Needs you card's meta line, and a ghost "Open" at
   the right. A job's row names its space, then "#<card>" in monospace; any other session's row reads "<space>, <tab>"
@@ -404,6 +407,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | No Needs you item | The header reads "Inbox" beside a `done` dot and the list opens with "Nobody needs you. <n> running." |
 | No Needs you item and a saved queue with a problem | The header reads "Inbox" beside an `idle` dot and the list opens with "No session needs you. <n> running. Some projects were not read." |
 | No Needs you item and a session or a saved queue the panel cannot read | The header reads "Inbox" beside an `idle` dot and the list draws the problem line and no empty line |
+| No Needs you item while the queue is loading | The header reads "Inbox" beside an `idle` dot and the list draws "Reading the queue" and no empty line |
+| No Needs you item and no saved queue | The header reads "Inbox" beside an `idle` dot and the list draws "No queue read yet" and no empty line |
 | One or more Needs you items | The header reads "<n> need you" beside a `blocked` dot |
 | A working session's question that was not delivered | Its Needs you card with the "Not delivered" line and Dismiss, or with its answers where it can still be answered |
 | An open weekly retro | A Retro card after the sessions, with "Open in Decisions" |

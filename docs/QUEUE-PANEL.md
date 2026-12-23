@@ -28,14 +28,15 @@ saved queue give a step. "Card title not read" means the saved queue has no read
 
 The Inbox's header reads "<n> need you", counting the sessions and retros that wait, or "Inbox". Its dot is in the
 blocked colour while something waits and in the done colour while nothing does. It is in the idle colour while nothing is
-known to wait and the panel could not read a session, the saved queue or a project in it. Beside it are icon buttons for Decisions, Floor,
-Board and Settings, then Refresh, whose tooltip gives the time of the last read, then Close. Board opens the first
-project the saved queue lists and is off while it lists none. Close or Esc hides the panel and keeps what you typed in
-an answer box; the Inbox button shows the panel again.
+known to wait and the panel could not read a session, the saved queue or a project in it, or has no saved queue loaded.
+Beside it are icon buttons for Decisions, Floor, Board and Settings, then Refresh, whose tooltip gives the time of the
+last read, then Close. Board opens the first project the saved queue lists and is off while it lists none. Close or Esc
+hides the panel and keeps what you typed in an answer box; the Inbox button shows the panel again.
 
 With nothing in Needs you the list says "Nobody needs you" and how many sessions run. While the saved queue has a
 problem it says "No session needs you" and that some projects were not read. While a session or the saved queue cannot be
-read it says neither, and a problem line names what was not read.
+read it says neither, and a problem line names what was not read. While the queue is still loading it says "Reading the
+queue", and where none is saved "No queue read yet", in place of either; any waiting session still shows.
 
 An ask you have answered leaves Needs you and the header count. It is counted on one line under Running, "Handled today
 (<n>)": the answered asks that were asked today. The line adds how many were asked earlier, or at a time it cannot read,

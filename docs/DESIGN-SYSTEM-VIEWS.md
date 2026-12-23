@@ -44,7 +44,7 @@ each. The middle part keeps its own size between a left and a right part of equa
 |---|---|---|---|
 | "<n> waiting" | The cards that wait on the owner with no handled mark | `blocked`, `idle` at zero | No read is loaded, or the read has a problem |
 | "<n> running" | The working sessions in Herdr's agent list | `working`, `idle` at zero | Herdr cannot give the list, or it holds a session the panel cannot read |
-| "<n> merged today" | The merges the Floor's Merged today column draws | `done` | No read is loaded, the read is not from today, or any project's board or merges cannot be read |
+| "<n> merged today" | The merges the Floor's Merged today column draws | `done` | No read is loaded, the read is not from today, any project's board or merges cannot be read, a board holds a problem, two boards share a repository, the digest is not read for a project, or the read has a problem and no board |
 
 A count not read says "waiting not read", "running not read" or "merged today not read" beside an `idle` dot, never a
 partial number. The pills of the Decisions and Floor buttons take the same waiting and running counts.
