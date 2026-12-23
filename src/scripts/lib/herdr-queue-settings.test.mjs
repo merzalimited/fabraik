@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labelOf, OK, HOME, panelCache, nameOf, strings, nodesOf, queueCall, ran,
-  named, controlName, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
+  named, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
   floorScene, SHEET_ID, nodeWithId, trackedFocused, titleOf, boardScene, moveCache, centreOf, IN_READY, handlerOf, dragOn, keyIn,
   settingsProject, settingsReadOf, readReply, settingsScene, CLAUDE_SEATS, CODEX_SEATS, SEAT_NAMES, seatProject, seatRead, controlsIn, spoken,
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
@@ -2685,7 +2685,7 @@ test('a view in an overlay takes the keyboard, keeps presses from dragging the w
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-7'], 'the next Esc closes the overlay');
   const close = nodeWithId(host.render(), 'fabraik-queue-view-close');
-  assert.equal(controlName(close), 'Close overlay', 'the header draws Close');
+  assert.equal(labelOf(close), 'Close overlay', 'the header draws Close');
   await host.click(close);
   assert.deepEqual(host.closedOverlays, ['overlay-7', 'overlay-7'], 'Close closes the overlay');
   assert.deepEqual(host.runs.filter(([name]) => SPACE_COMMANDS.includes(name)), [], 'closing makes, shows or closes no space or tab');

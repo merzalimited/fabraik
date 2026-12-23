@@ -202,7 +202,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
   keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo, Decisions, Floor and Settings
   in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it. The outlined controls in the footer and in the views keep their `border` outline; the views' header controls are
-  ghost controls, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
+  ghost controls, the close control outlined in `border` on `surface`, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for
   <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
@@ -220,7 +220,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   and a view opened while another shows takes its place. The Inbox's Decisions, Floor and Settings controls, the Board strip's
   "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its tabs switch between the
   views, and it ends with the time of its read, "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another
-  day, then the Refresh icon, which stays on while a read runs, and the Close icon. Esc ends a drag, else closes the open sheet, else closes the overlay, as Close
+  day, then the Refresh icon, which stays on while a read runs, and the close control, an x icon with an "Esc" keycap. Esc ends a drag, else closes the open sheet, else closes the overlay, as the close control
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).

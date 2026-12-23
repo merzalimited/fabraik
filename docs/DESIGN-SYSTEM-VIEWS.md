@@ -28,10 +28,13 @@ read lists, and is off, in `dim`, while no project has been read. The Settings t
 size between a left and a right part of equal basis, so it sits centred. At the right are the read time, "Read at
 14:02", in monospace 11 `dim`, then the Refresh icon, the panel's own refresh.svg at 14 in a 26 by 26 ghost control
 labelled "Refresh", which stays on while a read runs but in Settings, where it is off while a settings read, a save or a
-settings pull request runs, and, in the overlay, a 26 by 26 ghost control holding the 14 x icon, `muted` at rest and `foreground` under
-the pointer, labelled "Close overlay" with the tooltip "Close (Esc)", except in Settings opened from a dock row, where it returns to Decisions as the dock's controls say. The tabs, Refresh and Close show before a cache
-is read. Monospace, Herdr's terminal font, sets only digits,
-clock times and card references: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
+settings pull request runs, and, in the overlay, the close control, labelled "Close overlay" with the tooltip "Close (Esc)", except in Settings opened from a dock row, where it returns to Decisions as the dock's controls say. The tabs, Refresh and Close show before a cache
+is read. The close control is one pattern, shared with the side sheet: a ghost control 28 high with 8 at its sides, a 6
+radius and a 1 `border` outline on `surface`, holding the 14 x icon and 5 beside it an "Esc" keycap, with no "Close"
+word. The keycap is monospace 10, padded 1 by 4, with a 4 radius and its own 1 `border` outline on `canvas`. The icon
+and keycap are `muted` at rest and `foreground` under the pointer, where the control's fill is `hover`; on focus its
+outline turns `foreground`. Monospace, Herdr's terminal font, sets only digits,
+clock times, card references and the close control's "Esc" keycap at 10: the Decisions tab's count at 10.5 and the header's read time at 11, a side sheet's read
 time, a Decisions rail row's meta line and wait time, a section heading's and a dock row's count, the detail card's
 reference and a digest line's time, each at 11 except a dock row's count at 12 and a digest line's time at 13. On Settings, it sets a count and the cap and turns boxes, as that view's section names. On the
 Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 10.5, a strip pill's card number at
@@ -52,15 +55,15 @@ too where the saved queue recorded it. The header adds no motion.
 
 | Role | Use |
 |---|---|
-| `surface` | View background; the rail's, a dock row's at rest, the detail pane's and the digest strip's background |
-| `canvas` | The view tabs' background |
+| `surface` | View background; the rail's, a dock row's at rest, the detail pane's, the digest strip's and the close control's background |
+| `canvas` | The view tabs' and the close control's keycap's background |
 | `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a selected rail row's kind chip label, a dock alert, the current tab and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
-| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the Close icon at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot; a digest line's time |
+| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section and dock counts, a dock row's Coordinator line, saved defaults and runtime status, a receipt's title, an agent's name, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest; a selected rail row's outline; an answer box's outline at rest; a Coordinator done's dot; a digest line's time |
 | `dim` | A disabled control, Send and the Board tab included; the read time, a card's wait time and a rail section's name |
 | `raised` | Background of the detail card, a rail row at rest, the current tab and the empty block |
 | `popover` | Background of a card's response footer |
 | `selected` | The selected rail row's background; the progress track |
-| `border` | The header's lower edge, the rail's right edge, the dock's and the digest strip's upper edges; the outline of the detail card, a rail row at rest, a receipt and a dock row at rest and the tabs; the footer's top edge; the outlined controls |
+| `border` | The header's lower edge, the rail's right edge, the dock's and the digest strip's upper edges; the outline of the detail card, a rail row at rest, a receipt and a dock row at rest, the tabs, the close control and its keycap; the footer's top edge; the outlined controls |
 | `done` | The chip tint of a merge's chip and of the New chip; the progress fill; the 2 wide rule of the digest's lines; the Decisions tab's count |
 | `ansi5` | The chip tint of a question's chip |
 | `working` | The chip tint of a usage-limit stop's chip; a Coordinator working's dot |
@@ -178,7 +181,7 @@ panel, and the progress fill's width changes over 200 milliseconds.
       after the saved default and its notes, or the line saying the saved default is unavailable, and before "Choose
       for this session". It opens Settings scoped to that project, and no Coordinator state disables it.
     - Close and Esc in the Settings view that it opened return to Decisions, with that project's row open and
-      "Project settings" holding the keyboard, and the dock scrolls that row into view. There Close is labelled
+      "Project settings" holding the keyboard, and the dock scrolls that row into view. There the close control is labelled
       "Close settings and return to Decisions" with the tooltip "Back to Decisions (Esc)". Settings opened any other
       way closes as before.
     - The left-aligned row of outlined controls wraps with a 6 gap. Each control has a 24 by 24 minimum target and
@@ -282,7 +285,7 @@ its title uses 12.5 px and a project name 14 px semibold.
 ![Merge side sheet with report facts, evidence and fixed action footer](media/queue-merge-side-sheet.png)
 
 The Card and Merge sheets are shared by Floor, Board and Decisions. The sheet sits at the right edge, 460 native pixels
-wide and capped at 92 percent of the view. Its fixed `surface` header holds the card or commit anchor and ghost Close;
+wide and capped at 92 percent of the view. Its fixed `surface` header holds the card or commit anchor and the close control;
 its `canvas` body scrolls. Where actions exist, a fixed `popover` footer keeps them visible while the body scrolls.
 Header and footer have 16 px side insets and 12 px vertical padding; the body has 16 px insets and 14 px gaps.
 
@@ -366,7 +369,7 @@ Reopening during exit reverses the transition; an earlier transition or report c
   opens. Tab and Shift+Tab move through its controls, Close first, and wrap at either end, so focus stays in the sheet
   while it is open. Every press in its card, and every read that changes or removes its card's answers, gives focus back
   to the sheet itself, as when it opened, unless Close holds it. Its header holds that name, then the read time for a
-  card or "merged at <hh:mm>" for a merge, and Close. Its body scrolls. A card shows its title, the four facts, its outcome and evidence, including what it waits
+  card or "merged at <hh:mm>" for a merge, and [the close control](#the-shared-header), named "Close" with the tooltip "Close (Esc)". Its body scrolls. A card shows its title, the four facts, its outcome and evidence, including what it waits
   on; where it waits on the owner, the response actions are in the fixed footer, sent through the queue and
   refused by name where the card moved. Opening a card's sheet reads every project again, and the sheet counts a read as
   current only when the queue cache records that the read began after the sheet opened, or in the same millisecond

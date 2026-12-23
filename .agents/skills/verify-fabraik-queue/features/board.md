@@ -2,7 +2,7 @@
 
 The Board is an overlay that shows one project's board in five columns: "Needs you", "Backlog", "Ready to build", "In
 progress" and "Merged". Its header holds the view tabs, the project and its Coordinator line, the "Read at" time, Refresh and the
-Close icon.
+close control, an x with "Esc".
 
 ## Sub-features
 

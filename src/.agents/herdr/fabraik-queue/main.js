@@ -614,6 +614,15 @@ function ghostButton(t, id, label, onClick, disabled = false) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).child(label);
 }
 
+// The one close control of a view header and the side sheet: a ghost control outlined on `surface`, 28 high, holding
+// the x icon and an "Esc" keycap on `canvas`.
+function closeControl(t, id, label, tooltip, onClick) {
+  return ghostButton(t, id, h_flex().items_center().gap(5).child(svg(X).size(14).flex_none())
+    .child(div().px(4).py(1).rounded(4).border_1().border_color(t.border).bg(t.canvas).font_family(monoFace())
+      .text_size(10).child("Esc")), onClick)
+    .flex_none().h(28).px(8).bg(t.surface).border_color(t.border).accessibility_label(label).tooltip(tooltip);
+}
+
 // The main answer's solid face: filled and outlined in `solid`, in `accent` on focus.
 const solidFace = (t, button) => button.px(12).flex().items_center().justify_center().rounded(6).bg(t.solid).border_1()
   .border_color(t.solid).text_color(t.solid_foreground).font_medium()
@@ -4269,7 +4278,7 @@ export default class Queue extends View {
   // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
   // a read is loaded; the Refresh icon, drawn in working's shade while a read runs and in blocked's while the last read
   // failed and none runs, which stays on but in Settings, where it is off while a read, a save or a pull request runs, since
-  // Settings runs one read at a time and reads once a save ends; then, in an overlay, the Close icon, which in Settings
+  // Settings runs one read at a time and reads once a save ends; then, in an overlay, the close control, which in Settings
   // opened from a dock row is named for its return to Decisions. Both are beneath the sheet, so inert, while one is open.
   headerEnd(t, readAt) {
     const settings = this.view === "settings";
@@ -4290,10 +4299,10 @@ export default class Queue extends View {
           }
         }, off).w(26).h(26).px(0).rounded(5)
         .accessibility_label(label))
-      .when(this.overlay !== null, (el) => el.child(ghostButton(t, VIEW_CLOSE_ID, svg(X).size(14).flex_none(),
-        this.sheetOpen ? null : () => this.closeView()).w(26).h(26).px(0).rounded(5)
-        .accessibility_label(this.returnsToDecisions() ? "Close settings and return to Decisions" : "Close overlay")
-        .tooltip(this.returnsToDecisions() ? "Back to Decisions (Esc)" : "Close (Esc)")));
+      .when(this.overlay !== null, (el) => el.child(closeControl(t, VIEW_CLOSE_ID,
+        this.returnsToDecisions() ? "Close settings and return to Decisions" : "Close overlay",
+        this.returnsToDecisions() ? "Back to Decisions (Esc)" : "Close (Esc)",
+        this.sheetOpen ? null : () => this.closeView())));
   }
 
   // The strip under the header while other projects have items waiting on the owner: their count, a chip for each of the
@@ -4889,7 +4898,7 @@ export default class Queue extends View {
                 .child(div().min_w(0).truncate().child(project)).child(monoSpan(anchor).flex_none().text_color(t.muted)))
               .when(merge, (el) => el.child(h_flex().text_color(t.dim).text_size(11).child("merged at ").child(monoSpan(clock(at)))))
               .when(!merge && Boolean(cache), (el) => el.child(readAge().text_size(11))))
-            .child(ghostButton(t, SHEET_CLOSE_ID, "Close", close).flex_none().when(this.sheetOpen, (el) => el.track_focus(this.sheetClose))))
+            .child(closeControl(t, SHEET_CLOSE_ID, "Close", "Close (Esc)", close).when(this.sheetOpen, (el) => el.track_focus(this.sheetClose))))
           .child(v_flex().id(SHEET_BODY_ID).flex_1().min_h(0).overflow_y_scrollbar().p(16).gap(14).text_size(13)
             .bg(t.canvas).line_height(1.45).children(body))
           .when(actions.length > 0, (el) => el.child(v_flex().flex_none().px(16).py(12).gap(8).bg(t.popover)
