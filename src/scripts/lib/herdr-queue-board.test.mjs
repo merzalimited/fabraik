@@ -17,7 +17,7 @@ import { QUEUE, QUEUE_USAGE, temporaryFolder, releasedHome, collectorDocument, t
   assertLines, KNOWN_AGENTS, decisionsAgentScene, BOARD_ID, boardOf, boardCard, boardColumnOf, titleOf, boardCardOf, boardScene, lastCall, declared,
   MOVED_TO_READY, MOVE_CARDS, moveCache, DRAG_CARDS, centreOf, IN_READY, handlerOf, dragOn, MOCKUP, MOCKUP_SHADES, HERDR_ROLES, presetScene,
   GRAPHITE_SCENE, PAPER_SCENE, SHOW_CARDS, switchesIn, switchOf, sheetSwitchOf, mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener,
-  floorTileOf, keyIn, flowOf, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS, seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn } from './herdr-queue-fixtures.mjs';
+  floorTileOf, keyIn, flowOf, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS, seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, agentMarksIn, markOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -2946,4 +2946,38 @@ test('a previous Side Sheet exit cannot end a newer exit', async (t) => {
   const cleaned = host.render();
   assert.equal(nodeWithId(cleaned, SHEET_ID), undefined, 'the newer cleanup removes the sheet');
   assert.ok(!hasShade(cleaned), 'the newer cleanup removes the shade');
+});
+
+// new behaviour
+test("a Board card in an agent's stage marks the runtime its claim names, and a Backlog or unclaimed card marks none", async () => {
+  const claim = (runtime) => ({ claim: { machine: 'omarchy', runtime } });
+  const cards = [
+    boardCard(5, 'Claimed and ready', 'Ready', 1, claim('Claude Code')),
+    boardCard(6, 'Claimed and running', 'In progress', 1, claim('Codex')),
+    boardCard(7, 'Claimed in Backlog', 'Backlog', 1, claim('Claude Code')),
+    boardCard(8, 'Unclaimed and ready', 'Ready', 2),
+  ];
+  // The Board asks knownAgents() as it loads, so Herdr's list is set first.
+  const host = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  host.agentPrograms = KNOWN_AGENTS;
+  host.setCache({ ...panelCache([]), boards: [boardOf('a', cards)] });
+  await host.panel.load();
+  const tree = host.render();
+  for (const { number, expected, name, sizes } of [
+    { number: 5, expected: { kind: 'svg', path: 'icons/claude.svg', label: 'Claude' }, name: 'Claude', sizes: [13] },
+    { number: 6, expected: { kind: 'image', path: 'icons/codex.svg', label: 'Codex' }, name: 'Codex', sizes: [13, 13] },
+  ]) {
+    const card = boardCardOf(tree, number);
+    assert.deepEqual(agentMarksIn(card), [expected], `card ${number} draws the ${name} icon, labelled with its name`);
+    const mark = markOf(card, expected.path);
+    assert.deepEqual(mark.sizes, sizes, `card ${number}: the icon is 13`);
+    assert.equal(mark.tooltip, name, `card ${number}: the icon's tooltip is the agent's name`);
+    const order = [...walk(card)].map(([node]) => node);
+    assert.ok(order.indexOf(mark.icon) < order.indexOf(pathTo(card, `#${number}`).at(-1)), `card ${number}: the icon comes before the reference`);
+  }
+  for (const [number, why] of [[7, 'a Backlog card'], [8, 'an unclaimed card']]) {
+    const card = boardCardOf(tree, number);
+    assert.ok(card, `card ${number} is drawn`);
+    assert.deepEqual(agentMarksIn(card), [], `${why} draws no mark`);
+  }
 });

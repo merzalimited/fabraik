@@ -928,6 +928,35 @@ export async function decisionsAgentScene(items, boards, agentPrograms = KNOWN_A
   return host;
 }
 
+export const SPINNER = 'mods/workspace-chrome/spinner.svg';
+
+// Each mark under a node: an svg or image other than the spinner, with the label on it or around it.
+export function marksIn(node) {
+  const marks = [];
+  const visit = (found, label) => {
+    const own = labelOf(found) ?? label;
+    if (['svg', 'image'].includes(found.kind) && found.path !== SPINNER) marks.push({ kind: found.kind, path: found.path, label: own });
+    for (const kid of found.kids.filter((part) => typeof part !== 'string')) visit(kid, own);
+  };
+  visit(node, undefined);
+  return marks;
+}
+
+// A card's agent marks: Herdr's program icons, not the glyphs of its controls.
+export const agentMarksIn = (node) => marksIn(node).filter((mark) => mark.path.startsWith('icons/'));
+
+// The mark of the icon at `path` under `root`: the tooltip on it or around it below `root`, and its size, an image's width
+// then height.
+export function markOf(root, path) {
+  const parents = new Map(walk(root));
+  const icon = [...parents.keys()].find((node) => ['svg', 'image'].includes(node.kind) && node.path === path);
+  assert.ok(icon, `${path} is drawn`);
+  let tooltip;
+  for (let node = icon; node !== root; node = parents.get(node)) tooltip ??= tooltipOf(node);
+  const sizes = (icon.kind === 'svg' ? ['size'] : ['w', 'h']).map((name) => called(icon, name).at(-1)?.[0]);
+  return { icon, tooltip, sizes };
+}
+
 export const BOARD_ID = 'fabraik-queue-board-';
 
 export const boardOf = (folder, cards, fields) => floorBoard(folder, { cards, ...fields });

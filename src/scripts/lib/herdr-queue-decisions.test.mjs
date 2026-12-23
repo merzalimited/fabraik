@@ -12,7 +12,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   floorTileFace, floorTiles, tooltipOf, pathTo, colourOf, sizeOf, nodeWithId, trackedFocused, decisionsAgentScene, boardOf, boardCard, boardScene,
   lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
-  flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL } from './herdr-queue-fixtures.mjs';
+  flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -1662,6 +1662,33 @@ test('the selected rail row draws its meta line and wait time in foreground, and
   };
   assert.deepEqual(secondaryColours(keyOf(7)), ['foreground', 'foreground'], 'the selected row draws its wait time and meta line in the foreground');
   assert.deepEqual(secondaryColours(keyOf(5)), ['muted', 'muted'], 'an unselected row keeps them muted');
+});
+
+// new behaviour
+test('a rail row marks its agent by icon alone, and by its name where Herdr gives no icon', async () => {
+  const claimed = (runtime) => ({ machine: 'omarchy', runtime });
+  const boards = [floorBoard('a', { cards: [
+    floorCard(5, 'Claude card', 'In review', { claim: claimed('Claude Code') }),
+    floorCard(6, 'Gemini card', 'In review', { claim: claimed('Gemini') }),
+    floorCard(7, 'Unclaimed card', 'In review'),
+  ] })];
+  const host = await decisionsAgentScene([5, 6, 7].map((card) => queueItem('question', card, { answerable: true })), boards);
+  const tree = host.render();
+  const [claude, gemini, unclaimed] = [5, 6, 7].map((card) => railRowOf(tree, keyOf(card)));
+  assert.ok(claude && gemini && unclaimed, 'each card has its rail row');
+  assert.deepEqual(agentMarksIn(claude), [{ kind: 'svg', path: 'icons/claude.svg', label: 'Claude' }],
+    "the Claude Code row draws the Claude icon, labelled with its name");
+  const mark = markOf(claude, 'icons/claude.svg');
+  assert.deepEqual(mark.sizes, [13], 'the icon is 13');
+  assert.equal(mark.tooltip, 'Claude', "the icon's tooltip is the agent's name");
+  assert.ok(strings(claude).includes('a card 5'), `the row draws its reference alone: ${strings(claude).join(' | ')}`);
+  assert.ok(!strings(claude).some((line) => line.includes('Claude')), `no string of the row spells the runtime out: ${strings(claude).join(' | ')}`);
+  const order = [...walk(claude)].map(([node]) => node);
+  assert.ok(order.indexOf(mark.icon) < order.indexOf(pathTo(claude, 'a card 5').at(-1)), 'the icon comes before the reference');
+  for (const [row, line] of [[gemini, 'a card 6, Gemini'], [unclaimed, 'a card 7, Agent unknown']]) {
+    assert.ok(strings(row).includes(line), `${line} is drawn: ${strings(row).join(' | ')}`);
+    assert.deepEqual(agentMarksIn(row), [], `${line}: no icon is drawn`);
+  }
 });
 
 // new behaviour: the mockup draws an unselected rail row on `raised` with a `border` outline and a 3 wide rule in its kind's role,
