@@ -4100,7 +4100,7 @@ test('ANTI-REGRESSION: cargo test output that is not one whole libtest run recor
     ['(o) a byte that is not UTF-8 in captured text', Buffer.concat([Buffer.from(CARGO_FAIL.slice(0, captured)), Buffer.from([0xff]), Buffer.from(CARGO_FAIL.slice(captured))]), 101],
     ['(r) a failed block with no closing failures line', CARGO_FAIL.replace('\nfailures:\n    ', '\n    '), 101],
     ["(s) another test's path in the closing list", CARGO_FAIL.replace('    tests::adds_one\n', '    tests::adds_two\n'), 101],
-    ['(t) no blank line before the failed summary', CARGO_FAIL.replace('\n\ntest result: ', '\ntest result: '), 101],
+    ['(t) text in place of the blank line before the failed summary', CARGO_FAIL.replace('\n\ntest result: ', '\nx\ntest result: '), 101],
   ];
   for (const [name, output, status] of cases) {
     const r = cargoLogRun(t, cargoArgs(CARGO_COMMAND), output, status);

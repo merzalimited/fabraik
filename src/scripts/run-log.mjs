@@ -999,7 +999,7 @@ function cargoOutcomes(result, single, title, cwd, passed) {
     if (word === 'FAILED') {
       if (!take('failures:') || !take('')) return unreadLine();
       const end = lines.findIndex((line, index) => index >= at && line.startsWith('test result: '));
-      const closed = end - 3 >= at && lines[end - 3] === 'failures:' && lines[end - 2] === `    ${title}` && lines[end - 1] === '';
+      const closed = lines[end - 3] === 'failures:' && lines[end - 2] === `    ${title}` && lines[end - 1] === '';
       at = end === -1 ? lines.length : end;
       if (!closed || !takeSummary('FAILED 0 1 0')) return unreadLine();
     } else if (!takeSummary(word === 'ok' ? 'ok 1 0 0' : 'ok 0 0 1')) return unreadLine();
