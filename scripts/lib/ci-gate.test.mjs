@@ -1702,9 +1702,10 @@ function spoofedClassifier() {
   return classifier.replace(declaration, "export function classify() {\n  return { lane: 'document', route: 'inert', direct: false, kinds: ['inert-asset'], reasons: [] };\n}\n\nfunction replaced({ diffs, policy, context }) {");
 }
 
-// A real repository for the lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine, every src/scripts/lib
-// module but no test file, and its lane policy.
-function laneFixture(t) {
+// A real repository for a lane step: E0 holds docs/README.md; B0 adds this checkout's lane engine at
+// `<engineDir>/lane.mjs`, every src/scripts/lib module but no test file at `<engineDir>/lib`, and its lane policy.
+// The defaults are Fabraik's own lane step and its engine at src/scripts; the starter's sits at the installed scripts.
+function laneFixture(t, { run = job('reach').steps.find((step) => step.id === 'lane').run, engineDir = 'src/scripts' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-gate-lane-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const target = join(dir, 'repository');
@@ -1740,15 +1741,14 @@ function laneFixture(t) {
   git('add', '--all');
   git('commit', '--quiet', '-m', 'no engine');
   const noEngine = git('rev-parse', 'HEAD');
-  mkdirSync(join(target, 'src/scripts'), { recursive: true });
+  mkdirSync(join(target, engineDir), { recursive: true });
   mkdirSync(join(target, '.agents'));
-  cpSync(join(LANE_ROOT, 'src/scripts/lane.mjs'), join(target, 'src/scripts/lane.mjs'));
-  cpSync(join(LANE_ROOT, 'src/scripts/lib'), join(target, 'src/scripts/lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  cpSync(join(LANE_ROOT, 'src/scripts/lane.mjs'), join(target, engineDir, 'lane.mjs'));
+  cpSync(join(LANE_ROOT, 'src/scripts/lib'), join(target, engineDir, 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
   cpSync(join(LANE_ROOT, '.agents/lane-policy.json'), join(target, '.agents/lane-policy.json'));
   git('add', '--all');
   git('commit', '--quiet', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
-  const { run } = job('reach').steps.find((step) => step.id === 'lane');
   /**
    * Runs the lane step with `origin/main` at `main` (deleted where null) and the checkout detached at `tested`.
    * @param {{ main: string | null, tested: string, event: string, baseRef: string, env?: Record<string, string> }} round
@@ -2686,4 +2686,128 @@ test('ANTI-REGRESSION: no starter job or step masks a failure with continue-on-e
       }
     }
   }
+});
+
+// new behaviour: the starter's reach judges a pull request to main with the installed engine scripts/lane.mjs and the lane
+// policy on main, so the candidate never decides the fast path, and anything but an exact bound inert verdict keeps the suites.
+test("ANTI-REGRESSION: the starter's inert fast path runs main's installed lane engine and reports inert only for a verdict that binds the pinned commits", (t) => {
+  const laneStep = load(STARTER_WORKFLOW).jobs.reach?.steps.find((step) => step.id === 'lane');
+  assert.ok(laneStep, "the starter's reach must judge the change with the lane engine on main");
+
+  const fixture = laneFixture(t, { run: laneStep.run, engineDir: 'scripts' });
+  const { base, noEngine, commitOn, mergeOnto } = fixture;
+  const image = readFileSync(join(LANE_ROOT, 'docs/brand/favicon-dark-16.png'));
+  const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
+  const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
+  const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
+
+  const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
+  const inertMerge = mergeOnto(base, inertHead);
+  const logoHead = commitOn(base, { 'docs/logo.png': image });
+  const spoof = mergeOnto(base, commitOn(base, { 'scripts/lib/lane/classify.mjs': spoofedClassifier(), 'docs/logo.png': image }));
+  const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
+  const movedMain = commitOn(base, { 'docs/Logo.png': image });
+  const collision = mergeOnto(movedMain, logoHead);
+  const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
+  // The module makes a src/ engine unpack and run, so only the choice of engine path can refuse its inert verdict.
+  const sourceOnlyMain = commitOn(noEngine, { 'src/scripts/lane.mjs': STUB_ENGINE, 'src/scripts/lib/stub.mjs': 'export {};\n' });
+  const sourceOnlyMerge = mergeOnto(sourceOnlyMain, commitOn(sourceOnlyMain, { 'docs/logo.png': image }));
+  const stubMain = commitOn(base, { 'scripts/lane.mjs': STUB_ENGINE });
+  const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
+
+  const pullRequest = { event: 'pull_request', baseRef: 'main' };
+  const stub = (shape) => ({ main: stubMain, tested: stubMerge, ...pullRequest, env: { STUB_SHAPE: shape, STUB_OTHER: base } });
+  /** @type {[string, Parameters<typeof fixture.lane>[0], string | null][]} the case, its round and the full reason, null for inert */
+  const cases = [
+    ['inert pull request', { main: base, tested: inertMerge, ...pullRequest }, null],
+    ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
+    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
+    ['a checkout that is not MERGE_SHA', { main: base, tested: inertMerge, ...pullRequest, env: { MERGE_SHA: inertHead } }, 'the checkout is not the tested merge commit'],
+    ['no origin/main', { main: null, tested: inertMerge, ...pullRequest }, 'the fetched main could not be read'],
+    ['no engine on main', { main: noEngine, tested: inertMerge, ...pullRequest }, 'main holds no lane engine'],
+    ['an engine only at src/ on main', { main: sourceOnlyMain, tested: sourceOnlyMerge, ...pullRequest }, 'main holds no lane engine'],
+    ['a stub binding another head', stub('other-head'), NOT_INERT_VERDICT],
+    ['a stub binding another main', stub('other-main'), NOT_INERT_VERDICT],
+    ['a stub adding a top-level key', stub('extra-key'), NOT_INERT_VERDICT],
+    ['a stub reporting route release-notes', stub('release-notes'), NOT_INERT_VERDICT],
+    ['a stub reporting lane sign-off', stub('sign-off'), NOT_INERT_VERDICT],
+    ['a stub binding a null policy', stub('null-policy'), NOT_INERT_VERDICT],
+    ['a stub binding a policy that is not a hash', stub('policy-not-hash'), NOT_INERT_VERDICT],
+    ['a stub reporting kind code', stub('kind-code'), NOT_INERT_VERDICT],
+    ['a stub exiting 1', stub('exit-1'), 'the lane engine failed'],
+    ['a stub printing no JSON', stub('not-json'), 'the verdict could not be read'],
+  ];
+  for (const [label, round, reason] of cases) {
+    const result = fixture.lane(round);
+    assert.equal(result.status, 0, `${label}: ${result.stderr}`);
+    assert.equal(result.written, reason === null ? 'suites=inert\n' : 'suites=full\n', `${label}: ${result.stdout}${result.stderr}`);
+    const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
+    assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
+  }
+});
+
+// new behaviour: on an inert pull request the starter's required check stands on reach and the documentation check with the
+// suites skipped; on every other ready pull request it stands on reach and the suites.
+test("ANTI-REGRESSION: the starter's required test check passes the inert fast path only when reach and docs_check succeeded and quality was skipped", () => {
+  const confirmation = load(STARTER_WORKFLOW).jobs.test.steps.find((step) => step.name === 'Confirm the suite passed');
+  assert.ok(confirmation, "the starter's test job must confirm the suite passed");
+  // Unlike confirmLanes, this runs the step as GitHub runs one that names no shell, `bash -e`; an undefined value leaves that variable unset.
+  /** @param {Record<string, string | undefined>} row */
+  const exitOf = (row) => spawnSync('bash', ['-e', '-c', confirmation.run], { env: { ...process.env, ...row }, encoding: 'utf8' }).status;
+  const inert = { REACH: 'success', SUITES: 'inert', DOCS_CHECK: 'success', QUALITY: 'skipped' };
+  const full = { REACH: 'success', SUITES: 'full', DOCS_CHECK: 'skipped', QUALITY: 'success' };
+  /** @type {[string, Record<string, string | undefined>, boolean][]} the case, its job results and whether the check passes */
+  const rows = [
+    ['an inert pull request whose reach and documentation check succeeded with quality skipped', inert, true],
+    ['a full pull request whose reach and quality succeeded', full, true],
+    ['an inert pull request whose reach failed', { ...inert, REACH: 'failure' }, false],
+    ['an inert pull request whose documentation check failed', { ...inert, DOCS_CHECK: 'failure' }, false],
+    ['an inert pull request whose documentation check failed and quality succeeded', { ...inert, DOCS_CHECK: 'failure', QUALITY: 'success' }, false],
+    ['an inert pull request whose quality ran', { ...inert, QUALITY: 'success' }, false],
+    ['a full pull request whose quality failed', { ...full, QUALITY: 'failure' }, false],
+    ['a full pull request whose reach failed', { ...full, REACH: 'failure' }, false],
+    ['no suites output with quality skipped', { ...inert, SUITES: undefined }, false],
+  ];
+  for (const [label, row, passes] of rows) {
+    const status = exitOf(row);
+    if (passes) assert.equal(status, 0, `${label} must pass the required check`);
+    else assert.notEqual(status, 0, `${label} must fail the required check`);
+  }
+});
+
+// new behaviour: GitHub reports a skipped required job as success, so the starter's test job runs on always() after every
+// job, and each suite job hangs off reach's verdict.
+test('ANTI-REGRESSION: the starter wires reach, quality, docs_check and test so the required check never skips', () => {
+  const { jobs } = load(STARTER_WORKFLOW);
+  assert.deepEqual(jobs.test.needs, ['reach', 'quality', 'docs_check']);
+  assert.deepEqual(Object.keys(jobs), ['reach', 'quality', 'docs_check', 'test']);
+  const ready = 'github.event.pull_request.draft == false';
+  assert.deepEqual(Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, job.if])), {
+    reach: ready,
+    quality: `${ready} && needs.reach.outputs.suites != 'inert'`,
+    docs_check: `${ready} && needs.reach.outputs.suites == 'inert'`,
+    test: '${{ always() }}',
+  });
+  assert.deepEqual(jobs.quality.needs, ['reach']);
+  assert.deepEqual(jobs.docs_check.needs, ['reach']);
+  assert.deepEqual(jobs.reach.outputs, { suites: '${{ steps.lane.outputs.suites }}' });
+  assert.deepEqual(jobs.reach.steps.find((step) => step.uses?.startsWith('actions/checkout@'))?.with, { 'fetch-depth': 0, 'persist-credentials': false });
+  assert.deepEqual(jobs.reach.steps.find((step) => step.id === 'lane')?.env, { BASE_REF: '${{ github.base_ref }}', MERGE_SHA: '${{ github.sha }}' });
+  assert.deepEqual(jobs.docs_check.steps, [
+    { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'persist-credentials': false } },
+    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { run: 'npm ci --ignore-scripts --no-audit --no-fund' },
+    { run: 'npm run --ignore-scripts lint:docs' },
+  ]);
+  const confirmation = jobs.test.steps.find((step) => step.name === 'Confirm the suite passed');
+  assert.equal(confirmation?.if, ready);
+  assert.deepEqual(confirmation?.env, {
+    REACH: '${{ needs.reach.result }}',
+    SUITES: '${{ needs.reach.outputs.suites }}',
+    QUALITY: '${{ needs.quality.result }}',
+    DOCS_CHECK: '${{ needs.docs_check.result }}',
+  });
 });
