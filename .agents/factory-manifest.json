@@ -1869,7 +1869,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "190bc13d9eb6b878a106938ccf28cd0d6b779f9adbeab7224c773f43d7c8353e"
+      "sha256": "dd2870259f20482b9e260c977b07a98d8bd84a5868ad99dba37e015da9c61bc9"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

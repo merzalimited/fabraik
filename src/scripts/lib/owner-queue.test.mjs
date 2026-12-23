@@ -9,15 +9,16 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
-import { NO_TERMINALS } from './coordinator-fixtures.mjs';
+import { NO_TERMINALS, pinnedRoot, writable } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
+import { repairWorkflowSnapshot, verifyWorkflowSnapshot, workflowStore } from './workflow-pin.mjs';
 
 // The collector entry, its run/body helpers and the coordinator relay it sends a merge answer through are outside the
 // shipped board toolkit.
@@ -2861,13 +2862,18 @@ if (reply === undefined) {
 } else process.stdout.write(reply);
 `;
 
+// The variables a job hands its children, which a run standing for another job must not inherit.
+const inheritedJobKeys = () => Object.keys(process.env).filter((name) => /^(?:FABRAIK|HC)_/.test(name));
+
 // The fake `gh` of DEFERRAL_GH installed for test `t`, a repository whose origin is BOARD_SLUG with its settings committed
 // on fetched main and a worktree on job/7, the worktree's head, which the pull request answers as its head, the pull
 // request's URL for card 7, a status that is not the owner's approval, and `run`, which saves `saved` (the published body
 // unless given) as the write-up in the worktree's worklog review folder for that head and enters `args` from the
 // worktree with a pull request of `body`, changed by `delivery`, the connection's `totalCount` and the head's
 // `statuses` on `base`, with `others` as the connection's further nodes, and reports the exit code, output, the number of
-// calls and each status write as its endpoint and fields.
+// calls and each status write as its endpoint and fields. `wire(script, args, fixture)` runs the file `script` as a
+// command from the worktree over the same fixture, with no inherited job variable, and reports the exit code, output and
+// number of calls.
 // With `settingsChange`, fetched main also holds a classifier judging every settings change Tier 3, and job/7 holds one
 // commit changing the settings file, so the worktree's head carries a settings change held for the owner; `repository`
 // is the checkout whose fetched main gives that change's policy. `settingsKeys` are set in the settings file on fetched
@@ -2908,8 +2914,10 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     endpoint: args.find((arg) => arg.startsWith('repos/')),
     fields: Object.fromEntries(args.flatMap((arg, at) => (FIELD_FLAGS.includes(args[at - 1]) ? [arg.split(/=(.*)/s, 2)] : []))),
   });
-  /** @param {string[]} args @param {{ body: string, saved?: string, statuses?: object[], base?: string, delivery?: object, totalCount?: number, others?: unknown[] }} fixture */
-  const run = async (args, { body, saved = body, statuses = [otherStatus], base = 'main', delivery = {}, totalCount = 1, others = [] }) => {
+  /** @typedef {{ body: string, saved?: string, statuses?: object[], base?: string, delivery?: object, totalCount?: number, others?: unknown[] }} DeferralFixture */
+  // Saves the fixture's write-up and gives the calls file and the environment that answers with its pull request.
+  /** @param {DeferralFixture} fixture */
+  const arrange = ({ body, saved = body, statuses = [otherStatus], base = 'main', delivery = {}, totalCount = 1, others = [] }) => {
     const calls = fake.newCallsFile();
     writeFileSync(join(review, 'body.md'), saved);
     const pull = {
@@ -2917,7 +2925,12 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
       headRefName: 'job/7', headRefOid: HEAD, baseRefName: base, body, isInMergeQueue: false, autoMergeRequest: null, ...delivery,
     };
     const replies = { slug: BOARD_SLUG, repositoryId: 'R_board', card: 7, head: HEAD, pulls: [pull, ...others], totalCount, status: { sha: HEAD, total_count: statuses.length, statuses } };
-    const set = { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, DEFERRAL_REPLIES: JSON.stringify(replies), DEFERRAL_CALLS: calls };
+    return { calls, set: { BOARD_TOOLKIT_GH: fake.env().BOARD_TOOLKIT_GH, DEFERRAL_REPLIES: JSON.stringify(replies), DEFERRAL_CALLS: calls } };
+  };
+  const recordedIn = (calls) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  /** @param {string[]} args @param {DeferralFixture} fixture */
+  const run = async (args, fixture) => {
+    const { calls, set } = arrange(fixture);
     const environment = Object.fromEntries(Object.keys(set).map((key) => [key, process.env[key]]));
     const back = process.cwd();
     Object.assign(process.env, set);
@@ -2926,7 +2939,7 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     const errors = [];
     try {
       const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
-      const recorded = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+      const recorded = recordedIn(calls);
       return { code, logged, errors, calls: recorded.length, writes: recorded.filter(({ kind }) => kind === 'write').map(({ args: written }) => statusWrite(written)) };
     } finally {
       process.chdir(back);
@@ -2936,7 +2949,14 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
       }
     }
   };
-  return { HEAD, PULL_URL, otherStatus, run, repository };
+  /** @param {string} script @param {string[]} args @param {DeferralFixture} fixture */
+  const wire = (script, args, fixture) => {
+    const { calls, set } = arrange(fixture);
+    const done = spawnSync(process.execPath, [script, ...args],
+      { cwd: worktree, encoding: 'utf8', timeout: 30_000, env: fake.env(set, inheritedJobKeys()) });
+    return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls: recordedIn(calls).length };
+  };
+  return { HEAD, PULL_URL, otherStatus, run, wire, repository };
 }
 
 // new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
@@ -3543,6 +3563,81 @@ test("ANTI-REGRESSION: prepare-approval judges an enrolled project's settings ch
   const hosted = wire(['prepare-approval', '--card=27', '--kind=settings', '--project=enrolled', `--clone=${clone}`]);
   assert.deepEqual({ code: hosted.code, stdout: hosted.stdout, stderr: hosted.stderr, classifierRan: existsSync(marker) },
     { code: 1, stdout: '', stderr: 'owner-queue: the pull request of job/27 is malformed\n', classifierRan: false });
+});
+
+// A deferral's approval check run from a job's pinned workflow snapshot, in each placement: the Home, whose store pins its
+// enrolled project's job/27, and a standalone repository, whose store pins its own job/7. Each row's `root` owns the store
+// and holds the toolkit's scripts in one commit on fetched main, `snapshot` is that commit's verified copy, `prepare()`
+// runs the snapshot's scripts/owner-queue.mjs as a command from the job's worktree, and `covers` is the Approval covers
+// line it must print, whose review fingerprint is the SHA-256 the test takes of the write-up's own Review section.
+/** @param {import('node:test').TestContext} t */
+function pinnedApprovals(t) {
+  /** @type {string[]} */
+  const roots = [];
+  // Registered before the fixtures' own removals, which cannot remove a read-only snapshot.
+  t.after(() => roots.forEach(writable));
+  const pin = (root) => {
+    roots.push(root);
+    realGit(root, 'add', 'scripts');
+    realGit(root, 'commit', '-q', '-m', 'workflow');
+    realGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const commit = realGit(root, 'rev-parse', 'HEAD');
+    const log = t.mock.method(console, 'log', () => {});
+    repairWorkflowSnapshot({ cwd: root, commit });
+    log.mock.restore();
+    const snapshot = pinnedRoot(root, commit);
+    return { root, commit, snapshot, script: join(snapshot, 'scripts', 'owner-queue.mjs') };
+  };
+
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const enrolled = enrolledHome(t, copied.root, { approving: true });
+  const home = pin(copied.root);
+
+  const alone = deferralHarness(t);
+  cpSync(join(toolkit.root, 'scripts'), join(alone.repository, 'scripts'), { recursive: true });
+  const standalone = pin(alone.repository);
+  const body = enrolledApprovalBody(alone.HEAD);
+
+  return [
+    { row: 'Home', ...home,
+      prepare: () => enrolled.wire(['prepare-approval', '--card=27', '--kind=deferral', '--project=enrolled', `--clone=${enrolled.clone}`], home.script),
+      covers: `Approval covers card 27, ${ENROLLED_PULL_URL}, commit ${enrolled.head} and review ${ENROLLED_REVIEW}.` },
+    { row: 'standalone', ...standalone,
+      prepare: () => alone.wire(standalone.script, ['prepare-approval', '--card=7', '--kind=deferral'], { body }),
+      covers: `Approval covers card 7, ${alone.PULL_URL}, commit ${alone.HEAD} and review ${ENROLLED_REVIEW}.` },
+  ];
+}
+
+// new behaviour on the Home row; the standalone row is existing behaviour. Oracle: card #25's criterion that a job's
+// approval checks run from its pinned snapshot after main advances, shown by a root library that throws when imported, and
+// the Approval covers line pinnedApprovals gives. The run leaves the store as it was.
+// Recurring cost: two real Git repositories with a snapshot each and two command runs over a fake gh, no network.
+test("ANTI-REGRESSION: 25 prepare-approval runs from a job's pinned snapshot after main advances", { skip: OFF_LINUX }, (t) => {
+  const placements = pinnedApprovals(t);
+  const ran = placements.map(({ row, root, commit, snapshot, prepare }) => {
+    writeFileSync(join(root, 'scripts', 'lib', 'owner-queue.mjs'), "throw new Error('the root library was imported');\n");
+    const { code, stdout, stderr } = prepare();
+    const printed = code === 0 ? JSON.parse(stdout) : undefined;
+    verifyWorkflowSnapshot({ cwd: root, commit, dir: snapshot });
+    return { row, code, stderr, verdict: printed?.verdict, covers: printed?.covers, store: readdirSync(workflowStore(root)) };
+  });
+  assert.deepEqual(ran, placements.map(({ row, commit, covers }) => ({ row, code: 0, stderr: '', verdict: 'ready-to-ask', covers, store: [commit] })));
+});
+
+// new behaviour. Oracle: card #25's rule that a job whose pinned version cannot be verified stops, here before the approval
+// check reads anything: exit 1 naming the changed file, with no verdict and no gh call. The changed file is one the
+// command never imports, so only a verification of the snapshot can notice it.
+// Recurring cost: two real Git repositories with a snapshot each and two command runs over a fake gh, no network.
+test('ANTI-REGRESSION: 25 prepare-approval refuses a changed snapshot before any read', { skip: OFF_LINUX }, (t) => {
+  const refused = pinnedApprovals(t).map(({ row, snapshot, prepare }) => {
+    const changed = join(snapshot, 'scripts', 'lib', 'board-fixtures.mjs');
+    chmodSync(changed, 0o644);
+    appendFileSync(changed, '// changed\n');
+    const { code, stdout, stderr, calls } = prepare();
+    return { row, code, stdout, namesFile: stderr.includes(changed) || stderr, calls };
+  });
+  assert.deepEqual(refused, ['Home', 'standalone'].map((row) => ({ row, code: 1, stdout: '', namesFile: true, calls: 0 })));
 });
 
 // new behaviour (card #541, review repair R5): a verb naming only an inherited object property, such as `constructor`,
@@ -5350,9 +5445,10 @@ const enrolledApprovalBody = (head, section = ENROLLED_DEFERRED_SECTION) => ['##
 // and repository and the Home's own configured ones, each with its own card 27; the enrolled board also holds
 // ENROLLED_CARDS, and its Status field and the item lookup of each of those cards and card 32 are answered for the
 // enrolled board alone. `read(args, relay)` runs the toolkit's reader in this process from the Home, relaying through
-// `relay` where given, `wire(args)` runs `root`'s scripts/owner-queue.mjs as a command from the Home; each gives the exit
-// code, what it printed and refused with, and every `gh` call but the account read as `reads`, and `read` also each body
-// file's text as `bodies`; `answerPullAt(url)` makes later reads answer card 27's open pull request 9 at `url`.
+// `relay` where given, `wire(args, pinned)` runs `root`'s scripts/owner-queue.mjs as a command from the Home, or, given
+// `pinned`, the file it names from the job/27 worktree with no inherited job variable; each gives the exit
+// code, what it printed and refused with, and every `gh` call but the account read as `reads`, `read` also each body
+// file's text as `bodies` and `wire` the number of all `gh` calls as `calls`; `answerPullAt(url)` makes later reads answer card 27's open pull request 9 at `url`.
 /** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean, approving?: boolean, classifier?: string }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed; `approving: true` saves enrolledApprovalBody at that head there instead, publishes it as pull request 9's body and sets the same fetched main; `classifier`, with `approving`, commits on the clone's fetched main a settings file requiring plan approval and `classifier` as its scripts/lib/runtimes.mjs, makes job/27's head one commit turning plan approval off, a settings change past Tier 2, and approves a write-up deferring nothing. */
 function enrolledHome(t, root, { waiting = true, merging = false, approving = false, classifier = undefined } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
@@ -5461,8 +5557,8 @@ function enrolledHome(t, root, { waiting = true, merging = false, approving = fa
       [ENROLLED_DROPPED.number, 'Done'], [ENROLLED_PARKED.number, 'Backlog']]
       .map(([number, column]) => [`${ENROLLED_REPOSITORY}#${number}`, lookup(number, column)])),
   }));
-  const readsOf = (calls) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [])
-    .filter((args) => args.join(' ') !== 'api user --jq .login');
+  const callsOf = (calls) => (existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const readsOf = (calls) => callsOf(calls).filter((args) => args.join(' ') !== 'api user --jq .login');
   /** @param {string[]} args @param {(line: string) => Promise<{ code: number, message: string }>} [relay] */
   const read = async (args, relay) => {
     const calls = fake.newCallsFile();
@@ -5487,11 +5583,13 @@ function enrolledHome(t, root, { waiting = true, merging = false, approving = fa
       }
     }
   };
-  const wire = (args) => {
+  /** @param {string[]} args @param {string} [pinned] */
+  const wire = (args, pinned) => {
     const calls = fake.newCallsFile();
-    const done = spawnSync(process.execPath, [join(home, 'scripts', 'owner-queue.mjs'), ...args],
-      { cwd: home, encoding: 'utf8', timeout: 30_000, env: fake.env({ HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls }) });
-    return { code: done.status, stdout: done.stdout, stderr: done.stderr, reads: readsOf(calls) };
+    const done = spawnSync(process.execPath, [pinned ?? join(home, 'scripts', 'owner-queue.mjs'), ...args],
+      { cwd: pinned === undefined ? home : worktree, encoding: 'utf8', timeout: 30_000,
+        env: fake.env({ HOME_QUEUE_REPLIES: replies, HOME_QUEUE_CALLS: calls }, pinned === undefined ? [] : inheritedJobKeys()) });
+    return { code: done.status, stdout: done.stdout, stderr: done.stderr, reads: readsOf(calls), calls: callsOf(calls).length };
   };
   const answerPullAt = (url) => {
     const answered = JSON.parse(readFileSync(replies, 'utf8'));
