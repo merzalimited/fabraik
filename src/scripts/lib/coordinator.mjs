@@ -4475,6 +4475,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       let prebranchReady;
       let pin;
       let adopted;
+      let dispatchesHooks;
       const owner = coordinatorRoot;
       if (jobRuntime === 'codex') {
         // An enrolled project's Codex job runs at the home's root, so the hooks it loads and its binding are the home's.
@@ -4509,15 +4510,19 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
             const foreign = placed.tabs.find(({ id, name }) => name === `job ${card}` && id !== binding.tabId);
             if (foreign) return unpinned(`tab job ${card} is ${foreign.id}, not its bound tab ${binding.tabId}; close it first`);
           }
-          // A pinned job resumes on the workflow version its binding and record carry, and a version 1 job takes local main.
-          // Either is admitted before its store copy is made and before the stale claim repair writes the tracker.
+          // A pinned job resumes on the workflow version its binding and record carry, and a version 1 job whose record claims
+          // none takes local main. Either is admitted, and its capabilities read, before its store copy is made and before the
+          // stale claim repair writes the tracker.
           if (binding.version === 1) {
+            const claim = recordWorkflow({ address, native, labels: native.labels });
+            if (claim) return unpinned(`its binding names no workflow version, but ${claim.cause ?? `its record ${address} carries the workflow version ${claim.commit}`}`);
             adopted = selectWorkflowVersion({ cwd: owner });
           } else {
             const cause = codexPinCause({ owner, address, native, binding });
             if (cause) return unpinned(cause);
           }
           const commit = adopted ?? /** @type {string} */ (binding.workflow);
+          dispatchesHooks = pinCapabilities({ cwd: owner, commit }).has(CODEX_HOOK_DISPATCH);
           pin = { commit, dir: join(workflowStore(owner), commit) };
           ensureWorkflowSnapshot(owner, commit, pin.dir);
           if (prebranchCodex) {
@@ -4588,7 +4593,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       }
       const { commit: workflow, dir: workflowRoot } = /** @type {{ commit: string, dir: string }} */ (pin);
       const driftNotice = recorded || predecessor ? workflowDriftNotice({ owner, card, commit: workflow, runtime: jobRuntime, print }) : undefined;
-      const dispatchesHooks = codexPreflight && pinCapabilities({ cwd: owner, commit: workflow }).has(CODEX_HOOK_DISPATCH);
+      if (codexPreflight) dispatchesHooks ??= pinCapabilities({ cwd: owner, commit: workflow }).has(CODEX_HOOK_DISPATCH);
       const tabName = `job ${card}`;
       const failed = (reply) => reply.stderr.trim() || `exit ${reply.code}`;
       let tab;
