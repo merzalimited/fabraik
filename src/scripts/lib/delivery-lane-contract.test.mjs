@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -457,6 +457,33 @@ test('ANTI-REGRESSION: on macOS a state folder beneath a folder whose access con
   assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory has an ancestor another account can change.']);
 
   execFileSync('/bin/chmod', ['-N', parent]);
+  const accepted = job.hold();
+  await Promise.race([accepted.held, accepted.result]);
+  assert.equal(existsSync(job.ready), true, accepted.output.join('\n'));
+  accepted.release();
+  assert.equal(await accepted.result, 0, accepted.output.join('\n'));
+});
+
+// existing behaviour: the check runs before any reservation, so the hold's refusal is the observer.
+test('ANTI-REGRESSION: on macOS a missing state folder whose nearest existing folder\'s access control list lets another account change it is refused', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('requires macOS access control lists');
+  const job = laneJob(t);
+  rmdirSync(job.watchStateDir);
+  const ancestor = dirname(job.watchStateDir);
+  const entries = {
+    'plain entry': 'group:everyone allow add_file,delete_child',
+    'inherit-only entry': 'group:everyone allow add_file,delete_child,file_inherit,directory_inherit,only_inherit',
+  };
+  for (const [label, entry] of Object.entries(entries)) {
+    execFileSync('/bin/chmod', ['+a', entry, ancestor]);
+    const refused = job.hold();
+    // Without the refusal the hold reserves the lane and waits; release it so the test fails instead of hanging.
+    if (await Promise.race([refused.held.then(() => true), refused.result.then(() => false)])) refused.release();
+    assert.equal(await refused.result, 1, `${label}: ${refused.output.join('\n')}`);
+    assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory has an ancestor another account can change.'], label);
+    execFileSync('/bin/chmod', ['-N', ancestor]);
+  }
+
   const accepted = job.hold();
   await Promise.race([accepted.held, accepted.result]);
   assert.equal(existsSync(job.ready), true, accepted.output.join('\n'));
