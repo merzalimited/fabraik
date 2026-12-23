@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
-      "sha256": "88cc50c510582b2bca2c057350314bfd22a04e53c2dd9db4d243ee1b77f572a9"
+      "sha256": "3fb61954741c1fbe0f2f1cd9d4be0f07d5b184b6a42b3449cbda92734a94e7a2"
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
@@ -1653,7 +1653,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "d53d6f09a4af0400387c28a7bcf90ccb38ef783d67c4e8d9600bfd6ffba74689"
+      "sha256": "44195d22f061459659ea2e35db816549dc20de9ab7c8e9163a8c70befeab0ddf"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
@@ -1853,7 +1853,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "d31120ea6220fc42f7e40cc6ed83a7d305501c49992993f1a79cb54986c03b7f"
+      "sha256": "231b9913a6741cf7e3f37c354fd690e93419cb1ea8df224488118131e283f707"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "f4aa64b90d4ec7da5a4b8a59ee97381529e93410979528064027134a81198c26"
+      "sha256": "f10e08313a8d21a03f8312403c050f28aa9be4eb4ef2ff961b01682239bd7fe6"
     },
     {
       "path": "scripts/light-shadow.mjs",

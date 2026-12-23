@@ -1689,7 +1689,7 @@ test('25 a stopped Codex job is told its drift and how to withdraw, in a replace
   writeFileSync(join(root, '.codex', 'hooks.json'), '{"hooks":{"Stop":[]}}\n');
   advanceMain(root, 'Change the Codex hooks');
   const notice = `Workflow drift: the integration checkout's .codex/hooks.json differ from this job's workflow version ${commit}, which it keeps, so its delivery stays stopped. `
-    + 'Recover by withdrawing with gh pr ready <n> --undo while the pull request is still open, or --queue-withdraw <n> <head> <entry-id> of the same command where it is queued, '
+    + 'Recover by withdrawing with gh pr ready <n> --undo while the pull request is still open, or with node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --queue-withdraw <n> <head> <entry-id> where it is queued, '
     + 'then running node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <n> until no record is retained; only then are its records removed and a new job started.';
 
   const replaced = codexJobFixture(true, undefined, { root, workflow: commit });
@@ -1736,6 +1736,27 @@ test('25 a stopped Codex job is told its drift and how to withdraw, in a replace
       { args: ['send', 't10', `Carry on with card #5. ${notice}`], intact: true }] },
     refused: { code: 1, state: 'live', stopped: 'overload', acts: [] },
   }, `replaced: ${replaced.job.lines.join('\n')}\ncontinued: ${continued.said}\nrefused: ${refused.said}`);
+});
+
+// new behaviour: a stopped Codex job bound to a workflow version is not continued once Herdr's record of it has lost both the
+// launch and the label that name the version, though the version's copy is intact. Oracle: card #25's rule that a pinned job
+// carries on only at its proven version, read as no act on the terminal and its stop label still set. Recurring cost: one
+// repository and one start in process, no network.
+test('ANTI-REGRESSION: 25 a stopped pinned Codex job whose launch and workflow label are lost is not continued', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, commit } = pinnedProject(t);
+  repairWorkflowSnapshot({ cwd: root, commit });
+  const { job, start } = codexJobFixture(true, undefined, { root, workflow: commit });
+  const record = job.details.t10;
+  const bare = ['codex', '--no-daemon'];
+  Object.assign(record, { state: 'live', status: { app: 'codex', state: 'done' }, argv: bare, foreground: { name: 'codex', pid: codex.pid, argv: bare, cwd: root } });
+  record.labels['fabraik.stopped'] = 'overload';
+  delete record.labels['fabraik.workflow'];
+  Object.assign(job.terminals.find(({ address }) => address === 't10') ?? {}, { state: 'live' });
+  const code = await start();
+  assert.deepStrictEqual({
+    code, acts: job.calls.filter(([verb]) => ['label', 'send'].includes(verb)), stopped: job.details.t10?.labels['fabraik.stopped'],
+  }, { code: 1, acts: [], stopped: 'overload' }, job.lines.join('\n'));
 });
 
 test('929 repairs a Codex stale claim only for its verified current parent', async (t) => {

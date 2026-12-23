@@ -29,7 +29,7 @@ import { SCRIPTS, OFF_LINUX, OID, settingsText, gitFor, space, SESSION, RUN_AT, 
   WORKFLOW_CAPABILITIES, BOUND_CAPABILITIES, commitCodexContracts, externalLockProbe, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS,
   READY, OPEN_PR, deliveryWorld, nodeProcessFixture, ENROLLED_OWNER, escaped, jobFixture, READY_BOARD, addKept, launchesReplacement, resumeFixture,
   resumeOptions, commitWorkflow, advanceMain, workflowLabels, WATCH_TIME, WATCH_LAUNCH, WATCH_FORWARD, WATCH_IDENTITY, replacementRecord,
-  enrolledRepository, homeJobFixture, runFlag, runLabels } from './coordinator-fixtures.mjs';
+  enrolledRepository, homeJobFixture, runFlag, runLabels, codexJobRunArgs, nativeArgv } from './coordinator-fixtures.mjs';
 
 const DELIVERY_OFF = 'Herdr delivery is unavailable: the Herdr add-on is off.';
 
@@ -2949,9 +2949,9 @@ test('ANTI-REGRESSION: 25 a pinned standalone Codex delivery stops on a missing,
   });
 });
 
-// new behaviour. Oracle: card #25's rule that a version 1 record binds a job started with no workflow version, so a label
-// or launch mark claiming one contradicts it. The control claims none.
-// Recurring cost: one real Git repository with a snapshot and three in-process jobs, each running two routes, no network.
+// new behaviour. Oracle: card #25's rule that a version 1 record binds a job started with no workflow version, so a label,
+// an environment mark or a recorded launch claiming one contradicts it. The control claims none.
+// Recurring cost: one real Git repository with a snapshot and four in-process jobs, each running two routes, no network.
 test('ANTI-REGRESSION: 25 a version 1 Codex delivery carrying a workflow claim is refused', async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
   const world = pinnedDeliveryWorld(t, { codex: true });
@@ -2965,13 +2965,86 @@ test('ANTI-REGRESSION: 25 a version 1 Codex delivery carrying a workflow claim i
   };
   const labelled = claiming(17, { label: true });
   const rooted = claiming(18, { root: true });
+  // Card 5, the card its launch names.
+  const launched = claiming(5);
+  Object.assign(launched.job.terminal, { argv: nativeArgv(codexJobRunArgs('t1', RUN_AT, undefined, undefined, undefined, { root: world.repository, commit: world.commit })) });
   const plain = claiming(19);
   assert.deepEqual({
     'a workflow label': await routesOf(world, labelled.job, labelled.launch),
     'a workflow root': await routesOf(world, rooted.job, rooted.launch),
+    'a launch naming a workflow root': await routesOf(world, launched.job, launched.launch),
     // Last because it leaves the lane in place.
     neither: await intactRoutes(world, plain.job, plain.launch),
-  }, { 'a workflow label': stoppedRoutes(''), 'a workflow root': stoppedRoutes(''), neither: RESERVED_ROUTES });
+  }, {
+    'a workflow label': stoppedRoutes(''),
+    'a workflow root': stoppedRoutes(''),
+    'a launch naming a workflow root': stoppedRoutes(''),
+    neither: RESERVED_ROUTES,
+  });
+});
+
+// new behaviour. Oracle: card #25's rule that a pinned job whose shared contracts changed reserves and submits nothing, held
+// also where the change lands while the job waits: for the delivery lane, or for GitHub's required checks.
+// Recurring cost: three real Git repositories with a snapshot, four in-process jobs on the real lane and two in-process queue
+// commands, no network.
+test('ANTI-REGRESSION: 25 a contract that changes while a pinned job waits stops its reservation and its queue submission', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const CONTRACTS = { codex: 'scripts/lib/process-inspection.mjs', claude: 'scripts/lib/workflow-pin.mjs' };
+  const namesTheDrift = (output, contract) => output.includes('Delivery stopped: ') && output.includes(contract);
+
+  const world = pinnedDeliveryWorld(t, { codex: true });
+  const ready = join(world.lockRoot, DELIVERY_LOCK_LEAF, 'ready.json');
+  // A pinned job of `runtime` waits behind an unpinned holder, its contract changes, and the holder releases the lane.
+  const reservation = async (runtime, card) => {
+    const contract = join(world.repository, CONTRACTS[runtime]);
+    const intact = readFileSync(contract);
+    const holder = world.job(card);
+    const waiting = world.job(card + 1, { codex: runtime === 'codex' });
+    const held = await heldDelivery(world, holder);
+    const hold = waiting.go(HOLD, world.pinned(waiting));
+    try {
+      await waiting.waitLabel(CONTENTION_WAIT);
+      writeFileSync(contract, Buffer.concat([intact, Buffer.from('// moved on\n')]));
+      await stopDelivery(holder, held);
+      await world.observed(() => hold.done || world.sleeping(waiting));
+      const reserved = existsSync(ready);
+      waiting.stop();
+      const status = await hold.result;
+      return { status, namesTheDrift: namesTheDrift(waiting.output.join('\n'), CONTRACTS[runtime]), reserved };
+    } finally {
+      holder.stop();
+      waiting.stop();
+      await Promise.all([held.result, hold.result]);
+      writeFileSync(contract, intact);
+    }
+  };
+
+  const submission = async (runtime) => {
+    const { command, unexpectedCalls, checks, repository } = queueDeliveryWorld(t, runtime === 'codex' ? { pinnedCodex: true } : { claude: true });
+    // The world writes the reply out at the job's required-checks read, and that is when the contract changes.
+    const reports = /** @type {typeof checks} */ (/** @type {unknown} */ ({ toJSON: () => {
+      writeFileSync(join(repository, CONTRACTS[runtime]), 'moved on\n');
+      return checks;
+    } }));
+    const { result, queueCalls, invocationOutput } = command(QUEUE_PULLS[0], { reports });
+    const status = await result;
+    assert.deepEqual(unexpectedCalls, []);
+    return { status, namesTheDrift: namesTheDrift(invocationOutput(), CONTRACTS[runtime]), queue: queueCalls.map(({ operation }) => operation) };
+  };
+
+  const unreserved = { status: 1, namesTheDrift: true, reserved: false };
+  const unsubmitted = { status: 1, namesTheDrift: true, queue: ['read'] };
+  assert.deepEqual({
+    'a Codex reservation': await reservation('codex', 17),
+    'a Claude Code reservation': await reservation('claude', 19),
+    'a Codex submission': await submission('codex'),
+    'a Claude Code submission': await submission('claude'),
+  }, {
+    'a Codex reservation': unreserved,
+    'a Claude Code reservation': unreserved,
+    'a Codex submission': unsubmitted,
+    'a Claude Code submission': unsubmitted,
+  });
 });
 
 // new behaviour. Oracle: card #25's criterion that a job may still withdraw after a contract changed, and publishes nothing.

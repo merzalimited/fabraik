@@ -837,7 +837,8 @@ test('workflow pin: refuses a non-canonical or missing pin', { skip: OFF_LINUX }
 });
 
 // new behaviour: every row names the same intact snapshot, which the Claude column proves, so a Codex refusal can only come
-// from how the path is spelled or from a link standing at it. Cost: one repository, one snapshot and ten verifications.
+// from how the path is spelled or from a link standing at it or at its store folder. Cost: one repository, one snapshot and
+// twelve verifications.
 test('ANTI-REGRESSION: 25 a Codex pin is accepted only at its exact canonical path', { skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const commitId = contracts(cwd);
@@ -867,6 +868,12 @@ test('ANTI-REGRESSION: 25 a Codex pin is accepted only at its exact canonical pa
       parentComponent: outcomes(`${store}/../fabraik-workflow/${commitId}`),
       doubledSlash: outcomes(`${store}//${commitId}`),
     };
+    // The store folder moves back at once, so the cleanup finds the read-only files at their own path.
+    renameSync(store, `${store}.moved`);
+    symlinkSync(`${store}.moved`, store);
+    observed.linkedStore = outcomes(canonical);
+    rmSync(store);
+    renameSync(`${store}.moved`, store);
     renameSync(canonical, `${canonical}.moved`);
     symlinkSync(`${canonical}.moved`, canonical);
     observed.linkAtCanonical = outcomes(canonical);
@@ -875,6 +882,7 @@ test('ANTI-REGRESSION: 25 a Codex pin is accepted only at its exact canonical pa
       linkAlias: { codex: 'refused', claude: 'accepted' },
       parentComponent: { codex: 'refused', claude: 'accepted' },
       doubledSlash: { codex: 'refused', claude: 'accepted' },
+      linkedStore: { codex: 'refused', claude: 'accepted' },
       linkAtCanonical: { codex: 'refused', claude: 'accepted' },
     });
   } finally {
