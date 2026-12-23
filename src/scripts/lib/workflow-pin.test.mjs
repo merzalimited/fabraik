@@ -3,7 +3,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -885,6 +885,110 @@ test('ANTI-REGRESSION: 25 a Codex pin is accepted only at its exact canonical pa
       linkedStore: { codex: 'refused', claude: 'accepted' },
       linkAtCanonical: { codex: 'refused', claude: 'accepted' },
     });
+  } finally {
+    writable(store);
+  }
+});
+
+// Oracle: the pin selection table of card #25, one row per line, observed on pinnedCodexHook as the Bash guard calls it. A
+// second intact snapshot holds other hook bytes, so code chosen from the environment shows itself.
+// Cost: one repository, five snapshots and one in-process call per row, each reading Herdr's record through a stand-in, no
+// network.
+test("ANTI-REGRESSION: 25 a Codex hook takes its version only from Herdr's record of the job", { skip: OFF_LINUX }, (t) => {
+  const cwd = repository(t);
+  const bin = join(dirname(cwd), 'bin');
+  const calls = join(bin, 'hc-calls');
+  const reply = join(bin, 'hc-reply');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'hc'), `#!/bin/sh\necho "$*" >> '${calls}'\ncat '${reply}'\n`, { mode: 0o755 });
+  const GUARD = '.codex/hooks/block-unsafe-git.mjs';
+  const store = pin.workflowStore(cwd);
+  const version = (marker, { capabilities = ['codex-hook-dispatch'], guarded = true } = {}) => {
+    if (guarded) stage(cwd, GUARD, '100644', `// ${marker}\n`);
+    else git(cwd, 'update-index', '--force-remove', GUARD);
+    stage(cwd, 'scripts/lib/workflow-capabilities.json', '100644', JSON.stringify({ capabilities }));
+    git(cwd, 'commit', '-m', marker);
+    const id = git(cwd, 'rev-parse', 'HEAD');
+    pin.repairWorkflowSnapshot({ cwd, commit: id });
+    return { id, path: join(store, id) };
+  };
+  try {
+    const pinnedVersion = version('pinned');
+    const second = version('second');
+    const linked = version('linked');
+    const incapable = version('incapable', { capabilities: [] });
+    const guardless = version('guardless', { guarded: false });
+    renameSync(linked.path, `${linked.path}.moved`);
+    symlinkSync(`${linked.path}.moved`, linked.path);
+
+    // The launch Herdr records for a standalone Codex job; a version 1 job's names no workflow root.
+    const codexLaunch = (claim) => ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=7',
+      'FABRAIK_COORDINATED_JOB=1', ...(claim ? [`FABRAIK_WORKFLOW_ROOT=${claim}`] : []),
+      'codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture job'];
+    const JOB_LABELS = { 'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z' };
+    const terminal = ({ argv, labels = {}, ...fields }) => ({ address: 't14g', state: 'live', cwd, argv, labels, ...fields });
+    const mark = { FABRAIK_COORDINATED_JOB: '1' };
+    const marked = (workflow) => ({ ...mark, FABRAIK_WORKFLOW_ROOT: workflow.path });
+    const launched = (claim, labels = {}) => terminal({ argv: codexLaunch(claim), labels: { ...JOB_LABELS, ...labels } });
+    const pinned = launched(pinnedVersion.path, { 'fabraik.workflow': pinnedVersion.id });
+    const ordinary = terminal({ argv: ['codex', '--no-daemon'] });
+    const claude = ['claude', '--permission-mode', 'auto', '--', 'fixture job'];
+    const insideClaude = terminal({
+      argv: ['/usr/bin/env', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${pinnedVersion.path}`, ...claude],
+      labels: { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.workflow': pinnedVersion.id },
+      foreground: { name: 'claude', pid: 2147483647, cwd, argv: claude },
+    });
+    /** @type {[string, { answer: object | string | null, marks?: Record<string, string | undefined> }, string][]} */
+    const rows = [
+      // new behaviour: the version cannot be verified.
+      ['hc fails', { answer: null, marks: marked(second) }, 'refused, Herdr asked'],
+      ['hc answers malformed text', { answer: '{', marks: marked(second) }, 'refused, Herdr asked'],
+      ['the terminal is not live', { answer: { ...pinned, state: 'finished' }, marks: marked(second) }, 'refused, Herdr asked'],
+      ['the record is at another address', { answer: { ...pinned, address: 't8y' }, marks: marked(second) }, 'refused, Herdr asked'],
+      ['the terminal is not live, with no environment root', { answer: { ...pinned, state: 'finished' }, marks: mark }, 'refused, Herdr asked'],
+      ['the record is at another address, with no environment root', { answer: { ...pinned, address: 't8y' }, marks: mark }, 'refused, Herdr asked'],
+      ['an unreadable launch on a labelled job', { answer: terminal({ argv: ['codex', '--no-daemon'], labels: JOB_LABELS }) }, 'refused, Herdr asked'],
+      ['an unreadable launch holding the job mark and codex', { answer: terminal({ argv: ['/usr/bin/env', 'FABRAIK_COORDINATED_JOB=1', '/opt/codex'] }) }, 'refused, Herdr asked'],
+      ['a label naming another version', { answer: launched(pinnedVersion.path, { 'fabraik.workflow': second.id }), marks: marked(pinnedVersion) }, 'refused, Herdr asked'],
+      ['an environment root naming another version', { answer: pinned, marks: marked(second) }, 'refused, Herdr asked'],
+      ['a version 1 launch with a workflow label', { answer: launched('', { 'fabraik.workflow': pinnedVersion.id }), marks: mark }, 'refused, Herdr asked'],
+      ['a version 1 launch with an environment root', { answer: launched(''), marks: marked(pinnedVersion) }, 'refused, Herdr asked'],
+      ['a claim with a parent component', { answer: launched(`${dirname(pinnedVersion.path)}/../fabraik-workflow/${pinnedVersion.id}`), marks: mark }, 'refused, Herdr asked'],
+      ['a relative claim', { answer: launched(relative(cwd, pinnedVersion.path)), marks: mark }, 'refused, Herdr asked'],
+      ['a claim that is a symbolic link', { answer: launched(linked.path), marks: mark }, 'refused, Herdr asked'],
+      ['a claim with a parent component to a version without the capability', { answer: launched(`${dirname(incapable.path)}/../fabraik-workflow/${incapable.id}`), marks: mark }, 'refused, Herdr asked'],
+      // existing behaviour: the root checkout's code runs.
+      ['outside Herdr', { answer: null, marks: { HC_TERMINAL_ID: undefined } }, 'root code, Herdr not asked'],
+      ['an ordinary session', { answer: ordinary }, 'root code, Herdr asked'],
+      ['an ordinary session while hc fails', { answer: null }, 'root code, Herdr asked'],
+      ['an ordinary session whose environment names a version', { answer: ordinary, marks: marked(second) }, 'root code, Herdr asked'],
+      ['a read-only seat', { answer: pinned, marks: { ...marked(pinnedVersion), FABRAIK_SEAT_ROLE: 'reviewer' } }, 'root code, Herdr not asked'],
+      ['Codex inside a Claude job', { answer: insideClaude, marks: marked(pinnedVersion) }, 'root code, Herdr asked'],
+      ['a version 1 job', { answer: launched(''), marks: mark }, 'root code, Herdr asked'],
+      ['a version without the capability', { answer: launched(incapable.path, { 'fabraik.workflow': incapable.id }), marks: marked(incapable) }, 'root code, Herdr asked'],
+      ['a version that never had the hook', { answer: launched(guardless.path, { 'fabraik.workflow': guardless.id }), marks: marked(guardless) }, 'root code, Herdr asked'],
+      // positive control: the record, label and environment agree, so the pin's own hook is chosen.
+      ['a pinned job', { answer: pinned, marks: marked(pinnedVersion) }, `${join(pinnedVersion.path, GUARD)}, Herdr asked`],
+    ];
+    const guardUrl = pathToFileURL(join(cwd, GUARD)).href;
+    const outcome = ({ answer, marks = {} }) => {
+      rmSync(calls, { force: true });
+      rmSync(reply, { force: true });
+      if (answer !== null) writeFileSync(reply, typeof answer === 'string' ? answer : JSON.stringify(answer));
+      // Built from nothing, so none of the runner's own Herdr or job marks reach the call.
+      const callEnv = { PATH: `${bin}${delimiter}${process.env.PATH}`, HC_TERMINAL_ID: 't14g', ...marks };
+      let ran;
+      try {
+        ran = pin.pinnedCodexHook(guardUrl, { env: callEnv }) ?? 'root code';
+      } catch (error) {
+        const refusal = /** @type {Error} */ (error);
+        ran = refusal.constructor === Error ? 'refused' : String(refusal);
+      }
+      const asked = existsSync(calls) && readFileSync(calls, 'utf8').split('\n').includes('get t14g --json');
+      return `${ran}, Herdr ${asked ? 'asked' : 'not asked'}`;
+    };
+    assert.deepEqual(Object.fromEntries(rows.map(([name, options]) => [name, outcome(options)])),
+      Object.fromEntries(rows.map(([name, , expected]) => [name, expected])));
   } finally {
     writable(store);
   }

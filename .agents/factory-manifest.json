@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "7f016219d949926f01cb1c0e719d13e6455fda8519cb7e3e0642df212607d26a"
+      "sha256": "a2d92f895fd3d7e13e8b39a5a8c5429d864962ed77ca5036c1b728aa73a80411"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1969,7 +1969,7 @@
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
-      "sha256": "8082355f5d8a74bb5efd3f0e22307e2c5fa2736fd6667df5fd4c1580d17e9b9a"
+      "sha256": "e83d75c7d92f15f8f77d52a5f2c4da2faab882461661558b993f33fbd1c3cc83"
     },
     {
       "path": "scripts/lib/settings-save.mjs",
@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "f10e08313a8d21a03f8312403c050f28aa9be4eb4ef2ff961b01682239bd7fe6"
+      "sha256": "ee7e19b090d7884022561fe76d714001f896763b374e8e629e6c762abb016a42"
     },
     {
       "path": "scripts/light-shadow.mjs",

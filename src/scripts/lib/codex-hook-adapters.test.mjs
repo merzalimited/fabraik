@@ -435,6 +435,17 @@ function fakeCodexProcess(t, {
   };
 }
 
+// Writes the stand-in `program` in `bin`, which answers only the exact reads it lists.
+/** @param {string} bin @param {string} program @param {[string[], unknown][]} replies */
+const writeStandIn = (bin, program, replies) => {
+  const answers = JSON.stringify(replies.map(([args, reply]) => [JSON.stringify(args), JSON.stringify(reply)]));
+  writeFileSync(join(bin, program), `#!/usr/bin/env node
+const reply = new Map(${answers}).get(JSON.stringify(process.argv.slice(2)));
+if (reply === undefined) process.exit(1);
+console.log(reply);
+`, { mode: 0o755 });
+};
+
 // Each fixture writes its own Herdr and GitHub stand-ins, because each answers only its own fixture's reads.
 /** @typedef {{ home: string, clone: string, terminal: { parent: string, argv: string[], labels: Record<string, string>, created_ms: number, foreground?: object }, parent: { foreground: object }, inventory: { spaces: { id: string, folder: string, tabs: { id: string, name: string, terminals: { terminal: string }[] }[] }[] }, entry: { repositoryId: string }, reads: Record<string, [string[], unknown][]> }} EnrolledFixture */
 
@@ -504,7 +515,6 @@ async function enrolledCodexJob(t, change = () => {}, { worktree = false, codexI
     ] },
   ] };
   const repository = { id: 'R_product', nameWithOwner: 'o/product', defaultBranchRef: { name: 'main' } };
-  // Each stand-in answers only the exact reads it lists.
   /** @type {EnrolledFixture['reads']} */
   const reads = {
     hc: [[['get', 't9y', '--json'], parent]],
@@ -515,14 +525,7 @@ async function enrolledCodexJob(t, change = () => {}, { worktree = false, codexI
   change({ home, clone, terminal, parent, inventory, entry, reads });
 
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry] }));
-  for (const [program, replies] of Object.entries(reads)) {
-    const answers = JSON.stringify(replies.map(([args, reply]) => [JSON.stringify(args), JSON.stringify(reply)]));
-    writeFileSync(join(bin, program), `#!/usr/bin/env node
-const reply = new Map(${answers}).get(JSON.stringify(process.argv.slice(2)));
-if (reply === undefined) process.exit(1);
-console.log(reply);
-`, { mode: 0o755 });
-  }
+  for (const [program, replies] of Object.entries(reads)) writeStandIn(bin, program, replies);
 
   const payload = {
     hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-89', session_id: thread,
@@ -677,18 +680,25 @@ test('25 binds a standalone Codex job to its workflow version as version 3', LIN
 });
 
 // The two rows with no launch mark are new behaviour; the others are existing behaviour. Each row changes the launch the
-// test above binds. Oracle: card #25's rule that the launch mark is the canonical store path of a full commit and the
-// label names that commit.
-// Recurring cost: per row, one disposable Git fixture and an in-process bind with its stand-in reads, no network.
+// test above binds, and the last, unchanged, shows the shared fixture binds after the refusals. Oracle: card #25's rule
+// that the launch mark is the canonical store path of a full commit and the label names that commit.
+// Recurring cost: one disposable Git fixture and, per row, a rewritten `hc` stand-in and an in-process bind with its
+// stand-in reads, no network.
 test('ANTI-REGRESSION: 25 refuses a standalone bind whose commit, label or launch mark is missing, malformed or different, writing no record', LINUX_HERDR, async (t) => {
   const NO_VERSION = `${BIND_UNAVAILABLE}this Codex job has no recorded workflow version; resume it through the coordinator`;
   const MARK = 'FABRAIK_WORKFLOW_ROOT';
   const LABEL = 'fabraik.workflow';
-  /** @type {Record<string, { refusal: string, state: string[] }>} */
+  /** @type {EnrolledFixture['reads'] | undefined} */
+  let reads;
+  const job = await enrolledCodexJob(t, (fixture) => {
+    standaloneJob(fixture);
+    reads = fixture.reads;
+  });
+  /** @type {Record<string, { refusal: string, state: string[] | boolean }>} */
   const outcomes = {};
   /** @type {typeof outcomes} */
   const expected = {};
-  for (const [row, refusal, change] of /** @type {[string, string, (fixture: EnrolledFixture) => void][]} */ ([
+  for (const [row, refusal, change] of /** @type {[string, string, (fixture: Pick<EnrolledFixture, 'home' | 'terminal'>) => void][]} */ ([
     ['no launch mark', NO_VERSION, ({ terminal }) => {
       withoutMark(terminal, MARK);
     }],
@@ -713,14 +723,26 @@ test('ANTI-REGRESSION: 25 refuses a standalone bind whose commit, label or launc
     ['a launch mark outside the canonical store', BIND_UNAVAILABLE, ({ home, terminal }) => {
       withMark(terminal, MARK, join(home, 'fabraik-workflow', terminal.labels[LABEL]));
     }],
+    ['the unchanged terminal', '', () => {}],
   ])) {
-    const { result, env } = await enrolledCodexBind(t, (fixture) => {
-      standaloneJob(fixture);
-      change(fixture);
-    });
+    const terminal = structuredClone(job.terminal);
+    change({ home: job.home, terminal });
+    // The bind rereads its terminal from `hc`, so the stand-in answers this row's own.
+    assert.ok(reads);
+    writeStandIn(join(job.dir, 'bin'), 'hc', reads.hc.map(([args, reply]) => [args, reply === job.terminal ? terminal : reply]));
+    const restore = fakeCodexProcess(t, job.codex);
+    let result;
+    try {
+      result = await bindCodexHerdrJob({
+        herdr: { terminal }, payload: job.payload, operatingRoot: job.home, sessionCwd: job.home, env: job.env,
+      });
+    } finally {
+      restore();
+    }
     const refused = refusal === BIND_UNAVAILABLE ? result.startsWith(refusal) : result === refusal;
-    outcomes[row] = { refusal: refused ? refusal : result, state: readdirSync(env.XDG_STATE_HOME) };
-    expected[row] = { refusal, state: [] };
+    // A refused row leaves the state folder empty; the unchanged one writes its record.
+    outcomes[row] = { refusal: refused ? refusal : result, state: refusal ? readdirSync(job.env.XDG_STATE_HOME) : existsSync(job.bindingPath) };
+    expected[row] = { refusal, state: refusal ? [] : true };
   }
   assert.deepEqual(outcomes, expected);
 });
