@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
 import { deliveryProcessStart, runDelivery, sameLaunchFolder } from './coordinator.mjs';
 import * as coordinatorModule from './coordinator.mjs';
-import { checkedJobCheckout } from './herdr-checkout.mjs';
+import { DELIVERY_PROCESS_EXITED, checkedJobCheckout } from './herdr-checkout.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { runGh } from './gh-exec.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
@@ -1445,12 +1445,55 @@ test('on Windows the delivery process start time is read through PowerShell', ()
     args: ['-NoProfile', '-NonInteractive', '-Command', '(Get-Process -Id $env:FABRAIK_DELIVERY_PID).StartTime.ToUniversalTime().Ticks'] }]);
 });
 
-// existing behaviour: coordinated delivery runs on Linux and Windows only.
-test('delivery on macOS is still refused', { timeout: 30_000 }, async (t) => {
+// new behaviour: on macOS a Claude Code delivery reserves its lane under the account's Application Support folder, which the
+// delivery never creates, so a missing parent is refused by name.
+test("on macOS a Claude Code delivery reserves its lane under the account's Application Support folder", { timeout: 30_000 }, async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
-  const job = deliveryWorld(t).job(17);
-  assert.equal(await job.run(HOLD, { platform: 'darwin' }), 1, job.output.join('\n'));
-  assert.deepEqual(job.output, ['Delivery stopped: coordinated delivery requires Linux.']);
+  const world = deliveryWorld(t);
+  const accountHome = join(world.scratch, 'account');
+  const support = join(accountHome, 'Library', 'Application Support');
+  mkdirSync(support, { mode: 0o700, recursive: true });
+  const job = world.job(17);
+  const readyPath = join(support, 'fabraik-delivery', DELIVERY_LOCK_LEAF, 'ready.json');
+  const hold = job.go(HOLD, { platform: 'darwin', accountHome, lockRoot: undefined });
+  try {
+    await world.observed(() => hold.done || existsSync(readyPath));
+    assert.equal(hold.done, false, job.output.join('\n'));
+    assert.ok(existsSync(readyPath), 'the lane is reserved under Application Support');
+  } finally {
+    job.stop();
+  }
+  assert.equal(await hold.result, 0, job.output.join('\n'));
+
+  const missing = deliveryWorld(t);
+  const bare = join(missing.scratch, 'account');
+  const refused = missing.job(17);
+  assert.equal(await refused.run(HOLD, { platform: 'darwin', accountHome: bare, lockRoot: undefined }), 1, refused.output.join('\n'));
+  assert.deepEqual(refused.output, [`Delivery stopped: the delivery lane parent folder ${join(bare, 'Library', 'Application Support')} does not exist.`]);
+  assert.equal(existsSync(join(bare, 'Library')), false, 'nothing is created');
+});
+
+// new behaviour: macOS has no /proc, so the delivery reads its own start time and state from ps, in the C locale and UTC.
+test('on macOS the delivery process start time is read through ps', () => {
+  const calls = [];
+  const fake = (output) => (file, args, options) => {
+    calls.push({ file, args, lang: options.env.LC_ALL, zone: options.env.TZ });
+    if (output instanceof Error) throw output;
+    return `${output}\n`;
+  };
+  const read = (output) => deliveryProcessStart(4242, 'darwin', /** @type {typeof execFileSync} */ (/** @type {unknown} */ (fake(output))));
+  const gone = { message: 'Delivery stopped: the delivery process is no longer live.', code: undefined };
+  // Oracle: date -u -d '2026-12-23 10:00:00' +%s and date -u -d '2026-01-05 03:04:05' +%s.
+  for (const [output, epoch] of [['Ss   Wed Dec 23 10:00:00 2026', '1798020000'], ['S    Mon Jan  5 03:04:05 2026', '1767582245']]) {
+    const start = read(output);
+    assert.equal(start, epoch, output);
+    assert.match(start, /^\d+$/);
+  }
+  assert.throws(() => read('Mon Jan  5 03:04:05 2026'), gone, 'a row with no state is incomplete');
+  assert.throws(() => read('Z    Mon Jan  5 03:04:05 2026'), { code: DELIVERY_PROCESS_EXITED }, 'a zombie has exited');
+  assert.throws(() => read(Object.assign(new Error('ps failed'), { status: 1 })), gone, 'ps finds no such process');
+  assert.equal(calls.length, 5);
+  for (const call of calls) assert.deepEqual(call, { file: '/bin/ps', args: ['-o', 'stat=,lstart=', '-p', '4242'], lang: 'C', zone: 'UTC' });
 });
 
 // existing behaviour: coordinated delivery on macOS stays refused for a Codex job.

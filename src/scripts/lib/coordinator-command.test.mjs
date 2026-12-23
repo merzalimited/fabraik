@@ -10,7 +10,7 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
-import { followMain } from './coordinator.mjs';
+import { followMain, withDeliveryReceiptForUpdate } from './coordinator.mjs';
 import { observeCodexBinding } from './herdr-binding.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
@@ -731,7 +731,7 @@ test('ANTI-REGRESSION: follow-main holds a contract change while a delivery reco
     laneContractWithReceipt: { change: contractChange.lane, place: placeReceipt },
     hooksOnlyWithReceipt: { change: contractChange.hooks, place: placeReceipt },
     allCleared: { change: contractChange.lane, place: () => {} },
-    // Only Linux and Windows keep a locked delivery lane; elsewhere the cleared lane is read again and no lane folder made.
+    // Linux, macOS and Windows keep a locked delivery lane, so a cleared macOS root update makes its lane folder.
     macOSCleared: { change: contractChange.pin, place: () => {}, platform: 'darwin' },
   };
   const reports = [];
@@ -775,12 +775,12 @@ test('ANTI-REGRESSION: follow-main holds a contract change while a delivery reco
     laneContractWithReceipt: { code: 7, ownerRoute: true },
     hooksOnlyWithReceipt: { code: 0, receipt: 'kept' },
     allCleared: 0,
-    macOSCleared: { code: 0, tip: 'fetched', lane: 'absent' },
+    macOSCleared: { code: 0, tip: 'fetched', lane: 'created' },
   }, reports.join('\n'));
 });
 
 // new behaviour: a root update that changes a shared contract takes the lane's delivery lock first, so a delivery that
-// holds it keeps the root where it is
+// holds it keeps the root where it is, on Linux and on macOS alike
 test('ANTI-REGRESSION: follow-main never advances a contract change while the delivery lock is held', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const root = workflowRepository(t);
@@ -797,34 +797,65 @@ test('ANTI-REGRESSION: follow-main never advances a contract change while the de
     assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', DELIVERY_ORIGIN]);
     return JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } });
   };
-  const delivery = { gh,
-    deliveryState: { platform: 'linux', accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } };
+  const delivery = (platform) => ({ gh,
+    deliveryState: { platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } });
   const reports = [];
   // Follows main from local main and returns the exit code and which commit root main is left on.
-  const observe = async (row) => {
+  const observe = async (platform, row) => {
     pinGit(root, 'reset', '--hard', localOid);
     const lines = [];
-    const code = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git, ...delivery,
-      print: (line) => lines.push(line), platform: 'linux', localOid, fetchedOid });
-    reports.push(`${row}: ${lines.join(' ')}`);
+    const code = await followMain({ root, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git, ...delivery(platform),
+      print: (line) => lines.push(line), platform, localOid, fetchedOid });
+    reports.push(`${platform} ${row}: ${lines.join(' ')}`);
     const main = pinGit(root, 'rev-parse', 'refs/heads/main');
     return { code, tip: main === fetchedOid ? 'fetched' : main === localOid ? 'local' : main };
   };
   const lane = join(world.lockRoot, DELIVERY_LOCK_LEAF);
   mkdirSync(lane, { mode: 0o700 });
+  const observed = {};
+  for (const platform of ['linux', 'darwin']) {
+    const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
+    assert.ok(lock, `the test holds the lane delivery lock on ${platform}`);
+    let held;
+    try {
+      held = await observe(platform, 'held');
+    } finally {
+      lock.release();
+    }
+    observed[platform] = { held, released: await observe(platform, 'released') };
+  }
+  const expected = { held: { code: 1, tip: 'local' }, released: { code: 0, tip: 'fetched' } };
+  assert.deepStrictEqual(observed, { linux: expected, darwin: expected }, reports.join('\n'));
+});
+
+// new behaviour: on macOS a release update takes the lane's delivery lock first, so it waits for a delivery that holds it
+// and runs once the lock is free.
+test('ANTI-REGRESSION: on macOS a release update waits for a held delivery lock', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = workflowRepository(t);
+  pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+  const world = deliveryWorld(t);
+  const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  const gh = (args) => {
+    assert.deepEqual(args, ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', DELIVERY_ORIGIN]);
+    return JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } });
+  };
+  const state = { platform: /** @type {const} */ ('darwin'), accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir };
+  let applied = 0;
+  const apply = () => { applied += 1; return 42; };
+  const update = () => withDeliveryReceiptForUpdate({ git, gh, log: () => {}, state }, apply);
+  const lane = join(world.lockRoot, DELIVERY_LOCK_LEAF);
+  mkdirSync(lane, { mode: 0o700 });
   const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
   assert.ok(lock, 'the test holds the lane delivery lock');
-  let held;
   try {
-    held = await observe('held');
+    await assert.rejects(update(), { message: 'Delivery stopped: the delivery lock is held. Finish the current delivery before updating.' });
+    assert.equal(applied, 0, 'the update is not applied while the lock is held');
   } finally {
     lock.release();
   }
-  const released = await observe('released');
-  assert.deepStrictEqual({ held, released }, {
-    held: { code: 1, tip: 'local' },
-    released: { code: 0, tip: 'fetched' },
-  }, reports.join('\n'));
+  assert.equal(await update(), 42);
+  assert.equal(applied, 1);
 });
 
 test('ANTI-REGRESSION: waking the coordinator makes no tracker request', (t) => {
