@@ -177,3 +177,15 @@ Guard test:
 - `ANTI-REGRESSION pre-review: a carry block only the branch's strategy holds carries nothing` in `scripts/lib/job-evidence.test.mjs`
 - `ANTI-REGRESSION pre-review: document-only and release-notes-only changes keep their script-suite exemption with a carry block on fetched main` in `scripts/lib/job-evidence.test.mjs`
 - `ANTI-REGRESSION review pair command: refuses to dispatch when HEAD moves after the pre-review check passed` in `scripts/lib/review-pair.test.mjs`
+
+## L71
+
+PR / Card: #377
+
+On card #377 the owner approved that the starter workflow `fabraik init` writes passes the required `test` check on a ready pull request to `main` that the lane engine judges route `inert` with `npm run lint:docs` as its only check. The engine, `scripts/lane.mjs` and `scripts/lib/`, comes through `git archive` from the fetched `main` commit and reads its lane policy from that commit, and the verdict must bind that commit and the tested commit. A fast pass for any other route or base, an engine or policy taken from the candidate, or a verdict on another tree is a finding. This grants no other required-check permission.
+
+Guard test:
+
+- `ANTI-REGRESSION: the starter's inert fast path runs main's installed lane engine and reports inert only for a verdict that binds the pinned commits` in `scripts/lib/ci-gate.test.mjs`
+- `ANTI-REGRESSION: the starter's required test check passes the inert fast path only when reach and docs_check succeeded and quality was skipped` in `scripts/lib/ci-gate.test.mjs`
+- `ANTI-REGRESSION: the starter wires reach, quality, docs_check and test so the required check never skips` in `scripts/lib/ci-gate.test.mjs`
