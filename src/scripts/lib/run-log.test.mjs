@@ -4167,6 +4167,10 @@ test('run-log --exact-test refuses a cargo test command outside its supported fo
     ['two titles', ['--exact-test', CARGO_TITLE, '--exact-test', 'tests::adds_two', 'cargo', '--', ...lib]],
     ['no --package', cargoArgs(['cargo', 'test', '--lib', ...named])],
     ["--package '*'", cargoArgs(['cargo', 'test', '--package', '*', '--lib', ...named])],
+    ["--package 'app*'", cargoArgs(['cargo', 'test', '--package', 'app*', '--lib', ...named])],
+    ["--package 'app?'", cargoArgs(['cargo', 'test', '--package', 'app?', '--lib', ...named])],
+    ["--package 'ap[p]'", cargoArgs(['cargo', 'test', '--package', 'ap[p]', '--lib', ...named])],
+    ['an option word as the package', cargoArgs(['cargo', 'test', '--package', '--lib', '--lib', ...named])],
     ['-p in place of --package', cargoArgs(['cargo', 'test', '-p', 'app', '--lib', ...named])],
   ];
   for (const [name, args] of cases) {
