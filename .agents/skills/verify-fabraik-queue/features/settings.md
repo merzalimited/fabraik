@@ -11,6 +11,8 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 
 - `settings.scope`: the scope bar, one pill for "This machine" and one for each project, with "<n> not saved" on a pill
   that holds a draft.
+- `settings.unsaved`: the slim row under the header, "Settings" and then "Everything is saved" or "<n> not saved in
+  <names>", and the header's Settings button, which carries the same count as an amber pill while a draft stands.
 - `settings.cap`: the machine scope's cap box, which saves on Enter with its receipt, and the Enrolled projects card.
 - `settings.seats`: a runtime's seat list, its `Changed` chip, the "Changed only (<n>)" filter and the one open seat
   editor with its 3 `accent` bar.
@@ -25,7 +27,7 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 
 ## How to get to it (user POV)
 
-- The Settings control in the Inbox header, or the Settings tab in any view's header.
+- The Settings control in the Inbox header, or the Settings button in any view's header.
 - "Project settings" on an opened project row in Decisions, which [decisions.md](decisions.md) drives.
 
 ## The fixture: stand-in projects, a stand-in Home and a fake `gh`
@@ -118,7 +120,7 @@ state, so the window starts only with the fixture's `$R/env.sh`.
 The views, each taken in Graphite as the [Board page](board.md) sets the theme, each followed by the accessibility audit
 as [the visual reference](../../../../src/.agents/skills/resume/references/visual.md#driving-visual-work-and-the-accessibility-audit) says:
 
-- Open Settings: take a fresh `shot`, find "Settings" in the Inbox header and press it with `swaymsg -s $SWAYSOCK seat -
+- Open Settings: take a fresh `shot`, find the Settings icon, the last of the four view icons in the Inbox header, and press it with `swaymsg -s $SWAYSOCK seat -
   cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows with a "Read at" time and no
   "Problem:" line other than the expected ones. It opens on "This machine", so press the stand-in's scope pill, then
   capture the project view with

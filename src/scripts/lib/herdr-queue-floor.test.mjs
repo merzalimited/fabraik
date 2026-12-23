@@ -8,9 +8,10 @@ import { terminalList, element, called, isDisabled, loadPanel, flatText, walk, b
   selectCard, itemScene, selectedScene, DELIVER_VERSION, waitingMenu, SINGLE_QUESTION, MULTI_QUESTION, herdrAgent, READ_IN_DECISIONS, commandsRun,
   inboxScene, FLOOR, FLOOR_ID, UNREADABLE_ENTRY, floorBoard, floorCard, herdrTab, herdrSpace, herdrPane, localTime, NOON_12TH, floorScene,
   inColumnOrder, floorRows, floorGrid, floorTileFace, floorTiles, tooltipOf, colourOf, sizeOf, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS,
-  sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
+  sheetCache, nodeWithId, iconPaths, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
   CODEX, KNOWN_AGENTS, decisionsAgentScene, boardCard, titleOf, boardScene, lastCall, declared, MOVED_TO_READY, moveCache, MOCKUP, MOCKUP_SHADES,
-  GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID } from './herdr-queue-fixtures.mjs';
+  GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID, SPINNER, marksIn, agentMarksIn,
+  markOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -183,6 +184,30 @@ test('Esc, Close and a press outside each close the Floor sheet and give focus b
   }
   assert.deepEqual(host.runs, [], 'the sheet runs no Herdr command');
   assert.ok(onlyRefreshes(host), 'the sheet runs no queue command but a refresh');
+});
+
+// new behaviour
+test('the overlay and the side sheet close through one x Esc control that draws no Close word', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await loadPanel(OK, { ...FLOOR, overlay: 'overlay-7' });
+  host.setCache(sheetCache(SHEET_CARDS));
+  await host.panel.load();
+  await host.click(cardTileOf(host.render(), 2));
+  const tree = host.render();
+  const header = () => named(host.render(), 'Close overlay');
+  const sheet = () => nodeWithId(host.render(), SHEET_CLOSE_ID);
+  for (const [name, control] of Object.entries({ "the view header's Close": header(), "the sheet's Close": sheet() })) {
+    assert.deepEqual(iconPaths(control), ['mods/workspace-chrome/x.svg'], `${name} is the x icon`);
+    assert.equal(nameOf(control), 'Esc', `${name} draws Esc`);
+    assert.equal(tooltipOf(control), 'Close (Esc)', `${name} carries the tooltip Close (Esc)`);
+  }
+  assert.ok(!strings(tree).includes('Close'), 'no Close word is drawn');
+  assert.equal(labelOf(sheet()), 'Close', "the sheet's control is named Close");
+  await host.click(sheet());
+  assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, "the sheet's control closes the sheet");
+  assert.deepEqual(host.closedOverlays, [], 'and leaves the overlay open');
+  await host.click(header());
+  assert.deepEqual(host.closedOverlays, ['overlay-7'], "with the sheet closed, the view header's control closes the overlay");
 });
 
 test('a Floor sheet whose card is no longer drawn gives focus back to the Floor when it closes', async (t) => {
@@ -1247,15 +1272,10 @@ test("a board card's answered is ignored whatever its value, and nothing draws Y
 // The agent on a Floor card: Herdr's live terminal list ties an agent to a card by the card's job worktree holding the
 // terminal's live folder, then its launch folder; a card no terminal ties shows the program its claim's runtime names. The expected marks, lines, colours and counts are worked
 // by hand from the plan's "Agent on a card" table and lighting rule for each fixture, never read off the panel.
-const SPINNER = 'mods/workspace-chrome/spinner.svg';
-
 const SHELL = { key: 'shell', name: 'zsh', icon: 'icons/shell.svg', tint: true, agent: false };
 
 const CLAUDE_MARK = { kind: 'svg', path: 'icons/claude.svg', label: 'Claude' };
 const CODEX_MARK = { kind: 'image', path: 'icons/codex.svg', label: 'Codex' };
-// A Decisions card's icon is unlabelled because its name stands beside it.
-const CLAUDE_ICON = { ...CLAUDE_MARK, label: undefined };
-const CODEX_ICON = { ...CODEX_MARK, label: undefined };
 const PLAIN = ['border', 'raised'];
 const litIn = (role) => [role, `${role}14`];
 const worktreeIn = (project, card) => `/repos/${project}/.claude/worktrees/job-${card}`;
@@ -1275,18 +1295,6 @@ async function agentScene(boards, terminalList, /** @type {unknown} */ agentProg
   return host;
 }
 
-// Each mark under a node: an svg or image other than the spinner, with the label on it or around it.
-function marksIn(node) {
-  const marks = [];
-  const visit = (found, label) => {
-    const own = labelOf(found) ?? label;
-    if (['svg', 'image'].includes(found.kind) && found.path !== SPINNER) marks.push({ kind: found.kind, path: found.path, label: own });
-    for (const kid of found.kids.filter((part) => typeof part !== 'string')) visit(kid, own);
-  };
-  visit(node, undefined);
-  return marks;
-}
-
 // What a card's tile shows: its strings in order; its marks; the turn time of each spinner; and its border and fill.
 function tileView(tree, id) {
   const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}${id}`);
@@ -1299,9 +1307,6 @@ function tileView(tree, id) {
 // The agent mark of a Decisions card: the runtime its card's newest claim names, joined through the cache's boards. The
 // expected marks, sizes and words are worked by hand from card 689's acceptance text and the design handoff's DecisionCard
 // (agent icon 18px + title), never read off the panel.
-// A card's agent marks: Herdr's program icons, not the glyphs of its controls.
-const agentMarksIn = (node) => marksIn(node).filter((mark) => mark.path.startsWith('icons/'));
-
 test("a Decisions card leads its title with the icon of the runtime its card's claim names", async () => {
   const claimed = (runtime) => ({ machine: 'omarchy', runtime });
   const boards = [floorBoard('a', { cards: [
@@ -1319,9 +1324,9 @@ test("a Decisions card leads its title with the icon of the runtime its card's c
   const cards = new Map();
   for (const item of [merge, codex, gemini, menu]) cards.set(item, await selectedCardOf(host, item.key));
   const marks = (item) => agentMarksIn(cards.get(item));
-  assert.deepEqual(marks(merge), [CLAUDE_ICON], 'the merge of card 5 shows the Claude mark alone');
-  assert.deepEqual(marks(codex), [CODEX_ICON], 'the question of card 6 shows the Codex mark alone');
-  assert.deepEqual(marks(menu), [CLAUDE_ICON], 'the menu, whose card is the text 8, shows the Claude mark alone');
+  assert.deepEqual(marks(merge), [CLAUDE_MARK], 'the merge of card 5 shows the Claude mark alone');
+  assert.deepEqual(marks(codex), [CODEX_MARK], 'the question of card 6 shows the Codex mark alone');
+  assert.deepEqual(marks(menu), [CLAUDE_MARK], 'the menu, whose card is the text 8, shows the Claude mark alone');
   assert.deepEqual(marks(gemini), [], 'Herdr gives Gemini no icon, so no mark is drawn');
   assert.ok(strings(cards.get(gemini)).includes('Gemini'), `the Gemini card says its runtime: ${strings(cards.get(gemini)).join(' | ')}`);
   assert.ok(![...cards.values()].some((card) => strings(card).includes('Agent unknown')), 'no card says its agent is unknown');
@@ -1337,7 +1342,7 @@ test("a Decisions card leads its title with the icon of the runtime its card's c
   assert.ok(strings(unread).includes('Codex'), 'with Herdr unread, the Codex card says its runtime by name');
 });
 
-test("a Decisions card names its agent beside the agent's icon", async () => {
+test("a Decisions card marks its agent by icon alone, with its name as label and tooltip", async () => {
   const claimed = (runtime) => ({ machine: 'omarchy', runtime });
   const boards = [floorBoard('a', { cards: [
     floorCard(5, 'Claude card', 'In review', { claim: claimed('Claude Code') }),
@@ -1346,11 +1351,13 @@ test("a Decisions card names its agent beside the agent's icon", async () => {
   const merge = queueItem('merge', 5);
   const codex = queueItem('question', 6, { answerable: true });
   const host = await decisionsAgentScene([merge, codex], boards);
-  for (const [item, mark, name] of [[merge, CLAUDE_ICON, 'Claude'], [codex, CODEX_ICON, 'Codex']]) {
+  for (const [item, mark, name, sizes] of [[merge, CLAUDE_MARK, 'Claude', [18]], [codex, CODEX_MARK, 'Codex', [18, 18]]]) {
     const card = await selectedCardOf(host, item.key);
-    assert.deepEqual(agentMarksIn(card), [mark], `${name}: the icon is still drawn`);
-    assert.equal(strings(card).filter((line) => line === name).length, 1, `${name}: the card names its agent once: ${strings(card).join(' | ')}`);
-    assert.ok(![...walk(card)].some(([node]) => labelOf(node) === name), `${name}: no node is labelled with the name, which the word already gives`);
+    assert.deepEqual(agentMarksIn(card), [mark], `${name}: the icon is drawn, labelled with the agent's name`);
+    const drawn = markOf(card, mark.path);
+    assert.deepEqual(drawn.sizes, sizes, `${name}: the icon is 18`);
+    assert.equal(drawn.tooltip, name, `${name}: the icon's tooltip is the agent's name`);
+    assert.ok(!strings(card).includes(name), `${name}: the card does not spell its agent out: ${strings(card).join(' | ')}`);
     const [titleNode, row] = [...walk(card)].find(([node]) => node.kids.includes(item.title));
     const within = (kid) => [...walk(kid)].map(([node]) => node);
     const place = (found) => row.kids.findIndex((kid) => typeof kid !== 'string' && within(kid).includes(found));
@@ -1359,8 +1366,9 @@ test("a Decisions card names its agent beside the agent's icon", async () => {
   }
   const unnamed = KNOWN_AGENTS.map((program) => (program.key === 'claude' ? { ...program, name: '' } : program));
   const blank = cardOf((await decisionsAgentScene([merge], boards, unnamed)).render(), merge.key);
-  assert.deepEqual(agentMarksIn(blank), [CLAUDE_ICON], 'a program with no name still draws its icon');
-  assert.equal(strings(blank).filter((line) => line === 'Claude Code').length, 1, `a program with no name is named by its runtime: ${strings(blank).join(' | ')}`);
+  assert.deepEqual(agentMarksIn(blank), [{ ...CLAUDE_MARK, label: 'Claude Code' }], 'a program with no name still draws its icon, labelled with its runtime');
+  assert.equal(markOf(blank, CLAUDE_MARK.path).tooltip, 'Claude Code', 'its tooltip is its runtime');
+  assert.ok(!strings(blank).includes('Claude Code'), `a program with no name does not spell its runtime out: ${strings(blank).join(' | ')}`);
 });
 
 test('a Decisions card says its agent is unknown where its board is ambiguous or its card unread', async () => {
@@ -1421,10 +1429,19 @@ test("a Decisions card takes its agent from its own project's board, not another
   const ofB = inRepository('b', 'question', 5, { answerable: true });
   const host = await decisionsAgentScene([ofA, ofB], boards);
   const cardA = await selectedCardOf(host, ofA.key);
-  assert.deepEqual(agentMarksIn(cardA), [CLAUDE_ICON], "a's card 5 shows the Claude mark, though b's card 5 is listed first");
-  assert.deepEqual(agentMarksIn(await selectedCardOf(host, ofB.key)), [CODEX_ICON], "b's card 5 shows the Codex mark");
+  assert.deepEqual(agentMarksIn(cardA), [CLAUDE_MARK], "a's card 5 shows the Claude mark, though b's card 5 is listed first");
+  assert.deepEqual(agentMarksIn(await selectedCardOf(host, ofB.key)), [CODEX_MARK], "b's card 5 shows the Codex mark");
   const svg = nodesOf(cardA, 'svg').find((node) => node.path === CLAUDE_MARK.path);
   assert.equal(svg && called(svg, 'text_color').at(-1)?.[0], 'muted', 'the Claude mark is drawn in the muted colour');
+});
+
+// new behaviour
+test("a card claimed in Antigravity draws Herdr's Antigravity icon", async () => {
+  const antigravity = { key: 'antigravity', name: 'Antigravity', icon: 'icons/antigravity.svg', tint: false, agent: true, run: ['agy'], installed: true };
+  const boards = [floorBoard('p', { cards: [floorCard(20, 'Card 20', 'In progress', { claim: { machine: 'omarchy', runtime: 'Antigravity' } })] })];
+  const tree = (await agentScene(boards, [], [...KNOWN_AGENTS, antigravity])).render();
+  assert.deepEqual(tileView(tree, '/repos/p#20').marks, [{ kind: 'image', path: 'icons/antigravity.svg', label: 'Antigravity' }],
+    "the tile of an Antigravity claim draws Herdr's Antigravity icon, labelled with its name");
 });
 
 test('a Floor tile draws its agent mark at 13', async () => {

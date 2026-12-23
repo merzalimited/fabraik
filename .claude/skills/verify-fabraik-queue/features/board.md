@@ -1,18 +1,23 @@
 # Board
 
 The Board is an overlay that shows one project's board in five columns: "Needs you", "Backlog", "Ready to build", "In
-progress" and "Merged". Its header holds the view tabs, the project and its Coordinator line, the "Read at" time, Refresh and the
-Close icon.
+progress" and "Merged". Its header holds the view buttons, the waiting, running and merged today counts, the "Read
+at" time, Refresh and the close control, an x with "Esc". A slim row under the header holds the project and its
+Coordinator line.
 
 ## Sub-features
 
 - `board.columns`: the five columns, each with its cards or its empty line.
 - `board.card`: each open card under its column; In progress, In review and Awaiting push cards sit under "In progress".
-- `board.strip`: the "Also waiting on you" strip under the header: a count chip, up to three pills for other projects' waiting items and "<n> more →".
+- `board.strip`: the "Also waiting on you" strip under the slim row: a count chip, up to three pills for other projects' waiting items and "<n> more →".
 - `board.needs-actions`: a Needs you entry's footer and excerpt: Review merge on a merge, the scope excerpt with "Full scope" and Accept on a suggestion.
 - `board.missing`: "No board read for this project" where the read holds no board for the project.
 - `board.show-first`: a card sheet's Show me first switch, and the outcome line of an off press that answers its job's
   waiting question.
+
+A claimed card in an agent's stage, such as an In progress card, draws its runtime's icon alone before its number,
+with the program's name as its tooltip, or the name as a word where Herdr gives no icon. A Backlog or unclaimed card
+draws none.
 
 ## How to get to it (user POV)
 
@@ -53,7 +58,7 @@ progress on the board.
     Remove the file.
   - Order: the write log's line for `show-first --card=951 --state=off` is earlier than the ask folder's `answer.json`,
     by `stat` of each, and that `answer.json` is written `by` `panel` with the choice `I removed the marker`.
-  - After the next read the switch stays off, 951 has left Needs you, and the Inbox lists it under Handled as "card 951
+  - After the next read the switch stays off, 951 has left Needs you, and the Inbox's Handled today line, once pressed open, lists it as "card 951
     Show me first" with "Sent; waiting for the job to take it".
   - An `answer.json` before the logged write, another outcome line, or 951 still in Needs you fails the proof. A real
     job's wake and merge are not driven: the private core runs no agent.
@@ -138,9 +143,9 @@ $R/standin-a-long-project-name-for-the-header --repository $R/standin-b`, then c
 [SKILL.md](../SKILL.md) Launch step 8. Where the launch also enrols the worktree's repository, its live items may join
 the strip, and the observed pills are recorded.
 
-Expected omissions: "files differ from release <tag>" holds throughout. The Decisions tab shows no count, and Needs you
-shows "Not every card was read, so more may be waiting on you". A populated count in either fails the proof. The strip's
-count is drawn.
+Expected omissions: "files differ from release <tag>" holds throughout. The Decisions button shows no count,
+the header reads "waiting not read", and Needs you shows "Not every card was read, so more may be waiting on you". A
+populated count in any of them fails the proof. The strip's count is drawn.
 
 On A's Board, opened from its Floor row, in each of Graphite, Ink and Paper, the scene shows:
 
@@ -154,7 +159,7 @@ On A's Board, opened from its Floor row, in each of Graphite, Ink and Paper, the
   - Ready 907, with ↑ then ↶.
   - In review 908, with its note.
 - The Merged column collapsed: "4 new", three New entries and "Show all 4 merges".
-- The long name clips short of Refresh and Close.
+- The long name stands in the slim row, whole or clipped short of the Coordinator line.
 
 Steps, each capture through `node scripts/run-log.mjs`:
 

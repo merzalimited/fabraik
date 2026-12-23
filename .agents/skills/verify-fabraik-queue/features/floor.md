@@ -6,10 +6,16 @@ build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens 
 
 ## Sub-features
 
-- `floor.read`: the header's "Read at" time, with Refresh and the Close icon.
+- `floor.read`: the header's "Read at" time, with Refresh and the close control, an x with "Esc".
+- `floor.counts`: the header's view buttons and its waiting, running and merged today counts, as in
+  [decisions.md](decisions.md). Merged today equals the count over the "Merged today" stage, or reads "merged today not
+  read" where that stage shows no count or the read may be missing or repeating a project's merges.
 - `floor.row`: one row per project, named by its folder, with Open board.
 - `floor.tile`: a card's tile under its stage; an In progress card sits under "Building".
 - `floor.sheet`: a tile opens the card's side sheet, and Esc closes it.
+
+A tile that shows its agent draws the program's icon alone before the card's number, with the program's name as its
+tooltip, or the name as a word where Herdr gives no icon.
 
 ## How to get to it (user POV)
 
@@ -21,7 +27,7 @@ Preconditions: the Inbox shows, as in [inbox.md](inbox.md). The job's card `<n>`
 with `gh issue view <n> --json projectItems`, and `<folder>` is the worktree's folder name: card 52 and `job-52` when
 this page was proved.
 
-- Open the Floor: take a fresh `shot`, find the "Floor" control at the Inbox header's right end, then `swaymsg -s
+- Open the Floor: take a fresh `shot`, find the Floor icon, the second of the four view icons at the right of the Inbox header, then `swaymsg -s
   $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`. The overlay shows.
 - Open card `<n>`'s sheet: take a fresh `shot`, find the tile marked `#<n>` under "Building" in the `<folder>` row and
   press it the same way. The side sheet slides in over a shade, headed "<folder> card #<n>".

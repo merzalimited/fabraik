@@ -78,6 +78,12 @@ export const collectorDocument = (fields) => ({
 export const terminal = (address, report, folder) => ({ address, report, folder });
 export const terminalList = (list) => JSON.stringify(list);
 export const NO_TERMINALS = terminalList([]);
+// One coordinated job's terminal as Herdr's `terminals()` gives the panel, working on card 7 with the labels the coordinator
+// writes; `fields` are labels over them.
+export const jobTerminal = (address, fields = {}) => ({
+  address, labels: { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-01T08:00:00Z', ...fields },
+  report: { state: 'working', app: 'claude-code' }, program: CLAUDE_CODE, state: 'live',
+});
 
 export const PULLS_REPOSITORY = 'https://github.com/standin/settings';
 export const pullUrl = (number) => `${PULLS_REPOSITORY}/pull/${number}`;
@@ -222,6 +228,7 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
 // or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
+// `window()` gives `windowValue`, live, a window that shows unless a test sets it.
 // `terminals()` gives `terminalList` and `knownAgents()` resolves `agentPrograms`, each an empty list unless a test sets it,
 // and each throws or rejects with it when it is an Error, as Herdr's do; `agents()` gives `agentList`, live, as Herdr's
 // does, and `setAgentOrder` records each order in `agentOrders`. `panes()`, `spaces()` and `machines()` give `paneList`,
@@ -325,8 +332,6 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
       },
     },
     Progress: { new: (id) => element('progress', id) },
-    ProgressTrack: { new: () => element('progress-track') },
-    ProgressIndicator: { new: () => element('progress-indicator') },
     Table: { new: (id) => element('table', id) },
     TableHeader: { new: (id) => element('table-header', id) },
     TableBody: { new: (id) => element('table-body', id) },
@@ -336,6 +341,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => { calls.push(call); return typeof execResult === 'function' ? execResult(...call) : execResult; },
     appHome: () => '/herdr/home',
     props: () => props,
+    window: () => host.windowValue,
     settings: () => host.settingsValue,
     run: (name, args) => { runs.push([name, args]); return null; },
     openOverlay: (spec) => { host.overlays.push(spec); return `overlay-${host.overlays.length}`; },
@@ -453,6 +459,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     closedOverlays: [],
     sharedState: {},
     settingsValue: {},
+    windowValue: { visible: true },
     files: {},
     cacheGate: null,
     sets: [],
@@ -585,7 +592,7 @@ export const RETRO_DRAFT = { n: 1, repository: 'example-owner/a', title: 'Shorte
 export const RETRO_WRITE_UP = '## Proposals\n\n### Proposal 1 for example-owner/a\n\nSummary: Refusals are too long to read.';
 export const retroItem = (fields) => queueItem('suggested', 60, { reason: '1 proposal and 0 places I think you were wrong', writeUp: RETRO_WRITE_UP, proposals: [RETRO_DRAFT], ...fields });
 
-// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view starts a timer. The panel
+// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view reads on a timer and no overlay view starts one. The panel
 // reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts, over a
 // saved read that is not young and clean, and one more at each press of its Refresh control.
 export const LIFECYCLE_VIEWS = [
@@ -669,6 +676,31 @@ export function readHeader(tree) {
     label: labelOf(button),
     off: isDisabled(button),
   };
+}
+
+// The top bar of an overlay view, the one 48 high element.
+export function headerOf(tree) {
+  const bars = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 48);
+  assert.equal(bars.length, 1, `one 48 high header is drawn, found ${bars.length}`);
+  return bars[0];
+}
+// The counts in the middle of the top bar, in draw order: each group holds a 7 round dot, given with its text on one line
+// and the role the dot is filled in.
+export function topCounts(tree) {
+  const isDot = (node) => typeof node !== 'string' && (lastCall(node, 'size') === 7 || (lastCall(node, 'w') === 7 && lastCall(node, 'h') === 7));
+  return [...walk(headerOf(tree))].map(([node]) => node).filter((node) => node.kids.some(isDot)).map((group) => {
+    const dot = group.kids.find(isDot);
+    return { group, dot, text: textOf(group).replace(/\s+/g, ' ').trim(), role: lastCall(dot, 'bg') };
+  });
+}
+// The slim row of the Board and Settings views, the one 34 high element, drawn straight after the top bar.
+export function slimRowOf(tree) {
+  const bar = headerOf(tree);
+  const rows = [...walk(tree)].filter(([node]) => lastCall(node, 'h') === 34);
+  assert.equal(rows.length, 1, `one 34 high row is drawn, found ${rows.length}`);
+  const [[row, parent]] = rows;
+  assert.equal(parent.kids.indexOf(row), parent.kids.indexOf(bar) + 1, 'the row is drawn straight under the top bar');
+  return row;
 }
 
 // The shared header (card #112, plan S2): every view draws the Decisions, Floor and Board tabs, and a tab opens its view in
@@ -892,6 +924,13 @@ export const SHEET_PANEL_ID = `${FLOOR_ID}sheet-panel`;
 export const SHEET_CARDS = [floorCard(2, 'Build it', 'Ready'), floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })];
 export const sheetCache = (cards) => ({ ...panelCache([]), boards: [floorBoard('a', { cards, merged: [{ sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' }] })] });
 export const nodeWithId = (tree, id) => [...walk(tree)].map(([node]) => node).find((node) => node.elementId === id);
+export const HANDLED_ID = 'fabraik-queue-handled';
+// Presses the Inbox's Handled today line, which opens its rows or closes them.
+export async function pressHandled(host) {
+  const line = nodeWithId(host.render(), HANDLED_ID);
+  assert.ok(line, 'the Handled today line is drawn');
+  await host.click(line);
+}
 export const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/a#${card}`);
 export const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 export const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;
@@ -926,6 +965,35 @@ export async function decisionsAgentScene(items, boards, agentPrograms = KNOWN_A
   host.setCache({ ...panelCache(items), boards });
   await host.panel.load();
   return host;
+}
+
+export const SPINNER = 'mods/workspace-chrome/spinner.svg';
+
+// Each mark under a node: an svg or image other than the spinner, with the label on it or around it.
+export function marksIn(node) {
+  const marks = [];
+  const visit = (found, label) => {
+    const own = labelOf(found) ?? label;
+    if (['svg', 'image'].includes(found.kind) && found.path !== SPINNER) marks.push({ kind: found.kind, path: found.path, label: own });
+    for (const kid of found.kids.filter((part) => typeof part !== 'string')) visit(kid, own);
+  };
+  visit(node, undefined);
+  return marks;
+}
+
+// A card's agent marks: Herdr's program icons, not the glyphs of its controls.
+export const agentMarksIn = (node) => marksIn(node).filter((mark) => mark.path.startsWith('icons/'));
+
+// The mark of the icon at `path` under `root`: the tooltip on it or around it below `root`, and its size, an image's width
+// then height.
+export function markOf(root, path) {
+  const parents = new Map(walk(root));
+  const icon = [...parents.keys()].find((node) => ['svg', 'image'].includes(node.kind) && node.path === path);
+  assert.ok(icon, `${path} is drawn`);
+  let tooltip;
+  for (let node = icon; node !== root; node = parents.get(node)) tooltip ??= tooltipOf(node);
+  const sizes = (icon.kind === 'svg' ? ['size'] : ['w', 'h']).map((name) => called(icon, name).at(-1)?.[0]);
+  return { icon, tooltip, sizes };
 }
 
 export const BOARD_ID = 'fabraik-queue-board-';

@@ -11,14 +11,38 @@ you read it or wonder why a card is missing. To install it, follow [Install the 
 
 The panel is the Inbox. The install adds an Inbox button beside Files in Herdr's tab bar. It switches the window to the
 `fabraik` layout it derives from your own. The Inbox then opens in the panel area beside Herdr's Files and Changes, which
-stay as they are. The Inbox reads Herdr's live agent list. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
-with a verified pending question, with the waiting menu and its answers. The remaining working sessions appear under
-Running. Every entry has an Open button that takes you to its space, tab and pane. A blocked session with no queue menu
+stay as they are. The Inbox reads Herdr's live agent list and the saved queue. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
+with a verified pending question, with the waiting menu and its answers. A question that was not delivered says so and
+offers Dismiss where it can no longer be answered. After the sessions, Needs you shows each open weekly retro as a card with "Open in Decisions", where you
+answer it. The remaining working sessions appear under
+Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
+its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
-`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It never reads the tracker and never runs on a timer.
+`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker only when you press Refresh, and never on a timer. Once a minute, while the window shows, it redraws, so the
+running times stay true, and reads nothing.
 
-An ask you have answered leaves Needs you and the header count. It shows under Handled with its receipt and, where the
-answer can be taken back, an Undo. A blocked session's answered ask also leaves Herdr's next and previous agent order;
+A running job's bar has four steps: Started, Building, Proof ready and Merging. It shows the furthest one that the card's
+column or the job's own delivery report gives, and never moves back during a run, so a job whose delivery was withdrawn
+can still read Merging. A row reads "Step not read" where the job's labels cannot be read, or where neither they nor the
+saved queue give a step. "Card title not read" means the saved queue has no readable board holding that card.
+
+The Inbox's header reads "<n> need you", counting the sessions and retros that wait, or "Inbox". Its dot is in the
+blocked colour while something waits and in the done colour while nothing does. It is in the idle colour while nothing is
+known to wait and the panel could not read a session, the saved queue or a project in it, or has no saved queue loaded.
+Beside it are icon buttons for Decisions, Floor, Board and Settings, then Refresh, whose tooltip gives the time of the
+last read, then Close. Board opens the first project the saved queue lists and is off while it lists none. Close or Esc
+hides the panel and keeps what you typed in an answer box; the Inbox button shows the panel again.
+
+With nothing in Needs you the list says "Nobody needs you" and how many sessions run. While the saved queue has a
+problem it says "No session needs you" and that some projects were not read. While a session or the saved queue cannot be
+read it says neither, and a problem line names what was not read. While the queue is still loading it says "Reading the
+queue", and where none is saved "No queue read yet", in place of either; any waiting session still shows.
+
+An ask you have answered leaves Needs you and the header count. It is counted on one line under Running, "Handled today
+(<n>)": the answered asks that were asked today. The line adds how many were asked earlier, or at a time it cannot read,
+and how many can still be undone. Press it to open their rows, and again to close them. Each row holds its receipt, the
+time the question was asked (not when you answered it) and, where the answer can be taken back, an Undo. A row whose
+answer or Undo was refused stays in view while the line is closed. A blocked session's answered ask also leaves Herdr's next and previous agent order;
 a working session whose question you answered stays under Running, and so in that order. Undo on a dismissed handoff that was never delivered returns it to Needs you.
 
 For a coordinated delivery, the job's Agents row shows **Open** in green or confirmed **Merged** in purple. Activate
@@ -42,8 +66,11 @@ For an approval question (deferring findings, accepting disclosed testing gaps o
 2), the panel checks whether the approval can be recorded before offering the approving button. Where it cannot be
 recorded, that choice stays disabled in Inbox and Decisions and the footer shows `This approval cannot be recorded: <cause>`.
 
-Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
-as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
+Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the buttons Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
+as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
+merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
+waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
+header, the Board names its project and its Coordinator's state, and Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
 beside the rail; `j` and `k` move the selection. Decisions, Floor and Board each read the tracker on their own. One
 that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the
@@ -64,7 +91,7 @@ then may draw a recent clean read without it.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
 
-Each waiting card in Decisions also shows the agent that holds its card, Claude Code or Codex, as that agent's icon and name before the title. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown".
+Each waiting card in Decisions also shows the agent that holds its card, Claude Code, Codex or Antigravity, both in the list and before the open card's title. It is shown by that agent's icon alone, with its name as the tooltip, or by its name where Herdr gives no icon. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown". A claimed Board card in Ready to build, Building or Awaiting your yes shows the same mark before its number.
 
 An opened project row in the dock offers "Project settings", for any project, which opens Settings for that project. Close
 or Esc there returns to Decisions with that row open.

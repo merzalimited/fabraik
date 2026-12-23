@@ -12,7 +12,8 @@ import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, A, sha256, temporaryFolder, temporaryHome, releasedHome, terminal, terminalList, homeRoute, recordingReader, loadPanel, OK,
   queueItem, panelCache, strings, nodesOf, queueCall, ran, named, controlName, decisionsScene, itemButtons, buttonOf, itemNames, cardOf, itemScene,
   selectedScene, waitingMenu, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, commandsRun, CODEX, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID,
-  blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, codexAnswerCommand, CHIEF_TERMINAL, approvalGit, repositoryWithJobs } from './herdr-queue-fixtures.mjs';
+  blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, codexAnswerCommand, CHIEF_TERMINAL, approvalGit, repositoryWithJobs, inboxScene, walk, called,
+  agentMarksIn, pressHandled } from './herdr-queue-fixtures.mjs';
 
 // The `FABRAIK_QUEUE_NOTIFICATIONS` value each recorded run held, `null` where it was unset.
 const recordedSettings = (record) => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean)
@@ -1446,6 +1447,7 @@ test('1126 the queue answers only the current working Codex question', async (t)
   const sealed = readFileSync(askFile('answer'), 'utf8');
   assert.deepEqual(JSON.parse(sealed), answer(id));
   assert.deepEqual(itemNames(host.render(), key), []);
+  await pressHandled(host);
   assert.ok(strings(host.render()).includes('Answer queued'));
   assert.ok(!strings(host.render()).includes('Sent to Codex'));
   if (commandCanReadTerminal) {
@@ -1502,9 +1504,10 @@ test('a running session whose held question is answered stays a plain Running ro
   await host.task(() => host.render());
   // The plan's Visual direction draws the choice as an option tile named "<label> for <reference>".
   await host.click(named(host.render(), 'Yes, deliver for card 5'));
+  await pressHandled(host);
   const tree = host.render();
   const drawn = strings(tree);
-  assert.ok(drawn.includes('Running') && drawn.includes('Handled'), `the session runs and its receipt is Handled: ${drawn.join(' | ')}`);
+  assert.ok(drawn.includes('Running'), `the session runs: ${drawn.join(' | ')}`);
   assert.deepEqual(itemNames(tree, key), [], 'the Running row offers no answer');
   assert.equal(drawn.filter((line) => line === 'Answer queued').length, 1, `the receipt is drawn once, in Handled, not again under Running: ${drawn.join(' | ')}`);
   assert.deepEqual(host.agentOrders.at(-1), ['t1'], 'the running session stays in the agent order');
@@ -1728,7 +1731,9 @@ test("1213 a working Antigravity Coordinator's question shows in the Inbox under
   const shown = await drawn(raw, (args) => run(...args.slice(1, -2)));
   assert.ok(strings(shown).includes('1 need you'), strings(shown).join(' | '));
   const card = cardOf(shown, key);
-  assert.ok(['Antigravity', 'palette Coordinator'].every((line) => strings(card).includes(line)), `the card names its program and the repository's Coordinator: ${strings(card).join(' | ')}`);
+  assert.ok(strings(card).includes('palette Coordinator') && !strings(card).includes('Antigravity'),
+    `the card names the repository's Coordinator and spells no runtime out: ${strings(card).join(' | ')}`);
+  assert.deepEqual(agentMarksIn(card), [{ kind: 'image', path: 'icons/antigravity.svg', label: 'Antigravity' }], 'and marks its program by icon, labelled with its name');
   assert.equal(strings(card).filter((line) => line === PALETTE.question).length, 1, 'the question appears once');
   for (const choice of ['Blue', 'Green']) assert.equal(controlName(buttonOf(shown, key, choice)), choice);
   assert.equal(nodesOf(card, 'input').length, 1, 'the card holds one answer box');
@@ -2305,4 +2310,27 @@ test('review repair: P4 panel an answerable undelivered ask keeps its answer con
     const closed = waitingMenu(1, { ...fields, delivery: 'undelivered', answerable: false, cause });
     assert.deepEqual(itemNames(await draw(closed), closed.key), ['Dismiss'], `${why}: an undelivered item that is not answerable keeps only Dismiss`);
   }
+});
+
+// new behaviour (card #413): Dismiss is an undelivered ask's only control, so it must stay reachable where Running rows
+// only inform: a working session's undelivered question waits under Needs you.
+test("a working session's undelivered question waits under Needs you with its Dismiss", async () => {
+  const ask = waitingMenu(1, { card: '7', toolName: 'request_user_input', questions: [{ id: 'colour', ...COLOUR_QUESTION }],
+    delivery: 'undelivered', answerable: false, cause: 'the job did not read it', terminalPid: 100, terminalCreatedMs: 5 });
+  const host = await inboxScene({ agents: [{ ...herdrAgent('t1', 'working', 1), app: 'codex', program: CODEX }],
+    printed: () => ({ items: [ask], problems: [] }) });
+  host.terminalList = [{ address: 't1', report: { app: 'codex', state: 'working' }, pid: 100, created_ms: 5, state: 'live' }];
+  await host.task(() => host.render());
+  const tree = host.render();
+  assert.ok(strings(tree).includes('1 need you'), `the undelivered ask needs the owner: ${strings(tree).join(' | ')}`);
+  const parents = new Map(walk(tree));
+  const opens = [...parents.keys()].filter((node) => node.elementId === 'fabraik-queue-go-t1');
+  assert.equal(opens.length, 1, 'the session is drawn once');
+  let card = opens[0];
+  while (card !== null && called(card, 'overflow_hidden').length === 0) card = parents.get(card);
+  assert.ok(card, 'the session is a Needs you card');
+  assert.deepEqual(itemNames(card, ask.key), ['Dismiss'], 'the card offers Dismiss');
+  assert.ok(strings(card).some((line) => line.startsWith('Not delivered: the job did not read it.')), 'and says why');
+  assert.ok(!strings(tree).includes('Running'), 'it is not drawn again under Running');
+  await host.panel.close();
 });

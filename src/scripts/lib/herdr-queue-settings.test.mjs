@@ -3,16 +3,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labelOf, OK, HOME, panelCache, nameOf, strings, nodesOf, queueCall, ran,
-  named, controlName, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
+  named, iconPaths, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
   floorScene, SHEET_ID, nodeWithId, trackedFocused, titleOf, boardScene, moveCache, centreOf, IN_READY, handlerOf, dragOn, keyIn,
   settingsProject, settingsReadOf, readReply, settingsScene, CLAUDE_SEATS, CODEX_SEATS, SEAT_NAMES, seatProject, seatRead, controlsIn, spoken,
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
-  printed, refusedWith, choiceScene, optionName, optionsOf, actionsIn, action, ADD_REST, ADD_MAIN, openEditor } from './herdr-queue-fixtures.mjs';
+  printed, refusedWith, choiceScene, optionName, optionsOf, actionsIn, action, ADD_REST, ADD_MAIN, openEditor,
+  slimRowOf, MOCKUP, MOCKUP_SHADES, GRAPHITE_SCENE, lastCall, sizeOf, pathTo, colourOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
-// The panel's controls that open the Decisions view, the Floor and the Settings view over the window.
-const VIEW_BUTTONS = ['fabraik-queue-open-decisions', 'fabraik-queue-open-floor', 'fabraik-queue-open-settings'];
+// The panel's controls that open the Decisions view, the Floor, the Board and the Settings view over the window.
+const VIEW_BUTTONS = ['fabraik-queue-open-decisions', 'fabraik-queue-open-floor', 'fabraik-queue-open-board', 'fabraik-queue-open-settings'];
 
 const SETTINGS_OLDER = 'its Fabraik release has no settings reader; update it to read its settings here';
 
@@ -24,7 +25,9 @@ const problemLines = (tree) => linesOf(tree).filter((line) => line.startsWith('P
 // new behaviour
 test("the Inbox's Settings control and the Settings tab open the settings view in the one overlay", async () => {
   const inbox = await loadPanel(OK);
-  await inbox.click(named(inbox.render(), 'Settings'));
+  const settings = named(inbox.render(), 'Settings');
+  assert.deepEqual([iconPaths(settings), nameOf(settings)], [['mods/workspace-chrome/settings.svg'], ''], "the Inbox's Settings control is its icon alone, named Settings");
+  await inbox.click(settings);
   assert.deepEqual(inbox.overlays, [viewSpec('settings', undefined)], "the Inbox's Settings control opens the Settings view in the one keyed overlay");
   assert.deepEqual(inbox.runs.filter(([run]) => SPACE_COMMANDS.includes(run)), [], 'the control makes no space or tab');
 
@@ -223,6 +226,43 @@ test('seat edits across both runtimes batch into one settings-save and show work
   assert.equal(saveCalls(failing).length, 2, 'Retry runs one more save');
   assert.deepEqual(saveCalls(failing).map(changesOf), [CHANGES, CHANGES], 'Retry saves the same changes again');
   assert.ok(draws(failing.render(), 'Saved to main as a1b2c3d'), 'the retried save draws the receipt');
+});
+
+// new behaviour: what Settings has not saved stands in a slim row under the top bar, and the Settings button counts it.
+test('the Settings row under the top bar says what is unsaved, and the Settings button counts it', async () => {
+  const mockup = MOCKUP.graphite;
+  const host = await settingsScene(seatRead());
+  Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } });
+  const pillsIn = (tree) => [...walk(nodeWithId(tree, 'fabraik-queue-view-tab-settings'))].map(([node]) => node)
+    .filter((node) => lastCall(node, 'h') === 18);
+
+  let tree = host.render();
+  let row = slimRowOf(tree);
+  assert.equal(lastCall(row, 'bg'), mockup.surface, 'the row is on surface');
+  assert.equal(called(row, 'border_b').length, 1, 'the row has a bottom border');
+  assert.equal(lastCall(row, 'border_color'), mockup.border, 'the row is bordered in border');
+  assert.equal(sizeOf(row, 'Settings'), 14, 'the row is titled Settings at 14');
+  assert.ok(pathTo(row, 'Settings').some((node) => called(node, 'font_semibold').length > 0), 'the title is semibold');
+  assert.equal(colourOf(row, '|'), mockup.dim, 'a dim bar follows the title');
+  assert.ok(draws(row, 'Everything is saved'), 'with no draft the row reads Everything is saved');
+  assert.deepEqual(pillsIn(tree), [], 'with no draft the Settings button draws no pill');
+
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  await press(host, control(host.render(), 'Medium'));
+  await showRuntime(host, 'Codex');
+  await openSeat(host, 'builder');
+  await press(host, control(host.render(), 'Low'));
+  tree = host.render();
+  row = slimRowOf(tree);
+  assert.ok(draws(row, '2 not saved in flowgauge'), 'the row counts the staged seats and names their project');
+  const pills = pillsIn(tree);
+  assert.deepEqual(pills.map(flatText), ['2'], 'the Settings button counts the two drafts');
+  const [pill] = pills;
+  assert.equal(lastCall(pill, 'bg'), `${mockup.working}29`, 'the pill is tinted working');
+  assert.deepEqual([...new Set([...walk(pill)].flatMap(([node]) => called(node, 'text_color')).map(([colour]) => colour))],
+    [MOCKUP_SHADES.graphite.working], "the pill reads in working's shade");
 });
 
 // new behaviour
@@ -2628,11 +2668,11 @@ test("an adopter's add-on pull request says its branch needs more work on its op
 test("the panel's Decisions and Floor controls and the Floor's Open board open one overlay over the window and make no space or tab", async () => {
   const panel = await loadPanel(OK);
   const controls = buttonsIn(panel.render()).filter((button) => VIEW_BUTTONS.includes(button.elementId));
-  assert.deepEqual(controls.map(nameOf), ['Decisions', 'Floor', 'Settings'], 'the panel draws a Decisions, a Floor and a Settings control');
-  // The plan's Visual direction makes both ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
+  assert.deepEqual(controls.map(labelOf), ['Decisions', 'Floor', 'Board', 'Settings'], 'the panel draws a Decisions, a Floor, a Board and a Settings control');
+  // The plan's Visual direction makes them ghost controls: a 1 px outline in foreground plus the clear alpha "00" at rest.
   for (const control of controls) {
-    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[24], 1, ['foreground00']],
-      `${nameOf(control)} is a ghost control 24 high`);
+    assert.deepEqual([called(control, 'h').at(-1), called(control, 'border_1').length, called(control, 'border_color').at(-1)], [[26], 1, ['foreground00']],
+      `${labelOf(control)} is a ghost control 26 high`);
   }
   await panel.click(named(panel.render(), 'Decisions'));
   await panel.click(named(panel.render(), 'Floor'));
@@ -2685,7 +2725,7 @@ test('a view in an overlay takes the keyboard, keeps presses from dragging the w
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-7'], 'the next Esc closes the overlay');
   const close = nodeWithId(host.render(), 'fabraik-queue-view-close');
-  assert.equal(controlName(close), 'Close overlay', 'the header draws Close');
+  assert.equal(labelOf(close), 'Close overlay', 'the header draws Close');
   await host.click(close);
   assert.deepEqual(host.closedOverlays, ['overlay-7', 'overlay-7'], 'Close closes the overlay');
   assert.deepEqual(host.runs.filter(([name]) => SPACE_COMMANDS.includes(name)), [], 'closing makes, shows or closes no space or tab');

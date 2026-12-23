@@ -9,7 +9,11 @@ project's Coordinator line.
 - `decisions.project`: a dock row per project the panel reads, named by its folder.
 - `decisions.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project".
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
-- `decisions.tabs`: the header's Decisions, Floor, Board and Settings tabs.
+- `decisions.tabs`: the header's Decisions, Floor, Board and Settings buttons, each an icon and a name in an outline, the
+  current one filled. Decisions carries the waiting count as a red pill and Floor the running count as an amber one,
+  each only above zero.
+- `decisions.counts`: the header's middle, "<n> waiting", "<n> running" and "<n> merged today", each after a dot, or
+  "waiting not read", "running not read" or "merged today not read" for a count the panel cannot make.
 - `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
 - `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
 - `decisions.in-review-merge`: an In review card's show-me-first merge item, answered at its job's waiting menu.
@@ -17,6 +21,10 @@ project's Coordinator line.
   points to the Board.
 - `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
   and Esc there return from.
+
+The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
+selected card's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
+name is written in its place.
 
 ## How to get to it (user POV)
 
@@ -32,13 +40,14 @@ project's Coordinator line.
 
 Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.md).
 
-- Open Decisions: take a fresh `shot`, find the "Decisions" control at the Inbox header's right end, and press it
+- Open Decisions: take a fresh `shot`, find the Decisions icon, the first of the four view icons at the right of the Inbox header, and press it
   with `swaymsg -s $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.
 - Frozen observation: a dock row for `<folder>`, the worktree's folder name, with the whole Coordinator line "No
   Herdr space for this project", not cut, since the private window has no space for the worktree, and no problem
-  line but the expected "files differ from release <tag>", with no "Reading" word before the read time.
+  line but the expected "files differ from release <tag>", with no "Reading" word before the read time. While that
+  problem line shows, the header's middle reads "waiting not read" and the Decisions button has no pill.
 - Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
   proof even with the dock row drawn.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
@@ -60,7 +69,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   with Esc, and by keyboard alone, from each project's row: Tab to "Project settings", Enter, change one setting of the
   enrolled project and save or propose it as [settings.md](settings.md) drives, Esc, and see focus back on "Project
   settings". Capture the return as `<slice>-decisions-return`. Esc with a seat or the add-ons editor open collapses that
-  first, and Settings opened from its tab or the Inbox keeps the Close named "Close overlay" and closes. A row with no
+  first, and Settings opened from its header button or the Inbox keeps the Close named "Close overlay" and closes. A row with no
   button, a Close that leaves Decisions closed or its row shut, and a focus that lands elsewhere or out of sight until
   the dock is scrolled fail the proof.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
@@ -146,7 +155,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   line reads "Turn Show me first off on the Board to let its job finish its merge.", with no answer box and no Put
   aside. Capture as `<slice>-decisions-in-review-no-menu`. An answer box, a Put aside or another footer line fails the
   proof.
-- Switch: press the Floor tab, then the Board tab; each replaces the view in the one overlay.
+- Switch: press the Floor button, then the Board button; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## Gotchas
