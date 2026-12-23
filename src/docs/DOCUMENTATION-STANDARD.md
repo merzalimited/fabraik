@@ -83,14 +83,15 @@ read two ways.
 - **Make commands ready to copy.** Each one runs as shown. Write a value the reader supplies as a placeholder, such as
   `{{PROJECT_NAME}}`, and keep a command's output in a separate block.
 - **Link by relative path.** Every link and anchor resolves. Use a full web address for something outside the
-  repository, or for a claim that depends on a fixed tag, commit or receipt.
+  repository, for a claim that depends on a fixed tag, commit or receipt, or where a site build rejects a relative link
+  to a file the site does not publish.
 - **Give a diagram a name, a description and a takeaway.** Draw it as a Mermaid block with an `accTitle` line and a
   one-sentence `accDescr` line. Follow it with one or two sentences saying what to notice, not a full retelling.
 - **Update it with the change.** The change that alters a behaviour updates the pages, pictures and diagrams that show
   it.
 
-Before a public page ships, the site build passes with every link and anchor resolved, the page has one top-level
-heading, and its text has a contrast ratio of at least 4.5:1 against its background.
+Before a page ships on a documentation site, the site build passes with every link and anchor resolved, the page has one
+top-level heading, and its text has a contrast ratio of at least 4.5:1 against its background.
 
 ## Where to go next
 

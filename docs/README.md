@@ -6,7 +6,7 @@ description: This page lists every Fabraik document with its kind and one line o
 
 One line per document, so you or an agent can find the right one without opening several.
 
-Kinds: [The documentation standard](../src/docs/DOCUMENTATION-STANDARD.md#kinds-and-tiers) defines the four kinds:
+[The documentation standard](../src/docs/DOCUMENTATION-STANDARD.md#kinds-and-tiers) defines the four kinds:
 **explanation**, **reference**, **instruction** and **record**.
 
 | Document | Kind | What it is |
