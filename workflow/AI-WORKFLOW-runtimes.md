@@ -222,6 +222,8 @@ position in its event's list. The upstream source shows the
 and the
 [`hook_hash`](https://github.com/openai/codex/blob/dfdb40cd0b72dfba3293db5c7c441232e8ef1a60/codex-rs/hooks/src/engine/discovery.rs#L766-L792)
 in openai/codex.
+A hook file's contents are not part of that fingerprint, so the root files can dispatch to a pinned job's snapshot
+without new trust.
 
 | What changed | Where the hook needs approval again |
 |---|---|

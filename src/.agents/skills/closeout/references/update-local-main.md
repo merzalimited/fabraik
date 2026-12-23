@@ -25,11 +25,12 @@ independent cleanup or work selection.
    project job worktrees. A blocked runtime still uses the project. Defer if another task owns or uses `main`,
    actual use cannot be resolved, or observations conflict.
    Before step 3 or 4, drain. Compare fetched `main` with each retained Herdr job's pinned workflow version, and with
-   local `main` for a job record that has no pin, a Codex job record, a `ready.json` reservation or a watcher record.
+   local `main` for a job record that has no pin, a `ready.json` reservation or a watcher record.
    Where a compared change touches `.claude/settings.json` hooks, `scripts/lib/workflow-pin.mjs` or the delivery-lane
-   contract test, defer and report the holder's own reason; a change to the delivery-lane contract also defers on a
-   retained receipt and goes to the owner. A job record whose workflow claim is damaged, or a comparison that cannot
-   be read, leaves the root untouched and reports why. A pinned Claude job on Linux or Windows whose live processes
+   contract test, or, for a Codex job, any path in `CODEX_SHARED_CONTRACTS`, defer and report the holder's own reason;
+   a change to the delivery-lane contract also defers on a retained receipt and goes to the owner. A job record whose
+   workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and reports why. A pinned
+   Claude job on Linux or Windows whose live processes
    are all inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a
    version that declares settled root advance, is settled and holds nothing; on Windows its own `launch-job`
    launcher, proven to be waiting on that job's Claude, may instead stay in the project root. On Linux its own

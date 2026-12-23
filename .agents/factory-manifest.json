@@ -79,7 +79,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "033b9e9e87b81eda6b20a9ec51fd5f7ba047c6f032a8c0384263e6aaf5683fd3"
+      "sha256": "0dd7e3d3e9614458d18d53e56e8e51122f1972e931eb848aef2d9998996d13a1"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -271,7 +271,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver-reserve.md",
-      "sha256": "762d9a6627a7b204f34b5938a3a7be77146d9bbaddf9b0a2ef8dee74865ce29c"
+      "sha256": "6c47b35495a79e58d29c9642ef4998f206d67613a93cee0b7cd3f360baadbda3"
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
@@ -291,11 +291,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "722f87adb9d19823eb4b512e11b42b7a9197846a5ad4f80d3661dc18607440d5"
+      "sha256": "5a05a0e73f33f1ce30e3c4e22261d01b0c389f2cf878b84f530f974f2dde5217"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "377390aa4e64c854ab09a688de490d9ac87aa02ca0f46199f884ba2cb6d3caef"
+      "sha256": "d0904bc251115b62fed4897b952681616668e542591ef3635b0ebf1f6f3c6dd7"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -315,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-recovery.md",
-      "sha256": "d817d375075383b0f1bfa80d926d5961415af04b7404b79d6e0860bdfbd92211"
+      "sha256": "5cb18690dc7b3495287788e0e37ba2c227d4bc7f765b5e26385f242c2047a6f1"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
@@ -335,7 +335,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "a87fbb282791b7d4732356ce85dd399a4aca9c6a79e4110fc719e486edd355d4"
+      "sha256": "d5bc048a58b62520acad0f1b9a02e3ead34000f20a222cbbe719f580429773cf"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "60d1c40e1b72b80c971c74790fd5c139845d6fb8c0dce9773e7c9b00eb84b8f4"
+      "sha256": "6ab037c57b06a1e68f7fa6992f11d569d6be8b3a0a7176165734af60934be3e3"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -759,7 +759,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "033b9e9e87b81eda6b20a9ec51fd5f7ba047c6f032a8c0384263e6aaf5683fd3"
+      "sha256": "0dd7e3d3e9614458d18d53e56e8e51122f1972e931eb848aef2d9998996d13a1"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -951,7 +951,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver-reserve.md",
-      "sha256": "762d9a6627a7b204f34b5938a3a7be77146d9bbaddf9b0a2ef8dee74865ce29c"
+      "sha256": "6c47b35495a79e58d29c9642ef4998f206d67613a93cee0b7cd3f360baadbda3"
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
@@ -971,11 +971,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "722f87adb9d19823eb4b512e11b42b7a9197846a5ad4f80d3661dc18607440d5"
+      "sha256": "5a05a0e73f33f1ce30e3c4e22261d01b0c389f2cf878b84f530f974f2dde5217"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "377390aa4e64c854ab09a688de490d9ac87aa02ca0f46199f884ba2cb6d3caef"
+      "sha256": "d0904bc251115b62fed4897b952681616668e542591ef3635b0ebf1f6f3c6dd7"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-recovery.md",
-      "sha256": "d817d375075383b0f1bfa80d926d5961415af04b7404b79d6e0860bdfbd92211"
+      "sha256": "5cb18690dc7b3495287788e0e37ba2c227d4bc7f765b5e26385f242c2047a6f1"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",
@@ -1015,7 +1015,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "a87fbb282791b7d4732356ce85dd399a4aca9c6a79e4110fc719e486edd355d4"
+      "sha256": "d5bc048a58b62520acad0f1b9a02e3ead34000f20a222cbbe719f580429773cf"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1107,7 +1107,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "60d1c40e1b72b80c971c74790fd5c139845d6fb8c0dce9773e7c9b00eb84b8f4"
+      "sha256": "6ab037c57b06a1e68f7fa6992f11d569d6be8b3a0a7176165734af60934be3e3"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "ec30c75134e4d065a521afe5d265b7c9821c4da286c78f6ec0637e9a8f113f1d"
+      "sha256": "f4aa64b90d4ec7da5a4b8a59ee97381529e93410979528064027134a81198c26"
     },
     {
       "path": "scripts/light-shadow.mjs",

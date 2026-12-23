@@ -66,8 +66,13 @@ its context limit. Start the card in a fresh session.
    not make it an accepted baseline. If the guide row is present, commit `docs/README.md` and keep its staged and
    working copies clean. Customer files outside the affected paths may remain dirty.
 5. If the update replaces or removes the installed delivery-lane contract, [drain the delivery lane](#drain-the-delivery-lane)
-   before you run it. Run the update from the job worktree. Where step 1 found a `release` record, leave `--from` out.
-   Where it found none, pass the installed release as `--from`. A supplied `--from` must agree with any recorded release.
+   before you run it.
+   If it changes any other file a running job shares with the root checkout, which
+   [Guard and capability activation](../src/.agents/skills/shared-files/SKILL.md#guard-and-capability-activation)
+   lists for each runtime, wait until steps 1, 3 and 4 of that drain hold before you merge the update into the root
+   checkout. The updater does not check this. A job left running keeps its version, and its delivery stops until it is
+   withdrawn. Run the update from the job worktree. Where step 1 found a `release` record, leave `--from` out. Where
+   it found none, pass the installed release as `--from`. A supplied `--from` must agree with any recorded release.
 
    ```sh title="Terminal"
    node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update "{{TAG}}" --target "{{TARGET}}" --from "{{BASELINE_TAG}}"
@@ -108,7 +113,8 @@ files. Review the Git index along with the files.
 
 ## Drain the delivery lane
 
-Use this procedure when the update replaces or removes an installed `scripts/lib/delivery-lane-contract.test.mjs`.
+Use this procedure when the update replaces or removes an installed `scripts/lib/delivery-lane-contract.test.mjs`, and
+its steps 1, 3 and 4 when step 5 of [Run the update](#run-the-update) sends you here.
 Turning the Herdr add-on off removes that file.
 
 1. Pause the repository's Herdr coordinators from starting jobs and keep starts paused through the update.

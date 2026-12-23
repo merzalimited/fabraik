@@ -403,6 +403,8 @@ export async function assertReleaseUpgrade(t, kase) {
   const { workflowDrift } = await import(pathToFileURL(join(target, 'scripts/lib/workflow-pin.mjs')).href);
   assert.deepEqual(await withSampleEnv(sample, () => workflowDrift({ cwd: target, commit, root: target })),
     kase.herdr ? [] : ['scripts/lib/delivery-lane-contract.test.mjs']);
+  assert.deepEqual(await withSampleEnv(sample, () => workflowDrift({ cwd: target, commit, root: target, runtime: 'codex' })),
+    kase.herdr ? [] : ['scripts/lib/delivery-lane-contract.test.mjs']);
 
   assertHostileLint(sample);
 

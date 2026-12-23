@@ -56,7 +56,9 @@ the head.
 - **Prepare the approval.** Before asking a deferral, testing-gaps or settings question, and after publishing the draft's final
   body, the job runs `node <home>/scripts/owner-queue.mjs prepare-approval --card=<card> --kind=<deferral|testing-gaps|settings>`,
   where `<home>` is the checkout whose scripts serve the job, adding `--project=<name> --clone=<path>` under a Home
-  as [herdr-home.md](herdr-home.md) gives. On exit 0, `ready-to-ask`, it asks with the printed `covers` value as the
+  as [herdr-home.md](herdr-home.md) gives. A Codex job whose prompt gives the pinned spelling runs
+  `node "$FABRAIK_WORKFLOW_ROOT/scripts/owner-queue.mjs" prepare-approval` with the same arguments. On exit 0,
+  `ready-to-ask`, it asks with the printed `covers` value as the
   question's last line. On exit 3, `already-approved`, it asks nothing and acts as **What the job does with it** says.
   On exit 4, `repair-required`, it repairs each listed cause, publishes again and reruns the command, and never asks
   while it fails. Exit 1 names what it could not read.

@@ -578,7 +578,7 @@ const CONTRACT_FILES = {
   [PIN_MODULE]: 'export const pin = 1;\nexport const second = 2;\n',
   [LANE_TEST]: 'export const lane = 1;\n',
 };
-// Commits the three shared contracts at the root and returns the commit.
+// Commits the three Claude shared contracts at the root and returns the commit.
 const contracts = (root) => {
   for (const [path, content] of Object.entries(CONTRACT_FILES)) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
