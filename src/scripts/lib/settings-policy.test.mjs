@@ -283,6 +283,8 @@ test("ANTI-REGRESSION: 25 a Codex hook takes its version only from Herdr's recor
     ['hc answers malformed text', { answer: '{', marks: marked(second) }, 'refused, Herdr asked'],
     ['the terminal is not live', { answer: { ...pinned, state: 'finished' }, marks: marked(second) }, 'refused, Herdr asked'],
     ['the record is at another address', { answer: { ...pinned, address: 't8y' }, marks: marked(second) }, 'refused, Herdr asked'],
+    ['the terminal is not live, with no environment root', { answer: { ...pinned, state: 'finished' }, marks: mark }, 'refused, Herdr asked'],
+    ['the record is at another address, with no environment root', { answer: { ...pinned, address: 't8y' }, marks: mark }, 'refused, Herdr asked'],
     ['an unreadable launch on a labelled job', { answer: terminal({ argv: ['codex', '--no-daemon'], labels: JOB_LABELS }) }, 'refused, Herdr asked'],
     ['an unreadable launch holding the job mark and codex', { answer: terminal({ argv: ['/usr/bin/env', 'FABRAIK_COORDINATED_JOB=1', '/opt/codex'] }) }, 'refused, Herdr asked'],
     ['a label naming another version', { answer: launched(pin.path, { 'fabraik.workflow': second.id }), marks: marked(pin) }, 'refused, Herdr asked'],
@@ -292,6 +294,7 @@ test("ANTI-REGRESSION: 25 a Codex hook takes its version only from Herdr's recor
     ['a claim with a parent component', { answer: launched(`${dirname(pin.path)}/../fabraik-workflow/${pin.id}`), marks: mark }, 'refused, Herdr asked'],
     ['a relative claim', { answer: launched(relative(root, pin.path)), marks: mark }, 'refused, Herdr asked'],
     ['a claim that is a symbolic link', { answer: launched(linked.path), marks: mark }, 'refused, Herdr asked'],
+    ['a claim with a parent component to a version without the capability', { answer: launched(`${dirname(incapable.path)}/../fabraik-workflow/${incapable.id}`), marks: mark }, 'refused, Herdr asked'],
     // existing behaviour: the root checkout's code runs.
     ['outside Herdr', { answer: null, marks: { HC_TERMINAL_ID: undefined } }, 'root code, Herdr not asked'],
     ['an ordinary session', { answer: ordinary }, 'root code, Herdr asked'],

@@ -1969,7 +1969,7 @@
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
-      "sha256": "3625ae496960acb08d7ab9dbe9d1e022cb7ba943d867c0d540ba7c883e585450"
+      "sha256": "8082355f5d8a74bb5efd3f0e22307e2c5fa2736fd6667df5fd4c1580d17e9b9a"
     },
     {
       "path": "scripts/lib/settings-save.mjs",
