@@ -3217,8 +3217,8 @@ const ARM = ['--delivery-pr', '41', DELIVERED_HEAD, '--arm'];
 const WITHDRAW = ['--queue-withdraw', '41', DELIVERED_HEAD, 'MQE_queue_alpha'];
 
 // Runs `args` as the pinned job `job` while the integration checkout's copy of `path`, where one is given, has moved on, for the
-// Claude Code settings in their hooks alone: whether it was refused at the entry, naming `path`, whether the delivery's own
-// refusal ended it, and its gh calls.
+// Claude Code settings in their hooks alone: whether it was refused at the entry, which cause the output names, the changed
+// `path` or the unshown runtime, whether the delivery's own refusal ended it, and its gh calls.
 /** @param {{ repo: string, root: string, worktree: string }} pin @param {string[]} args @param {{ path?: string } & PinnedJob} job */
 function pinnedEntry(pin, args, { path, ...job }) {
   const moved = path && join(pin.repo, path);
@@ -3231,7 +3231,8 @@ function pinnedEntry(pin, args, { path, ...job }) {
     return {
       status,
       refusedAtEntry: output.includes('merge watch refused:'),
-      namesTheDrift: path !== undefined && output.includes(path),
+      cause: path !== undefined && output.includes(path) ? 'the changed contract'
+        : output.includes('does not show whether the job runs Codex or Claude Code') ? 'the unshown runtime' : undefined,
       endsInDelivery: output.endsWith('Herdr could not verify the live job generation.'),
       ghCalls: readCalls(dir),
     };
@@ -3241,12 +3242,12 @@ function pinnedEntry(pin, args, { path, ...job }) {
   }
 }
 
-const REFUSED_AT_ENTRY = { status: 1, refusedAtEntry: true, namesTheDrift: true, endsInDelivery: false, ghCalls: [] };
+const REFUSED_AT_ENTRY = { status: 1, refusedAtEntry: true, cause: 'the changed contract', endsInDelivery: false, ghCalls: [] };
 
 // new behaviour. Oracle: card #25's criterion that a Codex job may still withdraw after a contract changed, while every
-// other delivery form is refused at the entry. Each job's stand-in record holds only what tells its runtime, so the
+// other delivery form is refused at the entry. The Codex job's stand-in record holds only what tells its runtime, so the
 // delivery behind the entry refuses the withdrawal with its own sentence and calls no gh.
-// Recurring cost: one Git repository with a worktree and a snapshot, and four Node starts.
+// Recurring cost: one Git repository with a worktree and a snapshot, and three Node starts.
 test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else', {
   skip: withoutClaude || withoutHerdr || withoutStandInHc,
 }, (t) => {
@@ -3255,13 +3256,10 @@ test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job rea
   const codex = { thread: CODEX_THREAD, terminal: 'codex' };
   assert.deepEqual({
     'queue withdrawal': pinnedEntry(pin, WITHDRAW, { ...codex, path: SHARED_PIN }),
-    // existing behaviour: only a Codex job's recovery forms pass the entry under drift.
-    "a Claude job's queue withdrawal": pinnedEntry(pin, WITHDRAW, { terminal: 'claude', path: SHARED_PIN }),
     'queue submit': pinnedEntry(pin, ['--queue-submit', '41', DELIVERED_HEAD], { ...codex, path: SHARED_PIN }),
     'readiness, only the Codex hooks changed': pinnedEntry(pin, ['--delivery-ready', '1'], { ...codex, path: CODEX_HOOKS }),
   }, {
-    'queue withdrawal': { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: true, ghCalls: [] },
-    "a Claude job's queue withdrawal": REFUSED_AT_ENTRY,
+    'queue withdrawal': { status: 1, refusedAtEntry: false, cause: undefined, endsInDelivery: true, ghCalls: [] },
     'queue submit': REFUSED_AT_ENTRY,
     'readiness, only the Codex hooks changed': REFUSED_AT_ENTRY,
   });
@@ -3290,13 +3288,13 @@ test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from H
     "a thread's cleanup with an unreadable record": pinnedEntry(pin, ['41'], { thread: CODEX_THREAD, terminal: 'unreadable' }),
   }, {
     "a Claude Code job's draft wait, only its hooks changed": REFUSED_AT_ENTRY,
-    "a Claude Code job's arming, nothing changed": { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: true, ghCalls: [] },
+    "a Claude Code job's arming, nothing changed": { status: 1, refusedAtEntry: false, cause: undefined, endsInDelivery: true, ghCalls: [] },
     "a Claude Code job's queue withdrawal": REFUSED_AT_ENTRY,
     "a Codex job's draft wait without its thread, only the Codex hooks changed": REFUSED_AT_ENTRY,
-    'a thread with an unreadable record, only the Claude hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
-    'an unreadable record without a thread, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
-    'a record that names no runtime, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
-    "a thread's cleanup with an unreadable record": { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: false, ghCalls: [['api', 'repos/{owner}/{repo}']] },
+    'a thread with an unreadable record, only the Claude hooks changed': { ...REFUSED_AT_ENTRY, cause: 'the unshown runtime' },
+    'an unreadable record without a thread, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, cause: 'the unshown runtime' },
+    'a record that names no runtime, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, cause: 'the unshown runtime' },
+    "a thread's cleanup with an unreadable record": { status: 1, refusedAtEntry: false, cause: undefined, endsInDelivery: false, ghCalls: [['api', 'repos/{owner}/{repo}']] },
   });
 });
 
