@@ -645,17 +645,13 @@ const looksLikeCodexJob = (argv, labels) => {
 
 /**
  * The runtime of the job in this terminal, from Herdr's live record of it, or undefined where the record cannot be read
- * or shows neither runtime. CODEX_THREAD_ID never answers, because a child process can inherit or lose it; it only makes
- * an unreadable record an Error.
+ * or shows neither runtime. CODEX_THREAD_ID never answers, because a child process can inherit or lose it.
  * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
  * @returns {JobRuntime | undefined}
  */
 export function terminalJobRuntime({ env, cwd }) {
   const record = liveTerminal(env.HC_TERMINAL_ID, cwd, env);
-  if (record === undefined) {
-    if (env.CODEX_THREAD_ID) throw new Error("Herdr's live record of this terminal could not be read");
-    return undefined;
-  }
+  if (record === undefined) return undefined;
   if (nativeCodexLaunch(record.argv) || looksLikeCodexJob(record.argv, record.labels ?? {})) return 'codex';
   return jobLaunchRuns(record.argv, 'claude') ? 'claude' : undefined;
 }
