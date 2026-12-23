@@ -1623,6 +1623,30 @@ test('the top bar counts waiting, running and merged today, and says not read fo
   assert.deepEqual([topCounts(partial)[2]?.text, mergedHead(partial)], ['merged today not read', []], 'neither counts an unread merge list');
 });
 
+// existing behaviour: while any project of the read cannot be read, the top bar never draws a partial merged today number.
+test('the top bar says merged today is not read while any project of the read cannot be read', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const mockup = MOCKUP.graphite;
+  const boardA = floorBoard('a', { merged: [{ sha: 'm1', at: localTime(12, 1), subject: 'Merged m1' }] });
+  const notRead = ['merged today not read', mockup.idle];
+  const cases = [
+    { why: 'every project read', boards: [boardA, floorBoard('b')], count: ['1 merged today', mockup.done] },
+    { why: 'an unreadable board', boards: [boardA, floorBoard('b', { unreadable: 'the board could not be read' })], count: notRead },
+    { why: 'an entry that is not a project', boards: [boardA, {}], count: notRead },
+    { why: 'no list of boards', boards: undefined, count: notRead },
+  ];
+  const observed = [];
+  for (const { why, boards } of cases) {
+    const host = await loadPanel(OK, DECISIONS);
+    Object.assign(host, GRAPHITE_SCENE);
+    host.setCache({ ...panelCache([]), boards });
+    await host.panel.load();
+    const { text, role } = topCounts(host.render())[2] ?? {};
+    observed.push({ why, count: [text, role] });
+  }
+  assert.deepEqual(observed, cases.map(({ why, count }) => ({ why, count })));
+});
+
 // The Decisions rail, selection, chips and detail pane (card #112, plan S3). The expectations are written by hand from the
 // card's criteria, owner decisions 1 and 2 and the Decisions section of DESIGN-SYSTEM-VIEWS.md, never read off the panel: the
 // rail has two sections, "Holding up work" (merges, questions, usage-limit stops and waiting menus) and "When you can"
