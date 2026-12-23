@@ -1453,6 +1453,17 @@ test('delivery on macOS is still refused', { timeout: 30_000 }, async (t) => {
   assert.deepEqual(job.output, ['Delivery stopped: coordinated delivery requires Linux.']);
 });
 
+// existing behaviour: coordinated delivery on macOS stays refused for a Codex job.
+test('ANTI-REGRESSION: on macOS a Codex delivery is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = deliveryWorld(t);
+  const job = world.job(17, { codex: true });
+  assert.equal(await job.run(HOLD, { platform: 'darwin' }), 1, job.output.join('\n'));
+  assert.deepEqual(job.output, ['Delivery stopped: coordinated delivery requires Linux.']);
+  assert.deepEqual(readdirSync(world.lockRoot), [], 'no lane or reservation is created');
+  assert.equal(existsSync(world.durableDir), false);
+});
+
 test('ANTI-REGRESSION: Herdr readiness waits for the new attempt after a stopped delivery', async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
   const world = deliveryWorld(t);
