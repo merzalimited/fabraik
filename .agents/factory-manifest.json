@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "2fd0fe3ad63df81d7aa31c76c6551087e3a45874a6fe3eb99e0a49f61f0c9925"
+      "sha256": "c5b69a7c18bb167b27ddec888a50a650717ce300e341d178b5fcbe2f73b2ce1c"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -395,7 +395,7 @@
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
-      "sha256": "b8663df2dc4dd8c0c7118e34ee8ad564a98dd8fec10ff62004efa846ffba53f4"
+      "sha256": "7c5835748c4d97cb35100f64d4059c5865a1be6c85ca8b2e13d6ce0ad2197792"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -407,11 +407,11 @@
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
-      "sha256": "9725e6332dce0c678db12273f7ffa0baf8d727212a707c70e3ef903dfd67a1fb"
+      "sha256": "e474cdb4761c0c9a7d3b880de9dc13344c50609ce8ba790b348e8c111a6fe592"
     },
     {
       "path": ".agents/skills/resume/references/tester.md",
-      "sha256": "934808b2d859123ccc6b35c3955aa1607a50226c44e896395cab1552b6124a60"
+      "sha256": "f5d2e0eaa8ac4c97685f85de35d013fb5857d0c52dde7229abffa3ebe59a5633"
     },
     {
       "path": ".agents/skills/resume/references/visual.md",
@@ -919,7 +919,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "2fd0fe3ad63df81d7aa31c76c6551087e3a45874a6fe3eb99e0a49f61f0c9925"
+      "sha256": "c5b69a7c18bb167b27ddec888a50a650717ce300e341d178b5fcbe2f73b2ce1c"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -1075,7 +1075,7 @@
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",
-      "sha256": "b8663df2dc4dd8c0c7118e34ee8ad564a98dd8fec10ff62004efa846ffba53f4"
+      "sha256": "7c5835748c4d97cb35100f64d4059c5865a1be6c85ca8b2e13d6ce0ad2197792"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1087,11 +1087,11 @@
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",
-      "sha256": "9725e6332dce0c678db12273f7ffa0baf8d727212a707c70e3ef903dfd67a1fb"
+      "sha256": "e474cdb4761c0c9a7d3b880de9dc13344c50609ce8ba790b348e8c111a6fe592"
     },
     {
       "path": ".claude/skills/resume/references/tester.md",
-      "sha256": "934808b2d859123ccc6b35c3955aa1607a50226c44e896395cab1552b6124a60"
+      "sha256": "f5d2e0eaa8ac4c97685f85de35d013fb5857d0c52dde7229abffa3ebe59a5633"
     },
     {
       "path": ".claude/skills/resume/references/visual.md",

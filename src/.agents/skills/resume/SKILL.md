@@ -270,6 +270,8 @@ the other startable cards build meanwhile. Where the testing strategy on the fet
   after work-pick gets an `architect` plan. Everything else gets a short plan in the pull request body.
 - For a mockup-led card, complete [mockup planning](references/visual.md#plan-from-a-mockup) before any required plan review.
 - The plan review is dispatched only after reading [references/plan-review.md](references/plan-review.md) whole.
+- Before dispatching the plan review or, where none is owed, before the first builder dispatch or the session's own
+  first edit, read [references/repair-stop.md](references/repair-stop.md) whole and open its pass ledger.
 - Every plan follows `docs/CODING-STANDARDS.md`, the session's own short plan for a card without an architect
   included, and the [threat boundary and destructive automation rules](references/plan-review.md#threat-boundary-and-destructive-automation),
   read whole first. Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
