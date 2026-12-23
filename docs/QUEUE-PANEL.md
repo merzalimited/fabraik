@@ -42,8 +42,11 @@ For an approval question (deferring findings, accepting disclosed testing gaps o
 2), the panel checks whether the approval can be recorded before offering the approving button. Where it cannot be
 recorded, that choice stays disabled in Inbox and Decisions and the footer shows `This approval cannot be recorded: <cause>`.
 
-Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the tabs Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
-as "Read at 14:02", with Refresh and Close. Decisions lists the waiting cards in a rail, split into "Holding up work"
+Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the buttons Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
+as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
+merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
+waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
+header, the Board names its project and its Coordinator's state, and Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
 beside the rail; `j` and `k` move the selection. Decisions, Floor and Board each read the tracker on their own. One
 that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the

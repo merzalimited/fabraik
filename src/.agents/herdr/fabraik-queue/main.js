@@ -38,13 +38,13 @@
 // project's scope. The inbox's Decisions, Floor and Settings controls, the Board strip's last control and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
-// leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's header shows when it read,
-// with Refresh and Close. Esc in a view ends a drag, else closes its open sheet, else closes the overlay, as its
-// Close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
+// leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's top bar counts what waits,
+// what runs and what merged today, and shows when it read, with Refresh and Close. Esc in a view ends a drag, else closes
+// its open sheet, else closes the overlay, as its Close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, InputState, Input, Progress, ProgressTrack, ProgressIndicator, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, InputState, Input, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings } from "herdr";
 
@@ -166,6 +166,8 @@ const VIEW_CLOSE_ID = "fabraik-queue-view-close";
 const VIEW_REFRESH_ID = "fabraik-queue-view-refresh";
 const VIEW_TAB_ID = "fabraik-queue-view-tab-";
 const REFRESH = `mods/${PANEL_MOD}/refresh.svg`;
+const VIEW_ICONS = { decisions: `mods/${PANEL_MOD}/inbox.svg`, floor: "mods/workspace-chrome/layers.svg",
+  board: "mods/workspace-chrome/panel-left.svg", settings: "mods/workspace-chrome/settings.svg" };
 const FLOOR_ID = "fabraik-queue-floor-";
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
@@ -595,6 +597,16 @@ function coordinatorLine(t, line) {
 // A Coordinator's state as a pill in the state's role, or its muted words where the line has no state.
 const coordinatorPill = (t, coordinator) => (coordinator.role === undefined ? coordinatorLine(t, coordinator).text_size(12)
   : roleChip(t, t[coordinator.role], `Coordinator ${coordinator.word}`, true).h(24).px(9).rounded(12).text_size(10.5));
+
+// A view button's count in the text shade of `role` on its tint, outlined in that tint where `outlined`: a round pill,
+// where `countChip` is square and has no shaded form without an outline.
+const countPill = (t, role, count, outlined = false) => div().flex_none().h(18).min_w(18).px(6).rounded(9).flex().items_center().justify_center()
+  .font_family(monoFace()).text_size(11).font_semibold().text_color(ink(t, role)).bg(tint(t, role))
+  .when(outlined, (el) => el.border_1().border_color(tint(t, role))).child(String(count));
+
+// The row under the top bar of the Board and Settings that says what the view shows.
+const slimRow = (t, parts) => h_flex().flex_none().h(34).px(12).gap(10).items_center().bg(t.surface).border_b(1).border_color(t.border)
+  .children(parts);
 
 // A button pressed by `onClick`, or, where it is null, a button beneath the open sheet, which takes no press and no Tab.
 const pressedBy = (button, onClick) => (onClick === null ? button.tab_stop(false) : button.on_click(onClick));
@@ -1114,6 +1126,12 @@ function mergesCause(merged) {
   return merged.every(isMerge) ? null : "Merges unreadable: an entry is not one this view can read";
 }
 
+// A readable board's merges of today, or the cause they cannot be told; `readToday` is whether the read is today's.
+function mergesToday(board, readToday) {
+  const cause = mergesCause(board.merged) ?? (readToday ? null : "Not read today");
+  return { cause, entries: cause === null ? board.merged.filter((merge) => isToday(merge.at)) : [] };
+}
+
 function mergeTile(t, repository, merge, tiles) {
   const time = clock(merge.at);
   const tooltip = `${time} ${merge.subject}`;
@@ -1131,9 +1149,7 @@ function floorProject(board, readToday, agents) {
   const cause = boardCause(board);
   if (cause !== null) return { board, cause };
   const staged = board.cards.map((card) => stagedCard(board, card, agents));
-  const mergeCause = mergesCause(board.merged) ?? (readToday ? null : "Not read today");
-  const columns = STAGES.map(({ id }) => id === "merged"
-    ? { cause: mergeCause, entries: mergeCause === null ? board.merged.filter((merge) => isToday(merge.at)) : [] }
+  const columns = STAGES.map(({ id }) => id === "merged" ? mergesToday(board, readToday)
     : { cause: null, entries: staged.filter(({ stage }) => stage === id) });
   return { board, cause, staged, columns };
 }
@@ -1610,9 +1626,9 @@ export default class Queue extends View {
     /** @type {{ repository: string, handle: Handle } | null} */
     this.dockFocus = typeof dock === "string" ? { repository: dock, handle: cx.focus_handle() } : null;
     this.focusHandle = cx.focus_handle();
-    // The Tab trap of the Settings view and of Decisions: the view, its first control (the Decisions tab in Settings, the
-    // Floor tab in Decisions) and the end stop after its last. Settings alone has the Edit or Collapse control that a seat's
-    // press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
+    // The Tab trap of the Settings view and of Decisions: the view, its first control (the Decisions button in Settings,
+    // the Floor button in Decisions) and the end stop after its last. Settings alone has the Edit or Collapse control that
+    // a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
     const trapped = this.view === "settings";
     const trap = trapped || this.view === "decisions";
     this.settingsFocus = trapped ? cx.focus_handle() : null;
@@ -2898,7 +2914,7 @@ export default class Queue extends View {
     });
   }
 
-  // Moves focus one step inside the trap of the sheet (`first` its Close) or the Settings view (`first` its Decisions tab),
+  // Moves focus one step inside the trap of the sheet (`first` its Close) or the Settings view (`first` its Decisions button),
   // `container` the trap itself. The end stop after its last control marks the place past it, whatever the trap draws, so a
   // step onto it goes on to `first`, and a step back from `first` or the trap itself starts from it; Herdr's own order
   // takes every other step.
@@ -3714,16 +3730,15 @@ export default class Queue extends View {
     ];
   }
 
-  // The middle of the Board's header: the project's folder, then a dim bar and its Coordinator's state, a pill in the
+  // The Board's row under the top bar: the project's folder, then a dim bar and its Coordinator's state, a pill in the
   // state's role, or muted words where the line has no state.
   boardHeader(t, cache) {
     const { board } = cache === null ? {} : this.shownBoard(cache);
     const coordinator = board === undefined ? null : coordinatorStatus(board);
-    const state = coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinatorPill(t, coordinator)];
-    return h_flex().min_w(0).items_center().gap(10)
-      .when(typeof this.repository === "string", (el) => el.child(div().min_w(0).truncate().text_size(14).font_semibold()
-        .child(folderName(this.repository))))
-      .children(state);
+    return slimRow(t, [
+      ...(typeof this.repository === "string" ? [div().min_w(0).truncate().text_size(14).font_semibold().child(folderName(this.repository))] : []),
+      ...(coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinatorPill(t, coordinator)]),
+    ]);
   }
 
   // The drafts of `project`, its staged seats and choices; none for a project unread.
@@ -3732,17 +3747,23 @@ export default class Queue extends View {
     return this.stagedSeats(project).length + CHOICE_GROUPS.reduce((sum, group) => sum + this.stagedChoices(project, group).length, 0);
   }
 
-  // The middle of the Settings header: its title, a dim bar and what is staged, "<n> not saved in <names>" in working's
+  // The drafts of every project the Settings read lists.
+  unsavedCount() {
+    return (this.settings.read?.projects ?? []).reduce((sum, project) => sum + this.draftCount(project), 0);
+  }
+
+  // The Settings row under the top bar: its title, a dim bar and what is staged, "<n> not saved in <names>" in working's
   // text shade, else that everything is saved.
   settingsHeader(t) {
-    const staged = (this.settings.read?.projects ?? []).filter((project) => this.draftCount(project) > 0);
-    const total = staged.reduce((sum, project) => sum + this.draftCount(project), 0);
-    return h_flex().min_w(0).items_center().gap(10)
-      .child(div().text_size(14).font_semibold().child("Settings"))
-      .child(div().text_color(t.dim).child("|"))
-      .child(total === 0 ? div().text_size(13).text_color(t.muted).child("Everything is saved")
-        : h_flex().text_size(13).text_color(ink(t, t.working)).child(monoSpan(String(total)))
-          .child(` not saved in ${listWords(staged.map((project) => project.folder))}`));
+    const total = this.unsavedCount();
+    const names = (this.settings.read?.projects ?? []).filter((project) => this.draftCount(project) > 0).map((project) => project.folder);
+    return slimRow(t, [
+      div().text_size(14).font_semibold().child("Settings"),
+      div().text_color(t.dim).child("|"),
+      total === 0 ? div().text_size(13).text_color(t.muted).child("Everything is saved")
+        : h_flex().min_w(0).text_size(13).text_color(ink(t, t.working)).child(monoSpan(String(total)))
+          .child(div().min_w(0).truncate().child(` not saved in ${listWords(names)}`)),
+    ]);
   }
 
   // A count of drafts, "<n> not saved", in working's text shade with its digits monospace.
@@ -4218,16 +4239,57 @@ export default class Queue extends View {
           .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => { this.takeKeyboardInSettings(); this.discardSeats(project, cx); }, off))));
   }
 
-  // Every view's header: the view tabs, the view's own middle part, then the read time, Refresh and Close. The middle
-  // keeps its own size between a left and a right part that grow from the same basis, so it sits centred.
-  viewHeader(t, cache, middle, readAt = cache === null ? null : cache.refreshedAt) {
-    return h_flex().flex_none().h(48).px(12).gap(14).items_center().bg(t.surface).border_b(1).border_color(t.border)
-      .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache)))
-      .child(h_flex().flex_none().items_center().child(middle))
+  // Every view's top bar: the view buttons, the three counts, then the read time, Refresh and Close. The counts keep their
+  // own size between a left and a right part that grow from the same basis, so they sit centred.
+  viewHeader(t, cache, readAt = cache === null ? null : cache.refreshedAt) {
+    const counts = {
+      waiting: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache),
+      running: this.runningCount(),
+      merged: this.mergedTodayCount(cache),
+    };
+    return h_flex().flex_none().h(48).px(12).gap(12).items_center().bg(t.surface).border_b(1).border_color(t.border)
+      .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache, counts)))
+      .child(this.topCounts(t, counts))
       .child(this.headerEnd(t, readAt));
   }
 
-  // The project the Board tab opens from Decisions or the Floor: in Decisions the selected card's, else the first the
+  // The count of working sessions, or null where Herdr's list cannot be read whole.
+  runningCount() {
+    try {
+      const { running, unreadable } = inboxAgents();
+      return unreadable > 0 ? null : running.length;
+    } catch {
+      return null;
+    }
+  }
+
+  // The count of today's merges over every board of the read, or null where any board's cannot be told.
+  mergedTodayCount(cache) {
+    if (!Array.isArray(cache?.boards) || !isToday(cache.refreshedAt)) return null;
+    let count = 0;
+    for (const board of cache.boards) {
+      if (!isProject(board) || boardCause(board) !== null) return null;
+      const { cause, entries } = mergesToday(board, true);
+      if (cause !== null) return null;
+      count += entries.length;
+    }
+    return count;
+  }
+
+  // The middle of the top bar: a dot, a number and a word for each count, or its word and "not read" where it is null.
+  topCounts(t, { waiting, running, merged }) {
+    const group = (count, word, role) => h_flex().items_center().gap(5)
+      .child(div().flex_none().size(7).rounded(3.5).bg(count === null ? t.idle : role))
+      .children(count === null ? [mutedLine(t, `${word} not read`)]
+        : [monoSpan(String(count)).font_semibold().text_color(t.foreground), mutedLine(t, word)]);
+    const separator = () => div().text_color(t.dim).child("·");
+    return h_flex().flex_none().items_center().gap(8).text_size(12).whitespace_nowrap()
+      .child(group(waiting, "waiting", waiting === 0 ? t.idle : t.blocked)).child(separator())
+      .child(group(running, "running", running === 0 ? t.idle : t.working)).child(separator())
+      .child(group(merged, "merged today", t.done));
+  }
+
+  // The project the Board button opens from Decisions or the Floor: in Decisions the selected card's, else the first the
   // read lists, boards before items; none while no project has been read.
   boardTarget(cache) {
     if (cache === null) return undefined;
@@ -4236,32 +4298,33 @@ export default class Queue extends View {
       ?? [...boarded, ...cache.items.map((item) => item.repository)].find((path) => typeof path === "string");
   }
 
-  // The Decisions, Floor, Board and Settings tabs, a segmented control on `canvas`: each opens its view in the one overlay, in place
-  // of the view showing. The current one is semibold foreground text on `raised` and, off, takes no press; the Board tab is
-  // off while it has no project to open. The Decisions tab ends with the waiting count, a monospace chip in done's shade on
-  // its tint, once a read is loaded, and draws none while the read has a problem. All are beneath the sheet, so inert,
-  // while one is open. In Settings the Decisions tab, never current or off there, is the first control of its Tab trap.
-  viewTabs(t, cache) {
+  // The Decisions, Floor, Board and Settings buttons, each its view's icon and name: each opens its view in the one overlay,
+  // in place of the view showing. The current one is semibold foreground text on `selected` and, off, takes no press; the
+  // Board's is off while it has no project to open. Decisions ends with the waiting count, Floor with the running count and,
+  // in the open Settings view, Settings with its drafts, each a pill drawn for no zero and no unread count. In a narrow bar
+  // the names are cut short before the icons and pills. All are beneath the sheet, so inert, while one is open. In Settings
+  // the Decisions button, never current or off there, is the first control of its Tab trap.
+  viewTabs(t, cache, { waiting, running }) {
     const repository = this.boardTarget(cache);
+    const unsaved = this.view === "settings" ? this.unsavedCount() : 0;
     const tabs = [
-      { view: "decisions", name: "Decisions", count: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache) },
-      { view: "floor", name: "Floor", count: null },
-      { view: "board", name: "Board", count: null, off: repository === undefined },
-      { view: "settings", name: "Settings", count: null },
+      { view: "decisions", name: "Decisions", pill: waiting > 0 ? [countPill(t, t.blocked, waiting, true)] : [] },
+      { view: "floor", name: "Floor", pill: running > 0 ? [countPill(t, t.working, running)] : [] },
+      { view: "board", name: "Board", pill: [], off: repository === undefined },
+      { view: "settings", name: "Settings", pill: unsaved > 0 ? [countPill(t, t.working, unsaved)] : [] },
     ];
-    return h_flex().flex_none().items_center().p(2).gap(2).bg(t.canvas).border_1().border_color(t.border).rounded(7)
-      .children(tabs.map(({ view, name, count, off = false }) => {
-        const label = count === null ? name : h_flex().items_center().gap(6).child(name)
-          .child(div().flex_none().px(5).py(1).rounded(8).font_family(monoFace()).text_size(10.5).font_semibold()
-            .text_color(ink(t, t.done)).bg(tint(t, t.done)).child(String(count)));
-        if (view === this.view) {
-          return ghostButton(t, `${VIEW_TAB_ID}${view}`, label, null, true).h(26).px(11).rounded(5).bg(t.raised)
-            .border_color(t.border).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
-        }
-        return ghostButton(t, `${VIEW_TAB_ID}${view}`, label,
-          this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined), off).h(26).px(11).rounded(5).font_medium()
-          .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.settingsFirst !== null, (el) => el.track_focus(this.settingsFirst));
-      }));
+    return h_flex().min_w(0).items_center().gap(3).children(tabs.map(({ view, name, pill, off = false }) => {
+      const current = view === this.view;
+      const onClick = current || this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined);
+      const button = ghostButton(t, `${VIEW_TAB_ID}${view}`, svg(VIEW_ICONS[view]).size(14).flex_none(), onClick, current || off)
+        .h(32).px(11).gap(6).border_color(t.border).text_size(12.5)
+        .child(div().min_w(0).truncate().child(name)).children(pill);
+      if (current) {
+        return button.bg(t.selected).border_color(t.muted).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
+      }
+      return button.font_medium()
+        .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.settingsFirst !== null, (el) => el.track_focus(this.settingsFirst));
+    }));
   }
 
   // The failed read this view shows until a read succeeds: its own last read's, else the one the saved queue records, as
@@ -4647,25 +4710,6 @@ export default class Queue extends View {
       ...(notes.length === 0 ? [] : [boardNotes(notes)]),
       h_flex().id(`${BOARD_ID}kanban`).flex_1().min_h(0).items_stretch().overflow_x_scrollbar().p(10).gap(8)
         .children(BOARD_COLUMNS.map((column) => kanbanColumn(t, column, columns[column.id], ["backlog", "ready"].includes(column.id) ? drop(column.id) : null))),
-    ];
-  }
-
-  // The count of waiting and handled items, and its bar. Handled is the day's count of items handled in this panel,
-  // those the read has confirmed included, so it never falls back until the date changes and Undo takes an item out of
-  // it; an item arriving later adds to waiting. A problem line keeps the view from saying nothing is waiting, since it may
-  // hide items.
-  progress(cache, t) {
-    const quiet = problemTexts(cache).length === 0;
-    const waiting = this.waitingCount(cache);
-    const handled = this.handled.size;
-    const total = waiting + handled;
-    const percent = total === 0 ? 0 : Math.round((handled / total) * 100);
-    return [
-      waiting === 0 && quiet ? div().child("Nothing left waiting on you")
-        : h_flex().child(monoSpan(String(waiting))).child(" waiting, ").child(monoSpan(String(handled))).child(" handled"),
-      ...(total === 0 ? [] : [Progress.new("fabraik-queue-progress").value(percent).w_full()
-        .child(ProgressTrack.new().w_full().h(4).rounded(2).bg(t.selected)
-          .child(ProgressIndicator.new().h(4).rounded(2).bg(t.done).w(`${percent}%`).transition("width", 200)))]),
     ];
   }
 
@@ -5096,11 +5140,11 @@ export default class Queue extends View {
     // The controls that open the sheet record whether the one that opened it is drawn, for focus to go back to.
     this.returnDrawn = false;
     // The Floor's controls are its card and merged tiles, which open the side sheet, its Open board controls, the header's
-    // tabs, Refresh and, in an overlay, Close, and the sheet's own; its keys are Esc and Tab and Shift+Tab, which the sheet keeps inside itself. c clears
-    // the digest, which the Floor does not draw.
+    // view buttons, Refresh and, in an overlay, Close, and the sheet's own; its keys are Esc and Tab and Shift+Tab, which
+    // the sheet keeps inside itself. c clears the digest, which the Floor does not draw.
     if (this.view === "floor") {
       return page
-        .child(this.viewHeader(t, cache, div().min_w(0).text_size(13).text_color(t.muted).child("Coloured cards need you.")))
+        .child(this.viewHeader(t, cache))
         .child(v_flex().flex_1().min_h(0).px(12).pt(10).gap(8).bg(t.canvas).text_size(13).line_height(1.35)
           .children(failures).children(this.body(t)))
         .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
@@ -5110,7 +5154,7 @@ export default class Queue extends View {
     if (this.view === "board") {
       const lines = cache ? [] : this.body(t);
       return page
-        .child(this.viewHeader(t, cache, this.boardHeader(t, cache)))
+        .child(this.viewHeader(t, cache)).child(this.boardHeader(t, cache))
         .when(Boolean(cache), (el) => el.children(this.boardStrip(t, cache)))
         // The Board follows the pointer through a drag. A release over Backlog or Ready to build reaches that column first,
         // which ends the drag; any other release, Esc, a press other than the one that began it, as after a release the
@@ -5126,13 +5170,12 @@ export default class Queue extends View {
     // The Decisions view draws the sheet of a merge over its own controls, which it leaves inert. Before a read is drawn,
     // its state line stands where the detail pane will.
     if (this.view === "decisions") {
-      const progress = cache ? this.progress(cache, t) : [];
       const lines = this.body(t);
       const notes = [...failures, ...(cache ? [] : lines)];
       return v_flex().id(DECISIONS_ID).size_full().key_context(DECISIONS_CONTEXT).on_action(REVEAL, () => {})
         .on_action(DECISIONS_NEXT, (_action, cx) => this.tabIn(false, cx)).on_action(DECISIONS_PREV, (_action, cx) => this.tabIn(true, cx))
         .child(page
-          .child(this.viewHeader(t, cache, v_flex().w_full().min_w(0).max_w(420).mx_auto().gap(6).text_size(13).children(progress)))
+          .child(this.viewHeader(t, cache))
           .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
             .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
             .children(cache ? lines : []))
@@ -5145,7 +5188,7 @@ export default class Queue extends View {
       return page.child(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus)
         .key_context(SETTINGS_CONTEXT).on_action(REVEAL, () => {})
         .on_action(SETTINGS_NEXT, (_action, cx) => this.tabIn(false, cx)).on_action(SETTINGS_PREV, (_action, cx) => this.tabIn(true, cx))
-        .child(this.viewHeader(t, cache, this.settingsHeader(t), this.settings.read?.readAt ?? null))
+        .child(this.viewHeader(t, cache, this.settings.read?.readAt ?? null)).child(this.settingsHeader(t))
         .child(v_flex().flex_1().min_h(0).children(this.settingsLines(t)))
         .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
     }

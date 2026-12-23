@@ -11,6 +11,8 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 
 - `settings.scope`: the scope bar, one pill for "This machine" and one for each project, with "<n> not saved" on a pill
   that holds a draft.
+- `settings.unsaved`: the slim row under the header, "Settings" and then "Everything is saved" or "<n> not saved in
+  <names>", and the header's Settings button, which carries the same count as an amber pill while a draft stands.
 - `settings.cap`: the machine scope's cap box, which saves on Enter with its receipt, and the Enrolled projects card.
 - `settings.seats`: a runtime's seat list, its `Changed` chip, the "Changed only (<n>)" filter and the one open seat
   editor with its 3 `accent` bar.
@@ -25,7 +27,7 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 
 ## How to get to it (user POV)
 
-- The Settings control in the Inbox header, or the Settings tab in any view's header.
+- The Settings control in the Inbox header, or the Settings button in any view's header.
 - "Project settings" on an opened project row in Decisions, which [decisions.md](decisions.md) drives.
 
 ## The fixture: stand-in projects, a stand-in Home and a fake `gh`
