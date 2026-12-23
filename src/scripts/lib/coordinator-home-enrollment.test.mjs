@@ -931,6 +931,10 @@ test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does
         pinGit(worker, 'add', 'notes.md');
         writeFileSync(join(worker, 'notes.md'), 'reviewed\n');
       }],
+      ['an edit staged and left in place', 'clean', ({ worker }) => {
+        writeFileSync(join(worker, 'notes.md'), 'edited\n');
+        pinGit(worker, 'add', 'notes.md');
+      }],
       ['a new file', 'clean', ({ worker }) => writeFileSync(join(worker, 'new.md'), 'new\n')],
       ['a product clone symlinked out of the Home', 'clone', ({ folder, product }) => {
         renameSync(product, join(folder, 'outside'));
