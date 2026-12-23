@@ -671,6 +671,31 @@ export function readHeader(tree) {
   };
 }
 
+// The top bar of an overlay view, the one 48 high element.
+export function headerOf(tree) {
+  const bars = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 48);
+  assert.equal(bars.length, 1, `one 48 high header is drawn, found ${bars.length}`);
+  return bars[0];
+}
+// The counts in the middle of the top bar, in draw order: each group holds a 7 round dot, given with its text on one line
+// and the role the dot is filled in.
+export function topCounts(tree) {
+  const isDot = (node) => typeof node !== 'string' && (lastCall(node, 'size') === 7 || (lastCall(node, 'w') === 7 && lastCall(node, 'h') === 7));
+  return [...walk(headerOf(tree))].map(([node]) => node).filter((node) => node.kids.some(isDot)).map((group) => {
+    const dot = group.kids.find(isDot);
+    return { group, dot, text: textOf(group).replace(/\s+/g, ' ').trim(), role: lastCall(dot, 'bg') };
+  });
+}
+// The slim row of the Board and Settings views, the one 34 high element, drawn straight after the top bar.
+export function slimRowOf(tree) {
+  const bar = headerOf(tree);
+  const rows = [...walk(tree)].filter(([node]) => lastCall(node, 'h') === 34);
+  assert.equal(rows.length, 1, `one 34 high row is drawn, found ${rows.length}`);
+  const [[row, parent]] = rows;
+  assert.equal(parent.kids.indexOf(row), parent.kids.indexOf(bar) + 1, 'the row is drawn straight under the top bar');
+  return row;
+}
+
 // The shared header (card #112, plan S2): every view draws the Decisions, Floor and Board tabs, and a tab opens its view in
 // the one overlay. The expected overlay calls are the owner's decision 1 and the plan's shared-header paragraph: the key
 // `fabraik-queue-view`, the tab's name as `props.view`, and for the Board the Board's own project, else the selected card's

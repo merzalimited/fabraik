@@ -12,7 +12,8 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   floorTileFace, floorTiles, tooltipOf, pathTo, colourOf, sizeOf, nodeWithId, trackedFocused, decisionsAgentScene, boardOf, boardCard, boardScene,
   lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
-  flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf } from './herdr-queue-fixtures.mjs';
+  flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
+  headerOf, topCounts, FLOOR } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -470,6 +471,10 @@ test('a view shows when it read as a clock time, with the date when that was not
   }
 });
 
+// The icons of the Decisions, Floor, Board and Settings buttons, in their order, from the plan's Visual direction.
+const VIEW_ICONS = ['mods/fabraik-queue/inbox.svg', 'mods/workspace-chrome/layers.svg', 'mods/workspace-chrome/panel-left.svg',
+  'mods/workspace-chrome/settings.svg'];
+
 // new behaviour
 test("every view's header carries the Decisions, Floor and Board tabs, the current one marked, and a tab opens its view in the one overlay", async () => {
   const items = [inRepository('acme/api', 'merge', 1), inRepository('other/web', 'merge', 2)];
@@ -486,6 +491,8 @@ test("every view's header carries the Decisions, Floor and Board tabs, the curre
     host.setCache(cache);
     await host.panel.load();
     const tabs = tabsOf(host.render());
+    // new behaviour: each view button draws its view's icon.
+    assert.deepEqual(tabs.map(iconPaths), VIEW_ICONS.map((icon) => [icon]), `${scene.name}: each view button draws its view's icon`);
     for (const [index, name] of VIEW_TABS.entries()) {
       if (name === scene.current) {
         assert.equal(tabs[index].click, null, `${scene.name}: the current tab, ${name}, takes no press`);
@@ -528,35 +535,7 @@ test("a view's Close is the x icon labelled Close overlay, with the tooltip Clos
   }
 });
 
-// new behaviour
-test('the Decisions progress fills in ansi2 and sets its counts in monospace', async () => {
-  const host = await loadPanel(OK, { view: 'decisions' });
-  host.settingsValue = { font_family: 'Fira Code' };
-  host.setCache(panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]));
-  await host.panel.load();
-  const tree = host.render();
-  const flat = (node) => (typeof node === 'string' ? node : node.kids.map(flat).join(''));
-  const label = [...walk(tree)].map(([node]) => node).find((node) => node.kids.some((kid) => typeof kid === 'string') && flat(node) === '2 waiting, 0 handled');
-  assert.ok(label, 'the label still reads "2 waiting, 0 handled"');
-  const indicators = nodesOf(tree, 'progress-indicator');
-  assert.equal(indicators.length, 1, 'one progress fill is drawn');
-  assert.equal(called(indicators[0], 'bg').at(-1)?.[0], 'ansi2', 'the fill is ansi2');
-  const counts = [...walk(label)].map(([node]) => node).filter((node) => node.kids.length === 1 && ['2', '0'].includes(node.kids[0])
-    && called(node, 'font_family').length > 0);
-  assert.deepEqual(counts.map((node) => node.kids[0]), ['2', '0'], 'the waiting and handled counts are their own spans');
-  for (const count of counts) assert.deepEqual(called(count, 'font_family').at(-1), ['Fira Code'], 'a count is set in the monospace face Herdr names');
-  // new behaviour: the Decisions tab's count is a header count too, so it is set in the monospace face.
-  const [decisionsTab] = tabsOf(tree);
-  const tabCount = [...walk(decisionsTab)].map(([node]) => node).filter((node) => node.kids.length === 1 && node.kids[0] === '2');
-  assert.equal(tabCount.length, 1, `the Decisions tab ends with its waiting count: ${flat(decisionsTab)}`);
-  assert.deepEqual(called(tabCount[0], 'font_family').at(-1), ['Fira Code'], "the Decisions tab's count is set in the monospace face Herdr names");
-});
-
 const ROUTE_ACTIONS = ['answer', 'drop', 'keep', 'park', 'pick'];
-
-// The progress label: the line of text, its counts' spans included, that reads "<n> waiting, <m> handled".
-const progressText = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((kid) => typeof kid === 'string'))
-  .map(flatText).filter((line) => /^\d+ waiting, \d+ handled$/.test(line)).join();
 
 // The Decisions detail pane, which draws the selected card whole.
 const paneOf = (tree) => nodeWithId(tree, 'fabraik-queue-list');
@@ -853,7 +832,7 @@ test('the Decisions view counts and lists waiting menus', async () => {
   const menu = waitingMenu(3, { card: '9' });
   const decisions = (await decisionsScene(panelCache([menu, queueItem('failure', 10)]))).render();
   const lines = strings(decisions);
-  assert.equal(progressText(decisions), '2 waiting, 0 handled', `the Decisions header counts the menu: ${lines.join(' | ')}`);
+  assert.equal(topCounts(decisions)[0]?.text, '2 waiting', `the top bar counts the menu: ${lines.join(' | ')}`);
   assert.ok(!lines.some((line) => line.startsWith('Nothing') && line.includes('waiting on you')), 'the Decisions view does not say nothing waits');
   assert.equal(flatText(dockRowOf(decisions, 'a').kids.at(-1)), '2 need you', `the project's tile counts the menu: ${lines.join(' | ')}`);
   assert.ok(itemButtons(decisions, menu.key).some((button) => labelOf(button) === 'No, put aside for card 9'), 'the Decisions view lists the menu, answerable');
@@ -1540,29 +1519,108 @@ test('a handled Decisions card stays a receipt in its place until the read confi
   assert.ok(!strings(tree).includes(parked));
 });
 
-test("the Decisions progress counts the day's handled decisions after the read confirms them", async (t) => {
+test("the Decisions empty state counts the day's handled decisions after the read confirms them", async (t) => {
   const yesterday = new Date(2026, 10, 11, 12).getTime();
   const today = new Date(2026, 10, 12, 12).getTime();
   t.mock.timers.enable({ apis: ['Date'], now: yesterday });
   const left = [queueItem('question', 7), queueItem('failure', 10)];
   const host = await decisionsScene(panelCache([queueItem('merge', 5), ...left]));
-  assert.equal(progressText(host.render()), '3 waiting, 0 handled');
+  const waiting = () => topCounts(host.render())[0]?.text;
+  // The empty state's own line, drawn only while nothing waits.
+  const handled = () => strings(host.render()).filter((line) => line.startsWith('You handled ')).map((line) => line.split('.')[0]);
+  const dismiss = async (card) => {
+    await selectCard(host, keyOf(card));
+    await host.click(buttonOf(host.render(), keyOf(card), 'Dismiss'));
+  };
+  assert.equal(waiting(), '3 waiting');
 
   await selectCard(host, keyOf(5));
   await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
-  assert.equal(progressText(host.render()), '2 waiting, 1 handled');
+  assert.equal(waiting(), '2 waiting');
   await reload(host, left);
-  assert.equal(progressText(host.render()), '2 waiting, 1 handled', 'the handled card stays counted after the read confirms it');
+  assert.equal(waiting(), '2 waiting', 'the handled card stays out of the waiting count after the read confirms it');
 
-  await selectCard(host, keyOf(10));
-  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
-  assert.equal(progressText(host.render()), '1 waiting, 2 handled');
+  await dismiss(10);
+  assert.equal(waiting(), '1 waiting');
   await host.click(buttonOf(host.render(), keyOf(10), 'Undo'));
-  assert.equal(progressText(host.render()), '2 waiting, 1 handled', 'Undo uncounts it');
+  assert.equal(waiting(), '2 waiting', 'Undo returns it to the waiting count');
+  await reload(host, []);
+  assert.deepEqual(handled(), ['You handled 1 card today'], 'the confirmed card stays counted and Undo uncounted the other');
+
+  await reload(host, [queueItem('failure', 10)]);
+  await dismiss(10);
+  await reload(host, []);
+  assert.deepEqual(handled(), ['You handled 2 cards today'], 'each handled card stays counted after the read confirms it');
 
   t.mock.timers.setTime(today);
-  await reload(host, left);
-  assert.equal(progressText(host.render()), '2 waiting, 0 handled', "a load on a later day drops the earlier day's handled card");
+  await reload(host, []);
+  assert.equal(waiting(), '0 waiting');
+  assert.deepEqual(handled(), [], "a load on a later day drops the earlier day's handled cards");
+});
+
+// new behaviour: the middle of the top bar. The counts are worked by hand from each fixture and the roles are the plan's
+// Visual direction: waiting in blocked and running in working, each idle at zero, merged today in done, and idle where unread.
+test('the top bar counts waiting, running and merged today, and says not read for a count it cannot make', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const mockup = MOCKUP.graphite;
+  const merge = (sha, at) => ({ sha, at, subject: `Merged ${sha}` });
+  const boardA = floorBoard('a', { merged: [merge('m1', localTime(12, 1)), merge('m0', localTime(11, 23))] });
+  const boardB = floorBoard('b', { merged: [merge('m2', localTime(12, 2)), merge('m3', localTime(12, 3)), merge('m4', localTime(12, 4))] });
+  const items = [inRepository('a', 'merge', 1), inRepository('b', 'merge', 2), inRepository('a', 'question', 3)];
+  const agents = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2), herdrAgent('t3', 'blocked', 3)];
+  const cacheOf = (fields = {}) => ({ ...panelCache(items), boards: [boardA, boardB], ...fields });
+  const sceneOf = async (props, cache, agentList = agents) => {
+    const host = await loadPanel(OK, props);
+    Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' }, agentList });
+    host.setCache(cache);
+    await host.panel.load();
+    return host.render();
+  };
+  const read = (tree) => topCounts(tree).map(({ text, role }) => [text, role]);
+  const cases = [
+    { why: 'all read', cache: cacheOf(),
+      counts: [['3 waiting', mockup.blocked], ['2 running', mockup.working], ['4 merged today', mockup.done]] },
+    { why: 'a project problem', cache: cacheOf({ problems: ['a: could not be read'] }),
+      counts: [['waiting not read', mockup.idle], ['2 running', mockup.working], ['4 merged today', mockup.done]] },
+    { why: 'an unreadable session', cache: cacheOf(), agentList: [...agents, /** @type {any} */ ({ address: 't4' })], // any because a record missing its fields is the unreadable session
+      counts: [['3 waiting', mockup.blocked], ['running not read', mockup.idle], ['4 merged today', mockup.done]] },
+    { why: 'one unread merge list', cache: cacheOf({ boards: [boardA, { ...boardB, merged: null }] }),
+      counts: [['3 waiting', mockup.blocked], ['2 running', mockup.working], ['merged today not read', mockup.idle]] },
+    { why: "yesterday's read", cache: cacheOf({ refreshedAt: localTime(11, 12) }),
+      counts: [['3 waiting', mockup.blocked], ['2 running', mockup.working], ['merged today not read', mockup.idle]] },
+    { why: 'nothing to count', cache: cacheOf({ items: [], boards: [floorBoard('a')] }), agentList: [],
+      counts: [['0 waiting', mockup.idle], ['0 running', mockup.idle], ['0 merged today', mockup.done]] },
+  ];
+  const observed = [];
+  for (const { why, cache, agentList } of cases) observed.push({ why, counts: read(await sceneOf(DECISIONS, cache, agentList)) });
+  assert.deepEqual(observed, cases.map(({ why, counts }) => ({ why, counts })));
+
+  const decisions = await sceneOf(DECISIONS, cacheOf());
+  for (const [index, [count, word]] of [['3', 'waiting'], ['2', 'running'], ['4', 'merged today']].entries()) {
+    const { group, dot } = topCounts(decisions)[index];
+    assert.ok(lastCall(dot, 'rounded') >= 3.5 || called(dot, 'rounded_full').length > 0, `${word}: the dot is round`);
+    const number = pathTo(group, count);
+    assert.equal(colourOf(group, count), mockup.foreground, `${word}: the number is in the foreground`);
+    assert.ok(number.some((node) => called(node, 'font_semibold').length > 0), `${word}: the number is semibold`);
+    assert.deepEqual(number.flatMap((node) => called(node, 'font_family')).at(-1), ['Fira Code'], `${word}: the number is monospace`);
+    const drawn = strings(group).find((text) => text.trim() === word);
+    assert.ok(drawn, `${word}: the word is drawn apart from its number`);
+    assert.equal(colourOf(group, drawn), mockup.muted, `${word}: the word is muted`);
+  }
+  const header = headerOf(decisions);
+  const dots = strings(header).filter((text) => text.trim() === '·');
+  assert.equal(dots.length, 2, 'a middle dot stands between each pair of counts');
+  assert.equal(colourOf(header, dots[0]), mockup.dim, 'the middle dot is dim');
+
+  // The Floor view draws the same running and merged today, on its Floor button and over its Merged today column.
+  const pillOf = (tree) => [...walk(nodeWithId(tree, 'fabraik-queue-view-tab-floor'))].map(([node]) => node)
+    .filter((node) => lastCall(node, 'h') === 18).map(flatText);
+  const mergedHead = (tree) => strings(nodeWithId(tree, `${FLOOR_ID}head-6`)).slice(1);
+  const floor = await sceneOf(FLOOR, cacheOf());
+  assert.deepEqual(read(floor), cases[0].counts, 'the Floor view counts the same');
+  assert.deepEqual([pillOf(floor), mergedHead(floor)], [['2'], ['4']], 'the Floor button and the Merged today column draw those counts');
+  const partial = await sceneOf(FLOOR, cases[3].cache);
+  assert.deepEqual([topCounts(partial)[2]?.text, mergedHead(partial)], ['merged today not read', []], 'neither counts an unread merge list');
 });
 
 // The Decisions rail, selection, chips and detail pane (card #112, plan S3). The expectations are written by hand from the
@@ -2000,8 +2058,10 @@ test('the Decisions tab draws no count while the read has a problem', async () =
   const card = inRepository('a', 'merge', 5);
   const clean = await decisionsScene(panelCache([card]));
   assert.equal(flatText(tabsOf(clean.render())[0]), 'Decisions1', 'with no problem the tab shows the count 1');
+  assert.equal(topCounts(clean.render())[0]?.text, '1 waiting', 'with no problem the top bar counts 1 waiting');
   const troubled = await decisionsScene({ ...panelCache([card]), problems: ['could not be read'] });
   assert.equal(flatText(tabsOf(troubled.render())[0]), 'Decisions', `with a problem the tab draws no count: ${tabLabel(troubled)}`);
+  assert.equal(topCounts(troubled.render())[0]?.text, 'waiting not read', 'with a problem the top bar says waiting is not read');
 });
 
 // VIEWS: "When the selected card is handled or leaves the read, the card now in its place is selected, else the last."
@@ -2134,31 +2194,27 @@ test("the Decisions dock closes from its heading, names its state, and keeps a w
   assert.deepEqual(alertsOf(tree, 'a'), [], 'the line under the heading goes with the dock open');
 });
 
-// Card #112 criterion 1: "a centered waiting · handled progress bar". The Floor's middle part is centred too, as the
-// header centres every view's middle slot between a left and a right part of equal basis.
-test("the Decisions progress block is centred in the header, and so is the Floor's middle part", async () => {
-  // The header's middle slot is its second child; its first child is the middle part itself.
-  const middleOf = (tree, text) => {
-    const parents = new Map(walk(tree));
-    const holder = [...parents.keys()].find((node) => node.kids.some((kid) => typeof kid === 'string') && text.test(flatText(node)));
-    assert.ok(holder, `${text} is drawn`);
-    let header = holder;
-    while (header && called(header, 'border_b').length === 0) header = parents.get(header);
-    assert.ok(header, 'the header is drawn above it');
-    const [slot] = header.kids.filter((kid) => typeof kid !== 'string').slice(1);
-    return { block: slot.kids[0], slot, header };
-  };
-  const centred = (node) => called(node, 'mx_auto').length > 0 || called(node, 'justify_center').length > 0;
-
-  const decisions = await decisionsScene(panelCache([inRepository('a', 'merge', 1)]));
-  const { block, slot, header } = middleOf(decisions.render(), /^\d+ waiting, \d+ handled$/);
-  assert.ok([block, slot, header].some(centred), 'the progress block, its slot or the header centres the progress block');
-
-  const floor = await floorScene(panelCache([inRepository('a', 'merge', 1)]));
-  const middle = middleOf(floor.render(), /^Coloured cards need you\.$/);
-  const parts = middle.header.kids.filter((kid) => typeof kid !== 'string');
-  assert.ok(called(middle.slot, 'flex_none').length > 0 && [parts[0], parts.at(-1)].every((part) => called(part, 'flex_1').length > 0),
-    "the Floor's middle slot keeps its size between a left and a right part that grow from the same basis");
+// new behaviour: the counts sit in the middle part of every view's top bar, between a left and a right part that grow
+// from the same basis.
+test("the top bar's counts are centred in every view", async () => {
+  /** @type {[string, object][]} */
+  const views = [['Decisions', DECISIONS], ['the Floor', FLOOR], ['the Board', { view: 'board', repository: '/repos/a' }],
+    ['Settings', { view: 'settings' }]];
+  for (const [name, props] of views) {
+    const host = await loadPanel(OK, props);
+    host.setCache(panelCache([inRepository('a', 'merge', 1)]));
+    await host.panel.load();
+    const tree = host.render();
+    const groups = topCounts(tree);
+    assert.equal(groups.length, 3, `${name}: the top bar draws three counts`);
+    const parts = headerOf(tree).kids.filter((kid) => typeof kid !== 'string');
+    assert.equal(parts.length, 3, `${name}: the bar holds a left, a middle and a right part`);
+    const [left, middle, right] = parts;
+    const inMiddle = new Set([...walk(middle)].map(([node]) => node));
+    assert.ok(groups.every(({ group }) => inMiddle.has(group)), `${name}: the counts are the middle part`);
+    assert.ok(called(middle, 'flex_none').length > 0 && [left, right].every((part) => called(part, 'flex_1').length > 0),
+      `${name}: the middle part keeps its size between a left and a right part that grow from the same basis`);
+  }
 });
 
 // new behaviour: each row opens its own Coordinator controls, which still open a Coordinator, and its line wraps on its own row.

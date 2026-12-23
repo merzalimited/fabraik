@@ -17,7 +17,8 @@ import { QUEUE, QUEUE_USAGE, temporaryFolder, releasedHome, collectorDocument, t
   assertLines, KNOWN_AGENTS, decisionsAgentScene, BOARD_ID, boardOf, boardCard, boardColumnOf, titleOf, boardCardOf, boardScene, lastCall, declared,
   MOVED_TO_READY, MOVE_CARDS, moveCache, DRAG_CARDS, centreOf, IN_READY, handlerOf, dragOn, MOCKUP, MOCKUP_SHADES, HERDR_ROLES, presetScene,
   GRAPHITE_SCENE, PAPER_SCENE, SHOW_CARDS, switchesIn, switchOf, sheetSwitchOf, mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener,
-  floorTileOf, keyIn, flowOf, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS, seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, agentMarksIn, markOf } from './herdr-queue-fixtures.mjs';
+  floorTileOf, keyIn, flowOf, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS, seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, agentMarksIn, markOf,
+  headerOf, slimRowOf, topCounts, herdrAgent, VIEW_TABS } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -1799,15 +1800,15 @@ const PALETTE_CARDS = [
   boardCard(7, 'Merging one', 'In review', 1),
   boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
 ];
-// The trees `apply` draws, run on each host before it loads: a Board of every card state, Decisions with two waiting
-// merges, which draws the progress, and Decisions with nothing read, whose Board tab is off.
+// The trees `apply` draws, run on each host before it loads: a Board of every card state with another project's merge in
+// its strip, which draws canvas, Decisions with two waiting merges and no merge today, and Decisions with nothing read, whose Board tab is off.
 async function paletteTrees(apply) {
   const board = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
   const decisions = await loadPanel(OK, { view: 'decisions' });
   const empty = await loadPanel(OK, { view: 'decisions' });
   for (const host of [board, decisions, empty]) apply(host);
-  board.setCache({ ...panelCache([]), boards: [boardOf('a', PALETTE_CARDS)] });
-  decisions.setCache(panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]));
+  board.setCache({ ...panelCache([inRepository('b', 'merge', 9)]), boards: [boardOf('a', PALETTE_CARDS)] });
+  decisions.setCache({ ...panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]), boards: [] });
   empty.setCache(panelCache([]));
   for (const host of [board, decisions, empty]) await host.panel.load();
   return { board: board.render(), decisions: decisions.render(), empty: empty.render() };
@@ -1819,7 +1820,7 @@ function assertHerdrColours({ board, decisions, empty }, why, override) {
   assert.deepEqual(drawn.filter((colour) => colour.startsWith('done') || colour.startsWith('dim')), [],
     `${why}: done reads as ansi2 and dim as muted`);
   assert.equal(lastCall(nodeWithId(empty, 'fabraik-queue-view-tab-board'), 'text_color'), 'muted', `${why}: the off Board tab is muted`);
-  assert.equal(lastCall(nodesOf(decisions, 'progress-indicator')[0], 'bg'), 'ansi2', `${why}: the progress fills in ansi2`);
+  assert.equal(topCounts(decisions)[2]?.role, 'ansi2', `${why}: the merged today dot fills in ansi2`);
   for (const [card, label] of [[2, 'Blocked'], [7, 'Merging'], [8, 'Awaiting your yes']]) {
     assert.equal(colourOf(boardCardOf(board, card), label), 'foreground', `${why}: card ${card}'s ${label} chip reads in the foreground`);
   }
@@ -1849,8 +1850,9 @@ test("under a theme named graphite, ink or paper whose colours match its preset,
     for (const role of ['canvas', 'raised', 'surface', 'popover', 'border', 'foreground', 'muted', 'blocked', 'working', 'done', 'idle', 'ansi5', 'accent']) {
       assert.ok((role === 'popover' ? queuedDrawn : boardDrawn).has(mockup[role]), `${name}: the Board draws ${role} as the mockup's ${mockup[role]}`);
     }
-    assert.equal(lastCall(nodesOf(decisions, 'progress-indicator')[0], 'bg'), mockup.done, `${name}: ansi2 is the mockup's green done`);
-    assert.equal(lastCall(nodesOf(decisions, 'progress-track')[0], 'bg'), mockup.selected, `${name}: the track is the mockup's selected`);
+    assert.equal(topCounts(decisions)[2]?.role, mockup.done, `${name}: ansi2 is the mockup's green done`);
+    assert.equal(lastCall(nodeWithId(decisions, 'fabraik-queue-view-tab-decisions'), 'bg'), mockup.selected,
+      `${name}: the current view button is on the mockup's selected`);
     assert.equal(lastCall(nodeWithId(empty, 'fabraik-queue-view-tab-board'), 'text_color'), mockup.dim,
       `${name}: the off Board tab is dim's passing shade`);
   }
@@ -2025,13 +2027,7 @@ test("a themes list that throws, is not a list or holds an entry without colours
 });
 
 // The shared header (S1), from the mockup's header and its compact chip: the bar, its tabs, its Board middle and its Refresh.
-const headerOf = (tree) => {
-  const bars = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 48);
-  assert.equal(bars.length, 1, `one 48 high header is drawn, found ${bars.length}`);
-  return bars[0];
-};
 const partsOf = (header) => header.kids.filter((kid) => typeof kid !== 'string');
-const padded = (node, size) => lastCall(node, 'p') === size || (lastCall(node, 'px') === size && lastCall(node, 'py') === size);
 const squared = (node, size) => lastCall(node, 'size') === size || (lastCall(node, 'w') === size && lastCall(node, 'h') === size);
 // What a node or any element under it sets by `name`.
 const setBelow = (node, name) => [...walk(node)].flatMap(([found]) => called(found, name));
@@ -2074,7 +2070,7 @@ test("every view's header is a 48 high surface bar whose middle part sits betwee
     assert.equal(lastCall(header, 'bg'), 'surface', `${view.name}: the bar is on surface`);
     assert.equal(called(header, 'border_b').length, 1, `${view.name}: the bar has a bottom border`);
     assert.equal(lastCall(header, 'px'), 12, `${view.name}: the bar pads 12 across`);
-    assert.equal(lastCall(header, 'gap'), 14, `${view.name}: the bar's parts are 14 apart`);
+    assert.equal(lastCall(header, 'gap'), 12, `${view.name}: the bar's parts are 12 apart`);
     const parts = partsOf(header);
     assert.equal(parts.length, 3, `${view.name}: the bar holds a left, a middle and a right part`);
     const [left, middle, right] = parts;
@@ -2086,48 +2082,81 @@ test("every view's header is a 48 high surface bar whose middle part sits betwee
   }
 });
 
-// new behaviour
-test("the view tabs are a segmented control on canvas, the current tab raised, and the Decisions count a monospace done chip", async () => {
-  for (const view of HEADER_VIEWS) {
-    const tree = (await headerScene(view)).render();
-    const tabs = tabsOf(tree);
-    const control = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(tabs[0]));
-    assert.ok(control, `${view.name}: the tabs share one control`);
-    assert.equal(lastCall(control, 'bg'), 'canvas', `${view.name}: the control is on canvas`);
-    assert.ok(padded(control, 2), `${view.name}: the control pads 2`);
-    assert.equal(lastCall(control, 'gap'), 2, `${view.name}: its tabs are 2 apart`);
-    assert.equal(called(control, 'border_1').length, 1, `${view.name}: the control has an outline`);
-    assert.equal(lastCall(control, 'border_color'), 'border', `${view.name}: the control is outlined in border`);
-    assert.equal(lastCall(control, 'rounded'), 7, `${view.name}: the control is rounded 7`);
-    for (const [index, tab] of tabs.entries()) {
-      assert.equal(lastCall(tab, 'h'), 26, `${view.name}: tab ${index} is 26 high`);
-      assert.equal(lastCall(tab, 'px'), 11, `${view.name}: tab ${index} pads 11`);
-      assert.equal(lastCall(tab, 'rounded'), 5, `${view.name}: tab ${index} is rounded 5`);
-      assert.equal(lastCall(tab, 'text_size'), 12, `${view.name}: tab ${index} is set at 12`);
+// new behaviour: every view's top bar draws four bordered icon buttons, the current one selected, and pills counting what
+// waits and what runs. The sizes, roles and icons are the plan's Visual direction and the counts are worked by hand.
+test('the view buttons are bordered, each with its icon, the current one selected, and carry the waiting and running counts as pills', async () => {
+  const mockup = MOCKUP.graphite;
+  const views = ['decisions', 'floor', 'board', 'settings'];
+  const icons = ['mods/fabraik-queue/inbox.svg', 'mods/workspace-chrome/layers.svg', 'mods/workspace-chrome/panel-left.svg',
+    'mods/workspace-chrome/settings.svg'];
+  const buttonsOf = (tree) => views.map((view) => nodeWithId(tree, `fabraik-queue-view-tab-${view}`));
+  const pillsIn = (button) => [...walk(button)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 18);
+  const working = [1, 2, 3].map((n) => herdrAgent(`t${n}`, 'working', n));
+  const scene = (agentList) => (host) => Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' }, agentList });
+  for (const view of [...HEADER_VIEWS, { name: 'Settings', props: { view: 'settings' }, tab: 3 }]) {
+    const tree = (await headerScene(view, scene([...working, herdrAgent('t4', 'blocked', 4)]))).render();
+    const buttons = buttonsOf(tree);
+    assert.deepEqual(tabsOf(tree), buttons, `${view.name}: each button is named for its view`);
+    assert.ok(!strings(tree).some((text) => text.includes('Herdr Inbox')), `${view.name}: no Herdr Inbox text is drawn`);
+    const row = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(buttons[0]));
+    assert.equal(lastCall(row, 'gap'), 3, `${view.name}: the buttons are 3 apart`);
+    for (const [index, button] of buttons.entries()) {
+      const what = `${view.name}: the ${views[index]} button`;
+      assert.equal(lastCall(button, 'h'), 32, `${what} is 32 high`);
+      assert.equal(lastCall(button, 'px'), 11, `${what} pads 11`);
+      assert.equal(lastCall(button, 'rounded'), 6, `${what} is rounded 6`);
+      assert.ok(called(button, 'border_1').length > 0, `${what} has a 1 px border`);
+      assert.equal(lastCall(button, 'text_size'), 12.5, `${what} is set at 12.5`);
+      assert.deepEqual(iconPaths(button), [icons[index]], `${what} draws its icon`);
+      assert.equal(lastCall(nodesOf(button, 'svg')[0], 'size'), 14, `${what}: the icon is 14`);
       if (index === view.tab) {
-        assert.equal(lastCall(tab, 'bg'), 'raised', `${view.name}: the current tab is raised`);
-        assert.equal(lastCall(tab, 'border_color'), 'border', `${view.name}: the current tab is outlined in border`);
-        assert.equal(lastCall(tab, 'text_color'), 'foreground', `${view.name}: the current tab reads in the foreground`);
-        assert.equal(called(tab, 'font_semibold').length, 1, `${view.name}: the current tab is semibold`);
+        assert.equal(lastCall(button, 'bg'), mockup.selected, `${what} is current, on selected`);
+        assert.equal(lastCall(button, 'border_color'), mockup.muted, `${what} is current, outlined in muted`);
+        assert.equal(lastCall(button, 'text_color'), mockup.foreground, `${what} is current, in the foreground`);
+        assert.ok(called(button, 'font_semibold').length > 0, `${what} is current, semibold`);
+        assert.equal(button.click, null, `${what} is current and takes no press`);
+        assert.equal(labelOf(button), `${VIEW_TABS[index]}, current view`, `${what} is named as current`);
       } else {
-        assert.equal(called(tab, 'font_medium').length, 1, `${view.name}: tab ${index} is medium`);
-        assert.equal(lastCall(tab, 'text_color'), isDisabled(tab) ? 'dim' : 'muted', `${view.name}: tab ${index} reads muted`);
+        assert.notEqual(lastCall(button, 'bg'), mockup.selected, `${what} is not selected`);
+        assert.equal(lastCall(button, 'border_color'), mockup.border, `${what} is outlined in border`);
+        assert.equal(lastCall(button, 'text_color'), mockup.muted, `${what} reads muted`);
+        assert.ok(called(button, 'font_medium').length > 0, `${what} is medium`);
+      }
+    }
+    assert.deepEqual(buttons.map((button) => pillsIn(button).map(flatText)), [['2'], ['3'], [], []],
+      `${view.name}: Decisions counts what waits and Floor what runs, and Board and Settings draw no pill`);
+    for (const [index, role] of [[0, 'blocked'], [1, 'working']]) {
+      const [pill] = pillsIn(buttons[index]);
+      const what = `${view.name}: the ${views[index]} pill`;
+      assert.equal(lastCall(pill, 'min_w'), 18, `${what} is at least 18 wide`);
+      assert.equal(lastCall(pill, 'px'), 6, `${what} pads 6`);
+      assert.equal(lastCall(pill, 'rounded'), 9, `${what} is rounded 9`);
+      assert.ok(setBelow(pill, 'text_size').some(([size]) => size === 11), `${what} is set at 11`);
+      assert.ok(setBelow(pill, 'font_semibold').length > 0, `${what} is semibold`);
+      assert.deepEqual(setBelow(pill, 'font_family').at(-1), ['Fira Code'], `${what} is monospace`);
+      assert.equal(lastCall(pill, 'bg'), `${mockup[role]}29`, `${what} is tinted ${role}`);
+      assert.deepEqual([...new Set(setBelow(pill, 'text_color').map(([colour]) => colour))], [MOCKUP_SHADES.graphite[role]],
+        `${what} reads in ${role}'s shade`);
+      if (role === 'blocked') {
+        assert.ok(called(pill, 'border_1').length > 0, `${what} has an outline`);
+        assert.equal(lastCall(pill, 'border_color'), `${mockup[role]}29`, `${what} is outlined in its tint`);
       }
     }
   }
 
-  const { decisions } = await paletteTrees((host) => Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } }));
-  const [tab] = tabsOf(decisions);
-  const chip = [...walk(tab)].map(([node]) => node).find((node) => node.kids.length === 1 && node.kids[0] === '2');
-  assert.ok(chip, 'the Decisions tab ends with its waiting count');
-  assert.deepEqual(called(chip, 'font_family').at(-1), ['Fira Code'], 'the count is set in the monospace face Herdr names');
-  assert.equal(lastCall(chip, 'px'), 5, 'the count chip pads 5');
-  assert.equal(lastCall(chip, 'rounded'), 8, 'the count chip is rounded 8');
-  assert.equal(lastCall(chip, 'text_size'), 10.5, 'the count is set at 10.5');
-  assert.equal(called(chip, 'font_semibold').length, 1, 'the count is semibold');
-  assert.equal(lastCall(chip, 'bg'), `${MOCKUP.graphite.done}29`, 'the count chip is tinted done');
-  assert.deepEqual([called(chip, 'border_1'), called(chip, 'border_color')], [[], []], 'the count chip has no outline');
-  assert.equal(lastCall(chip, 'text_color'), MOCKUP_SHADES.graphite.done, "the count reads in done's passing shade");
+  // A zero count and a count that cannot be made draw no pill.
+  for (const [why, cache, agentList] of [
+    ['nothing waits or runs', panelCache([]), []],
+    ['neither count can be made', { ...panelCache([inRepository('a', 'merge', 1)]), problems: ['could not be read'] }, [...working, { address: 't4' }]],
+  ]) {
+    const host = await loadPanel(OK, { view: 'decisions' });
+    scene(agentList)(host);
+    host.setCache(cache);
+    await host.panel.load();
+    const buttons = buttonsOf(host.render());
+    assert.deepEqual(buttons.map((button) => [iconPaths(button).length, flatText(button), pillsIn(button).length]),
+      VIEW_TABS.map((name) => [1, name, 0]), `${why}: each button draws its icon and name and no pill`);
+  }
 });
 
 // new behaviour
@@ -2141,7 +2170,7 @@ test("the Board header names its project and draws its Coordinator state as a pi
   for (const [state, word, role] of [['blocked', 'waiting on you', 'blocked'], ['working', 'working', 'working'], ['done', 'done', 'done'],
     ['idle', 'idle', 'idle'], [null, 'starting', 'idle']]) {
     const host = await headerScene(board, (found) => { Object.assign(found, GRAPHITE_SCENE); withState(state)(found); });
-    const pills = pillsOf(partsOf(headerOf(host.render()))[1]);
+    const pills = pillsOf(slimRowOf(host.render()));
     assert.equal(pills.length, 1, `${state}: one pill is drawn, found ${pills.length}`);
     const [pill] = pills;
     assert.ok(flatText(pill).includes(word), `${state}: the pill says ${word}: ${flatText(pill)}`);
@@ -2156,8 +2185,12 @@ test("the Board header names its project and draws its Coordinator state as a pi
     assert.ok(setBelow(pill, 'font_semibold').length > 0, `${state}: the pill text is semibold`);
   }
 
-  const middleOf = async (apply) => partsOf(headerOf((await headerScene(board, apply)).render()))[1];
-  const working = await middleOf(withState('working'));
+  // new behaviour: the project and its Coordinator stand in a slim row under the top bar.
+  const rowOf = async (apply) => slimRowOf((await headerScene(board, apply)).render());
+  const working = await rowOf(withState('working'));
+  assert.equal(lastCall(working, 'bg'), 'surface', 'the row is on surface');
+  assert.equal(called(working, 'border_b').length, 1, 'the row has a bottom border');
+  assert.equal(lastCall(working, 'border_color'), 'border', 'the row is bordered in border');
   const name = [...walk(working)].map(([node]) => node).find((node) => node.kids.includes('a'));
   assert.ok(name, 'the project is named by its folder');
   assert.equal(lastCall(name, 'text_size'), 14, "the project's name is set at 14");
@@ -2166,7 +2199,7 @@ test("the Board header names its project and draws its Coordinator state as a pi
   assert.ok(bar, 'a bar follows the name');
   assert.equal(lastCall(bar, 'text_color'), 'muted', 'the bar is dim, which is muted on Herdr\'s own colours');
 
-  const none = await middleOf((found) => Object.assign(found, { spaceList: [], paneList: [], machineList: [{ name: null, layout: 'ready' }] }));
+  const none = await rowOf((found) => Object.assign(found, { spaceList: [], paneList: [], machineList: [{ name: null, layout: 'ready' }] }));
   assert.deepEqual(pillsOf(none), [], 'a line with no state draws no pill');
   assert.equal(colourOf(none, 'No Herdr space for this project'), 'muted', 'a line with no state is muted words');
 });

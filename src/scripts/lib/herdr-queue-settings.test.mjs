@@ -7,7 +7,8 @@ import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labe
   floorScene, SHEET_ID, nodeWithId, trackedFocused, titleOf, boardScene, moveCache, centreOf, IN_READY, handlerOf, dragOn, keyIn,
   settingsProject, settingsReadOf, readReply, settingsScene, CLAUDE_SEATS, CODEX_SEATS, SEAT_NAMES, seatProject, seatRead, controlsIn, spoken,
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
-  printed, refusedWith, choiceScene, optionName, optionsOf, actionsIn, action, ADD_REST, ADD_MAIN, openEditor } from './herdr-queue-fixtures.mjs';
+  printed, refusedWith, choiceScene, optionName, optionsOf, actionsIn, action, ADD_REST, ADD_MAIN, openEditor,
+  slimRowOf, MOCKUP, MOCKUP_SHADES, GRAPHITE_SCENE, lastCall, sizeOf, pathTo, colourOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -223,6 +224,43 @@ test('seat edits across both runtimes batch into one settings-save and show work
   assert.equal(saveCalls(failing).length, 2, 'Retry runs one more save');
   assert.deepEqual(saveCalls(failing).map(changesOf), [CHANGES, CHANGES], 'Retry saves the same changes again');
   assert.ok(draws(failing.render(), 'Saved to main as a1b2c3d'), 'the retried save draws the receipt');
+});
+
+// new behaviour: what Settings has not saved stands in a slim row under the top bar, and the Settings button counts it.
+test('the Settings row under the top bar says what is unsaved, and the Settings button counts it', async () => {
+  const mockup = MOCKUP.graphite;
+  const host = await settingsScene(seatRead());
+  Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' } });
+  const pillsIn = (tree) => [...walk(nodeWithId(tree, 'fabraik-queue-view-tab-settings'))].map(([node]) => node)
+    .filter((node) => lastCall(node, 'h') === 18);
+
+  let tree = host.render();
+  let row = slimRowOf(tree);
+  assert.equal(lastCall(row, 'bg'), mockup.surface, 'the row is on surface');
+  assert.equal(called(row, 'border_b').length, 1, 'the row has a bottom border');
+  assert.equal(lastCall(row, 'border_color'), mockup.border, 'the row is bordered in border');
+  assert.equal(sizeOf(row, 'Settings'), 14, 'the row is titled Settings at 14');
+  assert.ok(pathTo(row, 'Settings').some((node) => called(node, 'font_semibold').length > 0), 'the title is semibold');
+  assert.equal(colourOf(row, '|'), mockup.dim, 'a dim bar follows the title');
+  assert.ok(draws(row, 'Everything is saved'), 'with no draft the row reads Everything is saved');
+  assert.deepEqual(pillsIn(tree), [], 'with no draft the Settings button draws no pill');
+
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  await press(host, control(host.render(), 'Medium'));
+  await showRuntime(host, 'Codex');
+  await openSeat(host, 'builder');
+  await press(host, control(host.render(), 'Low'));
+  tree = host.render();
+  row = slimRowOf(tree);
+  assert.ok(draws(row, '2 not saved in flowgauge'), 'the row counts the staged seats and names their project');
+  const pills = pillsIn(tree);
+  assert.deepEqual(pills.map(flatText), ['2'], 'the Settings button counts the two drafts');
+  const [pill] = pills;
+  assert.equal(lastCall(pill, 'bg'), `${mockup.working}29`, 'the pill is tinted working');
+  assert.deepEqual([...new Set([...walk(pill)].flatMap(([node]) => called(node, 'text_color')).map(([colour]) => colour))],
+    [MOCKUP_SHADES.graphite.working], "the pill reads in working's shade");
 });
 
 // new behaviour
