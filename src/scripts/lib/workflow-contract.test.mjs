@@ -13,7 +13,7 @@ import { leftOutCause, needNotResolveCause, readSettingsFile, readSettingsHeader
 import * as ownerMenuModule from './owner-menu.mjs';
 import { MANUAL_LIMIT, productTailShapeProblem, profileShapeProblem } from './repository-shape.mjs';
 import { blockReason } from './unsafe-git.mjs';
-import { repairWorkflowSnapshot, verifyJobPin, workflowStore } from './workflow-pin.mjs';
+import { CODEX_SHARED_CONTRACTS, repairWorkflowSnapshot, verifyJobPin, workflowStore } from './workflow-pin.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SETTINGS = treeSettings(ROOT);
@@ -1045,6 +1045,8 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
       repository: 'o/fixture', repositoryId: boundRepository, board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true }] }));
   }
   if (runtime === 'claude') cpSync(join(ROOT, '.claude/settings.json'), join(root, '.claude/settings.json'));
+  // The rest of the files a Codex job shares with its launch checkout, whose guard and modules are installed above.
+  else for (const path of CODEX_SHARED_CONTRACTS.filter((name) => name.startsWith('.codex/'))) cpSync(join(ROOT, path), join(root, path));
   if (automatedStartup) {
     cpSync(join(ROOT, 'scripts/resume-start.mjs'), join(root, 'scripts/resume-start.mjs'));
     const pkg = { name: 'fixture', version: '1.0.0' };
@@ -1613,6 +1615,31 @@ export const READ_ONLY_SEAT = 'root stub';
   }
   const refused = { status: 2, refusal: 'Blocked: a Codex Herdr job binding is unavailable' };
   assert.deepEqual(outcomes, { standalone: refused, Home: refused });
+});
+
+// new behaviour, both rows. Oracle: card #25's rule that a pinned Codex job whose shared contracts differ from the root's
+// publishes nothing and can still take its pull request back to draft. Recurring cost: one disposable plain fixture and
+// one Home fixture, and two installed guard starts each, no network.
+test('ANTI-REGRESSION: 25 the installed guard refuses gh pr ready for a drifted Codex job', {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const contract = 'scripts/lib/process-inspection.mjs';
+  /** @type {Record<string, { ready: string, undo: string }>} */
+  const outcomes = {};
+  for (const [row, options] of /** @type {const} */ ([
+    ['standalone', { pinned: true }], ['Home', { homeLaunch: true, boundRepository: 'R_1' }],
+  ])) {
+    const { hook, record } = witnessHookFixture(t, 'codex', options);
+    const path = join(record.launchFolder, contract);
+    writeFileSync(path, `${readFileSync(path, 'utf8')}// changed at the root\n`);
+    const decide = (command) => {
+      const { status, stderr } = hook({ judge: true, toolInput: { command, workdir: record.worktree.path } });
+      return status === 2 && stderr.includes(contract) ? `exit 2 naming ${contract}` : `exit ${status}: ${stderr}`;
+    };
+    outcomes[row] = { ready: decide('gh pr ready 12'), undo: decide('gh pr ready 12 --undo') };
+  }
+  const expected = { ready: `exit 2 naming ${contract}`, undo: 'exit 0: ' };
+  assert.deepEqual(outcomes, { standalone: expected, Home: expected });
 });
 
 // new behaviour. Oracle: Codex 0.177.4 runs a fresh child's hooks in its parent's turn folder, the Home, with the root's

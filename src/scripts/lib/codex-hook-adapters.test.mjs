@@ -10,7 +10,8 @@
 // three settings snapshots and bounded read stand-ins. The enrolled Home job tests add 35 binds and two guarded
 // command proofs, each with its own Home and product scratch repository and the same stand-ins, one with a third
 // unadmitted clone; the Codex process behind each is a stand-in for its /proc reads, never a process. The version 2
-// record test adds one scratch repository and five record reads. Codex installs only.
+// record test adds one scratch repository and five record reads. The standalone delivery test adds one bind and eleven
+// binding reads over one scratch repository. Codex installs only.
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -720,6 +721,83 @@ test('ANTI-REGRESSION: 25 refuses a standalone bind whose commit, label or launc
     const refused = refusal === BIND_UNAVAILABLE ? result.startsWith(refusal) : result === refusal;
     outcomes[row] = { refusal: refused ? refusal : result, state: readdirSync(env.XDG_STATE_HOME) };
     expected[row] = { refusal, state: [] };
+  }
+  assert.deepEqual(outcomes, expected);
+});
+
+// existing behaviour. Each row changes one fact of a delivery whose launch mark, label and record agree. Oracle: card #25's
+// rule that a version 3 record, the label and the canonical store path in the launch mark name one version, and that a
+// version 1 record goes with neither label nor mark.
+// Recurring cost: one disposable Git fixture with a worktree, one bind and one in-process binding read per row, no network.
+test('ANTI-REGRESSION: 25 a standalone Codex delivery is refused unless its launch, label and record name one version', LINUX_HERDR, async (t) => {
+  const MARK = 'FABRAIK_WORKFLOW_ROOT';
+  const LABEL = 'fabraik.workflow';
+  const OTHER = '0123456789abcdef0123456789abcdef01234567';
+  const job = await enrolledCodexBind(t, standaloneJob);
+  assert.equal(job.result, '', job.result);
+  const worktree = join(job.dir, 'home-job-7');
+  git(job.home, ['worktree', 'add', '-q', '-b', 'job/7', worktree]);
+  const payload = { ...job.payload, cwd: job.home, tool_input: { command: 'gh pr ready 12', workdir: worktree } };
+  const recorded = readFileSync(job.bindingPath, 'utf8');
+  const unversioned = (record) => {
+    record.version = 1;
+    delete record.workflow;
+  };
+
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  /** @type {Record<string, string>} */
+  const expected = {};
+  const REFUSED = `${BIND_UNAVAILABLE}the checked binding does not match the live native job, launch or root thread`;
+  for (const [row, outcome, change] of /** @type {[string, string, (terminal: EnrolledFixture['terminal'], record: Record<string, unknown>) => void][]} */ ([
+    ['version 3: mark, label and record agree', 'admitted', () => {}],
+    ['version 3: no label', REFUSED, (terminal) => {
+      delete terminal.labels[LABEL];
+    }],
+    ['version 3: a label naming another commit', REFUSED, (terminal) => {
+      terminal.labels[LABEL] = OTHER;
+    }],
+    ['version 3: no mark', REFUSED, (terminal) => {
+      withoutMark(terminal, MARK);
+    }],
+    ['version 3: a mark outside the store', REFUSED, (terminal) => {
+      withMark(terminal, MARK, join(job.home, 'fabraik-workflow', job.workflow));
+    }],
+    ['version 3: a mark naming another commit', REFUSED, (terminal) => {
+      withMark(terminal, MARK, join(job.home, '.git', 'fabraik-workflow', OTHER));
+    }],
+    ['a version 2 record', REFUSED, (_terminal, record) => {
+      Object.assign(record, { version: 2, projectRoot: job.clone, spaceId: 'spH', tabId: 'tbjob7' });
+    }],
+    ['version 1: neither mark nor label', 'admitted', (terminal, record) => {
+      unversioned(record);
+      withoutMark(terminal, MARK);
+      delete terminal.labels[LABEL];
+    }],
+    ['version 1: a label', REFUSED, (terminal, record) => {
+      unversioned(record);
+      withoutMark(terminal, MARK);
+    }],
+    ['version 1: a mark', REFUSED, (terminal, record) => {
+      unversioned(record);
+      delete terminal.labels[LABEL];
+    }],
+    ['version 1: a mark and a label', REFUSED, (_terminal, record) => {
+      unversioned(record);
+    }],
+  ])) {
+    const terminal = structuredClone(job.terminal);
+    const record = JSON.parse(recorded);
+    change(terminal, record);
+    writeFileSync(job.bindingPath, JSON.stringify(record));
+    const restore = fakeCodexProcess(t, job.codex);
+    try {
+      outcomes[row] = await adapters.readCodexHerdrDeliveryBinding({ herdr: { terminal }, payload, operatingRoot: job.home, env: job.env })
+        .then((binding) => (binding?.worktree === worktree ? 'admitted' : JSON.stringify(binding)), (error) => error.message);
+    } finally {
+      restore();
+    }
+    expected[row] = outcome;
   }
   assert.deepEqual(outcomes, expected);
 });

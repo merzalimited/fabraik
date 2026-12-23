@@ -26,7 +26,7 @@ import { gitEnvironment } from './factory-sync.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { STORE, repairWorkflowSnapshot } from './workflow-pin.mjs';
 import { SCRIPTS, OFF_LINUX, OID, settingsText, gitFor, space, SESSION, RUN_AT, committedRoot, KEPT_SESSION, pinGit, writable, pinnedRoot,
-  WORKFLOW_CAPABILITIES, BOUND_CAPABILITIES, externalLockProbe, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS,
+  WORKFLOW_CAPABILITIES, BOUND_CAPABILITIES, commitCodexContracts, externalLockProbe, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, DELIVERY_FIELDS,
   READY, OPEN_PR, deliveryWorld, nodeProcessFixture, ENROLLED_OWNER, escaped, jobFixture, READY_BOARD, addKept, launchesReplacement, resumeFixture,
   resumeOptions, commitWorkflow, advanceMain, workflowLabels, WATCH_TIME, WATCH_LAUNCH, WATCH_FORWARD, WATCH_IDENTITY, replacementRecord,
   enrolledRepository, homeJobFixture, runFlag, runLabels } from './coordinator-fixtures.mjs';
@@ -261,8 +261,8 @@ const queueAddition = (id) => ({ __typename: 'AddedToMergeQueueEvent', id });
 
 const queueTimeline = (nodes, hasPreviousPage = false) => ({ nodes, pageInfo: { hasPreviousPage, hasNextPage: false } });
 
-function queueDeliveryWorld(t, { claude = false } = {}) {
-  const pinnedWorld = claude ? pinnedDeliveryWorld(t) : undefined;
+function queueDeliveryWorld(t, { claude = false, pinnedCodex = false } = {}) {
+  const pinnedWorld = claude || pinnedCodex ? pinnedDeliveryWorld(t, { codex: pinnedCodex }) : undefined;
   const world = pinnedWorld ?? deliveryWorld(t);
   const reached = Promise.withResolvers();
   const release = Promise.withResolvers();
@@ -326,7 +326,7 @@ function queueDeliveryWorld(t, { claude = false } = {}) {
         return listed(args);
       },
     };
-    const launch = pinnedWorld?.pinned(job);
+    const launch = pinnedWorld?.pinned(job, { thread });
     /** @type {NodeJS.ProcessEnv | undefined} */
     const env = launch?.env;
     // Job history is on in the job's checkout, and its state root is the folder the case names; the job's own variables stay.
@@ -2805,15 +2805,16 @@ async function lateWatchRecovery(t) {
   }
 }
 
-// ── a pinned Claude job's delivery ───────────────────────────────────────────
+// ── a pinned job's delivery ──────────────────────────────────────────────────
 // The expected outcomes come from the plan: for a pinned record, the reserve and readiness routes check drift at
 // their head, before any lane, lock or lease access, and a stopped delivery names the repair-first recovery order with
 // the owner route as a separate alternative. Unpinned jobs keep today's outcomes.
 
 // A delivery world whose repository example/one is a real Git repository at the commit `commitWorkflow` makes, with
-// that commit's verified snapshot at its canonical store path. `pinned(job)` labels a Claude job of it with that
-// commit, as Herdr records a pinned job, and returns the run overrides carrying the job's launch marks.
-function pinnedDeliveryWorld(t) {
+// that commit's verified snapshot at its canonical store path; with `codex` the commit also holds a Codex job's shared
+// contracts. `pinned(job)` labels a job of it with that commit, or with `version`, as Herdr records a pinned job, and
+// returns the run overrides carrying the job's launch marks and, for a Codex job, its version 3 binding on `thread`.
+function pinnedDeliveryWorld(t, { codex = false } = {}) {
   let repository;
   // Registered before the world's own removal, which cannot remove a read-only snapshot.
   t.after(() => {
@@ -2821,14 +2822,241 @@ function pinnedDeliveryWorld(t) {
   });
   const world = deliveryWorld(t);
   repository = world.repository;
-  const commit = commitWorkflow(repository);
+  const workflow = commitWorkflow(repository);
+  const commit = codex ? commitCodexContracts(repository) : workflow;
   repairWorkflowSnapshot({ cwd: repository, commit });
-  const pinned = (job) => {
-    job.terminal.labels['fabraik.workflow'] = commit;
-    return { env: { HC_TERMINAL_ID: job.address, FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: pinnedRoot(repository, commit) } };
+  const pinned = (job, { thread = SESSION, version = commit } = {}) => {
+    const { labels, created_ms: terminalCreatedMs, parent: parentAddress } = job.terminal;
+    labels['fabraik.workflow'] = version;
+    /** @type {NodeJS.ProcessEnv} */
+    const env = { HC_TERMINAL_ID: job.address, FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: pinnedRoot(repository, version) };
+    if (labels['fabraik.runtime'] !== 'codex') return { env };
+    env.CODEX_THREAD_ID = thread;
+    const binding = { version: 3, root: repository, repositoryId: DELIVERY_ID, card: Number(labels['fabraik.card']), runStart: RUN_AT,
+      terminalAddress: job.address, terminalCreatedMs, parentAddress, threadId: thread, workflow: version };
+    return { env, readLiveCodexBinding: async () => binding };
   };
-  return { ...world, pinned };
+  return { ...world, commit, pinned };
 }
+
+// Runs one route to its end, ticking a readiness wait past its deadline or releasing a held reservation: its status, its
+// last line, whether it read a lease, of which there is none, and whether the lane and its lock existed once it had
+// stopped or waited. The drift test below keeps its own form, which counts the lease reads.
+async function routeOutcome(world, job, args, launch = {}) {
+  const lane = join(world.lockRoot, DELIVERY_LOCK_LEAF);
+  let leaseRead = false;
+  const readDeliveryLease = async () => {
+    leaseRead = true;
+    return undefined;
+  };
+  const operation = job.go(args, { ...launch, readDeliveryLease });
+  await world.observed(() => operation.done || world.sleeping(job));
+  const present = { lane: existsSync(lane), lock: existsSync(join(lane, 'delivery.lock')) };
+  if (!operation.done && args === READY) world.tick(1_000);
+  else if (!operation.done) job.stop();
+  return { status: await operation.result, line: job.output.at(-1) ?? '', leaseRead, ...present };
+}
+
+// The readiness and reserve routes of one fresh job stopped with `cause` before any lease, lane or lock.
+const stoppedRoutes = (cause) => ({
+  readiness: { status: 1, cause, leaseRead: false },
+  reserve: { status: 1, cause, lane: false, lock: false },
+});
+
+// Both routes of `job`, readiness first because a released reservation leaves the job stopped; the cause is `named` where
+// the last line is a stop naming it, and otherwise that line.
+async function routesOf(world, job, launch, named = '') {
+  const cause = (line) => (line.startsWith('Delivery stopped: ') && line.includes(named) ? named : line);
+  const readiness = await routeOutcome(world, job, READY, launch);
+  const reserve = await routeOutcome(world, job, HOLD, launch);
+  return {
+    readiness: { status: readiness.status, cause: cause(readiness.line), leaseRead: readiness.leaseRead },
+    reserve: { status: reserve.status, cause: cause(reserve.line), lane: reserve.lane, lock: reserve.lock },
+  };
+}
+
+const RESERVED_ROUTES = {
+  readiness: { status: 75, cause: 'Waiting for delivery readiness.', leaseRead: true },
+  reserve: { status: 0, lane: true, lock: true },
+};
+
+// The control's routes: a released reservation's last line is free.
+async function intactRoutes(world, job, launch) {
+  const { readiness, reserve: { cause: _cause, ...reserve } } = await routesOf(world, job, launch);
+  return { readiness, reserve };
+}
+
+// new behaviour. Oracle: card #25's rule that a pinned Codex job whose version is missing, changed, drifted or contradicted
+// by its label, binding or launch takes no part of the delivery lane. The rows with no fixed cause need only a stop.
+// Recurring cost: one real Git repository with a snapshot and eight in-process jobs, each running two routes, no network.
+test('ANTI-REGRESSION: 25 a pinned standalone Codex delivery stops on a missing, changed or drifted version before the lane', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = pinnedDeliveryWorld(t, { codex: true });
+  const { repository, commit } = world;
+  const other = OID;
+  let card = 17;
+  const row = async (named, change = (_job, launch) => launch) => {
+    const job = world.job(card++, { codex: true });
+    return await routesOf(world, job, change(job, world.pinned(job)), named);
+  };
+  // Runs one row while the file at `path` holds a line more than its commit.
+  const changed = async (path, named) => {
+    const intact = readFileSync(path);
+    writeFileSync(path, Buffer.concat([intact, Buffer.from('// changed\n')]));
+    try {
+      return await row(named);
+    } finally {
+      writeFileSync(path, intact);
+    }
+  };
+  const withoutMark = (name) => (_job, launch) => {
+    delete launch.env[name];
+    return launch;
+  };
+  const withBinding = (binding) => (_job, launch) => ({
+    ...launch, readLiveCodexBinding: async () => ({ ...await launch.readLiveCodexBinding(), ...binding }),
+  });
+
+  const MISSING = 'no recorded workflow version';
+  const snapshotFile = join(pinnedRoot(repository, commit), 'notes.txt');
+  chmodSync(snapshotFile, 0o644);
+  const contract = 'scripts/lib/process-inspection.mjs';
+  const outcomes = {
+    'a missing version': await row(MISSING, withoutMark('FABRAIK_WORKFLOW_ROOT')),
+    'a changed snapshot': await changed(snapshotFile, snapshotFile),
+    'a drifted contract': await changed(join(repository, contract), contract),
+    'a label naming another commit': await row('', (job, launch) => {
+      job.terminal.labels['fabraik.workflow'] = other;
+      return launch;
+    }),
+    'a binding naming another commit': await row('', withBinding({ workflow: other })),
+    'no coordinated-job mark': await row('', withoutMark('FABRAIK_COORDINATED_JOB')),
+    'a version 2 binding': await row('', withBinding({ version: 2, projectRoot: repository, spaceId: 'spone', tabId: 'tbone' })),
+  };
+  // The intact control runs last because it leaves the lane in place.
+  const control = world.job(card, { codex: true });
+  const intact = await intactRoutes(world, control, world.pinned(control));
+
+  assert.deepEqual({ ...outcomes, intact }, {
+    'a missing version': stoppedRoutes(MISSING),
+    'a changed snapshot': stoppedRoutes(snapshotFile),
+    'a drifted contract': stoppedRoutes(contract),
+    'a label naming another commit': stoppedRoutes(''),
+    'a binding naming another commit': stoppedRoutes(''),
+    'no coordinated-job mark': stoppedRoutes(''),
+    'a version 2 binding': stoppedRoutes(''),
+    intact: RESERVED_ROUTES,
+  });
+});
+
+// new behaviour. Oracle: card #25's rule that a version 1 record binds a job started with no workflow version, so a label
+// or launch mark claiming one contradicts it. The control claims none.
+// Recurring cost: one real Git repository with a snapshot and three in-process jobs, each running two routes, no network.
+test('ANTI-REGRESSION: 25 a version 1 Codex delivery carrying a workflow claim is refused', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = pinnedDeliveryWorld(t, { codex: true });
+  // The world's own binding for a Codex job is version 1; only the claims of a pinned launch are kept.
+  const claiming = (card, { label = false, root = false } = {}) => {
+    const job = world.job(card, { codex: true });
+    const { env } = world.pinned(job);
+    if (!label) delete job.terminal.labels['fabraik.workflow'];
+    if (!root) delete env.FABRAIK_WORKFLOW_ROOT;
+    return { job, launch: { env } };
+  };
+  const labelled = claiming(17, { label: true });
+  const rooted = claiming(18, { root: true });
+  const plain = claiming(19);
+  assert.deepEqual({
+    'a workflow label': await routesOf(world, labelled.job, labelled.launch),
+    'a workflow root': await routesOf(world, rooted.job, rooted.launch),
+    // Last because it leaves the lane in place.
+    neither: await intactRoutes(world, plain.job, plain.launch),
+  }, { 'a workflow label': stoppedRoutes(''), 'a workflow root': stoppedRoutes(''), neither: RESERVED_ROUTES });
+});
+
+// new behaviour. Oracle: card #25's criterion that a job may still withdraw after a contract changed, and publishes nothing.
+// The withdrawal and the status read are existing behaviour that the drift refusal must leave open.
+// Recurring cost: one real Git repository with a snapshot and five in-process queue commands, no network.
+test('ANTI-REGRESSION: 25 a drifted Codex job withdraws and reads its queue entry, and cannot submit, reserve or ready', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const { command, unexpectedCalls, repository } = queueDeliveryWorld(t, { pinnedCodex: true });
+  const [fixture] = QUEUE_PULLS;
+  const { number, id, head, entry, additionId } = fixture;
+  const drifted = 'scripts/lib/process-inspection.mjs';
+  writeFileSync(join(repository, drifted), 'moved on\n');
+  const occupied = {
+    isInMergeQueue: true,
+    mergeQueueEntry: {
+      id: entry, headCommit: { oid: QUEUE_GROUP_HEAD }, state: 'AWAITING_CHECKS',
+      pullRequest: { id, number, headRefOid: head },
+    },
+    timelineItems: queueTimeline([queueAddition(additionId)]),
+  };
+  const run = async (options) => {
+    const { result, queueCalls, invocationOutput } = command(fixture, options);
+    const status = await result;
+    const output = invocationOutput();
+    return { status, namesTheDrift: output.includes(`Delivery stopped: `) && output.includes(drifted), queue: queueCalls.map(({ operation }) => operation) };
+  };
+  const refused = { status: 1, namesTheDrift: true, queue: [] };
+  assert.deepEqual({
+    withdraw: await run({ mode: '--queue-withdraw', entryId: entry, marked: true, observations: [{ pull: occupied }, {}] }),
+    status: await run({ mode: '--queue-status', entryId: entry, observations: [{ pull: occupied }] }),
+    submit: await run({ mode: '--queue-submit' }),
+    reserve: await run({ args: HOLD }),
+    ready: await run({ args: READY }),
+  }, {
+    withdraw: { status: 0, namesTheDrift: false, queue: ['read', 'dequeue', 'read'] },
+    status: { status: 75, namesTheDrift: false, queue: ['read'] },
+    submit: refused,
+    reserve: refused,
+    ready: refused,
+  });
+  assert.deepEqual(unexpectedCalls, []);
+});
+
+// existing behaviour. Oracle: card #25's criterion that every job of a repository shares one reservation, whatever its
+// runtime and workflow version.
+// Recurring cost: one real Git repository with two snapshots and four in-process jobs on the real lane, no network.
+test('25 one reservation holds across old and new Codex and Claude jobs', async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  const world = pinnedDeliveryWorld(t, { codex: true });
+  const next = advanceMain(world.repository, 'M2');
+  repairWorkflowSnapshot({ cwd: world.repository, commit: next });
+  const jobs = [[false, world.commit], [false, next], [true, world.commit], [true, next]].map(([codex, version], index) => {
+    const job = world.job(17 + index, { codex: codex === true });
+    return { job, launch: world.pinned(job, { version: String(version) }) };
+  });
+  /** @type {{ job: typeof jobs[number]['job'], launch: typeof jobs[number]['launch'], hold: { done: boolean, result: Promise<number> } }[]} */
+  const holds = [];
+  const reserve = ({ job, launch }) => {
+    const held = { job, launch, hold: job.go(HOLD, launch) };
+    holds.push(held);
+    return held;
+  };
+  // A holder sleeps between checks of its reservation; a job waiting for the lane is labelled and does not.
+  const holding = ({ job, hold }) => !hold.done && world.sleeping(job);
+  const waiting = ({ job, hold }) => !hold.done && !world.sleeping(job) && job.history().at(-1)?.reason === CONTENTION_WAIT;
+  const standing = () => ({ holding: holds.filter(holding).length, waiting: holds.filter(waiting).length });
+  const settled = (held) => held.hold.done || holding(held) || waiting(held);
+  try {
+    const first = reserve(jobs[0]);
+    await world.observed(() => settled(first));
+    const rest = jobs.slice(1).map(reserve);
+    await world.observed(() => holds.every(settled));
+    assert.deepEqual(standing(), { holding: 1, waiting: 3 });
+    assert.equal(await first.job.run(READY, first.launch), 0, first.job.output.join('\n'));
+
+    await stopDelivery(first.job, first.hold);
+    await world.observed(() => rest.some((held) => held.hold.done || holding(held)));
+    assert.deepEqual(standing(), { holding: 1, waiting: 2 });
+    const [successor] = rest.filter(holding);
+    assert.equal(await successor.job.run(READY, successor.launch), 0, successor.job.output.join('\n'));
+  } finally {
+    for (const { job } of holds) job.stop();
+    await Promise.all(holds.map(({ hold }) => hold.result));
+  }
+});
 
 test('ANTI-REGRESSION: delivery routes check drift before the lease', async (t) => {
   if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);

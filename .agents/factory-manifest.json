@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "09142ad0c88ffc5027a9f1f25c794d31c3df8b31d3b1e6b2b004624433eeb119"
+      "sha256": "0b24967d1a44cf475b7ee8018880dc7ddc148f429902945fa03def5365a6f7f0"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
-      "sha256": "8b909a438dd30849ec19dcc2a8c9d89d53142002910136284c91649060bfbf14"
+      "sha256": "88cc50c510582b2bca2c057350314bfd22a04e53c2dd9db4d243ee1b77f572a9"
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
@@ -1853,7 +1853,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "6bf308990fac5c255532439ad4150c43c9d45b852289448f63bdadbe0025bc19"
+      "sha256": "f8e463d390256ab2a599735a89977a04aac89184567ee6c0a4bd850622a980a9"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "30e834f27f24a676f1df64e7f8c870085672842330bb781108f9ff45ca572f43"
+      "sha256": "ce9abb5ac8b59e4b41606bd4dc9462e98953b5cc67c3801ea45852f657072726"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -2021,7 +2021,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "1a6415f192735611eb145a8ac57943a0dc16fb9f0032f04383a4022d1a6313ae"
+      "sha256": "ae8f82d514836cf8b0f2896fe7cdd1573d2a529aae89a62f977e96e3f002a1e7"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
