@@ -3271,7 +3271,7 @@ test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job rea
 // Herdr records for its terminal: an inherited or missing CODEX_THREAD_ID changes no answer, and where the record does not
 // show the runtime, because it cannot be read or names none, nothing but the cleanup runs. The cleanup needs no readable record,
 // for a thread's job too, so a stopped Codex job can still clean its retained watch while Herdr is out; with none retained, as
-// here, it ends on its own line and exit 1.
+// here, it ends on its own line and exit 1. An unshown runtime is the refusal's cause whatever contract changed.
 // Recurring cost: one Git repository with a worktree and a snapshot, and eight Node starts.
 test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from Herdr's record, not from CODEX_THREAD_ID", {
   skip: withoutClaude || withoutHerdr || withoutStandInHc,
@@ -3284,7 +3284,7 @@ test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from H
     "a Claude Code job's arming, nothing changed": pinnedEntry(pin, ARM, claude),
     "a Claude Code job's queue withdrawal": pinnedEntry(pin, WITHDRAW, { ...claude, path: SHARED_PIN }),
     "a Codex job's draft wait without its thread, only the Codex hooks changed": pinnedEntry(pin, DRAFT, { terminal: 'codex', path: CODEX_HOOKS }),
-    'a thread with an unreadable record, nothing changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'unreadable' }),
+    'a thread with an unreadable record, only the Claude hooks changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'unreadable', path: CLAUDE_SETTINGS }),
     'an unreadable record without a thread, only the Codex hooks changed': pinnedEntry(pin, DRAFT, { terminal: 'unreadable', path: CODEX_HOOKS }),
     'a record that names no runtime, only the Codex hooks changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'bare', path: CODEX_HOOKS }),
     "a thread's cleanup with an unreadable record": pinnedEntry(pin, ['41'], { thread: CODEX_THREAD, terminal: 'unreadable' }),
@@ -3293,7 +3293,7 @@ test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from H
     "a Claude Code job's arming, nothing changed": { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: true, ghCalls: [] },
     "a Claude Code job's queue withdrawal": REFUSED_AT_ENTRY,
     "a Codex job's draft wait without its thread, only the Codex hooks changed": REFUSED_AT_ENTRY,
-    'a thread with an unreadable record, nothing changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
+    'a thread with an unreadable record, only the Claude hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
     'an unreadable record without a thread, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
     'a record that names no runtime, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, namesTheDrift: false },
     "a thread's cleanup with an unreadable record": { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: false, ghCalls: [['api', 'repos/{owner}/{repo}']] },
