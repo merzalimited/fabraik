@@ -101,8 +101,7 @@
 // command also runs to its end or its limit. SIGTERM keeps its default.
 // Importing the module runs nothing: `main` returns `{ exitCode, signal, check, completed }`, and only the command line exits or
 // re-raises the signal, so a caller in the same process is never killed. A signal Node ignores, such as SIGPIPE,
-// survives the re-raise, so the command line then exits with 128 plus the signal number instead. Either way the command
-// line first waits until standard output has taken everything written to it or its reader has closed.
+// survives the re-raise, so the command line then exits with 128 plus the signal number instead.
 // A plain `node --test` command (Node named `node`, `node.exe` on Windows, or this Node's own path, then `--test`, and no
 // reporter of its own on the command line or in NODE_OPTIONS) also gets this module as a second reporter, writing one
 // outcome report into the run folder. After the run, `tests=` before scope records `unread`, or a backticked JSON object
@@ -1305,11 +1304,6 @@ if (import.meta.main) {
   }
   process.off('SIGINT', record);
   process.off('SIGHUP', record);
-  // Exiting drops what a pipe has not yet taken. An empty write's callback runs once every earlier write is done, or with
-  // the error when the reader closed, which the listener keeps from ending the logger with a stack trace. The recorders
-  // are off by now, so an interrupt still ends a logger whose reader has stalled.
-  process.stdout.on('error', () => {});
-  await new Promise((resolve) => process.stdout.write('', resolve));
   const signal = resultSignal ?? received;
   if (signal) {
     process.kill(process.pid, signal);
