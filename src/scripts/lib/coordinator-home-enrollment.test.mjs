@@ -879,10 +879,19 @@ else {
   const store = join(root, '.git', 'objects');
   const stored = () => readdirSync(store, { recursive: true }).sort();
   const driftedCalls = hcCalls().length;
-  for (const [row, object] of [
+  // Stands in for a Git older than 2.45, such as 2.44, on the coordinator: it refuses --no-lazy-fetch and does not read
+  // GIT_NO_LAZY_FETCH, so whatever else it is asked may fetch. The worker's side runs the real Git by its path.
+  const oldGit = () => fake('git', `if (args.includes('--no-lazy-fetch')) { process.stderr.write('unknown option: --no-lazy-fetch\\n'); process.exit(129); }
+const { GIT_NO_LAZY_FETCH: _unread, ...env } = process.env;
+process.exit(require('node:child_process').spawnSync(${JSON.stringify(realGit)}, args, { env, stdio: 'inherit' }).status ?? 1);`);
+  /** @type {[string, string, (() => void)?, RegExp?][]} */
+  const incompleteHomes = [
     ['the project list missing from a partial clone', git(root, 'rev-parse', 'HEAD:.agents/home-projects.json')],
     ['the reviewed commit missing from a partial clone', commit],
-  ]) {
+    ['a coordinator whose Git is older than 2.45', commit, oldGit, /Git 2\.45/],
+  ];
+  for (const [row, object, arrange, cause] of incompleteHomes) {
+    arrange?.();
     const file = join(store, object.slice(0, 2), object.slice(2));
     const held = join(dirname(root), 'held-object');
     renameSync(file, held);
@@ -892,7 +901,8 @@ else {
     assert.deepEqual(stored(), before, `${row}: the check fetched an object into the coordinator's Home`);
     assert.ok(!existsSync(file), row);
     assert.equal(incomplete.status, 1, `${row}: ${incomplete.stdout}${incomplete.stderr}`);
-    workerRefusal(incomplete.stdout.trimEnd().split('\n'), 'home', row);
+    const refused = workerRefusal(incomplete.stdout.trimEnd().split('\n'), 'home', row);
+    if (cause) assert.match(refused, cause, row);
     assert.equal(hcCalls().length, driftedCalls, `${row}: an incomplete Home reaches no worker`);
     renameSync(held, file);
   }
