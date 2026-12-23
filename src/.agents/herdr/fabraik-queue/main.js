@@ -5421,7 +5421,7 @@ export default class Queue extends View {
     const inbox = this.inboxItems(cx);
     return page
       .child(this.inboxHeader(t, cache, inbox))
-      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(12)
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar().bg(t.canvas).px(10).py(12).gap(12).text_size(12.5)
         .children(failures).children(this.inboxLines(t, inbox)));
   }
 }
