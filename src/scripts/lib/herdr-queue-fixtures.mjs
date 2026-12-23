@@ -926,6 +926,13 @@ export const SHEET_PANEL_ID = `${FLOOR_ID}sheet-panel`;
 export const SHEET_CARDS = [floorCard(2, 'Build it', 'Ready'), floorCard(5, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })];
 export const sheetCache = (cards) => ({ ...panelCache([]), boards: [floorBoard('a', { cards, merged: [{ sha: 'm2', at: localTime(12, 0, 1), subject: 'Merged one (#10)' }] })] });
 export const nodeWithId = (tree, id) => [...walk(tree)].map(([node]) => node).find((node) => node.elementId === id);
+export const HANDLED_ID = 'fabraik-queue-handled';
+// Presses the Inbox's Handled today line, which opens its rows or closes them.
+export async function pressHandled(host) {
+  const line = nodeWithId(host.render(), HANDLED_ID);
+  assert.ok(line, 'the Handled today line is drawn');
+  await host.click(line);
+}
 export const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/a#${card}`);
 export const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 export const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;

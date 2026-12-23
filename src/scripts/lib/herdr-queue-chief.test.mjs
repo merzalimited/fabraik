@@ -13,7 +13,7 @@ import { QUEUE, A, sha256, temporaryFolder, temporaryHome, releasedHome, termina
   queueItem, panelCache, strings, nodesOf, queueCall, ran, named, controlName, decisionsScene, itemButtons, buttonOf, itemNames, cardOf, itemScene,
   selectedScene, waitingMenu, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, commandsRun, CODEX, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID,
   blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, codexAnswerCommand, CHIEF_TERMINAL, approvalGit, repositoryWithJobs, inboxScene, walk, called,
-  agentMarksIn } from './herdr-queue-fixtures.mjs';
+  agentMarksIn, pressHandled } from './herdr-queue-fixtures.mjs';
 
 // The `FABRAIK_QUEUE_NOTIFICATIONS` value each recorded run held, `null` where it was unset.
 const recordedSettings = (record) => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean)
@@ -1447,6 +1447,7 @@ test('1126 the queue answers only the current working Codex question', async (t)
   const sealed = readFileSync(askFile('answer'), 'utf8');
   assert.deepEqual(JSON.parse(sealed), answer(id));
   assert.deepEqual(itemNames(host.render(), key), []);
+  await pressHandled(host);
   assert.ok(strings(host.render()).includes('Answer queued'));
   assert.ok(!strings(host.render()).includes('Sent to Codex'));
   if (commandCanReadTerminal) {
@@ -1503,9 +1504,10 @@ test('a running session whose held question is answered stays a plain Running ro
   await host.task(() => host.render());
   // The plan's Visual direction draws the choice as an option tile named "<label> for <reference>".
   await host.click(named(host.render(), 'Yes, deliver for card 5'));
+  await pressHandled(host);
   const tree = host.render();
   const drawn = strings(tree);
-  assert.ok(drawn.includes('Running') && drawn.includes('Handled'), `the session runs and its receipt is Handled: ${drawn.join(' | ')}`);
+  assert.ok(drawn.includes('Running'), `the session runs: ${drawn.join(' | ')}`);
   assert.deepEqual(itemNames(tree, key), [], 'the Running row offers no answer');
   assert.equal(drawn.filter((line) => line === 'Answer queued').length, 1, `the receipt is drawn once, in Handled, not again under Running: ${drawn.join(' | ')}`);
   assert.deepEqual(host.agentOrders.at(-1), ['t1'], 'the running session stays in the agent order');

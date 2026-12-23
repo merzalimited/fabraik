@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
-  headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal } from './herdr-queue-fixtures.mjs';
+  headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -1013,18 +1013,20 @@ test('an answer from the inbox runs answer-menu and then reads the waiting menus
 });
 
 // new behaviour: an answered ask is Handled, not Needs you (owner decision 1: it leaves the count and Herdr's order). The Handled
-// count is asserted inside the Handled heading's own row, a tightened existing assertion that passed before.
-test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leaves it", async () => {
-  const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
+// today line counts it, so the clock is held on the day it was asked.
+test("an answered inbox ask leaves Needs you for Handled, and Herdr's order leaves it", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const ask = waitingMenu(1, { card: '7', askedAt: Date.parse(localTime(12, 9, 5)), kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
   assert.ok(strings(host.render()).includes('1 need you'), 'before the answer, the ask needs the owner');
   await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
-  const tree = host.render();
-  const drawn = strings(tree);
-  assert.ok(!drawn.includes('1 need you'), `the answered ask is no longer counted: ${drawn.join(' | ')}`);
+  let tree = host.render();
+  assert.ok(!strings(tree).includes('1 need you'), `the answered ask is no longer counted: ${strings(tree).join(' | ')}`);
   assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the answered session');
-  const heading = new Map(walk(tree)).get(pathTo(tree, 'Handled').at(-1));
-  assert.deepEqual(strings(heading), ['Handled', '1'], `the Handled heading holds its count of the answered ask: ${drawn.join(' | ')}`);
+  await pressHandled(host);
+  tree = host.render();
+  const drawn = strings(tree);
+  assert.equal(flatText(nodeWithId(tree, HANDLED_ID)), 'Handled today (1)', `the Handled today line counts the answered ask: ${drawn.join(' | ')}`);
   assert.ok(drawn.includes('Sent; waiting for the job to take it'), 'its receipt is drawn');
   assert.ok(drawn.includes('No Undo: the job may already have acted, so correct it in its tab'), 'with the reason it has no Undo');
   assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's next and previous agent leave the answered session out");
@@ -1050,8 +1052,9 @@ test('a malformed answered question in Handled is one problem line and the Runni
   // An answered ask is not a draft, so its missing `questions` reaches the Handled row's title read, as at the base.
   const bad = waitingMenu(1, { card: '7', questions: undefined, delivery: 'sent', answerable: false });
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [bad], problems: [] }) });
-  let tree;
-  assert.doesNotThrow(() => { tree = host.render(); }, 'one malformed answered ask does not stop the Inbox rendering');
+  assert.doesNotThrow(() => host.render(), 'one malformed answered ask does not stop the Inbox rendering');
+  await pressHandled(host);
+  const tree = host.render();
   assert.equal(problemLinesOf(tree).length, 1, `the answered ask draws one problem line: ${strings(tree).join(' | ')}`);
   assert.ok(strings(tree).includes('Running') && nodeWithId(tree, 'fabraik-queue-go-t2'), 'the Running rows still draw');
 });
@@ -1084,10 +1087,11 @@ test('an ask the queue already holds as queued or sent is Handled, not Needs you
     const ask = waitingMenu(1, { card: '7', delivery, answerable: false });
     const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)], printed: () => ({ items: [ask], problems: [] }) });
     const tree = host.render();
-    const drawn = strings(tree);
-    assert.ok(!drawn.includes('1 need you'), `${delivery}: the ask is not counted: ${drawn.join(' | ')}`);
+    assert.ok(!strings(tree).includes('1 need you'), `${delivery}: the ask is not counted: ${strings(tree).join(' | ')}`);
     assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, `${delivery}: no Needs you card`);
-    assert.ok(drawn.includes('Handled') && drawn.includes(receipt), `${delivery}: Handled holds its receipt: ${drawn.join(' | ')}`);
+    await pressHandled(host);
+    const drawn = strings(host.render());
+    assert.ok(drawn.includes(receipt), `${delivery}: Handled holds its receipt: ${drawn.join(' | ')}`);
     assert.deepEqual(host.agentOrders.at(-1), ['t2'], `${delivery}: Herdr's order leaves the session out`);
   }
 });
@@ -1103,7 +1107,9 @@ test('a dismissed undelivered handoff is a Handled row with Undo, and Undo retur
   tree = host.render();
   assert.ok(!strings(tree).includes('1 need you'), `the dismissed handoff is no longer counted: ${strings(tree).join(' | ')}`);
   assert.equal(nodeWithId(tree, 'fabraik-queue-go-t1'), undefined, 'no Needs you card for the dismissed handoff');
-  assert.ok(strings(tree).includes('Handled') && strings(tree).includes('Dismissed'), `a Handled row holds its receipt: ${strings(tree).join(' | ')}`);
+  await pressHandled(host);
+  tree = host.render();
+  assert.ok(strings(tree).includes('Dismissed'), `a Handled row holds its receipt: ${strings(tree).join(' | ')}`);
   assert.deepEqual(itemNames(tree, ask.key), ['Undo'], 'the Handled row offers Undo');
   assert.deepEqual(host.agentOrders.at(-1), ['t2'], "Herdr's order omits the dismissed handoff");
   await host.click(buttonOf(tree, ask.key, 'Undo'));
@@ -1111,6 +1117,90 @@ test('a dismissed undelivered handoff is a Handled row with Undo, and Undo retur
   assert.ok(strings(tree).includes('1 need you'), 'Undo returns it to Needs you');
   assert.ok(buttonOf(tree, ask.key, 'Dismiss'), 'with its Dismiss control');
   assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "and to Herdr's order");
+});
+
+// new behaviour (card #413): "collapse `Handled today` into a single-line summary toggle". The asks are dated by hand
+// against a clock held at noon on 12 November; an ask time no date can hold counts with the earlier ones, so none is
+// dropped. A refusal the panel showed before the ask was handled stays drawn while the line is closed.
+test("Handled today is one line under Running that counts today's asks, names earlier and undoable ones, and opens to their rows", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const today = Date.parse(localTime(12, 9, 5));
+  const PERMISSION_ASK = { kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true };
+  const sent = (n, card, askedAt) => waitingMenu(n, { ...PERMISSION_ASK, card, askedAt, delivery: 'sent', answerable: false });
+  // Ask `n` waits in blocked session `t<n>`, beside one working session.
+  const agentsOf = (asks) => [...asks.map((_, at) => herdrAgent(`t${at + 1}`, 'blocked', at + 1)), herdrAgent('t9', 'working', 9)];
+  const scene = (asks) => inboxScene({ agents: agentsOf(asks), printed: () => ({ items: asks, problems: [] }) });
+  // A Handled row is the element holding the line its check icon leads.
+  const rowsOf = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((line) => typeof line !== 'string'
+    && line.kids.some((icon) => typeof icon !== 'string' && icon.path === 'mods/workspace-chrome/check.svg')));
+  const cardsOf = (tree) => rowsOf(tree).map((row) => strings(row).find((line) => /^card \d+$/.test(line)));
+  const assertLine = (host, text, open) => {
+    const tree = host.render();
+    const line = nodeWithId(tree, HANDLED_ID);
+    assert.ok(line, `the Handled today line is drawn: ${strings(tree).join(' | ')}`);
+    assert.equal(flatText(line), text);
+    assert.equal(labelOf(line), `${text}, ${open ? 'open' : 'closed'}`);
+    assert.deepEqual(iconPaths(line), [`mods/workspace-chrome/chevron-${open ? 'down' : 'right'}.svg`]);
+    assert.ok(!strings(tree).includes('Handled'), 'no Handled heading is drawn');
+    const order = [...walk(tree)].map(([node]) => node);
+    assert.ok(order.indexOf(line) > order.indexOf(pathTo(tree, 'Running').at(-1)), 'the line is drawn after Running');
+  };
+
+  const unanswered = await scene([waitingMenu(1, { ...PERMISSION_ASK, card: '7', askedAt: today })]);
+  assert.equal(nodeWithId(unanswered.render(), HANDLED_ID), undefined, 'no line while no ask is answered');
+
+  const todayOnly = await scene([sent(1, '7', today), sent(2, '8', today)]);
+  assertLine(todayOnly, 'Handled today (2)', false);
+  assert.deepEqual(cardsOf(todayOnly.render()), [], 'the panel loads with the rows closed');
+  await pressHandled(todayOnly);
+  assertLine(todayOnly, 'Handled today (2)', true);
+  assert.deepEqual(cardsOf(todayOnly.render()), ['card 7', 'card 8'], 'a press opens the rows');
+  await pressHandled(todayOnly);
+  assertLine(todayOnly, 'Handled today (2)', false);
+  assert.deepEqual(cardsOf(todayOnly.render()), [], 'a second press closes them');
+
+  const handoff = waitingMenu(4, { ...PERMISSION_ASK, card: '10', askedAt: today, delivery: 'undelivered', answerable: false, cause: 'the job did not read it' });
+  const mixed = await scene([sent(1, '7', today), sent(2, '8', Date.parse(localTime(11, 17, 40))), sent(3, '9', -1e20), handoff]);
+  assertLine(mixed, 'Handled today (1), 2 from earlier', false);
+  await mixed.click(buttonOf(mixed.render(), handoff.key, 'Dismiss'));
+  assertLine(mixed, 'Handled today (2), 2 from earlier, 1 undoable', false);
+  assert.deepEqual(cardsOf(mixed.render()), [], 'an undoable row is closed with the others');
+  await pressHandled(mixed);
+  const rows = rowsOf(mixed.render());
+  assert.deepEqual(cardsOf(mixed.render()), ['card 7', 'card 8', 'card 9', 'card 10']);
+  const [first, earlier, unreadable] = rows.map(flatText);
+  assert.ok(first.includes('Asked 09:05'), `an ask of today shows its time: ${first}`);
+  assert.ok(earlier.includes('Asked 11 Nov, 17:40'), `an earlier ask shows its date: ${earlier}`);
+  assert.ok(unreadable.includes('ask time unreadable') && !unreadable.includes('Asked '), `an unreadable time says so: ${unreadable}`);
+  for (const row of rows.map(flatText)) assert.ok(!/answered/i.test(row), `the asking time is never called the answer time: ${row}`);
+  await mixed.click(buttonOf(mixed.render(), handoff.key, 'Undo'));
+  assertLine(mixed, 'Handled today (1), 2 from earlier', true);
+
+  // A refused answer whose ask the next read holds as sent.
+  const refusal = 'Allow once failed: queue: the ask was already answered';
+  let asks = [waitingMenu(1, { ...PERMISSION_ASK, card: '7', askedAt: today }), sent(2, '8', today)];
+  const refused = await inboxScene({ agents: agentsOf(asks), execResult: (program, args) => (args[1] === 'answer-menu'
+    ? { code: 1, stdout: '', stderr: 'queue: the ask was already answered\n' }
+    : menusPrint(() => ({ items: asks, problems: [] }))(program, args)) });
+  await refused.click(buttonOf(refused.render(), asks[0].key, 'Allow once'));
+  asks = [sent(1, '7', today), asks[1]];
+  await refused.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/answer.json`]);
+  const refusals = () => strings(refused.render()).filter((line) => line === refusal).length;
+  const assertClosed = (why) => {
+    assertLine(refused, 'Handled today (2)', false);
+    assert.deepEqual(cardsOf(refused.render()), ['card 7'], `${why}: only the refused row is drawn`);
+    assert.equal(refusals(), 1, `${why}: with its cause, once`);
+    const tree = refused.render();
+    const order = [...walk(tree)].map(([node]) => node);
+    assert.ok(order.indexOf(rowsOf(tree)[0]) > order.indexOf(nodeWithId(tree, HANDLED_ID)), `${why}: below the line`);
+  };
+  assertClosed('closed');
+  await pressHandled(refused);
+  assertLine(refused, 'Handled today (2)', true);
+  assert.deepEqual(cardsOf(refused.render()), ['card 7', 'card 8'], 'open: each row is drawn once');
+  assert.equal(refusals(), 1, 'open: the cause is drawn once');
+  await pressHandled(refused);
+  assertClosed('closed again');
 });
 
 // The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
@@ -1157,13 +1247,14 @@ test("a Handled row's check icon is drawn in ansi2", async () => {
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true });
   const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
   await host.click(buttonOf(host.render(), ask.key, 'Allow once'));
+  await pressHandled(host);
   const checks = nodesOf(host.render(), 'svg').filter((icon) => icon.path === 'mods/workspace-chrome/check.svg');
   assert.equal(checks.length, 1, 'the Handled row draws one check');
   assert.equal(called(checks[0], 'text_color').at(-1)?.[0], 'ansi2', "the check is the theme's ansi2");
 });
 
 // new behaviour: the mockup draws the Inbox's wait times and No Undo line `dim`, the command's "$" in the `working` text shade
-// and the Handled and Running headings `muted`, in each mockup theme.
+// and the Running heading and the Handled today line `muted`, in each mockup theme.
 test("the Inbox draws its wait times and No Undo line dim, its command prompt in the working text shade and its section headings muted, in the mockup's colours under graphite and paper", async () => {
   for (const { name, scene } of [{ name: 'graphite', scene: GRAPHITE_SCENE }, { name: 'paper', scene: PAPER_SCENE }]) {
     const asks = [1, 2].map((n) => waitingMenu(n, { card: String(6 + n), kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: true }));
@@ -1173,13 +1264,15 @@ test("the Inbox draws its wait times and No Undo line dim, its command prompt in
     host.setCache(panelCache([]));
     await host.started();
     await host.click(buttonOf(host.render(), asks[1].key, 'Allow once'));
+    await pressHandled(host);
     const tree = host.render();
     const mockup = MOCKUP[name];
     const waited = strings(cardOf(tree, asks[0].key)).find((line) => line.startsWith('waiting since'));
     assert.ok(waited, `${name}: the card draws its wait time`);
     assert.equal(colourOf(tree, waited), mockup.dim, `${name}: the wait time is dim`);
     assert.equal(colourOf(tree, '$ '), MOCKUP_SHADES[name].working, `${name}: the command prompt is working's text shade`);
-    assert.equal(colourOf(tree, 'Handled'), mockup.muted, `${name}: the Handled heading is muted`);
+    const handled = nodeWithId(tree, HANDLED_ID);
+    assert.equal(colourOf(handled, strings(handled)[0]), mockup.muted, `${name}: the Handled today line is muted`);
     assert.equal(colourOf(tree, 'Running'), mockup.muted, `${name}: the Running heading is muted`);
     assert.equal(colourOf(tree, 'No Undo: the job may already have acted, so correct it in its tab'), mockup.dim, `${name}: the No Undo line is dim`);
   }
@@ -1617,6 +1710,28 @@ test('a malformed job label reads Step not read, draws no bar and leaves the oth
     assert.equal(spinnersIn(row).length, 1, `${address}: the row still draws`);
     assert.deepEqual(stepOf(row), NO_STEP, `${address}: with no bar`);
     assert.ok(!strings(row).includes('Step not read'), `${address}: and no line of its own`);
+  }
+});
+
+// existing behaviour (card #413): a card number alone names no project, so a session whose space is not open on this
+// computer takes no board's card, not even that of a board that records no folder.
+test("a Running job whose space is not open here says its card title is not read and takes no other project's card", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const cache = { ...panelCache([]), boards: [floorBoard('a', { folder: undefined, cards: [floorCard(7, 'Ship the report', 'In progress')] })] };
+  /** @type {[string, object][]} */
+  const cases = [
+    ['no space here has its id', herdrSpace('space-9', '/repos/a', [])],
+    ["only another machine's space has its id", { ...herdrSpace('space-1', '/repos/a', []), machine: 'machine-b' }],
+  ];
+  for (const [why, space] of cases) {
+    const host = await jobScene({ terminals: [jobTerminal('t1', { 'fabraik.runstart': startedAgo(42) })] });
+    host.setCache(cache);
+    await host.panel.load();
+    host.spaceList = [space];
+    const tree = host.render();
+    const row = runningRowOf(tree, 't1');
+    assert.ok(['#7', 'Card title not read', '42m'].every((line) => strings(row).includes(line)), `${why}: the row keeps its card and duration: ${strings(row).join(' | ')}`);
+    assert.ok(!strings(tree).includes('Ship the report'), `${why}: no board's card title is drawn`);
   }
 });
 
