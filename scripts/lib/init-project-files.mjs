@@ -310,6 +310,8 @@ jobs:
               decision='full: main holds no lane engine'
             elif ! git archive --format=tar "$pin" scripts/lane.mjs scripts/lib | tar -x -C "$engine"; then
               decision='full: the lane engine could not be unpacked from main'
+            elif [[ "$(git rev-parse "$MERGE_SHA^1" 2>/dev/null)" != "$pin" ]]; then
+              decision='full: main moved after the tested merge was built'
             elif ! verdict=$(node "$engine/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
               decision='full: the lane engine failed'
             else

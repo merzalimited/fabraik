@@ -182,7 +182,7 @@ Guard test:
 
 PR / Card: #377
 
-On card #377 the owner approved that the starter workflow `fabraik init` writes passes the required `test` check on a ready pull request to `main` that the lane engine judges route `inert` with `npm run lint:docs` as its only check. The engine, `scripts/lane.mjs` and `scripts/lib/`, comes through `git archive` from the fetched `main` commit and reads its lane policy from that commit, and the verdict must bind that commit and the tested commit. A fast pass for any other route or base, an engine or policy taken from the candidate, or a verdict on another tree is a finding. This grants no other required-check permission.
+On card #377 the owner approved that the starter workflow `fabraik init` writes passes the required `test` check on a ready pull request to `main` that the lane engine judges route `inert` with `npm run lint:docs` as its only check. The engine, `scripts/lane.mjs` and `scripts/lib/`, comes through `git archive` from the fetched `main` commit and reads its lane policy from that commit, and the verdict must bind that commit and the tested commit. The fast path runs only on a tested merge built on the fetched `main`; a merge whose first parent is not that `main` takes the full suites. A fast pass for any other route or base, an engine or policy taken from the candidate, or a verdict on another tree is a finding. This grants no other required-check permission.
 
 Guard test:
 
