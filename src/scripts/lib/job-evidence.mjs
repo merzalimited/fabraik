@@ -33,7 +33,7 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
-import { nodeRunner, parseReceiptAnyScope, singleTestRun, unreadRunner } from './run-receipt.mjs';
+import { nodeRunner, parseReceiptAnyScope, singleTestRun, unreadCause } from './run-receipt.mjs';
 import { longRealpath, MANIFEST_PATH, parseManifest } from './factory-sync.mjs';
 import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
@@ -1648,7 +1648,7 @@ function readDeclaration(evidence, cwd) {
  * An out-of-order triplet reports only its order, since the other fields compare the wrong receipts.
  * @param {string} test @param {ReceiptEntry} pass @param {ReceiptEntry} red @param {ReceiptEntry} restored
  * `redUnchecked` is set when the red run recorded only a nested failure sharing the declared test's leaf name. A Vitest,
- * Playwright or pgTAP triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
+ * Playwright, pgTAP or cargo test triplet is checked by the `exact` selection run-log recorded instead: each receipt must carry one, red
  * and restored the pass run's whole tuple, naming the declared test, so neither flag is set for it.
  * @returns {{ problems: [string, string][], unchecked: boolean, redUnchecked: boolean }}
  */
@@ -1696,7 +1696,7 @@ function mutationProblems(test, pass, red, restored) {
   const redTests = red.tests;
   let redUnchecked = false;
   if (redTests === 'unread') {
-    if (!single) problems.push(['red.tests', `the red run did not record its test outcomes (unread)${nodeRunner(red.command) ? '' : `: run-log reads none from ${unreadRunner(red.command)}`}`]);
+    if (!single) problems.push(['red.tests', `the red run did not record its test outcomes (unread)${nodeRunner(red.command) ? '' : `: ${unreadCause(red.command)}`}`]);
   } else if (isRecord(redTests) && redTests.fail === 0) problems.push(['red.tests', 'the red run recorded no failing test']);
   else if (!single && isRecord(redTests) && Array.isArray(redTests.notPassed)) {
     const rows = redTests.notPassed.filter(Array.isArray);
