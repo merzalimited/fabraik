@@ -3037,11 +3037,11 @@ test('a stopped watch ends its forwarder', { skip: process.platform === 'win32' 
 // ── a pinned job's merge watch ───────────────────────────────────────────────
 // The expected outcomes come from the plan's frozen rule: a merge watch run from a job's workflow version, named by
 // FABRAIK_WORKFLOW_ROOT, verifies that version before it dispatches, with drift allowed only for the exact one-argument
-// cleanup `<n>`, which under drift clears a retained record and opens no new watch. The run starts from the snapshot of a
-// real repository whose one commit holds this checkout's merge watch, its library, settings with the Herdr add-on on and
-// the shared contracts of both runtimes, the delivery-lane contract and each Codex contract the library lacks synthetic
-// ones since an install without that add-on or runtime has none, in a job worktree, over the fake gh, with or without a
-// crashed watch's record retained in its state directory.
+// cleanup `<n>`, which under drift clears a retained record and opens no new watch, and for a Codex job's queue status
+// and withdrawal. The run starts from the snapshot of a real repository whose one commit holds this checkout's merge
+// watch, its library, settings with the Herdr add-on on and the shared contracts of both runtimes, the delivery-lane
+// contract and each Codex contract the library lacks synthetic ones since an install without that add-on or runtime has
+// none, in a job worktree, over the fake gh, with or without a crashed watch's record retained in its state directory.
 
 const CODE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const withoutClaude = !presentRuntimes(CODE_ROOT).includes('claude') && 'the settings file names no claude runtime';
@@ -3185,20 +3185,20 @@ const withoutHerdr = !existsSync(join(CODE_ROOT, 'scripts/lib/coordinator-fixtur
 // new behaviour. Oracle: card #25's criterion that a Codex job may still withdraw after a contract changed, while every
 // other delivery form is refused at the entry. The run names no Herdr terminal, so the delivery behind the entry refuses
 // the withdrawal with its own sentence and calls no gh.
-// Recurring cost: one Git repository with a worktree and a snapshot, and three Node starts.
+// Recurring cost: one Git repository with a worktree and a snapshot, and four Node starts.
 test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else', {
   skip: withoutClaude || withoutHerdr,
 }, (t) => {
   const pin = pinnedWatch(t);
   const HEAD = 'a721703df82011ab072e6293942e7d79eb4f4065';
-  // Runs `args` as a drifted Codex job: whether it was refused at the entry, naming `path`, whether the delivery's own
-  // refusal ended it, and its gh calls.
-  const run = (path, args) => {
+  // Runs `args` as a drifted job of the root thread `thread`, a Codex job by default: whether it was refused at the entry,
+  // naming `path`, whether the delivery's own refusal ended it, and its gh calls.
+  const run = (path, args, thread = CODEX_THREAD) => {
     const contract = readFileSync(join(pin.repo, path));
     writeFileSync(join(pin.repo, path), Buffer.concat([contract, Buffer.from('\n// moved on\n')]));
     const dir = writeScenario([MERGED]);
     try {
-      const { status, stdout, stderr } = pinnedRun(pin, dir, args, CODEX_THREAD);
+      const { status, stdout, stderr } = pinnedRun(pin, dir, args, thread);
       const output = `${stdout}${stderr}`.trimEnd();
       return {
         status,
@@ -3215,10 +3215,13 @@ test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job rea
   const refused = { status: 1, refusedAtEntry: true, namesTheDrift: true, endsInDelivery: false, ghCalls: [] };
   assert.deepEqual({
     'queue withdrawal': run(SHARED_PIN, ['--queue-withdraw', '41', HEAD, 'MQE_queue_alpha']),
+    // existing behaviour: only a Codex job's recovery forms pass the entry under drift.
+    "a Claude job's queue withdrawal": run(SHARED_PIN, ['--queue-withdraw', '41', HEAD, 'MQE_queue_alpha'], ''),
     'queue submit': run(SHARED_PIN, ['--queue-submit', '41', HEAD]),
     'readiness, only the Codex hooks changed': run(CODEX_HOOKS, ['--delivery-ready', '1']),
   }, {
     'queue withdrawal': { status: 1, refusedAtEntry: false, namesTheDrift: false, endsInDelivery: true, ghCalls: [] },
+    "a Claude job's queue withdrawal": refused,
     'queue submit': refused,
     'readiness, only the Codex hooks changed': refused,
   });
