@@ -547,15 +547,15 @@ test('ANTI-REGRESSION: coordinator home: a resumed-label change holds follow-mai
 test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change only for the projects whose entry changes', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   // Job t5 of project other is finished in its own space, so only the labelled inventory lists it: a retained job.
-  const listing = (name, home) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
-    space('spenrolled', 'enrolled', [], null, join(dirname(home), 'enrolled')),
-    space('spother', 'other', [['tbjob5', 'job 5']], null, join(dirname(home), 'other'))] });
+  const listing = (name, home, enrolled) => ({ spaces: [withCoordinator(space('sphome', name, [], null, home)),
+    space('spenrolled', 'enrolled', [], null, projectFolder(home, 'enrolled', enrolled)),
+    space('spother', 'other', [['tbjob5', 'job 5']], null, projectFolder(home, 'other', enrolled))] });
   const listed = JSON.stringify({ terminals: [{ address: 't5', state: 'finished', cwd: '/other' }] });
   const record = JSON.stringify({ ...liveRecord({ state: 'finished' }), address: 't5', cwd: '/other',
     labels: { 'fabraik.role': 'job', 'fabraik.space': 'spother' } });
   const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spother:--all:--json': listed,
     'ls:--json': JSON.stringify({ terminals: [] }), 'get:t5:--json': record };
-  /** @type {Record<string, { local?: (projects: { path: string }[]) => void, fetched: (root: string) => void, expected: { code: number, report?: string, tip: string } }>} */
+  /** @type {Record<string, { enrolled?: boolean, local?: (projects: { path: string }[]) => void, fetched: (root: string) => void, expected: { code: number, report?: string, tip: string } }>} */
   const rows = {
     // The held job's own entry changes: the positive control.
     ownEdit: { fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].board.project = 9; }),
@@ -570,6 +570,9 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change
     pathMove: { local: (projects) => { projects[1].path = join(dirname(projects[1].path), 'other-old'); },
       fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].path = join(dirname(root), 'other'); }),
       expected: { code: 7, report: HOME_LIST_HOLD('other'), tip: 'local' } },
+    // new behaviour: the same folder respelled from <home>/projects/<name> to projects/<name> is no move.
+    pathRespelled: { enrolled: true, fetched: (root) => editCoordinatedList(root, (projects) => { projects[1].path = 'projects/other'; }),
+      expected: { code: 0, tip: 'fetched' } },
     // A contract change holds for every project, whichever entry the list edit touches.
     contractWithSiblingEdit: { fetched: (root) => {
       mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
@@ -581,9 +584,14 @@ test('ANTI-REGRESSION: coordinator home: follow-main holds a project-list change
   const observed = {};
   const expected = {};
   const reports = [];
-  for (const [row, { local, fetched, expected: want }] of Object.entries(rows)) {
-    const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], hc });
-    writeCoordinatedList(root, ['enrolled', 'other']);
+  for (const [row, { enrolled, local, fetched, expected: want }] of Object.entries(rows)) {
+    const { root, run } = wireFixture(t, { listing, projects: ['enrolled', 'other'], enrolled, hc });
+    writeCoordinatedList(root, ['enrolled', 'other'], enrolled);
+    if (enrolled) {
+      // The clones are inside the home here, so the home must ignore them to read as clean.
+      writeFileSync(join(root, '.gitignore'), 'projects/\n');
+      pinGit(root, 'add', '.gitignore');
+    }
     if (local) {
       const listPath = join(root, '.agents', 'home-projects.json');
       const list = JSON.parse(readFileSync(listPath, 'utf8'));

@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "0d06b86a38e305124fa9d9d41fe99cc59fcbd8407bc02a31f62d65c807b92c82"
+      "sha256": "3d88b61c231e904fc41875f3e5ffc1254a889d7f62bbb7d10223587ba4d7863b"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
-      "sha256": "407fdbaf703240a8e5e5e4f9113ba6b68c801690309b944191adfd41e3adcd84"
+      "sha256": "2a603abb892f77f3609762a29dbb0f0c33b9c0526da75eac11a5084bfbfd2f80"
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
@@ -1761,7 +1761,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "1b9b678b4ca8438ccebf05c75b0301c436625044b499ddba43d8254eb14db9c1"
+      "sha256": "44eb4e2cea263c6fdf4362896e195ea68ab5dc36a5baa5b7a6d9026f2c9379b5"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
