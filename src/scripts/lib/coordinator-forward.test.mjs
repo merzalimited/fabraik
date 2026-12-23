@@ -694,6 +694,20 @@ test("forward replaces a predecessor's finished watcher in the job notes tab and
     'the job notes tab and the unrelated tab both stay open');
 });
 
+// On macOS Herdr names a native Claude Code process after its version; the shell that started it is the terminal's own process.
+const MAC_CLAUDE = liveRecord({ foreground: '2.1.356', argv: ['/bin/zsh', '-lic', 'claude'], status: { app: 'claude-code', state: 'done' }, pid: 100, foregroundPid: 101 });
+MAC_CLAUDE.foreground.argv = ['claude', '--permission-mode', 'auto'];
+
+test("ANTI-REGRESSION: on macOS a version-named Claude Code Coordinator cannot remove a predecessor's note forwarder", async (t) => {
+  t.mock.property(process, 'platform', 'darwin');
+  const fixture = forwardFixture({ tabs: [['tb1', '1'], ['tbnotes', 'job notes']],
+    jobs: [{ address: 't4', card: 41, parent: 't1' }, { address: 't5', card: 42, parent: 't3', state: 'finished' }],
+    forwarders: [{ address: 't6', parent: 't3', exit: 0, tab: 'tbnotes' }] });
+  fixture.details.t1 = { ...fixture.details.t1, ...MAC_CLAUDE };
+  assert.equal(await fixture.forward(), 1, fixture.lines.join('\n'));
+  assert.deepEqual(fixture.calls.filter(([verb]) => ['rm', 'run'].includes(verb)), []);
+});
+
 // new behaviour: a live job of an earlier coordinator starts one notifying forwarder, the coordinator's child, in tab job notes
 test('forward starts the watch in the job notes tab as a child of the coordinator', async () => {
   const scope = 'spf3b4b3fb4f3db9fe3e0711507bdc212c';
