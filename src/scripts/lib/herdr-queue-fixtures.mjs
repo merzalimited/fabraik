@@ -332,8 +332,6 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
       },
     },
     Progress: { new: (id) => element('progress', id) },
-    ProgressTrack: { new: () => element('progress-track') },
-    ProgressIndicator: { new: () => element('progress-indicator') },
     Table: { new: (id) => element('table', id) },
     TableHeader: { new: (id) => element('table-header', id) },
     TableBody: { new: (id) => element('table-body', id) },
