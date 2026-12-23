@@ -6,13 +6,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { lockLeadFile } from './cap-lock.mjs';
+import { lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { deliveryProcessStart, runDelivery } from './coordinator.mjs';
 import { coordinatedWatchIsLive } from './merge-watch.mjs';
+import { isCanonicalLeadFolder, readManagedRecordSnapshot } from './pre-approved-run.mjs';
 
 const REPOSITORY_ID = 'R_kgDO/fabraik-947';
 const REPOSITORY = 'example/one';
@@ -371,4 +372,35 @@ test('1108 delivery retires a record held by an exited unreaped Linux process', 
     const [code] = await closed;
     assert.equal(code, 0, 'the fixture parent reaps the child after the pipe closes');
   }
+});
+
+// existing behaviour: a lane path owned by another account is refused; process.getuid stands in for that account.
+function otherAccount(t) {
+  const uid = /** @type {() => number} */ (process.getuid)();
+  t.mock.method(process, 'getuid', () => uid + 1);
+  return () => t.mock.restoreAll();
+}
+
+test('the delivery lane refuses a lane folder that belongs to another account', (t) => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-owner-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  chmodSync(folder, 0o700);
+  const restore = otherAccount(t);
+  assert.equal(isCanonicalLeadFolder(folder), false, 'a folder of another account is not a lane folder');
+  restore();
+  assert.equal(isCanonicalLeadFolder(folder), true, 'the same folder is accepted for its own account');
+});
+
+test('the delivery lane refuses a reservation record that belongs to another account', (t) => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'delivery-lane-owner-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const record = join(folder, 'ready.json');
+  writeFileSync(record, '{}', { mode: 0o600 });
+  chmodSync(record, 0o600);
+  const restore = otherAccount(t);
+  assert.throws(() => readManagedRecordSnapshot(record), /invalid private managed record/);
+  assert.throws(() => openLeadFile(record), /belongs to another user/);
+  restore();
+  assert.deepEqual(readManagedRecordSnapshot(record).value, {});
+  closeSync(openLeadFile(record));
 });
