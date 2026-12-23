@@ -1,16 +1,19 @@
-// coordinator-home-enrollment.test.mjs: the Home enrollment check, its Herdr warnings and the card kinds a project declares.
+// coordinator-home-enrollment.test.mjs: the Home enrollment check, its Herdr warnings, the card kinds a project declares and the worker check.
 // Fixtures shared with the other coordinator test files are in coordinator-fixtures.mjs.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { KIND_LABELS } from './board-config.mjs';
+import * as coordinatorModule from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
-import { OFF_LINUX, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
+import { readSettingsHeader } from './runtimes.mjs';
+import { OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
   NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
   changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS } from './coordinator-fixtures.mjs';
@@ -747,4 +750,399 @@ test("coordinator home: unfinished --project reads card details from the project
     .flatMap(({ args }) => args.filter((arg) => arg.startsWith('query=') && arg.includes('fragment CardDetails')));
   assert.ok(reads.length > 0, 'the card details are read');
   for (const query of reads) assert.ok(query.includes(`repository(owner:"${ENROLLED_OWNER}" name:"enrolled")`), query);
+});
+
+// A connected worker machine as `hc machine ls --json` lists it, and what its tools print, as a macOS machine printed them.
+const WORKER_MACHINE = { host: 'worker-host', id: 'fixture-machine', keeps_running_after_logout: null, logout_linger_user: null, name: 'worker', session: null,
+  state: 'connected', target: 'worker-target', temporary: false, version: '0.1.23', via: false };
+const WORKER_TOOLS = {
+  'git --version': 'git version 2.54.0 (Apple Git-157)\n',
+  'node --version': 'v26.15.1\n',
+  'gh --version': 'gh version 2.108.0 (2026-12-16)\nhttps://github.com/cli/cli/releases/tag/v2.108.0\n',
+  'claude --version': '2.1.357 (Claude Code)\n',
+  'gh api user --jq .login --hostname github.com': 'octocat\n',
+};
+const WORKER_EXEC = ['exec', '--on', 'worker', '--json', '--timeout', '30', '--'];
+const ENROLLED_ORIGIN = `https://github.com/${ENROLLED_OWNER}/enrolled.git`;
+const ENROLLED_IDENTITY = { id: 'R_enrolled', nameWithOwner: `${ENROLLED_OWNER}/enrolled`, defaultBranchRef: { name: 'main' } };
+const REPOSITORY_LOOKUP = ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--'];
+// The reads check-worker may make in the Home and product folders on a worker, as command lines.
+const inFolder = (folder, read) => `git -C ${folder} --no-lazy-fetch --no-optional-locks ${read}`;
+const FOLDER_PROBE = 'rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir';
+const homeProbe = (home) => inFolder(home, `${FOLDER_PROBE} HEAD^{commit} --symbolic-full-name HEAD`);
+const homeStatus = (home) => inFolder(home, 'status --porcelain -z --untracked-files=normal');
+const productReads = (home) => [FOLDER_PROBE, 'remote get-url --push --all origin', 'remote get-url origin'].map((read) => inFolder(`${home}/projects/enrolled`, read));
+
+const hcRun = (stdout, status = 0, stderr = '') => ({ status, stdout, stderr });
+// The finished hc run of a worker command that printed `stdout`; `reply` replaces fields of its JSON.
+/** @param {string} stdout @param {{ stderr?: string, code?: number | null, signal?: string, timed_out?: boolean, truncated?: boolean, stdout?: string }} [reply] */
+const workerReply = (stdout, { stderr = '', ...reply } = {}) => hcRun(JSON.stringify({ code: 0, ms: 120, signal: null, stderr: Buffer.from(stderr).toString('base64'),
+  stdout: Buffer.from(stdout).toString('base64'), timed_out: false, truncated: false, ...reply }));
+// An `hc` listing `machines`, whose worker answers a command's words with the finished run `answer` gives.
+const workerHc = (answer, machines = [WORKER_MACHINE]) => (args) => {
+  if (args.join(' ') === 'machine ls --json') return hcRun(JSON.stringify({ machines }));
+  assert.deepEqual(args.slice(0, WORKER_EXEC.length), WORKER_EXEC);
+  return answer(args.slice(WORKER_EXEC.length));
+};
+// The coordinator's own `gh`: signed in as `login`, or unreadable where null, with every repository lookup answered `repository` and kept in `lookups`.
+const localGh = ({ login = 'octocat', repository = JSON.stringify(ENROLLED_IDENTITY) } = /** @type {{ login?: string | null, repository?: string }} */ ({}), lookups = /** @type {string[][]} */ ([])) => (args) => {
+  if (args.slice(0, 4).join(' ') === 'api user --jq .login') {
+    if (login === null) throw new Error('the fixture login is unreadable');
+    return `${login}\n`;
+  }
+  assert.deepEqual(args.slice(0, -1), REPOSITORY_LOOKUP);
+  lookups.push(args);
+  return repository;
+};
+
+// `printed` is check-worker's one line refusing `project` at `check`; its cause.
+function workerRefusal(printed, check, row, project = 'enrolled') {
+  assert.equal(printed.length, 1, `${row}: ${printed.join('\n')}`);
+  const { cause, ...verdict } = JSON.parse(printed[0]);
+  assert.deepEqual(verdict, { machine: 'worker', project, runtime: 'claude', ready: false, check }, `${row}: ${printed[0]}`);
+  assert.ok(typeof cause === 'string' && cause !== '', `${row}: ${printed[0]}`);
+  return cause;
+}
+
+// new behaviour: card #608. Oracle: the plan's literal verdicts and command allowlist. The command names `Worker Home`, a look-alike here
+// whose two listed projects are one folder, while the fake hc reads `worker-disk`, so a worker path resolved on this machine
+// refuses the list. The Home's list blob has an empty replacement, so a read that honours replacements finds no entry.
+test('ANTI-REGRESSION: check-worker reports a verified worker ready and a drifted one not ready through the real command', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { root, calls, run, fake, git, realGit } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true });
+  const entry = (name, project) => ({ name, path: `projects/${name}`, repository: `${ENROLLED_OWNER}/${name}`, repositoryId: `R_${name}`,
+    board: { tracker: 'github', owner: ENROLLED_OWNER, project }, coordinated: true });
+  mkdirSync(join(root, '.agents'));
+  writeFileSync(join(root, '.gitignore'), 'projects/\nworktrees/\n');
+  writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText({ runtimes: ['claude'] }));
+  writeFileSync(join(root, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry('enrolled', 7), entry('alias', 8)] }));
+  git(root, 'add', '.gitignore', '.agents');
+  git(root, 'commit', '-m', 'Home');
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const commit = git(root, 'rev-parse', 'HEAD');
+
+  const disk = join(dirname(root), 'worker-disk');
+  git(dirname(root), 'clone', '--quiet', root, disk);
+  git(committedRoot(join(disk, 'projects', 'enrolled'), git), 'remote', 'add', 'origin', ENROLLED_ORIGIN);
+  const workerHome = join(dirname(root), 'Worker Home');
+  mkdirSync(join(workerHome, 'projects', 'enrolled'), { recursive: true });
+  symlinkSync(join(workerHome, 'projects', 'enrolled'), join(workerHome, 'projects', 'alias'));
+  const emptyList = join(dirname(root), 'empty-list.json');
+  writeFileSync(emptyList, JSON.stringify({ projects: [] }));
+  git(root, 'replace', 'HEAD:.agents/home-projects.json', git(root, 'hash-object', '-w', emptyList));
+
+  fake('gh', `const line = args.join(' ');
+if (line === 'api user --jq .login --hostname github.com') process.stdout.write('octocat\\n');
+else if (line === ${JSON.stringify([...REPOSITORY_LOOKUP, ENROLLED_ORIGIN].join(' '))}) process.stdout.write(${JSON.stringify(JSON.stringify(ENROLLED_IDENTITY))});
+else { process.stderr.write('unexpected GitHub request: ' + line); process.exit(1); }`);
+  // The reply is built as workerReply builds it, since the fake runs in its own process.
+  fake('hc', `const [disk, workerHome, tools, exec] = ${JSON.stringify([disk, workerHome, WORKER_TOOLS, WORKER_EXEC])};
+const encoded = (text) => Buffer.from(text).toString('base64');
+const say = (stdout, stderr = '', code = 0) => process.stdout.write(JSON.stringify({ code, ms: 120, signal: null, stderr: encoded(stderr), stdout: encoded(stdout), timed_out: false, truncated: false }));
+const words = args.slice(exec.length);
+if (args.join(' ') === 'machine ls --json') process.stdout.write(${JSON.stringify(JSON.stringify({ machines: [WORKER_MACHINE] }))});
+else if (args.slice(0, exec.length).join(' ') !== exec.join(' ')) process.exit(1);
+else if (tools[words.join(' ')] !== undefined) say(tools[words.join(' ')]);
+else if (words[0] !== 'git') process.exit(1);
+else {
+  const done = require('node:child_process').spawnSync(${JSON.stringify(realGit)}, words.slice(1).map((word) => word.replaceAll(workerHome, disk)), { encoding: 'utf8' });
+  say(done.stdout.replaceAll(disk, workerHome), done.stderr, done.status);
+}`);
+
+  const command = ['check-worker', '--project', 'enrolled', '--machine', 'worker', '--home', workerHome];
+  const hcCalls = () => calls().filter(({ tool }) => tool === 'hc').map(({ args }) => args.join(' '));
+  const onWorker = (line) => [...WORKER_EXEC, line].join(' ');
+  const { 'gh api user --jq .login --hostname github.com': _login, ...versions } = WORKER_TOOLS;
+  const allowed = ['machine ls --json', ...[...Object.keys(versions), homeProbe(workerHome), homeStatus(workerHome), ...productReads(workerHome),
+    'gh api user --jq .login --hostname github.com'].map(onWorker)];
+
+  const ready = run(command);
+  assert.equal(ready.status, 0, ready.stdout + ready.stderr);
+  assert.deepEqual(ready.stdout.trimEnd().split('\n').map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit }]);
+  assert.deepEqual([...new Set(hcCalls())], allowed, 'every fact is read on the worker, in order, and nothing else is run there');
+
+  const readyCalls = hcCalls().length;
+  const elsewhere = run(command, {}, join(root, '.agents'));
+  assert.equal(elsewhere.status, 1, elsewhere.stdout + elsewhere.stderr);
+  workerRefusal(elsewhere.stdout.trimEnd().split('\n'), 'home', 'a folder inside the Home');
+  assert.equal(hcCalls().length, readyCalls, 'a wrong folder reaches no worker');
+
+  git(disk, 'commit', '--allow-empty', '-m', 'Drift');
+  const drifted = run(command);
+  assert.equal(drifted.status, 1, drifted.stdout + drifted.stderr);
+  workerRefusal(drifted.stdout.trimEnd().split('\n'), 'checkout', 'a worker one commit ahead');
+
+  // The worker clone holds each removed object, so a read allowed to fetch would add it and pass this check.
+  git(root, 'remote', 'add', 'origin', disk);
+  git(root, 'config', 'core.repositoryFormatVersion', '1');
+  git(root, 'config', 'extensions.partialClone', 'origin');
+  git(root, 'config', 'remote.origin.promisor', 'true');
+  const store = join(root, '.git', 'objects');
+  const stored = () => readdirSync(store, { recursive: true }).sort();
+  const driftedCalls = hcCalls().length;
+  // Stands in for a Git older than 2.45, such as 2.44, on the coordinator: it refuses --no-lazy-fetch and does not read
+  // GIT_NO_LAZY_FETCH, so whatever else it is asked may fetch. The worker's side runs the real Git by its path.
+  const oldGit = () => fake('git', `if (args.includes('--no-lazy-fetch')) { process.stderr.write('unknown option: --no-lazy-fetch\\n'); process.exit(129); }
+const { GIT_NO_LAZY_FETCH: _unread, ...env } = process.env;
+process.exit(require('node:child_process').spawnSync(${JSON.stringify(realGit)}, args, { env, stdio: 'inherit' }).status ?? 1);`);
+  /** @type {[string, string, (() => void)?, RegExp?][]} */
+  const incompleteHomes = [
+    ['the project list missing from a partial clone', git(root, 'rev-parse', 'HEAD:.agents/home-projects.json')],
+    ['the reviewed commit missing from a partial clone', commit],
+    ['a coordinator whose Git is older than 2.45', commit, oldGit, /Git 2\.45/],
+  ];
+  for (const [row, object, arrange, cause] of incompleteHomes) {
+    arrange?.();
+    const file = join(store, object.slice(0, 2), object.slice(2));
+    const held = join(dirname(root), 'held-object');
+    renameSync(file, held);
+    const before = stored();
+    const incomplete = run(command);
+    // A fetched object arrives in a pack, so the whole store is compared.
+    assert.deepEqual(stored(), before, `${row}: the check fetched an object into the coordinator's Home`);
+    assert.ok(!existsSync(file), row);
+    assert.equal(incomplete.status, 1, `${row}: ${incomplete.stdout}${incomplete.stderr}`);
+    const refused = workerRefusal(incomplete.stdout.trimEnd().split('\n'), 'home', row);
+    if (cause) assert.match(refused, cause, row);
+    assert.equal(hcCalls().length, driftedCalls, `${row}: an incomplete Home reaches no worker`);
+    renameSync(held, file);
+  }
+
+  assert.deepEqual(hcCalls().filter((line) => !allowed.includes(line)), []);
+  assert.deepEqual(calls().filter(({ tool }) => tool === 'herdr-app'), []);
+  assert.deepEqual([...new Set(calls().filter(({ tool }) => tool === 'gh').map(({ args }) => args.join(' ')))].sort(),
+    ['api user --jq .login --hostname github.com', [...REPOSITORY_LOOKUP, ENROLLED_ORIGIN].join(' ')], 'GitHub gets no board query');
+});
+
+// new behaviour: card #608. Oracle: the plan's literal check names, and the worker's Git files as this test reads them. Each row changes its own
+// copy of one sound Home and worker; the worker's Git is real and reads no user or system configuration.
+test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does not show as the reviewed Home, and leaves an ordinary one unchanged',
+  { skip: process.platform === 'win32' && 'check-worker refuses to run on Windows' }, (t) => {
+    assert.equal(typeof coordinatorModule.checkWorker, 'function');
+    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'check-worker-')));
+    t.after(() => rmSync(scratch, { recursive: true, force: true }));
+    const placed = (folder) => ({ folder, home: join(folder, 'home'), worker: join(folder, 'worker'), product: join(folder, 'worker', 'projects', 'enrolled') });
+    const sound = placed(join(scratch, 'sound'));
+    committedRoot(sound.home, pinGit, { '.gitignore': 'projects/\nworktrees/\n', 'notes.md': 'reviewed\n',
+      '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }),
+      '.agents/home-projects.json': JSON.stringify({ projects: [{ name: 'enrolled', path: 'projects/enrolled', repository: `${ENROLLED_OWNER}/enrolled`,
+        repositoryId: 'R_enrolled', board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }) });
+    const commit = pinGit(sound.home, 'rev-parse', 'HEAD');
+    pinGit(scratch, 'clone', '--quiet', sound.home, sound.worker);
+    pinGit(committedRoot(sound.product), 'remote', 'add', 'origin', ENROLLED_ORIGIN);
+    const workerEnv = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
+    const gitFiles = ({ worker, product }) => Object.fromEntries([worker, product].flatMap((folder) =>
+      readdirSync(join(folder, '.git'), { recursive: true, withFileTypes: true }).filter((file) => file.isFile())
+        .map((file) => join(file.parentPath, file.name)).sort().map((path) => [path, readFileSync(path, 'hex')])));
+
+    // Each row's change, which returns any variables the worker's Git sees when it reads the Home.
+    /** @type {[string, string, (world: ReturnType<typeof placed>) => NodeJS.ProcessEnv | void][]} */
+    const rows = [
+      ['an ordinary worker whose tracked file has an old timestamp', 'ready', ({ worker }) => utimesSync(join(worker, 'notes.md'), 1e9, 1e9)],
+      ['a Home and worker one commit ahead of the reviewed main', 'home', ({ home, worker }) => {
+        pinGit(home, 'commit', '--allow-empty', '-m', 'Unreviewed');
+        pinGit(worker, 'fetch', '--quiet', home, 'main');
+        pinGit(worker, 'merge', '--quiet', '--ff-only', 'FETCH_HEAD');
+      }],
+      ['an entry the reviewed list keeps local', 'entry', ({ home }) => {
+        const list = join(home, '.agents', 'home-projects.json');
+        const { projects: [entry] } = JSON.parse(readFileSync(list, 'utf8'));
+        writeFileSync(list, JSON.stringify({ projects: [{ ...entry, coordinated: false }] }));
+        pinGit(home, 'commit', '--quiet', '-m', 'Local only', '--', '.agents/home-projects.json');
+        pinGit(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      }],
+      ['the reviewed commit on another branch', 'checkout', ({ worker }) => { pinGit(worker, 'switch', '--quiet', '-c', 'other'); }],
+      ['a common directory elsewhere', 'checkout', ({ folder, worker }) => {
+        cpSync(join(worker, '.git'), join(folder, 'common'), { recursive: true });
+        writeFileSync(join(worker, '.git', 'commondir'), `${join(folder, 'common')}\n`);
+      }],
+      ['GIT_DIR naming a linked worktree on main', 'checkout', ({ folder, worker }) => {
+        pinGit(worker, 'worktree', 'add', '--quiet', '--detach', join(folder, 'linked'));
+        const admin = join(worker, '.git', 'worktrees', 'linked');
+        writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/main\n');
+        return { GIT_DIR: admin };
+      }],
+      // The clone's origin holds the commit, so a read allowed to fetch would add it and pass.
+      ['the reviewed commit missing from a partial clone', 'checkout', ({ worker }) => {
+        pinGit(worker, 'config', 'core.repositoryFormatVersion', '1');
+        pinGit(worker, 'config', 'extensions.partialClone', 'origin');
+        pinGit(worker, 'config', 'remote.origin.promisor', 'true');
+        rmSync(join(worker, '.git', 'objects', commit.slice(0, 2), commit.slice(2)));
+      }],
+      ['a tracked file edited', 'clean', ({ worker }) => writeFileSync(join(worker, 'notes.md'), 'edited\n')],
+      ['an edit staged and the file restored', 'clean', ({ worker }) => {
+        writeFileSync(join(worker, 'notes.md'), 'edited\n');
+        pinGit(worker, 'add', 'notes.md');
+        writeFileSync(join(worker, 'notes.md'), 'reviewed\n');
+      }],
+      ['an edit staged and left in place', 'clean', ({ worker }) => {
+        writeFileSync(join(worker, 'notes.md'), 'edited\n');
+        pinGit(worker, 'add', 'notes.md');
+      }],
+      ['a new file', 'clean', ({ worker }) => writeFileSync(join(worker, 'new.md'), 'new\n')],
+      ['a product clone symlinked out of the Home', 'clone', ({ folder, product }) => {
+        renameSync(product, join(folder, 'outside'));
+        symlinkSync(join(folder, 'outside'), product);
+      }],
+      ['a product clone whose working tree is its parent folder', 'clone', ({ product }) => { pinGit(product, 'config', 'core.worktree', dirname(product)); }],
+    ];
+    for (const [index, [row, check, change]] of rows.entries()) {
+      const world = placed(join(scratch, `row-${index}`));
+      cpSync(sound.folder, world.folder, { recursive: true });
+      const homeEnv = change(world) ?? {};
+      const before = gitFiles(world);
+      const hc = workerHc((words) => {
+        const scripted = WORKER_TOOLS[words.join(' ')];
+        if (scripted !== undefined) return workerReply(scripted);
+        assert.equal(words[0], 'git');
+        const done = spawnSync('git', words.slice(1), { cwd: scratch, encoding: 'utf8', env: words[2] === world.worker ? { ...workerEnv, ...homeEnv } : workerEnv });
+        return workerReply(done.stdout, { stderr: done.stderr, code: done.status });
+      });
+      const printed = [];
+      const status = coordinatorModule.checkWorker({ project: 'enrolled', machine: 'worker', workerHome: world.worker, hc, gh: localGh(), platform: 'linux',
+        readHome: () => coordinatorModule.readReviewedHome({ git: (args) => pinGit(world.home, ...args), home: world.home, workerHome: world.worker }),
+        print: (line) => printed.push(line) });
+      const after = gitFiles(world);
+      if (check === 'ready') {
+        assert.equal(status, 0, `${row}: ${printed.join('\n')}`);
+        assert.deepEqual(printed.map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit }], row);
+        assert.ok(isDeepStrictEqual(after, before), `${row}: the check changed a file under .git`);
+      } else {
+        workerRefusal(printed, check, row);
+        assert.equal(status, 1, row);
+        assert.deepEqual(Object.keys(after), Object.keys(before), `${row}: the check added a file, such as a fetched object, under .git`);
+      }
+    }
+  });
+
+// new behaviour: card #608. Oracle: the plan's literal check names. Every row changes one fact of a worker the first row proves ready at the
+// lowest accepted versions, with GitHub names in another letter case, so nothing else can refuse it.
+test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify and prints none of its text', (t) => {
+  assert.equal(typeof coordinatorModule.checkWorker, 'function');
+  const WORKER_HOME = '/Users/worker/Home';
+  const CLONE = `${WORKER_HOME}/projects/enrolled`;
+  const [cloneProbe, pushOrigin, fetchOrigin] = productReads(WORKER_HOME);
+  const LOGIN = 'gh api user --jq .login --hostname github.com';
+  // A JSON parse error quotes only the first ten characters, so they hold the control character and a word no credential redaction removes.
+  const HOSTILE = '\u001bwire-leak ghp_fixture';
+  const NODE = 'v26.13.1\n';
+  const listed = { name: 'enrolled', path: CLONE, repository: `${ENROLLED_OWNER}/enrolled`, repositoryId: 'R_enrolled',
+    board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true };
+  const { repositoryId: _id, ...unidentified } = listed;
+  const soundReplies = {
+    ...Object.fromEntries(Object.entries(WORKER_TOOLS).map(([line, stdout]) => [line, workerReply(stdout)])),
+    'git --version': workerReply('git version 2.45.0\n'),
+    'node --version': workerReply(NODE),
+    [homeProbe(WORKER_HOME)]: workerReply(`${WORKER_HOME}\n${WORKER_HOME}/.git\n${WORKER_HOME}/.git\n${OID}\nrefs/heads/main\n`),
+    [homeStatus(WORKER_HOME)]: workerReply(''),
+    [cloneProbe]: workerReply(`${CLONE}\n${CLONE}/.git\n${CLONE}/.git\n`),
+    [pushOrigin]: workerReply('https://github.com/Enrolled-Owner/enrolled.git\n'),
+    [fetchOrigin]: workerReply('https://github.com/Enrolled-Owner/enrolled.git\n'),
+    [LOGIN]: workerReply('OctoCat\n'),
+  };
+  const otherOrigin = workerReply(`https://github.com/${ENROLLED_OWNER}/wire-leak.git\n`);
+
+  // A local link to the right folder: the same place on this machine, but not the path the worker is asked about.
+  const scratch = mkdtempSync(join(tmpdir(), 'check-worker-link-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  mkdirSync(join(scratch, 'projects', 'enrolled'), { recursive: true });
+  symlinkSync(join(scratch, 'projects', 'enrolled'), join(scratch, 'link'), 'junction');
+
+  /** @typedef {{ projects?: import('./home-project.mjs').HomeProjectEntry[], project?: string, workerHome?: string, settings?: object, machines?: (typeof WORKER_MACHINE)[], replies?: Record<string, ReturnType<typeof hcRun>>, local?: Parameters<typeof localGh>[0], platform?: NodeJS.Platform }} WorkerFacts */
+  /** @param {WorkerFacts} facts */
+  const judge = ({ projects = [listed], project = 'enrolled', workerHome = WORKER_HOME, settings = {}, machines, replies = {}, local, platform = 'linux' }) => {
+    const answers = { ...soundReplies, ...replies };
+    const printed = [];
+    const lookups = [];
+    const status = coordinatorModule.checkWorker({ project, machine: 'worker', workerHome, platform, gh: localGh(local, lookups), print: (line) => printed.push(line),
+      readHome: () => ({ commit: OID, projects, settings: readSettingsHeader(settingsText({ runtimes: ['claude'], ...settings }), 'the reviewed settings') }),
+      hc: workerHc((words) => answers[words.join(' ')] ?? hcRun('', 1, 'the fixture worker has no such command'), machines) });
+    return { status, printed, lookups };
+  };
+
+  const ready = judge({ local: { repository: JSON.stringify({ ...ENROLLED_IDENTITY, nameWithOwner: 'Enrolled-Owner/Enrolled' }) } });
+  assert.deepEqual(ready.printed.map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit: OID }]);
+  assert.equal(ready.status, 0);
+
+  const sshOrigin = workerReply('ssh://ghp_fixture@github.com/Enrolled-Owner/enrolled.git\n');
+  const overSsh = judge({ replies: { [pushOrigin]: sshOrigin, [fetchOrigin]: sshOrigin } });
+  assert.equal(overSsh.status, 0, overSsh.printed.join('\n'));
+  assert.deepEqual(overSsh.lookups, [[...REPOSITORY_LOOKUP, ENROLLED_ORIGIN]], "the worker's own origin text never reaches the local gh");
+
+  // The Home asked for holds a literal replacement character where the worker's Git prints the byte 0xff, which is not UTF-8.
+  const UNDECODABLE_HOME = '/Users/worker/Home\ufffd';
+  const UNDECODABLE_CLONE = `${UNDECODABLE_HOME}/projects/enrolled`;
+  const [undecodableProbe, undecodablePush, undecodableFetch] = productReads(UNDECODABLE_HOME);
+  const undecodableReply = (text) => workerReply('', { stdout: Buffer.from(text.replaceAll('\ufffd', '\xff'), 'latin1').toString('base64') });
+
+  const nodeReply = (reply) => ({ replies: { 'node --version': workerReply(NODE, reply) } });
+  /** @type {[string, string, WorkerFacts, RegExp?][]} */
+  const rows = [
+    ['a Windows coordinator', 'home', { platform: 'win32' }],
+    ['a project the reviewed list does not coordinate', 'entry', { projects: [{ ...listed, name: 'alias', path: `${WORKER_HOME}/projects/alias` }] }],
+    ['an entry with no repositoryId', 'entry', { projects: [unidentified] }],
+    ['a name that is not portable', 'entry', { project: 'Example Project', projects: [{ ...listed, name: 'Example Project', path: `${WORKER_HOME}/projects/Example Project` }] }],
+    ['an absolute path for another machine', 'entry', { projects: [{ ...listed, path: '/home/owner/clones/enrolled' }] }],
+    ['a local link to the right path', 'entry', { workerHome: scratch, projects: [{ ...listed, path: join(scratch, 'link') }] }],
+    ['settings without Claude Code', 'settings', { settings: { runtimes: ['codex'] } }],
+    ['settings with Herdr off', 'settings', { settings: { herdr: false } }],
+    ['a machine that is not listed', 'machine', { machines: [] }],
+    ['a machine listed twice', 'machine', { machines: [WORKER_MACHINE, WORKER_MACHINE] }],
+    ['a machine that is not connected', 'machine', { machines: [{ ...WORKER_MACHINE, state: 'needs_login' }] }],
+    ['no Claude Code', 'claude', { replies: { 'claude --version': hcRun('', 1, HOSTILE) } }],
+    ['Git 2.44', 'git', { replies: { 'git --version': workerReply('git version 2.44.4\n') } }],
+    ['Node.js 26.13.0', 'node', { replies: { 'node --version': workerReply('v26.13.0\n') } }],
+    ['a prerelease of the lowest Node.js', 'node', { replies: { 'node --version': workerReply('v26.13.1-pre\n') } }],
+    ['a release candidate of the lowest Git', 'git', { replies: { 'git --version': workerReply('git version 2.45.0.rc1\n') } }],
+    ['a version reply that names no version', 'node', { replies: { 'node --version': workerReply(HOSTILE) } }],
+    // Each of these replies carries an acceptable version, so only the named field can refuse it.
+    ['hc exit 1', 'node', { replies: { 'node --version': { ...workerReply(NODE), status: 1, stderr: HOSTILE } } }],
+    ['a reply that is not JSON', 'node', { replies: { 'node --version': hcRun(HOSTILE) } }],
+    ['a command that failed', 'node', nodeReply({ code: 1, stderr: HOSTILE })],
+    ['a command a signal ended', 'node', nodeReply({ signal: 'SIGTERM', stderr: HOSTILE })],
+    ['a command that timed out', 'node', nodeReply({ timed_out: true, stderr: HOSTILE })],
+    ['truncated output', 'node', nodeReply({ truncated: true, stderr: HOSTILE })],
+    ['output that is not base64', 'node', nodeReply({ stdout: `!${Buffer.from(NODE).toString('base64')}` })],
+    ['a Home path that is not UTF-8', 'checkout', { workerHome: UNDECODABLE_HOME, projects: [{ ...listed, path: UNDECODABLE_CLONE }], replies: {
+      [homeProbe(UNDECODABLE_HOME)]: undecodableReply(`${UNDECODABLE_HOME}\n${UNDECODABLE_HOME}/.git\n${UNDECODABLE_HOME}/.git\n${OID}\nrefs/heads/main\n`),
+      [homeStatus(UNDECODABLE_HOME)]: soundReplies[homeStatus(WORKER_HOME)],
+      [undecodableProbe]: undecodableReply(`${UNDECODABLE_CLONE}\n${UNDECODABLE_CLONE}/.git\n${UNDECODABLE_CLONE}/.git\n`),
+      [undecodablePush]: soundReplies[pushOrigin],
+      [undecodableFetch]: soundReplies[fetchOrigin],
+    } }],
+    ['a changed file', 'clean', { replies: { [homeStatus(WORKER_HOME)]: workerReply(` M ${HOSTILE}\0`) } }, /has changes/],
+    ['a status warning with no change', 'clean', { replies: { [homeStatus(WORKER_HOME)]: workerReply('', { stderr: `warning: could not open directory '${HOSTILE}/': Permission denied\n` }) } },
+      /could not be read completely/],
+    ['another origin', 'repository', { replies: { [pushOrigin]: otherOrigin, [fetchOrigin]: otherOrigin } }],
+    ['unusable repository metadata', 'repository', { local: { repository: '{}' } }],
+    ['another repository name with the right ID', 'repository', { local: { repository: JSON.stringify({ ...ENROLLED_IDENTITY, nameWithOwner: `${ENROLLED_OWNER}/renamed` }) } }],
+    ['another repository ID with the right name', 'repository', { local: { repository: JSON.stringify({ ...ENROLLED_IDENTITY, id: 'R_other' }) } }],
+    ['another account', 'account', { replies: { [LOGIN]: workerReply('wire-leak\n') } }],
+    ['an unreadable worker account', 'account', { replies: { [LOGIN]: workerReply('', { code: 1, stderr: HOSTILE }) } }],
+    ['an unreadable local account', 'account', { local: { login: null } }],
+  ];
+  for (const [row, check, facts, causeText = /./] of rows) {
+    const { status, printed, lookups } = judge(facts);
+    const cause = workerRefusal(printed, check, row, facts.project);
+    assert.equal(status, 1, row);
+    assert.match(cause, causeText, row);
+    assert.doesNotMatch(cause, /Cannot read properties|is not a function/, `${row}: a crash is not a verdict`);
+    for (const text of ['wire-leak', 'ghp_fixture', '\u001b']) assert.ok(!cause.includes(text), `${row}: the cause prints the worker's text; ${printed[0]}`);
+    if (row === 'another origin') assert.deepEqual(lookups, [], 'an origin that does not match is never looked up on GitHub');
+  }
+});
+
+// new behaviour: card #608. Oracle: the command's documented usage. Each malformed shape changes one thing in a valid one.
+test('check-worker arguments: only the documented order, valid names and a normalized absolute Home are accepted', () => {
+  assert.equal(typeof coordinatorModule.parseWorkerCheck, 'function');
+  const words = (project, machine, home) => ['--project', project, '--machine', machine, '--home', home];
+  assert.deepEqual(coordinatorModule.parseWorkerCheck(words('enrolled', 'worker', '/Users/worker/Worker Home')),
+    { project: 'enrolled', machine: 'worker', workerHome: '/Users/worker/Worker Home' });
+  for (const malformed of [
+    ['--project', 'enrolled', '--machine', 'worker'],
+    ['--machine', 'worker', '--project', 'enrolled', '--home', '/srv/home'],
+    [...words('enrolled', 'worker', '/srv/home'), 'extra'],
+    words('enrolled\nother', 'worker', '/srv/home'),
+    ...['a/b', '-x'].map((machine) => words('enrolled', machine, '/srv/home')),
+    ...['relative', '/', '/a/../b', '/a/', '/a\nb'].map((home) => words('enrolled', 'worker', home)),
+  ]) assert.equal(coordinatorModule.parseWorkerCheck(malformed), undefined, JSON.stringify(malformed));
 });

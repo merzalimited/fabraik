@@ -173,7 +173,7 @@ home's rule wins.
      of Fabraik's and no Fabraik git setting. The canonical repository is the one exception: it carries them as the
      product under change, and the job loads none of them as its workflow. The hooks-path refusal holds for both. The guard refuses `git config core.hooksPath .githooks` in its clone and
      job worktrees, so the Home's hooks are never armed there.
-   - **Name.** The entry's `path` is `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and
+   - **Name.** The entry's `path` resolves to `<home>/projects/<name>`, and `<name>` holds only letters, digits, `.`, `_` and
      `-`, ends in no `.` and is no Windows device name, because the job folder path carries it. A name or path outside
      that rule, or an entry with no `repositoryId`, starts no job.
    - **Startup without `package.json`.** A project without one skips `npm ci`, finds no npm and reports `npm ci

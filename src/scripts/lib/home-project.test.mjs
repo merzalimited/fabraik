@@ -127,7 +127,7 @@ test('home project: only a unique coordinated entry whose clone is its repositor
     ['a duplicate name', home({ projects: [entry(), entry({ path: idleFolder, coordinated: false })] }), 'enrolled', /twice|duplicate|more than once/i],
     ['a duplicate real path', home({ projects: [entry(), { ...idleEntry, name: 'alias', path: enrolledAlias }] }), 'enrolled', /twice|duplicate|more than once/i],
     ['the name absent', home({ projects: [entry(), idleEntry] }), 'absent-project', /absent-project/],
-    ['a relative path', home({ projects: [entry({ path: 'projects/enrolled' })] }), 'enrolled', /absolute/],
+    ['a relative path', home({ projects: [entry({ path: 'projects/other' })] }), 'enrolled', /absolute/],
     ['a path not a folder', home({ projects: [entry({ path: plainFile })] }), 'enrolled', /folder|directory/],
     ['an origin not the entry\'s repository', home({ projects: [entry({ path: otherOriginClone })] }), 'enrolled', /origin/],
     ['two coordinated entries with one key', home({
@@ -255,8 +255,8 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
   // The same two entries read with distinct IDs, so only the shared ID can refuse the second list.
   const refuse = (cause) => new Error(cause);
   const recorded = { ...legacy, repositoryId: 'R_kgDOLegacy' };
-  assert.equal(projectsFromListBytes(JSON.stringify({ projects: [launched, recorded] }), refuse).length, 2);
-  assert.throws(() => projectsFromListBytes(JSON.stringify({ projects: [launched, { ...recorded, repositoryId: launchedId }] }), refuse),
+  assert.equal(projectsFromListBytes(JSON.stringify({ projects: [launched, recorded] }), refuse, root).length, 2);
+  assert.throws(() => projectsFromListBytes(JSON.stringify({ projects: [launched, { ...recorded, repositoryId: launchedId }] }), refuse, root),
     (error) => !(error instanceof TypeError), 'two entries sharing one repositoryId');
 
   // A refusal may be thrown or returned; a TypeError is a defect, never a refusal.
@@ -281,6 +281,47 @@ test('ANTI-REGRESSION: home project: inventory and lookup read a legacy entry, a
   assert.equal(launchable(spaced), false, 'a name a Claude Code startup refuses, under a home naming Claude Code');
 });
 
+// new behaviour: one committed list serves homes in different folders, so `projects/<name>` names the entry's own clone
+// under the home reading it, and every other relative path is refused.
+test('ANTI-REGRESSION: home project: a projects/<name> path resolves under the home that reads it, and no other relative path is accepted', () => {
+  const relative = entry({ path: 'projects/enrolled', repositoryId: 'R_kgDORelative' });
+  const bytes = JSON.stringify({ projects: [relative, idleEntry] });
+  const refuse = (cause) => new Error(cause);
+  const homes = ['relative-one', 'relative-two'].map((folder) => {
+    const root = join(base, folder);
+    clone('enrolled', 'enrolled-owner/enrolled-repo', root);
+    return home(bytes, { root });
+  });
+  for (const root of homes) {
+    const own = join(root, 'projects', 'enrolled');
+    assert.deepEqual(coordinatedHomeProjects(root), [{ name: 'enrolled', root: own }]);
+    assert.equal(localHomeProject({ home: root, name: 'enrolled' }).root, own);
+    const [resolved, absolute] = projectsFromListBytes(bytes, refuse, root);
+    assert.deepEqual([resolved.path, absolute.path], [own, idleFolder]);
+    assert.ok(homeProjectModule.launchableEntry(resolved, root, ['claude']), 'the resolved entry is launchable');
+  }
+
+  const [root] = homes;
+  for (const [name, path] of [
+    ['enrolled', 'projects/other'],
+    ['enrolled', './projects/enrolled'],
+    ['enrolled', 'projects/enrolled/'],
+    ['enrolled', 'projects/../enrolled'],
+    ['enrolled', '../enrolled'],
+    ['enrolled', 'projects\\enrolled'],
+    ['enrolled', ''],
+    ['..', 'projects/..'],
+  ]) {
+    assert.throws(() => projectsFromListBytes(JSON.stringify({ projects: [{ ...relative, name, path }] }), refuse, root),
+      /absolute/, `name ${name}, path ${JSON.stringify(path)}`);
+  }
+
+  // A local-only entry never reaches the project-key check, so only the real-path check can refuse the second entry.
+  const alias = entry({ name: 'alias', path: join(root, 'projects', 'enrolled'), coordinated: false });
+  assert.throws(() => projectsFromListBytes(JSON.stringify({ projects: [relative, alias] }), refuse, root),
+    /the real path .* is listed more than once/);
+});
+
 // new behaviour: an entry may record its card kinds as `{ labels, types? }` mirroring KIND_LABELS and KIND_TYPES
 // (the issue-types install guide); a missing value stays valid and a malformed one refuses the list naming the field.
 const CARD_KIND_LABELS = { epic: 'epic', feature: 'enhancement', task: 'chore', bug: 'bug', docs: 'documentation' };
@@ -298,10 +339,10 @@ test('ANTI-REGRESSION: cardKindsProblem refuses a labels map that gives two kind
 
 test('home project: a list accepts an entry recording card kinds as labels, labels and types, or nothing', () => {
   for (const cardKinds of [{ labels: CARD_KIND_LABELS }, { labels: CARD_KIND_LABELS, types: CARD_KIND_TYPES }]) {
-    const [listed] = projectsFromListBytes(withCardKinds(cardKinds), refuseCause);
+    const [listed] = projectsFromListBytes(withCardKinds(cardKinds), refuseCause, base);
     assert.deepEqual(/** @type {{ cardKinds?: unknown }} */ (listed).cardKinds, cardKinds);
   }
-  const [bare] = projectsFromListBytes(JSON.stringify({ projects: [entry()] }), refuseCause);
+  const [bare] = projectsFromListBytes(JSON.stringify({ projects: [entry()] }), refuseCause, base);
   assert.equal(/** @type {{ cardKinds?: unknown }} */ (bare).cardKinds, undefined, 'an entry without card kinds stays valid');
 });
 
@@ -330,7 +371,7 @@ test('home project: a list whose entry records malformed card kinds still reads,
       entry({ name: 'malformed', path: malformed, repository: 'enrolled-owner/malformed-repo', repositoryId: 'R_kgDOMalformed', ...extra }),
     ];
     const bytes = JSON.stringify({ projects: listed({ cardKinds }) });
-    assert.deepEqual(projectsFromListBytes(bytes, refuseCause), JSON.parse(bytes).projects, `${row}: the list reads, both entries intact`);
+    assert.deepEqual(projectsFromListBytes(bytes, refuseCause, root), JSON.parse(bytes).projects, `${row}: the list reads, both entries intact`);
     const withField = home({ projects: listed({ cardKinds }) }, { root });
     const without = home({ projects: listed({}) }, { root: join(base, `card-kinds-${(homes += 1)}`) });
     const siblingWithout = clone('sibling', 'enrolled-owner/sibling-repo', without);

@@ -320,7 +320,7 @@ async function checkedSpawnEdge(root, worktree, workflow, { home, thread, rollou
   const { projectsFromListBytes } = await import('./home-project.mjs');
   const { nativeSpawnEdge } = await import('./review-pair-native.mjs');
   const list = hostRepositoryReads(root, env, killSignal).git(['--no-replace-objects', 'cat-file', 'blob', `${workflow}:.agents/home-projects.json`]);
-  const clones = projectsFromListBytes(list, (cause) => new Error(cause)).map(({ path }) => path).filter((path) => existsSync(path));
+  const clones = projectsFromListBytes(list, (cause) => new Error(cause), root).map(({ path }) => path).filter((path) => existsSync(path));
   nativeSpawnEdge(longRealpath(home), [root, worktree, ...clones].map((path) => longRealpath(path)), thread, rolloutThread);
 }
 

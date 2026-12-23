@@ -352,7 +352,10 @@ file or git setting. Install the home exactly as sections 1 to 3 and
    owner is an organisation, create the board first, since init creates boards only for personal accounts.
 2. After the install merges, add the file `home-projects.json` to the home's `.agents` folder. It holds one entry per project: its clone path, its
    GitHub repository, its board, and its `repositoryId`. Clone each project to `projects/<name>` under the home, with
-   `<name>` made only of letters, digits, `.`, `_` and `-`. Run `node scripts/coordinator.mjs check-enrollment --project
+   `<name>` made only of letters, digits, `.`, `_` and `-`. Record its `path` as `projects/<name>`, which resolves
+   under the home on each machine; an absolute path still works on one machine. Convert an existing absolute entry only
+   once the home runs a release that accepts this form and no job from an earlier release is live or retained, because
+   an earlier release refuses the whole list. Run `node scripts/coordinator.mjs check-enrollment --project
    <name>`, which prints the `repositoryId` to record and runs its `Card kinds` check, which passes valid kinds, fails naming the cause and warns where the entry's `cardKinds` is ignored. The project declares them in its own `.agents/card-kinds.json`, which Home reads from the clone's fetched `origin/main`; an entry's `cardKinds` (`labels` for the five card kinds and, for an organisation project using native issue types, `types`) is a fallback only, for a project whose fetched main holds no such file. [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md) gives the
    format in its paragraph beginning "A home, the repository whose operating root". An entry marked
    `"coordinated": true` has its jobs started and followed by the one coordinator that runs from the home. The project
@@ -371,6 +374,76 @@ file or git setting. Install the home exactly as sections 1 to 3 and
    and loaded, as [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md) says.
 
 A project job under a home starts as [the home job reference](../src/.agents/skills/resume/references/home-job.md) says.
+
+### Check a worker machine
+
+A worker machine is a second machine, connected through Herdr, that holds its own clone of the home and of a project.
+`check-worker` reports whether it is ready for that project's Claude Code jobs. It only reads: it starts no job and
+changes no board, and it runs no script from the worker's clones.
+
+Both machines must run Linux or macOS and need Git 2.45 or later. The worker also needs Node.js 26.13.1 or later, the
+GitHub CLI and Claude Code. A prerelease of the lowest version does not count. Run this at the home root on the
+coordinating machine:
+
+```sh title="Terminal"
+node scripts/coordinator.mjs check-worker --project {{PROJECT_NAME}} --machine {{MACHINE_NAME}} --home "{{WORKER_HOME}}"
+```
+
+`{{MACHINE_NAME}}` is the name `hc machine ls` shows. `{{WORKER_HOME}}` is the absolute path of the home on the worker.
+Give its real path, not a symbolic link. Keep the options in this order.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Ready. The JSON line holds `"ready":true` and the reviewed home `commit` the worker is at |
+| 1 | Not ready. The JSON line names the first `check` that failed and its `cause` |
+| 2 | The arguments are wrong, and nothing ran |
+
+The checks run in this order and stop at the first failure:
+
+| `check` | What must hold |
+|---|---|
+| `home` | You are at the home root on Linux or macOS, with Git 2.45 or later. Its local `main` is on the fetched `origin/main`, and the settings and project list committed there can be read |
+| `entry` | The committed list marks the project `"coordinated": true`, records its `repositoryId` and gives its path as `projects/<name>` |
+| `settings` | The committed settings turn Herdr on and include Claude Code |
+| `machine` | `hc machine ls` shows exactly one machine with that name, and it is connected |
+| `git`, `node`, `gh`, `claude` | The tool answers with its version, and Git and Node.js are recent enough |
+| `checkout` | The worker's home is an ordinary clone at `{{WORKER_HOME}}`, on `main`, at the reviewed commit |
+| `clean` | The worker's home has no changed, staged or untracked file, and Git could read all of it |
+| `clone` | The project is an ordinary clone at `projects/<name>` in the worker's home, not a symbolic link |
+| `repository` | That clone's origin is the listed `repository`, and GitHub gives it the recorded `repositoryId` |
+| `account` | Both machines are signed in to the same GitHub account |
+
+When `clean` fails, run this in the home folder on the worker. Keep the option, because a clone can be set to hide
+untracked files:
+
+```sh title="Terminal"
+git status --untracked-files=normal
+```
+
+- **A changed, deleted or staged file:** decide whether you want the change. Keep a wanted change by moving it into a
+  reviewed change. Undo an unwanted one with the command `git status` prints for that file, typing the file's exact name
+  in quotes. Then run the status again.
+- **An untracked file:** move it out of the home. If every home should ignore it, add it to `.gitignore` through a
+  reviewed change instead, then update both machines.
+- **"Could not be read completely":** the status prints a warning that names the folder or the fault. Correct that,
+  usually the folder's permissions, then run the check again.
+
+In an ordinary clone, the check leaves both `.git` folders unchanged. In every setup, the command itself asks for no
+fetch and no write. Two limits remain:
+
+- **Hidden changes.** The check cannot see what Git was told to hide: files marked assume-unchanged or skip-worktree,
+  ignored files, stale cached file details, and anything hidden by local or user Git settings or replacement objects.
+- **Side effects in an unusual setup.** Git may update a split index's housekeeping files, or run a clean filter or
+  file monitor already configured on the worker.
+
+A ready result does not prove:
+
+- that the worker's other listed projects are usable. If another listed path there links to the same clone, the
+  worker's own home commands refuse the whole list;
+- that Claude Code is signed in, or that the worker can run Codex jobs;
+- what each machine's fetched `origin/main` settings say;
+- that `gh`, `node` or `claude` wrote no cache of its own;
+- that a fact still holds after it was read, so check again before you start a job there.
 
 ### Migrate an installed repository to zero-copy
 

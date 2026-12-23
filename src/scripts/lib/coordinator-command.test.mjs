@@ -1,4 +1,4 @@
-// coordinator-command.test.mjs: the coordinator command's bind readback, its chooser and its wake after a board move.
+// coordinator-command.test.mjs: the coordinator command's bind readback, its worker check's arguments, its chooser and its wake after a board move.
 // Fixtures shared with the other coordinator test files are in coordinator-fixtures.mjs.
 
 import test from 'node:test';
@@ -196,6 +196,24 @@ test('coordinator command refuses unknown arguments with exit 2', (t) => {
     assert.equal(refused.stdout, '');
   }
   assert.deepEqual(calls(), [], 'a refused command reaches neither git, herdr-app nor hc');
+});
+
+// new behaviour: card #608. Oracle: the plan's literal exit codes. The first run proves the arguments are recognised, so the refusal is of the
+// missing --home. It runs outside the Home, so it stops before any worker call. The other malformed shapes are tested in process.
+test('check-worker recognises its arguments and refuses malformed ones before any call', (t) => {
+  const { root, calls, run } = wireFixture(t, { listing: () => ({ spaces: [] }) });
+  const recognised = run(['check-worker', '--project', 'enrolled', '--machine', 'worker', '--home', '/srv/home'], {}, dirname(root));
+  assert.equal(recognised.status, 1, recognised.stdout + recognised.stderr);
+  const { cause, ...verdict } = JSON.parse(recognised.stdout);
+  assert.deepEqual(verdict, { machine: 'worker', project: 'enrolled', runtime: 'claude', ready: false, check: 'home' });
+  assert.ok(typeof cause === 'string' && cause !== '', recognised.stdout);
+  const before = calls();
+  assert.deepEqual(before.filter(({ tool }) => tool !== 'git'), []);
+  const refused = run(['check-worker', '--project', 'enrolled', '--machine', 'worker']);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /^usage: node scripts\/coordinator\.mjs .*\bcheck-worker --project\b/);
+  assert.equal(refused.stdout, '');
+  assert.deepEqual(calls(), before, 'a refused command reaches neither git, gh, herdr-app nor hc');
 });
 
 // new behaviour: the launch command refuses a malformed model, an unknown effort and a missing login before any call

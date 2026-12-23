@@ -95,7 +95,7 @@ item 4a says.
   marker, holds while a job record whose version it reaches is retained, as step 2 says. The project-list drain: a
   change to the home coordinator contract holds while a job of any coordinated project is live or retained, and a
   change to the home's project list only while a job is live or retained of a coordinated project whose entry, paired
-  by `name`, it adds, removes, marks coordinated or uncoordinated, or changes in `path`, `repository`, `repositoryId`,
+  by `name`, it adds, removes, marks coordinated or uncoordinated, or changes in `path` once resolved against the home, `repository`, `repositoryId`,
   `board.tracker`, `board.owner` or `board.project`; an edit to `cardKinds` or any other field alone holds none. A
   list it cannot read at either commit leaves the root untouched with exit 1. The home's root catches up at the
   first root check that finds no hold.

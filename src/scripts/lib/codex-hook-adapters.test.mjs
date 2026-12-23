@@ -1521,15 +1521,33 @@ async function enrolledCodexChild(t, { change, codex = () => ({}), options = { w
   }
 }
 
-// new behaviour
-test('437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of a bound Home Codex job proven by its spawn edge, and refuses every other child thread', LINUX_HERDR, async (t) => {
-  // The index location Codex reads from this variable must not leak in from the machine running the test.
+// The index location Codex reads from this variable must not leak in from the machine running the test.
+/** @param {import('node:test').TestContext} t */
+function unsetCodexSqliteHome(t) {
   const sqliteHome = process.env.CODEX_SQLITE_HOME;
   delete process.env.CODEX_SQLITE_HOME;
   t.after(() => {
     if (sqliteHome === undefined) delete process.env.CODEX_SQLITE_HOME;
     else process.env.CODEX_SQLITE_HOME = sqliteHome;
   });
+}
+
+// new behaviour
+test('a Codex child of a home job is admitted where the pinned project list names a clone by projects/<name>', LINUX_HERDR, async (t) => {
+  unsetCodexSqliteHome(t);
+  const other = { name: 'other', path: 'projects/other', repository: 'o/other', repositoryId: 'R_other',
+    board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true };
+  const { error, value, worktree } = await enrolledCodexChild(t, {
+    options: { worktree: true, pinnedList: [other] },
+    child: (job) => { git(job.home, ['init', '-q', join(job.home, 'projects', 'other')]); },
+  });
+  assert.equal(error, undefined, error?.message);
+  assert.deepEqual([value?.worktree, value?.bound], [worktree, { card: 7, project: 'product' }]);
+});
+
+// new behaviour
+test('437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of a bound Home Codex job proven by its spawn edge, and refuses every other child thread', LINUX_HERDR, async (t) => {
+  unsetCodexSqliteHome(t);
 
   const control = await enrolledCodexChild(t);
   assert.equal(control.error, undefined, control.error?.message);
@@ -1571,8 +1589,10 @@ test('437 ANTI-REGRESSION: the Herdr binding guard admits only a direct child of
       process.env.CODEX_SQLITE_HOME = folder;
     } }, CHILD_STAGE],
     ['the Codex home inside the job worktree', { options: { worktree: true, pinnedList: [], codexInWorktree: true } }, CHILD_STAGE],
+    // Here the list names it projects/other, and the Home's folder of that name is the symlink.
     ['the Codex home inside a clone only the pinned list names, through a symlink', {
-      options: { worktree: true, pinnedList: [other], codexHome: join(outside, 'other', 'codex') },
+      options: { worktree: true, pinnedList: [{ ...other, path: 'projects/other' }], codexHome: join(outside, 'other', 'codex') },
+      child: (job) => symlinkSync(join(outside, 'other'), join(job.home, 'projects', 'other')),
     }, CHILD_STAGE],
     ['the pinned list replaced by a local Git replace ref that omits the clone holding the Codex home', {
       options: { worktree: true, pinnedList: [other], codexHome: join(outside, 'other', 'codex-replaced') },

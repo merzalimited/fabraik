@@ -123,8 +123,9 @@ export function keptTerminal(address, card, state, labels = keptLabels(card)) {
         finished_ms: 1795089911239, pid: 3736801, reason: 'exited', rows: 56, state, status_ms: null, title: '', turn: 0 } };
 }
 
+// Automatic maintenance is off: Git runs it detached, so it would still change files under .git while a test reads them.
 export const pinGit = (cwd, ...args) => {
-  const done = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+  const done = spawnSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false', ...args],
     { cwd, encoding: 'utf8', env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } });
   assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
   return done.stdout.trim();
