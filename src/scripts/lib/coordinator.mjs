@@ -5525,6 +5525,7 @@ async function deliveryReadiness(context, seconds, initialDelivery) {
   for (;;) {
     const row = await context.assertLive();
     if (await context.readLease()) {
+      context.verifyPin();
       context.output.log('Delivery ready.');
       return 0;
     }
@@ -6074,7 +6075,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     // A pinned job verifies its workflow version before any lane, lock, lease or merge-queue access: a Claude job here at
     // the head of its reserve and readiness routes, and a Codex job in every mode. Drift stops all of these but a Codex
     // job's queue withdrawal and status, which submit nothing. The reservation and the queue submission verify it again
-    // right before they publish; an unpinned job has nothing to verify.
+    // right before they publish, and readiness right before it answers; an unpinned job has nothing to verify.
     const verifyPin = () => pinned
       ? verifyJobPin({ env, cwd: owner, drift: !queueRecoveryMode(options.mode), runtime: codex ? 'codex' : 'claude' }) : undefined;
     const pin = codex || options.mode === 'hold' || options.mode === 'ready' ? verifyPin() : undefined;
@@ -6146,7 +6147,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     if (options.mode === 'ready') {
       if (bound !== undefined) verifyOrigin();
       const readLease = () => readDeliveryLease(leaseContext, binding?.repositoryId ?? bound);
-      return await deliveryReadiness({ now, output, assertLive, waitTo, readLease }, options.seconds, generation.delivery);
+      return await deliveryReadiness({ now, output, assertLive, waitTo, readLease, verifyPin }, options.seconds, generation.delivery);
     }
 
     if (options.mode === 'hold') {

@@ -624,6 +624,15 @@ const liveTerminal = (address, cwd, hcEnv) => {
 };
 
 /**
+ * Whether a terminal's launch words are a coordinated job's that runs `program`.
+ * @param {unknown} argv
+ * @param {string} program
+ * @returns {boolean}
+ */
+const jobLaunchRuns = (argv, program) => Array.isArray(argv) && argv.includes('FABRAIK_COORDINATED_JOB=1')
+  && argv.some((word) => typeof word === 'string' && basename(word) === program);
+
+/**
  * Whether a record whose launch nativeCodexLaunch cannot read is still a Codex job's, by its labels or its launch words.
  * @param {unknown} argv
  * @param {Record<string, unknown>} labels
@@ -631,23 +640,24 @@ const liveTerminal = (address, cwd, hcEnv) => {
  */
 const looksLikeCodexJob = (argv, labels) => {
   if (labels['fabraik.runtime'] === 'codex' && labels['fabraik.role'] === 'job') return true;
-  return Array.isArray(argv) && argv.includes('FABRAIK_COORDINATED_JOB=1')
-    && argv.some((word) => typeof word === 'string' && basename(word) === 'codex');
+  return jobLaunchRuns(argv, 'codex');
 };
 
 /**
- * The runtime of the job in this terminal, from Herdr's live record of it. CODEX_THREAD_ID never answers, because a child
- * process can inherit or lose it; it only makes an unreadable record an Error, where a Codex job could pass as Claude Code.
+ * The runtime of the job in this terminal, from Herdr's live record of it, or undefined where the record cannot be read
+ * or shows neither runtime. CODEX_THREAD_ID never answers, because a child process can inherit or lose it; it only makes
+ * an unreadable record an Error.
  * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
- * @returns {JobRuntime}
+ * @returns {JobRuntime | undefined}
  */
 export function terminalJobRuntime({ env, cwd }) {
   const record = liveTerminal(env.HC_TERMINAL_ID, cwd, env);
   if (record === undefined) {
     if (env.CODEX_THREAD_ID) throw new Error("Herdr's live record of this terminal could not be read");
-    return 'claude';
+    return undefined;
   }
-  return nativeCodexLaunch(record.argv) || looksLikeCodexJob(record.argv, record.labels ?? {}) ? 'codex' : 'claude';
+  if (nativeCodexLaunch(record.argv) || looksLikeCodexJob(record.argv, record.labels ?? {})) return 'codex';
+  return jobLaunchRuns(record.argv, 'claude') ? 'claude' : undefined;
 }
 
 /**

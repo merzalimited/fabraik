@@ -26,13 +26,14 @@ independent cleanup or work selection.
    actual use cannot be resolved, or observations conflict.
    Before step 3 or 4, drain. The shared contracts are the capability marker `scripts/lib/workflow-capabilities.json`
    and, for Claude Code, the `hooks` of `.claude/settings.json`, `scripts/lib/workflow-pin.mjs` and the delivery-lane
-   contract test, and for Codex every path in `CODEX_SHARED_CONTRACTS`. Compare fetched `main` with each live or
-   retained pinned job's own version, for its own runtime's contracts. Compare it with local `main`, for either
-   runtime's, where there is a job record with no pin, a job of a project the home coordinates, a `ready.json`
-   reservation or a watcher record. Where a compared contract changes, defer and report the holder's own reason;
-   a change to the delivery-lane contract also defers on a retained receipt and goes to the owner. A job record whose
-   workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and reports why. A pinned
-   Claude job on Linux or Windows whose live processes
+   contract test, and for Codex every path in `CODEX_SHARED_CONTRACTS`. Compare each live or retained pinned job's own
+   version, for its own runtime's contracts, with the fetched `main` of the repository that owns that version: the
+   home's for a home's job, and otherwise this repository's. Compare this repository's local `main` with its own
+   fetched `main`, for either runtime's, where there is a job record with no pin, a job of a project the home
+   coordinates, a `ready.json` reservation or a watcher record. Where a compared contract changes, defer and report the
+   holder's own reason; a change to the delivery-lane contract also defers on a retained receipt and goes to the owner.
+   A job record whose workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and
+   reports why. A pinned Claude job on Linux or Windows whose live processes
    are all inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a
    version that declares settled root advance, is settled and holds nothing; on Windows its own `launch-job`
    launcher, proven to be waiting on that job's Claude, may instead stay in the project root. On Linux its own
