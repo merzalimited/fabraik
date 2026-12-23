@@ -33,7 +33,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
 import { homeJobOf, readJobPolicy } from './lib/home-project.mjs';
 import { CHECKS_LIMIT_MS, clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchChecks, watchDraft, watchMerge } from './lib/merge-watch.mjs';
-import { queueRecoveryMode, verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
+import { queueRecoveryMode, terminalJobRuntime, verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
 
 const USAGE = 'usage: node scripts/merge-watch.mjs <pull-request-number> | --draft job/<issue>';
 const ROUTE_USAGE = 'usage: node scripts/merge-watch.mjs --delivery-route';
@@ -270,15 +270,15 @@ function routeHold(output, sentence) {
 
 // A pinned run's standing: `{ refusal }` with the cause its workflow version fails to verify for, or `{ cleanupOnly }`, true
 // for the one-argument cleanup; an unpinned run gets `{}`. That cleanup and a Codex job's queue status and withdrawal verify
-// with drift allowed. CODEX_THREAD_ID marks a Codex job for this check alone; the delivery decides again from Herdr's record
-// and the job's binding, so the variable alone opens nothing.
+// with drift allowed. Herdr's record of the terminal tells the job's runtime, never CODEX_THREAD_ID alone; the delivery decides
+// again from that record and the job's binding.
 function pinStanding(args) {
   if (process.env.FABRAIK_COORDINATED_JOB !== '1' || !process.env.FABRAIK_WORKFLOW_ROOT) return {};
   const cleanupOnly = watchDriftAllowed(args);
-  const codex = Boolean(process.env.CODEX_THREAD_ID);
-  const driftAllowed = cleanupOnly || (codex && queueRecoveryMode(deliveryForm(args)?.mode));
   try {
-    verifyJobPin({ env: process.env, cwd: process.cwd(), drift: !driftAllowed, runtime: codex ? 'codex' : 'claude' });
+    const runtime = terminalJobRuntime({ env: process.env, cwd: process.cwd() });
+    const driftAllowed = cleanupOnly || (runtime === 'codex' && queueRecoveryMode(deliveryForm(args)?.mode));
+    verifyJobPin({ env: process.env, cwd: process.cwd(), drift: !driftAllowed, runtime });
   } catch (error) {
     return { refusal: messageOf(error) };
   }

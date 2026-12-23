@@ -17,7 +17,7 @@ import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLi
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
-import { classifyLsofStderr, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
+import { classifyLsofStderr, nativeCodexLaunch, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
@@ -1468,13 +1468,15 @@ async function placesTaken(hc, now, proveCodexProcess) {
   return taken;
 }
 
-// The Codex binding of a job record when it matches the record's card, creation time, parent and run start, else undefined.
+// Whether a Codex binding matches a job record's card, creation time, parent and run start.
+const bindingMatches = (binding, { labels, created_ms: created, parent }) => String(binding.card) === labels?.['fabraik.card']
+  && binding.terminalCreatedMs === created && binding.parentAddress === parent && binding.runStart === labels['fabraik.runstart'];
+
+// The Codex binding of a job record when it matches the record, else undefined.
 function matchedCodexBinding(record, address) {
-  const { cwd: root, labels, created_ms: created, parent } = record;
   try {
-    const binding = readCodexBinding({ root, address });
-    return String(binding.card) === labels['fabraik.card'] && binding.terminalCreatedMs === created
-      && binding.parentAddress === parent && binding.runStart === labels['fabraik.runstart'] ? binding : undefined;
+    const binding = readCodexBinding({ root: record.cwd, address });
+    return bindingMatches(binding, record) ? binding : undefined;
   } catch {
     return undefined;
   }
@@ -1749,9 +1751,10 @@ function workflowDriftNotice({ owner, card, commit, runtime, print }) {
     drifted = `shared contracts (they could not be compared: ${/** @type {Error} */ (error).message})`;
   }
   if (!drifted) return undefined;
-  const queued = runtime === 'codex' ? ', or --queue-withdraw <n> <head> <entry-id> of the same command where it is queued' : '';
+  const mergeWatch = 'node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs"';
+  const queued = runtime === 'codex' ? `, or with ${mergeWatch} --queue-withdraw <n> <head> <entry-id> where it is queued` : '';
   const notice = `Workflow drift: the integration checkout's ${drifted} differ from this job's workflow version ${commit}, which it keeps, so its delivery stays stopped. `
-    + `Recover by withdrawing with gh pr ready <n> --undo while the pull request is still open${queued}, then running node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <n> until no record is retained; `
+    + `Recover by withdrawing with gh pr ready <n> --undo while the pull request is still open${queued}, then running ${mergeWatch} <n> until no record is retained; `
     + 'only then are its records removed and a new job started.';
   print(`Card ${card}'s job is told: ${notice}`);
   return notice;
@@ -4170,7 +4173,7 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // lock refuses, naming its cause. Exit 0 started the session.
 // On `stopped` it continues that live terminal under the same cap check: it removes the `fabraik.stopped` label, then sends
 // `Carry on with card #N.` with no force; a failed label or send prints its cause and exits 1, the label not put back.
-// A Codex job that records a workflow version first passes the hook preflight and its binding, process and version checks,
+// A Codex job not proven to be unpinned first passes the hook preflight and its binding, process and version checks,
 // has that version's store copy repaired, and is told of any drift in the same message.
 // After a restart, Claude resumes the recorded session and removes the old records after the replacement's labels match.
 // Codex resumes the bound native thread on its recorded workflow version, or on local main where it recorded none, observes
@@ -4407,17 +4410,32 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           return 1;
         }
         let driftNotice;
-        if (recordedRuntime === 'codex' && (entry
-          || records.some(({ address, native }) => address === stopped.address && recordWorkflow({ address, native, labels: native.labels }) !== null))) {
+        /** @type {Promise<CodexBinding | null> | undefined} */
+        let bindingRead;
+        // Both users share one read, and its failure.
+        const readBinding = () => (bindingRead ??= (async () => (observeCodexBinding ? observeCodexBinding({ root: coordinatorRoot, address: stopped.address, wait: false }) : null))());
+        // Losing its launch and label does not make a Codex job unpinned: only a readable launch naming no workflow root, or
+        // its own version 1 binding, proves that. A home's job is always pinned.
+        const provenUnpinned = async () => {
+          const native = records.find(({ address }) => address === stopped.address)?.native;
+          if (entry || !native || recordWorkflow({ address: stopped.address, native, labels: native.labels }) !== null) return false;
+          if (nativeCodexLaunch(native.argv)) return true;
+          try {
+            const binding = validateCodexBinding(await readBinding(), coordinatorRoot, stopped.address);
+            return binding.version === 1 && bindingMatches(binding, native);
+          } catch {
+            return false;
+          }
+        };
+        if (recordedRuntime === 'codex' && !await provenUnpinned()) {
           // A pinned Codex job carries on only where it was bound, live on its exact launch and re-verified process, at a
           // workflow version codexPinCause admits, whose store copy is intact before its stop label is cleared.
           const { codexHome } = await readyCodexHooks({ checkCodexHooks, observeCodexBinding, root: coordinatorRoot });
-          const observe = /** @type {NonNullable<typeof observeCodexBinding>} */ (observeCodexBinding);
           const address = stopped.address;
           let cause;
           try {
             const native = await readRecord(hc, address, 'verify the stopped Codex job binding', (record) => record);
-            const receipt = await observe({ root: coordinatorRoot, address, wait: false });
+            const receipt = await readBinding();
             const { binding, reverify } = await boundCodexJob(native, receipt, { root: coordinatorRoot, card, space: space.id, address, herdrApp, hc, codexHome, ...homeProof, running: true, proveProcess: proveCodexProcess });
             cause = codexPinCause({ owner: coordinatorRoot, address, native, binding });
             if (!cause) {
@@ -5353,7 +5371,7 @@ async function holdDelivery(context) {
 }
 
 async function holdDeliveryLane(context, wait) {
-  const { lane, lockPath, readyPath, generation, processIdentity, signal, label, assertLive, now, waitTo, lockRecord, platform } = context;
+  const { lane, lockPath, readyPath, generation, processIdentity, signal, label, assertLive, verifyPin, now, waitTo, lockRecord, platform } = context;
   lane(true);
   await assertLive();
   wait.requested = now();
@@ -5413,6 +5431,8 @@ async function holdDeliveryLane(context, wait) {
     } while (readyLock === undefined);
     await label('clear-waiting');
     await assertLive();
+    // A shared contract can change while the job waits for the lane.
+    verifyPin();
     renameSync(temporary, readyPath);
     published = true;
     for (;;) {
@@ -5731,7 +5751,7 @@ async function queueRequiredReports(pr, read) {
   return parseRequiredReports(reports, required);
 }
 
-async function submitQueuePull({ pr, head }, pull, { card, binding, worktree, git, exec, read, env, assertLive, observe, confirm, output, target, repositoryId }) {
+async function submitQueuePull({ pr, head }, pull, { card, binding, worktree, git, exec, read, env, assertLive, verifyPin, observe, confirm, output, target, repositoryId }) {
   if (!pull || pull.headRefOid !== head || pull.state !== 'OPEN' || pull.isDraft !== false
     || pull.isMergeQueueEnabled !== true || pull.isInMergeQueue !== false || pull.mergeQueueEntry !== null || pull.autoMergeRequest !== null) {
     throw deliveryError('GitHub could not confirm the job’s exact ready pull request on its pinned head with an available merge queue.');
@@ -5753,6 +5773,8 @@ async function submitQueuePull({ pr, head }, pull, { card, binding, worktree, gi
   if (git(['rev-parse', 'HEAD']).trim() !== head) throw deliveryError('the checked-out head changed before queue submission.');
 
   const before = queueTimeline(pull);
+  // A shared contract can change while GitHub's checks are read.
+  verifyPin();
   const result = await queueResponse(exec, ['api', 'graphql', '-f', `query=${ENQUEUE_PULL_MUTATION}`, '-f', `pull=${pull.id}`, '-f', `head=${head}`]);
   const entry = result?.enqueuePullRequest?.mergeQueueEntry;
   const admittedEntryId = queueEntryMatches(entry, pull) ? entry.id : undefined;
@@ -5858,7 +5880,7 @@ async function withdrawQueuePull(entryId, pull, { assertLive, exec, observe, con
 
 /** @typedef {{ mode: 'queue-submit', pr: number, head: string } | { mode: 'queue-status', pr: number, head: string, entryId?: string, admissionReceipt?: string } | { mode: 'queue-withdraw', pr: number, head: string, entryId: string }} QueueForm */
 
-async function runQueueDelivery(/** @type {QueueForm} */ options, { card, binding, worktree, verified, git, gh, ghRead, env, assertLive, label, output }) {
+async function runQueueDelivery(/** @type {QueueForm} */ options, { card, binding, worktree, verified, git, gh, ghRead, env, assertLive, verifyPin, label, output }) {
   const { mode, pr, head } = options;
   const entryId = mode === 'queue-submit' ? undefined : options.entryId;
   const { id, nameWithOwner: repo } = verified;
@@ -5894,7 +5916,7 @@ async function runQueueDelivery(/** @type {QueueForm} */ options, { card, bindin
   await assertLive();
   const { pull, refused } = await observe();
   if (refused) throw deliveryError(`GitHub could not confirm the exact pull request for ${target}.`);
-  const context = { card, binding, worktree, git, exec, read, env, assertLive, observe, confirm, output, target, pullTarget, repositoryId: id };
+  const context = { card, binding, worktree, git, exec, read, env, assertLive, verifyPin, observe, confirm, output, target, pullTarget, repositoryId: id };
   if (mode === 'queue-submit') return submitQueuePull(options, pull, context);
   const unknown = () => {
     output.log(`Unknown queue status for ${target}. Verify the pull request and card marker before continuing.`);
@@ -6043,16 +6065,19 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
       || (homeJob ? binding.version !== 2 || binding.projectRoot !== root : binding.version === 2))) {
       throw deliveryError('the live Codex binding does not match the delivery job.');
     }
-    if (binding?.version === 1 && (labels['fabraik.workflow'] !== undefined || env.FABRAIK_WORKFLOW_ROOT)) {
-      throw deliveryError('the live Codex binding records no workflow version, but the job\'s label or environment names one.');
+    if (binding?.version === 1 && (labels['fabraik.workflow'] !== undefined || env.FABRAIK_WORKFLOW_ROOT
+      || nativeCodexLaunch(live.argv)?.workflowRoot !== undefined)) {
+      throw deliveryError('the live Codex binding records no workflow version, but the job\'s label, environment or recorded launch names one.');
     }
     if (pinned && env.FABRAIK_COORDINATED_JOB !== '1') throw deliveryError('a pinned Codex job delivers only as a coordinated job.');
 
     // A pinned job verifies its workflow version before any lane, lock, lease or merge-queue access: a Claude job here at
     // the head of its reserve and readiness routes, and a Codex job in every mode. Drift stops all of these but a Codex
-    // job's queue withdrawal and status, which submit nothing.
-    const pin = pinned && (codex || options.mode === 'hold' || options.mode === 'ready')
+    // job's queue withdrawal and status, which submit nothing. The reservation and the queue submission verify it again
+    // right before they publish; an unpinned job has nothing to verify.
+    const verifyPin = () => pinned
       ? verifyJobPin({ env, cwd: owner, drift: !queueRecoveryMode(options.mode), runtime: codex ? 'codex' : 'claude' }) : undefined;
+    const pin = codex || options.mode === 'hold' || options.mode === 'ready' ? verifyPin() : undefined;
 
     const origin = readOrigin({ git });
     const slug = deliveryOriginSlug(origin);
@@ -6115,7 +6140,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
         return 74;
       }
       if (options.mode === 'route') return await deliveryRoute({ git, home: homeJob?.home, ghRead, env, repo: verified.nameWithOwner, output });
-      return await runQueueDelivery(options, { card, binding, worktree, verified, git, gh, ghRead, env, assertLive, label, output });
+      return await runQueueDelivery(options, { card, binding, worktree, verified, git, gh, ghRead, env, assertLive, verifyPin, label, output });
     }
     const leaseContext = { lockRoot, accountHome, platform, worktree, generation, origin, assertLive, signal };
     if (options.mode === 'ready') {
@@ -6150,7 +6175,7 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
     };
     const pull = (target) => exactDeliveryPull(gh, target.repo ?? repo, target);
     const context = { ...records, id, base, repo, card, codex, worktree, generation, origin, processIdentity, signal,
-      label, assertLive, liveRow, waitTo, requireLease, readProcessStart, signalProcess,
+      label, assertLive, verifyPin, liveRow, waitTo, requireLease, readProcessStart, signalProcess,
       output, env, pull, now, watch, gh, ghRead, verifyOrigin, watchStateDir, pinned, platform, lockRecord: dependencies.lockRecord ?? lockLeadFile };
     if (options.mode === 'hold') return await holdDelivery(context);
     if (options.mode === 'pr') return await observeDeliveryPull(context, options);

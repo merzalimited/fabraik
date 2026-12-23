@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "06cd0318fd5b710588b4fe1472cba47bdb8bbe29d19c707e162217cefa85dc12"
+      "sha256": "0c72c59d4111cdbc17e917e0bbe05f9a65922be6d9869d1db12f780de750ac5b"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "a45f7ae705ce1d1c5e76988c9f6d18334a932220e2531b63b9c506461e615b4f"
+      "sha256": "0014d1dcb987f1f1b480d49b40b22355684679bff71fd861727c54bab95f47b3"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
@@ -2042,7 +2042,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "a236dc171a2fb0420121c044f61abe55d57f2f640af9dcb73daac20e6c2b85c4"
+      "sha256": "f19ddd8dc13a4a6f2fe61e98415fcf674579746f2057c4757b72466e51dac7b6"
     },
     {
       "path": "scripts/owner-queue.mjs",

@@ -552,22 +552,25 @@ export function workflowRoots(moduleUrl) {
 
 /**
  * Throws an Error naming `root`, a Codex job's claimed workflow root, unless it is spelled exactly as `canonical`, the
- * store path of a full commit, and a directory stands there rather than a symbolic link. Reads nothing inside it.
+ * store path of a full commit, and both the store and that path are directories rather than symbolic links. A link above
+ * the store is the clone's own layout and is allowed. Reads nothing inside the root.
  * @param {string} root
  * @param {string} canonical
  */
 const requireExactPin = (root, canonical) => {
   if (!COMMIT_ID.test(basename(canonical)) || root !== canonical) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
-  if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${root}: the workflow root is missing or not a directory`);
+  if (![dirname(root), root].every((path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory())) {
+    throw new Error(`${root}: the workflow root or its store is missing or not a directory`);
+  }
 };
 
 /**
  * Checks the job's pinned workflow root, `env.FABRAIK_WORKFLOW_ROOT`: it must be the canonical store path of the
  * commit it names and hold that commit's tree intact. A Claude job's root may reach that path through an alias; a
- * Codex job's must be its exact spelling and no symbolic link. With `drift`, it also refuses when a shared contract of
- * `runtime`'s jobs in the checkout owning the common directory differs from the pinned commit's. The workflow owner is
- * `cwd`'s repository, or the home where `cwd` is a home job's worktree, as homeJobOf finds it. Throws an Error naming
- * the root and the cause, or the recovery message when no root is recorded.
+ * Codex job's must be its exact spelling, with neither it nor the store a symbolic link. With `drift`, it also refuses
+ * when a shared contract of `runtime`'s jobs in the checkout owning the common directory differs from the pinned
+ * commit's. The workflow owner is `cwd`'s repository, or the home where `cwd` is a home job's worktree, as homeJobOf
+ * finds it. Throws an Error naming the root and the cause, or the recovery message when no root is recorded.
  * @param {{ env: NodeJS.ProcessEnv, cwd: string, drift: boolean, runtime?: JobRuntime }} options
  * @returns {{ commit: string, root: string }}
  */
@@ -631,6 +634,21 @@ const looksLikeCodexJob = (argv, labels) => {
   return Array.isArray(argv) && argv.includes('FABRAIK_COORDINATED_JOB=1')
     && argv.some((word) => typeof word === 'string' && basename(word) === 'codex');
 };
+
+/**
+ * The runtime of the job in this terminal, from Herdr's live record of it. CODEX_THREAD_ID never answers, because a child
+ * process can inherit or lose it; it only makes an unreadable record an Error, where a Codex job could pass as Claude Code.
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
+ * @returns {JobRuntime}
+ */
+export function terminalJobRuntime({ env, cwd }) {
+  const record = liveTerminal(env.HC_TERMINAL_ID, cwd, env);
+  if (record === undefined) {
+    if (env.CODEX_THREAD_ID) throw new Error("Herdr's live record of this terminal could not be read");
+    return 'claude';
+  }
+  return nativeCodexLaunch(record.argv) || looksLikeCodexJob(record.argv, record.labels ?? {}) ? 'codex' : 'claude';
+}
 
 /**
  * Returns the path of the calling Codex hook's copy in its job's verified workflow snapshot, for the hook to run in its
