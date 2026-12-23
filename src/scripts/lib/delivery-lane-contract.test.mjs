@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -403,4 +403,22 @@ test('the delivery lane refuses a reservation record that belongs to another acc
   restore();
   assert.deepEqual(readManagedRecordSnapshot(record).value, {});
   closeSync(openLeadFile(record));
+});
+
+// new behaviour: a macOS access control list can let another account change a state folder whose mode bits are private;
+// the observer is laneJob's hold, whose state folder check runs before any reservation.
+test('ANTI-REGRESSION: on macOS a state folder whose access control list lets another account change it is refused', async (t) => {
+  if (process.platform !== 'darwin') return t.skip('requires macOS access control lists');
+  const job = laneJob(t);
+  execFileSync('/bin/chmod', ['+a', 'group:everyone allow add_file,delete_child', job.watchStateDir]);
+  const refused = job.hold();
+  assert.equal(await refused.result, 1, refused.output.join('\n'));
+  assert.deepEqual(refused.output, ['Delivery stopped: the merge-watch state directory must be physical, owned and private.']);
+
+  execFileSync('/bin/chmod', ['-N', job.watchStateDir]);
+  const accepted = job.hold();
+  await Promise.race([accepted.held, accepted.result]);
+  assert.equal(existsSync(job.ready), true, accepted.output.join('\n'));
+  accepted.release();
+  assert.equal(await accepted.result, 0, accepted.output.join('\n'));
 });

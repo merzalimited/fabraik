@@ -1473,6 +1473,20 @@ test("on macOS a Claude Code delivery reserves its lane under the account's Appl
   assert.equal(existsSync(join(bare, 'Library')), false, 'nothing is created');
 });
 
+// new behaviour: on macOS /private/tmp and /private/var/tmp are the physical spellings of the shared temporary folders;
+// the check is lexical, so the paths need not exist and the test creates nothing under /private.
+test('ANTI-REGRESSION: on macOS a merge-watch state folder under /private/tmp is refused', { timeout: 30_000 }, async (t) => {
+  if (DELIVERY_LINUX_ONLY) return t.skip(DELIVERY_LINUX_ONLY);
+  for (const watchStateDir of ['/private/tmp/fabraik-merge-watch', '/private/var/tmp/fabraik-merge-watch']) {
+    const world = deliveryWorld(t);
+    const accountHome = join(world.scratch, 'account');
+    mkdirSync(join(accountHome, 'Library', 'Application Support'), { mode: 0o700, recursive: true });
+    const job = world.job(17);
+    assert.equal(await job.run(HOLD, { platform: 'darwin', accountHome, lockRoot: undefined, watchStateDir }), 1, job.output.join('\n'));
+    assert.deepEqual(job.output, ['Delivery stopped: the merge-watch state path is within a writable job or temporary directory.'], watchStateDir);
+  }
+});
+
 // new behaviour: macOS has no /proc, so the delivery reads its own start time and state from ps, in the C locale and UTC.
 test('on macOS the delivery process start time is read through ps', () => {
   const calls = [];
