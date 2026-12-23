@@ -28,7 +28,7 @@ import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from
 import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
-import { checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
@@ -4715,6 +4715,8 @@ function checkedStateDirectory(path, { accountHome, excluded, platform }) {
   }
   if (entryAt(path)) {
     if (!isCanonicalLeadFolder(path, platform)) throw deliveryError('the merge-watch state directory must be physical, owned and private.');
+    // On macOS the folder's own access control list can let another account change the state records.
+    if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', path], { encoding: 'utf8' }), userInfo().username, true)) throw deliveryError('the merge-watch state directory must be physical, owned and private.');
     if (!posix && !insideWindowsProfile(accountHome, path)) throw deliveryError('the merge-watch state directory must be inside the user profile on Windows.');
     return true;
   }
@@ -4969,6 +4971,8 @@ function deliveryRecordContext({ id, repo, slug, inventory, storage, watchPresen
   }
   const excluded = [lockRoot, ...inventory.map(({ path }) => path)];
   if (excludeSystemTemp) excluded.push('/tmp', '/var/tmp', '/dev/shm');
+  // macOS resolves /tmp and /var/tmp to these, so a state path spelled through them is system temporary space too.
+  if (platform === 'darwin') excluded.push('/private/tmp', '/private/var/tmp');
   const state = { accountHome, excluded, platform };
   const joinPath = windows ? win32.join : join;
   const receiptFolder = joinPath(accountHome, '.local', 'state', 'fabraik-merge-watch');
