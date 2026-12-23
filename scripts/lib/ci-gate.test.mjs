@@ -20,6 +20,7 @@ import { load } from 'js-yaml';
 import { assertInstalledSuite, childSuiteOutcomes, childSuiteTimings, runSampleGit, SAMPLES } from '../integration/init-fixture.mjs';
 import { gitEnvironment } from '../../src/scripts/lib/factory-sync.mjs';
 import { leftOutCause } from '../../src/scripts/lib/runtimes.mjs';
+import { STARTER_WORKFLOW } from './init-project-files.mjs';
 
 const WORKFLOW = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../.github/workflows/tests.yml'), 'utf8');
 
@@ -2668,5 +2669,21 @@ test("assertInstalledSuite places the child suite's run folder beside a parent r
   } finally {
     childProcess.spawnSync = realSpawnSync;
     syncBuiltinESMExports();
+  }
+});
+
+test('ANTI-REGRESSION: no starter job or step masks a failure with continue-on-error, widens the token or persists credentials', () => {
+  const starter = load(STARTER_WORKFLOW);
+  assert.deepEqual(starter.permissions, { contents: 'read' }, 'starter workflow-level permissions');
+  for (const [jobId, job] of Object.entries(starter.jobs)) {
+    assert.equal('continue-on-error' in job, false, `starter job ${jobId} sets continue-on-error`);
+    assert.equal('permissions' in job, false, `starter job ${jobId} declares its own permissions`);
+    for (const [index, step] of job.steps.entries()) {
+      const label = `starter job ${jobId} step ${index + 1} (${step.name ?? step.uses ?? step.run})`;
+      assert.equal('continue-on-error' in step, false, `${label} sets continue-on-error`);
+      if (String(step.uses ?? '').startsWith('actions/checkout@')) {
+        assert.equal(step.with?.['persist-credentials'], false, `${label} does not set persist-credentials: false`);
+      }
+    }
   }
 });
