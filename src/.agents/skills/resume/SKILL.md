@@ -352,6 +352,9 @@ the other startable cards build meanwhile. Where the testing strategy on the fet
 
 ## 5. Build
 
+- A session that takes up a job at this section or a later one reads
+  [references/repair-stop.md](references/repair-stop.md) whole and the job's pass ledger before its first dispatch or
+  edit.
 - For a mockup-led card, complete the [preview presentation and handoff](references/visual.md#show-the-preview-before-build)
   before the first builder dispatch.
 - Every edit goes to `builder-lite`, `builder`, or `builder-max` through `.agents/templates/builder-handoff.md`; the

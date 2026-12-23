@@ -226,9 +226,10 @@ The owner can sign out whenever no cloud build is running.
    directory, GitHub CLI environment, authentication, configuration or default repository, before the next body edit,
    readiness or merge action. A failed identity, provenance or commit check stops delivery and is told to the owner.
 
-   Run `npm ci`, and settle each convergence check under the Receipt reuse rule of "8. Deliver", which finds no receipt
-   on this machine and runs it. Drive any visual work and continue at "7. Push authorisation"; run no review of the
-   other family. There the body is the draft's own, as the cloud session wrote it: the session adds its own receipts and
+   Open the job's pass ledger as [repair-stop.md](repair-stop.md#the-pass-ledger) says for a cloud draft. Run `npm ci`,
+   and settle each convergence check under the Receipt reuse rule of "8. Deliver", which finds no receipt on this
+   machine and runs it. Drive any visual work and continue at "7. Push authorisation"; run no review of the other
+   family. There the body is the draft's own, as the cloud session wrote it: the session adds its own receipts and
    visual evidence, updates what the body leaves to local delivery, and corrects any error of fact or spelling it finds,
    naming each correction to the owner beside the body. It changes no receipt line the cloud session quoted and nothing
    the cloud session recorded about its reviews, its `Reviewed commit:` line included, beyond what "8. Deliver" adds for
@@ -237,11 +238,11 @@ The owner can sign out whenever no cloud build is running.
    the session fills its Decision card block again from the finished body and saves the review folder at the kept head,
    as "7. Push authorisation" says under Saved write-up; each correction it named and each note it set beside a record
    is shown in chat under that card's block 3 and never saved into the block or the body, so the owner approves them
-   with the card and no pull request carries them. In "8. Deliver" step 1 the push is `git push --force-with-lease origin job/<issue>`. After that
-   step's rebase the job's base is `origin/main` itself, equal to `git merge-base HEAD origin/main`, and the eligibility
-   check uses it as `<origin-main>`. Where that check would choose the direct route, stop and tell the owner, as the
-   opening of this section says; otherwise the draft already exists, so `gh pr create` is skipped,
-   `gh pr edit <pr> --body-file <body>` puts the approved body on it, and the card moves to `In review`.
+   with the card and no pull request carries them. In "8. Deliver" step 1 the push is `git push --force-with-lease
+   origin job/<issue>`. After that step's rebase the job's base is `origin/main` itself, equal to `git merge-base HEAD
+   origin/main`, and the eligibility check uses it as `<origin-main>`. Where that check would choose the direct route,
+   stop and tell the owner, as the opening of this section says; otherwise the draft already exists, so `gh pr create`
+   is skipped, `gh pr edit <pr> --body-file <body>` puts the approved body on it, and the card moves to `In review`.
 
 **Stopping and archiving a cloud session.** A cloud session that has passed its admission keeps building, pushing and
 opening its draft whatever its claim then says, since rewriting the claim stops no running session, and one that is not

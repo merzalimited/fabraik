@@ -60,8 +60,9 @@ and the strikes carry over.
 
 A true finding is **hygiene** where it is dead code, an unused parameter, an orphaned import, a wording fix that cuts
 and links, a factual correction checked against its source, or a test-only or code fix the session settles itself as
-**Repair** says with no seat's check. Hygiene is still fixed, spends only what "Budgets" says and never counts below.
-Every other true finding is **substantive**: its fix needs a seat's check, a plan revision or a design change.
+**Repair** says with no seat's check. Hygiene is still fixed, spends only what "Budgets" says and never counts below,
+except under **Off the card**. Every other true finding is **substantive**: its fix needs a seat's check, a plan
+revision or a design change.
 
 A scope's baseline is its first review. A slice's is its survey: its planned mutations, its first `tester` run, and
 whatever the full suite or the session finds in its work outside a repair's check before Final starts. A rebase
@@ -69,9 +70,10 @@ check's findings join the baseline only while the baseline holds no substantive 
 
 A scope is non-converging as soon as one of these holds:
 
-- **New kind.** A repair's check, or a rebase check whose findings do not join the baseline, raises a substantive
-  finding of a kind the scope has not raised. A finding is of a known kind only where its row cites the exact earlier
-  finding of that scope it repeats. In Build, a revised contract inside the frozen slice raises no new kind.
+- **New kind.** A repair's check, or any other review of the scope after its first whose findings do not join the
+  baseline, raises a substantive finding of a kind the scope has not raised. A finding is of a known kind only where its
+  row cites the exact earlier finding of that scope it repeats. In Build, a revised contract inside the frozen slice
+  raises no new kind.
 - **Plateau.** Two completed repair rounds in a row each leave substantive findings, and no fewer than before the
   round.
 - **Reopened spot.** Two repairs have each claimed to fix the same spot, and it failed again after each.
