@@ -178,9 +178,8 @@ The card taken, named or picked is owner gate one, which "Owner gates" in `AGENT
 autonomously after it. One issue per branch. Where a person or the coordinator picks the cards, two issues may run in
 parallel only when their files are disjoint: a card whose files overlap a running job's waits until that job merges, and
 the other startable cards build meanwhile. Where the testing strategy on the fetched `main` lists
-`.agents/factory-manifest.json` in its **Generated files** table,
-[Generated manifest overlap](references/deliver.md#generated-manifest-overlap) decides whether that file alone is an
-overlap.
+`.agents/factory-manifest.json` in its **Generated files** table, the **Start** rule of
+[Generated manifest overlap](references/deliver.md#generated-manifest-overlap) decides whether two cards overlap.
 
 **Pre-approved run.** Its rules are in [references/pre-approved-run.md](references/pre-approved-run.md), read as **Run triggers** under "Before intake" says.
 

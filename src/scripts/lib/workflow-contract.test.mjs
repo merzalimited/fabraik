@@ -2435,8 +2435,9 @@ test('Git permits job branch deletion only after its linked worktree is removed'
 
 // Independent oracle for the delivery reference's "Generated manifest overlap" commands: Git and node run each command the
 // subsection names verbatim, on repositories whose histories this file builds by hand. Each test extracts its commands from
-// the installed reference, fills their placeholders and asserts exit 0; the rule's verdicts are judged by review, never here.
-// Recurring cost: one disposable repository for the file, about sixty Git subprocesses and one logged rebuild.
+// the installed reference, fills their placeholders and asserts exit 0 and, for the start commands, what they print; the
+// rule's verdicts are judged by review, never here.
+// Recurring cost: one disposable repository for the file, about 90 Git subprocesses and one logged rebuild.
 // Remove with the rule's commands.
 const MANIFEST_FILE = '.agents/factory-manifest.json';
 const OVERLAP_ORIGIN = 'https://github.com/example-owner/example-repo.git';
@@ -2462,8 +2463,7 @@ function overlapCommands() {
     runningHead: named('the running head read', /^git -C <running-worktree> rev-parse HEAD$/),
     mergeBase: named('the running side merge base', /^git merge-base origin\/main <running-head>$/),
     runningFlags: named('the running index flag read', /^git -C <running-worktree> ls-files -v$/),
-    liveStatus: named('the running worktree status read', /^git -c core\.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain --untracked-files=all$/),
-    resolves: named('the waiting card path check', /^git ls-tree --full-tree origin\/main -- <path>$/),
+    liveStatus: named('the running worktree status read', /^git -c core\.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain=v2 --untracked-files=all$/),
     carryFlags: named('the carry index flag read', /^git ls-files -v$/),
     carryStatus: named('the carry status read', /^git -c core\.fsmonitor=false --no-optional-locks status --porcelain --untracked-files=normal$/),
     rebuild: named('the trusted logged rebuild', /^node "\$FABRAIK_WORKFLOW_ROOT\/scripts\/run-log\.mjs" /),
@@ -2556,88 +2556,109 @@ function runOverlapCommand(fixture, command, fill, cwd, scenario = 'fixture') {
   return result.stdout.trim();
 }
 
-// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status reads
-// with the head read again, and each waiting path.
-function runStartCommands(fixture, commands, running, waitingPaths, scenario) {
+// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status
+// reads. Returns the trimmed output of the diffs and reads.
+function runStartCommands(fixture, commands, running, scenario) {
   const head = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
   const base = runOverlapCommand(fixture, commands.mergeBase, { 'running-head': head }, running, scenario);
   assert.equal(base, fixture.base, 'the running side must start at the fixture base');
-  for (const command of [commands.summary, commands.hunks, commands.names]) {
-    runOverlapCommand(fixture, command, { base, rev: head }, running, scenario);
-  }
-  for (const command of [commands.runningFlags, commands.liveStatus]) {
-    runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo, scenario);
-  }
-  const headAfter = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
-  assert.equal(headAfter, head, 'the running head must read the same after the status read');
-  for (const path of waitingPaths) runOverlapCommand(fixture, commands.resolves, { path }, fixture.repo, scenario);
+  const [summary, hunks, names] = [commands.summary, commands.hunks, commands.names]
+    .map((command) => runOverlapCommand(fixture, command, { base, rev: head }, running, scenario));
+  const [flags, status] = [commands.runningFlags, commands.liveStatus]
+    .map((command) => runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo, scenario));
+  return { summary, hunks, names, flags, status };
 }
+
+// The added and removed lines of a diff, its two file header lines left out.
+const changedLines = (diff) => diff.split('\n').filter((line) => /^(\+(?!\+\+ )|-(?!-- ))/.test(line));
 
 const editSource = (fixture, worktree, name, text) => {
   fixture.write(worktree, `src/${name}.md`, text);
   fixture.write(worktree, `${name}.md`, text);
 };
 
-// new behaviour
-test('the start-overlap commands run on a disjoint hash-only running job', () => {
+// existing behaviour
+test('the start-overlap commands show a job started in the same round has changed nothing', () => {
   const commands = overlapCommands();
   const fixture = overlapFixture();
-  const running = fixture.worktree('job/running-disjoint', fixture.base);
-  editSource(fixture, running, 'a', 'a, edited by the running job\n');
-  fixture.record(running);
-  fixture.commit(running, 'running job edits a');
-  runStartCommands(fixture, commands, running, ['src/b.md', 'b.md']);
+  const running = fixture.worktree('job/running-fresh', fixture.base);
+  const { summary, hunks, names, status } = runStartCommands(fixture, commands, running);
+  assert.deepEqual({ summary, hunks, names, status }, { summary: '', hunks: '', names: '', status: '' });
 });
 
-// new behaviour
-test('the start-overlap commands run on a running job sharing an authored source', () => {
+// existing behaviour
+test('the start-overlap commands name the authored source a running job shares', () => {
   const commands = overlapCommands();
   const fixture = overlapFixture();
   const running = fixture.worktree('job/running-shared', fixture.base);
   editSource(fixture, running, 'b', 'b, edited by the running job\n');
   fixture.record(running);
   fixture.commit(running, 'running job edits b');
-  runStartCommands(fixture, commands, running, ['src/b.md', 'b.md']);
+  const { summary, hunks, names, status } = runStartCommands(fixture, commands, running);
+  assert.deepEqual(names.split('\n'), [MANIFEST_FILE, 'b.md', 'src/b.md']);
+  assert.deepEqual({ summary, status }, { summary: '', status: '' });
+  const changed = changedLines(hunks);
+  assert.equal(changed.length, 2, hunks);
+  for (const line of changed) assert.match(line, /^[-+]\s+"sha256": "/);
+});
+
+// existing behaviour
+test('ANTI-REGRESSION: the start-overlap commands show structural manifest changes', () => {
+  const commands = overlapCommands();
+  const fixture = overlapFixture();
+  const hasChangedLines = (...lines) => ({ hunks }) => {
+    for (const line of lines) assert.ok(changedLines(hunks).includes(line), hunks);
+  };
+  const variants = {
+    'an added entry, an empty seatDefaults key and a pending value': [(worktree) => {
+      editSource(fixture, worktree, 'c', 'c\n');
+      fixture.editManifest(worktree, (manifest) => {
+        manifest.entries.push({ path: 'c.md', sha256: createHash('sha256').update('c\n').digest('hex') });
+        manifest.entries[0].sha256 = 'pending';
+        manifest.seatDefaults = {};
+      });
+    }, hasChangedLines('+      "path": "c.md",', '+  "seatDefaults": {}', '+      "sha256": "pending"')],
+    'manifest mode 100755': [(worktree) => {
+      chmodSync(join(worktree, MANIFEST_FILE), 0o755);
+      fixture.git(worktree, 'update-index', '--chmod=+x', MANIFEST_FILE);
+    }, ({ summary }) => assert.equal(summary, `mode change 100644 => 100755 ${MANIFEST_FILE}`)],
+    'an installed-only digest': [(worktree) => {
+      fixture.write(worktree, 'a.md', 'a, edited without its source\n');
+      fixture.record(worktree);
+    }, ({ names }) => assert.deepEqual(names.split('\n'), [MANIFEST_FILE, 'a.md'])],
+  };
+  Object.entries(variants).forEach(([label, [change, sign]], index) => {
+    const running = fixture.worktree(`job/running-structural-${index}`, fixture.base);
+    change(running);
+    fixture.commit(running, label);
+    sign(runStartCommands(fixture, commands, running, label));
+  });
 });
 
 // new behaviour
-test('ANTI-REGRESSION: the start-overlap commands run on structural manifest changes', () => {
+test('ANTI-REGRESSION: the start-overlap commands show uncommitted, mode and hidden running changes', () => {
   const commands = overlapCommands();
   const fixture = overlapFixture();
-  const variants = {
-    'an added entry': (worktree) => {
-      editSource(fixture, worktree, 'c', 'c\n');
-      fixture.editManifest(worktree, (manifest) => manifest.entries.push({ path: 'c.md', sha256: createHash('sha256').update('c\n').digest('hex') }));
-      return true;
-    },
-    'an empty seatDefaults key': (worktree) => {
-      fixture.editManifest(worktree, (manifest) => { manifest.seatDefaults = {}; });
-      return true;
-    },
-    'manifest mode 100755': (worktree) => {
-      chmodSync(join(worktree, MANIFEST_FILE), 0o755);
-      fixture.git(worktree, 'update-index', '--chmod=+x', MANIFEST_FILE);
-      return true;
-    },
-    'an installed-only digest': (worktree) => {
-      fixture.write(worktree, 'a.md', 'a, edited without its source\n');
-      fixture.record(worktree);
-      return true;
-    },
-    'a pending value': (worktree) => {
-      fixture.editManifest(worktree, (manifest) => { manifest.entries[0].sha256 = 'pending'; });
-      return true;
-    },
-    'an uncommitted manifest edit in the running worktree': (worktree) => {
-      fixture.editManifest(worktree, (manifest) => { manifest.entries[0].sha256 = OVERLAP_WRONG_DIGEST; });
-      return false;
-    },
-  };
-  Object.entries(variants).forEach(([label, change], index) => {
-    const running = fixture.worktree(`job/running-structural-${index}`, fixture.base);
-    if (change(running)) fixture.commit(running, label);
-    runStartCommands(fixture, commands, running, ['src/a.md', 'a.md'], label);
-  });
+  const running = fixture.worktree('job/running-dirty', fixture.base);
+  fixture.editManifest(running, (manifest) => { manifest.entries[0].sha256 = OVERLAP_WRONG_DIGEST; });
+  fixture.write(running, 'src/c.md', 'c\n');
+  fixture.git(running, 'update-index', '--chmod=+x', 'a.md');
+  chmodSync(join(running, 'b.md'), 0o755);
+  for (const [flag, name] of [['--assume-unchanged', 'src/a.md'], ['--skip-worktree', 'src/b.md']]) {
+    fixture.git(running, 'update-index', flag, name);
+    fixture.write(running, name, 'hidden edit\n');
+  }
+  const { flags, status } = runStartCommands(fixture, commands, running);
+  // Each tracked line is cut to its head, staged and disk modes and path. Git on Windows ignores disk modes: the disk-only
+  // change to b.md is not listed there, and the disk mode of a.md follows its staged one.
+  const modes = process.platform === 'win32'
+    ? ['100644 100755 100755 a.md']
+    : ['100644 100755 100644 a.md', '100644 100644 100755 b.md'];
+  assert.deepEqual(
+    status.split('\n').map((line) => line.replace(/^1 \S+ \S+ (\d+) (\d+) (\d+) \S+ \S+ /, '$1 $2 $3 ')),
+    [`100644 100644 100644 ${MANIFEST_FILE}`, ...modes, '? src/c.md'],
+  );
+  for (const line of ['h src/a.md', 'S src/b.md']) assert.ok(flags.split('\n').includes(line), flags);
 });
 
 // new behaviour
