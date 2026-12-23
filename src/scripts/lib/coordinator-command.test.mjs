@@ -1,4 +1,4 @@
-// coordinator-command.test.mjs: the coordinator command's bind readback, its chooser and its wake after a board move.
+// coordinator-command.test.mjs: the coordinator command's bind readback, its worker check's arguments, its chooser and its wake after a board move.
 // Fixtures shared with the other coordinator test files are in coordinator-fixtures.mjs.
 
 import test from 'node:test';
@@ -196,6 +196,34 @@ test('coordinator command refuses unknown arguments with exit 2', (t) => {
     assert.equal(refused.stdout, '');
   }
   assert.deepEqual(calls(), [], 'a refused command reaches neither git, herdr-app nor hc');
+});
+
+// new behaviour: card #608. Oracle: the plan's literal exit codes. The first run proves the arguments are recognised, so each refusal is of the
+// one word it changes. It runs outside the Home, so it stops before any worker call.
+test('check-worker recognises its arguments and refuses malformed ones before any call', (t) => {
+  const { root, calls, run } = wireFixture(t, { listing: () => ({ spaces: [] }) });
+  const words = (project, machine, home) => ['check-worker', '--project', project, '--machine', machine, '--home', home];
+  const recognised = run(words('enrolled', 'worker', '/srv/home'), {}, dirname(root));
+  assert.equal(recognised.status, 1, recognised.stdout + recognised.stderr);
+  const { cause, ...verdict } = JSON.parse(recognised.stdout);
+  assert.deepEqual(verdict, { machine: 'worker', project: 'enrolled', runtime: 'claude', ready: false, check: 'home' });
+  assert.ok(typeof cause === 'string' && cause !== '', recognised.stdout);
+  const before = calls();
+  assert.deepEqual(before.filter(({ tool }) => tool !== 'git'), []);
+  for (const args of [
+    ['check-worker', '--project', 'enrolled', '--machine', 'worker'],
+    ['check-worker', '--machine', 'worker', '--project', 'enrolled', '--home', '/srv/home'],
+    [...words('enrolled', 'worker', '/srv/home'), 'extra'],
+    words('enrolled\nother', 'worker', '/srv/home'),
+    ...['a/b', '-x'].map((machine) => words('enrolled', machine, '/srv/home')),
+    ...['relative', '/', '/a/../b', '/a/', '/a\nb'].map((home) => words('enrolled', 'worker', home)),
+  ]) {
+    const refused = run(args);
+    assert.equal(refused.status, 2, JSON.stringify(args));
+    assert.match(refused.stderr, /^usage: node scripts\/coordinator\.mjs .*\bcheck-worker --project\b/, JSON.stringify(args));
+    assert.equal(refused.stdout, '', JSON.stringify(args));
+  }
+  assert.deepEqual(calls(), before, 'a refused command reaches neither git, gh, herdr-app nor hc');
 });
 
 // new behaviour: the launch command refuses a malformed model, an unknown effort and a missing login before any call
