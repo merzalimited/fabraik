@@ -275,7 +275,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "c66f32079c220641e3c1f758a72b126a90f9654afe139dceee49efff4ed6b47f"
+      "sha256": "8bb6ae3a27d851cf0ad1ef607626f865a11f7f4b2ddd8fd1f3820022ac45ed32"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "c66f32079c220641e3c1f758a72b126a90f9654afe139dceee49efff4ed6b47f"
+      "sha256": "8bb6ae3a27d851cf0ad1ef607626f865a11f7f4b2ddd8fd1f3820022ac45ed32"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -2021,7 +2021,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "f7893525409d0e9f504f0088b9eed29e433d2e63599e200797a6c40fa1c69527"
+      "sha256": "a4e85e1e65e0eb2ea20492e2a6aac5817129c0cb0ac44f647aedb7d02e95e325"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

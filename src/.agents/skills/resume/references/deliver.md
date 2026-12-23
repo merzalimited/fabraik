@@ -158,15 +158,18 @@ source the side did not change, or output that cannot be read so, is a structura
     has one, and every file it has actually changed. For those, read
     `git -C <running-worktree> rev-parse HEAD` as `<running-head>`; then, inside that worktree,
     `git merge-base origin/main <running-head>` as `<base>` and the three diffs above from `<base>` to
-    `<running-head>`; then `git -C <running-worktree> ls-files -v` and
-    `git -c core.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain --untracked-files=all`;
-    then the head again. A job started this round with no worktree yet has changed nothing.
+    `<running-head>`; then `git -C <running-worktree> ls-files -v`,
+    `git -c core.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain --untracked-files=all` and
+    `git -c core.fsmonitor=false -C <running-worktree> --no-optional-locks diff --summary <base>`, which also shows an
+    uncommitted mode change; then the head again, and once more just before the waiting card starts. A job started this
+    round with no worktree yet has changed nothing.
   - **Hold the waiting card** when the sides share an authored file or a test; when either side is expected to add,
     remove, rename or reorder a manifest entry or change a file mode, a shared region or manifest metadata; when the
-    running job's committed manifest change is not hash-only; or when either side's scope is unsettled. Scope is
-    unsettled when the evidence does not show which files a side will change, a read fails, the head moves between
-    the two reads, `ls-files -v` prints a line whose tag is a lowercase letter or `S`, the status lists the manifest,
-    or the job's changes are on another machine and no pull request lists them.
+    running job's committed manifest change is not hash-only; when its status or that last summary shows a shared file
+    added, removed, renamed or changed in mode; or when either side's scope is unsettled. Scope is unsettled when the
+    evidence does not show which files a side will change, a read fails, the head moves between those reads,
+    `ls-files -v` prints a line whose tag is a lowercase letter or `S`, the status lists the manifest, or the job's
+    changes are on another machine.
   - **Otherwise** the manifest alone is no overlap and the card may start, in the same round included.
 - **Rebase carry.** With `<old-base>`, `<new-base>` and `<receipt-head>` from the rebase bullet of **Receipt reuse**,
   exclude the manifest from its path comparison only when the sides `<old-base>` to `<new-base>` and `<old-base>` to
