@@ -435,7 +435,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "17135d1682a52f20c16d556e3f528813547ce86ddb10d6bc8139ff9113d84cdb"
+      "sha256": "255dd622bd46135070e3053df3f73480aaad9c79f79322da97b532908cc48d2c"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -1115,7 +1115,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "17135d1682a52f20c16d556e3f528813547ce86ddb10d6bc8139ff9113d84cdb"
+      "sha256": "255dd622bd46135070e3053df3f73480aaad9c79f79322da97b532908cc48d2c"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
