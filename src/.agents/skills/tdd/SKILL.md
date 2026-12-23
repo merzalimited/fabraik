@@ -187,10 +187,10 @@ through `node scripts/run-log.mjs` so a script writes its exit code, and the pul
 checks the local strategy leaves to the pre-push hook on the direct route are the exception: the landed push is their
 evidence, and the hook's output is never quoted as a receipt.
 
-A receipt of a plain `node --test` run, or of an `--exact-test` Vitest, Playwright or `supabase test db` pgTAP run in the form the local testing strategy gives, also carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the
+A receipt of a plain `node --test` run, or of an `--exact-test` Vitest, Playwright, `supabase test db` pgTAP or `cargo test` run in the form the local testing strategy gives, also carries a `tests=` field: `unread`, or an encoded, paste-safe summary of the
 totals and every test that did not pass, opaque to the handoff scans. For a Node, Vitest or Playwright run, the failure code and first message line of each
 such test go only to an indented `reasons:` line under the receipt in the run log, which is never pasted into a
-handoff, a pull request or other published text; a pgTAP run writes no `reasons:` line.
+handoff, a pull request or other published text; a pgTAP or `cargo test` run writes no `reasons:` line.
 
 Every receipt ends `head=<H> tree=<T> diff=<D>`. `D` fingerprints the uncommitted changes, staged or not, and untracked
 files by content, with ignored files excluded: `none` for a clean tree, `unknown` when the state or the repository

@@ -71,12 +71,28 @@ document is the one authority for the fail-loud invocation rule.
    exit 0 or exactly one failure, the named assertion, under exit 1; otherwise, or when the output passes 1 MiB, the
    receipt reads `tests=unread`. A database or runner that fails before printing that run reads `tests=unread` too; run
    the command directly to see why. Supabase command line 3.7.0 with its pg_prove 3.36 image on Linux is the verified
-   form. The refusal, unread and pre-review rules above for Vitest apply to pgTAP alike. Select any other runner's tests
-   with its native exact selector and check the
-   selection yourself: zero, missing, skipped, or unintended tests make the evidence
-   incomplete and fail verification. Report each intended test's actual result. Whether a `strict-tdd` red run that
-   selected unintended tests still shows its red came first is a question for the chronology audit in `resume`, never a
-   discrimination proof. Keep individual
+   form. The refusal, unread and pre-review rules above for Vitest apply to pgTAP alike. Select one Rust test of the
+   default libtest harness with exactly `node scripts/run-log.mjs --exact-test "<path>" <label> -- cargo test --locked
+   --package <name> --lib -- --exact <path>`: `<path>` is the test's full module path, such as `tests::adds_one`, and is
+   also the title. `--package <name>`, no pattern, is always required, because a workspace's default package can change
+   between runs and the red could then come from another package. In place of `--lib`, which selects the library's own
+   tests, name one other target with `--bin <name>` or `--test <name>`, no pattern: exactly one is required, so with the
+   package named every receipt of a mutation comes from the same test binary. `cargo` may be followed by `+<toolchain>`,
+   `--locked` may be left out, `--manifest-path <path>` may stand straight before `--package`, and `--ignored` may come
+   last for a test marked `#[ignore]`; no other word or order is accepted, a filter before `--` included. Run-log shows
+   cargo's error output as it comes and its standard output once the command ends, and records the test's outcome only
+   when that output is one whole libtest run in which exactly that one test ran, and passed under exit 0 or failed under
+   exit 101. A compile failure, no test, an ignored test, text printed around or imitating libtest's own lines, or
+   output over 1 MiB reads `tests=unread`. Cargo 1.98.1 on Linux is the verified form. The refusal, unread and
+   pre-review rules above for Vitest apply to cargo alike. Those are the runners whose outcomes run-log reads: `node
+   --test`, Vitest, Playwright, pgTAP through the Supabase command line, and libtest through `cargo test`. Any other
+   runner's receipt reads `tests=unread`, and pre-review refuses its red run by name as an unsupported runner. For a
+   Vitest, Playwright, pgTAP or cargo red run outside its form, pre-review says instead that run-log reads that runner
+   only under `--exact-test`. Select any other runner's tests with its native exact selector and check the selection
+   yourself: zero, missing, skipped, or unintended
+   tests make the evidence incomplete and fail verification. Report each intended test's actual result. Whether a
+   `strict-tdd` red run that selected unintended tests still shows its red came first is a question for the chronology
+   audit in `resume`, never a discrimination proof. Keep individual
    diagnostic runs where needed. Grouped evidence follows the per-claim red-then-green cycle in `strict-tdd`: use
    the smallest focused set of cases needed to expose one coherent claim, which may contain related material
    behaviours or cases, as the `tdd` skill defines. Invoke fail-loud scripts directly: their own exit status is

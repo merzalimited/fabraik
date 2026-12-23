@@ -61,22 +61,70 @@ function pgTapRun(argv) {
   return { file };
 }
 
-// The one-test command run-log reads outcomes from under --exact-test: a vitestRun, playwrightRun or pgTapRun command,
-// with its runner named; else null.
-/** @returns {{ runner: 'Vitest', file: string } | { runner: 'Playwright', file: string, reporterAt: number, project: string | null } | { runner: 'pgTAP', file: string } | null} */
+// A cargo package or target name: a leading letter, digit or `_` refuses option words, and no other character allows a
+// glob.
+const CARGO_NAME = /^\w[\w-]*$/;
+
+// `{ file, test }` for the one cargo form run-log reads outcomes from, the whole word list being exactly `cargo`,
+// optionally `+<toolchain>`, `test`, optionally `--locked`, optionally `--manifest-path <path>`, `--package <name>`, one
+// of `--lib`, `--bin <name>` or `--test <name>`, `--`, `--exact`, the test's path and optionally `--ignored`, no word
+// holding a control character; else null. One package and one target make a whole run one libtest block of one test
+// binary, and naming the package keeps a workspace's default members from choosing it. `file` is the manifest as
+// written, or `Cargo.toml`.
+function cargoRun(argv) {
+  if (argv.some((word) => /\p{Cc}/u.test(word))) return null;
+  let at = 0;
+  if (argv[at++] !== 'cargo') return null;
+  if (/^\+./.test(argv[at])) at++;
+  if (argv[at++] !== 'test') return null;
+  if (argv[at] === '--locked') at++;
+  let file = 'Cargo.toml';
+  if (argv[at] === '--manifest-path') {
+    file = argv[at + 1];
+    if (!file || file.startsWith('-')) return null;
+    at += 2;
+  }
+  if (argv[at] !== '--package' || !CARGO_NAME.test(argv[at + 1] ?? '')) return null;
+  at += 2;
+  if (argv[at] === '--lib') at++;
+  else if ((argv[at] === '--bin' || argv[at] === '--test') && CARGO_NAME.test(argv[at + 1] ?? '')) at += 2;
+  else return null;
+  const [separator, exact, test, ignored, ...rest] = argv.slice(at);
+  if (separator !== '--' || exact !== '--exact' || !test || test.startsWith('-') || /\s/.test(test) ||
+      (ignored !== undefined && ignored !== '--ignored') || rest.length) return null;
+  return { file, test };
+}
+
+// The one-test command run-log reads outcomes from under --exact-test: a vitestRun, playwrightRun, pgTapRun or cargoRun
+// command, with its runner named; else null.
+/** @returns {{ runner: 'Vitest', file: string } | { runner: 'Playwright', file: string, reporterAt: number, project: string | null } | { runner: 'pgTAP', file: string } | { runner: 'cargo test', file: string, test: string } | null} */
 export function singleTestRun(argv) {
   const vitest = vitestRun(argv);
   if (vitest) return { runner: 'Vitest', file: vitest.file };
   const playwright = playwrightRun(argv);
   if (playwright) return { runner: 'Playwright', ...playwright };
   const pgTap = pgTapRun(argv);
-  return pgTap && { runner: 'pgTAP', file: pgTap.file };
+  if (pgTap) return { runner: 'pgTAP', file: pgTap.file };
+  const cargo = cargoRun(argv);
+  return cargo && { runner: 'cargo test', ...cargo };
 }
 
-// The runner a command's unread outcomes are named after: the program, or the one `npx` runs, so any Vitest command
-// reads `vitest`.
+// The runner a command's unread outcomes are named after: the program, or the one `npx` runs, after any `--yes` or `-y`,
+// so any Vitest command reads `vitest`. Another npx option can take a value, so `npx` itself is then the runner.
 export function unreadRunner(argv) {
-  return basename((/^npx$/i.test(argv[0]) && argv[1]) || argv[0]);
+  if (!/^npx$/i.test(argv[0])) return basename(argv[0]);
+  const program = argv.slice(1).find((word) => word !== '--yes' && word !== '-y');
+  return program && !program.startsWith('-') ? basename(program) : 'npx';
+}
+
+// The programs whose outcomes run-log reads under --exact-test.
+const READ_RUNNERS = ['vitest', 'playwright', PGTAP_COMMAND.split(' ')[0], 'cargo'];
+
+// Why the red run of a command that is not Node, outside a single-test form, has unread outcomes.
+export function unreadCause(argv) {
+  const runner = unreadRunner(argv);
+  return READ_RUNNERS.includes(runner) ? `run-log reads ${runner} only under --exact-test, in a supported form` :
+    `${runner} is an unsupported runner, whose outcomes run-log does not read`;
 }
 
 const VITEST_OUTCOMES = { passed: 'pass', failed: 'fail', skipped: 'skip', pending: 'cancelled' };
@@ -177,13 +225,22 @@ export function outcomeSummaryProblem(summary, columns) {
   return null;
 }
 
+// Whether `summary` is `total` passes under exactly `exit 0`, or one of them failed, as `row`, under exactly `failExit`.
+function passOrOneFail(summary, outcome, total, failExit, row) {
+  const passed = { pass: total, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
+  const recorded = JSON.stringify(summary);
+  return (outcome === 'exit 0' && recorded === JSON.stringify(passed)) ||
+    (outcome === failExit && recorded === JSON.stringify({ ...passed, pass: total - 1, fail: 1, notPassed: [row] }));
+}
+
 // Whether outcomes ending with `exact` are exactly the pass of that one test, or its fail when `outcome` is not `exit 0`.
 // A Playwright `exact` must also be the command's file, a fullName joining its suites and name, and the project the
 // command names, compared as Playwright matches project names, under an outcome that is an exit code. A pgTAP `exact`,
 // `[file, name, fullName, nesting, number, plan]`, must be the command's file, a name run-log can write (nonblank, with
 // no `#`, control character or line separator) equal to its fullName, nesting 0 and an assertion number within the
 // plan, over the plan's passes under exactly `exit 0` or that one assertion's fail and the other passes under exactly
-// `exit 1`.
+// `exit 1`. A cargo test `exact` must be the command's manifest, its test path as name and fullName and nesting 0, over
+// one pass under exactly `exit 0` or that test's fail under exactly `exit 101`.
 function exactOutcomes({ exact, ...summary }, outcome, single) {
   if (single.runner === 'pgTAP') {
     if (!Array.isArray(exact) || exact.length !== 6) return false;
@@ -192,10 +249,11 @@ function exactOutcomes({ exact, ...summary }, outcome, single) {
     if (file !== single.file || typeof name !== 'string' || !name.trim() || /[#\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(name) ||
         name !== fullName || nesting !== 0 || !Number.isSafeInteger(plan) ||
         !Number.isSafeInteger(number) || number < 1 || number > plan) return false;
-    const passed = { pass: plan, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
-    const recorded = JSON.stringify(summary);
-    return (outcome === 'exit 0' && recorded === JSON.stringify(passed)) ||
-      (outcome === 'exit 1' && recorded === JSON.stringify({ ...passed, pass: plan - 1, fail: 1, notPassed: [[file, name, 0, 'fail']] }));
+    return passOrOneFail(summary, outcome, plan, 'exit 1', [file, name, 0, 'fail']);
+  }
+  if (single.runner === 'cargo test') {
+    return JSON.stringify(exact) === JSON.stringify([single.file, single.test, single.test, 0]) &&
+      passOrOneFail(summary, outcome, 1, 'exit 101', [single.file, single.test, 0, 'fail']);
   }
   const playwright = single.runner === 'Playwright';
   if (!Array.isArray(exact) || exact.length !== (playwright ? 7 : 4) || !exact.slice(0, 3).every((value) => typeof value === 'string') ||
@@ -218,9 +276,10 @@ const UNKNOWN_SCOPE_TRAILER_RE = / \| scope=unknown \| (?=head=\S+ tree=\S+ diff
 // `tests` is null for a receipt without the field, `"unread"`, or the decoded outcomes. A timed-out receipt must carry
 // `tests=unread`: the logger reads no outcomes from a command it ended, so any other form was not written by it.
 // Only a singleTestRun command's outcomes may end with `exact`, `[file, name, fullName, nesting]` for Vitest,
-// `[file, name, fullName, nesting, projectId, suites, projectName]` for Playwright and
-// `[file, name, fullName, nesting, number, plan]` for pgTAP; a Vitest or Playwright `exact` must then be the pass or,
-// unless the exit was 0, the fail of that one test, and a pgTAP `exact` one of the two shapes exactOutcomes names.
+// `[file, name, fullName, nesting, projectId, suites, projectName]` for Playwright,
+// `[file, name, fullName, nesting, number, plan]` for pgTAP and `[file, path, path, 0]` for cargo test; a Vitest or
+// Playwright `exact` must then be the pass or, unless the exit was 0, the fail of that one test, and a pgTAP or cargo
+// test `exact` one of the two shapes exactOutcomes names.
 export function parseReceipt(line) {
   const receipt = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z) \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=(\S+) tree=(\S+) diff=(\S+)$/.exec(line);
   if (!receipt) return null;

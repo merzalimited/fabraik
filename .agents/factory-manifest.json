@@ -435,7 +435,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "17135d1682a52f20c16d556e3f528813547ce86ddb10d6bc8139ff9113d84cdb"
+      "sha256": "255dd622bd46135070e3053df3f73480aaad9c79f79322da97b532908cc48d2c"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -1115,7 +1115,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "17135d1682a52f20c16d556e3f528813547ce86ddb10d6bc8139ff9113d84cdb"
+      "sha256": "255dd622bd46135070e3053df3f73480aaad9c79f79322da97b532908cc48d2c"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1489,11 +1489,11 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "fbcdf648a6b0999fd017292d1e38c9742226e1b468ab376ba97e4d6ddc36cc93"
+      "sha256": "edc526168e15545c0165565726efb5882017eedae7b482d9b05b8e78c5d6515f"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "53dcf53ca1ea4bfda7cae93bdcc7ebd5445f85f6a9d22c9f79ac38b1ac57bfcf"
+      "sha256": "a2abc7f1818ef41488f2f091bc3a43189dfd452e09d6e3b0cdb2bcf0a6e06b9b"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1937,7 +1937,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "7cc741f0a1c862bb403a3ce7a9bf30c3dcdced0d2c7cf952aec9c37ba6d27951"
+      "sha256": "a830aea1a42eadf76ba51f3755d13fd7bd8f1fa68ab90bcc3f4d9c4b6c691058"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -1949,7 +1949,7 @@
     },
     {
       "path": "scripts/lib/run-receipt.mjs",
-      "sha256": "3afbabae02a0dbf7e5a9888ae2adae421f0ab830bb78a3fd386d6f7c929113d3"
+      "sha256": "2f5a0ac5342cef7d639455c080942c8713629851e1b61e23b0f81aa23aca65b9"
     },
     {
       "path": "scripts/lib/runtimes.mjs",
@@ -2063,7 +2063,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "08a18e3564e1147d0f2e7924ecdbb15b887124c3c1e9de8baa2e028b1a48b84c"
+      "sha256": "f916192e6e2ede46d9bb7adaf09dd0805d130fcb2c592aa383d1e4ffddea2dbd"
     },
     {
       "path": "scripts/settings.mjs",

@@ -123,7 +123,7 @@ summary's keys appear in this order, and a key with no value is left out:
 | `elapsedMs` | A non-negative safe integer, the run's elapsed milliseconds rounded | Always |
 | `command` | The command's own outcome: an integer from 0 to 4294967295, `killed`, `spawn-failed` or `timed-out` | Always |
 | `receipt` | The exit code the receipt line records, `killed`, `spawn-failed`, `timed-out`, or `not-written` when run-log appended no receipt line | Always |
-| `tests` | An object of `pass`, `skip`, `todo`, `cancelled` and `fail`, in that order, each a non-negative safe integer | Only when the outcomes were read, which needs a plain `node --test` command or an `--exact-test` Vitest, Playwright or Supabase pgTAP run in the form `docs/TESTING-STRATEGY.md` gives |
+| `tests` | An object of `pass`, `skip`, `todo`, `cancelled` and `fail`, in that order, each a non-negative safe integer | Only when the outcomes were read, which needs a plain `node --test` command or an `--exact-test` Vitest, Playwright, Supabase pgTAP or `cargo test` run in the form `docs/TESTING-STRATEGY.md` gives |
 | `head` | The commit before the run, 40 lower-case hex characters | When known |
 | `diff` | `none`, or the fingerprint of the uncommitted changes before the run, 16 lower-case hex characters | When known |
 | `evidence` | The first 16 lower-case hex characters of the SHA-256 of the receipt line | Unless `receipt` is `not-written` |
@@ -250,7 +250,7 @@ The records show less than the whole job:
   describes these defences and does not claim a test of each.
 - A run interrupted before its command starts, or a run-log crash, records no `check`.
 - `receipt` can show a written line while run-log exits 1 because printing that line failed.
-- `tests` covers only plain `node --test` runs and `--exact-test` Vitest, Playwright and Supabase pgTAP runs.
+- `tests` covers only plain `node --test` runs and `--exact-test` Vitest, Playwright, Supabase pgTAP and `cargo test` runs.
 
 ## Next steps
 
