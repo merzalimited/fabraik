@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
-      "sha256": "420763a793832caa247fda7be85831eba139bda1968685d4524238e26773d63e"
+      "sha256": "96962fd7e6b62762cf71c4605a013ba9865e66203d13ccdfa0c286bc9ebd0d6d"
     },
     {
       "path": "scripts/lib/doc-lint-citations.mjs",
