@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "b71c558fc834c25d99d69d38a3eb88cb0be39b581336e03b4b17d90290a7ea28"
+      "sha256": "ec30c75134e4d065a521afe5d265b7c9821c4da286c78f6ec0637e9a8f113f1d"
     },
     {
       "path": "scripts/light-shadow.mjs",

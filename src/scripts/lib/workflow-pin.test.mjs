@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -718,6 +718,71 @@ test("ANTI-REGRESSION: drift ignores CRLF line endings from Git's checkout and s
   assert.deepEqual(drift(extraCarriageReturn), [PIN_MODULE], 'an extra carriage return before CRLF in the pinned blob is drift');
 });
 
+// new behaviour: each runtime's jobs share their own files with the root checkout. The paths are written out by hand, so a
+// member dropped from or added to the module's set fails here. Drift takes each change alone; the drain takes them all in
+// one commit, since it reads git several times per path. Cost: one repository, two commits and a few hundred short git reads.
+test('25 Codex drift and the drain follow CODEX_SHARED_CONTRACTS and leave the Claude set unchanged', { skip: OFF_LINUX }, (t) => {
+  const codex = [
+    '.codex/hooks.json',
+    '.codex/hooks/block-unsafe-git.mjs',
+    '.codex/hooks/check-builder-handoff.mjs',
+    '.codex/hooks/owner-menu.mjs',
+    '.codex/hooks/record-factory-dispatch.mjs',
+    '.codex/hooks/verify-green.sh',
+    'scripts/lib/workflow-pin.mjs',
+    'scripts/lib/process-inspection.mjs',
+    'scripts/lib/delivery-lane-contract.test.mjs',
+  ];
+  const claude = ['.claude/settings.json', 'scripts/lib/workflow-pin.mjs', 'scripts/lib/delivery-lane-contract.test.mjs'];
+  // The marker counts for the drain alone, and the guard's own module for neither.
+  const marker = 'scripts/lib/workflow-capabilities.json';
+  const paths = [...new Set([...codex, ...claude, marker, 'scripts/lib/unsafe-git.mjs'])];
+
+  const root = repository(t);
+  const write = (path, changed) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    if (path.endsWith('.json')) writeFileSync(join(root, path), JSON.stringify({ hooks: changed ? { Stop: [] } : {} }));
+    else writeFileSync(join(root, path), changed ? 'two\n' : 'one\n');
+  };
+  const committed = (name, changed) => {
+    for (const path of paths) write(path, changed);
+    git(root, 'add', '--all');
+    git(root, 'commit', '-m', name);
+    return git(root, 'rev-parse', 'HEAD');
+  };
+  const before = committed('before', false);
+
+  const drift = (runtime) => {
+    const options = { cwd: root, commit: before, root, runtime };
+    return pin.workflowDrift(options);
+  };
+  assert.deepEqual({ codex: drift('codex'), claude: drift('claude') }, { codex: [], claude: [] });
+  const drifted = {};
+  for (const path of paths) {
+    write(path, true);
+    drifted[path] = { codex: drift('codex'), claude: drift('claude') };
+    write(path, false);
+  }
+
+  const after = committed('after', true);
+  const drain = (to, runtimes) => {
+    const options = { cwd: root, from: before, to, runtimes };
+    return pin.contractChanges(options).sort();
+  };
+  const drained = { unchanged: drain(before, ['claude', 'codex']), codex: drain(after, ['codex']), claude: drain(after, ['claude']), both: drain(after, ['claude', 'codex']) };
+
+  const named = (path, set) => (set.includes(path) ? [path] : []);
+  assert.deepStrictEqual({ drifted, drained }, {
+    drifted: Object.fromEntries(paths.map((path) => [path, { codex: named(path, codex), claude: named(path, claude) }])),
+    drained: {
+      unchanged: [],
+      codex: [...codex, marker].sort(),
+      claude: [...claude, marker].sort(),
+      both: [...codex, '.claude/settings.json', marker].sort(),
+    },
+  });
+});
+
 test('workflow pin: allows drift only for the exact one-argument watcher cleanup', () => {
   assert.equal(pin.watchDriftAllowed(['962']), true);
   for (const args of [['--hold-delivery'], ['--delivery-ready'], ['--delivery-pr'], ['962', '--held-delivery'], ['962', 'extra'], []]) {
@@ -766,6 +831,52 @@ test('workflow pin: refuses a non-canonical or missing pin', { skip: OFF_LINUX }
     writeFileSync(join(cwd, PIN_MODULE), Buffer.concat([blob(cwd, `${commitId}:${PIN_MODULE}`), Buffer.from('// changed\n')]));
     refusesPin({ ...pinned, drift: true }, PIN_MODULE);
     pin.verifyJobPin({ ...pinned, drift: false });
+  } finally {
+    writable(store);
+  }
+});
+
+// new behaviour: every row names the same intact snapshot, which the Claude column proves, so a Codex refusal can only come
+// from how the path is spelled or from a link standing at it. Cost: one repository, one snapshot and ten verifications.
+test('ANTI-REGRESSION: 25 a Codex pin is accepted only at its exact canonical path', { skip: OFF_LINUX }, (t) => {
+  const cwd = repository(t);
+  const commitId = contracts(cwd);
+  const store = join(git(cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow');
+  const canonical = join(store, commitId);
+  const outcome = (root, runtime) => {
+    const options = { env: { FABRAIK_WORKFLOW_ROOT: root }, cwd, drift: false, runtime };
+    try {
+      pin.verifyJobPin(options);
+      return 'accepted';
+    } catch (error) {
+      const { message } = /** @type {Error} */ (error);
+      return message.includes(root) ? 'refused' : message;
+    }
+  };
+  const outcomes = (root) => ({ codex: outcome(root, 'codex'), claude: outcome(root, 'claude') });
+  try {
+    pin.repairWorkflowSnapshot({ cwd, commit: commitId });
+    // The alias keeps the commit as its last component, so only the link tells it from the canonical path.
+    const alias = join(dirname(cwd), 'alias', commitId);
+    mkdirSync(dirname(alias));
+    symlinkSync(canonical, alias);
+    /** @type {Record<string, { codex: string, claude: string }>} */
+    const observed = {
+      canonical: outcomes(canonical),
+      linkAlias: outcomes(alias),
+      parentComponent: outcomes(`${store}/../fabraik-workflow/${commitId}`),
+      doubledSlash: outcomes(`${store}//${commitId}`),
+    };
+    renameSync(canonical, `${canonical}.moved`);
+    symlinkSync(`${canonical}.moved`, canonical);
+    observed.linkAtCanonical = outcomes(canonical);
+    assert.deepStrictEqual(observed, {
+      canonical: { codex: 'accepted', claude: 'accepted' },
+      linkAlias: { codex: 'refused', claude: 'accepted' },
+      parentComponent: { codex: 'refused', claude: 'accepted' },
+      doubledSlash: { codex: 'refused', claude: 'accepted' },
+      linkAtCanonical: { codex: 'refused', claude: 'accepted' },
+    });
   } finally {
     writable(store);
   }
