@@ -811,7 +811,7 @@ function homeStartup({ projects, root, env, machine, runEnvironment }) {
   if (present(files.file) && readFileSync(files.file, 'utf8').split('\n')[0] !== HOME_UNIT_MARKER) {
     throw refusal(`${quote(files.file)} was not written by herdr-setup`, 'move it aside, then rerun herdr-setup');
   }
-  const listed = projectsFromListBytes(readFileSync(join(root, '.agents', 'home-projects.json'), 'utf8'), (cause) => new Error(cause));
+  const listed = projectsFromListBytes(readFileSync(join(root, '.agents', 'home-projects.json'), 'utf8'), (cause) => new Error(cause), root);
   for (const { root: path } of projects) {
     const other = listed.find((entry) => entry.path !== path && projectUnitName(entry.path) === projectUnitName(path));
     if (other) throw refusal(`${path} and ${other.path} share the unit name ${projectUnitName(path)}`, 'rename one clone folder, then rerun herdr-setup');

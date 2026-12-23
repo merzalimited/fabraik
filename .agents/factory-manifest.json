@@ -291,7 +291,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "1f6675858c11c5f3d1dffd920bc345900a83cbbe9d1446cd7097623a8de95ac1"
+      "sha256": "722f87adb9d19823eb4b512e11b42b7a9197846a5ad4f80d3661dc18607440d5"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "bbae7657faf380208e302a26efd1aa5e2a282729af16a2ed4a9aa78ae04c6eaa"
+      "sha256": "c67654c2769ef1e5497219a6b5faab3b3f859ab74ef0b961341677324ece6fb8"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "e423d9f89e8b892754499dafc8cbf9f377cf62867ea2524e6bd7c52e170dd12e"
+      "sha256": "60d1c40e1b72b80c971c74790fd5c139845d6fb8c0dce9773e7c9b00eb84b8f4"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -971,7 +971,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "1f6675858c11c5f3d1dffd920bc345900a83cbbe9d1446cd7097623a8de95ac1"
+      "sha256": "722f87adb9d19823eb4b512e11b42b7a9197846a5ad4f80d3661dc18607440d5"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "bbae7657faf380208e302a26efd1aa5e2a282729af16a2ed4a9aa78ae04c6eaa"
+      "sha256": "c67654c2769ef1e5497219a6b5faab3b3f859ab74ef0b961341677324ece6fb8"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1107,7 +1107,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "e423d9f89e8b892754499dafc8cbf9f377cf62867ea2524e6bd7c52e170dd12e"
+      "sha256": "60d1c40e1b72b80c971c74790fd5c139845d6fb8c0dce9773e7c9b00eb84b8f4"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "bcfd71ae6ec16b75f1ad3ce8abdfad0d3a52b3463e542ccb24d9f62456e92b95"
+      "sha256": "1e5619346c8c87c80e78da9ea82850c51e8f7f2acfc366e1c3b4a29917dc008c"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "afe8cfb76279584a2a634acf49811df54088163458269df0740db2f3053c8ae7"
+      "sha256": "6bf6801258d3d55db992454c7aebba778a88c5e9be95b76e718fdc9ca6560f53"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "70c7bb425c5651e83f7c72cd013d1f0d35a02a959e4a85e46d863709fb1f122a"
+      "sha256": "3697b73ec0b466eb42b57097df6000d3bf5d20016f0a67b1cc36cbf491d3bd7c"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",

@@ -308,7 +308,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   // The coordinator's reads take the platform as Node names it.
   const nodePlatform = /** @type {NodeJS.Platform} */ (platform);
   try {
-    const projects = coordinator.committedCoordinatedProjects(git, c0);
+    const projects = coordinator.committedCoordinatedProjects(git, c0, root);
     if (projects.length === 0) return activate();
     const { herdrCommand } = await import('../../src/scripts/lib/board-claim.mjs');
     const job = await coordinator.firstProjectJob({ hc: hc ?? herdrCommand('hc', 5_000), spaces: await coordinator.listSpaces(herdrApp ?? herdrCommand('herdr-app', 5_000)), projects, platform: nodePlatform });

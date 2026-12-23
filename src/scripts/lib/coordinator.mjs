@@ -3468,8 +3468,9 @@ function treeEntry(git, commit, path) {
 }
 
 // The coordinated projects of the home list committed at `commit`, `[]` only where Git lists no `.agents` or no list in
-// it. `.agents` must be a folder and the list a regular file that passes the home list's whole validation.
-export function committedCoordinatedProjects(git, commit) {
+// it. `.agents` must be a folder and the list a regular file that passes the home list's whole validation. A
+// `projects/<name>` path resolves under the home at `home`.
+export function committedCoordinatedProjects(git, commit, home) {
   const refuse = (cause) => new Error(`${commit}:${HOME_PROJECT_LIST}: ${cause}`);
   const agents = treeEntry(git, commit, '.agents');
   if (agents === undefined) return [];
@@ -3477,7 +3478,7 @@ export function committedCoordinatedProjects(git, commit) {
   const list = treeEntry(git, commit, HOME_PROJECT_LIST);
   if (list === undefined) return [];
   if (!['100644', '100755'].includes(list.mode) || list.type !== 'blob') throw refuse('the list is not a regular file');
-  return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse).filter((entry) => entry.coordinated === true);
+  return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse, home).filter((entry) => entry.coordinated === true);
 }
 
 // The fields of a coordinated home list entry that place and identify its project, as checkEntry in home-project.mjs
@@ -3530,8 +3531,8 @@ export function deliveryLaneHold(lane, laneChanged) {
 // `lane` and `laneHold` expose the reads it cached for the locked recheck. `verified` is passed to deliveryLaneRecords.
 // `ownerGit`, bound to the repository that owns the root's workflow versions, `git` unless a home owns them, reads each
 // pinned version's comparison, from the pin to that repository's fetched main; `ownerGitDir` exposes its git directory.
-/** @param {{ git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
-function rootDrain({ git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }) {
+/** @param {{ root: string, git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
+function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }) {
   let gitDir;
   let ownerGitDir;
   let localChanges;
@@ -3539,7 +3540,7 @@ function rootDrain({ git, ownerGit = git, gh, deliveryState, verified, hc, herdr
   let spaces;
   const lists = new Map();
   const listAt = (commit) => {
-    if (!lists.has(commit)) lists.set(commit, committedCoordinatedProjects(git, commit));
+    if (!lists.has(commit)) lists.set(commit, committedCoordinatedProjects(git, commit, root));
     return lists.get(commit);
   };
   const held = (reason) => ({ code: 7, reason });
@@ -3617,7 +3618,7 @@ async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, 
     const records = here.length
       ? await rootJobActivity({ hc, space: here[0].id, root, worktrees: registeredWorktrees(root, git, platform), platform, store: storeOf(ownerGit, platform), proveCodexProcess })
       : { pins: new Map() };
-    return await rootDrain({ git, ownerGit, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
+    return await rootDrain({ root, git, ownerGit, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
   } catch (error) {
     return { code: 1, reason: reasonOf(error) };
   }
@@ -3701,7 +3702,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const holdTerminal = (address) => hold(`a live job or worktree holder is running in terminal ${address}.`);
       const holdJob = ({ address, reason }) => hold(`the live job in terminal ${address} is running: ${reason}.`);
       const holdProject = (name, { address, reason }) => hold(`a live job of project ${name} is running in terminal ${address}${reason ? `: ${reason}` : ''}.`);
-      const drain = rootDrain({ git, ownerGit, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid });
+      const drain = rootDrain({ root, git, ownerGit, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid });
       // A settling job's version must declare that its code supports a root that moves under it.
       const settlementHold = (settling) => {
         try {

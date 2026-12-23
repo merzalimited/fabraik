@@ -352,7 +352,10 @@ file or git setting. Install the home exactly as sections 1 to 3 and
    owner is an organisation, create the board first, since init creates boards only for personal accounts.
 2. After the install merges, add the file `home-projects.json` to the home's `.agents` folder. It holds one entry per project: its clone path, its
    GitHub repository, its board, and its `repositoryId`. Clone each project to `projects/<name>` under the home, with
-   `<name>` made only of letters, digits, `.`, `_` and `-`. Run `node scripts/coordinator.mjs check-enrollment --project
+   `<name>` made only of letters, digits, `.`, `_` and `-`. Record its `path` as `projects/<name>`, which resolves
+   under the home on each machine; an absolute path still works on one machine. Convert an existing absolute entry only
+   once the home runs a release that accepts this form and no job from an earlier release is live or retained, because
+   an earlier release refuses the whole list. Run `node scripts/coordinator.mjs check-enrollment --project
    <name>`, which prints the `repositoryId` to record and runs its `Card kinds` check, which passes valid kinds, fails naming the cause and warns where the entry's `cardKinds` is ignored. The project declares them in its own `.agents/card-kinds.json`, which Home reads from the clone's fetched `origin/main`; an entry's `cardKinds` (`labels` for the five card kinds and, for an organisation project using native issue types, `types`) is a fallback only, for a project whose fetched main holds no such file. [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md) gives the
    format in its paragraph beginning "A home, the repository whose operating root". An entry marked
    `"coordinated": true` has its jobs started and followed by the one coordinator that runs from the home. The project

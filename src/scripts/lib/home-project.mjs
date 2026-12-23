@@ -67,7 +67,7 @@ function readList(home, listPath, refuse, parse = projectsFromListBytes) {
     if (stat.isSymbolicLink()) throw refuse(`${path} is a symbolic link, so ${home} is not a home`);
     if (!stat[regular]()) throw refuse(`${home} is not a home: ${path} is not a ${regular === 'isFile' ? 'file' : 'folder'}`);
   }
-  return parse(readFileSync(listPath, 'utf8'), refuse);
+  return parse(readFileSync(listPath, 'utf8'), refuse, home);
 }
 
 /** @typedef {{ labels: Record<string, string>, types?: Record<string, string> }} CardKinds */
@@ -76,13 +76,15 @@ function readList(home, listPath, refuse, parse = projectsFromListBytes) {
 /**
  * The projects of a home list whose UTF-8 text is `bytes`, read from the file or from a commit. It must be an object whose
  * `projects` is an array of entries that each keep the home-job contract, name each project and real path once, and give
- * no two coordinated clones one project key; otherwise this throws `refuse(cause)`.
+ * no two coordinated clones one project key; otherwise this throws `refuse(cause)`. An entry whose path is
+ * `projects/<name>` is returned with that folder under `home`, the home the list is read for.
  * @param {string} bytes
  * @param {(cause: string) => Error} refuse
+ * @param {string} home
  * @returns {HomeProjectEntry[]}
  */
-export function projectsFromListBytes(bytes, refuse) {
-  const projects = listedEntriesFromBytes(bytes, refuse);
+export function projectsFromListBytes(bytes, refuse, home) {
+  const projects = listedEntriesFromBytes(bytes, refuse, home);
   // Job names and their wait timers share a project key, so no two coordinated clones may.
   const keys = new Map();
   for (const entry of projects.filter((candidate) => candidate.coordinated === true)) {
@@ -98,7 +100,7 @@ export function projectsFromListBytes(bytes, refuse) {
 }
 
 /** @type {typeof projectsFromListBytes} */
-function listedEntriesFromBytes(bytes, refuse) {
+function listedEntriesFromBytes(bytes, refuse, home) {
   let list;
   try {
     list = JSON.parse(bytes);
@@ -110,6 +112,8 @@ function listedEntriesFromBytes(bytes, refuse) {
   }
   const { projects } = list;
   projects.forEach((entry, index) => checkEntry(entry, index, refuse));
+  // Resolved before the uniqueness check, so a relative and an absolute spelling of one clone count as one real path.
+  for (const entry of projects) if (!isAbsolute(entry.path)) entry.path = join(home, entry.path);
   checkUnique(projects, refuse);
   return projects;
 }
@@ -120,7 +124,9 @@ function checkEntry(entry, index, refuse) {
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) throw refuse(`${where} is not an object`);
   if (typeof entry.name !== 'string' || entry.name === '') throw refuse(`${where} has no name`);
   const named = `entry "${entry.name}"`;
-  if (typeof entry.path !== 'string' || !isAbsolute(entry.path)) throw refuse(`${named} has no absolute path`);
+  if (typeof entry.path !== 'string' || !(isAbsolute(entry.path) || (entry.path === `projects/${entry.name}` && portableProjectName(entry.name)))) {
+    throw refuse(`${named} has no absolute path, nor the path "projects/<name>" with its own portable name`);
+  }
   if (typeof entry.repository !== 'string' || !GITHUB_REPOSITORY.test(entry.repository)) {
     throw refuse(`${named} has no repository of the form <owner>/<name>`);
   }
