@@ -61,14 +61,18 @@ function pgTapRun(argv) {
   return { file };
 }
 
-// A cargo target name: a leading letter, digit or `_` refuses option words, and no other character allows a glob.
-const CARGO_TARGET = /^\w[\w-]*$/;
+// A cargo package or target name: a leading letter, digit or `_` refuses option words, and no other character allows a
+// glob.
+const CARGO_NAME = /^\w[\w-]*$/;
 
 // `{ file, test }` for the one cargo form run-log reads outcomes from, the whole word list being exactly `cargo`,
-// optionally `+<toolchain>`, `test`, optionally `--locked`, optionally `--manifest-path <path>`, one of `--lib`,
-// `--bin <name>` or `--test <name>`, `--`, `--exact`, the test's path and optionally `--ignored`; else null. One target
-// makes a whole run one libtest block of one test binary. `file` is the manifest as written, or `Cargo.toml`.
+// optionally `+<toolchain>`, `test`, optionally `--locked`, optionally `--manifest-path <path>`, `--package <name>`, one
+// of `--lib`, `--bin <name>` or `--test <name>`, `--`, `--exact`, the test's path and optionally `--ignored`, no word
+// holding a control character; else null. One package and one target make a whole run one libtest block of one test
+// binary, and naming the package keeps a workspace's default members from choosing it. `file` is the manifest as
+// written, or `Cargo.toml`.
 function cargoRun(argv) {
+  if (argv.some((word) => /\p{Cc}/u.test(word))) return null;
   let at = 0;
   if (argv[at++] !== 'cargo') return null;
   if (/^\+./.test(argv[at])) at++;
@@ -80,11 +84,13 @@ function cargoRun(argv) {
     if (!file || file.startsWith('-')) return null;
     at += 2;
   }
+  if (argv[at] !== '--package' || !CARGO_NAME.test(argv[at + 1] ?? '')) return null;
+  at += 2;
   if (argv[at] === '--lib') at++;
-  else if ((argv[at] === '--bin' || argv[at] === '--test') && CARGO_TARGET.test(argv[at + 1] ?? '')) at += 2;
+  else if ((argv[at] === '--bin' || argv[at] === '--test') && CARGO_NAME.test(argv[at + 1] ?? '')) at += 2;
   else return null;
   const [separator, exact, test, ignored, ...rest] = argv.slice(at);
-  if (separator !== '--' || exact !== '--exact' || !test || test.startsWith('-') || /[\s\p{Cc}]/u.test(test) ||
+  if (separator !== '--' || exact !== '--exact' || !test || test.startsWith('-') || /\s/.test(test) ||
       (ignored !== undefined && ignored !== '--ignored') || rest.length) return null;
   return { file, test };
 }
@@ -103,10 +109,12 @@ export function singleTestRun(argv) {
   return cargo && { runner: 'cargo test', ...cargo };
 }
 
-// The runner a command's unread outcomes are named after: the program, or the one `npx` runs, so any Vitest command
-// reads `vitest`.
+// The runner a command's unread outcomes are named after: the program, or the one `npx` runs, after any `--yes` or `-y`,
+// so any Vitest command reads `vitest`. Another npx option can take a value, so `npx` itself is then the runner.
 export function unreadRunner(argv) {
-  return basename((/^npx$/i.test(argv[0]) && argv[1]) || argv[0]);
+  if (!/^npx$/i.test(argv[0])) return basename(argv[0]);
+  const program = argv.slice(1).find((word) => word !== '--yes' && word !== '-y');
+  return program && !program.startsWith('-') ? basename(program) : 'npx';
 }
 
 // The programs whose outcomes run-log reads under --exact-test.

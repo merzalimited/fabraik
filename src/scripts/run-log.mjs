@@ -46,15 +46,16 @@
 // nothing more and runs to its own exit. pgTapOutcomes reads the output as one pg_prove run of that file whose lines
 // and exit status agree; output over the bound or that it cannot read leaves `tests=` `unread` and fails the selection
 // as above, as does a title naming no assertion or several, or another assertion failing. A single `--exact-test` also
-// reads a cargo test run of the one form run-receipt.mjs's singleTestRun accepts, `cargo test` with one target selector
-// and `--exact` on the test's path, which must be the title, and a manifest that is a regular file. The command runs as
-// written. Its error output is shown as it comes. Its standard output is captured, at most MAX_REPORT_BYTES of it, and
-// printed once the command ends, before run-log's own diagnostics: a run without `--timeout` past the bound is ended as
-// a pgTAP run is, printing what was kept, and one under `--timeout` that passes the bound or times out prints none of
-// it. cargoOutcomes reads the output as exactly one libtest block; no test or an ignored test fails the selection, and
-// any other text, or a result that disagrees with the exit status, leaves `tests=` `unread` and fails it too. Any other
-// command under `--exact-test` is refused with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright
-// command runs as written, its outcomes unread.
+// reads a cargo test run of the one form run-receipt.mjs's singleTestRun accepts, `cargo test` with one package, one
+// target selector and `--exact` on the test's path, which must be the title, and a manifest that is a regular file. The
+// command runs as written. Its error output is shown as it comes. Its standard output is captured, at most
+// MAX_REPORT_BYTES of it, and printed once the command ends, before run-log's own diagnostics: a run without
+// `--timeout` past the bound is ended as a pgTAP run is, printing what was kept, and one under `--timeout` that
+// passes the bound or times out prints none of it. cargoOutcomes reads the output as exactly one libtest block; no
+// test or an ignored test fails the selection, and any other text, or a result that disagrees with the exit status,
+// leaves `tests=` `unread` and fails it too. Any other command under `--exact-test` is refused
+// with exit 2, naming its runner. Without `--exact-test` a Vitest or Playwright command runs as written, its outcomes
+// unread.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
 // admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
@@ -100,7 +101,8 @@
 // command also runs to its end or its limit. SIGTERM keeps its default.
 // Importing the module runs nothing: `main` returns `{ exitCode, signal, check, completed }`, and only the command line exits or
 // re-raises the signal, so a caller in the same process is never killed. A signal Node ignores, such as SIGPIPE,
-// survives the re-raise, so the command line then exits with 128 plus the signal number instead.
+// survives the re-raise, so the command line then exits with 128 plus the signal number instead. Either way the command
+// line first waits until standard output has taken everything written to it or its reader has closed.
 // A plain `node --test` command (Node named `node`, `node.exe` on Windows, or this Node's own path, then `--test`, and no
 // reporter of its own on the command line or in NODE_OPTIONS) also gets this module as a second reporter, writing one
 // outcome report into the run folder. After the run, `tests=` before scope records `unread`, or a backticked JSON object
@@ -580,7 +582,7 @@ function prepare(args = process.argv.slice(2), dependencies = {}, canWait = fals
   } else if (exactTitles.length) {
     single = exactTitles.length === 1 ? singleTestRun(command) : null;
     if (!single || !isRegularFile(resolve(cwd, single.file)) || (single.runner === 'cargo test' && single.test !== exactTitles[0])) {
-      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last`);
+      output.error(`run-log: --exact-test cannot count the tests of ${unreadRunner(command)}: it reads a plain node --test command, npx vitest run or vitest run with the test file next and its reporter named with --reporter before any --, or exactly npx playwright test or playwright test, the test file, --reporter= naming only list, line, dot, junit, null, github or blob, --grep and a pattern not starting with -, and optionally --project=<name> last, or exactly npx supabase test db or supabase test db, the test file and --debug, or exactly cargo test or cargo +<toolchain> test, optionally --locked, optionally --manifest-path <path>, --package <name>, one of --lib, --bin <name> or --test <name>, then --, --exact, the test's path, which is also the title, and optionally --ignored last`);
       return { finished: { exitCode: 2 } };
     }
     const setting = single.runner === 'Playwright' ? playwrightSetting(env) : undefined;
@@ -1303,6 +1305,11 @@ if (import.meta.main) {
   }
   process.off('SIGINT', record);
   process.off('SIGHUP', record);
+  // Exiting drops what a pipe has not yet taken. An empty write's callback runs once every earlier write is done, or with
+  // the error when the reader closed, which the listener keeps from ending the logger with a stack trace. The recorders
+  // are off by now, so an interrupt still ends a logger whose reader has stalled.
+  process.stdout.on('error', () => {});
+  await new Promise((resolve) => process.stdout.write('', resolve));
   const signal = resultSignal ?? received;
   if (signal) {
     process.kill(process.pid, signal);
