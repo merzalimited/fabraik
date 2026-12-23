@@ -1381,6 +1381,7 @@ test('1127 refuses conflicting stopped job runtime evidence', async (t) => {
     claude: nativeArgv(jobRunArgs('fabraik-job-5', 5, 'tbjob5', root)),
     codex: nativeArgv(codexJobRunArgs('t0', RUN_AT, undefined)),
     pinned: nativeArgv(codexJobRunArgs('t0', RUN_AT, undefined, undefined, undefined, pin)),
+    lost: ['codex', '--no-daemon'],
   };
   const git = gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root, branches: [5] });
 
@@ -1391,6 +1392,8 @@ test('1127 refuses conflicting stopped job runtime evidence', async (t) => {
     { purpose: 'matching explicit Claude', retained: 'claude', foreground: 'claude', requested: 'claude', continued: true },
     { purpose: 'matching explicit Codex', retained: 'codex', foreground: 'codex', requested: 'codex', label: 'codex', continued: true },
     { purpose: 'matching explicit Codex on its recorded workflow version', retained: 'pinned', foreground: 'codex', requested: 'codex', label: 'codex', continued: true },
+    // existing behaviour: with its launch lost, the job's version 1 binding still proves it unpinned.
+    { purpose: 'an unpinned Codex job whose launch is lost', retained: 'lost', foreground: 'codex', requested: 'codex', label: 'codex', continued: true },
     { purpose: 'omitted runtime still continues the stopped job', retained: 'claude', foreground: 'claude', continued: true },
     { purpose: 'a Codex foreground contradicts the retained Claude session after the shell replaces its launch', retained: 'shell', foreground: 'codex', requested: 'codex', claudeSession: true },
   ]) {

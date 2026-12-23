@@ -725,7 +725,7 @@ test('ANTI-REGRESSION: 25 refuses a standalone bind whose commit, label or launc
   assert.deepEqual(outcomes, expected);
 });
 
-// existing behaviour. Each row changes one fact of a delivery whose launch mark, label and record agree. Oracle: card #25's
+// new behaviour. Each row changes one fact of a delivery whose launch mark, label and record agree. Oracle: card #25's
 // rule that a version 3 record, the label and the canonical store path in the launch mark name one version, and that a
 // version 1 record goes with neither label nor mark.
 // Recurring cost: one disposable Git fixture with a worktree, one bind and one in-process binding read per row, no network.

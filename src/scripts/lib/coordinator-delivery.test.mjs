@@ -3088,7 +3088,7 @@ test('ANTI-REGRESSION: 25 a drifted Codex job withdraws and reads its queue entr
   assert.deepEqual(unexpectedCalls, []);
 });
 
-// existing behaviour. Oracle: card #25's criterion that every job of a repository shares one reservation, whatever its
+// new behaviour. Oracle: card #25's criterion that every job of a repository shares one reservation, whatever its
 // runtime and workflow version.
 // Recurring cost: one real Git repository with two snapshots and four in-process jobs on the real lane, no network.
 test('25 one reservation holds across old and new Codex and Claude jobs', async (t) => {

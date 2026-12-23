@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "0b24967d1a44cf475b7ee8018880dc7ddc148f429902945fa03def5365a6f7f0"
+      "sha256": "7f016219d949926f01cb1c0e719d13e6455fda8519cb7e3e0642df212607d26a"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1625,7 +1625,7 @@
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
-      "sha256": "3fb61954741c1fbe0f2f1cd9d4be0f07d5b184b6a42b3449cbda92734a94e7a2"
+      "sha256": "318f8d0abe14362dc8fc5f38bf1132d4fd4604994f7da96a90daae23a8cf0a16"
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
@@ -1653,7 +1653,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "44195d22f061459659ea2e35db816549dc20de9ab7c8e9163a8c70befeab0ddf"
+      "sha256": "46007439501984f3407fbaa9f47f6d23118b302fe5be5a0153064f3b27b55506"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
