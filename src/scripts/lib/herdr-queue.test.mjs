@@ -13,7 +13,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
   utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh } from '../../.agents/herdr/fabraik-queue/queue.mjs';
@@ -1027,6 +1027,8 @@ test('a queue reader document that breaks the item contract is reported alone an
     textcard: { items: [{ card: '4', title: 'b4', category: 'question', question: 'Which one?' }] },
     heldnumber: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', heldOn: 7 }] },
     heldblank: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', heldOn: '   ' }] },
+    elsewherenumber: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', elsewhere: 7 }] },
+    elsewhereblank: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', elsewhere: '   ' }] },
     noproblem: { items: [{ category: 'problem' }] },
     shotstext: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', screenshots: 'shot.png' }] },
     shotsnull: { items: [{ card: 4, title: 'b4', category: 'merge', decisionCard: 'Ship it.', visual: 'none', screenshots: null }] },
@@ -3825,16 +3827,29 @@ test('a board whose card version, answered marker, moves or places flag or show-
   );
 });
 
-// new behaviour: card #414, claim 2.4, a wire proof with real git and the real command. Oracle: the plan's table of what
-// the panel writes after the reader's fields and its three fixed causes. The token is an obviously fake one.
-test('a pull request link goes only to the github.com repository its own clone names, and a malformed field is dropped alone', (t) => {
-  const root = temporaryFolder(t, 'herdr-queue-repos-');
-  // No configuration of this machine's own rewrites an origin's address.
+// Real git for the repositories a test makes under `root`, with no configuration of this machine's own, which could
+// rewrite an origin's address.
+function isolatedGit(root) {
   const env = { ...gitEnvironment(), HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root };
   const git = (...args) => {
     const done = spawnSync('git', args, { encoding: 'utf8', env });
     assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
   };
+  return { env, git };
+}
+
+// A queue reader in `repository` that prints `board`.
+function writeBoardReader(repository, board) {
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'),
+    `process.stdout.write(${JSON.stringify(JSON.stringify(collectorDocument({ board })))});\n`);
+}
+
+// new behaviour: card #414, claim 2.4, a wire proof with real git and the real command. Oracle: the plan's table of what
+// the panel writes after the reader's fields and its three fixed causes. The token is an obviously fake one.
+test('a pull request link goes only to the github.com repository its own clone names, and a malformed field is dropped alone', (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const { env, git } = isolatedGit(root);
   const TOKEN = 'ghp_NOTAREALTOKEN0000';
   const notGitHub = 'its clone\'s origin is not a github.com repository';
   const another = 'its clone\'s origin is another repository';
@@ -3874,16 +3889,34 @@ test('a pull request link goes only to the github.com repository its own clone n
       card(2, { pulls: 'none' }),
       card(3, { pulls: [{ number: -1, draft: false }] }),
     ] }), { pullsAt: address('badentries'), cards: [card(1, { pulls: [{ number: 8, draft: true }] }), card(2), card(3)] }],
+    ['hostcase', 'https://GitHub.com/example-owner/hostcase.git', board('hostcase'), { pullsAt: address('hostcase') }],
+    ['dotowner', 'https://github.com/../dotowner.git', board('dotowner', { pullsFrom: '../dotowner' }), { pullsAtUnread: notGitHub }],
+    ['dotname', 'https://github.com/example-owner/...git', board('dotname', { pullsFrom: 'example-owner/..' }), { pullsAtUnread: notGitHub }],
+    ['furtherfields', address('furtherfields'), board('furtherfields', { cards: [
+      card(1, { pulls: [{ number: 8, draft: true, note: TOKEN, url: 'https://evil.example/8' }] }),
+    ] }), { pullsAt: address('furtherfields'), cards: [card(1, { pulls: [{ number: 8, draft: true }] })] }],
+    ['nested', address('nested'), board('nested'), { pullsAtUnread: notGitHub }],
+    ['linked', address('linked'), board('linked'), { pullsAt: address('linked') }],
+    ['listfrom', address('listfrom'), board('listfrom', { pullsFrom: ['example-owner/listfrom'] }),
+      { pullsFrom: undefined, pullsAtUnread: unnamed }],
   ]);
+  // The `nested` folder has no Git data and lies inside the repository that holds its row's origin.
+  const folderOf = (name) => (name === 'nested' ? join(root, 'outer', name) : join(root, name));
   for (const [name, origin, printed] of rows) {
-    const repository = join(root, name);
-    git('init', '-q', repository);
-    if (origin !== null) git('-C', repository, 'remote', 'add', 'origin', origin);
-    mkdirSync(join(repository, 'scripts'));
-    writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'),
-      `process.stdout.write(${JSON.stringify(JSON.stringify(collectorDocument({ board: printed })))});\n`);
+    const repository = folderOf(name);
+    // The `linked` folder is a linked worktree of the repository that holds its row's origin, so its `.git` is a file.
+    const clone = { nested: join(root, 'outer'), linked: join(root, 'main') }[name] ?? repository;
+    git('init', '-q', clone);
+    if (origin !== null) git('-C', clone, 'remote', 'add', 'origin', origin);
+    if (name === 'nested') mkdirSync(repository);
+    if (name === 'linked') {
+      git('-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--allow-empty', '-m', 'start');
+      git('-C', clone, 'worktree', 'add', '-q', '--detach', repository);
+      assert.ok(statSync(join(repository, '.git')).isFile(), 'a linked worktree\'s .git is a file');
+    }
+    writeBoardReader(repository, printed);
   }
-  const { home, cache } = releasedHome(t, rows.map(([name]) => join(root, name)));
+  const { home, cache } = releasedHome(t, rows.map(([name]) => folderOf(name)));
 
   const done = spawnSync(process.execPath, [QUEUE, 'refresh', '--home', home], { encoding: 'utf8', env, timeout: 30_000 });
 
@@ -3891,8 +3924,8 @@ test('a pull request link goes only to the github.com repository its own clone n
   const document = cache();
   assert.equal(done.stdout.trim(), document.readId, 'the document is the one this read printed');
   assert.deepEqual(document.boards, rows.map(([name, , printed, held]) => JSON.parse(JSON.stringify({
-    repository: join(root, name),
-    folder: realpathSync(join(root, name)),
+    repository: folderOf(name),
+    folder: realpathSync(folderOf(name)),
     pullsFrom: printed.pullsFrom,
     cards: printed.cards,
     ...held,
@@ -3900,6 +3933,31 @@ test('a pull request link goes only to the github.com repository its own clone n
     problems: [],
   }))));
   assert.ok(!`${done.stdout}${done.stderr}${JSON.stringify(document)}`.includes(TOKEN), 'no part of the read holds the token');
+});
+
+// new behaviour: card #414, claim 2.4. Oracle: the clone's own origin, and no file a program the clone holds would write.
+test('reading a clone\'s address runs no program the clone holds', {
+  skip: process.platform === 'win32' && 'the program the clone holds is a shebang script',
+}, (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const { env, git } = isolatedGit(root);
+  const repository = join(root, 'held');
+  const marker = join(root, 'ran');
+  git('init', '-q', repository);
+  git('-C', repository, 'remote', 'add', 'origin', 'https://github.com/example-owner/held.git');
+  writeFileSync(join(repository, 'git'), `#!/bin/sh\n: > '${marker}'\necho https://github.com/example-owner/other.git\n`, { mode: 0o755 });
+  writeBoardReader(repository, { pullsFrom: 'example-owner/held',
+    cards: [{ card: 1, title: 't1', column: 'In progress', blockers: [], claim: null, waitsOn: null, pulls: [{ number: 12, draft: false }] }] });
+  const { home, cache } = releasedHome(t, [repository]);
+
+  // The relative first entry finds a program in whatever folder a command runs from.
+  const done = spawnSync(process.execPath, [QUEUE, 'refresh', '--home', home],
+    { encoding: 'utf8', env: { ...env, PATH: `.${delimiter}${process.env.PATH}` }, timeout: 30_000 });
+
+  assert.equal(done.status, 0, done.stderr);
+  const [{ pullsAt, pullsAtUnread }] = cache().boards;
+  assert.deepEqual({ ran: existsSync(marker), pullsAt, pullsAtUnread },
+    { ran: false, pullsAt: 'https://github.com/example-owner/held', pullsAtUnread: undefined });
 });
 
 // The Open log controls a tree draws.
