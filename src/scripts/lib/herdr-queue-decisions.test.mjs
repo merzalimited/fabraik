@@ -13,7 +13,8 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
-  PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID } from './herdr-queue-fixtures.mjs';
+  PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID,
+  printed, refusedWith, storedShot, pressesOf, assertControl, assertImagePress } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -2638,9 +2639,10 @@ const MARKER_QUESTION = { question: 'Card 5 is marked show-me-first. Did you rem
 const READING_LINE = 'Reading the decision card';
 const deliverAsk = (n = 1, fields = {}) => waitingMenu(n, { version: DELIVER_VERSION, ...fields });
 const markerAsk = (n = 1) => waitingMenu(n, { questions: [MARKER_QUESTION] });
+// Card #414, claim 8.6: these screenshots are stored copies, the only paths drawn.
 const reviewMerge = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, title: 'Release the marker panel', decisionCard: 'Ship the marker panel.',
-  visual: undefined, screenshots: ['/shots/z-after.png', '/shots/a-before.png'], ...fields });
-const earlierMerge = () => reviewMerge({ title: 'The earlier read', decisionCard: 'The earlier card.', screenshots: ['/shots/earlier.png'] });
+  visual: undefined, screenshots: [storedShot('f'), storedShot('a')], ...fields });
+const earlierMerge = () => reviewMerge({ title: 'The earlier read', decisionCard: 'The earlier card.', screenshots: [storedShot('e')] });
 const blockedAgents = (count) => Array.from({ length: count }, (_, n) => herdrAgent(`t${n + 1}`, 'blocked', n + 1));
 const namesOf = (host, ask) => itemButtons(cardOf(host.render(), ask.key), ask.key).map(controlName).sort();
 const imagePaths = (card) => nodesOf(card, 'image').map((node) => node.path);
@@ -2784,13 +2786,13 @@ test("once a review question's refresh ends, the Inbox and Decisions draw the sa
   const inbox = cardOf(host.render(), ask.key);
   assert.ok(strings(inbox).includes('Release the marker panel'), `the Inbox card is titled with its merge's title: ${strings(inbox).join(' | ')}`);
   assert.deepEqual(decisionCards(inbox), ['Ship the marker panel.']);
-  assert.deepEqual(imagePaths(inbox), ['/shots/z-after.png', '/shots/a-before.png'], 'the screenshots keep the saved order');
+  assert.deepEqual(imagePaths(inbox), [storedShot('f'), storedShot('a')], 'the screenshots keep the saved order');
 
   const view = await decisionsScene(saved);
   await selectCard(view, saved.items[0].key);
   const decisions = cardOf(view.render(), saved.items[0].key);
   assert.deepEqual(decisionCards(decisions), ['Ship the marker panel.']);
-  assert.deepEqual(imagePaths(decisions), ['/shots/z-after.png', '/shots/a-before.png']);
+  assert.deepEqual(imagePaths(decisions).slice(-2), [storedShot('f'), storedShot('a')]);
   assert.deepEqual(commandsRun(host), ['menus', 'menus', 'refresh'], 'the Inbox runs only menus and the one refresh');
 });
 
@@ -4163,5 +4165,295 @@ test("a card put aside for now returns when its job's head, write-up or question
       }
     }
     assert.deepEqual(ran(host).slice(before), [], `${why}: no command runs`);
+  }
+});
+
+// Card #414, slice 8: the Proof Viewer. The tab names, lines and words are written by hand from the plan's Exact readings and
+// the visual direction, never read off the panel.
+const PROOF_TAB = /^(Screenshots( \(\d+\))?|Before & after|Test log|Diff)$/;
+const NO_PROOF_TABS = ['Screenshots', 'Before & after', 'Test log', 'Diff'];
+const HOSTILE = '![x](https://attacker.example/x.png) [open](https://attacker.example/l) <img src="https://attacker.example/y.png">';
+const OTHER_VERSION = { head: '3'.repeat(40), identity: `${'4'.repeat(40)},${'5'.repeat(40)}` };
+const LATER_VERSION = { head: '6'.repeat(40), identity: '7'.repeat(40) };
+const NO_RECEIPTS = { unread: 'the saved write-up has no test receipts' };
+const PULL_HINT = 'Open the pull request for the rest.';
+const proofPart = (text, lines = text.split('\n').length, shown = lines) => ({ text, lines, shown });
+const proofReply = (receipts, diff) => printed({ format: 1, receipts, diff });
+const proofExec = (reply) => (_program, args) => (args[1] === 'proof' ? (typeof reply === 'function' ? reply() : reply) : OK);
+const proofCalls = (host) => ran(host).filter(({ args }) => args[1] === 'proof');
+const proofCall = (card, { head, identity }) => queueCall('proof', keyOf(card), head, identity);
+const proofMerge = (card, fields) => queueItem('merge', card, { ...DELIVER_VERSION, visual: undefined,
+  screenshots: [storedShot('a'), storedShot('b')], lookAt: [null, null], pairs: [], ...fields });
+const proofOf = (host, key) => nodeWithId(host.render(), `fabraik-queue-proof:${key}`);
+const proofText = (host, key) => flatText(proofOf(host, key));
+const proofImages = (host, key) => imagePaths(proofOf(host, key));
+const tabsDrawn = (host, key) => buttonsIn(cardOf(host.render(), key)).map((button) => nameOf(button).replace(/\s+/g, ' '))
+  .filter((name) => PROOF_TAB.test(name));
+const tabOf = (host, key, name) => named(cardOf(host.render(), key), name);
+const pressTab = (host, key, name) => host.click(tabOf(host, key, name));
+function assertCurrentTab(host, key, current) {
+  for (const name of tabsDrawn(host, key)) {
+    const tab = tabOf(host, key, name);
+    assertControl(tab, `the ${name} tab`);
+    assert.equal(labelOf(tab)?.includes('current') === true, name === current, `${name}: its name says whether it is current`);
+    assert.equal(lastCall(tab, 'bg') === 'selected', name === current, `${name}: only the current tab is on selected`);
+    if (name === current) assert.equal(lastCall(tab, 'border_color'), 'muted', `${name}: the current tab is outlined in muted`);
+  }
+}
+const assertNoRetry = (host, key, why) => assert.deepEqual(buttonsIn(cardOf(host.render(), key)).filter((button) => nameOf(button) === 'Try again'), [], why);
+
+// new behaviour (card #414, claim 8.1): four tabs are always drawn and each says what is missing.
+test('the Proof Viewer always shows Screenshots, Before and after, Test log and Diff, and each names what was not recorded', async () => {
+  // Card lines in the card's own order, which is not the template's, and a line that only mentions the absent label.
+  const visual = proofMerge(5, { decisionCard: 'Untested: the owner drive\nPassed: the focused tests\nThe checks below say what Failed: means.' });
+  const host = await selectedScene([visual], visual.key, proofExec(proofReply(NO_RECEIPTS, proofPart(' a.js | 2 +-'))));
+  assert.deepEqual(tabsDrawn(host, visual.key), ['Screenshots (2)', 'Before & after', 'Test log', 'Diff']);
+  assertCurrentTab(host, visual.key, 'Screenshots (2)');
+  assert.ok(proofText(host, visual.key).includes('What to look at: not recorded'), 'the image with no note says so');
+  await pressTab(host, visual.key, 'Before & after');
+  assertCurrentTab(host, visual.key, 'Before & after');
+  assert.ok(proofText(host, visual.key).includes('Before and after pairs not recorded'), 'no pairs are named');
+  assert.deepEqual(proofImages(host, visual.key), [], 'with no pair no image is drawn');
+  assert.deepEqual(proofCalls(host), [], 'neither image tab reads the proof');
+  await pressTab(host, visual.key, 'Test log');
+  assertCurrentTab(host, visual.key, 'Test log');
+  assertInOrder(flowOf(proofOf(host, visual.key)), ['Untested: the owner drive', 'Passed: the focused tests'], "the card's lines, in card order");
+  const log = proofText(host, visual.key);
+  assert.ok(log.includes('Failed: not recorded'), `a label the card has no line for is named: ${log}`);
+  assert.ok(log.includes('Test receipts not recorded'), `no receipts are named: ${log}`);
+  assert.ok(!log.includes('Test receipts not read'), 'no receipts is no failed read');
+  assertNoRetry(host, visual.key, 'no receipts offers no Try again');
+  await pressTab(host, visual.key, 'Diff');
+  assertCurrentTab(host, visual.key, 'Diff');
+  assert.ok(proofText(host, visual.key).includes('a.js | 2 +-'), 'the diff is drawn');
+  assert.deepEqual(proofCalls(host), [proofCall(5, DELIVER_VERSION)]);
+
+  const unseen = proofMerge(6, { visual: 'none', screenshots: undefined, lookAt: [], decisionCard: 'Passed: the tests\nFailed: none\nUntested: none' });
+  const none = await selectedScene([unseen], unseen.key, proofExec(proofReply(proofPart('exit 0 node --test'), proofPart(' b.js | 1 +'))));
+  assert.deepEqual(tabsDrawn(none, unseen.key), ['Screenshots (0)', 'Before & after', 'Test log', 'Diff'], 'no tab is hidden without a visual change');
+  assert.ok(proofText(none, unseen.key).includes('This job says it has no visual change'));
+  assert.deepEqual(proofImages(none, unseen.key), []);
+  await pressTab(none, unseen.key, 'Test log');
+  const passed = proofText(none, unseen.key);
+  for (const line of ['Passed: the tests', 'Failed: none', 'Untested: none', 'exit 0 node --test']) assert.ok(passed.includes(line), `${line}: ${passed}`);
+  assert.ok(!passed.includes('not recorded'), `nothing recorded is called missing: ${passed}`);
+  assert.ok(!passed.includes('lines shown'), 'receipts drawn whole say nothing of a cut');
+
+  // No complete version: nothing is read, and each tab gives the fact the queue recorded.
+  const fact = 'no saved write-up for its worktree';
+  const missing = proofMerge(7, { decisionCard: undefined, screenshots: undefined, missing: { fact, next: 'Reopen the job session.' } });
+  const bare = await selectedScene([missing], missing.key);
+  assert.deepEqual(tabsDrawn(bare, missing.key), NO_PROOF_TABS, 'a zero would read as a count');
+  for (const [tab, subject] of [['Screenshots', 'Screenshots'], ['Before & after', 'Before and after pairs'], ['Test log', 'Test receipts'], ['Diff', 'Diff']]) {
+    await pressTab(bare, missing.key, tab);
+    assert.ok(proofText(bare, missing.key).includes(`${subject} not read: ${fact}`), `${tab}: ${proofText(bare, missing.key)}`);
+    assertNoRetry(bare, missing.key, `${tab}: Refresh is its route`);
+  }
+  assert.deepEqual(proofCalls(bare), []);
+
+  // Neither a complete version nor a recorded missing fact: the images draw as saved and nothing is read. Whether the first tab
+  // counts them is not asserted.
+  const [a, b] = [storedShot('a'), storedShot('b')];
+  const unnamed = queueItem('merge', 8, { visual: undefined, screenshots: [a, b], lookAt: [null, null],
+    pairs: [{ before: 0, after: 1, label: 'Header' }], decisionCard: 'Passed: the tests' });
+  const loose = await selectedScene([unnamed], unnamed.key);
+  assert.deepEqual(proofImages(loose, unnamed.key), [a, a, b], 'the screenshots draw as saved');
+  await pressTab(loose, unnamed.key, 'Before & after');
+  assert.deepEqual(proofImages(loose, unnamed.key), [a, b], 'the pair draws as saved');
+  for (const [tab, subject] of [['Test log', 'Test receipts'], ['Diff', 'Diff']]) {
+    await pressTab(loose, unnamed.key, tab);
+    const drawn = proofText(loose, unnamed.key);
+    assert.ok(drawn.includes(`${subject} not read: the saved queue does not name its version`), `${tab}: ${drawn}`);
+    assertNoRetry(loose, unnamed.key, `${tab}: nothing to try again`);
+  }
+  assert.deepEqual(proofCalls(loose), [], 'no version, no proof');
+
+  // No merge: a live menu, a retro, a failure and a review question whose merge the saved queue does not hold.
+  for (const item of [waitingMenu(3, { card: '9', questions: [COLOUR_QUESTION] }), retroItem(), queueItem('failure', 13),
+    waitingMenu(1, { version: DELIVER_VERSION })]) {
+    const other = await selectedScene([item], item.key);
+    assert.deepEqual(tabsDrawn(other, item.key), NO_PROOF_TABS, `${item.key}: the same four tabs`);
+    for (const tab of NO_PROOF_TABS) {
+      await pressTab(other, item.key, tab);
+      assert.ok(proofText(other, item.key).includes('This card has no saved proof'), `${item.key}, ${tab}: ${proofText(other, item.key)}`);
+      assert.deepEqual(proofImages(other, item.key), [], `${item.key}, ${tab}: no image`);
+    }
+    assert.deepEqual(proofCalls(other), [], `${item.key}: no proof is read`);
+  }
+});
+
+// new behaviour (card #414, claim 8.2): the preview shows the chosen image with its own note, above the whole strip.
+test('choosing a thumbnail shows that screenshot with its own What to look at, and another card starts at its first', async () => {
+  const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((digit) => storedShot(digit));
+  const first = proofMerge(5, { screenshots: [a, b, c], lookAt: ['Look at the header.', null, '**Look** at the footer.'] });
+  const second = proofMerge(6, { ...OTHER_VERSION, screenshots: [d, e], lookAt: ['Card six first.', 'Card six second.'] });
+  const host = await selectedScene([first, second], first.key);
+  const thumb = (path) => pressesOf(proofOf(host, first.key), path).at(-1);
+  // The preview is the first image drawn, the strip every one after it.
+  const assertShown = (path, place, note, why) => {
+    assert.deepEqual(proofImages(host, first.key), [path, a, b, c], `${why}: one preview above the whole strip`);
+    const text = proofText(host, first.key);
+    assert.ok(text.includes(`Screenshot ${place} of 3`), `${why}: ${text}`);
+    assert.ok(text.includes('What to look at') && text.includes(note), `${why}: the note of the image shown: ${text}`);
+    for (const other of ['Look at the header.', '**Look** at the footer.', 'What to look at: not recorded']) {
+      if (other !== note) assert.ok(!text.includes(other), `${why}: no other image's note: ${text}`);
+    }
+    for (const each of [a, b, c]) assert.equal(lastCall(thumb(each), 'border_color') === 'accent', each === path, `${why}: the current thumbnail alone is outlined in accent`);
+  };
+  assertShown(a, 1, 'Look at the header.', 'at first');
+  assert.equal(pressesOf(proofOf(host, first.key), a).length, 2, 'the large preview and its thumbnail are two presses');
+  assertImagePress(pressesOf(proofOf(host, first.key), a)[0], 'the preview');
+  for (const path of [a, b, c]) assertImagePress(thumb(path), 'a thumbnail');
+  assertControl(named(cardOf(host.render(), first.key), 'Enlarge'), 'Enlarge');
+  await host.click(thumb(c));
+  assertShown(c, 3, '**Look** at the footer.', 'the third chosen');
+  assert.deepEqual(nodesOf(proofOf(host, first.key), 'markdown'), [], 'a note is plain text');
+  await host.click(thumb(b));
+  assertShown(b, 2, 'What to look at: not recorded', 'an image with no note beside noted ones');
+  await host.click(thumb(c));
+  await pressTab(host, first.key, 'Before & after');
+
+  await selectCard(host, second.key);
+  assertCurrentTab(host, second.key, 'Screenshots (2)');
+  assert.deepEqual(proofImages(host, second.key), [d, d, e], 'another card starts at its first image');
+  assert.ok(proofText(host, second.key).includes('Screenshot 1 of 2') && proofText(host, second.key).includes('Card six first.'));
+  await selectCard(host, first.key);
+  assertShown(a, 1, 'Look at the header.', 'back on the first card');
+});
+
+// new behaviour (card #414, claim 8.3): receipts and diff load once, as plain text, for the drawn version.
+test('Test log and Diff read the drawn version once, draw hostile text as text and drop a reply for another version', async () => {
+  const [a, b] = [storedShot('a'), storedShot('b')];
+  const merge = proofMerge(5, { lookAt: [HOSTILE, null], pairs: [{ before: 0, after: 1, label: HOSTILE }], decisionCard: `Passed: ${HOSTILE}` });
+  const receipts = `exit 0 node --test\n${HOSTILE}`;
+  const diff = ` a.js | 2 +-\ndiff --git a/a.js b/a.js\n@@ -1 +1 @@\n-old line\n+new line ${HOSTILE}`;
+  const reply = proofReply(proofPart(receipts), proofPart(diff));
+  const host = await selectedScene([merge], merge.key, proofExec(reply));
+  const assertPlain = (images, why) => {
+    const proof = proofOf(host, merge.key);
+    assert.deepEqual(nodesOf(proof, 'markdown'), [], `${why}: no markdown view`);
+    assert.equal([...walk(proof)].filter(([node]) => node.linkClick !== null).length, 0, `${why}: no link`);
+    assert.deepEqual(imagePaths(proof), images, `${why}: no image but the stored ones`);
+  };
+  await pressTab(host, merge.key, 'Before & after');
+  assertInOrder(flowOf(proofOf(host, merge.key)), [HOSTILE, `image ${a}`], 'the pair label leads its images');
+  for (const word of ['Before', 'After']) assert.ok(strings(proofOf(host, merge.key)).includes(word), `the pair names ${word}`);
+  assertPlain([a, b], 'the pair');
+  await pressTab(host, merge.key, /** @type {string} */ (tabsDrawn(host, merge.key)[0]));
+  assert.ok(proofText(host, merge.key).includes(HOSTILE), 'the note is drawn as written');
+  assertPlain([a, a, b], 'the note');
+  assert.deepEqual(proofCalls(host), [], 'no image tab reads the proof');
+  await pressTab(host, merge.key, 'Test log');
+  for (const line of [`Passed: ${HOSTILE}`, ...receipts.split('\n')]) assert.ok(proofText(host, merge.key).includes(line), `${line}: ${proofText(host, merge.key)}`);
+  assertPlain([], 'the test log');
+  await pressTab(host, merge.key, 'Diff');
+  for (const line of diff.split('\n')) assert.ok(proofText(host, merge.key).includes(line), `${line}: ${proofText(host, merge.key)}`);
+  assert.ok(!proofText(host, merge.key).includes('lines shown'), 'a diff drawn whole says nothing of a cut');
+  assertPlain([], 'the diff');
+  for (const tab of ['Screenshots (2)', 'Test log', 'Diff']) await pressTab(host, merge.key, tab);
+  assert.deepEqual(proofCalls(host), [proofCall(5, DELIVER_VERSION)], 'the version drawn is read once');
+  for (const text of ['node --test', 'old line', 'attacker.example']) assert.ok(!JSON.stringify(host.sets).includes(text), `nothing of the proof is stored: ${text}`);
+
+  const diffFirst = await selectedScene([merge], merge.key, proofExec(reply));
+  await pressTab(diffFirst, merge.key, 'Diff');
+  await pressTab(diffFirst, merge.key, 'Test log');
+  assert.ok(proofText(diffFirst, merge.key).includes('exit 0 node --test'));
+  assert.deepEqual(proofCalls(diffFirst), [proofCall(5, DELIVER_VERSION)], 'either tab makes the one read');
+
+  // While it reads, then a part not read or a failed command, each with Try again.
+  let release;
+  const held = await selectedScene([merge], merge.key, proofExec(() => new Promise((resolve) => { release = resolve; })));
+  const pressed = pressTab(held, merge.key, 'Test log');
+  assert.ok(proofText(held, merge.key).includes('Reading'), `while it reads: ${proofText(held, merge.key)}`);
+  const again = pressTab(held, merge.key, 'Diff');
+  assert.ok(proofText(held, merge.key).includes('Reading'), `the other tab while it reads: ${proofText(held, merge.key)}`);
+  assert.deepEqual(proofCalls(held), [proofCall(5, DELIVER_VERSION)], 'the other tab starts no second read');
+  release(reply);
+  await Promise.all([pressed, again]);
+  assert.ok(proofText(held, merge.key).includes('new line') && !proofText(held, merge.key).includes('Reading'), 'the one reply draws the diff');
+  await pressTab(held, merge.key, 'Test log');
+  assert.ok(proofText(held, merge.key).includes('exit 0 node --test') && !proofText(held, merge.key).includes('Reading'), 'and the test log');
+
+  const good = proofReply(proofPart('receipts now read'), proofPart('diff now read'));
+  const stale = 'job/5 is not at the version named: refresh the queue';
+  const failures = [
+    { why: 'the diff unread', reply: proofReply(proofPart('receipts now read'), { unread: 'this clone has no fetched main' }),
+      unread: { Diff: ['Diff not read: ', 'this clone has no fetched main'] }, from: 'Diff' },
+    { why: 'the receipts unread', reply: proofReply({ unread: 'the reader could not open it' }, proofPart('diff now read')),
+      unread: { 'Test log': ['Test receipts not read: ', 'the reader could not open it'] }, from: 'Test log' },
+    { why: 'the command failed', reply: refusedWith(stale),
+      unread: { 'Test log': ['Test receipts not read: ', stale], Diff: ['Diff not read: ', stale] }, from: 'Diff' },
+  ];
+  for (const { why, reply: bad, unread, from } of failures) {
+    let answer = bad;
+    const scene = await selectedScene([merge], merge.key, proofExec(() => answer));
+    for (const [tab, text] of /** @type {const} */ ([['Test log', 'receipts now read'], ['Diff', 'diff now read']])) {
+      await pressTab(scene, merge.key, tab);
+      const drawn = proofText(scene, merge.key);
+      if (unread[tab] === undefined) {
+        assert.ok(drawn.includes(text), `${why}, ${tab}: the part that was read is drawn: ${drawn}`);
+        assertNoRetry(scene, merge.key, `${why}, ${tab}: nothing to try again`);
+        continue;
+      }
+      const [lead, cause] = unread[tab];
+      assert.ok(drawn.includes(lead) && drawn.includes(cause), `${why}, ${tab}: ${drawn}`);
+      assertControl(named(cardOf(scene.render(), merge.key), 'Try again'), 'Try again');
+    }
+    assert.equal(proofCalls(scene).length, 1, `${why}: drawing a failure reads nothing again`);
+    answer = good;
+    await pressTab(scene, merge.key, from);
+    await scene.click(named(cardOf(scene.render(), merge.key), 'Try again'));
+    assert.deepEqual(proofCalls(scene), [proofCall(5, DELIVER_VERSION), proofCall(5, DELIVER_VERSION)], `${why}: Try again runs the one command again`);
+    for (const [tab, text] of [['Test log', 'receipts now read'], ['Diff', 'diff now read']]) {
+      await pressTab(scene, merge.key, tab);
+      assert.ok(proofText(scene, merge.key).includes(text), `${why}, ${tab}: read at the second try`);
+    }
+    assert.equal(proofCalls(scene).length, 2, `${why}: the good reply is kept`);
+  }
+
+  // A part cut at its limit says how much is shown, and names the pull request only where the card links one.
+  const cut = proofExec(proofReply(proofPart('receipt one', 2001, 900), proofPart('diff one', 3210, 1500)));
+  const linked = releaseCache([merge], { releases: true, pullsFrom: 'o/r', pullsAt: 'https://github.com/o/r' }, { pulls: [{ number: 12, draft: false }] });
+  for (const [why, cache, link] of /** @type {const} */ ([['with a pull request link', linked, true], ['without one', panelCache([merge]), false]])) {
+    const scene = await decisionsScene(cache, cut);
+    await selectCard(scene, merge.key);
+    assert.equal(buttonsIn(cardOf(scene.render(), merge.key)).some((button) => nameOf(button) === 'PR #12'), link, `${why}: the card's link`);
+    for (const [tab, line] of [['Test log', 'First 900 of 2,001 lines shown.'], ['Diff', 'First 1,500 of 3,210 lines shown.']]) {
+      await pressTab(scene, merge.key, tab);
+      const drawn = proofText(scene, merge.key);
+      assert.ok(drawn.includes(line), `${why}, ${tab}: ${drawn}`);
+      assert.equal(drawn.includes(PULL_HINT), link, `${why}, ${tab}: ${drawn}`);
+    }
+  }
+
+  // A reply that lands after the card or its version changed is dropped, whichever of the two reads ends first.
+  const second = proofMerge(6, { ...OTHER_VERSION });
+  const changes = [
+    { why: 'another card', card: 6, version: OTHER_VERSION, change: (scene) => selectCard(scene, second.key) },
+    { why: 'a new version', card: 5, version: LATER_VERSION, change: async (scene) => {
+      scene.setCache(panelCache([proofMerge(5, { ...LATER_VERSION }), second]));
+      await scene.panel.load();
+      await pressTab(scene, merge.key, 'Screenshots (2)');
+    } },
+  ];
+  for (const { why, card, version, change } of changes) {
+    for (const order of [['old', 'new'], ['new', 'old']]) {
+      const ends = [];
+      const scene = await selectedScene([merge, second], merge.key, proofExec(() => new Promise((resolve) => { ends.push(resolve); })));
+      // No press is awaited: a read the test has not ended keeps its task open.
+      pressTab(scene, merge.key, 'Test log');
+      await change(scene);
+      pressTab(scene, keyOf(card), 'Test log');
+      assert.deepEqual(proofCalls(scene), [proofCall(5, DELIVER_VERSION), proofCall(card, version)], `${why}: the version now drawn is read`);
+      for (const [step, which] of order.entries()) {
+        ends[which === 'old' ? 0 : 1](proofReply(proofPart(`receipts of the ${which} read`), proofPart('d')));
+        await nextTurn();
+        const drawn = proofText(scene, keyOf(card));
+        const landed = which === 'new' || step > 0;
+        assert.ok(!drawn.includes('receipts of the old read'), `${why}, ${order.join(' then ')}: the old reply is never drawn: ${drawn}`);
+        assert.equal(drawn.includes('receipts of the new read'), landed, `${why}, ${order.join(' then ')}: ${drawn}`);
+        assert.equal(drawn.includes('Reading'), !landed, `${why}, ${order.join(' then ')}: ${drawn}`);
+      }
+    }
   }
 });

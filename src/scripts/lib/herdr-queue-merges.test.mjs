@@ -7,7 +7,8 @@ import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, w
   NOON_12TH, floorScene, pathTo, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS, sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused,
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
-  seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn } from './herdr-queue-fixtures.mjs';
+  seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
+  storedShot, pressesOf, sideOf, assertControl, assertImagePress, flatText } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -404,6 +405,7 @@ test("the Board's background read runs a merge again on a new read when its repo
 // "<group heading> not read: <why>", and a report the panel cannot read says so, never an empty sheet (criterion 1).
 const REPORT_MERGE = MERGES[0];
 const reportOf = (fields) => reportDocument({ sha: REPORT_MERGE.sha, ...fields });
+// Card #414, claim 8.6: a report drawn with screenshots names stored copies, the only paths drawn.
 const shotOf = (k, path) => ({ alt: `screenshot-${k} ${String(k).repeat(3)}`, path });
 const WHEN_NEEDED = 'This project merges finished work on its evidence unless something needs you.';
 const ON_SCREEN = 'This project merges finished work on its evidence unless it changes what you see.';
@@ -432,7 +434,7 @@ const chipRole = (host, text) => {
 };
 
 test('the merge report shows its chip, title, what changed, why it did not wait, screenshots and pull request in order', async () => {
-  const [first, second] = [shotOf(1, 'fabraik-queue/shots/one.png'), shotOf(2, 'fabraik-queue/shots/two.png')];
+  const [first, second] = [shotOf(1, storedShot('1')), shotOf(2, storedShot('2'))];
   const host = await openedReport(reportOf({ changed: 'The panel now shows each merge as a report.', screenshots: [first, second] }));
   const flow = sheetFlow(host);
 
@@ -464,7 +466,7 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, and an image whose width is
 // in pixels the height its proportions give, so a screenshot drawn at its column's measured width has no band (#800).
 test('a merge report draws each screenshot at the measured width of its column, never at a share of it, and at most 360 high', async () => {
-  const shots = [shotOf(1, 'fabraik-queue/shots/wide.png'), shotOf(2, 'fabraik-queue/shots/tall.png')];
+  const shots = [shotOf(1, storedShot('b')), shotOf(2, storedShot('c'))];
   const host = await openedReport(reportOf({ screenshots: shots }));
   const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
   // Gives the screenshots' column `width`, as Herdr does after layout, and says whether a redraw was asked.
@@ -489,7 +491,7 @@ test('a merge report draws each screenshot at the measured width of its column, 
 });
 
 test('a merge report divides the measured width of its screenshots by the person\'s zoom, since Herdr scales the width it draws', async () => {
-  const shots = [shotOf(1, 'fabraik-queue/shots/wide.png'), shotOf(2, 'fabraik-queue/shots/tall.png')];
+  const shots = [shotOf(1, storedShot('b')), shotOf(2, storedShot('c'))];
   const host = await openedReport(reportOf({ screenshots: shots }));
   const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
   const measure = (width) => {
@@ -517,7 +519,7 @@ test('a merge with no screen shows its test results, and each report state says 
   for (const level of ['when-needed', 'on-screen']) {
     for (const noScreen of [false, true]) {
       const name = `${level}, ${noScreen ? 'no screen' : 'a screen'}`;
-      const path = 'fabraik-queue/shots/only.png';
+      const path = storedShot('d');
       const host = await openedReport(reportOf({ level, noScreen, checks, screenshots: noScreen ? [] : [shotOf(1, path)] }));
       const flow = sheetFlow(host);
       const text = flow.join('\n');
@@ -570,7 +572,7 @@ test('a merge with no screen shows its test results, and each report state says 
   assert.ok(flow.includes(`Test results not read: ${unreadChecks}`), `unread checks say why: ${JSON.stringify(flow)}`);
 
   // A screenshot the reader could not fetch is a problem line, and the others are still drawn.
-  const good = shotOf(1, 'fabraik-queue/shots/good.png');
+  const good = shotOf(1, storedShot('e'));
   host = await openedReport(reportOf({ screenshots: [good, { alt: 'screenshot-2 bbb', unread: 'its download answered HTTP 404' }] }));
   flow = sheetFlow(host);
   assertInOrder(flow, ['Screenshot 1', `image ${good.path}`, 'Screenshot 2 not read: its download answered HTTP 404', 'Seen'], 'an unread screenshot keeps its place');
@@ -589,7 +591,7 @@ test('a merge report with neither screenshots nor a no-visual-change line names 
   assert.equal(flow.filter((line) => line === missing).length, 1, `the missing screenshots are named once: ${JSON.stringify(flow)}`);
   assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, missing, 'Seen', 'Open pull request #12'], 'the problem line takes the screenshots\' place');
 
-  host = await openedReport(reportOf({ noScreen: false, screenshots: [shotOf(1, 'fabraik-queue/shots/one.png')] }));
+  host = await openedReport(reportOf({ noScreen: false, screenshots: [shotOf(1, storedShot('1'))] }));
   flow = sheetFlow(host);
   assert.ok(!flow.some((line) => line.startsWith('Screenshots not read')), `a report that shows a screenshot names none missing: ${JSON.stringify(flow)}`);
 });
@@ -1133,4 +1135,248 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.equal(more(open).click, null, 'the control takes no press while the sheet is open');
   assert.equal(called(more(open), 'tab_stop').at(-1)?.[0], false, 'the control is no tab stop while the sheet is open');
   assert.deepEqual(titles(open), before, 'opening the sheet changes no merge listed');
+});
+
+// Card #414, slice 8: every screenshot opens the one Lightbox. The overlay, the words and the keys are written by hand from
+// the plan's Change and Exact readings and the visual direction, never read off the panel.
+const NOT_SHOWN = 'This screenshot cannot be shown';
+const MARKER_ASK = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+  options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+const shownMerge = (screenshots, fields) => queueItem('merge', 5, { ...DELIVER_VERSION, title: 'Release the marker panel',
+  decisionCard: 'Ship the marker panel.', visual: undefined, screenshots, lookAt: screenshots.map(() => null), pairs: [], ...fields });
+const imagesIn = (tree) => nodesOf(tree, 'image').map((image) => image.path);
+const shotTimers = (host, from) => host.timers.slice(from).filter((timer) => timer.ms === 150);
+async function markerInbox(merge) {
+  const ask = waitingMenu(1, { version: DELIVER_VERSION, questions: [MARKER_ASK] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }), cache: panelCache([merge]) });
+  return { host, card: () => cardOf(host.render(), ask.key) };
+}
+// Presses the control `find` gives, which opens the Lightbox over `paths` at `path`.
+async function openFrom(host, find, paths, path, why) {
+  const button = find();
+  assert.ok(button, `${why}: the image is a press target`);
+  const [timers, overlays] = [host.timers.length, host.overlays.length];
+  await host.click(button);
+  assert.equal(host.overlays.length, overlays + 1, `${why}: one dialog opens`);
+  const { props, ...spec } = host.overlays.at(-1);
+  assert.deepEqual(spec, { mod: 'fabraik-queue', kind: 'dialog', modal: true, frame: 'none', width: 0.98, height: 0.98 }, why);
+  assert.deepEqual(Object.keys(props).sort(), ['at', 'shots', 'view'], why);
+  assert.equal(props.view, 'lightbox', why);
+  assert.deepEqual(props.shots.map((shot) => shot.path), paths, `${why}: the screenshots, in order`);
+  for (const shot of props.shots) {
+    assert.deepEqual(Object.keys(shot).sort(), ['label', 'path'], `${why}: a path and a label`);
+    assert.equal(typeof shot.label, 'string', why);
+  }
+  assert.equal(props.shots[props.at]?.path, path, `${why}: at the image pressed`);
+  const watching = shotTimers(host, timers);
+  assert.equal(watching.length, 1, `${why}: the press starts one watch of the close`);
+  return { timer: watching[0], props, id: `overlay-${host.overlays.length}` };
+}
+// The dialog's own copy closes the dialog `opened`, by Esc or its close control, and the opener's watch then gives the
+// keyboard back to one of the controls `returnsTo` gives.
+async function closeAndReturn(host, opened, returnsTo, why, by = 'escape') {
+  for (const handle of host.handles) handle.focused = false;
+  const returned = () => returnsTo().some((node) => trackedFocused(node));
+  await host.task(() => opened.timer.handler(host.cx));
+  assert.ok(!returned() && !opened.timer.cancelled, `${why}: the watch waits while the dialog is open`);
+  const dialog = await loadPanel(OK, { ...opened.props, overlay: opened.id });
+  dialog.sharedState = { ...host.sharedState };
+  if (by === 'escape') await dialog.press('escape');
+  else {
+    const close = buttonsIn(dialog.render()).find((button) => nameOf(button).includes('Esc'));
+    assert.ok(close, `${why}: the dialog draws its close control`);
+    await dialog.click(close);
+  }
+  assert.deepEqual(dialog.closedOverlays, [opened.id], `${why}: the dialog closes itself alone`);
+  for (const [key] of dialog.sets) host.sharedState[key] = dialog.sharedState[key];
+  await host.task(() => opened.timer.handler(host.cx));
+  assert.ok(returned(), `${why}: the image that opened it takes the keyboard back`);
+  assert.ok(opened.timer.cancelled, `${why}: the watch stops`);
+}
+
+// new behaviour (card #414, claim 8.4): every screenshot opens the same Lightbox at that image, and focus returns.
+test('a screenshot in Decisions, the Inbox and a merge report opens one Lightbox at that image and takes the keyboard back when it closes', async () => {
+  const shots = [storedShot('a'), storedShot('b'), storedShot('c')];
+  const [a, b, c] = shots;
+  const merge = shownMerge(shots, { pairs: [{ before: 2, after: 0, label: 'Header' }] });
+  const view = await selectedScene([merge], merge.key);
+  const proof = () => nodeWithId(view.render(), `fabraik-queue-proof:${merge.key}`);
+  assert.deepEqual(shotTimers(view, 0), [], 'opening the view starts no watch');
+  const thumbnail = pressesOf(proof(), c).at(-1);
+  assert.ok(thumbnail, 'the third screenshot has its thumbnail');
+  await view.click(thumbnail);
+  assert.deepEqual(view.overlays, [], 'choosing a thumbnail opens nothing');
+  const preview = () => pressesOf(proof(), c)[0];
+  await closeAndReturn(view, await openFrom(view, preview, shots, c, 'the preview'), () => [preview()], 'the preview');
+  await closeAndReturn(view, await openFrom(view, preview, shots, c, 'the preview again'), () => [preview()], 'the preview again', 'close');
+  const enlarge = () => named(cardOf(view.render(), merge.key), 'Enlarge');
+  await closeAndReturn(view, await openFrom(view, enlarge, shots, c, 'Enlarge'), () => [enlarge(), preview()], 'Enlarge');
+  await view.click(named(cardOf(view.render(), merge.key), 'Before & after'));
+  for (const [side, path] of [['before', c], ['after', a]]) {
+    const press = () => pressesOf(proof(), path)[0];
+    assertImagePress(press(), `the ${side} image`);
+    const opened = await openFrom(view, press, view.overlays.at(-1).props.shots.map((shot) => shot.path), path, `the ${side} image`);
+    await closeAndReturn(view, opened, () => [press()], `the ${side} image`);
+  }
+  const left = await openFrom(view, () => pressesOf(proof(), c)[0], shots, c, 'before the view closes');
+  await view.panel.close();
+  assert.ok(left.timer.cancelled, "the watch stops when the opener's view closes");
+
+  const inbox = await markerInbox(merge);
+  const inboxImage = () => pressesOf(inbox.card(), b)[0];
+  assertImagePress(inboxImage(), 'an Inbox screenshot');
+  await closeAndReturn(inbox.host, await openFrom(inbox.host, inboxImage, shots, b, 'the Inbox'), () => [inboxImage()], 'the Inbox');
+
+  const report = await openedReport(reportOf({ screenshots: [shotOf(1, a), shotOf(2, b)] }));
+  const reportImage = () => pressesOf(nodeWithId(report.render(), SHEET_ID), b)[0];
+  assertImagePress(reportImage(), 'a report screenshot');
+  await closeAndReturn(report, await openFrom(report, reportImage, [a, b], b, 'the report'), () => [reportImage()], 'the report');
+});
+
+const lightbox = async (paths, at = 0) => loadPanel(OK, { view: 'lightbox', at, overlay: 'overlay-1',
+  shots: paths.map((path, index) => ({ path, label: `Screenshot ${index + 1}` })) });
+const NATURAL = ['w', 'h', 'w_full', 'h_full', 'size', 'size_full', 'min_w', 'min_h'];
+
+// new behaviour (card #414, claim 8.5): arrows, Fit, 100% and Esc work for every saved format.
+test('the Lightbox steps and wraps by arrows, fits without enlarging, shows any saved format at its own size and closes alone on Esc', async () => {
+  const paths = [storedShot('a'), storedShot('b', 'jpeg'), storedShot('c', 'webp')];
+  const host = await lightbox(paths);
+  const assertAt = (place, why) => {
+    assert.ok(flatText(host.render()).includes(`Screenshot ${place} of 3`), `${why}: ${flatText(host.render())}`);
+    assert.deepEqual(imagesIn(host.render()), [paths[place - 1]], `${why}: one image`);
+  };
+  const button = (name) => named(host.render(), name);
+  const picture = () => nodesOf(host.render(), 'image')[0];
+  const assertMode = (mode, why) => {
+    for (const name of ['Fit', '100%']) {
+      assertControl(button(name), `${why}: ${name}`);
+      assert.equal(labelOf(button(name))?.includes('current') === true, name === mode, `${why}: ${name} says whether it is current`);
+    }
+  };
+  const measure = () => {
+    const measured = [...walk(host.render())].flatMap(([node]) => called(node, 'on_size_change'));
+    assert.ok(measured.length > 0, 'the box of the image is measured');
+    for (const [handler] of measured) handler({ width: 800, height: 600 }, host.cx);
+  };
+
+  assertAt(1, 'as it opens');
+  assert.ok([...walk(host.render())].some(([node]) => node.keyDown && trackedFocused(node)), 'the dialog holds the keyboard');
+  assertMode('Fit', 'it opens on Fit');
+  for (const name of ['Previous screenshot', 'Next screenshot']) {
+    assertControl(button(name), name);
+    assert.deepEqual([sideOf(button(name), 'w'), sideOf(button(name), 'h')], [32, 32], `${name} is 32 square`);
+  }
+  const close = buttonsIn(host.render()).find((found) => nameOf(found).includes('Esc'));
+  assert.ok(close, 'the close control is drawn');
+  assertControl(close, 'the close control');
+  assert.equal(lastCall(close, 'border_color'), 'muted');
+
+  for (const [name, place] of /** @type {const} */ ([['Next screenshot', 2], ['Next screenshot', 3], ['Next screenshot', 1], ['Previous screenshot', 3]])) {
+    await host.click(button(name));
+    assertAt(place, name);
+  }
+  await keyIn(host, 'right');
+  assertAt(1, 'the right arrow wraps');
+  await keyIn(host, 'left');
+  assertAt(3, 'the left arrow wraps');
+
+  for (const [index, path] of paths.entries()) {
+    await keyIn(host, 'right');
+    assertAt(index + 1, 'stepping to each format');
+    await host.click(button('Fit'));
+    measure();
+    assert.deepEqual([called(picture(), 'max_w'), called(picture(), 'max_h')], [[[800]], [[600]]], `${path}: fitted to the measured box`);
+    assert.ok(called(picture(), 'flex_none').length > 0, `${path}: it keeps its proportions`);
+    for (const set of NATURAL) assert.deepEqual(called(picture(), set), [], `${path}: Fit never enlarges it with ${set}`);
+
+    assert.ok(!isDisabled(button('100%')), `${path}: 100% is on`);
+    await host.click(button('100%'));
+    assertMode('100%', path);
+    for (const set of [...NATURAL, 'max_w', 'max_h']) assert.deepEqual(called(picture(), set), [], `${path}: at its own size, with no ${set}`);
+    assert.ok(called(picture(), 'flex_none').length > 0, `${path}: it is not shrunk`);
+    const parents = new Map(walk(host.render()));
+    let node = [...parents.keys()].find((found) => found.kind === 'image');
+    while (node && called(node, 'overflow_scroll').length === 0) node = parents.get(node);
+    assert.ok(node, `${path}: it scrolls both ways`);
+    assert.ok(['h', 'h_full', 'size', 'size_full', 'flex_1'].some((name) => called(node, name).length > 0), `${path}: in a box of a definite height`);
+  }
+
+  // Herdr scales the sizes the panel sets and the measure reports them after it, so Fit divides the measured box by the zoom.
+  const tenths = (name) => called(picture(), name).map(([side]) => [Math.round(side * 10) / 10]);
+  for (const [settingsValue, width, height] of /** @type {const} */ ([[{ zoom: 1.25 }, 640, 480], [{ zoom: 0.9 }, 888.9, 666.7], [{}, 800, 600]])) {
+    const zoom = `zoom ${settingsValue.zoom ?? 'not set'}`;
+    host.settingsValue = settingsValue;
+    await host.click(button('Fit'));
+    measure();
+    assert.deepEqual([tenths('max_w'), tenths('max_h')], [[[width]], [[height]]], `${zoom}: fitted to the measured box`);
+    await host.click(button('100%'));
+    for (const set of [...NATURAL, 'max_w', 'max_h']) assert.deepEqual(called(picture(), set), [], `${zoom}: 100% sets no ${set}`);
+  }
+
+  await host.press('escape');
+  assert.deepEqual(host.closedOverlays, ['overlay-1'], 'Esc closes the dialog alone');
+  assert.deepEqual(host.runs, [], 'it runs no Herdr command');
+  assert.ok(host.sets.length > 0, 'the close is marked for its opener');
+
+  const single = await lightbox([paths[0]]);
+  for (const name of ['Previous screenshot', 'Next screenshot']) assert.ok(isDisabled(named(single.render(), name)), `with one image ${name} is off`);
+  for (const key of ['left', 'right']) await keyIn(single, key);
+  assert.ok(flatText(single.render()).includes('Screenshot 1 of 1'));
+  assert.deepEqual(imagesIn(single.render()), [paths[0]]);
+});
+
+// new behaviour (card #414, claim 8.6): no path outside the stored shape is ever drawn, and it costs only itself.
+test('ANTI-REGRESSION: a screenshot path that is not a stored copy is never drawn in Decisions, the Inbox, a merge report or the Lightbox, and the good ones beside it are', async () => {
+  const hex = '9'.repeat(64);
+  const bad = [`/herdr/home/fabraik-queue/shots/${hex}.png`, `fabraik-queue/shots/../shots/${hex}.png`, `../fabraik-queue/shots/${hex}.png`,
+    'fabraik-queue/shots/marker.png', `fabraik-queue/shots/${'9'.repeat(63)}.png`, `fabraik-queue/shots/${'A'.repeat(64)}.png`,
+    `fabraik-queue/shots/${hex}.svg`, `fabraik-queue/shots/${hex}.png.svg`, `fabraik-queue/shots/${hex}.svg.png`,
+    `fabraik-queue/shots/${hex}.png\n`, `fabraik-queue/reports/${hex}.png`];
+  const good = [storedShot('1'), storedShot('2', 'jpeg'), storedShot('3', 'gif'), storedShot('4', 'webp'), storedShot('5', 'jpg')];
+  const all = [good[0], ...bad, ...good.slice(1)];
+  const refused = (tree) => flatText(tree).split(NOT_SHOWN).length - 1;
+
+  const merge = shownMerge(all);
+  const view = await selectedScene([merge], merge.key);
+  const proof = () => nodeWithId(view.render(), `fabraik-queue-proof:${merge.key}`);
+  assert.deepEqual(imagesIn(proof()), [good[0], ...good], 'Decisions draws the preview and the stored copies alone');
+  assert.equal(refused(proof()), bad.length, 'each refused path has its line in its place');
+  await openFrom(view, () => pressesOf(proof(), good[0])[0], good, good[0], 'the preview');
+  await view.click(pressesOf(proof(), good[1]).at(-1));
+  await openFrom(view, () => pressesOf(proof(), good[1])[0], good, good[1], 'a later preview');
+  assert.ok(flatText(view.render()).includes('Ship the marker panel.'), 'the decision text stays');
+
+  const leading = shownMerge([bad[0], good[0]], { pairs: [{ before: 0, after: 1, label: 'Header' }] });
+  const paired = await selectedScene([leading], leading.key);
+  const pairedProof = () => nodeWithId(paired.render(), `fabraik-queue-proof:${leading.key}`);
+  assert.ok(imagesIn(pairedProof()).every((path) => path === good[0]), 'a refused first screenshot is not previewed');
+  assert.ok(refused(pairedProof()) > 0);
+  await paired.click(named(cardOf(paired.render(), leading.key), 'Before & after'));
+  assert.deepEqual(imagesIn(pairedProof()), [good[0]], 'the good side of a pair is drawn');
+  assert.equal(refused(pairedProof()), 1, 'its refused side says so');
+
+  const inbox = await markerInbox(merge);
+  assert.deepEqual(imagesIn(inbox.card()), good, 'the Inbox draws the stored copies alone');
+  assert.equal(refused(inbox.card()), bad.length);
+  await openFrom(inbox.host, () => pressesOf(inbox.card(), good[2])[0], good, good[2], 'the Inbox');
+
+  const report = await openedReport(reportOf({ screenshots: all.map((path, index) => shotOf(index + 1, path)) }));
+  const sheet = () => nodeWithId(report.render(), SHEET_ID);
+  assert.deepEqual(imagesIn(sheet()), good, 'the report draws the stored copies alone');
+  assert.equal(refused(sheet()), bad.length);
+  assertInOrder(flowOf(sheet()), ['What changed', 'The queue panel shows a report.', `image ${good[0]}`, NOT_SHOWN, `image ${good[1]}`, 'Seen'],
+    'the report and its good screenshots stay');
+  assert.ok(!flatText(sheet()).includes('Report not read'));
+  await openFrom(report, () => pressesOf(sheet(), good[4])[0], good, good[4], 'the report');
+
+  // The dialog's copy trusts no path it is handed.
+  for (const at of [0, 1]) {
+    const dialog = await lightbox(all, at);
+    const drawn = new Set();
+    for (let step = 0; step <= all.length; step += 1) {
+      for (const path of imagesIn(dialog.render())) drawn.add(path);
+      await keyIn(dialog, 'right');
+    }
+    assert.deepEqual([...drawn].sort(), [...good].sort(), `opened at ${at}, the dialog draws the stored copies alone`);
+  }
 });

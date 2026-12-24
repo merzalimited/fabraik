@@ -740,7 +740,8 @@ export const tabsOf = (tree) => VIEW_TABS.map((name) => {
 // are written by hand from the plan's Decisions view rules, `owner-queue.mjs` ROUTES (the only actions `act` writes:
 // park, answer, keep, drop and pick) and each fixture's own order, never read off the panel.
 export const DECISIONS = { view: 'decisions' };
-export const QUEUE_COMMANDS = ['refresh', 'act', 'clear-digest', 'report', 'show-first'];
+// Card #414, claim 8.3: the Proof Viewer's Test log and Diff read through `proof`.
+export const QUEUE_COMMANDS = ['refresh', 'act', 'clear-digest', 'report', 'show-first', 'proof'];
 
 // The Herdr commands that make, show or close a space or tab, none of which a view control runs (card #858, criteria 1 and 5).
 export const SPACE_COMMANDS = ['space.new', 'space.select', 'tab.new', 'tab.select', 'tab.close'];
@@ -1545,4 +1546,31 @@ export function repositoryWithJobs(path, cards) {
     approvalGit(path, 'worktree', 'add', '-q', '-b', `job/${card}`, worktree);
     return [card, worktree];
   }));
+}
+
+// Card #414, claim 8.6: a screenshot as the queue's copy of it is named, `digit` repeated to the length of a sha256.
+export const storedShot = (digit, extension = 'png') => `fabraik-queue/shots/${digit.repeat(64)}.${extension}`;
+
+// Card #414, claims 8.1, 8.2, 8.4 and 8.5: the buttons of `tree` that draw the image at `path`, in drawing order.
+export const pressesOf = (tree, path) => buttonsIn(tree).filter((button) => nodesOf(button, 'image').some((image) => image.path === path));
+
+// The largest side `node` declares along `axis`, `w` or `h`, by itself, as a minimum or as its size.
+export const sideOf = (node, axis) => Math.max(0, ...[axis, `min_${axis}`, 'size']
+  .flatMap((name) => called(node, name).map(([value]) => (typeof value === 'number' ? value : 0))));
+
+// Card #414, claims 8.1, 8.2, 8.4 and 8.5: a new control of the Proof Viewer or the Lightbox has a name, is at least 24 high
+// and is outlined in `muted`, `accent` or `foreground`. A control whose text does not set its width declares it too.
+export function assertControl(button, what) {
+  assert.ok((labelOf(button) ?? nameOf(button)).length > 0, `${what} has a name`);
+  assert.ok(sideOf(button, 'h') >= 24, `${what} is at least 24 high`);
+  if (nameOf(button) === '') assert.ok(sideOf(button, 'w') >= 24, `${what} is at least 24 wide`);
+  assert.ok(['muted', 'accent', 'foreground'].includes(lastCall(button, 'border_color')), `${what} is outlined: ${lastCall(button, 'border_color')}`);
+  assert.ok(called(button, 'border_1').length + called(button, 'border_2').length > 0, `${what} draws its outline`);
+}
+
+// An image press declares a minimum of 24 by 24, since its content sets its size.
+export function assertImagePress(button, what) {
+  assert.ok(button, `${what} is a press target`);
+  assertControl(button, what);
+  for (const side of ['min_w', 'min_h']) assert.ok(lastCall(button, side) >= 24, `${what} declares ${side} of at least 24`);
 }
