@@ -24,12 +24,12 @@ independent cleanup or work selection.
    requesting the write. Check all other root holders and the activity of project jobs and holders of registered
    project job worktrees. A blocked runtime still uses the project. Defer if another task owns or uses `main`,
    actual use cannot be resolved, or observations conflict.
-   Before step 3 or 4, drain. The shared contracts are the capability marker `scripts/lib/workflow-capabilities.json`
-   and, for Claude Code, the `hooks` of `.claude/settings.json`, `scripts/lib/workflow-pin.mjs` and the delivery-lane
-   contract test, and for Codex every path in `CODEX_SHARED_CONTRACTS`. Compare each live or retained pinned job's own
-   version, for its own runtime's contracts, with the fetched `main` of the repository that owns that version: the
-   home's for a home's job, and otherwise this repository's. Compare this repository's local `main` with its own
-   fetched `main`, for either runtime's, where there is a job record with no pin, a job of a project the home
+   Before step 3 or 4, drain. The shared contracts are the capability marker, `CAPABILITIES` in
+   `scripts/lib/workflow-pin.mjs`, and, for Claude Code, the `hooks` of `.claude/settings.json`, that script itself and
+   the delivery-lane contract test, and for Codex every path in `CODEX_SHARED_CONTRACTS`. Compare each live or retained
+   pinned job's own version, for its own runtime's contracts, with the fetched `main` of the repository that owns that
+   version: the home's for a home's job, and otherwise this repository's. Compare this repository's local `main` with
+   its own fetched `main`, for either runtime's, where there is a job record with no pin, a job of a project the home
    coordinates, a `ready.json` reservation or a watcher record. Where a compared contract changes, defer and report the
    holder's own reason; a change to the delivery-lane contract also defers on a retained receipt and goes to the owner.
    A job record whose workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and
