@@ -170,16 +170,14 @@ function jobWorktrees(porcelain) {
   return worktrees;
 }
 
-// The trimmed text between the summary line `summary` and its closing `</details>`, or null where there is none.
-function collapsedBlock(body, summary) {
-  const open = body.indexOf(summary);
+// The block between the Decision card summary and its closing `</details>`, or null where there is none.
+function decisionCard(body) {
+  const open = body.indexOf(DECISION_CARD_OPEN);
   const close = body.indexOf('</details>', open);
   if (open < 0 || close < 0) return null;
-  return body.slice(open + summary.length, close).trim() || null;
+  const block = body.slice(open + DECISION_CARD_OPEN.length, close).replace(/\n{3,}/g, '\n\n').trim();
+  return block === '' ? null : block;
 }
-
-// The Decision card block, its runs of blank lines drawn as one, or null where there is none.
-const decisionCard = (body) => collapsedBlock(body, DECISION_CARD_OPEN)?.replace(/\n{3,}/g, '\n\n') ?? null;
 
 const REOPEN = 'Reopen the job\'s session on this machine.';
 
