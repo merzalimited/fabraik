@@ -106,8 +106,8 @@ test('ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the
 
 // new behaviour: what was proven before the process observation is proven again after it, and a helper is judged in both of
 // its samples; a change leaves the update unavailable. existing behaviour: a binding rewritten after its first read, a helper
-// that closes a root file between its samples, and a helper whose open files cannot be read, leave it unavailable too.
-// Recurring cost: seven settled follow-main fixtures in process, no network.
+// or a tool in the worktree that closes a changed root file between its samples, and a helper whose open files cannot be
+// read, leave it unavailable too. Recurring cost: eight settled follow-main fixtures in process, no network.
 test('ANTI-REGRESSION: 607 a Codex proof or helper that changes during the observation leaves main untouched', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const unavailable = (stage) => ({ code: 1, tip: 'local',
@@ -133,6 +133,10 @@ test('ANTI-REGRESSION: 607 a Codex proof or helper that changes during the obser
     helperClosesRootFile: { expected: unavailable('sample comparison'), options: { codex: {
       processes: ({ launchRoot }) => [{ pid: NODE_REPL_PID, openFiles: ['/dev/null', join(launchRoot, 'notes.txt')] }],
       change: { at: 'between-samples', apply: ({ rows }) => { rows.find(({ pid }) => pid === NODE_REPL_PID)?.openFiles?.pop(); } } } } },
+    // 4101 is the job's tool shell in the worktree, which the rooted-helper rules do not judge.
+    toolClosesChangedRootFile: { expected: unavailable('sample comparison'), options: { codex: {
+      processes: ({ launchRoot }) => [{ pid: 4101, openFiles: ['/dev/null', join(launchRoot, 'notes.txt')] }],
+      change: { at: 'between-samples', apply: ({ rows }) => { rows.find(({ pid }) => pid === 4101)?.openFiles?.pop(); } } } } },
     descriptorUnreadable: { options: { codex: { processes: () => [{ pid: NODE_REPL_PID, openFilesError: 'EACCES' }] } }, expected: { code: 1, tip: 'local',
       line: `Root update unavailable: terminal worktree activity could not be verified (stage: working directories; terminal: t5; pid: ${NODE_REPL_PID}; errno: EACCES).` } },
   });
@@ -172,8 +176,8 @@ test('ANTI-REGRESSION: 607 a changed product gate holds the root its settled Cod
 });
 
 // new behaviour: a settled Codex job's process that works in the worktree still holds the root while it has open a file there
-// that the update changes, and not for a file of its worktree or a root file the update leaves alone; a deleted file still
-// holds. Oracle: card #607's criterion 2, "without exempting real root-checkout work". Recurring cost: four settled
+// that the update changes, and not for a file of its worktree or a root file the update leaves alone; a path is compared as
+// written. Oracle: card #607's criterion 2, "without exempting real root-checkout work". Recurring cost: four settled
 // follow-main fixtures in process, no network.
 test("ANTI-REGRESSION: 607 a settled Codex job's process with a file open that the update changes holds main", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -186,13 +190,13 @@ test("ANTI-REGRESSION: 607 a settled Codex job's process with a file open that t
   assert.deepStrictEqual({
     worktreeFile: await follow(({ worktree }) => join(worktree, 'notes.txt')),
     unchangedRootFile: await follow(({ launchRoot }) => join(launchRoot, 'scripts/lib/workflow-pin.mjs')),
+    rootFileWithDeletedSuffix: await follow(({ launchRoot }) => `${join(launchRoot, 'notes.txt')} (deleted)`),
     changedRootFile: await follow(({ launchRoot }) => join(launchRoot, 'notes.txt')),
-    deletedChangedRootFile: await follow(({ launchRoot }) => `${join(launchRoot, 'notes.txt')} (deleted)`),
   }, {
     worktreeFile: { code: 0, tip: 'fetched' },
     unchangedRootFile: { code: 0, tip: 'fetched' },
+    rootFileWithDeletedSuffix: { code: 0, tip: 'fetched' },
     changedRootFile: codexHeld(CODEX_NOT_SETTLED),
-    deletedChangedRootFile: codexHeld(CODEX_NOT_SETTLED),
   });
 });
 

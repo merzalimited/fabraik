@@ -1963,8 +1963,9 @@ export const CODE_MODE_HOST_PID = 4111;
  * own space also lists t5; `witness` 'missing' writes none, 'other-thread' names another thread, 'symlink' links to a
  * correct copy and 'open-folder' lets others read the witness's own folder; `processes` changes the process rows of the
  * pids it names and adds the ones it lists anew, by default a Codex child with a root-owned image and no open file in a checkout; `change` applies once, when the process observation
- * starts, after every record was read, or between its two samples.
- * @typedef {{ unpinned?: true, copy?: 'damaged', launchCard?: number, repositoryLabel?: string, listedTab?: string, binding?: 'missing' | 'other-workflow' | 'other-project', witness?: 'missing' | 'other-thread' | 'symlink' | 'open-folder', processes?: (job: CodexJobState) => (Partial<SettledProcess> & { pid: number })[], change?: { at: 'observation' | 'between-samples', apply: (job: CodexJobState) => void } }} SettledCodexJob
+ * starts, after every record was read, between its two samples, or at 'placement', when Herdr is asked for the job's tab
+ * again after that observation.
+ * @typedef {{ unpinned?: true, copy?: 'damaged', launchCard?: number, repositoryLabel?: string, listedTab?: string, binding?: 'missing' | 'other-workflow' | 'other-project', witness?: 'missing' | 'other-thread' | 'symlink' | 'open-folder', processes?: (job: CodexJobState) => (Partial<SettledProcess> & { pid: number })[], change?: { at: 'observation' | 'between-samples' | 'placement', apply: (job: CodexJobState) => void } }} SettledCodexJob
  */
 
 /** @typedef {{ cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, toolOutside?: boolean, grandchild?: { cwd?: string, cwdError?: string, ppid?: string } }} SettledChild */
@@ -2314,18 +2315,30 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
         directories: tree.map(({ pid, cwd }) => ({ pid, path: cwd })), launches }) };
     },
   } : settledProcessOps({ rows, socket, callerPid });
+  let { herdrApp } = job;
   if (codex?.change) {
-    // The observer reads the process table once before its first sample and once after each sample.
+    // The observer reads the process table once before its first sample and once after each sample. A later read passes
+    // every moment below, so each change applies once.
     const { at, apply } = codex.change;
     const { run } = manualProcessOps;
     let tableReads = 0;
     manualProcessOps.run = (tool, args, input) => {
       if (tool === 'ps') {
         tableReads += 1;
-        if (tableReads === (at === 'observation' ? 1 : 2)) apply(codexJob);
+        if (tableReads === { observation: 1, 'between-samples': 2 }[at]) apply(codexJob);
       }
       return run(tool, args, input);
     };
+    if (at === 'placement') {
+      let applied = false;
+      herdrApp = (args) => {
+        if (!applied && tableReads >= 3) {
+          applied = true;
+          apply(codexJob);
+        }
+        return job.herdrApp(args);
+      };
+    }
   }
   const hc = async (args) => {
     if (args.join(' ') === 'server status --json') return fixtureHolders(holderPid);
@@ -2378,7 +2391,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
   let code;
   try {
     code = await followMain({
-      herdrApp: job.herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
+      herdrApp, hc, parent: 't1', capLock: (work) => work(), print: (line) => job.lines.push(line),
       platform, manualProcessOps, ...(win ? { node: configuredNode } : {}), ...follow,
     });
   } finally {

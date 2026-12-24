@@ -487,6 +487,34 @@ test('ANTI-REGRESSION: 607 coordinator home: a Codex job moved to another tab du
   });
 });
 
+// new behaviour: a root file the update changes, opened while a Home-launched Codex job's tab is looked up after the process
+// observation, holds the root. Oracle: card #607's criterion 2, "without exempting real root-checkout work". The control
+// comes first and opens a root file the update leaves alone at the same moment, so the hold has only the changed file as
+// cause. Recurring cost: two settled follow-main fixtures in process, no network.
+test("ANTI-REGRESSION: 607 coordinator home: a changed root file opened while a Codex job's tab is looked up holds main", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {string} path relative to the project's root, whose update changes only notes.txt */
+  const follow = async (path) => {
+    let applied = 0;
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject: true,
+      codex: { change: { at: 'placement', apply: ({ root, rows }) => {
+        applied += 1;
+        // 4101 is the job's tool shell in the worktree.
+        rows.find(({ pid }) => pid === 4101)?.openFiles?.push(join(root, path));
+      } } } });
+    return { code, tip, applied, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const observed = {
+    control: await follow('scripts/lib/workflow-pin.mjs'),
+    openedDuringLookup: await follow('notes.txt'),
+  };
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    control: { code: 0, tip: 'fetched', applied: 1 },
+    openedDuringLookup: { code: 7, tip: 'local', applied: 1,
+      line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
 // new behaviour: a helper of a Home-launched Codex job with a file open in the project whose root is being updated holds that
 // root, though the job was launched at the Home. Oracle: card #607's criterion 2, "without exempting real root-checkout
 // work". The control comes first, so the hold has only the open file as cause. Recurring cost: two settled follow-main
