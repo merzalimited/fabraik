@@ -120,8 +120,8 @@ The tolerated literals are the spacing, the sizes and the widths.
     the two sides of a pair;
   - the empty block's 24 at the sides of its pane and 20 above;
   - the Merged today bar's 14 at its sides and 8 between its parts, 6 at the sides of its name and between its chips, 8 at
-    the sides of a chip, 14 at the sides of its open rows, 8 below them and 4 between them, a row's 6 at its sides, and 6
-    between the parts of a chip or row;
+    the sides of a chip, 14 at the sides of its open rows, 8 below them and 4 between them, a row's 6 at its sides and 3
+    above and below, and 6 between the parts of a chip or row;
   - the empty block's 18 by 16 padding and 8 between its lines.
 
   A receipt takes the
@@ -158,7 +158,8 @@ The tolerated literals are the spacing, the sizes and the widths.
   - 13 for the pane's text;
   - 17 for the reading column's title and 18 for the empty block's title.
 
-The pane's line height is 1.45, the reading column's title uses 1.3 and a rail row's title 1.35.
+The pane's line height is 1.45, the reading column's title uses 1.3, and a rail row's title and an open Merged today
+row's title 1.35.
 
 #### Component patterns
 

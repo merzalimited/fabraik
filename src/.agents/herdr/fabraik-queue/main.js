@@ -4341,7 +4341,7 @@ export default class Queue extends View {
       ? `${folderName(item.repository)} ${cardRef(item)}` : cardRef(item);
     const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => (mark.local
       ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx))),
-    false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${menuRecipient(item)}`);
+    false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${reference}`);
     if (panel) {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
         .child(h_flex().w_full().items_center().gap(6)
@@ -4421,8 +4421,8 @@ export default class Queue extends View {
         // A row without a dot keeps its place, so that the rows' references stand in one column.
         .when(unseen || row, (el) => el.child(div().flex_none().size(6).rounded(3).when(unseen, (dot) => dot.bg(t.done))))
         .child(monoSpan(reference).flex_none().text_color(t.muted))
-        .child(div().min_w(0).when(row, (el) => el.flex_1()).when(!row, (el) => el.truncate()).child(title))
-        .when(row, (el) => el.child(monoSpan(time).flex_none().text_color(t.muted)).w_full().min_h(24).px(6).rounded(6))
+        .child(div().min_w(0).when(row, (el) => el.flex_1().line_height(1.35)).when(!row, (el) => el.truncate()).child(title))
+        .when(row, (el) => el.child(monoSpan(time).flex_none().text_color(t.muted)).w_full().min_h(24).px(6).py(3).rounded(6))
         .when(!row, (el) => el.tooltip(`${time} ${subject}`).flex_none().w(MERGE_CHIP_WIDTH).h(24).px(8).overflow_hidden()
           .rounded(5).bg(t.raised));
     };
