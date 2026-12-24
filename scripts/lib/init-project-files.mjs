@@ -291,7 +291,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       - name: Judge the change with the lane engine on main
         id: lane
         env:
@@ -347,7 +347,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
           cache: npm
       - run: npm ci
       - run: npm run lint
@@ -364,7 +364,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run --ignore-scripts lint:docs
 

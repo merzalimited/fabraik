@@ -509,14 +509,14 @@ independently under Fabraik's `media` directory without writing the cached sourc
 256-bit (SHA-256) digest must be
 `d141f6030fed50f75e2b03e1eb2e53646c4b21e5386047cb860af5223f102a32` before boot.
 
-Extract the runner, Git and PowerShell installers from an unstarted container of the pinned wrapper into Fabraik's `oem` directory. Download the Node archive into the same directory from `https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip`; the wrapper does not carry it. The expected digests are the reviewed recipe's independent literals, and the Node archive's is the one `https://nodejs.org/dist/v26.13.1/SHASUMS256.txt` lists:
+Extract the runner, Git and PowerShell installers from an unstarted container of the pinned wrapper into Fabraik's `oem` directory. Download the Node archive into the same directory from `https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip`; the wrapper does not carry it. The expected digests are the reviewed recipe's independent literals, and the Node archive's is the one `https://nodejs.org/dist/v26.15.1/SHASUMS256.txt` lists:
 
 | Installer | SHA-256 |
 |---|---|
 | `actions-runner-win-x64-2.338.0.zip` | `f48e0750a21812bca5f82de5f7f5aeae71abee647fab5a582f1742d07eba455f` |
 | `Git-2.56.0.2-64-bit.exe` | `52188f917b378f00c70ec136bcf090005f30d44fbc4eba0bce759cc6592d60f6` |
 | `PowerShell-7.6.6-win-x64.msi` | `958838ff55091e1c8705d89efed0cc7e8245a3a6ef6c0ccfae20015227108ad8` |
-| `node-v26.13.1-win-x64.zip` | `e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7` |
+| `node-v26.15.1-win-x64.zip` | `d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e` |
 
 Before any OEM mount or Windows boot, run receipted `sha256sum --check --strict` against all four retained paths and
 these expected values. First prove that command returns nonzero for a deliberately corrupted disposable copy, then

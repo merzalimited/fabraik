@@ -129,7 +129,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       - run: node scripts/gates/candidate.mjs here
       - id: catalog
         run: node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"
@@ -156,7 +156,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
           cache: npm
           # Only the site's own lockfile, so a repository without a root lockfile still restores the cache.
           cache-dependency-path: src/docs-site/package-lock.json
@@ -195,7 +195,7 @@ jobs:
       - *environment_check
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       # The artifact holds docs-site/build and _releases, extracted into artifact/ so nothing the build wrote sits in the token
       # step's working folder.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

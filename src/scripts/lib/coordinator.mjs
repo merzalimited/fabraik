@@ -558,7 +558,7 @@ const workerReader = (hc, machine) => (/** @type {string[]} */ words) => {
 
 // The tools a worker needs, each with the lowest version it may have where one is set.
 /** @type {[string, number[]?][]} */
-const WORKER_TOOLS = [['git', [2, 45, 0]], ['node', [26, 13, 1]], ['gh'], ['claude']];
+const WORKER_TOOLS = [['git', [2, 45, 0]], ['node', [26, 15, 1]], ['gh'], ['claude']];
 
 // Node.js marks a prerelease with `-` after the number, and Git with `.rc`. A prerelease comes before the version it names.
 /** @param {ReturnType<typeof workerReader>} read @param {string} tool @param {number[]} [floor] */

@@ -135,7 +135,7 @@ jobs:
           echo "site=$site"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       # Same shape check as laneOf in scripts/lib/job-evidence.mjs, which needs a worktree HEAD and origin/main; here the tested commit is GitHub's.
       - name: Judge the change with the lane engine on main
         id: lane
@@ -255,7 +255,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       # Before composing, so the composer is proven on the checkout as committed.
       - if: env.TEST_SHARD == '1/2'
         run: node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs
@@ -312,7 +312,7 @@ jobs:
       - &installed_node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       - &installed_compose
         run: node scripts/gates/candidate.mjs here
       - &installed_suite
@@ -464,7 +464,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       - run: node scripts/gates/candidate.mjs here
       - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - run: npm run tree:lint:docs

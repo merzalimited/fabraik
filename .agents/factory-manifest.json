@@ -1262,7 +1262,7 @@
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
-      "sha256": "ea355b72bbc9c915f50100f21b095355fc70d0d9d3940f41f14e77bdf1bc9c75"
+      "sha256": "b67ec49f22afef965d49ec56275472d2c5305eee056bc3a192b34f6f2437dd5d"
     },
     {
       "path": ".greptile/config.json",
@@ -1303,11 +1303,11 @@
     },
     {
       "path": "docs-site/package-lock.json",
-      "sha256": "46fedb873e704e543cacd85bce518d64736e768e05ac78d0a5187f4a8262aa94"
+      "sha256": "6a2c512e116bcecea96d079460adc87d4047b2b14bacca97e4366a234b68ae63"
     },
     {
       "path": "docs-site/package.json",
-      "sha256": "55e65a3c5f6524c0c99b144fc449c1e12846c134adb693a7936c538a0d126425"
+      "sha256": "4a355f3715998e11280715fe96cef2ca51b4a4b5d5a8b7a40e0add7faaf55790"
     },
     {
       "path": "docs-site/page-checks.mjs",
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "23cb5fe1f037bec3d4d6f460630d2fe6a1ac02b0568fe891a0951860df741763"
+      "sha256": "d0e1ccb6fa0affda0d20ddcd0f6be1a0043f7451214a409e252d3e420c895153"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",

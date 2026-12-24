@@ -596,7 +596,7 @@ test('ANTI-REGRESSION: the Mac key runs only the lifecycle commands', macosSkip,
 
 test('ANTI-REGRESSION: the Windows golden preparation retains its reviewed inputs', () => {
   for (const [path, expected] of [
-    ['.github/ci-runner/windows/provision.ps1', '8ad9dca39255a7266da2eff6d46cbacd1e2bb66d29cec65f2ab530fba9e9a674'],
+    ['.github/ci-runner/windows/provision.ps1', '39636a2a89b4b58528a94ee88b9de99f1f17768f825ac7499947f9eeeb457669'],
     ['.github/ci-runner/windows/run-job.ps1', '9cbc3560ad441a8a7125c02918fc5447b9675bca0d6773fe808646bdcd9516a4'],
     ['.github/ci-runner/windows/install.bat', 'ccb486b2bc21381b9e9a92033f5e8c0188f1c4adf536c8fcd3eadd96518772c0'],
     ['.github/ci-runner/windows/.gitattributes', '6e8f93fd2f46dd3dfc57332c5d633da0b2de8a889d21843fb226b76158bb2c7c'],

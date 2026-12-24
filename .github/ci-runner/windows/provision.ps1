@@ -15,7 +15,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 $pwshVersion = '7.6.6'
 $runnerVersion = '2.338.0'
-$nodeVersion = '26.13.1'
+$nodeVersion = '26.15.1'
 
 $log = 'C:\OEM\provision.log'
 $pwsh = 'C:\Program Files\PowerShell\7\pwsh.exe'
