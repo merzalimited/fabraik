@@ -1357,7 +1357,7 @@ function shownPart(text, maxLines = Infinity) {
 // template's form is read: in the Evidence section, `<details>` alone, then the summary tag alone, then text up to a
 // `</details>` alone, holding no other details tag. A line in a fenced code block is text, never markup. Where the form
 // leaves in doubt which text is the receipts, none is given.
-function testReceipts(writeUp) {
+export function testReceipts(writeUp) {
   // A byte order mark would hide a first heading.
   const lines = writeUp.replace(HTML_COMMENT, '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const unfenced = unfencedIndices(lines);
