@@ -6,6 +6,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 A session whose first message is the Home job prompt also reads [home-job.md](home-job.md) whole before any other action, stays at the Home root, starts its worktree as home-job.md's "Worktree startup" says for project `<name>` and card `<N>`, and delivers through this file in the forms home-job.md's table gives.
 
+Open and end live proof in Herdr as [Live proofs](../../closeout/references/deferred-cleanup.md#live-proofs) says.
+
 ## Owner questions
 
 Use `AskUserQuestion` in Claude Code, `request_user_input` in Codex or `ask_question` in Antigravity, including when asking from the Coordinator.

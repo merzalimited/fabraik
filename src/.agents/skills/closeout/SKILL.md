@@ -20,7 +20,9 @@ either from chat alone.
 2. **Issues.** `Closes #` in the body closed them at merge; confirm with `gh issue view <n> --json state`. An
    issue the pull request resolved but did not name is reported to the owner, never closed unasked: only the
    issues the approved body names are within this run's authorisation.
-3. **Main.** A session inside the job worktree leaves it before anything else in this step: Update local main
+3. **Main.** A Herdr job first ends its live proofs as
+   [Live proofs](references/deferred-cleanup.md#live-proofs) says, before any stop below. A session inside the job
+   worktree then leaves it before anything else in this step: Update local main
    redirects git to the `main` checkout with `-C`, and a runtime that isolates a session in its worktree refuses
    that from inside. Then run [Update local main](#update-local-main). The worktree of such a session is
    retained until its runtime can leave it; on Claude Code, `ExitWorktree` with `action: "keep"`
@@ -238,6 +240,9 @@ and reported, and the leftover rule settles any other helper.
 The `--sweep` run, at a home, also removes the system temporary folder's entries named `<repository>-<issue>` for a
 finished job, and the job's worktrees registered there, under the job's class; it holds any name more than one job
 could claim, and every such name where no home lists the repositories.
+
+A job that opened Herdr terminals for live proof ends them as
+[Live proofs](references/deferred-cleanup.md#live-proofs) says.
 
 The same rule covers leftovers. Any session, in a job or not, that finds a file, folder, worktree or branch the
 workflow made and the paragraph above does not settle reads
