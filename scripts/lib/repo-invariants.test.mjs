@@ -564,6 +564,16 @@ test('ANTI-REGRESSION: the cloud build discloses that its session acts on GitHub
   );
 });
 
+// A council member on another service receives this repository's content, so the owner must be told all of it before any launch.
+// Mutation: delete or reword the disclosure sentence in the council skill source and this goes red.
+test('ANTI-REGRESSION: the council discloses what a model on another service receives in every round', () => {
+  const text = readFileSync('src/.agents/skills/council/SKILL.md', 'utf8').replace(/\s+/g, ' ');
+  assert.ok(
+    text.includes("A model on a service other than the convening session's own receives the frozen question, reads this checkout, receives every proposal in Round 2 and receives the candidate fusion with its settlement table in Round 3. Before any launch, ask the owner one question naming each such model and that content."),
+    'the council skill must keep disclosing what a model on another service receives in every round, before any launch',
+  );
+});
+
 // A published docs build reaches any reader, so the reference and the site manual must say which workflow metadata it sends the browser.
 // Mutation: delete or reword the disclosure paragraph in the authored reference or the site manual and this goes red.
 test('ANTI-REGRESSION: the docs site reference discloses which workflow metadata a published build sends the browser', () => {
