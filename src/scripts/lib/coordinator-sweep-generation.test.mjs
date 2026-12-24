@@ -410,8 +410,8 @@ test('477 coordinator sweep reports a space and tab surviving at the job worktre
   assert.deepEqual(world.spaces.slice(-spaces.length), spaces);
 });
 
-// new behaviour: the owner's criterion 3, a lingering finished record. A record that is gone, or whose address is a live
-// terminal's by the final inventory, is no leftover. Recurring cost: in process, no subprocess.
+// new behaviour: the owner's criterion 3, a lingering finished record. A record that the second proof listing no longer
+// shows is no leftover. Recurring cost: in process, no subprocess.
 test('477 coordinator sweep reports a finished proof record once and retires the job', async () => {
   const { retire, world, trace, printed } = proofHarness({ state: 'finished', proofs: ['t68', 't69', 't70'].map((address) => proofRow(address)) });
   world.closes = false;

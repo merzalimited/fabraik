@@ -466,11 +466,11 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       const final = await inspect();
       if (final.place || final.raw) throw new Error('the saved native generation or pane reappeared before proof clearance');
       requireNoLiveDescendants(final, witness);
+      const kept = proofs.length === 0 ? proofs : await readEndedProofs(native.hc, witness);
       verifyAbsent();
       clear();
       wake.print(`sweep terminal ${address}: retired`);
-      for (const { address: proof } of proofs) {
-        if (!final.terminals.some((row) => row.address === proof && row.state === 'finished')) continue;
+      for (const { address: proof } of kept) {
         wake.print(`sweep proof ${proof}: kept: finished record; remove it with hc rm ${proof}`);
       }
       for (const { id, folder, machine } of final.spaces) {
