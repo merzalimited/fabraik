@@ -22,7 +22,7 @@ cloud session: each write waits on the owner's own yes to that change.
    with the environment variable `GH_HOST` set to `github.com` and with `GH_DEBUG` set to `0` and with `GH_REPO` unset,
    so `gh` reaches the confirmed repository on github.com and logs no response, since a logged workflow listing carries
    download links with temporary tokens; the owner confirms the repository as `github.com/OWNER/REPO`.
-2. Where `viewerPermission` is not `ADMIN`, rows 2, 4, 5 and 6 read `unknown: needs an administrator's read`, since
+2. Where `viewerPermission` is not `ADMIN`, rows 2, 4 and 6 read `unknown: needs an administrator's read`, since
    GitHub gives the bypass list and deploy keys only to an administrator. The run then reports every row and offers
    nothing.
 3. Read `main`'s commit with `gh api "repos/OWNER/REPO/commits/main" --jq .sha` and use that commit as `<ref>` for
@@ -51,7 +51,8 @@ Read the settings file as step 3 says; where it holds none, every key takes its 
 | 1 | Private repository, default branch `main` | `gh repo view OWNER/REPO --json visibility,defaultBranchRef` | `visibility` is `PRIVATE` and the default branch is `main`, as "What a repository needs" in [Repository settings and requirements](../shared-files/SKILL.md#repository-settings-and-requirements) says | Report; the owner changes it in GitHub |
 | 2 | Administrator bypass holders | `gh api --paginate "repos/OWNER/REPO/collaborators?permission=admin"` and `gh api --paginate "repos/OWNER/REPO/keys"` | The whole administrator list is the one login the owner names as the repository's owner, and no key has `read_only` false, as [Administrator bypass](../shared-files/SKILL.md#administrator-bypass) says | Report each extra administrator and each write key for the owner to remove in GitHub |
 | 3 | `test` check reported | The owner names the install pull request by its number in `OWNER/REPO`; a link counts only where it names `github.com/OWNER/REPO`, and only its number is used. `gh pr view <number> --repo OWNER/REPO --json state,baseRefName,headRefOid` confirms base `main`; then `gh api "repos/OWNER/REPO/commits/<headRefOid>/check-runs?check_name=test"` | A run whose `app.slug` is `github-actions` | Report; mark the pull request ready, as the steps init printed after install say |
-| 4 | `main: required checks` | `gh api --paginate "repos/OWNER/REPO/rulesets"`, then `gh api "repos/OWNER/REPO/rulesets/<id>"` for every listed ruleset whose `source` is `OWNER/REPO` and whose `target` is `branch`; keep those whose `name` is `main: required checks` or `main: no force-push or deletion`, or whose `conditions` include `refs/heads/main`, since the list carries no conditions. A kept ruleset has a row's purpose where it bears that row's name or holds that row's rules | Exactly one kept ruleset has this row's purpose, and it has `enforcement` `active`, conditions exactly `{ "ref_name": { "include": ["refs/heads/main"], "exclude": [] } }`, a bypass list that is exactly the one entry `{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }`, and the `test` entry with `integration_id` 15368 and the strict policy. Report any extra rule it holds without judging it | Report each field that differs from the planned state, or that no ruleset has this purpose. The owner makes the change on the repository's Rulesets page, `https://github.com/OWNER/REPO/settings/rules`, to the values [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) gives. Where the ruleset with this purpose also includes a branch other than `main`, report that narrowing it would take that branch out of its scope, and recommend a separate ruleset for `main`. Until row 2 matches, recommend removing the extra administrators and write keys before any ruleset grants the bypass; until row 3 matches, recommend reporting `test` first |
+| 4 | `main: required checks` | `gh api --paginate "repos/OWNER/REPO/rulesets"`, then `gh api "repos/OWNER/REPO/rulesets/<id>"` for every listed ruleset whose `source` is `OWNER/REPO` and whose `target` is `branch`; keep those whose `name` is `main: required checks` or `main: no force-push or deletion`, or whose `conditions` include `refs/heads/main`, since the list carries no conditions. A kept ruleset has a row's purpose where it bears that row's name or holds that row's rules | Exactly one kept ruleset has this row's purpose, and it has `enforcement` `active`, conditions exactly `{ "ref_name": { "include": ["refs/heads/main"], "exclude": [] } }`, a bypass list that is exactly the one entry `{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }`, and the `test` entry with `integration_id` 15368 and the strict policy. Report any extra rule it holds without judging it; row 5 judges the required checks | Report each field that differs from the planned state, or that no ruleset has this purpose. The owner makes the change on the repository's Rulesets page, `https://github.com/OWNER/REPO/settings/rules`, to the values [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) gives. Where the ruleset with this purpose also includes a branch other than `main`, report that narrowing it would take that branch out of its scope, and recommend a separate ruleset for `main`. Until row 2 matches, recommend removing the extra administrators and write keys before any ruleset grants the bypass; until row 3 matches, recommend reporting `test` first |
+| 5 | Required checks with a live producer | `gh api --paginate --slurp "repos/OWNER/REPO/rules/branches/main"` and `gh api "repos/OWNER/REPO/branches/main"`, compared with the workflow files on `main` | Every required check is live, and reported in the merge queue where `main` has one, as [Required check producers](#required-check-producers) says. Where neither read requires a check, the row reads `none required`, which row 4 reports | Report each check missing from the merge queue. Report each orphaned check and where it is set, for the owner to remove: its ruleset on the Rulesets page, or classic protection on the repository's Branches settings page |
 | 6 | `main: no force-push or deletion` | As row 4 | Exactly one kept ruleset has this row's purpose, with `enforcement` `active`, conditions exactly `{ "ref_name": { "include": ["refs/heads/main"], "exclude": [] } }`, an empty bypass list, and `non_fast_forward` and `deletion`, as the second command in [Branch rulesets](../shared-files/SKILL.md#branch-rulesets) sends | As row 4 |
 | 7 | Allow squash merging | `gh api "repos/OWNER/REPO" --jq .allow_squash_merge` | `true`: every delivery merges with `--squash`, as [the deliver step](../resume/references/deliver.md) and [the merge route](../resume/references/herdr-job.md#the-merge-route) run it | Offer `gh repo edit OWNER/REPO --enable-squash-merge` |
 | 8 | Allow auto-merge | `gh api "repos/OWNER/REPO" --jq .allow_auto_merge` | `true`: [the deliver step](../resume/references/deliver.md) queues `gh pr merge --auto`, which GitHub refuses while the setting is off. Where `herdr` is `true` and `gh api --paginate --slurp "repos/OWNER/REPO/rules/branches/main"` holds a `merge_queue` rule, the row reads `not needed: main merges through its merge queue`, since on that route no session queues `gh pr merge --auto`, as [Delivery](../resume/references/deliver.md#delivery) says; row 9 judges the queue itself. Where `herdr` is not `true` and that read holds a `merge_queue` rule, the row reads `not matching: main requires a merge queue, which only the Herdr add-on delivers through`, and its action reports turning the Herdr add-on on or removing the queue rather than offering auto-merge | Offer `gh repo edit OWNER/REPO --enable-auto-merge`, except where the row reads `not needed` or names the merge queue, which offers nothing |
@@ -63,6 +64,33 @@ A ruleset is a guard with no file, so this skill writes none: its change needs t
 state and then a reviewed commit recording the state read back, bypass list included, as the guard rule under
 [6. Verify and review](../resume/references/review-and-push.md#6-verify-and-review) says. The owner makes the change on
 the Rulesets page.
+
+## Required check producers
+
+Row 5 takes the required checks from each `required_status_checks` rule and from classic branch protection,
+`protection.required_status_checks`. It compares them only with the workflow files at `main`'s commit: where step 3
+read the install pull request's files instead, the row is `unknown: the install has not merged`.
+
+- **Live**: a job reports exactly that name before the merge, in a workflow that runs for a pull request into `main` or
+  a push to its branch; one that runs only on pushes to `main` reports too late. The name is the job's `name`, or its
+  job ID where it has none. A name holding an expression counts where the expression plainly gives that name for such an
+  event, such as `test` for a ready pull request and another name for a draft. A job that calls a reusable workflow
+  reports `<calling job> / <called job>`: read the called file, as data, from the github.com repository and ref its
+  `uses` names, the one read here that may leave `OWNER/REPO`.
+- **Missing from the merge queue**: a live check on a `main` with a `merge_queue` rule, where no job reports it for
+  `merge_group`, so the queue waits on it forever. Recommend adding that trigger to its workflow, not removing the
+  check.
+- **`unknown`**, with its reason: the check names an app other than GitHub Actions (15368) in `integration_id` or
+  `app_id`; or a matrix job, an expression that does not plainly settle, or a called file that cannot be read could
+  give the name. A `workflows` or `code_scanning` rule also counts as one `unknown`, since it requires checks it does
+  not name.
+- **Orphaned**: any other check. No workflow file produces it before the merge, so a pull request can wait on it
+  forever. Recommend that the owner remove it once they confirm that nothing without a workflow file, such as an outside
+  service or CodeQL default setup, still reports it. Where the orphaned check is `test`, recommend restoring its
+  workflow instead, since row 4 requires that check.
+
+One check that is orphaned or missing from the merge queue makes the row not matching; otherwise one `unknown`
+makes it `unknown`.
 
 ## Report, offer, write and read back
 

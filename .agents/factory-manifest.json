@@ -679,11 +679,11 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "bf412664f6094377fbe28c5f300e59cafe1e35d2c44d2a724a3841c9c76fa050"
+      "sha256": "a19999ee99a6d12eecba0c6bde909a1d40ef8d85321020a33483ebeb279f1391"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "c1fe068ff5176e500d5e14511abba579ffee8d2c3f0eb2d61bccf5dc42f1f673"
+      "sha256": "986fe6bef5e2b2bc6ee27c2e4e99af45ad35194ad4e5f604b4cdfb99c6bfeff2"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -1187,11 +1187,11 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "08da5bdbf4edfbdd0b390444998b165bd0079a9b7d27fa07a022a779a416f3fb"
+      "sha256": "abd107c0f0fbe02a55da74d3775d538b1f983842f6d1f618aab4645660452e7f"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "e05d4da09593de13d3dff3ba6a99c652bd1fd85f66cb3101b4ff0ec7308a2754"
+      "sha256": "8019a2c3cd25ac6d9c5304f97d7d3600dca9f6f607e06122dcdb6a7978a38882"
     },
     {
       "path": ".codex/agents/tester.toml",
@@ -2091,11 +2091,11 @@
     },
     {
       "path": ".agents/skills/github-settings/SKILL.md",
-      "sha256": "28653b22c48ea1257515d0d711c22c158385ecae0dbd75be52f4cb9f612935a6"
+      "sha256": "2361b76ac6a3964548452667a5755c42de0127c68b2b667fbf4bdad7ccb4aada"
     },
     {
       "path": ".claude/skills/github-settings/SKILL.md",
-      "sha256": "28653b22c48ea1257515d0d711c22c158385ecae0dbd75be52f4cb9f612935a6"
+      "sha256": "2361b76ac6a3964548452667a5755c42de0127c68b2b667fbf4bdad7ccb4aada"
     },
     {
       "path": ".agents/skills/create-verification-skill/SKILL.md",
