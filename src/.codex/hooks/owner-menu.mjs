@@ -3,8 +3,6 @@
 import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { codexQuestionGit, readCodexQuestionIdentity } from '../../scripts/lib/codex-hook-adapters.mjs';
-import { ownerMenu } from '../../scripts/lib/owner-menu.mjs';
 import { pinnedCodexHook, workflowRoots } from '../../scripts/lib/workflow-pin.mjs';
 
 const entry = Date.now();
@@ -27,6 +25,9 @@ async function main() {
     return;
   }
   if (env.FABRAIK_COORDINATED_JOB !== '1' && env.FABRAIK_COORDINATED_COORDINATOR !== '1') return;
+  // Loaded here, so a module that fails to load leaves the question in its original tab like any other failure.
+  const { codexQuestionGit, readCodexQuestionIdentity } = await import('../../scripts/lib/codex-hook-adapters.mjs');
+  const { ownerMenu } = await import('../../scripts/lib/owner-menu.mjs');
   const chunks = [];
   let length = 0;
   for await (const chunk of process.stdin) {

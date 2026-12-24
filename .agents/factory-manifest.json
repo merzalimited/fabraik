@@ -1207,15 +1207,15 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "579d68b865894ab538dbf3aec762f4f8971481181ed0477fb02b6f545c7d38e3"
+      "sha256": "311e3843a3bbfb9c4b97abae1d84418ed86089940eb469b0fdf027f324bcd093"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
-      "sha256": "297fb7f05f8151ff78d377a7028f2d3aec66a1be1f85cd07583f490d74517332"
+      "sha256": "3d14a725738271ef70b53aca4783484ed63a93522f9d0c320776f70f1ce7847b"
     },
     {
       "path": ".codex/hooks/owner-menu.mjs",
-      "sha256": "498e5a7889a701d38865b1b18bc78bbfb68d7ad8c8e62d9c927fe540d82b5d22"
+      "sha256": "99dc4d039c5b400a8cabce1495acc26b9d8d54b5ccd7f5dd4166ff585a80b3d5"
     },
     {
       "path": ".codex/hooks/record-factory-dispatch.mjs",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "eaae30c54b0ce6a5fa29f6d7e1afd69c1107b6307fb8b38be47a18fb52f301c4"
+      "sha256": "3f745422e42cb4e30df28ad965862ef6d5ba6f54a6c47c254041c3befe0824f7"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",

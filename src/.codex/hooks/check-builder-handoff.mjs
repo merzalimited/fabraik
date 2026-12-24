@@ -1,8 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { containedEntry, readContainedEntry } from "../../scripts/lib/checkout-context.mjs";
-import { HANDOFF_DIRS, codexHandoffHook } from "../../scripts/lib/codex-hook-adapters.mjs";
 
 const RECORD = "record-bound-handoff";
 const HOOK = fileURLToPath(import.meta.url);
@@ -45,7 +43,7 @@ async function recordBuild({ worktree, session }) {
   return line;
 }
 
-function guard(operatingRoot) {
+function guard(operatingRoot, codexHandoffHook) {
   let raw = "";
   process.stdin.on("data", (d) => (raw += d));
   process.stdin.on("end", async () => {
@@ -64,6 +62,8 @@ function guard(operatingRoot) {
 }
 
 if (process.argv[2] === RECORD) {
+  const { containedEntry, readContainedEntry } = await import("../../scripts/lib/checkout-context.mjs");
+  const { HANDOFF_DIRS } = await import("../../scripts/lib/codex-hook-adapters.mjs");
   const [session, builder, handedOver] = process.argv.slice(3);
   const text = readContainedEntry(containedEntry(".", [...HANDOFF_DIRS, session, builder + ".md"]));
   if (digest(text) === handedOver) {
@@ -73,8 +73,9 @@ if (process.argv[2] === RECORD) {
     });
   }
 } else {
-  // A Codex Herdr job runs its pinned workflow version's copy of this file. The pin module is loaded here, so failing to
-  // load it blocks as any other unverified version does; block-unsafe-git.mjs carries the same message for that reason.
+  // A Codex Herdr job, and a direct reviewer whose launch names a workflow snapshot, runs that version's copy of this
+  // file. The pin module is loaded here, so failing to load it blocks as any other unverified version does;
+  // block-unsafe-git.mjs carries the same message for that reason.
   let operatingRoot;
   let pinned;
   try {
@@ -86,5 +87,15 @@ if (process.argv[2] === RECORD) {
     console.error(`Blocked: this Codex job's workflow version could not be verified: ${/** @type {Error} */ (error).message}. Retry once Herdr answers, or resume the job through the coordinator.`);
     process.exit(2);
   }
-  if (!pinned) guard(operatingRoot);
+  if (!pinned) {
+    // Loaded only now, so a checkout whose adapter is broken cannot stop a pinned version's guard.
+    let adapters;
+    try {
+      adapters = await import("../../scripts/lib/codex-hook-adapters.mjs");
+    } catch (error) {
+      console.error(`Blocked: the guard's modules could not be loaded: ${/** @type {Error} */ (error).message}.`);
+      process.exit(2);
+    }
+    guard(operatingRoot, adapters.codexHandoffHook);
+  }
 }
