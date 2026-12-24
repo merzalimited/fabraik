@@ -4150,6 +4150,9 @@ test("ANTI-REGRESSION: 606 review pair command: a job whose snapshot is missing,
   /** @type {{ name: string, session: NodeJS.ProcessEnv, record: string, named: string[], retried?: boolean, change?: () => () => void }[]} */
   const rows = [
     { name: 'a mark with no root', session: mark, record: launchRecord({ argv: coordinatedLaunch() }), named: [noRoot] },
+    { name: 'a record naming two roots', session: marks, named: [noRoot],
+      record: launchRecord({ argv: coordinatedLaunch(pinned.root).flatMap((word) =>
+        (word === 'codex' ? [`FABRAIK_WORKFLOW_ROOT=${pinned.otherRoot}`, word] : [word])) }) },
     { name: 'both marks and an unreadable record', session: marks, record: '', named: ["Herdr's record of this terminal could not be read"] },
     { name: 'no mark and an unreadable record', session: {}, record: '', named: [retry], retried: true },
     { name: 'no mark and a record with no launch words', session: {}, named: [retry], retried: true,
@@ -4314,9 +4317,14 @@ console.log(JSON.stringify({ cause, charter: context && context.flags.filter((fl
   const entrypointCause = 'the installed handoff hook entrypoint could not be read or differs from the trusted integration commit';
   const entrypoint = join(root, entrypointPath);
 
-  await t.test('admits a stale adapter and an edited charter in the root and the job, on the pinned charter', () => {
-    const admitted = prepareWith([...inBoth(adapterPath), ...inBoth(reviewerPath)], (text) =>
-      (text.includes('developer_instructions') ? text.replace('Synthetic reviewer charter.', 'Edited synthetic charter.') : '// stale\n'));
+  await t.test("admits a stale adapter and edited charter in root and job, and the job's edited hook definition, on the pinned charter", () => {
+    const admitted = prepareWith([...inBoth(adapterPath), ...inBoth(reviewerPath), join(cwd, hookPath)], (text) => {
+      if (text.includes('developer_instructions')) return text.replace('Synthetic reviewer charter.', 'Edited synthetic charter.');
+      if (!text.startsWith('{"hooks":')) return '// stale\n';
+      const config = JSON.parse(text);
+      delete config.hooks.PreToolUse[0].hooks[0].onFailure;
+      return JSON.stringify(config);
+    });
     assert.deepEqual(admitted, { cause: null, charter: ['developer_instructions="Synthetic reviewer charter."'] });
   });
   await t.test('existing behaviour: refuses an absent, then a stale, root handoff entrypoint', () => {
