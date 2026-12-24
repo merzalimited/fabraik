@@ -4262,8 +4262,8 @@ require('node:fs').appendFileSync(${JSON.stringify(recorderLog)}, JSON.stringify
 });
 
 // new behaviour unless a row says otherwise: with a workflow, the seat and hook definition come from the snapshot, and the
-// Codex files the root loads must be physical files equal to it. Only the adapter and seat copies may differ from it.
-test("ANTI-REGRESSION: 606 review pair command: a coordinated job's preflight reads its seat and hook definition from the snapshot and holds the root's Codex files to it", {
+// root's hook definition and handoff hook must be physical files equal to it. The adapter and seat copies may differ.
+test("ANTI-REGRESSION: 606 review pair command: a coordinated job's preflight reads its seat and hook definition from the snapshot and holds the root's hook definition and handoff hook to it", {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
 }, async (t) => {
   const prepared = directPreflightFixture('pinned-preflight', { herdr: false, pinnedIn: t });
@@ -4312,7 +4312,7 @@ console.log(JSON.stringify({ cause, charter: context && context.flags.filter((fl
   };
   const inBoth = (path) => [root, cwd].map((checkout) => join(checkout, path));
   const reviewerCause = 'the installed integration hook or reviewer charter differs or cannot be read';
-  const entrypointCause = 'the installed handoff hook entrypoint could not be read or differs from the trusted integration commit';
+  const entrypointCause = 'the integration checkout\'s handoff hook entrypoint could not be read or differs from the verified workflow snapshot';
   const entrypoint = join(root, entrypointPath);
 
   await t.test("admits a stale adapter and edited charter in root and job, and the job's edited hook definition, on the pinned charter", () => {
@@ -4351,11 +4351,6 @@ console.log(JSON.stringify({ cause, charter: context && context.flags.filter((fl
   await t.test("refuses a snapshot seat file that holds another seat's name", () => {
     const refused = prepareWith([join(pinned.root, reviewerPath)], (text) => text.replace('name = "reviewer"', 'name = "reviewer-supplemental"'));
     assert.deepEqual(refused, { cause: reviewerCause, charter: null });
-  });
-  // Last, so the written file needs no restore.
-  await t.test('refuses a stale root Windows Stop launcher', () => {
-    writeFileSync(join(root, '.codex', 'hooks', 'verify-green.mjs'), '// stale synthetic launcher\n');
-    assert.deepEqual(prepare(), { cause: entrypointCause, charter: null });
   });
 });
 

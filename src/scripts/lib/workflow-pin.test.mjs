@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -1088,44 +1089,50 @@ test("ANTI-REGRESSION: 606 a direct reviewer's Codex hook takes its version only
 });
 
 // Oracle: the launch record decision table of card #606, one row per line, observed on launchedWorkflow. A record with no
-// readable launch words is one that cannot be read. Cost: one scratch folder and one in-process call per row, each reading
-// Herdr's record through a stand-in, no network.
-test('ANTI-REGRESSION: 606 a launch record is readable only with launch words, and names at most one workflow root', { skip: OFF_LINUX }, (t) => {
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-pin-launch-')));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const reply = join(cwd, 'hc-reply');
-  writeFileSync(join(cwd, 'hc'), `#!/bin/sh\ncat '${reply}'\n`, { mode: 0o755 });
-  // Built from nothing, so none of the runner's own Herdr or job marks reach the call.
-  const callEnv = { PATH: `${cwd}${delimiter}${process.env.PATH}`, HC_TERMINAL_ID: 't14g' };
+// readable launch words is one that cannot be read. Cost: one in-process call per row, Herdr's record answered by an
+// in-memory double of spawnSync, no file, subprocess or network.
+test('ANTI-REGRESSION: 606 a launch record is readable only with launch words, and names at most one workflow root', (t) => {
+  const cwd = '/synthetic/job';
+  let record = '';
+  const herdr = t.mock.method(childProcess, 'spawnSync', (file, args) => {
+    assert.deepStrictEqual([file, args], ['hc', ['get', 't14g', '--json']]);
+    return { status: 0, stdout: record };
+  });
   const outcome = (fields) => {
-    writeFileSync(reply, JSON.stringify({ address: 't14g', state: 'live', cwd, labels: {}, ...fields }));
-    return pin.launchedWorkflow({ env: callEnv, cwd });
+    record = JSON.stringify({ address: 't14g', state: 'live', cwd, labels: {}, ...fields });
+    return pin.launchedWorkflow({ env: { HC_TERMINAL_ID: 't14g' }, cwd });
   };
   const launch = (...roots) => ({ argv: ['/usr/bin/env', 'FABRAIK_COORDINATED_JOB=1',
     ...roots.map((root) => `FABRAIK_WORKFLOW_ROOT=${root}`), 'codex'] });
-  assert.deepStrictEqual({
-    'no launch words': outcome({}),
-    // new behaviour
-    'an empty list': outcome({ argv: [] }),
-    'a null word': outcome({ argv: [null] }),
-    'a number word': outcome({ argv: ['codex', 7] }),
-    // existing behaviour
-    'a hand-started launch': outcome({ argv: ['codex'] }),
-    'only the job label': outcome({ argv: ['codex'], labels: { 'fabraik.role': 'job' } }),
-    'one root': outcome(launch('/pins/one')),
-    'two roots': outcome(launch('/pins/one', '/pins/two')),
-    'an empty root': outcome(launch('')),
-  }, {
-    'no launch words': undefined,
-    'an empty list': undefined,
-    'a null word': undefined,
-    'a number word': undefined,
-    'a hand-started launch': { coordinated: false, root: undefined },
-    'only the job label': { coordinated: true, root: undefined },
-    'one root': { coordinated: true, root: '/pins/one' },
-    'two roots': { coordinated: true, root: undefined },
-    'an empty root': { coordinated: true, root: undefined },
-  });
+  try {
+    syncBuiltinESMExports();
+    assert.deepStrictEqual({
+      'no launch words': outcome({}),
+      // new behaviour
+      'an empty list': outcome({ argv: [] }),
+      'a null word': outcome({ argv: [null] }),
+      'a number word': outcome({ argv: ['codex', 7] }),
+      // existing behaviour
+      'a hand-started launch': outcome({ argv: ['codex'] }),
+      'only the job label': outcome({ argv: ['codex'], labels: { 'fabraik.role': 'job' } }),
+      'one root': outcome(launch('/pins/one')),
+      'two roots': outcome(launch('/pins/one', '/pins/two')),
+      'an empty root': outcome(launch('')),
+    }, {
+      'no launch words': undefined,
+      'an empty list': undefined,
+      'a null word': undefined,
+      'a number word': undefined,
+      'a hand-started launch': { coordinated: false, root: undefined },
+      'only the job label': { coordinated: true, root: undefined },
+      'one root': { coordinated: true, root: '/pins/one' },
+      'two roots': { coordinated: true, root: undefined },
+      'an empty root': { coordinated: true, root: undefined },
+    });
+  } finally {
+    herdr.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('workflow pin: verifies from a subfolder of the checkout', { skip: OFF_LINUX }, (t) => {
