@@ -541,6 +541,8 @@ const asksAboutMerge = (item) => showsMerge(item) || APPROVAL_CHOICES.some((labe
 const standsForMerge = (item) => item.answerable === true && asksAboutMerge(item);
 // Whether `merge` carries the proof of one version, its head and its saved files' identity.
 const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && isText(merge.identity);
+// Names the version of the proof `merge` shows: a change of it starts the Proof Viewer again.
+const proofVersion = (merge) => `${merge?.head} ${merge?.identity}`;
 // Whether the fence of the handled `record` names the version `merge` shows.
 const isFenced = ({ fence }, merge) => fence !== undefined && isComplete(merge) && fence.head === merge.head && fence.identity === merge.identity;
 // Whether the question `ask` was asked after the owner handled its card as `record`: it is not the one he handled, and its
@@ -2283,7 +2285,7 @@ export default class Queue extends View {
     try {
       if (read.error !== undefined) throw read.error;
       const { text } = read;
-      if (text === null) { this.state = { kind: "absent" }; return; }
+      if (text === null) { this.showNoQueue({ kind: "absent" }); return; }
       let cache = JSON.parse(text);
       if (cache?.format !== CACHE_FORMAT || !Array.isArray(cache.problems) || !Array.isArray(cache.items)
         || !Array.isArray(cache.digestUnread) || !cache.digestUnread.every((path) => typeof path === "string")
@@ -2328,8 +2330,14 @@ export default class Queue extends View {
         this.takeKeyboardInSheet();
       }
     } catch (error) {
-      this.state = { kind: "unreadable", error: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
+      this.showNoQueue({ kind: "unreadable", error: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) });
     }
+  }
+
+  // Keeps `state`, a read that left nothing to draw. The controls of the cards a read before it drew go with them.
+  showNoQueue(state) {
+    if (this.state.kind === "read") this.takeKeyboard();
+    this.state = state;
   }
 
   // The items the view answers changed: the inbox's waiting menus, or another view's cache items. A `clean` read, one with no
@@ -2999,6 +3007,7 @@ export default class Queue extends View {
   clear(cx) {
     if (this.clearing) return;
     this.clearing = true;
+    this.takeKeyboard();
     cx.spawn(async (cx) => {
       this.clearFailure = (await this.run("clear-digest")).failure;
       await this.load();
@@ -3525,9 +3534,9 @@ export default class Queue extends View {
     this.settingsFocus.focus();
   }
 
-  // Gives the Decisions view the keyboard as a press starts that disables or removes its own control, and where the shown
-  // card gives way to another: Herdr would hand it to the terminal behind the overlay, which would take what the owner
-  // types next. An open sheet, Lightbox or project list keeps it.
+  // Gives the Decisions view the keyboard as a press starts that disables or removes its own control, where the shown card
+  // gives way to another or to a new version, and where a read leaves nothing to draw: Herdr would hand it to the terminal
+  // behind the overlay, which would take what the owner types next. An open sheet, Lightbox or project list keeps it.
   takeKeyboard() {
     if (this.view !== "decisions" || this.sheetOpen || this.shotReturn?.open || this.projectsOpen) return;
     this.focusHandle.focus();
@@ -3703,7 +3712,8 @@ export default class Queue extends View {
 
   // Runs `change`, which may take the shown Decisions card from the rail. That card stays selected while the rail holds it;
   // else the waiting card the rail then draws in its place is, or the last, as for a parked one, and the view takes the
-  // keyboard, since the shown card's controls go with it.
+  // keyboard, since the shown card's controls go with it. It takes it too where the card stays at a new version, its own or
+  // that of the merge whose proof it draws: the proof starts again, and the note box and the release go with their version.
   keepPlace(change) {
     if (this.view !== "decisions") {
       change();
@@ -3712,14 +3722,16 @@ export default class Queue extends View {
     const before = this.cachedItems();
     const shown = this.selectedItem(before);
     const place = this.railCards(before)[0].indexOf(shown);
+    const drawnVersion = (item) => `${versioned(item)} ${proofVersion(this.proofMerge(item))}`;
+    const was = shown === undefined ? undefined : drawnVersion(shown);
     change();
     const items = this.cachedItems();
     const [waiting, parked] = this.railCards(items);
     if (shown === undefined) this.selected = this.selectedItem(items)?.key ?? null;
-    else if ([...waiting, ...parked].some((item) => item.key === shown.key)) this.selected = shown.key;
     else {
-      this.selected = (waiting[place] ?? waiting.at(-1))?.key ?? null;
-      this.takeKeyboard();
+      const kept = [...waiting, ...parked].find((item) => item.key === shown.key);
+      this.selected = (kept ?? waiting[place] ?? waiting.at(-1))?.key ?? null;
+      if (kept === undefined || drawnVersion(kept) !== was) this.takeKeyboard();
     }
   }
 
@@ -4170,7 +4182,7 @@ export default class Queue extends View {
           .child(this.scrollArea(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).pb(16).gap(14), "reading", reading))
           .when(responses.length > 0, (el) => el.child(this.scrollArea(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scroll()
             .px(16).pb(11).gap(8).bg(t.surface).border_t(1).border_color(t.border), "footer", [["top", div().h(3)], ...responses]))))
-        .child(column(58, 360).children(this.proofPane(t, item, standsForMerge(item) ? this.savedMerge(item) : merge)));
+        .child(column(58, 360).children(this.proofPane(t, item, this.proofMerge(item))));
       const { tab } = /** @type {Proof} */ (this.proof);
       this.showTop("reading", item.key);
       this.showTop("footer", responses.length > 0 ? item.key : null);
@@ -4181,10 +4193,16 @@ export default class Queue extends View {
     }
   }
 
+  // The merge whose saved proof the card of `item` draws: itself, or the one its question shows or stands for.
+  proofMerge(item) {
+    if (item.category === "merge") return item;
+    return showsMerge(item) || standsForMerge(item) ? this.savedMerge(item) : undefined;
+  }
+
   // The Proof Viewer of `item`, whose saved proof is `merge`'s: its tab bar, then the current tab, which scrolls. Every card
   // draws the four tabs, and each names what it cannot show.
   proofPane(t, item, merge) {
-    const version = `${merge?.head} ${merge?.identity}`;
+    const version = proofVersion(merge);
     const held = this.proof;
     const proof = held !== null && held.key === item.key && held.version === version ? held : { key: item.key, version, tab: "shots", at: null, read: null };
     this.proof = proof;

@@ -85,8 +85,8 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   header does not count it. Send an answer on another merge: "Unresolved delivery failure" stands first in the rail under every
   project, with "the queue refused it" and none of the words sent. Capture as `<slice>-decisions-delivery-failure`, then press
   Dismiss and see it go.
-- Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. One limit holds the
-  keyboard out of view and is not a failure: a row of the open Merged today bar below its visible part.
+- Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. What Tab, `j` and `k`
+  reach is scrolled into view, and after Put aside, Clear or a proof tab the next `j` or `k` still moves the rail.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
   card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
   `Ship it` and the Send control turns on. Capture with

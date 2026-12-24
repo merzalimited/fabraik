@@ -290,9 +290,11 @@ row's title 1.35.
   card starts at the top of its text, footer and proof, and another tab at the top of its proof; a read or a redraw of the
   same card and tab keeps the place.
 - The view takes the keyboard as a press starts that disables or removes its own control: an answer, a retro choice, a release,
-  Request changes, Put aside, a Dismiss, an Undo or the proof's Try again. It takes it again when the shown card gives way to
-  another through `j`, `k`, a command that ends or a read. Herdr would otherwise hand it to the terminal behind the view, and
-  what the owner typed next would go into that job. A command or read that ends with the same card shown leaves the keyboard
+  Request changes, Put aside, a Dismiss, an Undo, Clear, by its button or `c`, or the proof's Try again. It takes it again
+  when the shown card gives way to another through `j`, `k`, a command that ends or a read, when a read shows a new version
+  of the shown card, or of the merge whose proof that card draws, and when a read after one that drew the cards finds the
+  saved queue absent or unreadable. Herdr would otherwise hand it to the terminal behind the view, and what the owner typed
+  next would go into that job. A command or read that ends with the same card shown at the same version leaves the keyboard
   where it is, as does a press on a rail card, and an open sheet, Lightbox or project list keeps it.
 - Motion is the merge sheet's slide, as on the Floor.
 - No all-caps labels, eyebrows or arrow suffixes, no middle dots but the shared header's two, and no monospace beyond what the shared
