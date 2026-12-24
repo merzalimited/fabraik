@@ -5255,6 +5255,7 @@ test('the report of a merge that did not wait says what changed, why nothing nee
     card: { number: MERGED_CARD, title: MERGED_CARD_TITLE },
     changed: HEADING_CHANGED,
     checks: CHECK_LINES,
+    receipts: { unread: 'the saved write-up has no test receipts' },
     noScreen: false,
     outcome: 'nothing',
     level: 'when-needed',
@@ -5265,6 +5266,25 @@ test('the report of a merge that did not wait says what changed, why nothing nee
   });
   assert.deepEqual(fetched.sort(), [shotSrc(1), shotSrc(2)].sort(), 'each screenshot is downloaded once, from its first <img>');
   assert.deepEqual(settings, fetched.map(() => ({ redirect: 'manual', signal: true })), 'each download follows no redirect itself and carries a timeout signal');
+});
+
+// new behaviour: card #415 claim 1.1. Oracle: the card's criterion 3 and the block each write-up below holds, its expected
+// text and line counts worked out by hand.
+test('a merge\'s report carries its write-up\'s test receipts, or why they cannot be read', async () => {
+  const block = ['<details>', '<summary>Test receipts</summary>', '', '- receipt one<!-- never shown -->', '- receipt two', '', '</details>'].join('\n');
+  /** @type {[string, string[], object][]} */
+  const rows = [
+    ['a readable block', [block], { text: '- receipt one\n- receipt two', lines: 2, shown: 2 }],
+    ['no block', [], { unread: 'the saved write-up has no test receipts' }],
+    ['two blocks', [block, block], { unread: "the saved write-up's test receipts cannot be told from its other text" }],
+  ];
+  const observed = [];
+  for (const [row, blocks] of rows) {
+    const body = pullBody({ decision: headingCard(), evidence: ['No visual change.', ...blocks] });
+    const { document } = await reporting({ nodes: associated(body) });
+    observed.push([row, document.receipts]);
+  }
+  assert.deepEqual(observed, rows.map(([row, , receipts]) => [row, receipts]));
 });
 
 test('ANTI-REGRESSION: merge report judges post-ready evidence against its reviewed commit', async () => {
@@ -5548,6 +5568,7 @@ test('the reader\'s report command takes one commit, prints its report and refus
     card: { number: wire.number, title },
     changed: LABELLED_CHANGED,
     checks: CHECK_LINES,
+    receipts: { unread: 'the saved write-up has no test receipts' },
     noScreen: true,
     outcome: 'waited',
     waiting: 'Waiting for you: check',
@@ -6367,6 +6388,7 @@ test('home owner queue: report with --project and --clone reads the merge report
     card: { number: 27, title: ENROLLED_TITLE },
     changed: LABELLED_CHANGED,
     checks: CHECK_LINES,
+    receipts: { unread: 'the saved write-up has no test receipts' },
     noScreen: true,
     outcome: 'waited',
     waiting: 'Waiting for you: check',

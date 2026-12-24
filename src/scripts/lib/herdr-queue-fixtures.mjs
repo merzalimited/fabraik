@@ -101,6 +101,7 @@ export const reportDocument = (fields) => ({
   card: { number: 9, title: 'Merged work shows its report' },
   changed: 'The queue panel shows a report.',
   checks: ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'],
+  receipts: { unread: 'the saved write-up has no test receipts' },
   noScreen: false,
   outcome: 'nothing',
   level: 'when-needed',

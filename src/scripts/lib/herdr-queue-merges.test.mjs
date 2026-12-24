@@ -2,13 +2,14 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parseReceipt } from './run-receipt.mjs';
 import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, walk, buttonsIn, labelOf, OK, HOME, keyOf, queueItem, nameOf, strings,
   nodesOf, queueCall, ran, named, controlName, sendName, MERGE_PLACEHOLDER, DECISIONS, decisionsScene, itemButtons, buttonOf, selectCard, FLOOR_ID,
   NOON_12TH, floorScene, pathTo, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS, sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused,
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
   seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
-  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar } from './herdr-queue-fixtures.mjs';
+  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar, tooltipOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -402,8 +403,8 @@ test("the Board's background read runs a merge again on a new read when its repo
 });
 
 // The merge report's body is written by hand from the order the owner set on card #759 and the plan's Visual direction:
-// the outcome chip, the card's title, "What changed", "Why it did not wait" (or "Why it waited"), the screenshots, or with
-// no screen the test results, then the muted word Seen (the report is read, so it is seen) and the pull request link; a field the reader sent as `{unread}` says
+// the outcome chip, the card's title, "What changed", "Why it did not wait" (or "Why it waited"), the screenshots, or "No
+// visual change", the test results (card #415), then the muted word Seen (the report is read, so it is seen) and the pull request link; a field the reader sent as `{unread}` says
 // "<group heading> not read: <why>", and a report the panel cannot read says so, never an empty sheet (criterion 1).
 const REPORT_MERGE = MERGES[0];
 const reportOf = (fields) => reportDocument({ sha: REPORT_MERGE.sha, ...fields });
@@ -461,7 +462,8 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
   assert.equal(chipRole(host, 'Merged, nothing needed you'), 'ansi226', 'the chip is outlined in done');
   const text = flow.join('\n');
   assert.ok(!text.includes('Show the report'), "the card was read, so its title leads, not the pull request's");
-  assert.ok(!text.includes('Test results') && !text.includes('No visual change'), 'a merge with a screen shows no test results');
+  assertInOrder(flow, [`image ${second.path}`, 'Test results', 'Passed: the focused tests', 'Failed: none', 'Untested: nothing', 'Seen'], 'the test results follow the screenshots');
+  assert.ok(!text.includes('No visual change'), 'a merge with a screen is not said to have no visual change');
   assert.ok(!text.includes('Why it waited'), 'a merge that did not wait is not told why it waited');
   assertSeenWord(host, 'a report that loaded');
   assert.equal(sheetButtons(host, 'Open pull request #12').length, 1, 'the pull request link is a control of the sheet');
@@ -544,7 +546,8 @@ test('a merge with no screen shows its test results, and each report state says 
         assert.ok(!flow.some((line) => line.startsWith('image ')) && !/Screenshot \d/.test(text), `${name}: no screenshot is drawn`);
       } else {
         assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, 'Screenshot 1', `image ${path}`, 'Seen'], `${name}: the screenshot follows the reasons`);
-        assert.ok(!text.includes('Test results') && !text.includes('No visual change'), `${name}: a merge with a screen shows no test results`);
+        assertInOrder(flow, [`image ${path}`, 'Test results', ...checks, 'Seen'], `${name}: the test results follow the screenshot`);
+        assert.ok(!text.includes('No visual change'), `${name}: a merge with a screen is not said to have no visual change`);
       }
     }
   }
@@ -592,6 +595,148 @@ test('a merge with no screen shows its test results, and each report state says 
   flow = sheetFlow(host);
   assert.ok(flow.includes('No report: this change went to main without a pull request.'), `a direct push says so: ${JSON.stringify(flow)}`);
   assert.ok(!flow.join('\n').includes('What changed'), 'a direct push draws no report body');
+});
+
+// The receipt tests' words are card #415's, written by hand from its criterion 3 and the plan's "Test results row" table.
+const CHECKS = ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'];
+const NON_ZERO_NOTE = 'A non-zero exit can be a test broken on purpose; the receipt does not say.';
+const receiptLine = ({ label, command = '["node","--test"]', outcome = 'exit 0', elapsed = '1000', reason = 'null', extra = '', scope = 'root' }) =>
+  `- 2026-12-12T08:00:00.000Z | ${label} | \`${command}\` | ${outcome} | completed=2026-12-12T08:00:01.000Z | elapsedMs=${elapsed} | rerunReason=\`${reason}\` | ${extra}scope=${scope} | head=abc123 tree=def456 diff=0a1b2c`;
+const receiptsOf = (lines) => ({ text: lines.join('\n'), lines: lines.length, shown: lines.length });
+const testsField = (summary) => `tests=\`${encodeURIComponent(JSON.stringify(summary))}\` | `;
+const bodyOf = (host) => nodeWithId(host.render(), SHEET_BODY_ID);
+// What the sheet's body draws from the "Test results" heading down, the group being the body's last.
+const resultsOf = (host) => {
+  const flow = flowOf(bodyOf(host));
+  assert.ok(flow.includes('Test results'), `the Test results group is drawn: ${JSON.stringify(flow)}`);
+  return flow.slice(flow.indexOf('Test results'));
+};
+
+// new behaviour: card #415 claim 1.2. Oracle: the repository's `parseReceipt` over the lines this test writes.
+test("the panel reads each receipt line as the repository's parser does and counts the ones it cannot read", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const counts = { pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
+  const readable = [
+    receiptLine({ label: 'passes' }),
+    receiptLine({ label: 'fails', outcome: 'exit 1', reason: '"after the fix"' }),
+    receiptLine({ label: 'hangs', outcome: 'timed out after 60s', extra: 'tests=unread | ' }),
+    receiptLine({ label: 'is killed', outcome: 'killed by SIGKILL' }),
+    receiptLine({ label: 'never starts', outcome: 'spawn failed (ENOENT)' }),
+    receiptLine({ label: '<b>bold</b> **x** [link](https://attacker.example)' }),
+    receiptLine({ label: 'build | exit 1 | `check` | scope=root', command: '["bash","-c","a | b"]' }),
+    receiptLine({ label: 'counted', extra: `temp=abc_1 | ${testsField(counts)}` }),
+  ];
+  const valid = receiptLine({ label: 'cut short' });
+  const refused = [
+    receiptLine({ label: 'a broken command list', command: '["node",' }),
+    receiptLine({ label: 'a command that is not text', command: '[1]' }),
+    receiptLine({ label: 'an empty command', command: '[]' }),
+    receiptLine({ label: 'a broken rerun reason', reason: '{oops' }),
+    receiptLine({ label: 'a number as rerun reason', reason: '5' }),
+    valid.slice(0, valid.indexOf(' | completed=')),
+    receiptLine({ label: 'timed out with no tests field', outcome: 'timed out after 60s' }),
+    receiptLine({ label: 'timed out with read tests', outcome: 'timed out after 60s', extra: testsField(counts) }),
+    receiptLine({ label: 'timed out after no time', outcome: 'timed out after 0s', extra: 'tests=unread | ' }),
+    receiptLine({ label: 'an elapsed time that is no number', elapsed: '1e999' }),
+    receiptLine({ label: 'tests that do not decode', extra: 'tests=`%E0%A4%A` | ' }),
+    receiptLine({ label: 'tests that are not JSON', extra: 'tests=`%7B` | ' }),
+    receiptLine({ label: 'oversized tests', extra: testsField({ ...counts, pass: 0, skip: 1, notPassed: [['a.test.mjs', 'x'.repeat(9000), 0, 'skip']] }) }),
+    receiptLine({ label: 'an unknown scope', scope: 'unknown' }),
+    receiptLine({ label: 'a time with no milliseconds' }).replace('08:00:00.000Z', '08:00:00Z'),
+  ];
+  const passedOver = ['## Focused runs', '', '| label | exit |', '|---|---|', '| passes | exit 0 |', 'Prose about the runs.', '- a bullet with no date'];
+  const lines = [...passedOver, ...refused.slice(0, 3), ...readable, ...refused.slice(3)];
+  const parsed = [...readable, ...refused].map(parseReceipt);
+  assert.deepEqual(parsed.map((receipt) => receipt !== null), [...readable.map(() => true), ...refused.map(() => false)], 'the parser reads and refuses the lines this test means it to');
+
+  const host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf(lines) }));
+  const decoded = readable.map((line) => /** @type {NonNullable<ReturnType<typeof parseReceipt>>} */ (parseReceipt(line)));
+  const rows = decoded.flatMap(({ label, command, outcome }) => [label, outcome, command.join(' ')]);
+  assert.deepEqual(resultsOf(host).filter((line) => line !== NON_ZERO_NOTE), ['Test results', ...CHECKS, ...rows, `${refused.length} receipt lines not read`],
+    "the rows are the decoded label, outcome and command in order, and the count is the parser's refusals");
+});
+
+// new behaviour: card #415 claim 1.3. Oracle: the card's criterion 3 and the plan's "Test results row" table.
+test("a merge's sheet shows each command receipt with its recorded result, and says when receipts are absent, unread or partly read", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const lines = [
+    receiptLine({ label: 'lint', command: '["npm","run","lint"]' }),
+    receiptLine({ label: 'red run', command: '["node","--test","a.test.mjs"]', outcome: 'exit 1' }),
+    receiptLine({ label: 'slow run', command: '["node","slow.mjs"]', outcome: 'timed out after 60s', extra: 'tests=unread | ' }),
+  ];
+  const rows = ['lint', 'exit 0', 'npm run lint', 'red run', 'exit 1', 'node --test a.test.mjs', 'slow run', 'timed out after 60s', 'node slow.mjs'];
+  // A badge's colours: the innermost of each set on the path from the body to its word.
+  const coloursOf = (body, word) => {
+    const path = pathTo(body, word);
+    return ['text_color', 'bg', 'border_color'].map((name) => path.flatMap((node) => called(node, name)).at(-1)?.[0] ?? '');
+  };
+  const inDone = (colour) => /^(ansi2|done)/.test(colour);
+
+  // Every merge with a pull request shows the lines and the rows, with a screen or with none, however it merged.
+  const shot = shotOf(1, storedShot('a'));
+  for (const [name, fields] of /** @type {[string, object][]} */ ([
+    ['no screen', { noScreen: true }],
+    ['a screen', { screenshots: [shot] }],
+    ['a merge that waited', { noScreen: true, outcome: 'waited', level: undefined, waiting: 'Waiting for you: check' }],
+  ])) {
+    const host = await openedReport(reportOf({ ...fields, receipts: receiptsOf(lines) }));
+    const results = resultsOf(host);
+    assert.deepEqual(results.filter((line) => line !== NON_ZERO_NOTE), ['Test results', ...CHECKS, ...rows], `${name}: the check lines, then one row per receipt`);
+    assert.ok(results.includes(NON_ZERO_NOTE), `${name}: a non-zero exit is explained`);
+    assert.deepEqual(results.filter((line) => /passed/i.test(line)), [CHECKS[0]], `${name}: only the report's own line says passed`);
+    const body = bodyOf(host);
+    for (const command of ['npm run lint', 'node --test a.test.mjs', 'node slow.mjs']) {
+      assert.ok([...walk(body)].some(([node]) => tooltipOf(node) === command), `${name}: ${command} is whole in its tooltip`);
+    }
+    assert.ok(coloursOf(body, 'exit 0').some(inDone), `${name}: exit 0 is in done: ${coloursOf(body, 'exit 0')}`);
+    for (const word of ['exit 1', 'timed out after 60s']) {
+      const colours = coloursOf(body, word);
+      assert.ok(!colours.some(inDone) && colours.some((colour) => colour.startsWith('muted')), `${name}: ${word} is neutral, never done: ${colours}`);
+    }
+  }
+
+  // Hostile label and command text is drawn as it is written, never through markdown, a link or a press.
+  const label = '![x](https://attacker.example/x.png) [open](https://attacker.example)';
+  const command = '<img src="https://attacker.example/y.png"> https://attacker.example/z';
+  let host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf([receiptLine({ label, command: JSON.stringify([command]) })]) }));
+  assert.deepEqual(resultsOf(host), ['Test results', ...CHECKS, label, 'exit 0', command], 'the text is drawn whole, and a run of exit 0 alone adds no note');
+  const sheet = nodeWithId(host.render(), SHEET_ID);
+  assert.deepEqual(nodesOf(sheet, 'markdown').map((node) => node.elementId), [`queue-report-changed-${REPORT_MERGE.sha}`], 'no receipt text is drawn as markdown');
+  assert.deepEqual(nodesOf(sheet, 'image'), [], 'no receipt text is drawn as an image');
+  assert.equal([...walk(bodyOf(host))].filter(([node]) => node.linkClick !== null && node.kind !== 'markdown').length, 0, 'no receipt text handles a link');
+  assert.deepEqual(buttonsIn(bodyOf(host)).filter((button) => strings(button).some((text) => text === label || text === command)), [], 'no receipt text is a button');
+
+  // Each absent or partial state, in its own words, under the check lines.
+  const without = Object.fromEntries(Object.entries(reportOf({ noScreen: true })).filter(([name]) => name !== 'receipts'));
+  const cause = "the saved write-up's test receipts cannot be told from its other text";
+  const bad = receiptLine({ label: 'broken', command: '[' });
+  const good = ['lint', 'exit 0', 'npm run lint'];
+  for (const [name, reply, expected] of /** @type {[string, object, string[]][]} */ ([
+    ['none recorded', reportOf({ noScreen: true, receipts: { unread: 'the saved write-up has no test receipts' } }), ['Test receipts not recorded']],
+    ['no receipt line', reportOf({ noScreen: true, receipts: receiptsOf(['| label | exit |', 'Prose.']) }), ['No command receipt in the saved test receipts']],
+    ['not read', reportOf({ noScreen: true, receipts: { unread: cause } }), [`Test receipts not read: ${cause}`]],
+    ['a reader without the field', without, ["Test receipts not read: this project's queue reader predates them"]],
+    ['one line not read', reportOf({ noScreen: true, receipts: receiptsOf([lines[0], bad]) }), [...good, '1 receipt line not read']],
+    ['two lines not read', reportOf({ noScreen: true, receipts: receiptsOf([bad, lines[0], bad]) }), [...good, '2 receipt lines not read']],
+    ['text cut by the reader', reportOf({ noScreen: true, receipts: { text: lines[0], lines: 90, shown: 40 } }), [...good, 'First 40 of 90 lines shown.']],
+  ])) {
+    host = await openedReport(reply);
+    assert.deepEqual(resultsOf(host), ['Test results', ...CHECKS, ...expected], `${name}: the group says so`);
+  }
+
+  // A field of no known shape is named, and the rest of the report is still drawn.
+  for (const receipts of ['receipts', null, {}, { text: 7, lines: 1, shown: 1 }, { unread: 7 }]) {
+    host = await openedReport(reportOf({ noScreen: true, receipts }));
+    const results = resultsOf(host);
+    const name = JSON.stringify(receipts);
+    assert.deepEqual(results.slice(0, 4), ['Test results', ...CHECKS], `${name}: the check lines stay`);
+    assert.ok(results.length === 5 && results[4].startsWith('Test receipts not read: '), `${name}: the field is named as not read: ${JSON.stringify(results)}`);
+    assertInOrder(flowOf(bodyOf(host)), ['What changed', 'Why it did not wait'], `${name}: the rest of the report is drawn`);
+  }
+
+  // A change with no pull request has no receipts to show.
+  host = await openedReport({ format: 1, sha: REPORT_MERGE.sha, direct: true });
+  assert.ok(!flowOf(bodyOf(host)).includes('Test results'), 'a direct push draws no Test results group');
 });
 
 test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async (t) => {
