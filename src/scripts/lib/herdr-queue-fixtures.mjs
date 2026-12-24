@@ -1589,3 +1589,89 @@ export function assertImagePress(button, what) {
   assertControl(button, what);
   for (const side of ['min_w', 'min_h']) assert.ok(lastCall(button, side) >= 24, `${what} declares ${side} of at least 24`);
 }
+
+// Card #105 review repair R3d. A press of Tab in Settings or Decisions ends by dispatching REVEAL, which Herdr hands to the
+// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column, scrolls
+// itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
+// element whose id changes, so each id is named for what its element holds, never its position, and is the same when content
+// changes or a note or another row appears above it. The test host's `dispatch_action` records instead of dispatching, so a
+// test finds the holder from the control it says took the keyboard.
+export const REVEAL = 'fabraik-queue-reveal';
+export const revealOf = (node) => called(node, 'on_action').find(([name]) => name === REVEAL)?.[1];
+export const focusablesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => ['button', 'toggle', 'input'].includes(node.kind));
+// The element a dispatch of REVEAL reaches from `node`: the nearest one at or above it that handles it.
+export function revealHolder(tree, node) {
+  const parents = new Map(walk(tree));
+  for (let at = node; at; at = parents.get(at)) if (revealOf(at)) return at;
+  return undefined;
+}
+export const revealIds = (tree) => [...walk(tree)].map(([node]) => node).filter(revealOf).map((node) => node.elementId);
+// Each control of `inside` by its id, with the id of the element that scrolls for it.
+export const holdersOf = (tree, inside) => new Map(focusablesIn(inside).filter((node) => node.elementId !== undefined).map((node) => [node.elementId, revealHolder(tree, node)?.elementId]));
+// What a change to the drawing took from the ids that handle the reveal: those gone, and the controls whose holder is another.
+export const idsLost = (before, after) => [
+  ...revealIds(before).filter((id) => !revealIds(after).includes(id)).map((id) => `${id} is gone`),
+  ...[...holdersOf(before, before)].filter(([control, holder]) => holdersOf(after, after).has(control) && holdersOf(after, after).get(control) !== holder)
+    .map(([control]) => `${control} has another holder`),
+];
+
+// What the scroll area `scrolling` and the elements that handle REVEAL in `tree` owe the keyboard: one tracked handle, a handler
+// on each direct child that asks for the child's own index, ids that are set and distinct, and every control in one child. The
+// view, named `view`, whose Tab trap has the id `trapId`, handles the reveal and asks for nothing.
+export function revealProblems(host, tree, scrolling, scene, trapId, view) {
+  const tracked = called(scrolling, 'track_scroll');
+  if (tracked.length !== 1 || !host.scrolls.includes(tracked[0][0])) return [`${scene}: the scroll area tracks ${tracked.length} scroll handles of the panel, not one`];
+  const handle = tracked[0][0];
+  const problems = [];
+  scrolling.kids.forEach((kid, index) => {
+    const ask = revealOf(kid);
+    if (!ask) {
+      problems.push(`${scene}: child ${index} does not handle the reveal`);
+      return;
+    }
+    handle.requests.length = 0;
+    ask({ action: REVEAL }, host.cx);
+    if (JSON.stringify(handle.requests) !== JSON.stringify([index])) problems.push(`${scene}: child ${index} asked for ${JSON.stringify(handle.requests)}`);
+  });
+  const ids = revealIds(tree);
+  if (ids.some((id) => !id)) problems.push(`${scene}: an element that handles the reveal has no id`);
+  const repeated = ids.filter((id, at) => id && ids.indexOf(id) !== at);
+  if (repeated.length > 0) problems.push(`${scene}: ids shared by elements that handle the reveal: ${repeated.join(', ')}`);
+  for (const node of focusablesIn(scrolling)) {
+    const holding = scrolling.kids.filter((kid) => drawnIn(kid, node)).length;
+    if (holding !== 1) problems.push(`${scene}: ${node.elementId ?? node.kind} lies in ${holding} children`);
+  }
+  const trap = revealOf(nodeWithId(tree, trapId));
+  handle.requests.length = 0;
+  if (!trap) problems.push(`${scene}: the ${view} view does not handle the reveal`);
+  else trap({ action: REVEAL }, host.cx);
+  if (handle.requests.length > 0) problems.push(`${scene}: the ${view} view asked for ${JSON.stringify(handle.requests)}`);
+  return problems;
+}
+
+// A window standing in for Herdr's until the test ends, whose dispatch reaches the reveal's holder. Gives a press of Tab,
+// the action `next` of the trap `trapId`, with the keyboard landing on `control` of `tree`, and gives back what it dispatched.
+export function tabWindow(t) {
+  /** @type {any} any because the stand-in host and trees are the test's own loose objects */
+  let taking = null;
+  const dispatched = [];
+  const scripted = {
+    focus_next() {},
+    focus_prev() {},
+    dispatch_action: (name) => {
+      dispatched.push(name);
+      const holder = taking && revealHolder(taking.tree, taking.landed);
+      if (holder) revealOf(holder)({ action: name }, taking.host.cx);
+    },
+  };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = scripted;
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+  return (host, tree, trapId, next, control) => {
+    taking = { host, tree, landed: control };
+    dispatched.length = 0;
+    called(nodeWithId(tree, trapId), 'on_action').find(([name]) => name === next)[1]({ action: next }, host.cx);
+    return [...dispatched];
+  };
+}

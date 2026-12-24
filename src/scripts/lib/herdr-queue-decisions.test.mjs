@@ -15,7 +15,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
   PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID,
   printed, refusedWith, storedShot, pressesOf, assertControl, assertImagePress, DIGEST_ID, mergedLineOf, mergedName, pressMergedBar, seenScene,
-  SEEN_KEY, SEEN_NOW, declared } from './herdr-queue-fixtures.mjs';
+  SEEN_KEY, SEEN_NOW, declared, trackedFocused, drawnIn, REVEAL, focusablesIn, idsLost, revealProblems, tabWindow } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -5024,4 +5024,386 @@ test('a malformed pair, recommendation or reason costs only itself, and the card
       assert.ok(drawn.includes(other), `${why}: the other stays: ${drawn}`);
     }
   }
+});
+
+// Card #414, the keyboard repair. Herdr's scroll does not follow the keyboard, and a scroll handle brings only a direct child
+// of its area into view, so the areas and distances below are written by hand from the plan, never read off the panel.
+const DECISIONS_TRAP_ID = 'fabraik-queue-decisions';
+const SCROLL_AREAS = {
+  rail: /^fabraik-queue-rail$/,
+  reading: /^fabraik-queue-reading:/,
+  footer: /^fabraik-queue-footer:/,
+  proof: /^fabraik-queue-proof-(shots|pairs|log):.*:scroll$/,
+  merged: /^fabraik-queue-merged-lines$/,
+};
+const areaOf = (tree, name) => [...walk(tree)].map(([node]) => node).find((node) => SCROLL_AREAS[name].test(node.elementId ?? ''));
+const scrollOf = (area) => lastCall(area, 'track_scroll');
+const clearRequests = (host) => { for (const { requests } of host.scrolls) requests.length = 0; };
+// What each direct child of `area` draws of `names`, those that draw none left out.
+const namesByChild = (area, names) => area.kids.map((kid) => names.filter((name) => strings(kid).includes(name))).filter((drawn) => drawn.length > 0);
+
+const NOTES = ['Look at the header.', 'Look at the body.', 'Look at the footer.'];
+const shownProof = { screenshots: ['a', 'b', 'c'].map((digit) => storedShot(digit)), lookAt: NOTES,
+  pairs: [{ before: 0, after: 1, label: 'Header' }, { before: 1, after: 2, label: 'Footer' }] };
+const RAIL_CARDS = ['Ship alpha', 'Ask bravo', 'Plan charlie', 'Broke delta', 'Parked echo'];
+// Two sections, each over two repositories, and a parked card.
+const keyboardRail = () => [
+  titled('a', 'merge', 5, RAIL_CARDS[0]), titled('b', 'question', 3, RAIL_CARDS[1], { answerable: true }),
+  titled('a', 'suggested', 7, RAIL_CARDS[2], { scope: 'Build the thing.' }), titled('b', 'failure', 2, RAIL_CARDS[3]),
+  titled('a', 'merge', 6, RAIL_CARDS[4], { elsewhere: 'studio-mac' }),
+];
+const failureStore = (...cards) => ({ [FAILURES_STORE]: Object.fromEntries(cards.map((card) => [`${keyOf(card)}:release`,
+  { at: new Date(NOON_12TH).toISOString(), repository: '/repos/a', card, title: `Release ${card}`, kind: 'release', cause: 'the marker is off, but the job was not told' }])) });
+// The failed runs the owner dismissed, each card with the time of its Dismiss.
+const dismissedStore = (/** @type {Record<number, string>} */ cards) => ({ [HANDLED_STORE]: Object.fromEntries(Object.entries(cards).map(([number, at]) => {
+  const card = Number(number);
+  return [`${keyOf(card)}@${versionOf(card)}`, { at, receipt: 'Dismissed', local: true, confirmed: false,
+    item: { category: 'failure', key: keyOf(card), version: versionOf(card), repository: '/repos/a', card, title: `a${card}`, label: 'Run failed' } }];
+})) });
+// A marker question over its merge, whose links, footer, proof and opened merges draw all but the rail's own scene.
+const KEYBOARD_BOARD = { releases: true, pullsFrom: 'o/r', pullsAt: 'https://github.com/o/r', merged: MERGES.map(({ sha, at, subject }) => ({ sha, at, subject })) };
+const markerCache = (board = KEYBOARD_BOARD) => releaseCache([markedMerge({ visual: undefined, ...shownProof }), jobMarker()], board,
+  { pulls: [{ number: 412, draft: false }, { number: 413, draft: true }] });
+const unreadProof = proofExec({ code: 1, stdout: '', stderr: 'queue: the write-up moved\n' });
+
+// new behaviour (card #414, claim N2)
+test("Tab in Decisions asks the focused control's own scroll area for the child holding it, and every child of the five areas scrolls itself into view", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const tabOnto = tabWindow(t);
+  const problems = [];
+  // Draws the view and checks each area of `held`, which gives how many controls it holds.
+  const check = (host, scene, held) => {
+    const tree = host.render();
+    for (const [name, count] of Object.entries(held)) {
+      const where = `${scene}, ${name}`;
+      const area = areaOf(tree, name);
+      assert.ok(area, `${where}: the area is drawn`);
+      assert.equal(focusablesIn(area).length, count, `${where}: its controls`);
+      problems.push(...revealProblems(host, tree, area, where, DECISIONS_TRAP_ID, 'Decisions'));
+      for (const control of focusablesIn(area)) {
+        clearRequests(host);
+        const dispatched = tabOnto(host, tree, DECISIONS_TRAP_ID, 'fabraik-queue-decisions-next', control);
+        const asked = host.scrolls.flatMap((scroll) => scroll.requests.map((index) => [scroll === scrollOf(area) ? name : 'another area', index]));
+        const want = [[name, area.kids.findIndex((kid) => drawnIn(kid, control))]];
+        if (dispatched.join() !== REVEAL || JSON.stringify(asked) !== JSON.stringify(want)) {
+          problems.push(`${where}: Tab onto ${control.elementId ?? control.kind} dispatched [${dispatched}] and asked ${JSON.stringify(asked)}, wanted ${JSON.stringify(want)}`);
+        }
+      }
+    }
+    const tracked = Object.keys(SCROLL_AREAS).map((name) => areaOf(tree, name)).filter(Boolean).map(scrollOf).filter(Boolean);
+    if (new Set(tracked).size !== tracked.length) problems.push(`${scene}: two areas share a scroll handle`);
+    return tree;
+  };
+  const checkChildren = (tree, name, names, want, scene) => {
+    const drawn = namesByChild(areaOf(tree, name), names);
+    if (JSON.stringify(drawn) !== JSON.stringify(want)) problems.push(`${scene}, ${name}: its children draw ${JSON.stringify(drawn)}, wanted ${JSON.stringify(want)}`);
+  };
+
+  // The rail: a failure card's two controls and five cards. A failure, a repository and a card arrive above what was drawn.
+  const rail = await openedDecisions(panelCache(keyboardRail()), OK, failureStore(9));
+  const railTree = check(rail, 'the waiting rail', { rail: 7 });
+  checkChildren(railTree, 'rail', [FAILURE_LABEL, HOLDING, WHEN_YOU_CAN, 'Parked (1)', 'a', 'b', ...RAIL_CARDS],
+    [FAILURE_LABEL, HOLDING, 'a', 'Ship alpha', 'b', 'Ask bravo', WHEN_YOU_CAN, 'a', 'Plan charlie', 'b', 'Broke delta', 'Parked (1)', 'Parked echo'].map((name) => [name]), 'the waiting rail');
+  rail.sharedState = failureStore(8, 9);
+  await reload(rail, [titled('c', 'merge', 1, 'First of c'), titled('a', 'merge', 4, 'Before alpha'), ...keyboardRail()]);
+  problems.push(...idsLost(railTree, check(rail, 'a longer rail', { rail: 11 })));
+
+  // Handled today: a receipt of today above an earlier put-aside the read still holds, then a newer receipt.
+  const [today, earlier] = [new Date(NOON_12TH - 60_000).toISOString(), localTime(11, 9)];
+  const handled = await openedDecisions(panelCache([queueItem('failure', 10)]), OK, dismissedStore({ 11: today, 10: earlier }));
+  await openHandled(handled);
+  const handledTree = check(handled, 'Handled today', { rail: 2 });
+  checkChildren(handledTree, 'rail', ['a card 11, a11', 'Put aside earlier (1)', 'a card 10, a10'],
+    [['a card 11, a11'], ['Put aside earlier (1)'], ['a card 10, a10']], 'Handled today');
+  handled.sharedState = dismissedStore({ 12: new Date(NOON_12TH).toISOString(), 11: today, 10: earlier });
+  problems.push(...idsLost(handledTree, check(handled, 'a newer receipt', { rail: 3 })));
+  const none = await openedDecisions(panelCache([queueItem('failure', 10)]), OK, dismissedStore({ 10: earlier }));
+  await openHandled(none);
+  checkChildren(check(none, 'nothing handled today', { rail: 1 }), 'rail', ['Nothing handled today', 'Put aside earlier (1)', 'a card 10, a10'],
+    [['Nothing handled today'], ['Put aside earlier (1)'], ['a card 10, a10']], 'nothing handled today');
+
+  // Every area at once: two links, a footer of three buttons and a note, a merge of three screenshots, and two merged rows.
+  const key = jobMarker().key;
+  const whole = await openedAt(markerCache(), key, unreadProof);
+  await pressMergedBar(whole);
+  const wholeTree = check(whole, 'a marker question', { rail: 1, reading: 2, footer: 4, proof: 5, merged: 2 });
+  checkChildren(wholeTree, 'proof', ['Screenshot 1 of 3', 'Enlarge', NOTES[0], 'Screenshot 1', 'Screenshot 2', 'Screenshot 3'],
+    [['Screenshot 1 of 3', 'Enlarge'], [NOTES[0]], ['Screenshot 1', 'Screenshot 2', 'Screenshot 3']], 'three screenshots');
+  // A refusal's line arrives above the footer's buttons, and a merge above the rows.
+  await whole.click(named(whole.render(), REQUEST_CHANGES));
+  const newer = { sha: '9'.repeat(40), at: localTime(12, 11), subject: 'Third (#14)' };
+  whole.setCache(markerCache({ ...KEYBOARD_BOARD, merged: [...KEYBOARD_BOARD.merged, newer] }));
+  await whole.panel.load();
+  const refusedTree = check(whole, 'a refused note and a newer merge', { footer: 4, merged: 3 });
+  assert.equal(areaOf(refusedTree, 'footer').kids.length, areaOf(wholeTree, 'footer').kids.length + 1, 'the refusal has its line');
+  problems.push(...idsLost(wholeTree, refusedTree));
+  await pressTab(whole, key, 'Before & after');
+  checkChildren(check(whole, 'two pairs', { proof: 4 }), 'proof', ['Header', 'Footer', 'Before', 'After'],
+    [['Header', 'Before', 'After'], ['Footer', 'Before', 'After']], 'two pairs');
+  await pressTab(whole, key, 'Test log');
+  check(whole, 'an unread test log', { proof: 1 });
+
+  assert.deepEqual(problems, []);
+});
+
+// new behaviour (card #414, claim N2)
+test('j and k bring the rail card they select into view', async () => {
+  const host = await openedDecisions(panelCache(keyboardRail()), OK, failureStore(9));
+  const [alpha, bravo, charlie] = keyboardRail();
+  await selectCard(host, alpha.key);
+  /** @type {[string, { key: string, title: string }][]} */
+  const presses = [['j', bravo], ['j', charlie], ['k', bravo]];
+  const asked = [];
+  const wanted = [];
+  for (const [key, card] of presses) {
+    host.render();
+    clearRequests(host);
+    await pressWith(host, key);
+    const tree = host.render();
+    assert.equal(selectedTitle(tree, RAIL_CARDS), card.title, `${key} selects the card`);
+    const rail = areaOf(tree, 'rail');
+    asked.push([key, card.key, scrollOf(rail)?.requests.slice() ?? 'no handle']);
+    wanted.push([key, card.key, [rail.kids.findIndex((kid) => drawnIn(kid, railRowOf(tree, card.key)))]]);
+  }
+  assert.deepEqual(asked, wanted);
+});
+
+// new behaviour (card #414, claim N2)
+test('another card brings the top of its text, footer and proof into view once, and another tab the top of its proof alone', async () => {
+  const cards = [5, 6].map((card) => proofMerge(card, shownProof));
+  const host = await selectedScene(cards, cards[0].key);
+  const tops = ['reading', 'footer', 'proof'];
+  // The requests of the three areas' handles from the act through three draws.
+  const during = async (act) => {
+    host.render();
+    clearRequests(host);
+    await act();
+    host.render();
+    host.render();
+    const tree = host.render();
+    return Object.fromEntries(tops.map((name) => [name, scrollOf(areaOf(tree, name))?.requests.slice() ?? 'no handle']));
+  };
+  const asked = {
+    'a redraw': await during(async () => {}),
+    'a read that keeps the card': await during(() => reload(host, cards)),
+    'another tab': await during(() => pressTab(host, cards[0].key, 'Before & after')),
+    'a read on that tab': await during(() => reload(host, cards)),
+    'back from the Diff tab': await (async () => {
+      await pressTab(host, cards[0].key, 'Diff');
+      return during(() => pressTab(host, cards[0].key, 'Before & after'));
+    })(),
+    'j to another card': await during(() => pressWith(host, 'j')),
+    'a press on another card': await during(() => selectCard(host, cards[0].key)),
+  };
+  const [none, all] = [{ reading: [], footer: [], proof: [] }, { reading: [0], footer: [0], proof: [0] }];
+  assert.deepEqual(asked, {
+    'a redraw': none, 'a read that keeps the card': none, 'another tab': { ...none, proof: [0] }, 'a read on that tab': none,
+    'back from the Diff tab': { ...none, proof: [0] },
+    'j to another card': all, 'a press on another card': all,
+  });
+  // Child 0 stands for the top padding, so the text, controls and pictures come after it.
+  const tree = host.render();
+  assert.deepEqual(tops.map((name) => flowOf(areaOf(tree, name).kids[0])), [[], [], []], 'the first child of each draws nothing');
+});
+
+// The upright flow of a drawn area, whatever wraps its parts: the distance before, between and after them, the lines
+// between, and each part by the first of `names` it draws, or by its first text; and how far in from the sides they stand.
+function spacingOf(area, names = []) {
+  /** @type {(string | number)[]} */
+  const flow = [];
+  const sides = new Set();
+  const last = (node, ...calls) => node.calls.filter(([call]) => calls.includes(call)).at(-1)?.[1][0] ?? 0;
+  const space = (distance) => {
+    if (typeof flow.at(-1) === 'number') flow.push(Number(flow.pop()) + distance);
+    else if (distance > 0) flow.push(distance);
+  };
+  const visit = (node, side) => {
+    const boxed = node !== area && called(node, 'rounded').length > 0;
+    const inner = boxed ? side : side + last(node, 'p', 'px') + last(node, 'm', 'mx');
+    if (!boxed) {
+      space(last(node, 'm', 'my', 'mt'));
+      if (last(node, 'border_t') > 0) flow.push(called(node, 'border_dashed').length > 0 ? 'dashed line' : 'line');
+      space(last(node, 'p', 'py', 'pt'));
+    }
+    if (!boxed && ['div', 'v_flex'].includes(node.kind) && node.kids.every((kid) => typeof kid !== 'string')) {
+      if (node.kids.length === 0) space(last(node, 'h', 'min_h'));
+      node.kids.forEach((kid, index) => {
+        if (index > 0) space(last(node, 'gap', 'gap_y'));
+        visit(kid, inner);
+      });
+    } else {
+      const drawn = strings(node);
+      flow.push(names.find((name) => drawn.includes(name)) ?? drawn[0] ?? 'a box');
+      sides.add(inner);
+    }
+    if (!boxed) space(last(node, 'p', 'py', 'pb') + last(node, 'm', 'my', 'mb'));
+  };
+  visit(area, 0);
+  return { flow, sides: [...sides] };
+}
+
+// existing behaviour (card #414, claim N2): making each part a child of its area moves nothing.
+test('the parts of the five Decisions scroll areas keep their distances, lines and side padding', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const rail = await openedDecisions(panelCache([...keyboardRail(), titled('a', 'merge', 8, 'Ship foxtrot')]), OK, failureStore(8, 9));
+  assert.deepEqual(spacingOf(areaOf(rail.render(), 'rail'), ['Release 8', 'Release 9', 'Ship foxtrot', ...RAIL_CARDS]), { sides: [8], flow: [
+    8, 'Release 8', 12, 'Release 9', 12, HOLDING, 12, 'a', 8, 'Ship alpha', 8, 'Ship foxtrot', 12, 'line', 12, 'b', 8, 'Ask bravo',
+    12, WHEN_YOU_CAN, 12, 'a', 8, 'Plan charlie', 12, 'line', 12, 'b', 8, 'Broke delta', 12, 'dashed line', 12, 'Parked (1)', 8, 'Parked echo', 8] });
+
+  const receipts = ['a card 12, a12', 'a card 11, a11', 'a card 10, a10'];
+  const [now, before, earlier] = [new Date(NOON_12TH).toISOString(), new Date(NOON_12TH - 60_000).toISOString(), localTime(11, 9)];
+  const handled = await openedDecisions(panelCache([queueItem('failure', 10)]), OK, dismissedStore({ 12: now, 11: before, 10: earlier }));
+  await openHandled(handled);
+  assert.deepEqual(spacingOf(areaOf(handled.render(), 'rail'), receipts), { sides: [8],
+    flow: [8, receipts[0], 8, receipts[1], 12, 'line', 12, 'Put aside earlier (1)', 8, receipts[2], 8] });
+  const none = await openedDecisions(panelCache([queueItem('failure', 10)]), OK, dismissedStore({ 10: earlier }));
+  await openHandled(none);
+  assert.deepEqual(spacingOf(areaOf(none.render(), 'rail'), receipts).flow, [8, 'Nothing handled today', 12, 'line', 12, 'Put aside earlier (1)', 8, receipts[2], 8]);
+
+  const key = jobMarker().key;
+  const whole = await openedAt(markerCache(), key, unreadProof);
+  await pressMergedBar(whole);
+  const tree = whole.render();
+  assert.deepEqual(spacingOf(areaOf(tree, 'reading'), ['PR #412', 'a5']), { sides: [18],
+    flow: [16, 'PR #412', 14, 'a5', 14, 'Decision card', 14, 'Why it waited', 14, 'Recommendation', 14, MARKER_QUESTION.question, 16] });
+  assert.deepEqual(spacingOf(areaOf(tree, 'footer'), [REQUEST_CHANGES]), { sides: [16],
+    flow: ['line', 11, 'Releases only if the job is still at ', 8, REQUEST_CHANGES, 8, NOTE_LABEL, 4, 'a box', 11] });
+  assert.deepEqual(spacingOf(areaOf(tree, 'merged'), ['Show the report', 'Mark it seen']), { sides: [14], flow: ['Show the report', 4, 'Mark it seen', 8] });
+  const assertProof = (names, parts) => {
+    const area = areaOf(whole.render(), 'proof');
+    assert.deepEqual(spacingOf(area, names), { sides: [16], flow: [14, ...parts, 14] });
+    // The width a picture is sized by is measured between the area's side paddings.
+    const measured = [...walk(area)].find(([node]) => called(node, 'on_size_change').length > 0);
+    assert.ok(measured, 'the width is measured inside the area');
+    const parents = new Map(walk(area));
+    let sides = lastCall(measured[0], 'px') ?? 0;
+    assert.equal(sides, 0, 'the measured element has no side padding of its own');
+    for (let up = parents.get(measured[0]); up; up = parents.get(up)) sides += lastCall(up, 'px') ?? 0;
+    assert.equal(sides, 16);
+  };
+  assertProof([NOTES[0]], ['Screenshot 1 of 3', 12, NOTES[0], 12, 'Screenshot 1']);
+  await pressTab(whole, key, 'Before & after');
+  assertProof([], ['Header', 8, 'Before', 12, 'Footer', 8, 'Before']);
+});
+
+// new behaviour (card #414, claim N3). A button drops the keyboard as it disables, and Herdr hands it to the terminal behind
+// the overlay, so the view takes it as such a press starts, and again only when the shown card gives way to another. The
+// rows that leave it with the control at both moments are existing behaviour.
+test('the view takes the keyboard as a press takes its own control away and when the shown card gives way, and leaves it otherwise', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [alpha, bravo] = [titled('a', 'merge', 1, 'Alpha'), titled('a', 'merge', 2, 'Bravo')];
+  const broke = titled('a', 'failure', 10, 'Broke');
+  const live = waitingMenu(3, { card: '9', questions: [COLOUR_QUESTION] });
+  const undelivered = { ...live, delivery: 'undelivered', answerable: false, cause: "the job's session is gone" };
+  const marker = jobMarker();
+  const released = releaseCache([markedMerge(), marker, alpha]);
+  const pictured = { ...proofMerge(1, shownProof), title: 'Alpha' };
+  const titles = ['Alpha', 'Bravo', 'Broke', 'Colour', 'a60', 'a5'];
+  const pressOn = (key, name) => (host) => host.click(buttonOf(host.render(), key, name));
+  const pressNamed = (name) => (host) => host.click(named(host.render(), name));
+  const readOf = (cache) => async (host) => { host.setCache(cache); await host.panel.load(); };
+  const withNote = async (host) => {
+    await selectCard(host, marker.key);
+    host.type(boxOf(host.render(), NOTE_LABEL), 'Make the title shorter');
+  };
+  const [VIEW, CONTROL] = ['the view', 'its control'];
+  // `starts` is who holds the keyboard as the act's own handler returns, before any command answers, and `ends` who holds
+  // it once the act is over. `holds` names a command that does not answer: for good, or, where the row gives `meanwhile`,
+  // until the owner has done that and moved to another control.
+  /** @type {{ why: string, items?: object[], cache?: object, exec?: import('./herdr-queue-fixtures.mjs').Exec, before?: (host: PanelHost) => Promise<unknown>, act: (host: PanelHost) => Promise<unknown>, holds?: string, meanwhile?: (host: PanelHost) => Promise<unknown>, starts: string, ends: string, shown: string }[]} */
+  const rows = [
+    { why: 'j to another card', items: [alpha, bravo], act: (host) => pressWith(host, 'j'), starts: VIEW, ends: VIEW, shown: 'Bravo' },
+    { why: 'j at the last card', items: [alpha, bravo], before: (host) => selectCard(host, bravo.key), act: (host) => pressWith(host, 'j'), starts: CONTROL, ends: CONTROL, shown: 'Bravo' },
+    { why: 'Put aside', items: [alpha, bravo], act: pressOn(alpha.key, 'Put aside'), starts: VIEW, ends: VIEW, shown: 'Bravo' },
+    { why: 'an answer to a live menu', items: [live, alpha], act: pressOn(live.key, 'Red'), starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    { why: 'a retro choice', items: [retroItem()], act: pressOn(keyOf(60), 'Make proposal 1 a card'), starts: VIEW, ends: VIEW, shown: 'a60' },
+    { why: 'Undo', items: [broke], before: async (host) => { await pressOn(broke.key, 'Dismiss')(host); await openHandled(host); },
+      act: pressOn(broke.key, 'Undo'), starts: VIEW, ends: VIEW, shown: 'Broke' },
+    { why: 'Dismiss of an undelivered line', items: [undelivered, alpha], act: pressOn(undelivered.key, 'Dismiss'), starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    { why: 'a release still running', cache: released, before: (host) => selectCard(host, marker.key), act: pressNamed(APPROVE),
+      holds: 'show-first', starts: VIEW, ends: VIEW, shown: 'a5' },
+    { why: 'Request changes still running', cache: released, before: withNote, act: pressNamed(REQUEST_CHANGES), holds: 'answer-menu', starts: VIEW, ends: VIEW, shown: 'a5' },
+    { why: 'a menu answer still running', items: [live, alpha], act: pressOn(live.key, 'Red'), holds: 'answer-menu', starts: VIEW, ends: VIEW, shown: 'Colour' },
+    { why: 'an Undo still running', items: [alpha, bravo], before: async (host) => { await pressOn(alpha.key, 'Put aside')(host); await openHandled(host); },
+      act: pressOn(alpha.key, 'Undo'), holds: 'undo', starts: VIEW, ends: VIEW, shown: 'Bravo' },
+    { why: 'a menu answer that lands after the owner moved to a control of another card', items: [live, alpha, bravo], act: pressOn(live.key, 'Red'),
+      holds: 'answer-menu', meanwhile: (host) => selectCard(host, bravo.key), starts: VIEW, ends: CONTROL, shown: 'Bravo' },
+    { why: 'a retro choice that lands after the owner moved to another control of its card', items: [retroItem()], act: pressOn(keyOf(60), 'Make proposal 1 a card'),
+      holds: 'act', meanwhile: async () => {}, starts: VIEW, ends: CONTROL, shown: 'a60' },
+    { why: "an answer that takes the shown card away after the owner moved to that card's note", items: [live, alpha], act: pressOn(live.key, 'Red'),
+      holds: 'answer-menu', meanwhile: async () => {}, starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    { why: 'a read that drops the shown card', items: [alpha, bravo], act: readOf(panelCache([bravo])), starts: CONTROL, ends: VIEW, shown: 'Bravo' },
+    { why: 'a read that keeps it', items: [alpha, bravo], act: readOf(panelCache([alpha, bravo])), starts: CONTROL, ends: CONTROL, shown: 'Alpha' },
+    { why: "a rail card's press", items: [alpha, bravo], act: (host) => selectCard(host, bravo.key), starts: CONTROL, ends: CONTROL, shown: 'Bravo' },
+    { why: 'a read that drops the shown card while a sheet is open', cache: mergeCache(MERGES, [alpha, bravo]), exec: () => reportRead(MERGES[0]),
+      before: async (host) => {
+        await host.click(digestOpener(host.render(), MERGES[0]));
+        assert.ok(nodeWithId(host.render(), SHEET_ID), 'the sheet is open');
+      }, act: readOf(mergeCache(MERGES, [bravo])), starts: CONTROL, ends: CONTROL, shown: 'Bravo' },
+    { why: 'a read that drops the shown card while the Lightbox is open', items: [pictured, bravo],
+      before: async (host) => {
+        await pressNamed('Enlarge')(host);
+        assert.equal(host.overlays.length, 1, 'the Lightbox is open');
+      }, act: readOf(panelCache([bravo])), starts: CONTROL, ends: CONTROL, shown: 'Bravo' },
+    { why: 'a read that drops the shown card while the project list is open', items: [alpha, bravo],
+      before: async (host) => {
+        await host.click(nodeWithId(host.render(), 'fabraik-queue-project'));
+        assert.ok(nodeWithId(host.render(), 'fabraik-queue-projects'), 'the list is open');
+      }, act: readOf(panelCache([bravo])), starts: CONTROL, ends: CONTROL, shown: 'Bravo' },
+  ];
+  const found = [];
+  for (const { why, items = [], cache = panelCache(items), exec, before, act, holds, meanwhile } of rows) {
+    let land = () => {};
+    // A refresh never ends here, so no read follows a press and takes the keyboard for it.
+    const answers = (_program, args) => {
+      if (args[1] === 'refresh') return new Promise(() => {});
+      if (args[1] === holds) return new Promise((resolve) => { land = () => resolve(OK); });
+      return args[1] === 'act' ? { ...OK, stdout: `${JSON.stringify({ parked: true })}\n` } : OK;
+    };
+    const host = await decisionsScene(cache, exec ?? answers);
+    await before?.(host);
+    // Stands for the control that holds the keyboard as the act begins, then for the one the owner moves to.
+    const control = host.cx.focus_handle();
+    const holder = () => {
+      const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+      return trackedFocused(root) ? VIEW : control.is_focused() ? CONTROL : 'neither';
+    };
+    control.focus();
+    const acting = act(host);
+    const starts = holder();
+    if (meanwhile) {
+      await meanwhile(host);
+      control.focus();
+      land();
+    }
+    if (holds === undefined || meanwhile) await acting;
+    else await nextTurn();
+    found.push({ why, starts, ends: holder(), shown: selectedTitle(host.render(), titles) });
+  }
+  assert.deepEqual(found, rows.map(({ why, starts, ends, shown }) => ({ why, starts, ends, shown })));
+});
+
+// new behaviour (card #414, claim N4): the merge behind its question puts repository b first, but the rail draws a first.
+test('once the shown card is put aside or leaves the read, the card drawn after it is selected, whatever a hidden merge counts', async () => {
+  const titles = ['Alpha one', 'Alpha two', 'Bravo release', 'Bravo two'];
+  const question = { ...MARKER_QUESTION, question: 'Card 7 is marked show-me-first. Did you remove the marker?' };
+  const hidden = titled('b', 'merge', 7, titles[2], { ...DELIVER_VERSION, column: 'In review' });
+  const ask = waitingMenu(1, { card: '7', repository: '/repos/b', version: DELIVER_VERSION, questions: [question] });
+  const others = [titled('a', 'merge', 1, titles[0]), titled('a', 'merge', 2, titles[1])];
+  const last = titled('b', 'merge', 8, titles[3]);
+  const items = [hidden, ...others, ask, last];
+  const selected = {};
+  const acts = {
+    'put aside': (host) => host.click(buttonOf(host.render(), ask.key, 'Put aside')),
+    'dropped by a read': (host) => reload(host, [...others, last]),
+  };
+  for (const [why, act] of Object.entries(acts)) {
+    const host = await selectedScene(items, ask.key);
+    assert.deepEqual(rowKeys(host.render()), [...others, ask, last].map(({ key }) => key), `${why}: the rail draws a first and no merge behind its question`);
+    assert.equal(selectedTitle(host.render(), titles), titles[2], `${why}: the question is shown`);
+    await act(host);
+    assert.deepEqual(rowKeys(host.render()), [...others, last].map(({ key }) => key), `${why}: the question left the rail`);
+    selected[why] = selectedTitle(host.render(), titles);
+  }
+  assert.deepEqual(selected, { 'put aside': titles[3], 'dropped by a read': titles[3] });
 });

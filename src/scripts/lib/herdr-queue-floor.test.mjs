@@ -1084,15 +1084,21 @@ test('the open Floor sheet takes the keyboard when a press replaces the control 
   });
   assert.equal(holder(), 'control', 'step 8: an answer landing after the sheet moved to another card leaves the keyboard alone');
 
-  // The Decisions view has no sheet: a press there moves no keyboard.
+  // The Decisions view has no sheet: there the view itself takes the keyboard from the control a press takes away.
   const decisions = await decisionsScene(panelCache([queueItem('failure', 5)]));
-  await decisions.click(buttonOf(decisions.render(), keyOf(5), 'Dismiss'));
+  const pressed = decisions.cx.focus_handle();
+  const pressInDecisions = async (name) => {
+    pressed.focus();
+    await decisions.click(buttonOf(decisions.render(), keyOf(5), name));
+    return trackedFocused([...walk(decisions.render())].map(([node]) => node).find((node) => node.keyDown));
+  };
+  const taken = { Dismiss: await pressInDecisions('Dismiss') };
   await openHandled(decisions);
   assert.ok(strings(decisions.render()).includes('Dismissed'), 'the Decisions view draws the receipt');
-  await decisions.click(buttonOf(decisions.render(), keyOf(5), 'Undo'));
+  taken.Undo = await pressInDecisions('Undo');
   await openWaiting(decisions);
   buttonOf(decisions.render(), keyOf(5), 'Dismiss');
-  assert.ok(decisions.handles.every((handle) => !handle.is_focused()), 'the Decisions view gives the keyboard to no handle');
+  assert.deepEqual(taken, { Dismiss: true, Undo: true }, 'the Decisions view takes the keyboard for each press');
 });
 
 // The steps are written by hand from the plan's S12 section and card #668's AC 2. A read replaces the controls of the

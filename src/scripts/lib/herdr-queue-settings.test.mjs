@@ -8,7 +8,8 @@ import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labe
   settingsProject, settingsReadOf, readReply, settingsScene, CLAUDE_SEATS, CODEX_SEATS, SEAT_NAMES, seatProject, seatRead, controlsIn, spoken,
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
   printed, refusedWith, choiceScene, optionName, optionsOf, actionsIn, action, ADD_REST, ADD_MAIN, openEditor,
-  slimRowOf, MOCKUP, MOCKUP_SHADES, GRAPHITE_SCENE, lastCall, sizeOf, pathTo, colourOf } from './herdr-queue-fixtures.mjs';
+  slimRowOf, MOCKUP, MOCKUP_SHADES, GRAPHITE_SCENE, lastCall, sizeOf, pathTo, colourOf,
+  REVEAL, revealOf, focusablesIn, idsLost, revealProblems, tabWindow } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -922,59 +923,11 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
   assert.deepEqual(called(nodeWithId(host.render(), SETTINGS_TRAP_ID), 'key_context').at(-1), ['FabraikQueueSettings'], 'the settings view is the context those bindings name');
 });
 
-// Card #105 review repair R3d. A press of Tab in Settings or Decisions ends by dispatching REVEAL, which Herdr hands to the
-// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column, scrolls
-// itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
-// element whose id changes, so each id is named for what its element holds, never its position, and is the same when content
-// changes or a note or another row appears above it. The test host's `dispatch_action` records instead of dispatching, so a
-// test finds the holder from the control it says took the keyboard.
-const REVEAL = 'fabraik-queue-reveal';
 const SETTINGS_SCROLL_ID = 'fabraik-queue-settings';
-const revealOf = (node) => called(node, 'on_action').find(([name]) => name === REVEAL)?.[1];
-const focusablesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => ['button', 'toggle', 'input'].includes(node.kind));
-// The element a dispatch of REVEAL reaches from `node`: the nearest one at or above it that handles it.
-function revealHolder(tree, node) {
-  const parents = new Map(walk(tree));
-  for (let at = node; at; at = parents.get(at)) if (revealOf(at)) return at;
-  return undefined;
-}
-const revealIds = (tree) => [...walk(tree)].map(([node]) => node).filter(revealOf).map((node) => node.elementId);
-// Each control of `inside` by its id, with the id of the element that scrolls for it.
-const holdersOf = (tree, inside) => new Map(focusablesIn(inside).filter((node) => node.elementId !== undefined).map((node) => [node.elementId, revealHolder(tree, node)?.elementId]));
-// What a change to the drawing took from the ids that handle the reveal: those gone, and the controls whose holder is another.
-const idsLost = (before, after) => [
-  ...revealIds(before).filter((id) => !revealIds(after).includes(id)).map((id) => `${id} is gone`),
-  ...[...holdersOf(before, before)].filter(([control, holder]) => holdersOf(after, after).has(control) && holdersOf(after, after).get(control) !== holder)
-    .map(([control]) => `${control} has another holder`),
-];
-
-// What the scroll area `scrolling` and the elements that handle REVEAL in `tree` owe the keyboard: one tracked handle, a handler
-// on each direct child that asks for the child's own index, ids that are set and distinct, and every control in one child.
-function revealProblems(host, tree, scrolling, scene) {
-  const tracked = called(scrolling, 'track_scroll');
-  if (tracked.length !== 1 || !host.scrolls.includes(tracked[0][0])) return [`${scene}: the scroll area tracks ${tracked.length} scroll handles of the panel, not one`];
-  const handle = tracked[0][0];
-  const problems = [];
-  scrolling.kids.forEach((kid, index) => {
-    const ask = revealOf(kid);
-    if (!ask) {
-      problems.push(`${scene}: child ${index} does not handle the reveal`);
-      return;
-    }
-    handle.requests.length = 0;
-    ask({ action: REVEAL }, host.cx);
-    if (JSON.stringify(handle.requests) !== JSON.stringify([index])) problems.push(`${scene}: child ${index} asked for ${JSON.stringify(handle.requests)}`);
-  });
-  const ids = revealIds(tree);
-  if (ids.some((id) => !id)) problems.push(`${scene}: an element that handles the reveal has no id`);
-  const repeated = ids.filter((id, at) => id && ids.indexOf(id) !== at);
-  if (repeated.length > 0) problems.push(`${scene}: ids shared by elements that handle the reveal: ${repeated.join(', ')}`);
+// What the Settings column owes the keyboard: the rules of any scroll area, and no child shared by two seats or two choice settings.
+function columnProblems(host, tree, scrolling, scene) {
+  const problems = revealProblems(host, tree, scrolling, scene, SETTINGS_TRAP_ID, 'Settings');
   const childOf = (node) => scrolling.kids.findIndex((kid) => contains(kid, node));
-  for (const node of focusablesIn(scrolling)) {
-    const holding = scrolling.kids.filter((kid) => contains(kid, node)).length;
-    if (holding !== 1) problems.push(`${scene}: ${node.elementId ?? node.kind} lies in ${holding} children`);
-  }
-  // Two seats, and two choice settings, never share a child.
   const addons = ['runtimes', 'herdr', 'greptile', 'docsSite', 'crossFamilyReview'];
   for (const [what, pattern] of /** @type {[string, RegExp][]} */ ([['seats', /^fabraik-queue-seat-(?:claude|codex)-(.+)$/], ['choice settings', /^fabraik-queue-choice-([A-Za-z]+)-/]])) {
     const named = new Map();
@@ -985,48 +938,24 @@ function revealProblems(host, tree, scrolling, scene) {
     }
     for (const [child, shared] of named) if (shared.size > 1) problems.push(`${scene}: child ${child} holds ${what} ${[...shared].join(' and ')}`);
   }
-  const trap = revealOf(nodeWithId(tree, SETTINGS_TRAP_ID));
-  handle.requests.length = 0;
-  if (!trap) problems.push(`${scene}: the Settings view does not handle the reveal`);
-  else trap({ action: REVEAL }, host.cx);
-  if (handle.requests.length > 0) problems.push(`${scene}: the Settings view asked for ${JSON.stringify(handle.requests)}`);
   return problems;
 }
 
 // new behaviour
 test("Tab in Settings asks for the focused control's own row, and every row of the column scrolls itself into view", async (t) => {
-  /** @type {any} any because the stand-in host and trees are the test's own loose objects */
-  let taking = null;
-  const dispatched = [];
-  const scripted = {
-    focus_next() {},
-    focus_prev() {},
-    dispatch_action: (name) => {
-      dispatched.push(name);
-      const holder = taking && revealHolder(taking.tree, taking.landed);
-      if (holder) revealOf(holder)({ action: name }, taking.host.cx);
-    },
-  };
-  // @ts-expect-error a scripted window stands in for Herdr's
-  globalThis.window = scripted;
-  // @ts-expect-error the scripted window is removed again
-  t.after(() => { delete globalThis.window; });
-
+  const tabOnto = tabWindow(t);
   const problems = [];
   // Draws the view, checks the column's rows, then presses Tab with the keyboard landing on each control of the column.
   const check = (host, scene) => {
     const tree = host.render();
     const scrolling = nodeWithId(tree, SETTINGS_SCROLL_ID);
-    const found = revealProblems(host, tree, scrolling, scene);
+    const found = columnProblems(host, tree, scrolling, scene);
     problems.push(...found);
     const handle = called(scrolling, 'track_scroll').at(-1)?.[0];
     if (found.length > 0 && !handle) return tree;
-    const next = called(nodeWithId(tree, SETTINGS_TRAP_ID), 'on_action').find(([name]) => name === 'fabraik-queue-settings-next')[1];
     for (const control of focusablesIn(scrolling)) {
-      taking = { host, tree, landed: control };
       handle.requests.length = 0;
-      dispatched.length = 0;
-      next({ action: 'fabraik-queue-settings-next' }, host.cx);
+      const dispatched = tabOnto(host, tree, SETTINGS_TRAP_ID, 'fabraik-queue-settings-next', control);
       const want = scrolling.kids.findIndex((kid) => contains(kid, control));
       if (dispatched.join() !== REVEAL || JSON.stringify(handle.requests) !== JSON.stringify([want])) {
         problems.push(`${scene}: Tab onto ${control.elementId ?? control.kind} dispatched [${dispatched}] and asked ${JSON.stringify(handle.requests)}, wanted ${want}`);
@@ -1087,7 +1016,7 @@ test('each pull request line of a group is its own row and scrolls itself into v
   await pick(host, 'Wait for you', 'Always');
   const tree = host.render();
   const scrolling = nodeWithId(tree, SETTINGS_SCROLL_ID);
-  const problems = revealProblems(host, tree, scrolling, 'three pull requests in each group');
+  const problems = columnProblems(host, tree, scrolling, 'three pull requests in each group');
   const handle = called(scrolling, 'track_scroll').at(-1)?.[0];
   const viewsIn = (kid) => controlsIn(kid).map((node) => Number(/^View pull request #(\d+)$/.exec(labelOf(node) ?? spoken(node))?.[1])).filter((number) => !Number.isNaN(number));
   const rowOf = (node) => scrolling.kids.findIndex((kid) => contains(kid, node));
