@@ -236,6 +236,7 @@ test('one key clears the digest', async () => {
   assert.deepEqual(ran(bare), [], 'c runs nothing while the digest is empty');
 });
 
+// A receipt's Undo is named with the reference drawn beside it, its project first where one was read. Card #414, claim 9.3.
 test("a handled item becomes a receipt whose Undo takes back the panel's own record and names a refusal", async () => {
   const parked = 'Put aside; the queue confirms on its next read';
   const record = { code: 0, stdout: '{"r":5}\n', stderr: '' };
@@ -256,7 +257,7 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   tree = host.render();
   assert.ok(strings(tree).includes(parked) && strings(tree).includes('a card 5, a5'), `the receipt is drawn: ${strings(tree).join(' | ')}`);
   assert.ok(undoOf(tree, 5), 'a written action has Undo');
-  assert.equal(labelOf(undoOf(tree, 5)), 'Undo for card 5', 'Undo is named for its card');
+  assert.equal(labelOf(undoOf(tree, 5)), 'Undo for a card 5', 'Undo is named for its card');
 
   results.push(OK);
   await host.click(undoOf(tree, 5));
@@ -322,7 +323,7 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   tree = host.render();
   assert.ok(strings(tree).includes('Dismissed'));
   const callsBefore = host.calls.length;
-  assert.equal(labelOf(undoOf(tree, 10)), 'Undo for card 10', 'Undo is named for its card');
+  assert.equal(labelOf(undoOf(tree, 10)), 'Undo for a card 10', 'Undo is named for its card');
   await host.click(undoOf(tree, 10));
   tree = host.render();
   assert.ok(!strings(tree).includes('Dismissed'), 'the receipt is gone');
@@ -1259,7 +1260,8 @@ test("Handled today is one line under Running that counts today's asks, names ea
 });
 
 // new behaviour: a question's receipt names its project wherever a merge's does, so two projects' card 12 are told apart; a
-// question with no repository read keeps "card 12". Card #414, claim 9.3.
+// question with no repository read keeps "card 12", and a Coordinator's keeps "<folder> Coordinator". Each undoable
+// receipt's Undo is named with that reference. Card #414, claim 9.3.
 test("a handled question's receipt names its project as a merge's does", async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const sent = (n, fields) => waitingMenu(n, { card: '12', askedAt: Date.parse(localTime(12, 9, 5)), delivery: 'sent', answerable: false, ...fields });
@@ -1275,6 +1277,34 @@ test("a handled question's receipt names its project as a merge's does", async (
   const inbox = await inboxScene({ agents: asks.map((_, at) => herdrAgent(`t${at + 1}`, 'blocked', at + 1)), printed: () => ({ items: asks, problems: [] }) });
   await pressHandled(inbox);
   assert.deepEqual(referencesIn(inbox.render(), /card 12$/), ['acme-app card 12', 'b card 12', 'card 12'], "the Inbox's Handled rows");
+
+  const inboxOf = (waiting) => inboxScene({ agents: waiting.map((_, at) => herdrAgent(`t${at + 1}`, 'blocked', at + 1)),
+    printed: () => ({ items: waiting, problems: [] }) });
+  const coordinator = [sent(1, { repository: '/repos/acme-app', role: 'coordinator' })];
+  const coordinatorReference = /^(acme-app )+Coordinator(, |$)/;
+  const coordinatorDecisions = await decisionsScene(panelCache(coordinator));
+  await openHandled(coordinatorDecisions);
+  assert.deepEqual(referencesIn(coordinatorDecisions.render(), coordinatorReference).map((line) => line.split(', ')[0]),
+    ['acme-app Coordinator'], "Decisions names a Coordinator's folder once");
+  const coordinatorInbox = await inboxOf(coordinator);
+  await pressHandled(coordinatorInbox);
+  assert.deepEqual(referencesIn(coordinatorInbox.render(), coordinatorReference), ['acme-app Coordinator'], 'and so does the Inbox');
+
+  // A dismissed undelivered handoff is a receipt with Undo.
+  const undelivered = asks.map((ask) => ({ ...ask, delivery: 'undelivered', cause: 'the job did not read it' }));
+  const undoNamesIn = (tree) => buttonsIn(tree).filter((button) => button.elementId?.startsWith('fabraik-queue-undo-')).map(labelOf).sort();
+  const undoNames = ['Undo for acme-app card 12', 'Undo for b card 12', 'Undo for card 12'];
+  const dismissed = await decisionsScene(panelCache(undelivered));
+  for (const ask of undelivered) {
+    await selectCard(dismissed, ask.key);
+    await dismissed.click(buttonOf(dismissed.render(), ask.key, 'Dismiss'));
+  }
+  await openHandled(dismissed);
+  assert.deepEqual(undoNamesIn(dismissed.render()), undoNames, "Decisions' Undo buttons");
+  const dismissedInbox = await inboxOf(undelivered);
+  for (const ask of undelivered) await dismissedInbox.click(buttonOf(dismissedInbox.render(), ask.key, 'Dismiss'));
+  await pressHandled(dismissedInbox);
+  assert.deepEqual(undoNamesIn(dismissedInbox.render()), undoNames, "the Inbox's Undo buttons");
 });
 
 // The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
@@ -2326,7 +2356,9 @@ test("a Decisions rail row rests on raised with its kind's 3 wide rule and goes 
 
 // new behaviour: the Merged today bar sits on `surface` under 1 of `border`; a chip is 200 by 24 on `raised` outlined in
 // `muted`, its reference muted and monospace and its title cut; an open row's time is muted and its title whole; an unseen
-// merge has a 6 round dot in `done` and no New chip. Roles by name: the stub's done is ansi2. Card #414, claim 9.1.
+// merge has a 6 round dot in `done` and no New chip. Roles by name: the stub's done is ansi2. An open row's title is 1.35
+// lines high with 3 above and below, so a wrapped one is not squeezed into its 24; a chip's title has no line height of its
+// own. Card #414, claim 9.1.
 test('the Merged today bar sits on surface with muted references and row times, and marks each unseen merge with a 6 round done dot', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const host = await decisionsScene(mergeCache());
@@ -2347,6 +2379,7 @@ test('the Merged today bar sits on surface with muted references and row times, 
   };
   const cut = (opener, text) => pathTo(opener, text).some((node) => called(node, 'truncate').length + called(node, 'text_ellipsis').length > 0);
   const chips = [['a #12', 'Show the report'], ['a #13', 'Mark it seen']];
+  const titleLineOf = (opener, title) => lastCall(pathTo(opener, title).at(-1), 'line_height');
   for (const [at, merge] of MERGES.entries()) {
     const [reference, title] = chips[at];
     const chip = digestOpener(line, merge);
@@ -2356,6 +2389,7 @@ test('the Merged today bar sits on surface with muted references and row times, 
     assert.equal(colourOf(chip, reference), 'muted', `${merge.subject}: its reference is muted`);
     assert.ok(pathTo(chip, reference).some((node) => called(node, 'font_family').length > 0), `${merge.subject}: its reference is monospace`);
     assert.ok(cut(chip, title), `${merge.subject}: its title is cut`);
+    assert.equal(titleLineOf(chip, title), undefined, `${merge.subject}: its chip's title has no line height of its own`);
     assertDot(chip, `${merge.subject}, chip`);
   }
   await pressMergedBar(host);
@@ -2366,12 +2400,16 @@ test('the Merged today bar sits on surface with muted references and row times, 
     assert.ok(row, `${merge.subject} is a row`);
     assert.equal(colourOf(row, merge.time), 'muted', `${merge.subject}: its time is muted`);
     assert.ok(!cut(row, title), `${merge.subject}: its title is whole`);
+    assert.deepEqual([titleLineOf(row, title), lastCall(row, 'py'), lastCall(row, 'min_h')], [1.35, 3, 24],
+      `${merge.subject}: its row's line height, padding and least height`);
     assertDot(row, `${merge.subject}, row`);
   }
 });
 
 // new behaviour: the Merged today bar. Today's merges are worked by hand from each project's list, newest first and project
-// by project; a subject ending "(#12)" gives the reference "a #12", any other the first seven of its commit. Card #414, claim 9.1.
+// by project; a subject ending "(#12)" gives the reference "a #12", any other the first seven of its commit, and only that
+// ending leaves the title. An open bar stays open through Clear and closes when a read has no merge today, and only a new
+// measured width asks for a redraw. Card #414, claim 9.1.
 test("the Merged today bar counts today's merges as the header does, opens to each and keeps them when Clear removes their dots", async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const merge = (folder, sha, subject, at) => ({ folder, sha: sha.repeat(40), subject, at, key: `/repos/${folder}@${sha.repeat(40)}` });
@@ -2442,9 +2480,9 @@ test("the Merged today bar counts today's merges as the header does, opens to ea
 
   // Chips that do not fit whole are counted; each is 200 wide and they stand 6 apart, so 500 holds two and 300 one. 410 holds
   // two chips' 406 but not the count beside them, 818 is four chips and their three gaps, and at zoom 1.25 a measured 500 is
-  // 400 in the panel's own sizes.
+  // 400 in the panel's own sizes. 420 holds two chips' 406 only without the count's room, so it draws one.
   const { settingsValue } = host;
-  for (const [width, fit, zoom] of [[500, 2], [300, 1], [100, 0], [1000, 4], [410, 1], [818, 4], [500, 1, 1.25]]) {
+  for (const [width, fit, zoom] of [[500, 2], [300, 1], [100, 0], [1000, 4], [410, 1], [420, 1], [818, 4], [500, 1, 1.25]]) {
     host.settingsValue = zoom === undefined ? settingsValue : { zoom };
     const measured = [...walk(mergedLineOf(host.render()))].flatMap(([node]) => called(node, 'on_size_change'));
     assert.equal(measured.length, 1, 'one area of the line is measured');
@@ -2529,12 +2567,54 @@ test("the Merged today bar counts today's merges as the header does, opens to ea
   const off = mergedName(tree);
   assert.equal(off && flatText(off), 'Merged today (0)');
   assert.ok(off.click === null || isDisabled(off), 'with no merge today the name button is off');
+  assert.deepEqual([off.click, isDisabled(off)], [null, true], 'it takes no press and is disabled');
   assert.deepEqual(idsIn(tree), [], 'and no chip is drawn');
   assert.ok(clearOf(tree), "Clear stands while the digest holds yesterday's merges");
+
+  // Only a number ending the subject is the reference and leaves the title.
+  const midway = merge('a', '6', 'Undo (#3) for now', localTime(12, 9, 30));
+  const twice = merge('a', '7', 'Fix (#3) again (#14)', localTime(12, 9, 10));
+  const numbered = await sceneOf(cacheOf([midway, twice], [], []));
+  assert.deepEqual(openersIn(mergedLineOf(numbered.render())).map(squeezed), ['a6666666Undo(#3)fornow', 'a#14Fix(#3)again']);
+
+  // An open bar whose next read has no merge today is closed, off and without its rows' area.
+  const areasIn = (node) => [...walk(node)].filter(([found]) => lastCall(found, 'max_h') === '40%').length;
+  const emptied = await sceneOf();
+  await pressMergedBar(emptied);
+  assert.equal(areasIn(emptied.render()), 1, 'the rows are open before the new read');
+  emptied.setCache(cacheOf([], [], [oldA, oldB]));
+  await emptied.panel.load();
+  tree = emptied.render();
+  assert.equal(labelOf(mergedName(tree)), 'Merged today (0), closed');
+  assert.equal(isDisabled(mergedName(tree)), true, 'and off');
+  assert.equal(areasIn(tree), 0, 'no area of rows is drawn');
+
+  // Clear and c leave open rows open.
+  for (const [how, clear] of clears) {
+    const scene = await sceneOf();
+    await pressMergedBar(scene);
+    scene.setCache(cleared);
+    await clear(scene);
+    assert.deepEqual(ran(scene), [queueCall('clear-digest')], `${how} runs clear-digest once with the rows open`);
+    const after = scene.render();
+    assert.equal(labelOf(mergedName(after)), 'Merged today (4), open', `${how}: the bar stays open`);
+    assert.deepEqual(idsIn(after), ids, `${how}: its rows stay`);
+    assert.deepEqual(idsIn(mergedLineOf(after)), [], `${how}: as rows, not chips`);
+  }
+
+  // A measure of a new width asks for one redraw, and the same width again for none.
+  const resized = await sceneOf();
+  const redrawsAt = (width) => {
+    const [[handler]] = [...walk(mergedLineOf(resized.render()))].flatMap(([node]) => called(node, 'on_size_change'));
+    const before = resized.notified;
+    handler({ width, height: 24 }, resized.cx);
+    return resized.notified - before;
+  };
+  assert.deepEqual([redrawsAt(640), redrawsAt(640), redrawsAt(500)], [1, 0, 1]);
 });
 
 // new behaviour: a count that cannot be made says why, by the plan's cause table, and is never zero; only an unread project
-// is named. Card #414, claim 9.2.
+// is named, each once, in the read's order, and a merge the view cannot read makes its project unread. Card #414, claim 9.2.
 test("the Merged today bar says why today's merges were not counted, names a project only where one was not read, and draws no count", async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const merged = (sha) => ({ sha: sha.repeat(40), at: localTime(12, 9), subject: `Merged ${sha}` });
@@ -2557,6 +2637,18 @@ test("the Merged today bar says why today's merges were not counted, names a pro
     { why: 'boards an object', boards: { one: 1 }, cause: incomplete },
     { why: 'boards text', boards: 'boards', cause: incomplete },
     { why: 'a project listed as unread', boards: [boardA, boardB()], fields: { digestUnread: ['/repos/b'] }, cause: unreadB },
+    { why: "yesterday's read, empty, beside a problem", boards: [], fields: { refreshedAt: localTime(11, 12), problems: ['a: could not be read'] },
+      cause: 'Not read today' },
+    { why: 'two unread projects', boards: [floorBoard('a', { merged: null }), boardB({ merged: null })], cause: 'Merges not read for a, b' },
+    { why: 'two unread projects in the other order', boards: [boardB({ merged: null }), floorBoard('a', { merged: null })],
+      cause: 'Merges not read for b, a' },
+    { why: 'a project both listed unread and unreadable', boards: [boardA, boardB({ unreadable: 'the board could not be read' })],
+      fields: { digestUnread: ['/repos/b'] }, cause: unreadB },
+    { why: 'a merge with no time', boards: [boardA, boardB({ merged: [{ ...merged('b'), at: undefined }] })], cause: unreadB },
+    // A year as a number parses as a date, so only the check for text refuses it.
+    { why: 'a merge with a time that is not text', boards: [boardA, boardB({ merged: [{ ...merged('b'), at: 2026 }] })], cause: unreadB },
+    { why: 'a merge with no subject', boards: [boardA, boardB({ merged: [{ ...merged('b'), subject: undefined }] })], cause: unreadB },
+    { why: 'a merge that is null', boards: [boardA, boardB({ merged: [null] })], cause: unreadB },
   ];
   const sceneOf = (boards, fields) => decisionsScene({ ...panelCache([{ category: 'digest', repository: '/repos/a', ...merged('a') }]), boards, ...fields });
   const healthy = (await sceneOf([boardA, boardB()])).render();
