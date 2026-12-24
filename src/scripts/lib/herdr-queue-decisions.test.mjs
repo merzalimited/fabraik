@@ -5286,9 +5286,10 @@ test('the parts of the five Decisions scroll areas keep their distances, lines a
   assertProof([], ['Header', 8, 'Before', 12, 'Footer', 8, 'Before']);
 });
 
-// new behaviour (card #414, claim N3). A button drops the keyboard as it disables, and Herdr hands it to the terminal behind
-// the overlay, so the view takes it as such a press starts, and again only when the shown card gives way to another. The
-// rows that leave it with the control at both moments are existing behaviour.
+// new behaviour (card #414, claims N3 and N5). A button drops the keyboard as it disables, and Herdr hands it to the terminal
+// behind the overlay, so the view takes it as such a press starts, and again only when the shown card gives way to another or
+// to a new version of itself, or the read leaves nothing to draw. The rows that leave it with the control at both moments are
+// existing behaviour.
 test('the view takes the keyboard as a press takes its own control away and when the shown card gives way, and leaves it otherwise', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const [alpha, bravo] = [titled('a', 'merge', 1, 'Alpha'), titled('a', 'merge', 2, 'Bravo')];
@@ -5298,6 +5299,10 @@ test('the view takes the keyboard as a press takes its own control away and when
   const marker = jobMarker();
   const released = releaseCache([markedMerge(), marker, alpha]);
   const pictured = { ...proofMerge(1, shownProof), title: 'Alpha' };
+  const newer = { ...pictured, ...NEWER_VERSION, version: versionOf(99) };
+  const merged = mergeCache(MERGES, [alpha, bravo]);
+  // A saved queue of a format this view does not read.
+  const unreadable = { ...panelCache([alpha, bravo]), format: 1 };
   const titles = ['Alpha', 'Bravo', 'Broke', 'Colour', 'a60', 'a5'];
   const pressOn = (key, name) => (host) => host.click(buttonOf(host.render(), key, name));
   const pressNamed = (name) => (host) => host.click(named(host.render(), name));
@@ -5350,6 +5355,16 @@ test('the view takes the keyboard as a press takes its own control away and when
         await host.click(nodeWithId(host.render(), 'fabraik-queue-project'));
         assert.ok(nodeWithId(host.render(), 'fabraik-queue-projects'), 'the list is open');
       }, act: readOf(panelCache([bravo])), starts: CONTROL, ends: CONTROL, shown: 'Bravo' },
+    { why: 'Clear by its button', cache: merged, act: pressNamed('Clear (c)'), starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    { why: 'Clear by c', cache: merged, act: (host) => pressWith(host, 'c'), starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    { why: 'a read that finds the queue absent', items: [alpha, bravo], act: readOf(null), starts: CONTROL, ends: VIEW, shown: 'no card' },
+    { why: 'a read that cannot read the queue', items: [alpha, bravo], act: readOf(unreadable), starts: CONTROL, ends: VIEW, shown: 'no card' },
+    { why: 'a read that still cannot read the queue', items: [alpha, bravo], before: readOf(unreadable), act: readOf(unreadable), starts: CONTROL, ends: CONTROL, shown: 'no card' },
+    { why: 'a read with a new version of the shown card', items: [pictured, bravo], act: readOf(panelCache([newer, bravo])), starts: CONTROL, ends: VIEW, shown: 'Alpha' },
+    { why: 'a read with a new version of the merge whose proof the shown question draws', cache: released, before: (host) => selectCard(host, marker.key),
+      act: readOf(releaseCache([markedMerge({ ...NEWER_VERSION, version: versionOf(99) }), marker, alpha])), starts: CONTROL, ends: VIEW, shown: 'a5' },
+    { why: 'a read that keeps the shown question and the merge whose proof it draws', cache: released, before: (host) => selectCard(host, marker.key),
+      act: readOf(released), starts: CONTROL, ends: CONTROL, shown: 'a5' },
   ];
   const found = [];
   for (const { why, items = [], cache = panelCache(items), exec, before, act, holds, meanwhile } of rows) {
@@ -5378,7 +5393,7 @@ test('the view takes the keyboard as a press takes its own control away and when
     }
     if (holds === undefined || meanwhile) await acting;
     else await nextTurn();
-    found.push({ why, starts, ends: holder(), shown: selectedTitle(host.render(), titles) });
+    found.push({ why, starts, ends: holder(), shown: paneTitles(host.render(), titles).map(({ title }) => title).join(', ') || 'no card' });
   }
   assert.deepEqual(found, rows.map(({ why, starts, ends, shown }) => ({ why, starts, ends, shown })));
 });
