@@ -722,7 +722,7 @@ test("ANTI-REGRESSION: a product-root build refuses a product root that is not a
 const WORKFLOW_PATH = path.join(root, '.github/workflows/docs-site-product-build.yml');
 const occurrences = (value, expression) => value.split(expression).length - 1;
 
-test('ANTI-REGRESSION: the central product docs workflow builds only on push, with a read-only token, no secret, no cache, no persisted credentials and the builder from its own pinned commit', () => {
+test('ANTI-REGRESSION: the central product docs workflow builds only on a push or a manual run of main, with a read-only token, no secret, no cache, no persisted credentials and the builder from its own pinned commit', () => {
   assert.ok(existsSync(WORKFLOW_PATH), 'the central workflow .github/workflows/docs-site-product-build.yml exists');
   const source = readFileSync(WORKFLOW_PATH, 'utf8');
   const workflow = load(source);
@@ -740,7 +740,7 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   assert.deepEqual(build.permissions, { contents: 'read' }, 'the job holds its own read-only token');
   assert.equal(build.environment, undefined, 'the job names no environment');
   assert.equal(build['cache-mode'], undefined, 'the job must not set its own cache-mode');
-  assert.equal(build.if, "github.event_name == 'push'", 'the job builds only on push');
+  assert.equal(build.if, "github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')", 'the job builds only on a push or a manual run of main');
   for (const step of build.steps) {
     const where = step.name ?? step.uses ?? step.run;
     assert.equal(step.with?.cache, undefined, `${where} must not pass a cache input`);
@@ -752,7 +752,7 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   assert.equal(checkouts.length, 2, 'the product and the builder are the only checkouts');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
   const product = checkouts.find((checkout) => checkout.with.repository === undefined);
-  assert.equal(product?.with.ref, '${{ github.sha }}', 'the product is built at the pushed commit');
+  assert.equal(product?.with.ref, '${{ github.sha }}', "the product is built at the run's commit");
   const builder = checkouts.find((checkout) => checkout.with.repository !== undefined);
   assert.equal(builder?.with.repository, '${{ job.workflow_repository }}');
   assert.equal(builder?.with.ref, '${{ job.workflow_sha }}', 'the builder comes from the commit its caller pinned');
