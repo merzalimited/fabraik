@@ -4886,15 +4886,18 @@ export default class Queue extends View {
   }
 
   // The receipts the rail lists, newest first: `today`'s, the cards the owner handled today and the read's answered
-  // questions whose answer ended today or has no recorded end, and `earlier`'s, the cards handled on an earlier day that
-  // still keep a card of the read out of Waiting, so that none stays hidden with no word. Each receipt is a part of the rail.
+  // questions with no receipt of today whose answer ended today or has no recorded end, and `earlier`'s, the cards
+  // handled on an earlier day that still keep a card of the read out of Waiting, so that none stays hidden with no word.
+  // Each receipt is a part of the rail.
   handledLists(items, t) {
     const held = new Set(items.map(versioned));
-    const own = [...this.stored(HANDLED).good].map(([key, record]) => ({
+    const { good } = this.stored(HANDLED);
+    const own = [...good].map(([key, record]) => ({
       at: Date.parse(record.at), hides: (held.has(key) && this.markOf(record.item) !== undefined) || this.fenceHolds(record, items),
       name: `receipt:${key}`, item: record.item, draw: () => this.receipt(record.item, record, t),
     }));
-    const answered = items.filter((item) => item.category === "menu" && this.markOf(item) === undefined && this.answeredAsk(item))
+    const answered = items.filter((item) => item.category === "menu" && !isToday(Date.parse(good.get(versioned(item))?.at))
+      && this.markOf(item) === undefined && this.answeredAsk(item))
       .map((item) => ({ at: Number.isFinite(item.handledAt) ? item.handledAt : Date.now(), name: `answered:${versioned(item)}`, item,
         draw: () => this.receipt(receiptItem(item, this.cardTitle(item)), this.answerReceipt(item), t) }));
     const newest = (receipts) => receipts.sort((a, b) => b.at - a.at).map(({ name, item, draw }) => [name, this.isolated(t, item, draw)]);

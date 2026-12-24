@@ -1355,8 +1355,8 @@ function shownPart(text, maxLines = Infinity) {
 
 // The Test receipts part of `writeUp`, as `shownPart` cuts it, or `{ unread }` with its cause. Only the block in the
 // template's form is read: in the Evidence section, `<details>` alone, then the summary tag alone, then text up to a
-// `</details>` alone, holding no other details tag. A line in a fenced code block is text, never markup. Where the form
-// leaves in doubt which text is the receipts, none is given.
+// `</details>` alone, all three unindented, holding no other details tag. A line in a fenced code block is text, never
+// markup. Where the form leaves in doubt which text is the receipts, none is given.
 export function testReceipts(writeUp) {
   // A byte order mark would hide a first heading.
   const lines = writeUp.replace(HTML_COMMENT, '').replace(/^\uFEFF/, '').split(/\r?\n/);
@@ -1371,8 +1371,8 @@ export function testReceipts(writeUp) {
   const [tag] = candidates;
   const opening = lines.slice(0, tag).findLast((line) => line.trim() !== '');
   const close = unfenced.find((at) => at > tag && /<\/?details/i.test(lines[at]));
-  if (candidates.length > 1 || lines[tag].trim() !== TEST_RECEIPTS_OPEN || opening?.trim() !== '<details>'
-    || close === undefined || lines[close].trim() !== '</details>') {
+  if (candidates.length > 1 || lines[tag].trimEnd() !== TEST_RECEIPTS_OPEN || opening?.trimEnd() !== '<details>'
+    || close === undefined || lines[close].trimEnd() !== '</details>') {
     return { unread: "the saved write-up's test receipts cannot be told from its other text" };
   }
   const text = lines.slice(tag + 1, close).join('\n').trim();
