@@ -14,7 +14,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { NO_TERMINALS, pinnedRoot, writable } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -3152,7 +3152,8 @@ test('the show-first command refuses any other argument shape with exit 2 before
 
 // A real repository whose job/7 worktree holds a clean saved write-up at its head, so the version a release names is
 // read from real git and real files: `head` and `identity` are that version, `gh` is card 7's board in Awaiting push
-// holding the marker, and `saveWriteUp` saves the write-up for the worktree's head at that time.
+// holding the marker, and `saveWriteUp` saves the write-up for the worktree's head at that time. `released` says whether
+// the worktree is at that version now.
 function releaseRepository(t) {
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-release-')));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
@@ -3182,7 +3183,7 @@ function releaseRepository(t) {
       comments: [comment(7, 3007, `Claim: ${hostname()}, Claude Code, 2026-11-02T09:00Z`)] },
   } };
   // The ways the job moves on from the released version: a new commit with the same saved files, the same head with
-  // another write-up, an untracked file, and no write-up at all.
+  // another write-up, an untracked file, and no write-up at all; `back` saves the released write-up again.
   const moves = {
     head: () => {
       realGit(worktree, 'commit', '-q', '--allow-empty', '-m', 'later');
@@ -3191,22 +3192,52 @@ function releaseRepository(t) {
     writeUp: () => saveWriteUp('Card 7 ships another release.'),
     dirty: () => writeFileSync(join(worktree, 'notes.md'), 'unsaved\n'),
     gone: () => rmSync(review(head), { recursive: true }),
+    back: () => saveWriteUp(decision),
     headAndColumn: () => {
       moves.head();
       model.cards[7].status = 'Backlog';
     },
   };
-  return { repository, head, identity, model, moves };
+  const released = () => realGit(worktree, 'rev-parse', 'HEAD') === head && realGit(worktree, 'status', '--porcelain', '--untracked-files=normal') === ''
+    && realGit(worktree, 'hash-object', '--no-filters', '--', join(review(head), 'body.md')) === identity;
+  return { repository, head, identity, model, moves, released };
+}
+
+const RELEASE_GH = 'owner-queue-release-gh';
+
+// The script loaded from a toolkit copy of its own while `execFile` is replaced, as gh-exec keeps the `execFile` it
+// loads with: each `gh` read it starts is answered in process by `started.answer`, which `releaseRun` sets.
+/** @param {import('node:test').TestContext} t */
+async function startedReader(t) {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  /** @type {{ answer: (ghArgs: string[]) => string }} */
+  const started = { answer: (ghArgs) => assert.fail(`unexpected started gh ${ghArgs.join(' ')}`) };
+  const realExecFile = childProcess.execFile;
+  childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => Reflect.apply(realExecFile, undefined, args), {
+    [promisify.custom]: async (file, argv, options) => (file === RELEASE_GH ? { stdout: started.answer(argv), stderr: '' } : realExecFile[promisify.custom](file, argv, options)),
+  })));
+  syncBuiltinESMExports();
+  try {
+    const { main } = await copied.load('owner-queue.mjs');
+    return { main, started };
+  } finally {
+    childProcess.execFile = realExecFile;
+    syncBuiltinESMExports();
+  }
 }
 
 // `args` through the script's own `main` in the scene's repository, `gh` answered in process by the model: its exit, its
 // output lines, the label writes attempted in order, the label reads, the gh calls made and the card's labels after.
 // `beforeWrite` runs at the second repository read, the write's own, the queue read having made the first. `remove` and
 // `add` fail that label write, after it took effect (`landed`) or without it (`lost` for a timeout, `refused`), `during`
-// runs inside the removal, and `marker` answers the label read with a failure (`fails`) or with more labels to follow and
-// no marker among those given (`more`). Every fake throws at once.
-/** @param {ReturnType<typeof releaseRepository>} scene @param {string[]} args @param {{ beforeWrite?: () => void, during?: () => void, remove?: string, add?: string, marker?: string }} [faults] */
-async function releaseRun(scene, args, { beforeWrite, during, remove, add, marker } = {}) {
+// runs inside the removal, and `marker` answers the label read with a failure (`fails`), with more labels to follow and
+// no marker among those given (`more`), or with GraphQL errors beside whole labels without the marker (`errors`). `git`
+// sees each git call the script makes, with its options and the label writes attempted so far, and answers it, by `next`
+// for git's own answer. `reader` is a `startedReader`, for `args` whose `gh` reads are started rather than run in turn.
+// Every fake throws at once.
+/** @param {ReturnType<typeof releaseRepository>} scene @param {string[]} args @param {{ beforeWrite?: () => void, during?: () => void, remove?: string, add?: string, marker?: string, git?: GitHook, reader?: Awaited<ReturnType<typeof startedReader>> }} [faults] */
+async function releaseRun(scene, args, { beforeWrite, during, remove, add, marker, git, reader } = {}) {
   const gh = actExec(scene.model);
   const writes = [];
   let reads = 0;
@@ -3220,8 +3251,8 @@ async function releaseRun(scene, args, { beforeWrite, during, remove, add, marke
     if (query.includes('issue(number: $number)') && query.includes('labels(') && !query.includes('comments(')) {
       reads += 1;
       if (marker === 'fails') throw new Error('gh: HTTP 502');
-      const names = marker === 'more' ? [] : scene.model.cards[7].labels;
-      return JSON.stringify({ data: { repository: { id: 'R_act', issue: { number: 7, labels: { pageInfo: { hasNextPage: marker === 'more' }, nodes: names.map((name) => ({ name })) } } } } });
+      const names = marker === 'more' || marker === 'errors' ? [] : scene.model.cards[7].labels;
+      return JSON.stringify({ ...(marker === 'errors' && { errors: [{ message: 'Something went wrong' }] }), data: { repository: { id: 'R_act', issue: { number: 7, labels: { pageInfo: { hasNextPage: marker === 'more' }, nodes: names.map((name) => ({ name })) } } } } });
     }
     if (ghArgs[0] !== 'issue' || ghArgs[1] !== 'edit') return gh.exec(ghArgs);
     const flag = ['--remove-label', '--add-label'].find((each) => isDeepStrictEqual(ghArgs, labelWrite(7, each).args));
@@ -3234,19 +3265,22 @@ async function releaseRun(scene, args, { beforeWrite, during, remove, add, marke
     if (fault === 'landed') throw timeout();
     return reply;
   };
-  const FAKE = 'owner-queue-release-gh';
+  if (reader) reader.started.answer = answer;
   const realExecFileSync = childProcess.execFileSync;
   const override = process.env.BOARD_TOOLKIT_GH;
   const back = process.cwd();
   const logged = [];
   const errors = [];
-  childProcess.execFileSync = /** @type {typeof realExecFileSync} */ (/** @type {unknown} */ ((command, ...rest) => (
-    command === FAKE ? answer(rest[0]) : Reflect.apply(realExecFileSync, undefined, [command, ...rest]))));
+  childProcess.execFileSync = /** @type {typeof realExecFileSync} */ (/** @type {unknown} */ ((command, ...rest) => {
+    if (command === RELEASE_GH) return answer(rest[0]);
+    const next = () => Reflect.apply(realExecFileSync, undefined, [command, ...rest]);
+    return git ? git({ args: rest[0], options: rest[1], writes, next }) : next();
+  }));
   syncBuiltinESMExports();
-  process.env.BOARD_TOOLKIT_GH = JSON.stringify([FAKE]);
+  process.env.BOARD_TOOLKIT_GH = JSON.stringify([RELEASE_GH]);
   process.chdir(scene.repository);
   try {
-    const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
+    const code = await (reader?.main ?? readerMain)(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
     return { code, logged, errors, writes, reads, calls, labels: scene.model.cards[7].labels };
   } finally {
     process.chdir(back);
@@ -3256,6 +3290,8 @@ async function releaseRun(scene, args, { beforeWrite, during, remove, add, marke
     else process.env.BOARD_TOOLKIT_GH = override;
   }
 }
+
+/** @typedef {(call: { args: string[], options: { timeout?: number }, writes: string[], next: () => unknown }) => unknown} GitHook */
 
 const releaseArgs = (scene, state = 'off') => ['show-first', '--card=7', `--state=${state}`, `--head=${scene.head}`, `--identity=${scene.identity}`];
 
@@ -3269,7 +3305,43 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
   const REMOVED = ['remove'];
   const RESTORED = ['remove', 'add'];
   // Each row: what happens, the fake's fault or the move it makes, and the exit, label writes, label reads, last line
-  // where the plan fixes one, and the marker the card holds after. `off` rows start with the marker already off.
+  // where the plan fixes one, and the marker the card holds after. `off` rows start with the marker already off. A row
+  // with a `git` hook also names what the hook `noted`, which proves the row reached the moment it names.
+  // The head moves inside the check made after the removal, just before that check reads the status.
+  const headMovedAtStatus = ({ args, writes, next }, { moves }, note) => {
+    if (!note.noted && writes.includes('remove') && args.includes('status')) {
+      moves.head();
+      note.noted = 'moved before the status read after the removal';
+    }
+    return next();
+  };
+  // The head moves once the queue read has the card's merge item, whose last read hashes the saved files.
+  const headMovedAfterHash = ({ args, next }, { moves }, note) => {
+    const answered = next();
+    if (!note.noted && args.includes('hash-object')) {
+      moves.head();
+      note.noted = 'moved after the queue read hashed the saved files';
+    }
+    return answered;
+  };
+  // A git call after the removal that never answers, named by the words its command starts with, after any `-C <folder>`:
+  // a call with a time limit is stopped by it at once, and one without would have hung. `rev-parse` is named with `HEAD`,
+  // the head read, since the worktree registration reads before it use the same subcommand.
+  const stalls = (...command) => ({ args, options, writes, next }, scene, note) => {
+    const words = args[0] === '-C' ? args.slice(2) : args;
+    if (!writes.includes('remove') || !command.every((word, at) => words[at] === word)) return next();
+    const limited = Number.isFinite(options.timeout) && /** @type {number} */ (options.timeout) > 0;
+    note.noted = limited ? 'stopped by its time limit' : 'would have hung';
+    throw Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  };
+  // The released write-up is saved again at the queue read's last git call, after it has judged the card.
+  const restoredAfterQueueRead = ({ args, next }, { moves, released }, note) => {
+    if (args.includes('--git-path')) {
+      moves.back();
+      if (released()) note.noted = 'at the released version after the queue judged the card';
+    }
+    return next();
+  };
   const rows = [
     { row: 'the head moved before the queue read', before: 'head', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
     { row: 'the write-up changed before the queue read', before: 'writeUp', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
@@ -3297,10 +3369,21 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     { row: 'an unchanged release', code: 0, writes: REMOVED, reads: 0, labels: OFF },
     { row: 'the marker already off and the head moved before the queue read', off: true, before: 'head', code: 1, writes: [], reads: 0, last: REFUSED, labels: OFF },
     { row: 'the marker already off at the released version', off: true, code: 0, writes: [], reads: 0, labels: OFF },
+    // new behaviour: card #414 claim 4.5
+    { row: 'the head moved inside the check after the removal, before its status read', git: headMovedAtStatus, noted: 'moved before the status read after the removal', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the marker already off and the head moved after the queue read had the merge item', off: true, git: headMovedAfterHash, noted: 'moved after the queue read hashed the saved files', code: 1, writes: [], reads: 0, last: REFUSED, labels: OFF },
+    { row: 'the status read after the removal never answered', git: stalls('status'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the worktree list after the removal never answered', git: stalls('worktree', 'list'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the hash of the saved files after the removal never answered', git: stalls('hash-object'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the head read after the removal never answered', git: stalls('rev-parse', 'HEAD'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    // existing behaviour: card #414 claim 4.5
+    { row: 'the queue read found no write-up and the worktree is at the released version by the check', before: 'gone', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the queue read found another write-up and the worktree is at the released version by the check', before: 'writeUp', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the removal failed, and the label read carries errors beside whole labels', remove: 'lost', marker: 'errors', code: 8, writes: REMOVED, reads: 1, labels: ON },
   ];
   const observed = [];
   const expected = [];
-  for (const { row, off, before, beforeWrite, during, remove, add, marker, ...outcome } of rows) {
+  for (const { row, off, before, beforeWrite, during, remove, add, marker, git, ...outcome } of rows) {
     const scene = releaseRepository(t);
     if (off) scene.model.cards[7].labels = [];
     if (before) scene.moves[before]();
@@ -3309,12 +3392,48 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
       moved = true;
       scene.moves[name]();
     });
-    const ran = await releaseRun(scene, releaseArgs(scene), { beforeWrite: move(beforeWrite), during: move(during), remove, add, marker });
+    const note = {};
+    const ran = await releaseRun(scene, releaseArgs(scene), { beforeWrite: move(beforeWrite), during: move(during), remove, add, marker,
+      git: git && ((call) => git(call, scene, note)) });
     observed.push({ row, code: ran.code, writes: ran.writes, reads: ran.reads, labels: ran.labels, moved,
+      ...(git && { noted: note.noted }),
       ...(outcome.last !== undefined && { last: ran.errors.at(-1) ?? ran.logged.at(-1) }) });
     expected.push({ row, ...outcome, moved: Boolean(beforeWrite || during) });
   }
   assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #414 claim 4.5. The fact and the next step are the plan's "Slice 4 repair" words.
+test("a waiting merge whose write-up changes while the queue reads it is missing, never one version's decision under another's identity", async (t) => {
+  const reader = await startedReader(t);
+  // The queue read of a fresh scene, `change` made after body.md was read and just before the saved files are hashed:
+  // its exit, whether the change was made, and card 7's merge items.
+  const read = async (change) => {
+    const scene = releaseRepository(t);
+    let changed = false;
+    const git = ({ args, next }) => {
+      if (change && !changed && args.includes('hash-object')) {
+        changed = true;
+        scene.moves[change]();
+      }
+      return next();
+    };
+    const ran = await releaseRun(scene, [], { git, reader });
+    const items = ran.code === 0 ? JSON.parse(ran.logged.join('\n')).items.filter((item) => item.card === 7 && item.category === 'merge') : [];
+    const seen = items.map(({ missing, head, identity, decisionCard }) => ({ missing, head, identity, decisionCard }));
+    return { scene, code: ran.code, changed, items: seen };
+  };
+  const [unchanged, rewritten, removed] = [await read(), await read('writeUp'), await read('gone')];
+  const MISSING = { fact: 'its saved write-up changed while it was read', next: 'Refresh the queue.' };
+  assert.deepEqual({
+    unchanged: { code: unchanged.code, items: unchanged.items },
+    rewritten: { code: rewritten.code, changed: rewritten.changed, items: rewritten.items },
+    removed: { changed: removed.changed, identified: removed.items.filter((item) => item.identity !== undefined) },
+  }, {
+    unchanged: { code: 0, items: [{ missing: undefined, head: unchanged.scene.head, identity: unchanged.scene.identity, decisionCard: 'Card 7 ships the release.' }] },
+    rewritten: { code: 0, changed: true, items: [{ missing: MISSING, head: undefined, identity: undefined, decisionCard: undefined }] },
+    removed: { changed: true, identified: [] },
+  });
 });
 
 // new behaviour: card #414 claim 4.3, the plan's "Head and identity: both or neither; never with `on`. Head: 40

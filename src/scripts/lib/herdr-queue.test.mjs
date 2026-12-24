@@ -1896,6 +1896,11 @@ test('show-first off with the version shown removes the marker then answers the 
     { row: 'the marker left off', asks: [at()], named: drawn(), exit: 7, code: 7, line: leftOff, wrote: true, answers: [] },
     { row: 'the reader not confirming', asks: [at()], named: drawn(), exit: 8, code: 8, line: unconfirmed, wrote: true, answers: [] },
     { row: 'the reader ending with another status', asks: [at()], named: drawn(), exit: 3, code: 8, line: unconfirmed, wrote: true, answers: [] },
+    // new behaviour: card #414 claim 4.6
+    { row: 'a recorded version that is null', asks: [at({ version: null })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded version holding only a head', asks: [at({ version: { head: RELEASED.head } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded version that is a string', asks: [at({ version: RELEASED.head })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a whole matching version beside an unread one', asks: [at({ versionUnread: 'the worktree could not be read' })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
   ];
   // `printed` as the row's expectation words it where it meets it, and as it is where it does not.
   const worded = (line, printed = '') => {

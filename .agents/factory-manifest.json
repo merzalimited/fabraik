@@ -1485,7 +1485,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "458606022929ab67093948f4e6a96a6374815e1f5e5e3c6478c1b855906ac39e"
+      "sha256": "022e50a4faff8e6e6f4603ba93cf3fb685627b3a420816eaaef453ffa7ee2664"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1869,7 +1869,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "b79ac111581a622a9447d3329ff53d7d99807c0572d786c603c68851afb6536e"
+      "sha256": "7f212ad56ba9a668be87bb4ef8744d7d5bde1184959049c5ee02df7589bebb77"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "ef78a1f0202f2d890d436f8f16b5dca78774bf7f95616a32dcf9a4fa2fba2484"
+      "sha256": "1867d593d4f282184f21a7c892cbd9780f6da6535b4b0d7e9c38f56b89e40fa2"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
