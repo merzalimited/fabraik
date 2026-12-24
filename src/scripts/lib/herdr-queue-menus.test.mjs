@@ -1856,3 +1856,67 @@ test('a review question whose refresh fails or finds no card names the cause wit
   assert.deepEqual(namesOf(missing, marker), ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)],
     'a card with proof missing keeps its choices and offers Retry and Read it in Decisions');
 });
+
+// The boards and problem lines are written as queue.mjs saves them: a project's own lines unprefixed in its board entry and
+// under its folder's name in `problems`, a project with no queue reader having no board entry.
+test("a review question whose project could not be read names that project's own cause where its card would stand", async () => {
+  const none = 'No decision card is shown here for card 5';
+  const failure = 'the queue reader failed: owner-queue: the board did not answer';
+  const failureLines = [failure, 'queue reader raw failure: Command failed: node scripts/owner-queue.mjs owner-queue: the board did not answer'];
+  const sourceLines = ['pull requests could not be read: no network', 'pull requests raw failure: gh exited 1'];
+  const noReader = 'no queue reader: the Herdr add-on is off there or its release predates the panel';
+  const prefixed = (folder, lines) => lines.map((text) => `${folder}: ${text}`);
+  const readableBoard = (problems) => ({ repository: '/repos/a', folder: '/repos/a', merged: [], problems, cards: [] });
+  const unreadBoard = (folder, unreadable, problems) => ({ repository: `/repos/${folder}`, folder: `/repos/${folder}`, merged: null, problems, unreadable });
+  const saved = (boards, problems, items = []) => ({ ...panelCache(items), boards, problems });
+  const cases = [
+    { why: 'its reader failed', cache: saved([unreadBoard('a', failure, failureLines)], prefixed('a', failureLines)),
+      line: `${none}: ${failure}` },
+    { why: 'one source failed on a readable board', cache: saved([readableBoard(sourceLines)], prefixed('a', sourceLines)),
+      line: `${none}: pull requests could not be read: no network` },
+    { why: 'its project has no queue reader', cache: saved([], [`a: ${noReader}`, 'b: other project']),
+      line: `${none}: ${noReader}` },
+    { why: 'its board is unreadable with no problem line', cache: saved([unreadBoard('a', 'too large to show', [])], []),
+      line: `${none}: too large to show` },
+    { why: 'only another project failed', cache: saved([readableBoard([]), unreadBoard('b', failure, failureLines)], prefixed('b', failureLines)),
+      line: `${none}: the saved queue holds none for it` },
+    { why: 'both a board problem and a problem item', cache: saved([readableBoard(sourceLines)], prefixed('a', sourceLines),
+      [{ category: 'problem', repository: '/repos/a', problem: 'corrupt record' }]),
+    line: `${none}: pull requests could not be read: no network; corrupt record` },
+  ];
+  const deliver = { ask: deliverAsk(), controls: ['No, put aside', READ_IN_DECISIONS, 'Retry'] };
+  const marker = { ask: markerAsk(), controls: ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)] };
+  for (const { why, cache, line, ask, controls } of [{ ...cases[0], ...marker }, ...cases.map((entry) => ({ ...entry, ...deliver }))]) {
+    const host = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }), cache });
+    const card = cardOf(host.render(), ask.key);
+    assert.ok(strings(card).includes(line), `${why}: the card names the cause: ${strings(card).join(' | ')}`);
+    assert.deepEqual(decisionCards(card), [], `${why}: no decision card`);
+    assert.deepEqual(namesOf(host, ask), controls, `${why}: Retry and Read it in Decisions`);
+  }
+});
+
+test('Retry on a review question whose read found no card says it is reading and hides what the last read gave until the new read ends', async () => {
+  const cases = [
+    { name: 'deliver', ask: deliverAsk(), first: panelCache([]), gave: 'No decision card is shown here for card 5: the saved queue holds none for it' },
+    { name: 'marker', ask: markerAsk(), first: panelCache([reviewMerge({ missing: { fact: 'No screenshot', next: 'Add one.' } })]),
+      gave: 'Proof missing: No screenshot. Add one.' },
+  ];
+  for (const { name, ask, first, gave } of cases) {
+    const { host, reads, arrive } = await heldInbox();
+    const arrival = arrive(ask);
+    await reads.reached(1);
+    reads.release(1, first);
+    await arrival;
+    const before = cardOf(host.render(), ask.key);
+    assert.ok(strings(before).includes(gave), `${name}: the first read's line is drawn: ${strings(before).join(' | ')}`);
+    const retried = host.click(buttonOf(host.render(), ask.key, 'Retry'));
+    await reads.reached(2);
+    const card = cardOf(host.render(), ask.key);
+    assert.ok(strings(card).includes(READING_LINE), `${name}: the card says it is reading: ${strings(card).join(' | ')}`);
+    assert.ok(!strings(card).includes(gave), `${name}: what the last read gave is hidden`);
+    assert.ok(!namesOf(host, ask).includes('Retry'), `${name}: no Retry while it reads`);
+    reads.release(2, panelCache([reviewMerge()]));
+    await retried;
+    assert.deepEqual(decisionCards(cardOf(host.render(), ask.key)), ['Ship the marker panel.'], `${name}: the new read's card is drawn`);
+  }
+});
