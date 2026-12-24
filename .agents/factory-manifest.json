@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "017aa26e7b56ee1abd29f1241bbf40c2be5bf4767d35104368d7ac23f255d4a3"
+      "sha256": "7924f5ef14b1e1b468baacffc2b4057e4a6ca38492d7c35808383ebf286a6264"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "189387320bd724dca9d5e3a0fcf3a9cfba1813a7f830863968e81a8da950332a"
+      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -187,7 +187,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/references/macos.md",
-      "sha256": "2addef5a616623d5ebfad08a772b0bfe08c0a520431cea8386cd60a7e97048d7"
+      "sha256": "49778398181670215b72a69ad95ea6bf92fe77b58e544b72010ece5b7eb8c3a0"
     },
     {
       "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -263,7 +263,7 @@
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
-      "sha256": "00b79b3454930d2d9e997d8fb10ae1584cea5f87355f44e73e8e2f46542723b0"
+      "sha256": "c2c6961d8c8dd843b4ab8834cad03ba43c10c85a76b9d5ab3478536005735578"
     },
     {
       "path": ".agents/skills/resume/references/deliver-direct.md",
@@ -855,7 +855,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "189387320bd724dca9d5e3a0fcf3a9cfba1813a7f830863968e81a8da950332a"
+      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -867,7 +867,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/references/macos.md",
-      "sha256": "2addef5a616623d5ebfad08a772b0bfe08c0a520431cea8386cd60a7e97048d7"
+      "sha256": "49778398181670215b72a69ad95ea6bf92fe77b58e544b72010ece5b7eb8c3a0"
     },
     {
       "path": ".claude/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -943,7 +943,7 @@
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
-      "sha256": "00b79b3454930d2d9e997d8fb10ae1584cea5f87355f44e73e8e2f46542723b0"
+      "sha256": "c2c6961d8c8dd843b4ab8834cad03ba43c10c85a76b9d5ab3478536005735578"
     },
     {
       "path": ".claude/skills/resume/references/deliver-direct.md",

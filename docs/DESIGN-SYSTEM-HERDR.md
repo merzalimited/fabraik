@@ -93,7 +93,7 @@ and a blocker link, and two tints, written as alphas appended to the role:
 
 - The chip tint, which fills and outlines a chip, is alpha `29` on every role in Graphite and Ink. Paper's is `24`,
   except `working` at `26` and `idle` at `29`.
-- The faint tint, which fills a blocked note, a lit tile, a preferred option tile, a dock row waiting on the owner and
+- The faint tint, which fills a blocked note, a lit tile, a preferred option tile and
   a column a card would land in, is alpha `1f` on every role in Graphite and Ink. Paper's is `1a`, except `working` at
   `1c` and `idle` at `1f`.
 - On Herdr's own colours the chip tint is alpha `26`, 15 percent, the faint tint alpha `14`, 8 percent, and a role's
@@ -110,8 +110,8 @@ tint of one or a text shade of one.
 |---|---|
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows; the "Esc" keycap's background |
 | `surface` | The Inbox header's background, a compact Needs you card's, a Retro card's, a Running row's, an option tile's, the Handled today line's and the header's close control's background; the outline of a digest line at rest |
-| `foreground` | Text, including the Inbox hero, a Retro card's title, a Running row's space, tab, card number and card title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile, of a focused digest line and of the focused Handled today line; the text of a ghost control and of the Handled today line under the pointer |
-| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program icon or name, its step word, "Step not read" and "Card title not read", a section count, a ghost control's text or icon at rest, the empty Needs you line, the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, the Handled today line with its chevron, and the Running heading and its count |
+| `foreground` | Text, including the Inbox hero, a Retro card's title, a Running row's space, tab, card number and card title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the outline of a focused outlined or ghost control, of a focused option tile, of a focused digest line and of the focused Handled today line; the text of a ghost control and of the Handled today line under the pointer |
+| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program icon or name, its step word, "Step not read" and "Card title not read", a section count, a ghost control's text or icon at rest, the empty Needs you line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, the Handled today line with its chevron, and the Running heading and its count |
 | `dim` | A disabled control, a disabled send control's icon included; a wait time, a Running row's duration, and the asked time and no-Undo line of a Handled row |
 | `raised` | Background of a Needs you card with an ask and of a card drawn whole |
 | `popover` | Background of a card's response footer band |

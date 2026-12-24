@@ -28,7 +28,7 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 ## How to get to it (user POV)
 
 - The Settings control in the Inbox header, or the Settings button in any view's header.
-- "Project settings" on an opened project row in Decisions, which [decisions.md](decisions.md) drives.
+- "Project settings" in a Board's Coordinator controls, which [board.md](board.md) drives.
 
 ## The fixture: stand-in projects, a stand-in Home and a fake `gh`
 
@@ -87,9 +87,9 @@ repository in `$R` and nothing reaches GitHub. Build it before the window starts
 
    `BOARD_TOOLKIT_GH` in `$R/env.sh` names it as a JSON array of strings, such as `["node", "$R/fake-gh.cjs"]` with the
    path written out. Set `XDG_CONFIG_HOME=$P/config` there too, so the cap writes no owner file. The board answers let
-   Decisions draw its dock with every stand-in's row. Any `fake gh: unexpected call` problem line belongs to the fixture
+   the Floor and each stand-in's Board draw. Any `fake gh: unexpected call` problem line belongs to the fixture
    and is no failure of Settings. The frozen observations of the other pages do not apply to this window: start it for
-   this page and Decisions' Project settings.
+   this page and the Board's Project settings.
 4. **Bootstrap.** The panel install alone uses the real `gh`: run it with `env -u BOARD_TOOLKIT_GH` and `GH_CONFIG_DIR` set
    to the owner's gh folder, which `XDG_CONFIG_HOME=$P/config` hides, so `gh` verifies and loads the release with reads
    only. Record it as bootstrap in the receipts. From the window's start every settings call meets the fake.
@@ -204,5 +204,5 @@ as [the visual reference](../../../../src/.agents/skills/resume/references/visua
 - Not driven here: the "Update the Home first" and "Update it first" lines need a project on an older release, and the
   line "<n> more open settings pull requests are not shown here." needs more than twelve open ones. Both stay
   unverified.
-- Return: press the x at the header's right end, the Close named "Close overlay". Opened from Decisions' Project
-  settings it is named "Close settings and return to Decisions", as [decisions.md](decisions.md) drives.
+- Return: press the x at the header's right end, the Close named "Close overlay". Opened from a Board's Project
+  settings it is named "Close settings and return to the Board", as [board.md](board.md) drives.

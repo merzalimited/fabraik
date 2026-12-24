@@ -58,8 +58,8 @@ Herdr.app does not read `launchctl setenv`. To open it on a Herdr home other tha
 
 ## Open the coordinator
 
-Install the queue panel with step 3 of SKILL.md. Then open the project's coordinator from the queue panel's Decisions
-runtime control in Claude Code. The coordinator starts `Ready` cards as jobs in Claude Code.
+Install the queue panel with step 3 of SKILL.md. Then open the project's coordinator from the Coordinator controls on its Board in the
+queue panel, choosing Claude Code. The coordinator starts `Ready` cards as jobs in Claude Code.
 
 ## Claude Code's process name
 

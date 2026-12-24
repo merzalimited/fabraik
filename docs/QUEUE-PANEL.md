@@ -82,8 +82,9 @@ Decisions, Floor, Board and Settings open over the window and close with Esc or 
 as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
 merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
 waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
-header, the Board names its project and its Coordinator's state, and Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
-and "When you can", with the projects and their Coordinators in a dock at its foot. It shows the selected card
+header, the Board names its project and its Coordinator's state, with a button that opens the Coordinator controls, and
+Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
+and "When you can". It shows the selected card
 beside the rail; `j` and `k` move the selection. Decisions, Floor and Board each read the tracker on their own. One
 that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the
 tracker read; a Board so opened still reads its merge reports. A clean read is one with no problem line, no board or
@@ -105,8 +106,8 @@ Each waiting card in Decisions shows how long it has waited as the time its agen
 
 Each waiting card in Decisions also shows the agent that holds its card, Claude Code, Codex or Antigravity, both in the list and before the open card's title. It is shown by that agent's icon alone, with its name as the tooltip, or by its name where Herdr gives no icon. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown". A claimed Board card in Ready to build, Building or Awaiting your yes shows the same mark before its number.
 
-An opened project row in the dock offers "Project settings", for any project, which opens Settings for that project. Close
-or Esc there returns to Decisions with that row open.
+The Board's Coordinator controls offer "Project settings", for any project, which opens Settings for that project. Close
+or Esc there returns to that Board with the controls open.
 
 The project line shows its Coordinator from Herdr's live layout. The
 coordinator status reads "Coordinator working", "Coordinator waiting on you",

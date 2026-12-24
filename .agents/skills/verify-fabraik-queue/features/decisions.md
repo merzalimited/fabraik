@@ -1,13 +1,10 @@
 # Decisions
 
 Decisions is an overlay with a rail of the cards that wait on the owner, split into "Holding up work" and "When you
-can", the selected card beside it, and a Projects & Coordinators dock at the rail's foot whose rows carry each
-project's Coordinator line.
+can", and the selected card beside it.
 
 ## Sub-features
 
-- `decisions.project`: a dock row per project the panel reads, named by its folder.
-- `decisions.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project".
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
 - `decisions.tabs`: the header's Decisions, Floor, Board and Settings buttons, each an icon and a name in an outline, the
   current one filled. Decisions carries the waiting count as a red pill and Floor the running count as an amber one,
@@ -19,8 +16,6 @@ project's Coordinator line.
 - `decisions.in-review-merge`: an In review card's show-me-first merge item, answered at its job's waiting menu.
 - `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, which
   points to the Board.
-- `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
-  and Esc there return from.
 
 The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
 selected card's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
@@ -44,12 +39,10 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   with `swaymsg -s $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.
-- Frozen observation: a dock row for `<folder>`, the worktree's folder name, with the whole Coordinator line "No
-  Herdr space for this project", not cut, since the private window has no space for the worktree, and no problem
+- Frozen observation: the rail beside the selected card or the empty block, and no problem
   line but the expected "files differ from release <tag>", with no "Reading" word before the read time. While that
   problem line shows, the header's middle reads "waiting not read" and the Decisions button has no pill.
-- Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
-  proof even with the dock row drawn.
+- Failed read: a fresh "Read at" with any other `Problem:` line. That fails the proof even with the rail drawn.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
   rows outlined in `border`, each row's left rule in its kind's role, and the digest's lines carry a green `done` rule
   and the New chip while their merge is unseen.
@@ -58,24 +51,9 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   its action footer stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out,
   makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
   reverses without losing the new content or focus.
-- Project settings (`decisions.settings`): with the fixture in [settings.md](settings.md) running, since the shortcut
-  opens Settings and its saves write real state. Press a dock row's button, named "<folder>, show project controls", so
-  it reads "hide project controls". The opened row holds an outlined "Project settings", named "Project settings for
-  <folder>", between the saved default and "Choose for this session", for the stand-in project, for `client`, whose row
-  first says "Saved default unavailable: this project is enrolled in a Home, which runs its coordinator", and for a
-  project the panel could not read. Capture the enrolled row as `<slice>-decisions-dock-project-settings`. Press it:
-  Settings opens on that project's scope with its Close named "Close settings and return to Decisions". Press that
-  Close: Decisions shows again with the same row open, scrolled into view, and "Project settings" focused. Do the same
-  with Esc, and by keyboard alone, from each project's row: Tab to "Project settings", Enter, change one setting of the
-  enrolled project and save or propose it as [settings.md](settings.md) drives, Esc, and see focus back on "Project
-  settings". Capture the return as `<slice>-decisions-return`. Esc with a seat or the add-ons editor open collapses that
-  first, and Settings opened from its header button or the Inbox keeps the Close named "Close overlay" and closes. A row with no
-  button, a Close that leaves Decisions closed or its row shut, and a focus that lands elsewhere or out of sight until
-  the dock is scrolled fail the proof.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
-- Tab (`decisions.settings`): Tab through Decisions from the first control and back. Focus never leaves the overlay, and
-  each opened project row's "Project settings" scrolls into view. Two limits hold the keyboard out of view and are not
-  failures: a merged line below the digest's visible part, and in a short window a once-only control of an opened row.
+- Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. One limit holds the
+  keyboard out of view and is not a failure: a merged line below the digest's visible part.
   Where the merged list holds more lines than it shows, press Clear (c) before the first Tab, while no merged line holds
   the keyboard, then reopen Decisions, so the walk reaches its end.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
@@ -170,10 +148,8 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
 
 ## Gotchas
 
-- Answer, put aside, keep, drop, pick, Undo and open coordinator write to the live board or start a session. Outside a
+- Answer, put aside, keep, drop, pick and Undo write to the live board. Outside a
   stand-in scene they are unverified here: the run cannot safely write to live data.
 - The "Agent unknown" and wait-time lines depend on live claims and asks, so they are not part of the frozen
   observation.
-- The "Open Claude Code once", "Open Codex once" and "Open Antigravity once" controls start a coordinator session. Do
-  not press them.
 - "last fetch unknown" beside "Merged in the last day" is a muted note, not a problem line.
