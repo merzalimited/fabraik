@@ -123,9 +123,12 @@ list once too. Then run `node scripts/job-evidence.mjs --pre-review --evidence=<
 with that frozen list, as the review runner does, and dispatch only on its exit 0. Write `<out>/settled.md` once as
 well: a summary of every finding and advisory item an earlier pass on this job raised that is already settled, each with
 its settlement, which is fixed, dismissed with its reason, recorded as advisory, or set aside by the owner. It holds the one word `none` before
-any finding is settled, and never a private attempt file. Every dispatch carries the frozen refs, requirements,
-pending list and that settled list, a native own-family primary dispatch included, so each reviewer reports only on
-what is already settled.
+any finding is settled, and never a private attempt file. Write the reviewers' copy of the pass ledger once too, as
+`<out>/ledger.md`, for each prompt to name: the original attempt's rows unchanged where a seat is launched again, else
+the rows [the pass ledger rule](../resume/references/repair-stop.md#the-pass-ledger) sets. Every dispatch carries the
+frozen refs, requirements, pending list and that settled list, and every `reviewer` and `reviewer-supplemental`
+dispatch that ledger copy, a native own-family primary dispatch included, so each reviewer reports only on what is
+already settled.
 
 ### Manual fallback
 
