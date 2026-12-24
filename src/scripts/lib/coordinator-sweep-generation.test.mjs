@@ -1,10 +1,11 @@
-// coordinator-sweep-generation.test.mjs: the coordinator sweep's retirement of the exact stopped generation, its holds around it, and its same-number job and pane closing checks.
+// coordinator-sweep-generation.test.mjs: the coordinator sweep's retirement of the exact stopped generation, its holds around it, its same-number job and pane closing checks, and its reading of the job's live proofs.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
-import { OFF_LINUX, settingsText, SESSION, KEPT_SESSION, liveRecord, ENROLLED_OWNER, wakeHash, wakeBytes, wakeSweepFixture,
+import { wakeRetirement } from './herdr-cleanup.mjs';
+import { OFF_LINUX, settingsText, space, SESSION, KEPT_SESSION, liveRecord, ENROLLED_OWNER, WAKE_PARENT, wakeHash, wakeBytes, wakeSweepFixture,
   wakePending, wakeAbsent, wakeClose, wakeAppList, wakeCoreList, wakeAppMembership, wakePane, wakeGitEffect, wakeSameArgs,
   wakeOutcome, wakeChangeNative, wakeRemoveLocal, wakeProofBytes, wakeHeld, assertWakeInventories } from './coordinator-fixtures.mjs';
 
@@ -311,4 +312,185 @@ test('ANTI-REGRESSION: coordinator sweep closes only the exact pane with native 
     assert.equal(after.records[address], undefined);
     assert.deepEqual(wakeProofBytes(proof), { checkpoint: null, witness: null });
   }
+});
+
+const PROOF_WITNESS = { terminalAddress: 't5', parentAddress: WAKE_PARENT, root: '/fixture/project', worktree: { path: '/fixture/jobs/5' } };
+const PROOF_LISTING = ['hc', 'ls', '--label', 'fabraik.proof=/fixture/jobs/5', '--all', '--json'];
+const KEPT_T68 = 'sweep proof t68: kept: finished record; remove it with hc rm t68';
+const keptLines = (lines) => lines.filter((line) => line.includes(': kept: '));
+
+/** @typedef {{ address: string, cwd: string, parent: string | null, state?: string }} ProofRow */
+
+const proofRow = (address, fields = {}) => ({ address, cwd: PROOF_WITNESS.worktree.path, parent: 't5', state: 'finished', ...fields });
+const proofSpace = (id, folder, machine = /** @type {string | null} */ (null)) => ({ ...space(id, id, [], null, folder), machine,
+  tabs: [{ id: `tab-${id}`, name: '1', terminals: [] }] });
+
+// Job t5's retirement run in process with Herdr doubled. `proofs` answers the proof filter, with `hidden` as its hidden
+// count, and starts out in the general listing too. `trace` holds every command and 'clear' in order. A command other than
+// the proof listing and the job's own read, stop, close and removal fails the test. A test changes `world` to make
+// pane.close do nothing or to add a change that lands with the job's removal.
+function proofHarness({ state = 'live', proofs = /** @type {ProofRow[]} */ ([]), hidden = 0, spaces = /** @type {ReturnType<typeof proofSpace>[]} */ ([]) } = {}) {
+  /** @type {string[][]} */
+  const trace = [];
+  /** @type {string[]} */
+  const printed = [];
+  const { root } = PROOF_WITNESS;
+  const project = { ...space('spproject1', 'project', [], null, root), tabs: [
+    { id: 'tb1', name: 'Coordinator', terminals: [{ terminal: WAKE_PARENT, pane: 'p-t99' }] },
+    { id: 'tbjob5', name: 'job 5', terminals: [{ terminal: 't5', pane: 'p-t5' }] },
+  ] };
+  const world = {
+    /** @type {ProofRow[]} */
+    terminals: [{ address: WAKE_PARENT, cwd: root, parent: null, state: 'live' }, { address: 't5', cwd: root, parent: WAKE_PARENT, state },
+      ...structuredClone(proofs)],
+    spaces: [project, proofSpace('sp-unrelated', '/srv/elsewhere'), ...structuredClone(spaces)],
+    closes: true,
+    onRemove: () => {},
+  };
+  const replies = new Map(/** @type {[string[], () => string | void][]} */ ([
+    [PROOF_LISTING, () => JSON.stringify({ hidden_finished: hidden, terminals: proofs })],
+    [['hc', 'read', 't5', '--lines', '40'], () => {}],
+    [['hc', 'kill', 't5'], () => { world.terminals = world.terminals.map((row) => row.address === 't5' ? { ...row, state: 'finished' } : row); }],
+    [wakeClose('p-t5'), () => { if (world.closes) project.tabs = project.tabs.filter(({ id }) => id !== 'tbjob5'); }],
+    [['hc', 'rm', 't5'], () => {
+      world.terminals = world.terminals.filter(({ address }) => address !== 't5');
+      world.onRemove();
+    }],
+  ]).map(([command, reply]) => [JSON.stringify(command), reply]));
+  const run = (tool) => async (args) => {
+    const command = [tool, ...args];
+    trace.push(command);
+    const reply = replies.get(JSON.stringify(command));
+    assert.ok(reply, `the sweep ran an unexpected command: ${command.join(' ')}`);
+    return { code: 0, stdout: reply() ?? '', stderr: '' };
+  };
+  const inspect = async () => {
+    const { terminals, spaces } = structuredClone({ terminals: world.terminals, spaces: world.spaces });
+    const tabs = spaces.flatMap((space) => space.tabs.map((tab) => ({ space, tab })));
+    const placements = tabs.flatMap(({ space, tab }) => tab.terminals.map(({ terminal, pane }) => ({ space, tab, address: terminal, pane })));
+    const raw = terminals.find(({ address }) => address === 't5');
+    return { place: placements.find(({ address }) => address === 't5'), raw, finished: raw?.state === 'finished', terminals, placements,
+      project: spaces[0], savedTab: tabs.find(({ tab }) => tab.id === 'tbjob5'), spaces };
+  };
+  const retirement = wakeRetirement({
+    wake: { liveStopAllowed: () => () => {}, print: (line) => printed.push(line) },
+    native: { hc: run('hc'), herdrApp: run('herdr-app'), inspect },
+    checkpoint: { placement: { space: 'spproject1', tab: 'tbjob5', pane: 'p-t5' }, selector: { cls: 'merged-pr' } },
+    witness: PROOF_WITNESS,
+    verifyBefore: () => {},
+    verifyAbsent: () => {},
+    clear: () => trace.push(['clear']),
+  });
+  return { ...retirement, world, trace, printed };
+}
+
+// new behaviour: the owner's criterion 3, a clean retired proof. Recurring cost: in process, no subprocess.
+test('477 coordinator sweep retires a job whose proofs Herdr already removed and reports nothing kept', async () => {
+  const { beforeLocal, retire, trace, printed } = proofHarness();
+  await beforeLocal();
+  assert.deepEqual(trace.splice(0), [PROOF_LISTING, ['hc', 'read', 't5', '--lines', '40'], ['hc', 'kill', 't5']]);
+  await retire();
+  assert.deepEqual(trace, [PROOF_LISTING, wakeClose('p-t5'), ['hc', 'rm', 't5'], ['clear']]);
+  assert.equal(printed.at(-1), 'sweep terminal t5: retired');
+  assert.deepEqual(keptLines(printed), []);
+});
+
+// new behaviour: the owner's criterion 3, a surviving space and tab. Herdr lists a space whose only pane is Help with a tab
+// that has no terminals. Recurring cost: in process, no subprocess.
+test('477 coordinator sweep reports a space and tab surviving at the job worktree as kept and retires the job', async () => {
+  const spaces = [proofSpace('sp-proof-a', '/fixture/jobs/5'), proofSpace('sp-below', '/fixture/jobs/5/docs-site'),
+    proofSpace('sp-remote', '/fixture/jobs/5', 'other-machine'), proofSpace('sp-proof-b', '/fixture/jobs/5')];
+  const { retire, world, trace, printed } = proofHarness({ state: 'finished', spaces });
+  await retire();
+  assert.deepEqual(trace.at(-1), ['clear']);
+  assert.deepEqual(printed.slice(printed.indexOf('sweep terminal t5: retired')), ['sweep terminal t5: retired',
+    'sweep space sp-proof-a: kept: still open at /fixture/jobs/5', 'sweep space sp-proof-b: kept: still open at /fixture/jobs/5']);
+  assert.equal(keptLines(printed).length, 2);
+  assert.deepEqual(world.spaces.slice(-spaces.length), spaces);
+});
+
+// new behaviour: the owner's criterion 3, a lingering finished record. A record that is gone, or whose address is a live
+// terminal's by the final inventory, is no leftover. Recurring cost: in process, no subprocess.
+test('477 coordinator sweep reports a finished proof record once and retires the job', async () => {
+  const { retire, world, trace, printed } = proofHarness({ state: 'finished', proofs: ['t68', 't69', 't70'].map((address) => proofRow(address)) });
+  world.closes = false;
+  world.onRemove = () => {
+    world.terminals = world.terminals.filter(({ address }) => address !== 't69')
+      .map((row) => row.address === 't70' ? { ...row, parent: WAKE_PARENT, state: 'live' } : row);
+  };
+  await assert.rejects(retire(), { message: 'pane.close did not remove the saved pane' });
+  assert.deepEqual(keptLines(printed), []);
+  world.closes = true;
+  await retire();
+  assert.deepEqual(trace.at(-1), ['clear']);
+  assert.deepEqual(printed.slice(printed.indexOf('sweep terminal t5: retired')), ['sweep terminal t5: retired', KEPT_T68]);
+  assert.deepEqual(keptLines(printed), [KEPT_T68]);
+  assert.deepEqual(world.terminals.find(({ address }) => address === 't68'), proofRow('t68'));
+});
+
+// new behaviour: the owner's criteria 2 and 3, a live labelled proof or an incomplete proof listing. The proof's parent is
+// not the job, so only its label can hold the job. Recurring cost: in process, no subprocess.
+test('477 coordinator sweep holds a job before any effect on a live proof or an incomplete proof listing', async (t) => {
+  const open = 'live proof t68 has not ended or is unreadable';
+  const rows = [
+    { name: 'live proof', world: { proofs: [proofRow('t68', { parent: WAKE_PARENT, state: 'live' })] }, message: open },
+    { name: 'proof with no state', world: { proofs: [proofRow('t68', { parent: WAKE_PARENT, state: undefined })] }, message: open },
+    { name: 'incomplete proof listing', world: { hidden: 1 },
+      message: 'the native terminal inventory is incomplete: hc ls did not confirm zero hidden finished records' },
+  ];
+  const steps = [
+    { step: 'beforeLocal', state: 'live' },
+    { step: 'beforeLocal', state: 'finished' },
+    { step: 'retire', state: 'finished' },
+  ];
+  for (const { name, world, message } of rows) {
+    for (const { step, state } of steps) {
+      await t.test(`${name}, ${step} with a ${state} job`, async () => {
+        const harness = proofHarness({ ...world, state });
+        await assert.rejects(harness[step](), { message });
+        assert.deepEqual(harness.trace.filter(([tool, verb]) => tool !== 'hc' || !['ls', 'read'].includes(verb)), []);
+        assert.deepEqual(keptLines(harness.printed), []);
+      });
+    }
+  }
+});
+
+// new behaviour: the owner's criterion 3, an incomplete proof-filtered listing. Recurring cost: one disposable fixture with
+// real Git and native command doubles, one sweep, no network.
+test('ANTI-REGRESSION: coordinator sweep holds a job whose proof-filtered listing alone is incomplete', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const f = wakeSweepFixture(t);
+  wakeChangeNative(f, (world) => { world.behavior.proofIncomplete = true; });
+  const observed = wakeOutcome(f.effect());
+  wakeHeld(observed, 't5');
+  assert.match(observed.said, /^sweep record t5: held: the native terminal inventory is incomplete/m);
+  const general = observed.trace.filter(wakeCoreList);
+  assert.ok(general.length > 0 && general.every(({ value }) => value.hidden_finished === 0), 'the general listing stays complete');
+  assert.deepEqual(observed.writes, []);
+  assert.deepEqual(f.targets(5), f.before.get(5));
+});
+
+// new behaviour: the owner's criteria 2 and 3, leftovers reported and left in place. The Help pane is absent from Herdr's
+// listing, so its space shows a tab with no terminals. Recurring cost: one disposable fixture with real Git and native
+// command doubles, one sweep, no network.
+test('ANTI-REGRESSION: coordinator sweep reports a kept proof record and Help space and never closes, kills or removes a proof', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const f = wakeSweepFixture(t);
+  const worktree = f.checkout(5);
+  const proof = { ...proofRow('t68', { cwd: worktree }), name: 'Proof', created_ms: 1795089990000, labels: { 'fabraik.proof': worktree } };
+  const surviving = proofSpace('proof', worktree);
+  const help = { 'tab-proof': { pane: 'p-help', name: 'Help' } };
+  wakeChangeNative(f, (world) => {
+    world.records.t68 = proof;
+    world.listings.spaces.push(surviving);
+    world.help = help;
+  });
+  const { result, said, writes, after } = wakeOutcome(f.effect());
+  assert.equal(result.status, 0, said);
+  assert.deepEqual(writes, [['hc', 'kill', 't5'], wakeClose('p-t5'), ['hc', 'rm', 't5']]);
+  assert.deepEqual(f.targets(5), wakeAbsent);
+  assert.deepEqual(keptLines(said.split('\n')), [KEPT_T68, `sweep space proof: kept: still open at ${worktree}`]);
+  assert.deepEqual(after.records.t68, proof);
+  assert.deepEqual(after.listings.spaces.find(({ id }) => id === 'proof'), surviving);
+  assert.deepEqual(after.help, help);
 });

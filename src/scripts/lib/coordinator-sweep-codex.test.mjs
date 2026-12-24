@@ -17,7 +17,8 @@ const CODEX_STOP_WITNESS = { terminalAddress: 't5', parentAddress: 't99', runtim
 
 // The sweep's stop step for `record`, run in process on the real stop rule with Herdr doubled. `proof` 'throws' makes the
 // process proof fail and 'undefined' makes it return nothing; a returned re-verifier traces 'recheck' and, with `recheck`
-// 'fails', throws as a changed process would. `trace` holds 'verify', each `hc` call's arguments and 'recheck' in order.
+// 'fails', throws as a changed process would. `trace` holds 'verify', each `hc` call's arguments and 'recheck' in order,
+// except an `hc ls`, which is answered with a complete empty listing because no job here has a live proof.
 function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { cls: 'merged-pr' }, proof = 'passes', recheck = 'holds' }) {
   /** @type {unknown[]} */
   const trace = [];
@@ -40,6 +41,7 @@ function codexStopHarness({ record, witness = CODEX_STOP_WITNESS, selector = { c
     wake: { liveStopAllowed: (raw, witness, selector) => coordinator.sweepStopAllowed(raw, witness, selector, prove), print: (line) => printed.push(line) },
     native: {
       hc: async (args) => {
+        if (args[0] === 'ls') return { code: 0, stdout: '{"hidden_finished":0,"terminals":[]}', stderr: '' };
         trace.push(args);
         return { code: 0, stdout: '', stderr: '' };
       },

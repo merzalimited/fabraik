@@ -1308,7 +1308,8 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
     filters.every((filter) => Object.entries(labels ?? {}).some(([key, value]) => key + '=' + value === filter))
   ).map(({ address, name, cwd, parent, state, created_ms }) => state === 'live' && rows[address] ? rows[address] : { address, name, cwd, parent, state, created_ms });
   const hidden = all ? Number(behavior.coreIncomplete === 'always' || (final && behavior.coreIncomplete === 'final')
-    || (behavior.stopReadback === 'incomplete' && behavior.stopReads === 2))
+    || (behavior.stopReadback === 'incomplete' && behavior.stopReads === 2)
+    || (behavior.proofIncomplete === true && filters.some((filter) => filter.startsWith('fabraik.proof='))))
     : Object.values(records).filter(({ state }) => state === 'finished').length;
   reply({ hidden_finished: hidden, machines: [], terminals }, snapshot(all && final));
 } else if (tool === 'hc' && verb === 'get' && option === '--json' && args.length === 3 && terminal) {
