@@ -1207,7 +1207,22 @@ test('a screenshot in Decisions, the Inbox and a merge report opens one Lightbox
   await view.click(thumbnail);
   assert.deepEqual(view.overlays, [], 'choosing a thumbnail opens nothing');
   const preview = () => pressesOf(proof(), c)[0];
-  await closeAndReturn(view, await openFrom(view, preview, shots, c, 'the preview'), () => [preview()], 'the preview');
+  // Card #414, claim 8.4: while a dialog is open only the control that opened it tracks the handle made for its return, and
+  // the mark another overlay leaves returns nothing and keeps the watch.
+  const made = view.handles.length;
+  const first = await openFrom(view, preview, shots, c, 'the preview');
+  assert.equal(view.handles.length, made + 1, 'the press makes one return handle');
+  const tracking = buttonsIn(view.render()).filter((button) => called(button, 'track_focus').at(-1)?.[0] === view.handles.at(-1));
+  assert.deepEqual(tracking.map((button) => button.elementId), [preview().elementId], 'the opener alone tracks the return handle');
+  const other = await loadPanel(OK, { ...first.props, overlay: 'overlay-99' });
+  await other.press('escape');
+  assert.ok(other.sets.length > 0, 'the other dialog marks its close');
+  for (const [key] of other.sets) view.sharedState[key] = other.sharedState[key];
+  for (const handle of view.handles) handle.focused = false;
+  await view.task(() => first.timer.handler(view.cx));
+  assert.deepEqual(view.handles.filter((handle) => handle.is_focused()), [], "another overlay's mark moves no keyboard");
+  assert.ok(!first.timer.cancelled, "another overlay's mark leaves the watch running");
+  await closeAndReturn(view, first, () => [preview()], 'the preview');
   await closeAndReturn(view, await openFrom(view, preview, shots, c, 'the preview again'), () => [preview()], 'the preview again', 'close');
   const enlarge = () => named(cardOf(view.render(), merge.key), 'Enlarge');
   await closeAndReturn(view, await openFrom(view, enlarge, shots, c, 'Enlarge'), () => [enlarge(), preview()], 'Enlarge');
@@ -1262,6 +1277,9 @@ test('the Lightbox steps and wraps by arrows, fits without enlarging, shows any 
   assertAt(1, 'as it opens');
   assert.ok([...walk(host.render())].some(([node]) => node.keyDown && trackedFocused(node)), 'the dialog holds the keyboard');
   assertMode('Fit', 'it opens on Fit');
+  // Card #414, claim 8.5: before the box is measured Fit already holds the picture, and never enlarges it.
+  assert.deepEqual([called(picture(), 'max_w'), called(picture(), 'max_h')], [[['100%']], [['100%']]], 'unmeasured: held to what holds it');
+  for (const set of NATURAL) assert.deepEqual(called(picture(), set), [], `unmeasured: Fit never enlarges it with ${set}`);
   for (const name of ['Previous screenshot', 'Next screenshot']) {
     assertControl(button(name), name);
     assert.deepEqual([sideOf(button(name), 'w'), sideOf(button(name), 'h')], [32, 32], `${name} is 32 square`);
@@ -1313,8 +1331,11 @@ test('the Lightbox steps and wraps by arrows, fits without enlarging, shows any 
     for (const set of [...NATURAL, 'max_w', 'max_h']) assert.deepEqual(called(picture(), set), [], `${zoom}: 100% sets no ${set}`);
   }
 
+  const stopped = host.stopped;
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-1'], 'Esc closes the dialog alone');
+  // Card #414, claim 8.5: the press goes no further than the dialog.
+  assert.equal(host.stopped, stopped + 1, "Esc's event is stopped");
   assert.deepEqual(host.runs, [], 'it runs no Herdr command');
   assert.ok(host.sets.length > 0, 'the close is marked for its opener');
 
@@ -1378,5 +1399,110 @@ test('ANTI-REGRESSION: a screenshot path that is not a stored copy is never draw
       await keyIn(dialog, 'right');
     }
     assert.deepEqual([...drawn].sort(), [...good].sort(), `opened at ${at}, the dialog draws the stored copies alone`);
+  }
+});
+
+// new behaviour (card #414, claim 8.7): while the Lightbox is open, Tab and Shift+Tab stay on its own controls.
+test('Tab and Shift+Tab stay inside the Lightbox, wrapping between Fit and its last control', async (t) => {
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  let focusedName = () => 'none';
+  const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev'), dispatch_action: () => {} };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+  const [NEXT, PREV] = ['fabraik-queue-lightbox-next', 'fabraik-queue-lightbox-prev'];
+
+  for (const paths of [[storedShot('a'), storedShot('b'), storedShot('c')], [storedShot('a')]]) {
+    const host = await lightbox(paths);
+    const shown = `${paths.length} screenshots`;
+    assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueLightbox'), [
+      { keystroke: 'tab', action: NEXT, context: 'FabraikQueueLightbox' },
+      { keystroke: 'shift-tab', action: PREV, context: 'FabraikQueueLightbox' },
+    ], `${shown}: the dialog binds Tab and Shift+Tab to its own actions`);
+    const trapOf = (tree) => [...walk(tree)].map(([node]) => node).find((node) => called(node, 'key_context').at(-1)?.[0] === 'FabraikQueueLightbox');
+    const tree = host.render();
+    const trap = trapOf(tree);
+    assert.ok(trap, `${shown}: an element of the dialog is the context those bindings name`);
+    const handleOf = (node, why) => {
+      assert.ok(node, `${shown}: ${why} is drawn`);
+      const handle = called(node, 'track_focus').at(-1)?.[0];
+      assert.ok(handle && typeof handle.focus === 'function', `${shown}: ${why} tracks a focus handle`);
+      return handle;
+    };
+    const endNode = nodeWithId(trap, 'fabraik-queue-lightbox-end');
+    const [view, fit, end] = [handleOf(nodeWithId(tree, 'fabraik-queue'), 'the view root'), handleOf(named(trap, 'Fit'), 'Fit'), handleOf(endNode, 'the end stop')];
+    const [middle, last] = [host.cx.focus_handle(), host.cx.focus_handle()];
+    const names = new Map([[view, 'view'], [fit, 'Fit'], [end, 'end stop'], [middle, '100%'], [last, 'last control']]);
+    assert.equal(names.size, 5, `${shown}: the view, Fit, the end stop and two other controls are five handles`);
+    focusedName = () => {
+      const focused = host.handles.filter((handle) => handle.is_focused());
+      assert.ok(focused.length <= 1, `at most one handle holds focus, found ${focused.length}`);
+      return focused.length === 0 ? 'none' : names.get(focused[0]) ?? 'another handle';
+    };
+    const drawn = [...walk(trap)].map(([node]) => node);
+    const at = drawn.indexOf(endNode);
+    assert.equal(buttonsIn(trap).length, 5, `${shown}: the toolbar's five controls lie inside the trap`);
+    assert.ok([...buttonsIn(trap), ...nodesOf(trap, 'image')].every((found) => drawn.indexOf(found) < at), `${shown}: the end stop follows every control and the image`);
+    assert.deepEqual(called(endNode, 'tab_stop').at(-1), [true], `${shown}: the end stop is a tab stop`);
+    assert.deepEqual(endNode.kids, [], `${shown}: the end stop draws nothing`);
+
+    const press = (start, landsOn, keystroke) => {
+      start.focus();
+      moves.length = 0;
+      lands = landsOn;
+      const action = keystroke === 'shift-tab' ? PREV : NEXT;
+      const found = called(trapOf(host.render()), 'on_action').find(([name]) => name === action);
+      assert.ok(found, `${shown}: the dialog handles ${action}`);
+      found[1]({ action }, host.cx);
+      return { moves: [...moves], focused: focusedName() };
+    };
+    const before = host.stopped;
+    for (const [number, start, landsOn, keystroke, asked, after] of [
+      [1, last, end, 'tab', [['next', 'last control']], 'Fit'],
+      [2, end, middle, 'tab', [], 'Fit'],
+      [3, fit, middle, 'tab', [['next', 'Fit']], '100%'],
+      [4, fit, last, 'shift-tab', [['prev', 'end stop']], 'last control'],
+      [5, view, last, 'shift-tab', [['prev', 'end stop']], 'last control'],
+      [6, middle, fit, 'shift-tab', [['prev', '100%']], 'Fit'],
+    ]) {
+      assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `${shown}, step ${number}: ${keystroke} from ${names.get(start)}`);
+    }
+    assert.equal(host.stopped, before + 6, `${shown}: each press stops there, so Herdr takes no step of its own`);
+  }
+});
+
+// new behaviour (card #414, claim 8.8): a press inside a Lightbox opened from a report is not a press outside its sheet.
+test('a press in a Lightbox opened from a merge report leaves the report open, and once it closes a press outside closes the report again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [a, b] = [storedShot('a'), storedShot('b')];
+  const report = reportOf({ screenshots: [shotOf(1, a), shotOf(2, b)] });
+  for (const { name, scene, opener } of MERGE_VIEWS.slice(0, 2)) {
+    const openReport = async () => {
+      const host = await scene(mergeCache(), () => ({ code: 0, stdout: `${JSON.stringify(report)}\n`, stderr: '' }));
+      await host.click(opener(host.render(), REPORT_MERGE));
+      const image = () => pressesOf(nodeWithId(host.render(), SHEET_ID), b)[0];
+      return { host, image, open: () => openFrom(host, image, [a, b], b, name) };
+    };
+    const sheetOf = (host) => nodeWithId(host.render(), SHEET_ID);
+    const { host, image, open } = await openReport();
+    const opened = await open();
+    for (const handle of host.handles) handle.focused = false;
+    await pressOutsideSheet(host);
+    assert.ok(sheetOf(host), `${name}: a press while the dialog is open leaves the report open`);
+    assert.deepEqual(host.handles.filter((handle) => handle.is_focused()), [], `${name}: and moves no keyboard`);
+    await closeAndReturn(host, opened, () => [image()], name);
+    await pressOutsideSheet(host);
+    assert.equal(sheetOf(host), undefined, `${name}: once the dialog's close is seen, a press outside closes the report`);
+    assert.ok(trackedFocused(opener(host.render(), REPORT_MERGE)), `${name}: and gives the keyboard back to the merge's opener`);
+
+    for (const [closer, close] of /** @type {const} */ ([['Esc', (view) => keyIn(view, 'escape')], ['Close', (view) => view.click(nodeWithId(view.render(), SHEET_CLOSE_ID))]])) {
+      const again = await openReport();
+      await again.open();
+      await close(again.host);
+      assert.equal(sheetOf(again.host), undefined, `${name}: ${closer} still closes the report while the dialog is open`);
+    }
   }
 });
