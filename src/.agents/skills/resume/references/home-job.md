@@ -118,7 +118,8 @@ have checked them.
    scripts/review-pair.mjs --project <name> --issue <N> --attempt <name> --writer <claude|codex> --plan <file> --pending
    <text> --settled <file|none> --evidence <file|none> --context <file>`, which reviews that worktree, saves the attempt
    under `<home>/.claude/worklog/<name>/`, runs each Codex seat direct-exec with `-C .` at the home root, leaving a seat
-   owed with its cause where that preflight refuses, and puts these reads in each prompt. Run inside a project's clone
+   owed with its cause where that preflight refuses, and puts these reads in each prompt. A coordinated job runs it as
+   `node "$FABRAIK_WORKFLOW_ROOT/scripts/review-pair.mjs"` with the same arguments. Run inside a project's clone
    or worktree, it exits 2 and launches nothing, so a Codex job whose worktree is inside the clone takes the [manual
    fallback](../../cross-review/SKILL.md#manual-fallback) from the home root. The coordinator's freeze reads and the
    reviewers' own reads take `git -C <worktree>` with external diff and text conversion off: the prompt says `git -C

@@ -42,6 +42,8 @@ Pass `--shadow-light` only as the [Light Code route](../resume/references/light-
 
 A Home job adds `--project <name>` and runs it from the Home root, as
 [Job under a home](../resume/references/home-job.md) says.
+A coordinated job, standalone or Home, runs its pinned copy with the same arguments:
+`node "$FABRAIK_WORKFLOW_ROOT/scripts/review-pair.mjs"`.
 
 Before invoking the runner for a Codex seat, verify the installed matching hooks are active and trusted, because the runner can start the named Codex launcher in the same invocation that logs its fallback. The runner starts both Codex seats directly where it can. Where it logs `<seat>: fallback to named Codex reviewer (<cause>)` or leaves a Codex seat owed, read [Codex review routes](../resume/references/codex.md#codex-review-routes) for its result and recovery: they own the route rule, the exact proof and the fallback.
 Where a pre-launch check refuses the primary because of the change under review, and diagnosis finds nothing the job can

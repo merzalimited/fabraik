@@ -85,6 +85,12 @@ When the version cannot be verified, for example while Herdr does not answer, th
 guard and the Stop gate block the job. If an update changes the definitions, review them in `/hooks` before you resume
 a stopped Codex job.
 
+In a job the coordinator started, standalone or Home, direct Codex reviews verify and run from the job's verified
+workflow snapshot. The snapshot must be the one the job's Herdr launch names. No reviewer starts when it is missing,
+changed or not on reviewed `main`, or when a file it shares with the root checkout differs: resume the job through the
+coordinator. A session you start by hand has no snapshot. Its reviewer files must match the root checkout's commit
+instead, so a merge to `main` that changes them can block its direct review.
+
 ## Optional: approve the tester's breaks in auto mode
 
 You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's

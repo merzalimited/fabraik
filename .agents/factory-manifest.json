@@ -107,7 +107,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "5fb68dfcf1a8d7a77b40d2bbac084a3bd32ceeaa3cc397c1e1c4ff5678318c70"
+      "sha256": "31214b986e62c8d93296a8c3d3dced1d3ea7bde6f3d32cda8055fcc142eceb71"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -259,7 +259,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "81a089b6f42dd80ba1deb45a469e8e64e3f0148dfbbc4626f5d5c6703d7c5916"
+      "sha256": "f133dc3763370732c73f05616d1c5da80f5861a82dc9796976e1d34f69a46fc6"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "43be63c3f806e704b2a897701c9fb257c9d5f615c0265db024c4efbfbe6fe96b"
+      "sha256": "c1f4327f9d25a1743fe1208497516a5f17a0cda22febd3d86ffc40588fea8868"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -339,7 +339,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
-      "sha256": "0713edbf46ce09b6e6ecbddda634f404cb5b4b10927949ef9e4f5cfd3768ec3e"
+      "sha256": "f594aef28a2bc090906cc49f20744b6fcda8108528ab5440f6b4d6903fc5ad35"
     },
     {
       "path": ".agents/skills/resume/references/parallel-slices.md",
@@ -787,7 +787,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "5fb68dfcf1a8d7a77b40d2bbac084a3bd32ceeaa3cc397c1e1c4ff5678318c70"
+      "sha256": "31214b986e62c8d93296a8c3d3dced1d3ea7bde6f3d32cda8055fcc142eceb71"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "81a089b6f42dd80ba1deb45a469e8e64e3f0148dfbbc4626f5d5c6703d7c5916"
+      "sha256": "f133dc3763370732c73f05616d1c5da80f5861a82dc9796976e1d34f69a46fc6"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "43be63c3f806e704b2a897701c9fb257c9d5f615c0265db024c4efbfbe6fe96b"
+      "sha256": "c1f4327f9d25a1743fe1208497516a5f17a0cda22febd3d86ffc40588fea8868"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1019,7 +1019,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
-      "sha256": "0713edbf46ce09b6e6ecbddda634f404cb5b4b10927949ef9e4f5cfd3768ec3e"
+      "sha256": "f594aef28a2bc090906cc49f20744b6fcda8108528ab5440f6b4d6903fc5ad35"
     },
     {
       "path": ".claude/skills/resume/references/parallel-slices.md",

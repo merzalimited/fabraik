@@ -26,7 +26,9 @@ finding is not one.
        is its own in both checkouts, with no link anywhere on that path (`test -f`, and `realpath` printing the same
        path), and is byte-identical in the integration checkout, the job checkout and the integration checkout's `HEAD`
        (`cmp` of the two files, and `git -C <integration checkout> show HEAD:.codex/hooks.json`), and `cmp` finds
-       `.codex/agents/reviewer.toml` differing between the integration checkout and the job checkout.
+       `.codex/agents/reviewer.toml` differing between the integration checkout and the job checkout. A coordinated job
+       never meets this condition: its review takes the charter from its verified workflow snapshot, so a changed charter
+       refuses nothing, and the owner's per-job question applies to any refusal.
    - **The owner's per-job question** applies otherwise: a Home job, every other or ambiguous refusal, any hook change,
      the `sign-off` tier, and a setting that is off or absent. Unless the owner already approved this stand-in in the
      job's chat, ask through the job's native question, as an ordinary question and never a Class-B checkpoint. Name the
