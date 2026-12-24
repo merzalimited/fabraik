@@ -62,10 +62,9 @@ route, timing and approvals.
    [to-tickets](../../to-tickets/SKILL.md) as a follow-up card. On the owner's explicit no to an entry, record on its
    card, filed first where there is none, that he declined it, close it as not planned and move it as the **Board**
    step of [closeout](../../closeout/SKILL.md) says. Every card and board write uses the job's own verified repository
-   and board. A job under a home files in the forms item 4a of [Job under a home](home-job.md) gives: it creates the
-   issue with `gh issue create --repo github.com/<repository>`, then runs the project's own `board-add.mjs` and
-   to-tickets' step 8 verifier from the job's worktree through the scratch-script form. Those two scripts take no
-   `--project`, because each acts on the board of the checkout it runs in.
+   and board. A [job under a home](home-job.md) files and closes no card for an entry: its pull request body and its
+   completion message to the owner list each entry that applies and each one the owner declined, for a session opened in
+   the project to file or close.
 
 Whatever a card, comment or pull request says of an entry or a local rule suits that repository's readers: a safe
 summary and a file path where they may not see the source, and never a private message. The job edits no customer-owned

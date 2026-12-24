@@ -284,17 +284,17 @@ in the update pull request body as
 job's installed copy of that reference does not yet say so.
 
 The command files and applies nothing. In a repository that runs jobs, the session that delivers the update compares
-each optional entry with what the repository holds and files a `Backlog` card for each one that applies, as
-[Reconcile adoption notices](../src/.agents/skills/resume/references/release-update.md#reconcile-adoption-notices)
-says. It never edits your documents for one. A Home that holds only a lock runs no jobs, so there the lines are yours
-to read. A step a release requires is not an optional entry: it keeps the timing and approval this guide or the release
-notes give it. To adopt an entry, pick its card. To decline it, say so, and the session records that on the card and
-closes it. The card's job applies an entry through its existing route: a pack through
-[Add packs to an existing install](INSTALL-SETUP.md#add-packs-to-an-existing-install), a setting through its
-activation route in [the settings reference](INSTALL-SETTINGS-REFERENCE.md), and a change to your own documents, such
-as a standards rule, superseded policy or starter file, through the
-[`fabraik-setup` skill](../src/.agents/skills/fabraik-setup/SKILL.md), asking it to revise the confirmed text. A change
-that loosens a GitHub ruleset waits for your explicit sign-off.
+each optional entry with what the repository holds and files a `Backlog` card for each one that applies, as [Reconcile
+adoption notices](../src/.agents/skills/resume/references/release-update.md#reconcile-adoption-notices) says. It never
+edits your documents for one. An update job run from a Home lists those entries in its pull request and files no card,
+so open a session in the project to file or decline them. A Home that holds only a lock runs no jobs, so there the lines
+are yours to read. A step a release requires is not an optional entry: it keeps the timing and approval this guide or
+the release notes give it. To adopt an entry, pick its card. To decline it, say so, and the session records that on the
+card and closes it. The card's job applies an entry through its existing route: a pack through [Add packs to an existing
+install](INSTALL-SETUP.md#add-packs-to-an-existing-install), a setting through its activation route in [the settings
+reference](INSTALL-SETTINGS-REFERENCE.md), and a change to your own documents, such as a standards rule, superseded
+policy or starter file, through the [`fabraik-setup` skill](../src/.agents/skills/fabraik-setup/SKILL.md), asking it to
+revise the confirmed text. A change that loosens a GitHub ruleset waits for your explicit sign-off.
 
 ## Settings chosen at install
 
