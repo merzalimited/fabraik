@@ -429,18 +429,21 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
 
 // new behaviour: a Codex job the Home launched for a project holds neither root once its binding, tab, repository, witness and
 // processes prove it settled in its card's worktree, and each unproven one holds the Home's root. Oracle: card #607's
-// settlement predicate. Both controls come first, so a hold has only its own row's fact as cause. Recurring cost: seven settled
-// follow-main fixtures in process, no network.
+// settlement predicate. Both controls come first, so a hold has only its own row's fact as cause. A changed product gate in the
+// project, where the job was not launched and so runs no Stop hook, holds nothing. Recurring cost: eight settled follow-main
+// fixtures in process, no network.
 test('ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance past a settled Home-launched Codex job and hold on an unproven one', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  /** @param {NonNullable<Parameters<typeof settledJobFollow>[1]>['codex']} [codex] */
-  const follow = async (codex = {}, followProject = false) => {
-    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject, codex });
+  /** @typedef {NonNullable<Parameters<typeof settledJobFollow>[1]>} FollowOptions */
+  /** @param {FollowOptions['codex']} [codex] @param {boolean} [followProject] @param {FollowOptions['gate']} [gate] */
+  const follow = async (codex = {}, followProject = false, gate = undefined) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject, gate, codex });
     return { code, tip, ...(code === 0 ? {} : { line }), said: line };
   };
   const observed = {
     homeRoot: await follow(),
     projectRoot: await follow({}, true),
+    projectGateChanged: await follow({}, true, 'content'),
     listedInAnotherTab: await follow({ listedTab: 'tbjob6' }),
     repositoryLabelConflicts: await follow({ repositoryLabel: 'R_other' }),
     bindingForAnotherProject: await follow({ binding: 'other-project' }),
@@ -452,6 +455,7 @@ test('ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance 
   assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
     homeRoot: { code: 0, tip: 'fetched' },
     projectRoot: { code: 0, tip: 'fetched' },
+    projectGateChanged: { code: 0, tip: 'fetched' },
     listedInAnotherTab: notBound,
     repositoryLabelConflicts: notBound,
     bindingForAnotherProject: notBound,
@@ -459,6 +463,28 @@ test('ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance 
     // The process observer names the terminal, not the project.
     shellAtHomeRoot: { code: 7, tip: 'local', line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
   }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
+// new behaviour: a Home-launched Codex job is placed in its bound tab again after the process observation, so one moved to
+// another tab meanwhile leaves the update unavailable. Oracle: card #607's plan, repair row S4. The control comes first, so
+// the refusal has only the move as cause. Recurring cost: two settled follow-main fixtures in process, no network.
+test('ANTI-REGRESSION: 607 coordinator home: a Codex job moved to another tab during the observation leaves main untouched', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {NonNullable<Parameters<typeof settledJobFollow>[1]>['codex']} codex */
+  const follow = async (codex) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', codex });
+    return { code, tip, ...(code === 0 ? {} : { line }) };
+  };
+  assert.deepStrictEqual({
+    control: await follow({}),
+    movedToAnotherTab: await follow({ change: { at: 'observation', apply: ({ tabs }) => {
+      tabs.push({ id: 'tbjob6', name: 'job 6', terminals: tabs[0].terminals.splice(0) });
+    } } }),
+  }, {
+    control: { code: 0, tip: 'fetched' },
+    movedToAnotherTab: { code: 1, tip: 'local',
+      line: 'Root update unavailable: terminal worktree activity could not be verified (stage: Codex job recheck).' },
+  });
 });
 
 // new behaviour: a helper of a Home-launched Codex job with a file open in the project whose root is being updated holds that

@@ -1620,6 +1620,10 @@
       "sha256": "66ebd325808e3f41e5afac5c094f7e2dac5a66537fcc2e451d2fdb9180bf3e0e"
     },
     {
+      "path": "scripts/lib/coordinator-codex-follow.test.mjs",
+      "sha256": "bb87f49cf781a1d7d7a7d2c8779eafae68fc81d1ab2c089d18b4120f1d2dfb83"
+    },
+    {
       "path": "scripts/lib/coordinator-command.test.mjs",
       "sha256": "97fbfc15ec625d094fd0e936916b7a3691053d2a41bf9a94271de6c5f42b3516"
     },
@@ -1629,7 +1633,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "fe58e2974af50c36d0787a9629693418de681a8e6022e04319f43ebc55c6d2e0"
+      "sha256": "c84cc137a67cf669385f41680f16acfaf06c6b317c3a5c2defe1000216fb3229"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
@@ -1641,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
-      "sha256": "617348fbc0be78d89eec1e45a44cad5bddb5e487e255d20b5982fde37031f22b"
+      "sha256": "4996374225d61d2e544a5afcabe3a81ad3972eca43f24d2605593dc43811bd6a"
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
@@ -1685,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "355a04df84d7803effbcb4d0027a3764f728e8227850375b0da70de7856fc699"
+      "sha256": "68dd1d5da157704be3d81c2ed48cd43fa52bd99946fb1d77f8f54decc254b1d1"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1953,11 +1957,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "b755bd968bd0b8fa2142ed94226492f05c1c4e390d17c4a27910bf29fd21cb96"
+      "sha256": "0d34db18d58711a4f78bed7cfd3aef62ac320c7e13d1d4d02d880a348a6e1ae7"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "26a2c31e6561000e744418db149e42135a4e54df90a2ae89b412d34e4be0d8aa"
+      "sha256": "e8ed04dcf3b113d9258ac17bd53259fafea5cd2050f81f34707946fcbb1ab323"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -2021,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "e609d5230cee596fe6b4563fb05389c12c19ff7a90cfdd67eb7f0de4ad246b21"
+      "sha256": "591c9be605010504d62b8733cad63f3b389484c4d178713d9b7ebf235fd359cf"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

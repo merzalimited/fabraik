@@ -1939,7 +1939,8 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * @typedef {{ labelCard?: number | string, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
-// The Codex program, its two helpers and the open file links of a helper at rest, as a live Codex 0.180.0 showed them.
+// The Codex program, its two helpers and the open file links of a helper at rest, as a live Codex 0.180.0 showed them. The
+// settled Codex job's other processes hold the same harmless links.
 const CODEX_PROGRAM = '/usr/lib/openai-codex/bin/codex';
 export const CODE_MODE_HOST = '/usr/lib/openai-codex/bin/codex-code-mode-host';
 export const NODE_REPL = '/usr/lib/chatgpt/resources/cua_node/bin/node_repl';
@@ -1950,8 +1951,9 @@ export const CODE_MODE_HOST_PID = 4111;
 
 /**
  * What a settledJobFollow `codex` job hands its callbacks: the root its card belongs to, the root it was launched at, its
- * registered worktree, its binding and checkout witness files and the process rows, which a callback may change.
- * @typedef {{ root: string, launchRoot: string, worktree: string, binding: string, witness: string, rows: SettledProcess[] }} CodexJobState
+ * registered worktree, its binding and checkout witness files, the process rows and the tabs `herdr-app ls` lists in the
+ * project's space, none for a standalone job. A callback may change the rows and the tabs.
+ * @typedef {{ root: string, launchRoot: string, worktree: string, binding: string, witness: string, rows: SettledProcess[], tabs: { id: string, name: string, terminals: object[] }[] }} CodexJobState
  */
 /**
  * The settled Codex job of settledJobFollow, each option breaking one fact: `unpinned` launches it on no workflow version;
@@ -1990,7 +1992,10 @@ export const CODE_MODE_HOST_PID = 4111;
  * creation time, keep, pid, launch argv and labels.
  * `retained`, with `runtime` 'codex' and no `home` unless with `followProject`, makes t5 a finished Codex record with no process left, which keeps its workflow
  * label and the mark in its launch-form argv; fetched main then also changes the file `path`, committed at the pin as `from`, to
- * `to`, and the delivery lane follow-main reads for a contract change is an empty one in a scratch folder.
+ * `to`, and the delivery lane follow-main reads for a contract change is an empty one in a scratch folder. Its `local`, for a
+ * run without `home`, is committed on local main after the pin, so main has left the pinned bytes before the update.
+ * `gate` commits an executable product gate scripts/gates/stop in the repository before the pin; fetched main then also
+ * removes it, clears its executable mode ('mode') or changes its text ('content').
  * `terminalCwdErrorAfter` has the terminal's process 4100 read its folder once and then fail with that code. The job's
  * processes, terminal 4100, tool 4101, child and grandchild, are in pid order. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
@@ -2015,10 +2020,10 @@ export const CODE_MODE_HOST_PID = 4111;
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, to: string }, windows?: WindowsSettledJob, codex?: SettledCodexJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob }} [options]
  */
 export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABILITIES : SETTLED_CAPABILITIES, platform = 'linux', runtime = codex ? 'codex' : 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, gate, windows = {} } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -2028,6 +2033,14 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
   const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
   // The workflow owner, which holds the capability marker and the pinned copy: the home for an enrolled project's job.
   const owner = homeRoot ?? root;
+  const gatePath = join(root, 'scripts', 'gates', 'stop');
+  if (gate) {
+    mkdirSync(dirname(gatePath), { recursive: true });
+    writeFileSync(gatePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    pinGit(root, 'add', gatePath);
+    pinGit(root, 'commit', '-m', 'Product gate');
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  }
   if (retained) {
     mkdirSync(dirname(join(root, retained.path)), { recursive: true });
     writeFileSync(join(root, retained.path), retained.from);
@@ -2060,8 +2073,15 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
   }
   const pin = pinGit(owner, 'rev-parse', 'refs/heads/main');
   repairWorkflowSnapshot({ cwd: owner, commit: pin });
+  if (retained?.local !== undefined) {
+    writeFileSync(join(root, retained.path), retained.local);
+    pinGit(root, 'commit', '-am', 'Local main');
+  }
   const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
   if (retained) writeFileSync(join(root, retained.path), retained.to);
+  if (gate === 'removed') rmSync(gatePath);
+  if (gate === 'mode') chmodSync(gatePath, 0o644);
+  if (gate === 'content') writeFileSync(gatePath, '#!/bin/sh\nexit 1\n');
   const fetchedOid = advanceMain(root, 'M2');
   pinGit(root, 'reset', '--hard', localOid);
   const checkout = join(scratch, 'job-5');
@@ -2092,11 +2112,12 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
 
   // Only a job a home launched is judged on the tab Herdr lists it in.
   const listing = (tab) => ({ tabs: [{ id: tab, name: 'job 5', terminals: [{ terminal: 't5', pane: `p-${tab}` }] }] });
+  const { tabs } = codex && homeRoot ? listing(codex.listedTab ?? 'tbjob5') : { tabs: [] };
   const otherProject = join(scratch, 'other-project');
   if (codex?.binding === 'other-project') mkdirSync(otherProject);
   const job = jobFixture({ root: projectRoot, coordinatorFolder, pages: [],
     spaces: [...(homeRoot ? [space('sphome', 'home', [], null, facing(homeRoot))] : []),
-      { ...space('spproject1', basename(root), [], null, projectRoot), ...(codex && homeRoot ? listing(codex.listedTab ?? 'tbjob5') : {}) },
+      { ...space('spproject1', basename(root), [], null, projectRoot), tabs },
       ...(codex?.binding === 'other-project' ? [{ ...space('spother', 'other-project', [], null, otherProject), ...listing('tbother5') }] : [])] });
   const created = Date.parse('2026-11-27T10:00:00Z');
   const socket = '/tmp/fixture-herdr.sock';
@@ -2221,6 +2242,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
   }
 
   const toolGroup = foreground === 'child' ? toolPid : jobPid;
+  const restingFiles = () => (codex ? { openFiles: [...HELPER_FILES] } : {});
   /** @type {SettledProcess[]} */
   const rows = [
     { pid: holderPid, parent: 1, group: holderPid, fg: -1, tty: '?', session: holderPid, device: 0, tick: 100, time: '09:59:59' },
@@ -2232,21 +2254,21 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     { pid: jobPid, parent: holderPid, group: jobPid, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 200, time: '10:00:00',
       address: 't5', cwd: codex ? launchFolder : processesAt === 'leaderAtRoot' ? root : processDir, exe: codex ? CODEX_PROGRAM : `/usr/local/bin/${program[0]}`,
       workflow: claude || (codex && !codex.unpinned) ? environRoot : undefined,
-      ...(terminalCwdErrorAfter ? { cwdErrorAfter: terminalCwdErrorAfter } : {}) },
+      ...(terminalCwdErrorAfter ? { cwdErrorAfter: terminalCwdErrorAfter } : {}), ...restingFiles() },
     { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
-      cwd: child?.toolOutside ? scratch : codex ? checkout : processDir, exe: '/usr/bin/bash' },
+      cwd: child?.toolOutside ? scratch : codex ? checkout : processDir, exe: '/usr/bin/bash', ...restingFiles() },
   ].filter(({ pid }) => !retained || ![jobPid, toolPid].includes(pid));
   /** @type {{ pid: number, parent: number, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string }[]} */
   const descendants = child ? [{ pid: 4102, parent: toolPid, ...child },
     ...(child.grandchild ? [{ ...child.grandchild, pid: 4104, parent: Number(child.grandchild.ppid ?? 4102) }] : [])] : [];
   for (const { pid, parent, cwd, cwdError, cwdErrorAfter, cwdErrorFirst } of descendants) {
     rows.push({ pid, parent, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
-      ...(cwdError ? { cwdError } : { cwd: cwd ?? processDir }), ...(cwdErrorAfter ? { cwdErrorAfter } : {}), ...(cwdErrorFirst ? { cwdErrorFirst } : {}) });
+      ...(cwdError ? { cwdError } : { cwd: cwd ?? processDir }), ...(cwdErrorAfter ? { cwdErrorAfter } : {}), ...(cwdErrorFirst ? { cwdErrorFirst } : {}), ...restingFiles() });
   }
   if (wait) rows.push({ pid: waitPid, parent: holderPid, group: waitPid, fg: waitPid, tty: 'pts/8', session: waitPid, device: 34824,
-    tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
+    tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv, ...restingFiles() });
   /** @type {CodexJobState} */
-  const codexJob = { root, launchRoot: launchFolder, worktree: checkout, binding, witness, rows };
+  const codexJob = { root, launchRoot: launchFolder, worktree: checkout, binding, witness, rows, tabs };
   if (codex) {
     // Codex starts each helper in its own process group, on its own terminal and session, at the root it was launched at.
     const helper = (pid) => ({ pid, parent: jobPid, group: pid, fg: jobPid, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
@@ -2328,7 +2350,12 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     return stdout;
   };
   const git = gitIn(root);
-  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove ?? (codex ? codexProcessProof().prove : undefined) };
+  // The settled Codex job's own process alone is proven: t5, its bound thread and its Codex home.
+  const proveSettled = ({ native: proven, thread: provenThread, codexHome }) => {
+    if (proven.address !== 't5' || provenThread !== thread || codexHome !== '/fixture/codex-home') throw new Error('not the settled Codex job');
+    return () => {};
+  };
+  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove ?? (codex ? proveSettled : undefined) };
   if (retained) {
     pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
     const world = deliveryWorld(t);
