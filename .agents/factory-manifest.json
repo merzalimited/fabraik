@@ -315,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-recovery.md",
-      "sha256": "67e67385f320ba597b0e1e08b83a3371823104c74d6a58480547a1764de89084"
+      "sha256": "331b3c4f2660a266f8ce83d0ad9c09839e58e035cb81f8e3ac5843b548a8ed4b"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-recovery.md",
-      "sha256": "67e67385f320ba597b0e1e08b83a3371823104c74d6a58480547a1764de89084"
+      "sha256": "331b3c4f2660a266f8ce83d0ad9c09839e58e035cb81f8e3ac5843b548a8ed4b"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",

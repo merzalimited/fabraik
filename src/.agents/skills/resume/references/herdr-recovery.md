@@ -60,7 +60,7 @@ where it is repaired. Callers without a pinned job keep the bullets above.
 ## Retry an evicted entry
 
 A job on [the native queue route](herdr-job.md#deliver-through-the-native-merge-queue) follows this section once
-GitHub's queue and pull request timeline confirm that its recorded entry was evicted.
+GitHub's queue and pull request timeline confirm that its entry was evicted.
 
 Fetch `main` first. Resubmit the same reviewed commit, with no fresh review and no pass spent under the **Repair
 stop** in [repair-stop.md](repair-stop.md), only when all of these hold:
@@ -73,10 +73,10 @@ stop** in [repair-stop.md](repair-stop.md), only when all of these hold:
 - The [route verdict](herdr-job.md#choose-the-delivery-route) prints `queue`.
 - The worklog holds fewer than two such retries for the pull request, whatever its head was.
 
-Before submitting, record the retry's number with the failed run's link and cause in the worklog. Then take steps 4
-and 5 of the native queue route, where the new entry ID, admission receipt and submission time replace the earlier
+Before submitting, record the retry's number with the failed run's link and cause in the worklog. Then take steps 3
+to 5 of the native queue route, where the new entry ID, admission receipt and submission time replace the earlier
 ones. A recorded retry counts as spent once GitHub may have received it. One with no recorded entry ID is first settled
-as **74 means uncertain** there says.
+from GitHub's queue and timeline.
 
 A retry with a code edit, a test change or a rebase returns the pull request to draft and starts again at step 1 of
 the native queue route. It settles fresh review, counted as the **Repair stop** says, and checks, even where a rebase
