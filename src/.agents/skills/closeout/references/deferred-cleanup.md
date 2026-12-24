@@ -101,15 +101,11 @@ there. Use it exactly: the coordinator wake finds a leftover space only by that 
 shell leaves the path as it is, and write a `'` inside it as `'\''`. Give every proof its own new
 space and tab: `spc` and `tb`, each followed by a fresh `node -p "crypto.randomUUID().replaceAll('-', '')"`.
 
-Start every proof from the job's own terminal. Run only a program that ends by itself or has an exit of its own that
-can be typed to it. Use none of these forms, each of which breaks the checks that end a proof or retire the job:
-
-- A proof that opens further proofs, `--no-parent`, `--outlive-parent`, `--keep` or a `herdr-app do` command: the proof
-  may not be the job's own child or may outlive it, so a program can stay running that the job cannot end.
-- `fabraik.role`, `fabraik.card` or a name ending in `-job-<number>` on a proof: the sweep takes it for a second job of
-  the card and holds.
-- A main checkout as `--cwd`: the sweep finds two spaces for the project and holds every job in it.
-- `fabraik.proof` on the job's own terminal: the sweep holds the job as its own live proof.
+Start every proof from the job's own terminal with exactly the command above, adding no option or label: another form
+can leave a program running that the job cannot end, or hold a job's retirement. Do not end the name in
+`-job-<number>`, which the sweep takes for a second job of the card. Run only a program that opens no terminal and
+either ends by itself or has an exit of its own that can be typed to it. For a proof, add no label to the job's own
+terminal: one added while the job delivers stops the delivery.
 
 Write the reply's `address`, the space and tab IDs and how the program ends in the worklog. The launch is confirmed
 only when the reply is readable and its `parent` is `$HC_TERMINAL_ID`. Report an unconfirmed launch and leave its
@@ -136,9 +132,9 @@ to end, leave it open and report it. Take the recorded proofs one at a time:
 After the last recorded proof, check once for the whole worktree: the first read again must show `hidden_finished` 0
 and no row, and `herdr-app ls` no space whose `folder` is the worktree.
 
-Never use `hc kill`, `hc rm` or a close command on a proof: it can end a child or an owner's pane beside it.
-Where a check fails or a row or space remains, send nothing
-more, report it by address or space ID with the reason, and continue closeout. A pane the owner opened beside a proof
+Never use `hc kill` or a close command on a proof, which can end a child or an owner's pane beside it, or `hc rm`,
+which deletes the finished record the owner may still want to read. Where a check fails or a row or space remains, send
+nothing more, report it by address or space ID with the reason, and continue closeout. A pane the owner opened beside a proof
 keeps its tab and space open. The
 [coordinator wake](../../resume/references/herdr-stopped-job.md#verified-coordinator-wake-retirement) holds the job
 while a proof is live.

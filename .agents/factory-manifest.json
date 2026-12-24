@@ -55,7 +55,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/deferred-cleanup.md",
-      "sha256": "b3067e648b76f1ac0a13f65e2713c1940e4cb1c15a50d7a8b265e7d614d0b856"
+      "sha256": "669ba9f5425cfe125c6ecb38156be3b52f6b909808bf409cfa8a3c63a6932136"
     },
     {
       "path": ".agents/skills/closeout/references/direct-route.md",
@@ -735,7 +735,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/deferred-cleanup.md",
-      "sha256": "b3067e648b76f1ac0a13f65e2713c1940e4cb1c15a50d7a8b265e7d614d0b856"
+      "sha256": "669ba9f5425cfe125c6ecb38156be3b52f6b909808bf409cfa8a3c63a6932136"
     },
     {
       "path": ".claude/skills/closeout/references/direct-route.md",
