@@ -155,7 +155,7 @@ Before starting a direct route, the runner checks:
 |---|---|---|
 | The exact registered job checkout | yes | yes |
 | In a hand-started session, the installed handoff hook blocks on failure, and the committed charter, entrypoints and requested model and effort match the integration checkout | yes | yes |
-| In a coordinated job, the verified workflow snapshot supplies the requested charter, model and effort and a handoff hook that blocks on failure, and the integration checkout's Codex hook files are physical files equal to it | yes | yes |
+| In a coordinated job, the verified workflow snapshot supplies the requested charter, model and effort and a handoff hook that blocks on failure, and the integration checkout's hook definition and handoff hook are physical files equal to it | yes | yes |
 | Every MCP server is disabled | yes | yes |
 | `hooks/list` reports the one project handoff hook active and trusted, and the hook runs with its expected behavior | yes | yes |
 | The physical native Codex home and SQLite index pinned | yes | yes |

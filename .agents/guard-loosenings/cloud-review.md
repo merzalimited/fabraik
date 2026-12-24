@@ -59,14 +59,14 @@ workflow snapshot, so a copy in the integration checkout or the job checkout tha
 integration commit, no longer refuses it. The snapshot must be the one the job's Herdr launch names and the canonical,
 unchanged tree of a commit on fetched `origin/main`. The preflight no longer compares the job checkout's own hook
 definition and handoff trampoline with the integration commit, because the review runs neither copy. In their place,
-every shared Codex contract in the integration checkout, its hook definition and trampoline included, must equal the
-snapshot, and the Codex hook files there must be physical files. With no such snapshot no reviewer starts. A session
-with no coordinator mark keeps the comparison with the integration commit, unchanged; one in a Herdr terminal whose
-record cannot be read is refused.
+every shared Codex contract in the integration checkout must hold the snapshot's content, line endings aside, and its
+hook definition and trampoline must be physical files holding the snapshot's exact bytes. With no such snapshot no
+reviewer starts. A session with no coordinator mark keeps the comparison with the integration commit, unchanged; one in
+a Herdr terminal whose record cannot be read is refused.
 
 Guard test:
 
 - `ANTI-REGRESSION: 606 review pair command: a coordinated job's direct-exec review runs on its launch's snapshot after main advances` in `scripts/lib/review-pair.test.mjs`
 - `ANTI-REGRESSION: 606 review pair command: a job whose snapshot is missing, changed, drifted, unreviewed or not its launch's own starts no reviewer` in `scripts/lib/review-pair.test.mjs`
-- `ANTI-REGRESSION: 606 review pair command: a coordinated job's preflight reads its seat and hook definition from the snapshot and holds the root's Codex files to it` in `scripts/lib/review-pair.test.mjs`
+- `ANTI-REGRESSION: 606 review pair command: a coordinated job's preflight reads its seat and hook definition from the snapshot and holds the root's hook definition and handoff hook to it` in `scripts/lib/review-pair.test.mjs`
 - `review pair: real preflight requires trusted hooks and disabled connectors` in `scripts/lib/review-pair.test.mjs`

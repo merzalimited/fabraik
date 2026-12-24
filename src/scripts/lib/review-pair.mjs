@@ -46,7 +46,7 @@ import {
   validateAntigravityResult, validateClaudeResult,
 } from './review-result.mjs';
 import { cardRef } from './tracker.mjs';
-import { CODEX_SHARED_CONTRACTS, REVIEW_WORKFLOW_ROOT_ENV, launchedWorkflow, onReviewedMain, verifyJobPin } from './workflow-pin.mjs';
+import { REVIEW_WORKFLOW_ROOT_ENV, launchedWorkflow, onReviewedMain, verifyJobPin } from './workflow-pin.mjs';
 
 export const REVIEW_PAIR_USAGE =
   'usage: node scripts/review-pair.mjs --issue <n> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
@@ -720,9 +720,9 @@ async function registeredJobCheckout(cwd, issue) {
 /**
  * Verifies the hook, seat charter, handoff entrypoint, hook adapter and seat settings a reviewer runs on, naming each
  * step's cause through `step` before it runs. With no `workflow` they are the integration checkout's committed copies.
- * With one, the hook and seat are its snapshot's, every Codex file the integration checkout loads must equal it, and the
- * adapter needs no step, because the caller verified the whole snapshot. `reportedHook` is the hook command Codex on
- * `platform` reports.
+ * With one, the hook and seat are its snapshot's and the integration checkout's hook definition and handoff hook must
+ * equal it. The adapter and the other shared files need no step, because the caller verified the whole snapshot and its
+ * drift. `reportedHook` is the hook command Codex on `platform` reports.
  * @param {{ root: string, cwd: string, seat: string, requested: ReturnType<typeof seatSettings>, platform: NodeJS.Platform,
  *   trustArgs: readonly string[], workflow: ReviewWorkflow | null }} input @param {(cause: string) => void} step
  */
@@ -743,12 +743,11 @@ function verifyInstalledReviewer({ root, cwd, seat, requested, platform, trustAr
   if (name !== seat || sandbox !== 'read-only' || typeof charter !== 'string' || !charter.trim()) throw new Error();
   verifyDirectHookTrustArgs(trustArgs, root, parse);
 
-  step('the installed handoff hook entrypoint could not be read or differs from the trusted integration commit');
   if (workflow) {
-    for (const path of CODEX_SHARED_CONTRACTS) {
-      if (path.startsWith('.codex/') && path !== CODEX_HOOKS) verifyPinnedEntrypoint(root, workflow.root, path);
-    }
+    step("the integration checkout's handoff hook entrypoint could not be read or differs from the verified workflow snapshot");
+    verifyPinnedEntrypoint(root, workflow.root, HANDOFF_ENTRYPOINT);
   } else {
+    step('the installed handoff hook entrypoint could not be read or differs from the trusted integration commit');
     verifyCommittedEntrypoint(root, cwd, HANDOFF_ENTRYPOINT);
 
     step('the installed Codex hook adapter could not be read or differs from the trusted integration commit');
