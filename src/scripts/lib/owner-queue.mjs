@@ -20,7 +20,9 @@
 // body's last line is a `Waiting version:` line, that line names that head and the saved files' identities. A card
 // failing a fact is still a merge item, naming the first fact that failed and the owner's next step. A complete merge item
 // carries `head` and `identity`, the version it was judged on as a waiting line names it, so a deliver menu offers its yes
-// only for the version its job asked about. A merge item carries `reason`, the wait reasons its saved write-up holds, then `on-screen` where fetched main's wait level is on-screen and
+// only for the version its job asked about. It also carries `recommendation`, `lookAt` and `pairs`, the write-up's
+// optional proof lines as `proofLines` reads them, and `changed` and `rest`, its decision card as `changedOf` splits it.
+// A merge item carries `reason`, the wait reasons its saved write-up holds, then `on-screen` where fetched main's wait level is on-screen and
 // the work is on screen, then `settings` where the head changes the settings file past Tier 2 against fetched main with
 // no owner approval at that head, then `show-me-first` where the card carries that label, in the order of `WAIT_REASONS`,
 // semicolon-joined, with `every card waits for you: waitForOwner is always` after them where the level is always; a
@@ -183,6 +185,42 @@ function recordedVersion(number, cardBody) {
   return card === String(number) ? { head, identity } : undefined;
 }
 
+// The forms of the optional proof lines a write-up's Evidence may carry, and the most each records.
+const RECOMMENDATION_LINE = /^Recommendation:(.*)$/;
+const LOOK_AT_LINE = /^Look at:[ \t]*(screenshot-\d+)[ \t]*\|(.*)$/;
+const PAIR_LINE = /^Before and after:[ \t]*(screenshot-\d+)[ \t]*\|[ \t]*(screenshot-\d+)[ \t]*\|(.*)$/;
+const RECOMMENDATION_MAX = 600;
+const NOTE_MAX = 200;
+const LABEL_MAX = 80;
+const PAIRS_MAX = 10;
+
+// What the optional proof lines of the readable write-up `text` record of the saved `screenshots`, read only in its
+// Evidence section above the first collapsed block. A line repeated for its slot, empty, too long or naming no saved
+// screenshot records nothing, and more than PAIRS_MAX pair lines record no pair.
+function proofLines(text, screenshots) {
+  const evidence = text.split(/^## /m).find((section) => section.split(/\r?\n/, 1)[0].trim() === 'Evidence') ?? '';
+  const lines = evidence.split(/^[ \t]*<details\b/im)[0].split(/\r?\n/);
+  const matching = (form) => lines.map((line) => form.exec(line)).filter((match) => match !== null);
+  const unrepeated = (matches, slot) => matches.filter((match) => matches.filter((other) => slot(other) === slot(match)).length === 1);
+  const within = (value, max) => {
+    const words = value.trim();
+    return words !== '' && words.length <= max ? words : undefined;
+  };
+  const names = screenshots.map((name) => name.slice(0, name.lastIndexOf('.')).toLowerCase());
+  const [recommended] = unrepeated(matching(RECOMMENDATION_LINE), () => '');
+  const recommendation = recommended && within(recommended[1], RECOMMENDATION_MAX);
+  const lookAt = names.map(() => null);
+  for (const [, shot, words] of unrepeated(matching(LOOK_AT_LINE), (match) => match[1])) {
+    const at = names.indexOf(shot);
+    if (at >= 0) lookAt[at] = within(words, NOTE_MAX) ?? null;
+  }
+  const paired = matching(PAIR_LINE);
+  const pairs = (paired.length > PAIRS_MAX ? [] : unrepeated(paired, (match) => `${match[1]} ${match[2]}`))
+    .map(([, before, after, words]) => ({ before: names.indexOf(before), after: names.indexOf(after), label: within(words, LABEL_MAX) }))
+    .filter(({ before, after, label }) => before >= 0 && after >= 0 && before !== after && label !== undefined);
+  return { ...recommendation !== undefined && { recommendation }, lookAt, pairs };
+}
+
 // The merge item for a waiting card, complete or naming the first fact of the batch review it fails, and the local
 // proof it was judged on: the job worktree's head and, once the saved write-up passed, the `git hash-object
 // --no-filters` identities of its body.md and then each screenshot in numeric order, comma-separated as a waiting line
@@ -228,11 +266,13 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
   if (card === null) return missing('its saved write-up has no decision card', REOPEN);
   const screenshots = listFolder(folder).filter((name) => SCREENSHOT.test(name)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   // Read as the guard reads it: a "no visual change" line quoted in a fenced code block is not the write-up saying it.
-  const noVisualChange = saysNoVisualChange(readable(writeUp));
+  const text = readable(writeUp);
+  const noVisualChange = saysNoVisualChange(text);
   let complete;
   if (noVisualChange) complete = { ...item, decisionCard: card, visual: 'none' };
   else if (screenshots.length === 0) return missing('its write-up has no screenshot and does not say no visual change', REOPEN);
   else complete = { ...item, decisionCard: card, screenshots: screenshots.map((name) => join(folder, name)) };
+  Object.assign(complete, proofLines(text, noVisualChange ? [] : screenshots), changedOf(card, `card #${number}`));
   const settings = fetchedSettings(worktree);
   const signOffFallback = settings.value && { greptile: settings.value.greptile, head };
   let reviewBody;
@@ -1198,7 +1238,7 @@ const IMG_TAG = /<img\b[^>]*>/gi;
 const IMAGE_OPENER = /!\[[^\]]*\]/;
 // The start of any raw HTML in markdown, a `<` and then a letter, `/`, `!` or `?` (CommonMark 0.31.2, sections 4.6 and
 // 6.6), less a URI autolink, which is a link. Herdr's renderer decodes raw HTML and parses it again, so `changedOf`
-// carries a summary holding it as plain text.
+// carries a part holding it as plain text.
 const RAW_HTML = /<(?![A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>)[A-Za-z/!?]/;
 const ENTITIES = { amp: '&', quot: '"', '#39': '\'', lt: '<', gt: '>' };
 const SHOT_TIMEOUT_MS = 15_000;
@@ -1356,19 +1396,24 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
   }
 }
 
-// Block 1 of the Decision card `decision` as markdown: the paragraphs before the first that opens a later block, less
-// one leading What changes label, or `{ unread }` where nothing is left. Where an image opener or raw HTML is present,
-// which Herdr could draw as an image or as HTML, it is `{ plain }`, the paragraphs as written. `report` has already
-// removed every HTML comment, as GitHub hides them, one written inside a code span included.
-function changedOf(decision, number) {
+// The Decision card `decision` in two parts, which together hold its every paragraph. `changed` is block 1 as
+// markdown: the paragraphs before the first that opens a later block, less one leading What changes label, or
+// `{ unread }`, naming `subject`, where nothing is left. `rest` is the later paragraphs, or every paragraph where
+// `changed` is unread. A part with an image opener or raw HTML, which Herdr could draw as an image or as HTML, is
+// `{ plain }`, its paragraphs as written. Both callers have already removed every HTML comment, as GitHub hides them,
+// one written inside a code span included.
+function changedOf(decision, subject) {
   const paragraphs = decision.split(/\n\s*\n/).map((paragraph) => paragraph.trim());
   const later = paragraphs.findIndex((paragraph) => paragraph.startsWith('![') || LATER_BLOCK.test(paragraph));
-  const kept = paragraphs.slice(0, later < 0 ? paragraphs.length : later)
+  const end = later < 0 ? paragraphs.length : later;
+  const kept = paragraphs.slice(0, end)
     .map((paragraph, at) => (at === 0 ? paragraph.replace(CHANGES_LABEL, '').trim() : paragraph))
     .filter((paragraph) => paragraph !== '');
-  if (kept.length === 0) return { unread: `pull request #${number}'s decision card opens with no summary` };
-  const changed = kept.join('\n\n');
-  return RAW_HTML.test(changed) || IMAGE_OPENER.test(changed) ? { plain: changed } : changed;
+  const drawn = (markdown) => (RAW_HTML.test(markdown) || IMAGE_OPENER.test(markdown) ? { plain: markdown } : markdown);
+  return {
+    changed: kept.length === 0 ? { unread: `${subject}'s decision card opens with no summary` } : drawn(kept.join('\n\n')),
+    rest: drawn(paragraphs.slice(kept.length === 0 ? 0 : end).join('\n\n')),
+  };
 }
 
 // Block 5 of the Decision card `decision`: its Passed:, Failed: and Untested: lines whole, in card order, or `{ unread }`
@@ -1481,7 +1526,7 @@ export async function report({ sha, executor, run, fetch, repositoryName }) {
     sha,
     pull: { number: pull.number, title: pull.title, url: pull.url },
     card: read.card,
-    changed: decision === null ? noCard : changedOf(decision, pull.number),
+    changed: decision === null ? noCard : changedOf(decision, `pull request #${pull.number}`).changed,
     checks: decision === null ? noCard : checksOf(decision, pull.number),
     noScreen,
     ...mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled: repositoryName !== undefined }),

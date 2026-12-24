@@ -256,7 +256,9 @@ For a carried review, keep the `Review carried from:` line and the earlier recor
 
 **Saved write-up.** Before the judgement and any question, every job saves its review folder, `.claude/worklog/job_<card>-review-<head>/`,
 `<head>` being what `git rev-parse HEAD` prints: the filled body as `body.md` and each screenshot its Evidence shows as
-`screenshot-<n>`, keeping its extension. In a Home job the folder is `<home>/.claude/worklog/<name>/job_<card>-review-<head>/`, `<head>` being what
+`screenshot-<n>`, keeping its extension. Its Evidence may also carry the optional `Recommendation:`, `Look at:` and
+`Before and after:` lines, which name the screenshots by those numbers and are written as
+[the template](../../../../.github/pull_request_template.md) says. In a Home job the folder is `<home>/.claude/worklog/<name>/job_<card>-review-<head>/`, `<head>` being what
 `git -C <worktree> rev-parse HEAD` prints; `git hash-object` takes those absolute paths, and the HEAD and
 `git status` checks run as `git -C <worktree>`. A save that fails is a stop. The card is shown from that saved body, and on a
 yes that body is the approved body. A yes holds only for what it was shown from, whose identity is what `git hash-object

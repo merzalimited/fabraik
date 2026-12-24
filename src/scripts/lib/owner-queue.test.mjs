@@ -702,6 +702,7 @@ test('a complete merge item carries the head and identity of the proof it was ju
 
 // The merge item of card 70, claimed here, whose saved write-up holds `evidence` and then `decision` in its collapsed
 // Decision card, with the named screenshots saved beside it.
+/** @param {{ evidence: string, screenshots?: string[], decision?: string }} writeUp */
 const provenMerge = async ({ evidence, screenshots = ['screenshot-1.png', 'screenshot-2.png'], decision = 'A card.' }) => {
   const saved = (name) => join(reviewFolder(70, 'fff70'), name);
   const files = {
@@ -805,6 +806,7 @@ test('a write-up line that is absent, repeated, too long, outside Evidence or na
 
 test('a waiting merge\'s what changed and the rest of its card together lose no paragraph', async () => {
   const later = '**Risk:** Undo: revert the commit.\n\nPassed: lint.\nFailed: none\nUntested: none';
+  /** @type {[string, string, Record<string, unknown>][]} */
   const rows = [
     ['two summary paragraphs before the later blocks', `What changes: The panel is wider.\n\nThe rail keeps its order.\n\n${later}`,
       { changed: 'The panel is wider.\n\nThe rail keeps its order.', rest: later }],

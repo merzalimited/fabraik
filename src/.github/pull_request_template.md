@@ -34,6 +34,16 @@ On completion, replace the pending line with one of these and keep it permanentl
 Run-before-merge: Windows comparison | passed | 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e | https://github.com/example/project/actions/runs/123
 Run-before-merge: Windows comparison | failed | 5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e5ca1ab1e | https://github.com/example/project/actions/runs/123
 ```
+
+This section may also carry three optional lines, which the owner's queue records from the saved write-up. No check or merge judgement reads them.
+
+```text title="Optional proof lines"
+Recommendation: <one or two sentences>
+Look at: screenshot-<n> | <what to look at>
+Before and after: screenshot-<n> | screenshot-<m> | <label>
+```
+
+Write each unindented and visible, above this section's first collapsed block and outside comments and fences. `screenshot-<n>` and `screenshot-<m>` are screenshots saved beside the write-up, so a write-up saying no visual change records only a recommendation. A recommendation over 600 characters, a note on what to look at over 200 or a label over 80 is not recorded. Two recommendations, two notes for one screenshot or two pairs naming the same before and after record none of those lines. A line naming a screenshot that is not saved, or the same one twice in a pair, records nothing. More than 10 pair lines record no pairs.
 -->
 
 - **Before:**
