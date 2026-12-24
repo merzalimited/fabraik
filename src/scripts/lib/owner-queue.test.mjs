@@ -280,6 +280,10 @@ test('an awaiting card with a saved write-up becomes a merge item', async () => 
       category: 'merge',
       decisionCard: 'The panel now lists what waits on you.\n\n**Risk:** Undo: revert the commit.',
       screenshots: [join(reviewFolder(7, 'aaa7'), 'screenshot-2.png'), join(reviewFolder(7, 'aaa7'), 'screenshot-10.jpg')],
+      lookAt: [null, null],
+      pairs: [],
+      changed: 'The panel now lists what waits on you.',
+      rest: '**Risk:** Undo: revert the commit.',
       head: 'aaa7',
       identity: ids(7, 'aaa7', ['body.md', 'screenshot-2.png', 'screenshot-10.jpg']),
     },
@@ -289,6 +293,10 @@ test('an awaiting card with a saved write-up becomes a merge item', async () => 
       category: 'merge',
       decisionCard: 'The collector now reads the board once.',
       visual: 'none',
+      lookAt: [],
+      pairs: [],
+      changed: 'The collector now reads the board once.',
+      rest: '',
       head: 'bbb12',
       identity: ids(12, 'bbb12', ['body.md']),
     },
@@ -410,7 +418,8 @@ test('an Evidence line that reads exactly No visual change. still counts as no v
   const { document } = await read({ page, details, jobs: { 65: 'eee65' }, files });
 
   assert.deepEqual(shown(document.items), [
-    { card: 65, title: 'Exactly no visual change', category: 'merge', decisionCard: 'A card.', visual: 'none', head: 'eee65', identity: ids(65, 'eee65', ['body.md']) },
+    { card: 65, title: 'Exactly no visual change', category: 'merge', decisionCard: 'A card.', visual: 'none', lookAt: [], pairs: [], changed: 'A card.', rest: '',
+      head: 'eee65', identity: ids(65, 'eee65', ['body.md']) },
   ]);
 });
 
@@ -650,7 +659,7 @@ test('a merge item is missing only where its card ends with a waiting version th
   };
   const complete = {
     card: 66, title: 'A waiting card', category: 'merge', decisionCard: 'A card.', screenshots: [join(reviewFolder(66, head), 'screenshot-1.png')],
-    head, identity: ids(66, head, names),
+    lookAt: [null], pairs: [], changed: 'A card.', rest: '', head, identity: ids(66, head, names),
   };
   const missing = { card: 66, title: 'A waiting card', category: 'merge', missing: NO_WAITING_VERSION };
   const rows = [
@@ -689,6 +698,134 @@ test('a complete merge item carries the head and identity of the proof it was ju
     assert.equal(item.missing, undefined, `the merge is complete: ${JSON.stringify(item)}`);
     assert.deepEqual({ head: item.head, identity: item.identity }, { head, identity: ids(67, head, names) }, `its proof, under the card body ${JSON.stringify(body)}`);
   }
+});
+
+// The merge item of card 70, claimed here, whose saved write-up holds `evidence` and then `decision` in its collapsed
+// Decision card, with the named screenshots saved beside it.
+const provenMerge = async ({ evidence, screenshots = ['screenshot-1.png', 'screenshot-2.png'], decision = 'A card.' }) => {
+  const saved = (name) => join(reviewFolder(70, 'fff70'), name);
+  const files = {
+    [saved('body.md')]: `## Evidence\n\n${evidence}\n\n<details>\n\n<summary>Decision card</summary>\n\n${decision}\n\n</details>\n${CLEAR_PROOF}`,
+    ...Object.fromEntries(screenshots.map((name) => [saved(name), ''])),
+  };
+  const page = leanBoardPage([card(70, 'A card with proof lines', 'Awaiting push')]);
+  const details = { i70: detail(70, '', ['Claim: machine-a, Claude Code, 2026-11-02T09:00Z']) };
+  const { document } = await read({ page, details, jobs: { 70: 'fff70' }, files });
+  return shown(document.items)[0];
+};
+
+// What an item records from its write-up's optional lines; `recommendation` is a key only where the item has one.
+const proofLines = (item) => ({
+  missing: item.missing,
+  ...'recommendation' in item && { recommendation: item.recommendation },
+  lookAt: item.lookAt,
+  pairs: item.pairs,
+});
+
+test('a waiting merge carries the recommendation, what to look at and pairs its write-up records', async () => {
+  const item = await provenMerge({
+    screenshots: ['screenshot-2.png', 'screenshot-3.jpg', 'screenshot-10.webp', 'screenshot-11.gif'],
+    evidence: [
+      'Before: a narrow card. After: three columns.',
+      '',
+      'Recommendation: Release it. The drive passed in all three themes.',
+      'Look at: screenshot-10 | The footer stays pinned',
+      'Look at: screenshot-2 | The rail order',
+      'Before and after: screenshot-2 | screenshot-10 | Decisions width',
+      'Before and after: screenshot-11 | screenshot-3 | Rail card',
+    ].join('\n'),
+  });
+
+  assert.deepEqual(proofLines(item), {
+    missing: undefined,
+    recommendation: 'Release it. The drive passed in all three themes.',
+    lookAt: ['The rail order', null, 'The footer stays pinned', null],
+    pairs: [{ before: 0, after: 2, label: 'Decisions width' }, { before: 3, after: 1, label: 'Rail card' }],
+  });
+});
+
+test('a write-up line that is absent, repeated, too long, outside Evidence or names no saved screenshot is not recorded and leaves the merge complete', async () => {
+  const three = ['screenshot-1.png', 'screenshot-2.png', 'screenshot-3.png'];
+  const four = [...three, 'screenshot-4.png'];
+  const pairLine = (before, after, label) => `Before and after: screenshot-${before} | screenshot-${after} | ${label}`;
+  // Eleven ordered pairs of four screenshots, no two alike.
+  const elevenPairs = [[1, 2], [1, 3], [1, 4], [2, 1], [2, 3], [2, 4], [3, 1], [3, 2], [3, 4], [4, 1], [4, 2]]
+    .map(([before, after]) => pairLine(before, after, `View ${before} to ${after}`));
+  const tenRecorded = [
+    { before: 0, after: 1, label: 'View 1 to 2' }, { before: 0, after: 2, label: 'View 1 to 3' },
+    { before: 0, after: 3, label: 'View 1 to 4' }, { before: 1, after: 0, label: 'View 2 to 1' },
+    { before: 1, after: 2, label: 'View 2 to 3' }, { before: 1, after: 3, label: 'View 2 to 4' },
+    { before: 2, after: 0, label: 'View 3 to 1' }, { before: 2, after: 1, label: 'View 3 to 2' },
+    { before: 2, after: 3, label: 'View 3 to 4' }, { before: 3, after: 0, label: 'View 4 to 1' },
+  ];
+  const release = 'Recommendation: Release it.';
+  /** @type {[string, Parameters<typeof provenMerge>[0], Record<string, unknown>][]} */
+  const rows = [
+    ['no note and no pair line', { evidence: release },
+      { recommendation: 'Release it.', lookAt: [null, null], pairs: [] }],
+    ['a repeated recommendation', { evidence: `${release}\nRecommendation: Hold it.\nLook at: screenshot-1 | First` },
+      { lookAt: ['First', null], pairs: [] }],
+    ['a repeated note for one screenshot', { evidence: `${release}\nLook at: screenshot-1 | One\nLook at: screenshot-1 | Another\nLook at: screenshot-2 | Two` },
+      { recommendation: 'Release it.', lookAt: [null, 'Two'], pairs: [] }],
+    ['a repeated ordered pair under two labels, beside its reverse', { evidence: [pairLine(1, 2, 'Width'), pairLine(1, 2, 'Height'), pairLine(2, 1, 'Reversed')].join('\n') },
+      { lookAt: [null, null], pairs: [{ before: 1, after: 0, label: 'Reversed' }] }],
+    ['unknown and repeated screenshots, beside one screenshot in two pairs', {
+      screenshots: three,
+      evidence: ['Look at: screenshot-9 | Nowhere', 'Look at: screenshot-2 | Two', pairLine(9, 1, 'From nowhere'), pairLine(1, 9, 'To nowhere'),
+        pairLine(2, 2, 'Itself'), pairLine(1, 2, 'Kept'), pairLine(1, 3, 'Also kept')].join('\n'),
+    }, { lookAt: [null, 'Two', null], pairs: [{ before: 0, after: 1, label: 'Kept' }, { before: 0, after: 2, label: 'Also kept' }] }],
+    ['a recommendation of 600 characters', { evidence: `Recommendation: ${'r'.repeat(600)}` },
+      { recommendation: 'r'.repeat(600), lookAt: [null, null], pairs: [] }],
+    ['a recommendation of 601 characters', { evidence: `Recommendation: ${'r'.repeat(601)}\nLook at: screenshot-1 | One` },
+      { lookAt: ['One', null], pairs: [] }],
+    ['notes of 200 and 201 characters', { evidence: `Look at: screenshot-1 | ${'n'.repeat(200)}\nLook at: screenshot-2 | ${'n'.repeat(201)}` },
+      { lookAt: ['n'.repeat(200), null], pairs: [] }],
+    ['labels of 80 and 81 characters', { evidence: `${pairLine(1, 2, 'l'.repeat(80))}\n${pairLine(2, 1, 'l'.repeat(81))}` },
+      { lookAt: [null, null], pairs: [{ before: 0, after: 1, label: 'l'.repeat(80) }] }],
+    ['ten pair lines', { screenshots: four, evidence: elevenPairs.slice(0, 10).join('\n') },
+      { lookAt: [null, null, null, null], pairs: tenRecorded }],
+    ['eleven pair lines', { screenshots: four, evidence: [release, ...elevenPairs].join('\n') },
+      { recommendation: 'Release it.', lookAt: [null, null, null, null], pairs: [] }],
+    ['lines in another section', { evidence: `${release}\n\n## Notes\n\nRecommendation: Hold it.\nLook at: screenshot-1 | Elsewhere\n${pairLine(1, 2, 'Elsewhere')}` },
+      { recommendation: 'Release it.', lookAt: [null, null], pairs: [] }],
+    ['lines inside a collapsed block', {
+      evidence: `Look at: screenshot-1 | Shown\n\n<details>\n\nRecommendation: Folded.\nLook at: screenshot-2 | Folded\n${pairLine(1, 2, 'Folded')}\n\n</details>`,
+    }, { lookAt: ['Shown', null], pairs: [] }],
+    ['lines inside a comment and a fence', {
+      evidence: `${release}\n\n<!--\nLook at: screenshot-2 | Commented\n-->\n\n\`\`\`\nRecommendation: Fenced.\nLook at: screenshot-1 | Fenced\n\`\`\``,
+    }, { recommendation: 'Release it.', lookAt: [null, null], pairs: [] }],
+    ['a note on a write-up with no screenshot', { screenshots: [], evidence: `No visual change.\n\n${release}\nLook at: screenshot-1 | Nothing saved` },
+      { recommendation: 'Release it.', lookAt: [], pairs: [] }],
+  ];
+
+  const observed = await Promise.all(rows.map(async ([row, writeUp]) => ({ row, ...proofLines(await provenMerge(writeUp)) })));
+
+  assert.deepEqual(observed, rows.map(([row, , recorded]) => ({ row, missing: undefined, ...recorded })));
+});
+
+test('a waiting merge\'s what changed and the rest of its card together lose no paragraph', async () => {
+  const later = '**Risk:** Undo: revert the commit.\n\nPassed: lint.\nFailed: none\nUntested: none';
+  const rows = [
+    ['two summary paragraphs before the later blocks', `What changes: The panel is wider.\n\nThe rail keeps its order.\n\n${later}`,
+      { changed: 'The panel is wider.\n\nThe rail keeps its order.', rest: later }],
+    ['a summary alone', 'The panel is wider.',
+      { changed: 'The panel is wider.', rest: '' }],
+    ['an image among the later paragraphs', 'The panel is wider.\n\n![screenshot-1](screenshot-1.png)\n\n**Risk:** none.',
+      { changed: 'The panel is wider.', rest: { plain: '![screenshot-1](screenshot-1.png)\n\n**Risk:** none.' } }],
+    ['raw HTML among the later paragraphs', 'The panel is wider.\n\nRisk: a <b>bold</b> claim.',
+      { changed: 'The panel is wider.', rest: { plain: 'Risk: a <b>bold</b> claim.' } }],
+    ['raw HTML in the summary', 'The panel is <b>wider</b>.\n\n**Risk:** none.',
+      { changed: { plain: 'The panel is <b>wider</b>.' }, rest: '**Risk:** none.' }],
+    ['no summary before the first later block', '**Risk:** none.\n\nReach: the panel.',
+      { changed: { unread: 'card #70\'s decision card opens with no summary' }, rest: '**Risk:** none.\n\nReach: the panel.' }],
+  ];
+
+  const observed = await Promise.all(rows.map(async ([row, decision]) => {
+    const { missing, changed, rest } = await provenMerge({ evidence: 'No visual change.', screenshots: [], decision });
+    return { row, missing, changed, rest };
+  }));
+
+  assert.deepEqual(observed, rows.map(([row, , parts]) => ({ row, missing: undefined, ...parts })));
 });
 
 // The board the collector shows beside its queue, expected as written by hand: each open card in the order the board
@@ -1527,9 +1664,10 @@ test('ANTI-REGRESSION: a held merge names each reason its saved write-up holds, 
   const mergesOf = (document) => shown(document.items).filter((item) => item.category === 'merge' && item.card >= 8);
   const held = (number, reason) => ({
     card: number, title: `A merge ${number}`, category: 'merge', decisionCard: `Card ${number} waits.`, visual: 'none', reason,
+    lookAt: [], pairs: [], changed: `Card ${number} waits.`, rest: '',
     head: `held${number}`, identity: ids(number, `held${number}`, ['body.md']),
   });
-  const proof8 = { head: H8, identity: ids(8, H8, ['body.md']) };
+  const proof8 = { lookAt: [], pairs: [], changed: 'Card 8 reads once.', rest: '', head: H8, identity: ids(8, H8, ['body.md']) };
   const everyCardWaits = 'every card waits for you: waitForOwner is always';
   const outsideHerdr = (holds) => `outside a Herdr job also: ${holds}`;
 
@@ -1589,7 +1727,7 @@ test('ANTI-REGRESSION: a merge card carrying show-me-first waits naming it, and 
   const { document } = await collectModel(model(level('when-needed'), [8]));
   assert.deepEqual(shown(document.items).find((item) => item.card === 8),
     { card: 8, title: 'A merge with no visual change', category: 'merge', decisionCard: 'Card 8 reads once.', visual: 'none', reason: 'show-me-first',
-      head: H8, identity: ids(8, H8, ['body.md']) });
+      lookAt: [], pairs: [], changed: 'Card 8 reads once.', rest: '', head: H8, identity: ids(8, H8, ['body.md']) });
   assert.equal(reasonOf(document, 7), undefined, 'a card without the label is not held by it');
   assert.equal(reasonOf((await collectModel(model(level('when-needed')))).document, 8), undefined);
   assert.equal(reasonOf((await collectModel(model(level('always'), [8]))).document, 8), `show-me-first; ${outsideHerdr(everyCardWaits)}`);
@@ -1660,7 +1798,8 @@ test('an In review card carrying show-me-first whose open pull request and settl
 
   assert.deepEqual(shown(document.items).filter((item) => [7, 10].includes(item.card)), [
     { card: 7, title: 'A draft in review', category: 'merge', column: 'In review', decisionCard: 'Card 7 ships the panel.',
-      screenshots: [join(reviewFolder(7, H7), 'screenshot-1.png')], reason: 'show-me-first', head: H7, identity: ids(7, H7, ['body.md', 'screenshot-1.png']) },
+      screenshots: [join(reviewFolder(7, H7), 'screenshot-1.png')], lookAt: [null], pairs: [], changed: 'Card 7 ships the panel.', rest: '',
+      reason: 'show-me-first', head: H7, identity: ids(7, H7, ['body.md', 'screenshot-1.png']) },
   ]);
 
   const { executor, writes } = inReviewExec(model, bothPulls);
@@ -1763,7 +1902,8 @@ test('ANTI-REGRESSION: a merge item whose settings change past Tier 2 is unappro
 
   const { document } = await read({ page, other, jobs: heads, files, run });
 
-  const item = (number, title) => ({ card: number, title, category: 'merge', decisionCard: 'A card.', visual: 'none', head: heads[number], identity: ids(number, heads[number], ['body.md']) });
+  const item = (number, title) => ({ card: number, title, category: 'merge', decisionCard: 'A card.', visual: 'none', lookAt: [], pairs: [], changed: 'A card.', rest: '',
+    head: heads[number], identity: ids(number, heads[number], ['body.md']) });
   assert.deepEqual(shown(document.items), [
     { ...item(275, 'A settings change past Tier 2'), reason: 'settings' },
     item(276, 'A Tier 2 settings tightening'),
