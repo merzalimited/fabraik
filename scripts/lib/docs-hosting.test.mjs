@@ -167,7 +167,7 @@ test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in 
   assert.deepEqual(catalog.outputs, { published: '${{ steps.catalog.outputs.published }}' });
   assert.deepEqual(catalog.steps, [
     { uses: checkout, with: { ref: 'main', 'persist-credentials': false } },
-    { uses: setupNode, with: { 'node-version': '26.13.1' } },
+    { uses: setupNode, with: { 'node-version': '26.15.1' } },
     { run: 'node scripts/gates/candidate.mjs here' },
     { id: 'catalog', run: 'node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"', env: { GH_TOKEN: '${{ github.token }}' } },
   ]);
@@ -186,7 +186,7 @@ test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in 
     {
       uses: setupNode,
       with: {
-        'node-version': '26.13.1', cache: 'npm',
+        'node-version': '26.15.1', cache: 'npm',
         'cache-dependency-path': 'src/docs-site/package-lock.json',
       },
     },
@@ -219,7 +219,7 @@ test('ANTI-REGRESSION: documentation deployment runs only for pushes to main in 
   assert.equal(deploy['timeout-minutes'], 15);
   assert.equal(deploy.steps.length, 5);
   assert.deepEqual(deploy.steps.slice(1, 4), [
-    { uses: setupNode, with: { 'node-version': '26.13.1' } },
+    { uses: setupNode, with: { 'node-version': '26.15.1' } },
     {
       uses: 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333',
       // The artifact holds docs-site/build and _releases, extracted apart from the folder the token-holding step runs in.

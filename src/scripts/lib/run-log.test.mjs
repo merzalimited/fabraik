@@ -1437,7 +1437,7 @@ else {
   });
 });
 
-// A test:pass or test:fail event in Node's v26.13.1 shape; a test body's event carries entryFile.
+// A test:pass or test:fail event in Node's v26.15.1 shape; a test body's event carries entryFile.
 /** @param {string} type @param {unknown} name @param {{ nesting?: number, file?: string, error?: Error, skip?: boolean | string, todo?: boolean | string }} [options] */
 function testEvent(type, name, { nesting = 0, file = '/repo/a.test.mjs', error, ...flags } = {}) {
   const details = { duration_ms: 1, type: 'test', ...(error ? { error } : {}) };

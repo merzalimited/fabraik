@@ -18,7 +18,7 @@ In this tutorial you:
 
 Before you begin, you need:
 
-- Node.js 26.13.1 or later, Git, and the GitHub command-line tool, `gh`. On Windows, use Git for Windows and native
+- Node.js 26.15.1 or later, Git, and the GitHub command-line tool, `gh`. On Windows, use Git for Windows and native
   PowerShell.
 - A Git author name and email. Without them, Git refuses your first commit with `Author identity unknown`. To set
   them, run these commands with your own name in place of `{{NAME}}` and your email in place of `{{EMAIL}}`:
@@ -54,7 +54,7 @@ For a release the public site's [Releases menu](HTML-RENDERING.md#release-addres
    gh auth status --hostname github.com
    ```
 
-   Each tool prints its version, and Node.js must report 26.13.1 or later. The last command reports whether you are
+   Each tool prints its version, and Node.js must report 26.15.1 or later. The last command reports whether you are
    signed in to `github.com`. If you are not, run `gh auth login --hostname github.com` and complete its prompts.
 
 2. Give `gh` the `project` scope, which init needs to create your board. The status command of step 1 prints a

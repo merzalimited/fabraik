@@ -18,11 +18,11 @@ or merge group that `reach` reports `suites=inert` or `suites=notes`, as [Which 
 where](TESTING-STRATEGY.md#6-which-suites-run-where) says, including its limit for a candidate that edits a workflow. It
 also skips the Windows jobs on a pull request whose base is `main` and whose every changed path is on the skip list of
 its `reach` job; any other merge group always requires Windows. Each platform runs in two shard jobs that together run
-all five samples with Node.js 26.13.1. The workflow requires all fifteen combinations for any other pull request and for
+all five samples with Node.js 26.15.1. The workflow requires all fifteen combinations for any other pull request and for
 every other merge group.
 
-The table describes configured coverage, not results from a particular run. The declared Node.js 26.13.1 minimum and the
-configured Node.js 26.13.1 version do not themselves establish successful execution. Observed results come from the
+The table describes configured coverage, not results from a particular run. The declared Node.js 26.15.1 minimum and the
+configured Node.js 26.15.1 version do not themselves establish successful execution. Observed results come from the
 source-specific run diagnostics and continuous integration (CI) receipts.
 
 | Sample | Runtime selection | Greptile | Herdr | Linux (selected native runner) | macOS (selected native runner) | Windows (selected native runner) |

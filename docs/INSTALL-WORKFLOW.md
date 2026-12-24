@@ -21,7 +21,7 @@ Use GitHub on `github.com`, which the board, checks and release commands depend 
 
 - The target is the root of a git work tree, and its default branch, `main`, already exists on the remote. The
   installed pre-push hook refuses a push that creates `main`.
-- Node.js 26.13.1 or later is the declared minimum for the command and installed checks. The
+- Node.js 26.15.1 or later is the declared minimum for the command and installed checks. The
   [installation matrix](INSTALL-EVIDENCE.md#installation-matrix-and-evidence) distinguishes that floor from exercised
   versions.
 - Git and a Portable Operating System Interface (POSIX) shell, `sh`, are available. On native Windows, Git for Windows
@@ -390,7 +390,7 @@ A worker machine is a second machine, connected through Herdr, that holds its ow
 `check-worker` reports whether it is ready for that project's Claude Code jobs. It only reads: it starts no job and
 changes no board, and it runs no script from the worker's clones.
 
-Both machines must run Linux or macOS and need Git 2.45 or later. The worker also needs Node.js 26.13.1 or later, the
+Both machines must run Linux or macOS and need Git 2.45 or later. The worker also needs Node.js 26.15.1 or later, the
 GitHub CLI and Claude Code. A prerelease of the lowest version does not count. Run this at the home root on the
 coordinating machine:
 

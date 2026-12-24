@@ -2,7 +2,7 @@
   "name": "fabraik",
   "private": true,
   "engines": {
-    "node": ">=26.13.1"
+    "node": ">=26.15.1"
   },
   "scripts": {
     "compose": "node scripts/gates/candidate.mjs here",

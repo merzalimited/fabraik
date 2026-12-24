@@ -31,7 +31,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
       - id: catalog
         run: node docs-site/release-catalog.mjs >> "$GITHUB_OUTPUT"
         env:
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
           cache: npm
           # Only the site's own lockfile, so a repository without a root lockfile still restores the cache.
           cache-dependency-path: docs-site/package-lock.json

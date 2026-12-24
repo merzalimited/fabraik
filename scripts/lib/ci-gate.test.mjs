@@ -596,7 +596,7 @@ test('ANTI-REGRESSION: the Mac key runs only the lifecycle commands', macosSkip,
 
 test('ANTI-REGRESSION: the Windows golden preparation retains its reviewed inputs', () => {
   for (const [path, expected] of [
-    ['.github/ci-runner/windows/provision.ps1', '8ad9dca39255a7266da2eff6d46cbacd1e2bb66d29cec65f2ab530fba9e9a674'],
+    ['.github/ci-runner/windows/provision.ps1', '39636a2a89b4b58528a94ee88b9de99f1f17768f825ac7499947f9eeeb457669'],
     ['.github/ci-runner/windows/run-job.ps1', '9cbc3560ad441a8a7125c02918fc5447b9675bca0d6773fe808646bdcd9516a4'],
     ['.github/ci-runner/windows/install.bat', 'ccb486b2bc21381b9e9a92033f5e8c0188f1c4adf536c8fcd3eadd96518772c0'],
     ['.github/ci-runner/windows/.gitattributes', '6e8f93fd2f46dd3dfc57332c5d633da0b2de8a889d21843fb226b76158bb2c7c'],
@@ -695,10 +695,24 @@ test('ANTI-REGRESSION: no suite job or suite step masks a failure with continue-
   }
 });
 
-test('the quality job selects Node 26.13.1', () => {
+test('the quality job selects Node 26.15.1', () => {
   for (const name of QUALITY_SHARDS) {
     const node = job(name).steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
-    assert.equal(node.with['node-version'], '26.13.1', name);
+    assert.equal(node.with['node-version'], '26.15.1', name);
+  }
+});
+
+// new behaviour: every Node.js setup step, in each workflow folder and the starter, is pinned, not only the quality lane's.
+test('every setup-node step in the repository, shared and starter workflows selects Node 26.15.1', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  for (const source of ['.github/workflows', 'src/.github/workflows', 'starter']) {
+    const files = source === 'starter' ? [[source, STARTER_WORKFLOW]] : readdirSync(join(root, source))
+      .map((file) => [`${source}/${file}`, readFileSync(join(root, source, file), 'utf8')]);
+    const steps = files.flatMap(([file, text]) => Object.entries(load(text).jobs).flatMap(([name, lane]) => (lane.steps ?? [])
+      .filter((step) => step.uses?.startsWith('actions/setup-node@'))
+      .map((step) => ({ step, label: `${file} ${name}` }))));
+    assert.ok(steps.length > 0, `${source} has no setup-node step`);
+    for (const { step, label } of steps) assert.strictEqual(step.with['node-version'], '26.15.1', label);
   }
 });
 
@@ -779,7 +793,7 @@ test('quality runs package.json test:scripts in exactly two native shards with p
     assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
     assert.deepEqual(lane.steps.slice(0, 5), [
       { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-tags': true, 'persist-credentials': false } },
-      { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+      { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.15.1' } },
       { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs' },
       { run: 'node scripts/gates/candidate.mjs here' },
       { run: 'npm ci' },
@@ -1240,7 +1254,7 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   // The trial step's script is executed by the docs_check trial test, so only its type is pinned here.
   assert.deepEqual(docsCheck.steps.map((step) => (step.name === TRIAL_STEP ? { ...step, run: typeof step.run } : step)), [
     { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-depth': 0, 'persist-credentials': false } },
-    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.15.1' } },
     { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
     { run: 'npm run tree:lint:docs' },
@@ -2243,7 +2257,7 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
     assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
     assert.equal(checkout.with['persist-credentials'], false);
     assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
-    assert.equal(node.with['node-version'], '26.13.1');
+    assert.equal(node.with['node-version'], '26.15.1');
     assert.deepEqual(compose, { run: 'node scripts/gates/candidate.mjs here' }, name);
     // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
     assert.deepEqual(installedSuite, INSTALLED_SUITE, name);
