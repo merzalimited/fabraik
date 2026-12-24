@@ -427,7 +427,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "bcb04024a901c1e9b3e6b534613a6d8b0b2429dac14a61d1c7ec6bef59bcb440"
+      "sha256": "5579b09c8014768e16535b278e35761018409c7a67fccfd2a27bf1b44af4c60e"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -1107,7 +1107,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "bcb04024a901c1e9b3e6b534613a6d8b0b2429dac14a61d1c7ec6bef59bcb440"
+      "sha256": "5579b09c8014768e16535b278e35761018409c7a67fccfd2a27bf1b44af4c60e"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "2e14b9a99f5df08a938edf0d9a377a39d85bd3fa1d85fab1654abe9d7c92e855"
+      "sha256": "8e9e2f50699cbb12002871fb347bb8f4b7f6f89cee2363d7da229d507446b624"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",

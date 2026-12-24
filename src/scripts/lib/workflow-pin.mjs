@@ -47,9 +47,11 @@ export const CODEX_SHARED_CONTRACTS = [
   '.codex/hooks/check-builder-handoff.mjs',
   '.codex/hooks/owner-menu.mjs',
   '.codex/hooks/record-factory-dispatch.mjs',
+  '.codex/hooks/verify-green.mjs',
   '.codex/hooks/verify-green.sh',
   PIN_MODULE,
   'scripts/lib/process-inspection.mjs',
+  'scripts/lib/posix-shell.mjs',
   DELIVERY_LANE_CONTRACT,
 ];
 /** @typedef {'claude' | 'codex'} JobRuntime */
@@ -663,15 +665,15 @@ export function terminalJobRuntime({ env, cwd }) {
 /**
  * What Herdr's live record of this terminal says of its launch, for either runtime: whether its launch words or labels
  * mark a coordinated job, and the workflow root it names, undefined unless exactly one word names one. Returns undefined
- * where the record cannot be read or holds no launch words.
+ * where the record cannot be read or its launch words are not a nonempty list of strings.
  * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
  * @returns {{ coordinated: boolean, root: string | undefined } | undefined}
  */
 export function launchedWorkflow({ env, cwd }) {
   const record = liveTerminal(env.HC_TERMINAL_ID, cwd, env);
-  if (!Array.isArray(record?.argv)) return undefined;
+  if (!Array.isArray(record?.argv) || record.argv.length === 0 || !record.argv.every((word) => typeof word === 'string')) return undefined;
   const mark = 'FABRAIK_WORKFLOW_ROOT=';
-  const roots = record.argv.filter((word) => typeof word === 'string' && word.startsWith(mark)).map((word) => word.slice(mark.length));
+  const roots = record.argv.filter((word) => word.startsWith(mark)).map((word) => word.slice(mark.length));
   return {
     coordinated: record.argv.includes('FABRAIK_COORDINATED_JOB=1') || record.labels?.['fabraik.role'] === 'job',
     root: roots.length === 1 && roots[0] !== '' ? roots[0] : undefined,

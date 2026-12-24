@@ -57,10 +57,12 @@ PR / Card: #606
 On card #606 a coordinated job's direct Codex review takes its reviewer seat and hook adapter from the job's verified
 workflow snapshot, so a copy in the integration checkout or the job checkout that differs from the other, or from the
 integration commit, no longer refuses it. The snapshot must be the one the job's Herdr launch names and the canonical,
-unchanged tree of a commit on fetched `origin/main`. Every shared Codex contract in the integration checkout must equal
-it, and the Codex hook files there must be physical files. With no such snapshot no reviewer starts. A session with no
-coordinator mark keeps the comparison with the integration commit, unchanged; one in a Herdr terminal whose record
-cannot be read is refused.
+unchanged tree of a commit on fetched `origin/main`. The preflight no longer compares the job checkout's own hook
+definition and handoff trampoline with the integration commit, because the review runs neither copy. In their place,
+every shared Codex contract in the integration checkout, its hook definition and trampoline included, must equal the
+snapshot, and the Codex hook files there must be physical files. With no such snapshot no reviewer starts. A session
+with no coordinator mark keeps the comparison with the integration commit, unchanged; one in a Herdr terminal whose
+record cannot be read is refused.
 
 Guard test:
 
