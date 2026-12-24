@@ -1479,7 +1479,8 @@ test("ANTI-REGRESSION: 607 a Codex job's HEAD check is refused with a fixed caus
   hook();
   assertPrivateWitness(witness, bytes, 'the HEAD check in the worktree records the witness');
   rmSync(witness);
-  writeFileSync(witness, `{${sentinel}`, { mode: 0o600 });
+  // No brace: Node's parse error quotes this text, so a refusal that printed the error would show it.
+  writeFileSync(witness, sentinel, { mode: 0o600 });
   const refused = hook({ judge: true });
   // Judged after the admitted calls below, so a failing refusal still shows that each of them passed.
   hook({ toolInput: { command: 'git status --short', workdir: record.worktree.path } });
