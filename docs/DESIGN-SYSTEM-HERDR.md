@@ -137,8 +137,8 @@ between buttons; 8 between the digest's parts; 4 between digest lines, whose own
 padding, a solid button of at least 28 high with 12 horizontal padding, a box at least 28 high with 8 horizontal
 padding, a send control 28 wide with a 14 icon, and the outlined controls' 24 minimum height and width with 8
 horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip, 12 for the fetch
-age, 13 for the solid button, and 17 for the title of a card drawn whole in Decisions. A 360 cap bounds a screenshot's height. The
-window overlay is 0.94 of the window wide and 0.9 high, centred.
+age, 13 for the solid button, and 17 for the title of a card drawn whole in Decisions. A 360 cap bounds a screenshot's height in the Inbox, the side sheet and a merge report. The
+window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightbox](#lightbox) 0.98 of it each way.
 
 | Inbox part | Literals |
 |---|---|
@@ -278,7 +278,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   every item whole. The Inbox draws the waiting menu on its Needs you card, a weekly retro as a Retro card and the receipt as a Handled row under the Handled today line.
 - An item is drawn whole in the Decisions view's reading and proof columns, with no Close control, as [that view](DESIGN-SYSTEM-VIEWS.md#decisions-view) lays them out: the kind chip with "<folder> card <n>"
   beside it, its pull request links and its wait time: "Waiting since 14:02", with the date for another day, "Wait time not recorded" for any item but a waiting menu, or "Wait time unreadable" where the menu's ask time is not a readable past time; then the title, then the item's detail: a merge's decision card as Markdown with its reason and recommendation,
-  and each screenshot at the column's width, at most 360 high, or "No visual change"; a question as plain text; a stop or
+  and its saved proof in [the Proof Viewer](DESIGN-SYSTEM-VIEWS.md#proof-viewer); a question as plain text; a stop or
   failure reason; a suggested card's scope as Markdown under its reason. Below it a pinned footer on `surface`, under
   a border, holds the item's answers. A usage-limit stop has none, so it draws no footer.
   - A handled card is a receipt: the chip in the muted role and, where the answer can be taken back, Undo at the right, on
@@ -335,7 +335,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   A Claude Code job's deliver menu offers "Yes, deliver" in one single-select question and shows "Awaiting your yes".
   Codex and cardless Coordinator questions always use ordinary question controls, even with that label. A choice
   or free text in an ordinary question answers the question alone. A deliver question shows the decision card and
-  screenshots of the merge item of its own project and card as that item shows them, or the muted line "No
+  screenshots of the merge item of its own project and card, in the Inbox and the side sheet each screenshot at the width of
+  its place and at most 360 high or "No visual change" in their place, or the muted line "No
   decision card is shown here for card <n>", which goes on ": its project could not be read: <cause>" where the job's
   project was not read; for a permission prompt the tool and its command or path in one muted line, and, where the panel
   does not show the call whole, the muted line "The panel does not show this call whole, so it cannot allow it: deny it
@@ -412,11 +413,49 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - Motion is the merge sheet's slide, as on the Floor, and a spinner, which turns once every 900 ms on each Running row,
   in a detail well while its decision card is read and while an answer is sent.
 - The Inbox redraws once a minute while Herdr's window shows, so a Running row's duration stays true. That redraw reads
-  nothing.
+  nothing. The one other timer runs while a [Lightbox](#lightbox) is open, in the view beneath it.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. The one exception is the `dim` middle dot
   between the three counts of the views' top bar. Monospace sets only the Inbox's anchors, its header's "Esc" keycap,
-  its permission well, its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts
+  its permission well, [receipts and diffs](#monospace-evidence), its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts
   [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) names.
+
+#### Screenshots
+
+- Only a copy the queue stored is drawn: `fabraik-queue/shots/`, 64 lowercase hexadecimal digits, then `.png`, `.jpg`,
+  `.jpeg`, `.gif` or `.webp`. Any other path shows "This screenshot cannot be shown" in its place, and the screenshots
+  beside it stay.
+- Every screenshot outside the Lightbox is a button that holds the picture. Its outline is 1 `muted`, `foreground` on
+  focus, with a 4 radius, and it is at least 24 by 24. The outline is on the button, never on the picture, since a fitted
+  picture can be smaller than its box. Its accessible name is "Enlarge Screenshot <n>", and a press opens the Lightbox at it.
+- Give a picture a width in logical pixels, never a share of its place, once its place is measured: a share gives it its own
+  pixel height and leaves empty bands. Divide a measured size by the person's zoom before setting it, because Herdr scales
+  the sizes the panel sets and reports measures after scaling.
+
+#### Lightbox
+
+- One dialog, 0.98 of the window each way, on `canvas` with no Herdr frame. It shows the screenshots of one card or one
+  merge report, one at a time, and leaves out any that cannot be shown.
+- Its toolbar is 44 high on `surface` over a `border` edge, 12 at its sides and 8 between its parts: "Screenshot 2 of 3" in
+  13 semibold at the left, then "Fit" and "100%", the arrows and the close control.
+- "Fit" and "100%" are a two-part switch, each part 28 high in a `muted` outline, 4 apart. The current one is on `selected`,
+  and its accessible name ends ", current size".
+- The arrows are 32 square with a 16 chevron, in a `muted` outline, named "Previous screenshot" and "Next screenshot" in
+  their tooltips too. They wrap at each end and are off with one screenshot. The left and right keys do the same.
+- The close control is the shared one with a `muted` outline. Esc and the control close the Lightbox alone.
+- It opens on Fit, which sets only the greatest width and height, so it never enlarges a screenshot. 100% sets no size, so any
+  saved format is drawn at its own, in an area that scrolls both ways. Moving to another screenshot keeps the choice.
+- Herdr does not give the keyboard back to the view beneath a closed dialog. The press that opens the Lightbox starts a
+  150 ms watch for its close, which ends with it or with the view, and gives the keyboard to the control pressed, or to the
+  open sheet or the view where that control is gone.
+
+#### Monospace evidence
+
+- Test receipts and a diff are Herdr's monospace face at 11.5, drawn as plain text: never Markdown, an image or a link.
+- Receipts wrap. A diff does not: it scrolls both ways in an area of a fixed height.
+- In a diff an added line is the text shade of `done`, a removed line that of `blocked` and an "@@" line that of `accent`.
+  Every other line is `muted`, Git's file summary and file headers included. The line's own "+" or "-" says the same
+  without colour.
+- Herdr offers no setting for the face's joined letter pairs, so some pairs draw as one sign.
 
 ### States
 

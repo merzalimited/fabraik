@@ -84,7 +84,8 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
     capture observes. Capture as `<slice>-inbox-marker-failed`. Remove the plain file and move the folder back.
   - Shown: set the phase to after and press "Retry". Once the read ends, the card shows the title, the `show-me-first`
     reason, the decision card and the screenshot in its well, with no "Retry" and no "Read it in Decisions". Capture as
-    `<slice>-inbox-marker-after`.
+    `<slice>-inbox-marker-after`. Press the screenshot: the Lightbox opens at it, as [decisions.md](decisions.md) says, and
+    Escape closes it alone and leaves the Inbox showing, with the keyboard on the screenshot.
   - A merge drawn while the phase is before, a control drawn while the read runs, or "Retry" or "Read it in Decisions"
     still drawn once the card shows, fails the proof.
 - Pull request links (`inbox.pull-link`), where a waiting card's board card has open pull requests: a row under its meta

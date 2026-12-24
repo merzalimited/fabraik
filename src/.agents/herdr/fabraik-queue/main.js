@@ -12,16 +12,18 @@
 // tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
-// clock times, which stay true with no timer. The panel's one timer redraws it each minute while the window shows, for how
-// long each job has run, and reads nothing. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
+// clock times, which stay true with no timer. The panel's minute timer redraws it while the window shows, for how
+// long each job has run, and reads nothing; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
 // a view draws is a button that opens its merge's sheet, which shows at once the report `queue.mjs report`
 // kept in `fabraik-queue/reports/`, in the file its sha and a digest of its repository name, else runs `queue.mjs report` with `<repository>@<sha>`, or joins that run
 // where one is already going; the Board also reads its merges' reports that way in the background after each queue
 // read. A copy opened with the props `{ view: "decisions" }` draws the
-// saved queue as the Decisions view: a rail beside the selected card drawn whole, its text above its pinned answers and its
-// screenshots in a column of their own. The rail lists the waiting cards, all
+// saved queue as the Decisions view: a rail beside the selected card drawn whole, its text above its pinned answers and, in a
+// column of its own, the Proof Viewer: its screenshots, its before and after pairs, its test log and its diff. The last two run
+// `queue.mjs proof` with the card's key, head and write-up identity, once as either is first opened, and are kept in memory
+// only, for the version drawn. The rail lists the waiting cards, all
 // or one project's, in two sections by repository, Holding up work and When you can, then the cards another computer holds,
 // or, under Handled today, the receipts of the day; above both stand the answers that did not reach a Coordinator, whose Open
 // Coordinator runs `queue.mjs open-coordinator` with the project alone, and the releases that did not finish. A Show me first
@@ -41,7 +43,9 @@
 // up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does, adding the place, and on a Ready to build or In progress
 // card, and in that card's Board sheet, a Show me first switch, which runs `queue.mjs show-first` with the card's key and
 // the state pressed, and for off the terminal list, and shows what off did to its job's marker question; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
-// `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "settings" }` draws the
+// `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "lightbox", shots, at }` is the
+// Lightbox, the dialog a press on any screenshot opens: the screenshots of one card or report, one at a time, fitted or at their own size, stepped
+// by its arrows and the left and right keys. It reads nothing, checks each path again, and Esc closes it alone. One opened with `{ view: "settings" }` draws the
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
 // scope to that project; a project's scope edits its seats across its runtimes, and its Save sends every staged seat of the
@@ -65,9 +69,16 @@ import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spa
 // Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once.
 const EXEC_OPTIONS = { timeout: 600000 };
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, leaving bands above and
-// below a wide screenshot; a width in pixels gives it the height its proportions give. A taller one is held to this.
-// The measured width is divided by the zoom: Herdr scales the panel's pixels by it, while the measure reports them after it.
+// below a wide screenshot; a width in pixels gives it the height its proportions give. A taller one in the Inbox, the side
+// sheet or a merge report is held to this.
 const SHOT_MAX_HEIGHT = 360;
+// The one shape of path `queue.mjs` stores a screenshot under, relative to Herdr's folder. A saved path is untrusted, so
+// nothing else is ever drawn.
+const STORED_SHOT = /^fabraik-queue\/shots\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;
+const SHOT_REFUSED = "This screenshot cannot be shown";
+// The shared key a closing Lightbox writes its overlay's id under, which the copy that opened it watches.
+const SHOT_CLOSED = "fabraik-queue.lightbox-closed";
+const SHOT_WATCH_MS = 150;
 const CACHE_FORMAT = 2;
 const MAX_ANSWER = 500;
 // The kit takes an alpha as a last hex pair: 26 is 15 %, a chip's tint on Herdr's own colours.
@@ -199,6 +210,7 @@ const VIEW_TAB_ID = "fabraik-queue-view-tab-";
 const REFRESH = `mods/${PANEL_MOD}/refresh.svg`;
 const VIEW_ICONS = { decisions: `mods/${PANEL_MOD}/inbox.svg`, floor: "mods/workspace-chrome/layers.svg",
   board: "mods/workspace-chrome/panel-left.svg", settings: "mods/workspace-chrome/settings.svg" };
+const LIGHTBOX_ID = "fabraik-queue-lightbox-";
 const FLOOR_ID = "fabraik-queue-floor-";
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
@@ -416,6 +428,7 @@ const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CHEVRON_RIGHT = "mods/workspace-chrome/chevron-right.svg";
 const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
+const CHEVRON_LEFT = "mods/workspace-chrome/chevron-left.svg";
 const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
@@ -491,6 +504,12 @@ function askKind(ask) {
 const monoFace = () => {
   const face = settings().font_family;
   return typeof face === "string" && face !== "" ? face : "JetBrains Mono";
+};
+// The person's zoom. Herdr scales every size the panel sets by it, while a measure reports sizes after it, so a measured
+// side is divided by it before it is set.
+const zoomOf = () => {
+  const { zoom } = settings();
+  return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
 };
 // Digits or a clock time set in the monospace face, inside a line of interface text.
 const monoSpan = (text) => div().font_family(monoFace()).child(text);
@@ -672,7 +691,17 @@ function ghostButton(t, id, label, onClick, disabled = false) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).child(label);
 }
 
-// The one close control of a view header, the side sheet and, `compact`, the inbox header: a ghost control outlined on
+// One part of a switch, or a tab: the current one on `selected` and named as the current `kind`, any other on `rest`.
+function switchPart(t, id, label, kind, current, rest, onClick) {
+  return pressedBy(Button.new(id).flex().items_center().justify_center().rounded(4)
+    .border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground))
+    .text_size(12).font_semibold().text_color(current ? t.foreground : t.muted).bg(current ? t.selected : rest)
+    .accessibility_label(current ? `${label}, current ${kind}` : label), onClick)
+    .when(onClick !== null, (el) => el.cursor_pointer().when(!current, (button) => button.hover((s) => s.bg(t.hover))))
+    .child(label);
+}
+
+// The one close control of a view header, the Lightbox, the side sheet and, `compact`, the inbox header: a ghost control outlined on
 // `surface`, 28 high or 26 where compact, holding the x icon and an "Esc" keycap on `canvas`.
 function closeControl(t, id, label, tooltip, onClick, compact = false) {
   return ghostButton(t, id, h_flex().items_center().gap(5).child(svg(X).size(14).flex_none())
@@ -883,9 +912,42 @@ function mergeBlocks(t, merge) {
   ];
 }
 
-// A complete merge's screenshots, or the line saying it has none to show.
-const mergeShots = (t, merge) => (merge.visual === "none" ? [mutedLine(t, "No visual change")]
-  : merge.screenshots.map((path) => image(path).w_full().max_h(SHOT_MAX_HEIGHT)));
+const isStoredShot = (path) => isText(path) && STORED_SHOT.test(path);
+// A merge's saved screenshots as the Lightbox takes them, each its path and its label.
+const shotsOf = (merge) => (merge.visual === "none" ? [] : merge.screenshots.map((path, at) => ({ path, label: `Screenshot ${at + 1}` })));
+// A screenshot `width` wide, or, before its column is measured, as wide as what holds it.
+const sizedShot = (width) => (picture) => (width === null ? picture.w_full() : picture.w(width));
+// An area of a fixed height that scrolls both ways: Herdr's `overflow_scrollbar()` does not scroll down.
+const scrollBoth = (id) => v_flex().id(id).size_full().items_start().overflow_scroll();
+
+// The Proof Viewer's tabs in order: each one's label, and the subject its lines name.
+const PROOF_TABS = new Map([["shots", { label: "Screenshots", subject: "Screenshots" }], ["pairs", { label: "Before & after", subject: "Before and after pairs" }],
+  ["log", { label: "Test log", subject: "Test receipts" }], ["diff", { label: "Diff", subject: "Diff" }]]);
+// The reader's own words for a write-up with no receipts, which is no failed read.
+const NO_RECEIPTS = "the saved write-up has no test receipts";
+const CHECK_LABELS = ["Passed:", "Failed:", "Untested:"];
+// The check lines of a decision card, whole and in card order, then a line for each label it has none for.
+function checkLines(card) {
+  const lines = (card ?? "").split("\n").map((line) => line.trim()).filter((line) => CHECK_LABELS.some((label) => line.startsWith(label)));
+  return [...lines, ...CHECK_LABELS.filter((label) => !lines.some((line) => line.startsWith(label))).map((label) => `${label} not recorded`)];
+}
+// A diff's text as runs of lines of one role, so that a long one is a few elements: an added or a removed line or a hunk's
+// head, and `plain` for the rest, Git's file summary and headers among it, whose own + and - mark no change.
+function diffRuns(text) {
+  const runs = [];
+  let inHunk = false;
+  for (const line of text.split("\n")) {
+    const head = line.startsWith("@@");
+    if (head) inHunk = true;
+    else if (line.startsWith("diff --git ")) inHunk = false;
+    const role = head ? "hunk" : inHunk && line.startsWith("+") ? "added" : inHunk && line.startsWith("-") ? "removed" : "plain";
+    if (runs.at(-1)?.role === role) runs.at(-1).lines.push(line);
+    else runs.push({ role, lines: [line] });
+  }
+  return runs.map(({ role, lines }) => ({ role, text: lines.join("\n") }));
+}
+const thousands = (count) => String(count).replace(/\B(?=(\d{3})+$)/g, ",");
+const evidence = (text) => div().font_family(monoFace()).text_size(11.5).child(text);
 
 // The one line a closed item shows under its title.
 function summary(item) {
@@ -1061,6 +1123,21 @@ function readReportOutput(stdout) {
     report = undefined;
   }
   return isReport(report) ? { report } : { failure: "the queue printed a report this panel cannot read" };
+}
+
+const isProofPart = (value) => isUnreadField(value) || (isRecord(value) && isText(value.text) && Number.isSafeInteger(value.lines) && Number.isSafeInteger(value.shown));
+// What a run of `queue.mjs proof` gives the Proof Viewer: its two parts, the diff's lines told apart once, or why the panel
+// cannot read it.
+function readProofOutput(stdout) {
+  let proof;
+  try {
+    proof = JSON.parse(stdout);
+  } catch {
+    proof = undefined;
+  }
+  if (proof?.format !== 1 || !isProofPart(proof.receipts) || !isProofPart(proof.diff)) return { failure: "the queue printed a proof this panel cannot read" };
+  const { receipts, diff } = proof;
+  return { receipts, diff: isUnreadField(diff) ? diff : { ...diff, runs: diffRuns(diff.text) } };
 }
 
 // A merge sha the queue reads: the twin of the sha half of queue.mjs's `REPORT_KEY`, so a kept report's file name is only
@@ -1751,6 +1828,9 @@ function young(cache) {
 /** @typedef {any} SettingsPull A pull request of `queue.mjs settings-pulls`, or one just opened; any because it is parsed JSON, which `pullsRead` checks. */
 /** @typedef {{ pulls: SettingsPull[], more: number, failure: string | null, due: boolean }} ProjectPulls A project's settings pull requests as last read: how many more are open, why the latest read failed, and whether a Refresh has asked for another. */
 /** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
+/** @typedef {{ reading?: boolean, failure?: string, receipts?: any, diff?: any }} ProofRead What a `queue.mjs proof` run gave; any because each part is parsed JSON that `isProofPart` checks. */
+/** @typedef {{ key: string, version: string, tab: string, at: number | null, read: ProofRead | null }} Proof The Proof Viewer's state for one card at one version. */
+/** @typedef {{ shots: { path: string, label: string }[], at: number, fit: boolean, box: { width: number, height: number } | null }} Lightbox The Lightbox's state. */
 /** @typedef {any} Handle A focus handle, task or other object Herdr's kit hands the panel, which ships no declarations; any because Herdr's kit has no types. */
 /** @typedef {{ key: string, board: { repository: string }, card: { card: unknown }, from: string | null, rank: unknown, count: number, moves: unknown, places: boolean, at: { x: number, y: number }, pointer: unknown,
  *   over: { column: unknown, bounds: unknown } | null, near: { rank: unknown, bounds: unknown } | null, target: { column: string, before?: unknown, move: unknown } | null }} Drag The Board card being dragged. */
@@ -1759,7 +1839,7 @@ export default class Queue extends View {
   init(_props, cx) {
     this.home = appHome();
     const view = props()?.view;
-    this.view = view === "decisions" || view === "floor" || view === "board" || view === "settings" ? view : "panel";
+    this.view = ["decisions", "floor", "board", "settings", "lightbox"].includes(view) ? view : "panel";
     // The project the Board draws, as its props name it; anything but text names none.
     this.repository = props()?.repository;
     // The overlay this copy is drawn in, or null for the panel in its place in the layout.
@@ -1895,8 +1975,29 @@ export default class Queue extends View {
     this.sheetEntering = false;
     /** @type {string | null} */
     this.floorHovered = null;
-    // The width a merge report's screenshots are drawn at, as their column's last layout measured it; null until then.
+    // The width of a merge report's screenshots and of the Proof Viewer's content, as the last layout of each measured it;
+    // null until then.
+    /** @type {number | null} */
     this.shotWidth = null;
+    /** @type {number | null} */
+    this.proofWidth = null;
+    // What the Proof Viewer shows of the card drawn: its tab, the chosen screenshot (null for the first) and the read of its
+    // test receipts and diff. Another card or version takes a new one, so a late reply lands in the old one and is dropped.
+    /** @type {Proof | null} */
+    this.proof = null;
+    // The screenshot press the keyboard goes back to once its Lightbox closes: its control's id, the handle made for it,
+    // whether the last draw held that control, and the watch of the close.
+    /** @type {{ id: string, handle: Handle, drawn: boolean, watch: { cancel(): void } } | null} */
+    this.shotReturn = null;
+    // The Lightbox's own state: the screenshots it was handed whose path is a stored copy, the one shown, whether it is
+    // fitted to the box, and that box as last measured. Only the Lightbox reads it; another view holds none.
+    /** @type {Lightbox} */
+    this.lightbox = /** @type {Lightbox} */ (/** @type {unknown} */ (null));
+    if (this.view === "lightbox") {
+      const { shots: handed, at } = props();
+      const shots = handed.filter((shot) => isStoredShot(shot.path));
+      this.lightbox = { shots, at: Math.max(0, shots.indexOf(handed[at])), fit: true, box: null };
+    }
     // A merge sheet's report: the count of report runs, so a reply to any but the latest is dropped, and what the latest
     // gave: `{ checking: true }` while it looks for the report the queue kept, `{ reading: true }` while the queue runs,
     // then `{ failure }`, the line saying why it failed, or `{ report }`, the document the queue kept or printed.
@@ -1966,7 +2067,8 @@ export default class Queue extends View {
     // The panel starts by loading the saved queue it finds and reads the tracker only for a review question, Refresh or
     // Retry. A view opening draws a clean read begun under 30 seconds ago, unless its props ask it to read fresh, and
     // otherwise reads the tracker; a read a press began as it loaded, running or ended, answers the opening too.
-    cx.spawn(async (cx) => {
+    // The Lightbox draws only what it was handed.
+    if (this.view !== "lightbox") cx.spawn(async (cx) => {
       await this.load();
       if (this.controlsOpen) this.shortcutFocus = cx.focus_handle();
       cx.notify();
@@ -1998,6 +2100,8 @@ export default class Queue extends View {
     this.closed = true;
     for (const watch of this.watches) watch.cancel();
     this.minute?.cancel();
+    this.shotReturn?.watch.cancel();
+    if (this.view === "lightbox") setShared(SHOT_CLOSED, this.overlay);
   }
 
   // A second request during a read runs after it, to observe a change the first request might have missed.
@@ -3316,7 +3420,9 @@ export default class Queue extends View {
   // Closes this copy's overlay, or, in Settings opened from a Board, replaces it with that Board, its Coordinator controls
   // open; the one keyed overlay is replaced in place, so nothing is closed. The keyboard stays with Herdr, which refuses a
   // focus during render, and the Board gives it to Project settings once it loads.
+  // A Lightbox marks its close for the copy that opened it.
   closeView() {
+    if (this.view === "lightbox") setShared(SHOT_CLOSED, this.overlay);
     if (this.returnsToBoard()) openView("board", this.repository, { controls: true });
     else closeOverlay(this.overlay);
   }
@@ -3412,8 +3518,15 @@ export default class Queue extends View {
   // the Board whose Project settings opened it, or hides the panel, whose drafts Herdr keeps. In Decisions c clears the digest, and j selects the next
   // card of the rail and k the one before, stopping at each end, with no modifier held; none of them acts while an input holds
   // the keyboard, where it is typed text, while the project list is open, or while the sheet is open, which keeps every key
-  // from the view beneath.
+  // from the view beneath. The Lightbox has its own keys: Esc, which goes no further, and left and right.
   keyDown({ key, modifiers }, cx) {
+    if (this.view === "lightbox") {
+      if (key === "escape") {
+        cx.stop_propagation();
+        this.closeView();
+      } else if (key === "left" || key === "right") this.stepShot(key === "left" ? -1 : 1, cx);
+      return;
+    }
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
       else if (this.sheetOpen) this.closeSheet(cx);
@@ -3571,7 +3684,7 @@ export default class Queue extends View {
   // that read runs, or why it shows none; a permission prompt its tool and command, and where the call is not shown whole
   // a line saying so; a plan as Markdown; a single question's text with its options' descriptions (a menu with several
   // questions draws them with its answers).
-  menuDetail(item, t) {
+  menuDetail(item, t, fromSheet = false) {
     if (showsMerge(item)) {
       const state = this.reviewRead(item);
       if (state === "reading") {
@@ -3586,7 +3699,7 @@ export default class Queue extends View {
       const none = `No decision card is shown here for card ${item.card}`;
       if (item.repository === undefined) return [mutedLine(t, `${none}: its project could not be read: ${item.repositoryUnread}`)];
       const merge = this.savedMerge(item);
-      if (merge) return this.itemDetail(merge, t);
+      if (merge) return this.itemDetail(merge, t, fromSheet);
       const cache = this.state.kind === "read" ? this.state.cache : undefined;
       const board = Array.isArray(cache?.boards) ? cache.boards.find((found) => found?.repository === item.repository) : undefined;
       // A raw failure line is left out, since the line before it already gives the cause.
@@ -3611,14 +3724,15 @@ export default class Queue extends View {
     return [div().child(q.question), ...q.options.filter((option) => option.description).map((option) => mutedLine(t, `${option.label}: ${option.description}`))];
   }
 
-  itemDetail(item, t) {
-    if (item.category === "menu") return this.menuDetail(item, t);
+  itemDetail(item, t, fromSheet = false) {
+    if (item.category === "menu") return this.menuDetail(item, t, fromSheet);
     if (item.category === "merge") {
       if (item.missing) return [problemLine(t, `Proof missing: ${item.missing.fact}. ${item.missing.next}`)];
       return [
         ...(item.reason ? [mutedLine(t, item.reason)] : []),
         ...(item.decisionCard ? [TextView.markdown(`queue-card-${item.key}`, item.decisionCard)] : []),
-        ...mergeShots(t, item),
+        ...(item.visual === "none" ? [mutedLine(t, "No visual change")] : shotsOf(item).map((_shot, at, shots) =>
+          this.enlargeShot(t, `fabraik-queue-shot:${item.key}:${at}`, shots, at, fromSheet, (picture) => picture.w_full().max_h(SHOT_MAX_HEIGHT)))),
       ];
     }
     if (item.category === "question") return [div().child(item.question)];
@@ -3891,13 +4005,20 @@ export default class Queue extends View {
     ];
   }
 
-  // The links to a card's open pull requests, in the order its board entry gives them, only at the address the queue built,
-  // then why one is not offered or the list may be short. None for a Coordinator's question or a card with no board read.
-  pullLinks(t, item) {
+  // A card's open pull requests, in the order its board entry gives them, with that board and whether its address is the one
+  // the queue builds, without which none is linked. Null for a Coordinator's question or a card with no board read.
+  pullsOf(item) {
     const board = this.state.kind === "read" && !isCoordinatorMenu(item) ? this.boardOf(item.repository) : undefined;
-    if (board === undefined || boardCause(board) !== null) return [];
-    const pulls = board.cards.find((card) => card.card === Number(item.card))?.pulls ?? [];
-    const safe = isText(board.pullsAt) && board.pullsAt.startsWith("https://github.com/");
+    if (board === undefined || boardCause(board) !== null) return null;
+    return { board, pulls: board.cards.find((card) => card.card === Number(item.card))?.pulls ?? [],
+      safe: isText(board.pullsAt) && board.pullsAt.startsWith("https://github.com/") };
+  }
+
+  // The links to a card's open pull requests, then why one is not offered or the list may be short.
+  pullLinks(t, item) {
+    const read = this.pullsOf(item);
+    if (read === null) return [];
+    const { board, pulls, safe } = read;
     const link = ({ number, draft }) => {
       const open = this.itemAction(false, (_event, cx) => cx.open_url(`${board.pullsAt}/pull/${number}`));
       return pressedBy(Button.new(`fabraik-queue-pull:${item.key}:${number}`).h(24).min_w(24).px(8).flex().items_center().justify_center()
@@ -3914,7 +4035,7 @@ export default class Queue extends View {
   }
 
   // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and title
-  // over its text, which scrolls above the pinned footer of its answers, and the proof column, its merge's screenshots. A
+  // over its text, which scrolls above the pinned footer of its answers, and the Proof Viewer. A
   // question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is one problem line in
   // place of both, so it fails neither the rail nor the view.
   fullCard(item, t) {
@@ -3944,12 +4065,226 @@ export default class Queue extends View {
             .children(asked.length > 0 ? [readingBlock(t, null, asked)] : []))
           .when(responses.length > 0, (el) => el.child(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scroll()
             .px(16).py(11).gap(8).bg(t.surface).border_t(1).border_color(t.border).children(responses))))
-        .child(column(58, 360)
-          .child(v_flex().id(`fabraik-queue-proof:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(14)
-            .children(proved ? [v_flex().w_full().flex_none().gap(12).children(mergeShots(t, merge))] : [])));
+        .child(column(58, 360).children(this.proofPane(t, item, standsForMerge(item) ? this.savedMerge(item) : merge)));
     } catch (error) {
       return div().px(18).py(16).child(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
     }
+  }
+
+  // The Proof Viewer of `item`, whose saved proof is `merge`'s: its tab bar, then the current tab, which scrolls. Every card
+  // draws the four tabs, and each names what it cannot show.
+  proofPane(t, item, merge) {
+    const version = `${merge?.head} ${merge?.identity}`;
+    const held = this.proof;
+    const proof = held !== null && held.key === item.key && held.version === version ? held : { key: item.key, version, tab: "shots", at: null, read: null };
+    this.proof = proof;
+    const counted = merge !== undefined && !merge.missing;
+    const tab = ([name, { label }]) => switchPart(t, `fabraik-queue-tab-${name}:${item.key}:tab`,
+      name === "shots" && counted ? `Screenshots (${shotsOf(merge).length})` : label, "tab", proof.tab === name, t.surface,
+      this.itemAction(false, (_event, cx) => {
+        proof.tab = name;
+        if ((name === "log" || name === "diff") && isComplete(merge) && proof.read === null) this.readProof(proof, merge, cx);
+        cx.notify();
+      })).flex_none().h(28).px(10).rounded(5);
+    const content = v_flex().w_full().gap(12).text_size(13);
+    return [
+      h_flex().flex_none().h(40).px(14).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).children([...PROOF_TABS].map(tab)),
+      // Each tab scrolls by itself, so a tab opens at its top. The diff scrolls inside its own area, both ways.
+      v_flex().id(`fabraik-queue-proof:${item.key}`).flex_1().min_h(0).child(proof.tab === "diff"
+        ? content.flex_1().min_h(0).px(16).py(14).children(this.proofContent(t, item, merge))
+        : v_flex().id(`fabraik-queue-proof-${proof.tab}:${item.key}:scroll`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(14)
+          .child(content.flex_none().on_size_change(({ width }, cx) => { if (width !== this.proofWidth) { this.proofWidth = width; cx.notify(); } })
+            .children(this.proofContent(t, item, merge)))),
+    ];
+  }
+
+  proofContent(t, item, merge) {
+    const { tab } = /** @type {Proof} */ (this.proof);
+    const subject = PROOF_TABS.get(tab)?.subject;
+    if (merge === undefined) return [mutedLine(t, "This card has no saved proof")];
+    if (merge.missing) return [problemLine(t, `${subject} not read: ${merge.missing.fact}`)];
+    if (tab === "shots") return this.proofShots(t, item, merge);
+    if (tab === "pairs") return this.proofPairs(t, item, merge);
+    if (tab === "log") {
+      return [v_flex().w_full().gap(4).children(checkLines(merge.decisionCard).map((line) => div().child(line))),
+        ...this.proofPart(t, item, merge, subject, "receipts", ({ text }) => evidence(text).w_full().min_w(0))];
+    }
+    const colours = { added: ink(t, t.done), removed: ink(t, t.blocked), hunk: ink(t, t.accent), plain: t.muted };
+    return this.proofPart(t, item, merge, subject, "diff", ({ runs }) => div().w_full().flex_1().min_h(0)
+      .child(scrollBoth(`fabraik-queue-proof-diff:${item.key}:scroll`)
+        .children(runs.map(({ role, text }) => evidence(text).flex_none().whitespace_nowrap().text_color(colours[role])))));
+  }
+
+  // The Screenshots tab: the chosen screenshot, else the first that can be drawn, over its own What to look at, then the
+  // whole strip, where a press only chooses.
+  proofShots(t, item, merge) {
+    if (merge.visual === "none") return [mutedLine(t, "This job says it has no visual change")];
+    const proof = /** @type {Proof} */ (this.proof);
+    const shots = shotsOf(merge);
+    const at = proof.at ?? shots.findIndex(({ path }) => isStoredShot(path));
+    const width = this.proofWidth === null ? null : Math.floor(this.proofWidth / zoomOf());
+    const third = width === null ? null : Math.floor((width - 16) / 3);
+    const note = merge.lookAt?.[at];
+    const enlargeId = `fabraik-queue-shot:${item.key}:enlarge`;
+    const thumbnail = ({ path }, place) => {
+      const current = place === at;
+      const label = `Screenshot ${place + 1}`;
+      const choose = this.itemAction(false, (_event, cx) => { proof.at = place; cx.notify(); });
+      return div().flex_none().min_w(0).w(third ?? "32%").child(this.shotButton(t, `fabraik-queue-thumb:${item.key}:${place}`, path,
+        `Show screenshot ${place + 1}${current ? ", current" : ""}`, choose, sizedShot(third === null ? null : third - 14))
+        .when(isStoredShot(path), (el) => el.w_full().p(6).gap(4).rounded(7).border_color(current ? t.accent : t.muted)
+          .child(div().text_size(11).text_color(t.muted).child(label))));
+    };
+    return [
+      ...(at === -1 ? [] : [
+        v_flex().w_full().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
+          .child(h_flex().w_full().flex_none().h(39).px(12).gap(8).items_center().justify_between().bg(t.surface).border_b(1).border_color(t.border)
+            .child(div().text_size(12).font_semibold().child(`Screenshot ${at + 1} of ${shots.length}`))
+            .child(this.returnsHere(controlButton(t, enlargeId, "Enlarge",
+              this.itemAction(false, (_event, cx) => this.openLightbox(enlargeId, shots, at, cx))).border_color(t.muted).text_size(12), enlargeId)))
+          // The stage's outline and padding and the press's own outline stand beside the picture.
+          .child(div().w_full().p(12).child(this.enlargeShot(t, `fabraik-queue-shot:${item.key}:preview`, shots, at, false,
+            sizedShot(width === null ? null : width - 28)))),
+        isText(note) ? readingBlock(t, "What to look at", [div().child(note)]) : mutedLine(t, "What to look at: not recorded"),
+      ]),
+      h_flex().w_full().flex_none().flex_wrap().items_start().gap(8).children(shots.map(thumbnail)),
+    ];
+  }
+
+  // The Before & after tab: each pair its label over its two screenshots, side by side.
+  proofPairs(t, item, merge) {
+    const pairs = merge.pairs ?? [];
+    if (pairs.length === 0) return [mutedLine(t, "Before and after pairs not recorded")];
+    const shots = shotsOf(merge);
+    const half = this.proofWidth === null ? null : Math.floor((this.proofWidth / zoomOf() - 8) / 2) - 2;
+    return pairs.map((pair, index) => {
+      const side = (name, at) => v_flex().flex_1().flex_basis(0).min_w(0).gap(4).child(mutedLine(t, name).text_size(11).font_semibold())
+        .child(this.enlargeShot(t, `fabraik-queue-pair:${item.key}:${index}:${name}`, shots, at, false, sizedShot(half)));
+      return v_flex().w_full().flex_none().gap(8).child(div().font_semibold().child(pair.label))
+        .child(h_flex().w_full().items_start().gap(8).child(side("Before", pair.before)).child(side("After", pair.after)));
+    });
+  }
+
+  // One part of the proof read, `receipts` or `diff`, drawn by `draw`, with how much of it is shown where it was cut; or
+  // that it is being read, that none is recorded, or why it was not read, with Try again where another run can help.
+  proofPart(t, item, merge, subject, name, draw) {
+    if (!isComplete(merge)) return [problemLine(t, `${subject} not read: the saved queue does not name its version`)];
+    const proof = /** @type {Proof} */ (this.proof);
+    const read = proof.read;
+    if (read === null || read.reading) return [mutedLine(t, "Reading")];
+    const part = read.failure === undefined ? read[name] : { unread: read.failure };
+    if (name === "receipts" && part.unread === NO_RECEIPTS) return [mutedLine(t, "Test receipts not recorded")];
+    if (part.unread !== undefined) {
+      const again = this.itemAction(false, (_event, cx) => {
+        // The press takes its own button away, so the view takes the keyboard.
+        this.focusHandle.focus();
+        this.readProof(proof, merge, cx);
+      });
+      return [problemLine(t, `${subject} not read: ${part.unread}`),
+        h_flex().flex_none().child(controlButton(t, `fabraik-queue-proof-again:${item.key}:${name}`, "Try again", again).border_color(t.muted))];
+    }
+    const pulls = this.pullsOf(item);
+    const linked = pulls !== null && pulls.safe && pulls.pulls.length > 0;
+    return [
+      ...(part.shown < part.lines ? [mutedLine(t, `First ${thousands(part.shown)} of ${thousands(part.lines)} lines shown.${linked ? " Open the pull request for the rest." : ""}`).flex_none()] : []),
+      draw(part),
+    ];
+  }
+
+  // Reads the receipts and the diff of the version `merge` shows into `proof`, which nothing draws once the card or its
+  // version changes.
+  readProof(proof, merge, cx) {
+    proof.read = { reading: true };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { failure, stdout } = await this.run("proof", `${merge.repository}#${merge.card}`, merge.head, merge.identity);
+      proof.read = failure === null ? readProofOutput(stdout) : { failure };
+      cx.notify();
+    });
+  }
+
+  // Every screenshot the panel draws outside the Lightbox: a press target holding the picture `sized` by its place, or the
+  // line saying why it is not drawn. The outline stands on the button, since a fitted picture can be smaller than its box.
+  shotButton(t, id, path, name, onClick, sized) {
+    if (!isStoredShot(path)) return problemLine(t, SHOT_REFUSED);
+    return this.returnsHere(pressedBy(Button.new(id).min_w(24).min_h(24).flex().flex_col().items_start().rounded(4).border_1().border_color(t.muted)
+      .focus((s) => s.border_color(t.foreground)).accessibility_label(name), onClick)
+      .when(onClick !== null, (el) => el.cursor_pointer()), id).child(sized(image(path)));
+  }
+
+  // The screenshot at `at` of `shots`, whose press opens the Lightbox over them all.
+  enlargeShot(t, id, shots, at, fromSheet, sized) {
+    const shot = shots[at];
+    return this.shotButton(t, id, shot?.path, `Enlarge ${shot?.label}`,
+      this.itemAction(fromSheet, (_event, cx) => this.openLightbox(id, shots, at, cx)), sized);
+  }
+
+  // `button`, which takes the keyboard back where its press opened the Lightbox, noting that it is drawn.
+  returnsHere(button, id) {
+    const opened = this.shotReturn;
+    if (opened === null || opened.id !== id) return button;
+    opened.drawn = true;
+    return button.track_focus(opened.handle);
+  }
+
+  // Opens the Lightbox over the stored screenshots of `shots` at the one pressed. Herdr does not give the keyboard back to
+  // the view beneath a closed dialog, so a watch waits for the mark the dialog leaves as it closes, then ends and returns
+  // it to the control `id`, or to the sheet or the view where that is no longer drawn.
+  openLightbox(id, shots, at, cx) {
+    const drawable = ({ path }) => isStoredShot(path);
+    // The mark outlives a restart, after which Herdr may give the same overlay id again.
+    setShared(SHOT_CLOSED, null);
+    const overlay = openOverlay({ mod: PANEL_MOD, props: { view: "lightbox", shots: shots.filter(drawable), at: shots.slice(0, at).filter(drawable).length },
+      kind: "dialog", modal: true, frame: "none", width: 0.98, height: 0.98 });
+    this.shotReturn?.watch.cancel();
+    this.shotReturn?.handle.release();
+    const opened = { id, handle: cx.focus_handle(), drawn: true, watch: cx.timer.every(SHOT_WATCH_MS, (cx) => {
+      if (shared(SHOT_CLOSED) !== overlay) return;
+      opened.watch.cancel();
+      (opened.drawn ? opened.handle : this.sheetOpen ? this.sheetFocus : this.focusHandle).focus();
+      cx.notify();
+    }) };
+    this.shotReturn = opened;
+    cx.notify();
+  }
+
+  // Moves the Lightbox `by` screenshots, wrapping at each end.
+  stepShot(by, cx) {
+    const { shots, at } = this.lightbox;
+    if (shots.length < 2) return;
+    this.lightbox.at = (at + by + shots.length) % shots.length;
+    cx.notify();
+  }
+
+  // The Lightbox over the view's root `page`: its toolbar, then one screenshot. Fit holds it to the measured box, which
+  // never enlarges it; 100% sets no size, so it is drawn at its own and scrolls.
+  lightboxView(page, t) {
+    const { shots, at, fit, box } = this.lightbox;
+    const zoom = zoomOf();
+    const shot = shots[at];
+    const single = shots.length < 2;
+    const mode = (name, label, fitted) => switchPart(t, `${LIGHTBOX_ID}${name}`, label, "size", fit === fitted, t.surface,
+      (_event, cx) => { this.lightbox.fit = fitted; cx.notify(); }).h(28).min_w(24).px(10);
+    const arrow = (name, icon, by) => ghostButton(t, `${LIGHTBOX_ID}${name.toLowerCase()}`, svg(icon).size(16).flex_none(),
+      (_event, cx) => this.stepShot(by, cx), single).flex_none().w(32).h(32).px(0).border_color(t.muted)
+      .accessibility_label(`${name} screenshot`).tooltip(`${name} screenshot`);
+    const whole = (picture) => (box === null ? picture.max_w("100%").max_h("100%") : picture.max_w(box.width / zoom).max_h(box.height / zoom));
+    const stage = (picture) => (fit ? h_flex().size_full().items_center().justify_center().overflow_hidden().child(whole(picture))
+      : scrollBoth(`${LIGHTBOX_ID}shot-${at}`).child(picture));
+    return page.bg(t.canvas)
+      .child(h_flex().flex_none().h(44).px(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).text_size(13).font_semibold().child(shot === undefined ? "Screenshot" : `Screenshot ${at + 1} of ${shots.length}`))
+        .child(h_flex().flex_none().gap(4).child(mode("fit", "Fit", true)).child(mode("full", "100%", false)))
+        .child(arrow("Previous", CHEVRON_LEFT, -1)).child(arrow("Next", CHEVRON_RIGHT, 1))
+        .child(closeControl(t, `${LIGHTBOX_ID}close`, "Close screenshot", "Close (Esc)", () => this.closeView()).border_color(t.muted)))
+      .child(v_flex().id(`${LIGHTBOX_ID}box`).w_full().flex_1().min_h(0).overflow_hidden()
+        .on_size_change(({ width, height }, cx) => {
+          if (width === this.lightbox.box?.width && height === this.lightbox.box?.height) return;
+          this.lightbox.box = { width, height };
+          cx.notify();
+        })
+        .child(shot === undefined ? problemLine(t, SHOT_REFUSED).p(16)
+          : div().size_full().role("image").accessibility_label(shot.label).child(stage(image(shot.path).flex_none()))));
   }
 
   // A handled card: its chip, with Undo where the answer can be taken back, above its reference and title and what was done,
@@ -4163,14 +4498,9 @@ export default class Queue extends View {
   // `waiting` is null where that count is not read.
   railSwitch(t, waiting, handled) {
     const half = (name, label, listed) => {
-      const current = this.handledListed === listed;
-      return pressedBy(Button.new(`fabraik-queue-rail-${name}`).flex_1().h_full().flex().items_center().justify_center().rounded(4)
-        .border_1().border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
-        .text_size(12).font_semibold().text_color(current ? t.foreground : t.muted).bg(current ? t.selected : t.raised)
-        .accessibility_label(current ? `${label}, current list` : label),
-      this.beneathSheet() ? null : (_event, cx) => { this.handledListed = listed; this.projectsOpen = false; cx.notify(); })
-        .when(!this.beneathSheet(), (el) => el.cursor_pointer().when(!current, (button) => button.hover((s) => s.bg(t.hover))))
-        .child(label);
+      const choose = (_event, cx) => { this.handledListed = listed; this.projectsOpen = false; cx.notify(); };
+      return switchPart(t, `fabraik-queue-rail-${name}`, label, "list", this.handledListed === listed, t.raised, this.itemAction(false, choose))
+        .flex_1().h_full().border_color(t.foreground + GHOST_ALPHA);
     };
     return h_flex().w_full().h(32).p(2).rounded(6).border_1().border_color(t.muted).bg(t.raised)
       .child(half("waiting", `Waiting (${waiting ?? "not read"})`, false)).child(half("handled", `Handled today (${handled})`, true));
@@ -5558,7 +5888,7 @@ export default class Queue extends View {
       else {
         try {
           const itemTitle = titleOf(item);
-          const detail = this.itemDetail(item, t);
+          const detail = this.itemDetail(item, t, true);
           const responses = this.responseContent(item, t, true);
           if (itemTitle !== title) well.push(sheetHeading(t, itemTitle));
           well.push(...detail);
@@ -5656,11 +5986,14 @@ export default class Queue extends View {
       waited: () => [report.waiting],
       disagrees: () => [`Not known: its write-up holds ${report.holds.join("; ")} and its card has no Waiting for you comment.`],
     };
-    const zoomSetting = settings().zoom;
-    const zoom = Number.isFinite(zoomSetting) && zoomSetting > 0 ? zoomSetting : 1;
-    const shot = (entry, at) => {
-      const name = `Screenshot ${/^screenshot-(\d+)/.exec(entry.alt)?.[1] ?? at + 1}`;
-      return entry.unread === undefined ? group(div().child(name), (this.shotWidth === null ? image(entry.path).w_full() : image(entry.path).w(this.shotWidth / zoom)).max_h(SHOT_MAX_HEIGHT)) : notRead(name, entry.unread);
+    const shots = screenshots.map(({ alt, path }, at) => ({ path, label: `Screenshot ${/^screenshot-(\d+)/.exec(alt)?.[1] ?? at + 1}` }));
+    const width = this.shotWidth === null ? null : this.shotWidth / zoomOf();
+    const shot = ({ unread }, at) => {
+      const { path, label } = shots[at];
+      if (unread !== undefined) return notRead(label, unread);
+      // The press's outline stands in the well's padding, so the picture keeps the whole measured width.
+      return group(div().child(label), this.enlargeShot(t, `${SHEET_SHOTS_ID}:${report.sha}:${at}`, shots, at, true,
+        (picture) => sizedShot(width)(picture).max_h(SHOT_MAX_HEIGHT)).when(isStoredShot(path), (el) => el.mx(-1)));
     };
     return [
       ...(outcome === "unread" ? [] : [h_flex().child(roleChip(t, t[outcome === "disagrees" ? "blocked" : "done"], REPORT_CHIPS[outcome]))]),
@@ -6040,6 +6373,8 @@ export default class Queue extends View {
       .on_mouse_down("left", (event, cx) => this.rootPress(event, cx));
     // The controls that open the sheet record whether the one that opened it is drawn, for focus to go back to.
     this.returnDrawn = false;
+    if (this.shotReturn !== null) this.shotReturn.drawn = false;
+    if (this.view === "lightbox") return this.lightboxView(page, t);
     // The Floor's controls are its card and merged tiles, which open the side sheet, its Open board controls, the header's
     // view buttons, Refresh and, in an overlay, Close, and the sheet's own; its keys are Esc and Tab and Shift+Tab, which
     // the sheet keeps inside itself. c clears the digest, which the Floor does not draw.

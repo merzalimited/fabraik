@@ -100,8 +100,21 @@ merges made today, and says "not read" in place of a count it cannot make. The D
 waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
 header, the Board names its project and its Coordinator's state, with a button that opens the Coordinator controls, and
 Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
-and "When you can" and grouped by project, with the selected card beside it: its text, which scrolls above its answers, and its screenshots in a column of their own.
-`j` and `k` move the selection. A list at the
+and "When you can" and grouped by project, with the selected card beside it: its text, which scrolls above its answers, and its saved proof in a column of its own.
+
+The proof has four tabs, and each says so where something was not recorded or could not be read:
+
+- **Screenshots** shows one screenshot large, with what the job says to look at, over all of them small. Press a small
+  one to choose it.
+- **Before & after** shows the pairs the job named, side by side.
+- **Test log** shows what the decision card says passed, failed and went untested, then the job's test receipts.
+- **Diff** shows the files changed and the change itself. The panel reads the test receipts and the diff the first time you open either tab. Where one is
+  long it shows the first part and says how much.
+
+Press any screenshot in Decisions, the Inbox, a side sheet or a merge report to open it over the whole window. There, Fit shows it
+whole and 100% shows it at its own size, the arrows and the left and right keys move between screenshots, and Esc returns you to where you were.
+
+In Decisions, `j` and `k` move the selection. A list at the
 top of the rail filters it to one project. The count in the header stays that of every project. A merge and the question its job asks you about it
 are one card. Decisions, Floor and Board each read the tracker on their own. One
 that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the

@@ -1,8 +1,8 @@
 # Decisions
 
 Decisions is an overlay with a rail of the cards that wait on the owner, split into "Holding up work" and "When you
-can" and grouped by repository, and the selected card beside it: a reading column over its pinned footer, then a proof
-column. The rail's switch turns it to the cards handled today.
+can" and grouped by repository, and the selected card beside it: a reading column over its pinned footer, then its
+Proof Viewer. The rail's switch turns it to the cards handled today.
 
 ## Sub-features
 
@@ -27,6 +27,8 @@ column. The rail's switch turns it to the cards handled today.
 - `decisions.request-changes`: the note sent to the job as its marker question's answer, with the marker left on.
 - `decisions.put-aside`: a Show me first card hidden whole, with its return at a new version or question.
 - `decisions.pull-link`: the selected card's open pull requests, each a link in its meta row.
+- `decisions.proof`: the Proof Viewer's four tabs, "Screenshots (<n>)", "Before & after", "Test log" and "Diff".
+- `decisions.lightbox`: the dialog a press on any screenshot opens, here, in the Inbox, a side sheet or a merge report.
 
 The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
 reading column's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
@@ -157,7 +159,8 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     it once. Select it: the reading column shows its decision card, its `show-me-first` reason under "Why it waited", its
     recommendation and its question, the proof column its screenshot, and the pinned footer the release line, "Approve &
     release Show me first", "Request changes", "Put aside" and the "Note for the job" box, with none of its own choices. Capture as `<slice>-decisions-in-review-merge`. A second card for 951, or a missing one, fails the proof.
-  - The menu's card in Decisions, loading, shown and failed. Once the read has ended, select "Show me first": the same
+  - The question's card in Decisions, loading, shown and failed. Once the read has ended, select card 951's row in the rail,
+    the one with the "Show me first" chip: the same
     reason, decision card and screenshot show. Capture as `<slice>-decisions-marker-shown`. Make the hold file and press
     Refresh: "Reading" stands before the read time and the card keeps them. Capture as
     `<slice>-decisions-marker-loading`, then remove the file and wait for the read to end. Make the failed read as
@@ -190,6 +193,29 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   "PR #<n>", or "PR #<n>, draft", in the meta row, with the tooltip "Open pull request <n> in the browser". Do not press
   one in a stand-in scene, since it opens the owner's browser. With no address the row reads "No pull request link:
   <cause>" and holds no link.
+- Proof Viewer (`decisions.proof`), on the Show me first scene with the stand-in reader extended first: 951's merge has at
+  least three screenshots of unequal size, a `lookAt` note for the first alone, one pair, a `head` and an `identity`, and the
+  reader's `proof` prints receipts and a diff, one of them cut short. Each step below is a press and a fresh `shot`:
+  - Screenshots: the tab bar names the count, the first screenshot fills its stage with no empty band and no cut edge, and its
+    note is under it. Press the third thumbnail: it takes the `accent` outline and is shown large, and the note reads "What to
+    look at: not recorded". Capture as `<slice>-decisions-proof-screenshots`.
+  - Before & after: the pair's label over its two screenshots, side by side. Capture as `<slice>-decisions-proof-pairs`.
+  - Test log: the decision card's check lines, then the receipts, wrapped. Capture as `<slice>-decisions-proof-log`.
+  - Diff: the file summary, then the change, coloured by line and not wrapped. Wheel down and sideways: both move it. The part
+    cut short says how many lines show. Capture as `<slice>-decisions-proof-diff`.
+  - Select another card and come back: the tab is Screenshots and the first screenshot shows. A card with no merge draws the
+    same four tabs, each reading "This card has no saved proof".
+  - With the reader's `proof` made to fail, Test log and Diff each give the cause beside "Try again". A hidden tab, a blank
+    column or a failure drawn as an empty log fails the proof.
+- Lightbox (`decisions.lightbox`), on the same scene: press the large screenshot.
+  - It opens over the whole window at that screenshot, on Fit, with the screenshot whole. Capture as
+    `<slice>-decisions-lightbox-fit`. Press the right arrow key past the last screenshot: it wraps to the first.
+  - Press "100%" on one larger than the window: it is drawn at its own size and the wheel moves it both ways. Capture as
+    `<slice>-decisions-lightbox-full`.
+  - Press Escape once: Decisions is still open, and the screenshot pressed has the `foreground` outline. Press Enter: the
+    Lightbox opens again. Press Escape twice, a second apart: the Lightbox closes, then Decisions. An Escape that closes both
+    at once, or a second one that does nothing, fails the proof.
+  - Do the same from a merge report's screenshot in the side sheet: after Escape the sheet is still open.
 - Switch: press the Floor button, then the Board button; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
