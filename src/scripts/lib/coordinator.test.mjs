@@ -1016,15 +1016,19 @@ async function assertCodexFollows(t, rows) {
 }
 
 // new behaviour: a proven Codex job at its launch root, with its two helpers there and its tool in the worktree, no longer
-// holds a non-contract root update. Recurring cost: one settled follow-main fixture in process, no network.
+// holds a non-contract root update. existing behaviour: `node_repl` may also run with no argument. Recurring cost: two settled
+// follow-main fixtures in process, no network.
 test('607 follow-main advances past a settled pinned standalone Codex job with its two helpers at the root', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const { code, line, tip } = await settledJobFollow(t, { codex: {} });
-  assert.deepStrictEqual({ code, tip }, { code: 0, tip: 'fetched' }, line);
+  const both = await settledJobFollow(t, { codex: {} });
+  const bare = await settledJobFollow(t, { codex: { processes: () => [{ pid: NODE_REPL_PID, argv: [NODE_REPL] }] } });
+  assert.deepStrictEqual({ both: { code: both.code, tip: both.tip }, bare: { code: bare.code, tip: bare.tip } },
+    { both: { code: 0, tip: 'fetched' }, bare: { code: 0, tip: 'fetched' } }, `both: ${both.line}\nbare: ${bare.line}`);
 });
 
 // new behaviour: each fact of a Codex job's settlement but its process tree's holds the root by itself, with its own reason.
-// Recurring cost: 14 settled follow-main fixtures in process, no network.
+// existing behaviour: a witness in a folder others can open holds. Recurring cost: 15 settled follow-main fixtures in process,
+// no network.
 test('ANTI-REGRESSION: 607 a pinned Codex job holds main until its version, process, checkout witness and process tree are all proven', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const predates = codexHeld('its workflow version predates settled root updates');
@@ -1040,6 +1044,7 @@ test('ANTI-REGRESSION: 607 a pinned Codex job holds main until its version, proc
     witnessMissing: { options: { codex: { witness: 'missing' } }, expected: codexHeld(CODEX_WITNESS) },
     witnessForAnotherThread: { options: { codex: { witness: 'other-thread' } }, expected: codexHeld(CODEX_WITNESS) },
     witnessSymlink: { options: { codex: { witness: 'symlink' } }, expected: codexHeld(CODEX_WITNESS) },
+    witnessFolderOpenToOthers: { options: { codex: { witness: 'open-folder' } }, expected: codexHeld(CODEX_WITNESS) },
     // The job works in the same folder, which is then registered for card 9 and not for its own card.
     noRegisteredWorktree: { options: { codex: {}, worktree: 'other-card' }, expected: codexHeld(CODEX_NOT_SETTLED) },
     environNamesAnotherRoot: { options: { codex: {}, environ: 'other-root' }, expected: codexHeld(CODEX_NOT_BOUND) },
@@ -1049,7 +1054,8 @@ test('ANTI-REGRESSION: 607 a pinned Codex job holds main until its version, proc
 });
 
 // new behaviour: a process at the root holds it unless it is exactly one of the two helpers, started by Codex, childless,
-// unaltered and with no file open in the root. Recurring cost: 11 settled follow-main fixtures in process, no network.
+// unaltered and with no file open in the root. existing behaviour: an image only others can write, and the root itself held
+// open, hold too. Recurring cost: 13 settled follow-main fixtures in process, no network.
 test('ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the proven process may stay at the root', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const extraPid = 4120;
@@ -1062,6 +1068,7 @@ test('ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the
     renamedImage: () => [{ pid: NODE_REPL_PID, exe: renamed, argv: [renamed] }],
     userOwnedImage: () => [{ pid: NODE_REPL_PID, uid: 1000 }],
     groupWritableImage: () => [{ pid: NODE_REPL_PID, mode: 0o100775 }],
+    otherWritableImage: () => [{ pid: NODE_REPL_PID, mode: 0o100757 }],
     extraArgument: () => [{ pid: NODE_REPL_PID, argv: [NODE_REPL, '--require-browser-access', '--extra'] }],
     helperWithChildInWorktree: ({ worktree }) => [{ pid: extraPid, parent: NODE_REPL_PID, cwd: worktree, ...shell }],
     // The tool shell is Codex's own child and works in the worktree.
@@ -1069,13 +1076,16 @@ test('ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the
     codeModeHostFromAnotherFolder: () => [{ pid: CODE_MODE_HOST_PID, exe: elsewhere, argv: [elsewhere, '--listen', 'grpc+stdio://'] }],
     helperInRootSubfolder: ({ launchRoot }) => [{ pid: NODE_REPL_PID, cwd: join(launchRoot, 'scripts') }],
     helperWithOpenRootFile: ({ launchRoot }) => [{ pid: NODE_REPL_PID, openFiles: ['/dev/null', join(launchRoot, 'notes.txt')] }],
+    helperWithRootItselfOpen: ({ launchRoot }) => [{ pid: NODE_REPL_PID, openFiles: ['/dev/null', launchRoot] }],
   };
   await assertCodexFollows(t, Object.fromEntries(Object.entries(rows).map(([row, processes]) =>
     [row, { options: { codex: { processes } }, expected: codexHeld(CODEX_NOT_SETTLED) }])));
 });
 
 // new behaviour: what was proven before the process observation is proven again after it, and a helper is judged in both of
-// its samples; a change leaves the update unavailable. Recurring cost: four settled follow-main fixtures in process, no network.
+// its samples; a change leaves the update unavailable. existing behaviour: a binding rewritten after its first read, and a
+// helper whose open files cannot be read, leave it unavailable too. Recurring cost: six settled follow-main fixtures in
+// process, no network.
 test('ANTI-REGRESSION: 607 a Codex proof or helper that changes during the observation leaves main untouched', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const unavailable = (stage) => ({ code: 1, tip: 'local',
@@ -1090,9 +1100,16 @@ test('ANTI-REGRESSION: 607 a Codex proof or helper that changes during the obser
       const record = JSON.parse(readFileSync(witness, 'utf8'));
       writeFileSync(witness, `${JSON.stringify({ ...record, sessionId: '7c1e2a90-5b3d-4f6e-8a21-000000000000' })}\n`);
     } } } } },
+    // Nothing else about a standalone job reads the binding's repository ID, so only comparing the whole record sees it.
+    bindingReplaced: { expected: unavailable('Codex job recheck'), options: { codex: { change: { at: 'observation', apply: ({ binding }) => {
+      const record = JSON.parse(readFileSync(binding, 'utf8'));
+      writeFileSync(binding, JSON.stringify({ ...record, repositoryId: 'R_replaced' }));
+    } } } } },
     helperOpensRootFile: { expected: unavailable('sample comparison'), options: { codex: { change: { at: 'between-samples', apply: ({ launchRoot, rows }) => {
       rows.find(({ pid }) => pid === NODE_REPL_PID)?.openFiles?.push(join(launchRoot, 'notes.txt'));
     } } } } },
+    descriptorUnreadable: { options: { codex: { processes: () => [{ pid: NODE_REPL_PID, openFilesError: 'EACCES' }] } }, expected: { code: 1, tip: 'local',
+      line: `Root update unavailable: terminal worktree activity could not be verified (stage: working directories; terminal: t5; pid: ${NODE_REPL_PID}; errno: EACCES).` } },
   });
 });
 
@@ -1117,13 +1134,18 @@ test('607 the Linux process reader reports the owner, mode and open files of a r
   assert.ok(reader.openFiles().includes(path), 'the open file is listed by its path');
 });
 
-// new behaviour: only the settled job's own wait timer, `sleep` under its exact name and parent in its worktree, is exempt
+// new behaviour: only the settled job's own wait timer, `sleep` under its exact name and parent in its worktree, is exempt.
+// existing behaviour: the same holds for a settled Codex job. Recurring cost: four settled follow-main fixtures in process, no
+// network.
 test("ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const timer = await settledJobFollow(t, { wait: 'timer' });
   const realWork = await settledJobFollow(t, { wait: 'work' });
-  assert.deepStrictEqual({ timer: timer.code, realWork: realWork.code }, { timer: 0, realWork: 7 },
-    `timer: ${timer.line}\nreal work: ${realWork.line}`);
+  const codexTimer = await settledJobFollow(t, { codex: {}, wait: 'timer' });
+  const codexRealWork = await settledJobFollow(t, { codex: {}, wait: 'work' });
+  assert.deepStrictEqual({ timer: timer.code, realWork: realWork.code, codexTimer: codexTimer.code, codexRealWork: codexRealWork.code },
+    { timer: 0, realWork: 7, codexTimer: 0, codexRealWork: 7 },
+    `timer: ${timer.line}\nreal work: ${realWork.line}\nCodex timer: ${codexTimer.line}\nCodex real work: ${codexRealWork.line}`);
 });
 
 // The line follow-main prints when it cannot read job terminal t5 of the job inventory, for `cause`.

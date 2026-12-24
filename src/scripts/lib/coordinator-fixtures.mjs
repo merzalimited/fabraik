@@ -153,8 +153,9 @@ export const CODEX_CAPABILITIES = '{"capabilities":["settled-root-advance","proj
 // group, tty, session, device, start tick and time, and where given its terminal address, folder, executable, argv and
 // the workflow root its environment carries beside the Herdr terminal marks. A `cwdErrorAfter` folder reads once, then
 // every later read throws that code; a `cwdErrorFirst` folder throws that code once, then reads. `uid` and `mode` are its
-// running image's owner and mode, and `openFiles` the link text of each file it holds open.
-/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, exe?: string, argv?: string[], workflow?: string, uid?: number, mode?: number, openFiles?: string[] }} SettledProcess */
+// running image's owner and mode, and `openFiles` the link text of each file it holds open, which reading throws with the
+// code `openFilesError` where given.
+/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, exe?: string, argv?: string[], workflow?: string, uid?: number, mode?: number, openFiles?: string[], openFilesError?: string }} SettledProcess */
 /** @param {{ rows: SettledProcess[], socket: string, callerPid: number }} options */
 export function settledProcessOps({ rows, socket, callerPid }) {
   const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
@@ -213,6 +214,7 @@ export function settledProcessOps({ rows, socket, callerPid }) {
           return { uid: row.uid, mode: row.mode, file: true };
         },
         openFiles() {
+          if (row.openFilesError) throw Object.assign(new Error(`/proc/${row.pid}/fd`), { code: row.openFilesError });
           if (!row.openFiles) throw new Error('unexpected process open file read');
           return [...row.openFiles];
         },
@@ -1948,19 +1950,19 @@ export const CODE_MODE_HOST_PID = 4111;
 
 /**
  * What a settledJobFollow `codex` job hands its callbacks: the root its card belongs to, the root it was launched at, its
- * registered worktree, its checkout witness file and the process rows, which a callback may change.
- * @typedef {{ root: string, launchRoot: string, worktree: string, witness: string, rows: SettledProcess[] }} CodexJobState
+ * registered worktree, its binding and checkout witness files and the process rows, which a callback may change.
+ * @typedef {{ root: string, launchRoot: string, worktree: string, binding: string, witness: string, rows: SettledProcess[] }} CodexJobState
  */
 /**
  * The settled Codex job of settledJobFollow, each option breaking one fact: `unpinned` launches it on no workflow version;
  * `copy` 'damaged' changes one file of its stored version; `launchCard` names another card in its launch only;
  * `repositoryLabel` replaces its repository label only; `listedTab` lists t5 in that tab in place of the bound tbjob5;
  * `binding` 'missing' writes none, 'other-workflow' names another commit and 'other-project' names a second project, whose
- * own space also lists t5; `witness` 'missing' writes none, 'other-thread' names another thread and 'symlink' links to a
- * correct copy; `processes` changes the process rows of the pids it names and adds the ones it lists anew, by default a
- * Codex child with a root-owned image and no open file in a checkout; `change` applies once, when the process observation
+ * own space also lists t5; `witness` 'missing' writes none, 'other-thread' names another thread, 'symlink' links to a
+ * correct copy and 'open-folder' lets others read the witness's own folder; `processes` changes the process rows of the
+ * pids it names and adds the ones it lists anew, by default a Codex child with a root-owned image and no open file in a checkout; `change` applies once, when the process observation
  * starts, after every record was read, or between its two samples.
- * @typedef {{ unpinned?: true, copy?: 'damaged', launchCard?: number, repositoryLabel?: string, listedTab?: string, binding?: 'missing' | 'other-workflow' | 'other-project', witness?: 'missing' | 'other-thread' | 'symlink', processes?: (job: CodexJobState) => (Partial<SettledProcess> & { pid: number })[], change?: { at: 'observation' | 'between-samples', apply: (job: CodexJobState) => void } }} SettledCodexJob
+ * @typedef {{ unpinned?: true, copy?: 'damaged', launchCard?: number, repositoryLabel?: string, listedTab?: string, binding?: 'missing' | 'other-workflow' | 'other-project', witness?: 'missing' | 'other-thread' | 'symlink' | 'open-folder', processes?: (job: CodexJobState) => (Partial<SettledProcess> & { pid: number })[], change?: { at: 'observation' | 'between-samples', apply: (job: CodexJobState) => void } }} SettledCodexJob
  */
 
 /** @typedef {{ cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, toolOutside?: boolean, grandchild?: { cwd?: string, cwdError?: string, ppid?: string } }} SettledChild */
@@ -2180,6 +2182,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
   const sha256 = (text) => createHash('sha256').update(text).digest('hex');
   const witnessDir = join(scratch, 'state', 'fabraik-lead', 'cleanup', sha256(root));
   const witness = join(witnessDir, `witness-${sha256(JSON.stringify(['t5', created, 't1', launchFolder]))}.json`);
+  const binding = join(scratch, 'state', 'fabraik-lead', 'codex-delivery', `bind-${sha256(`${launchFolder}\0t5`)}.json`);
   if (codex) {
     const repository = homeRoot ? `${ENROLLED_OWNER}/enrolled` : 'example/one';
     pinGit(root, 'remote', 'add', 'origin', `https://github.com/${repository}.git`);
@@ -2190,13 +2193,12 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
       writeFileSync(stored, 'damaged\n');
       chmodSync(stored, mode & 0o7777);
     }
-    const bindDir = join(scratch, 'state', 'fabraik-lead', 'codex-delivery');
-    mkdirSync(bindDir, { recursive: true, mode: 0o700 });
+    mkdirSync(dirname(binding), { recursive: true, mode: 0o700 });
     const bound = { version: homeRoot ? 2 : 3, root: launchFolder, repositoryId: 'R_settled', card: 5, runStart, terminalAddress: 't5',
       terminalCreatedMs: created, parentAddress: 't1', threadId: thread, workflow: codex.binding === 'other-workflow' ? 'b'.repeat(40) : pin,
       ...(homeRoot ? { projectRoot: root, spaceId: 'spproject1', tabId: 'tbjob5' } : {}),
       ...(codex.binding === 'other-project' ? { projectRoot: otherProject, spaceId: 'spother', tabId: 'tbother5' } : {}) };
-    if (codex.binding !== 'missing') writeFileSync(join(bindDir, `bind-${sha256(`${launchFolder}\0t5`)}.json`), JSON.stringify(bound), { mode: 0o600 });
+    if (codex.binding !== 'missing') writeFileSync(binding, JSON.stringify(bound), { mode: 0o600 });
     mkdirSync(witnessDir, { recursive: true, mode: 0o700 });
     const bytes = `${JSON.stringify({ version: 1, root, origin: repository, card: 5, terminalAddress: 't5', terminalCreatedMs: created,
       parentAddress: 't1', launchFolder, runStart, runtime: 'codex',
@@ -2208,6 +2210,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     } else if (codex.witness !== 'missing') {
       writeFileSync(witness, bytes, { mode: 0o600 });
     }
+    if (codex.witness === 'open-folder') chmodSync(witnessDir, 0o755);
   }
   const timerArgv = wait === 'timer' ? ['sleep', '600'] : [process.execPath, 'build.mjs'];
   if (wait) {
@@ -2243,7 +2246,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
   if (wait) rows.push({ pid: waitPid, parent: holderPid, group: waitPid, fg: waitPid, tty: 'pts/8', session: waitPid, device: 34824,
     tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
   /** @type {CodexJobState} */
-  const codexJob = { root, launchRoot: launchFolder, worktree: checkout, witness, rows };
+  const codexJob = { root, launchRoot: launchFolder, worktree: checkout, binding, witness, rows };
   if (codex) {
     // Codex starts each helper in its own process group, on its own terminal and session, at the root it was launched at.
     const helper = (pid) => ({ pid, parent: jobPid, group: pid, fg: jobPid, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',

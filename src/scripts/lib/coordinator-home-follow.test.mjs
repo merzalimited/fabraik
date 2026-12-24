@@ -16,7 +16,7 @@ import { OFF_LINUX, settingsText, gitFor, space, withCoordinator, RESET_SECONDS,
   BOUND_CAPABILITIES, liveRecord, agyRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, projectFolder, writeHomeList,
   writeCoordinatedList, NO_TERMINALS, launchesReplacement, resumeOptions, workflowRepository, retainedArgv, workflowLabels, addRetained,
   pinnedFixture, ROOT_ADVANCED, settledJobFollow, nativeArgv, codex, forwardWatcherRecord, enrolledRepository, homeJobFixture, runLabels,
-  changingCalls, repoLookups, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE, deliveryWorld, DELIVERY_ORIGIN, DELIVERY_ID, DELIVERY_REPO } from './coordinator-fixtures.mjs';
+  changingCalls, repoLookups, NODE_REPL_PID, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE, deliveryWorld, DELIVERY_ORIGIN, DELIVERY_ID, DELIVERY_REPO } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledChild} SettledChild */
 
 // new behaviour
@@ -458,6 +458,27 @@ test('ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance 
     witnessMissing: projectHeld('its checkout witness is missing or does not match; run its HEAD check again'),
     // The process observer names the terminal, not the project.
     shellAtHomeRoot: { code: 7, tip: 'local', line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
+// new behaviour: a helper of a Home-launched Codex job with a file open in the project whose root is being updated holds that
+// root, though the job was launched at the Home. Oracle: card #607's criterion 2, "without exempting real root-checkout
+// work". The control comes first, so the hold has only the open file as cause. Recurring cost: two settled follow-main
+// fixtures in process, no network.
+test("ANTI-REGRESSION: 607 coordinator home: a Codex helper with a file open in the project root holds that project's root update", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {NonNullable<Parameters<typeof settledJobFollow>[1]>['codex']} codex */
+  const follow = async (codex) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject: true, codex });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const observed = {
+    control: await follow({}),
+    openProjectFile: await follow({ processes: ({ root }) => [{ pid: NODE_REPL_PID, openFiles: ['/dev/null', join(root, 'notes.txt')] }] }),
+  };
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    control: { code: 0, tip: 'fetched' },
+    openProjectFile: { code: 7, tip: 'local', line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
   }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
 });
 
