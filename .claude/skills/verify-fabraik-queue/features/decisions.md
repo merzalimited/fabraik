@@ -1,7 +1,7 @@
 # Decisions
 
 Decisions is an overlay with a rail of the cards that wait on the owner, split into "Holding up work" and "When you
-can", and the selected card beside it.
+can" and grouped by repository, and the selected card beside it. The rail's switch turns it to the cards handled today.
 
 ## Sub-features
 
@@ -11,9 +11,14 @@ can", and the selected card beside it.
   each only above zero.
 - `decisions.counts`: the header's middle, "<n> waiting", "<n> running" and "<n> merged today", each after a dot, or
   "waiting not read", "running not read" or "merged today not read" for a count the panel cannot make.
+- `decisions.projects`: the select that filters the rail to one project, with each project's count.
+- `decisions.handled`: the rail's "Handled today" list, its receipts and their Undo, and "Put aside earlier".
+- `decisions.parked`: a merge or question another computer holds, under "Parked (<n>)" and in no count.
+- `decisions.delivery-failure`: an answer that did not reach its Coordinator, first in the rail until sent or dismissed.
 - `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
 - `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
-- `decisions.in-review-merge`: an In review card's show-me-first merge item, answered at its job's waiting menu.
+- `decisions.in-review-merge`: an In review card's show-me-first merge, drawn as the one card of its job's waiting marker
+  question.
 - `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, which
   points to the Board.
 
@@ -52,6 +57,19 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
   reverses without losing the new content or focus.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
+- Project select (`decisions.projects`), on the stand-in scene in [board.md](board.md): press the select, move with
+  `wtype -k Down` and pick with `wtype -k Return`. The rail holds that project's cards alone and the header's count does not
+  change. Then press Escape once: the overlay closes. Open Decisions and the list again and press Escape: only the list closes.
+  Capture the open list as `<slice>-decisions-projects`. A list that ignores the arrow keys, or an Escape that does
+  nothing after a pick, fails the proof.
+- Handled today (`decisions.handled`), on the same scene: press Dismiss on a failed run, then the switch's "Handled today"
+  half: its receipt and Undo show. Close Decisions, open it again and press that half: the receipt is still there. Capture as
+  `<slice>-decisions-handled`, then press Undo and see the card wait again.
+- Parked (`decisions.parked`) and a delivery failure (`decisions.delivery-failure`), where the stand-in reader gives a merge
+  an `elsewhere` machine and refuses `act ... answer`: the merge stands under "Parked (1)" as "Parked on <machine>" and the
+  header does not count it. Send an answer on another merge: "Unresolved delivery failure" stands first in the rail under every
+  project, with "the queue refused it" and none of the words sent. Capture as `<slice>-decisions-delivery-failure`, then press
+  Dismiss and see it go.
 - Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. One limit holds the
   keyboard out of view and is not a failure: a merged line below the digest's visible part.
   Where the merged list holds more lines than it shows, press Clear (c) before the first Tab, while no merged line holds
@@ -76,9 +94,10 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     follows the deferral form in [the Herdr job reference](../../../../src/.agents/skills/resume/references/herdr-job.md).
   - Read the findings, the sentence on where to answer and the whole "Approval covers" line, uncut, and capture as
     `<slice>-decisions-question`. Press the approving choice: the card stays, its choices stay live, and the refusal
-    reads "the approval was not recorded, so nothing was answered" with the cause. Capture as
+    reads "<choice> failed: the queue refused it". Capture as
     `<slice>-decisions-refusal`.
-  - Press it again: the choices give way to "Sent; waiting for the job to take it", and the folder holds an
+  - Press it again: the card leaves the waiting cards, its receipt under "Handled today" reads "Sent; waiting for the job to
+    take it", and the folder holds an
     `answer.json` written `by` `panel`. Both logged writes carry exactly the card, pull request, commit and review the
     line shows.
   - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
@@ -90,7 +109,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     stand-in fails the first `approve-deferral` and lets the next succeed. Read both disclosed lines and the whole
     "Approval covers" line, uncut, and capture as `<slice>-decisions-gaps-question`. The first press shows the refusal
     and the folder holds no `answer.json`; capture as `<slice>-decisions-gaps-refusal`. The second press records and
-    the choices give way to "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
+    its receipt under "Handled today" reads "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
     logged writes carry `--kind=testing-gaps` and `--shown` equal to the question text, with exactly the card, pull
     request, commit and review the line shows, and the folder then holds an `answer.json` written `by` `panel`.
 - Release warning (`decisions.release-warning`), on the deferral stand-in scene above with its stand-in reader reporting
@@ -98,8 +117,8 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   names both releases and says to rerun the Herdr add-on's setup, and the repository's items still show. Capture as
   `<slice>-decisions-release-warning`. A missing line, or one that shows only one release, fails the proof.
 - Unknown approval option (`decisions.unknown-approval-option`), on the same scene with the ask offering `Merge and accept
-  these new findings` in place of its approving choice: press it. The panel shows the refusal that says the question
-  offers an option this Queue panel does not know, logs no write and leaves no `answer.json` in the folder. Capture as
+  these new findings` in place of its approving choice: press it. The panel shows "<choice> failed: the queue refused it",
+  logs no write and leaves no `answer.json` in the folder. Capture as
   `<slice>-decisions-unknown-option`. A press that sends, or a logged write, fails the proof.
 - Unrecordable approval (`decisions.unrecordable`), on the deferral stand-in scene above with two asks saved in place of
   one: the first holds `repositoryUnread` in place of `repository`, and the second's one question ends with a line break
@@ -126,10 +145,9 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     `Park the card`.
   - With the phase at before, save the ask, under a new id and with the earlier ask folder removed where a step already
     saved one. Once the Inbox's card shows no decision card, set the phase to after and press its "Read it in
-    Decisions". The rail holds 951's merge and the menu "Show me first". Select the merge: its `show-me-first` reason, its
-    decision card and its screenshot show, and its footer reads "Answer this card at its waiting menu, where the job waits
-    for your answer", with no Put aside. Capture as `<slice>-decisions-in-review-merge`. A missing merge item or a Put
-    aside fails the proof.
+    Decisions". The rail holds one card for 951, with the chip "Show me first", and no merge beside it, and the header counts
+    it once. Select it: its `show-me-first` reason, its decision card, its screenshot and its question show above its own
+    choices. Capture as `<slice>-decisions-in-review-merge`. A second card for 951, or a missing one, fails the proof.
   - The menu's card in Decisions, loading, shown and failed. Once the read has ended, select "Show me first": the same
     reason, decision card and screenshot show. Capture as `<slice>-decisions-marker-shown`. Make the hold file and press
     Refresh: "Reading" stands before the read time and the card keeps them. Capture as

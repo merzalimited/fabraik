@@ -268,6 +268,11 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).
+- A select is one control on `raised` with a `muted` outline, 30 high, its choice and count at the left and a chevron-down
+  icon in `muted` at the right. A press, Enter, up or down opens its list below it on `popover`, with a `muted` outline, a
+  6 radius and rows 28 high: a 14 check on the current choice, the name, then the count at the right. Up and down move the
+  highlight, a row on `hover`, and stop at each end; Enter or a press picks, and the view takes the keyboard; Esc or a press outside
+  closes the list alone. It is Herdr's own `Select` around a `Popup`, whose trigger is a plain element with its own press.
 - Answering, receipts, Undo and the merged-in-the-last-day strip with its Clear live in the Decisions view, which draws
   every item whole. The Inbox draws the waiting menu on its Needs you card, a weekly retro as a Retro card and the receipt as a Handled row under the Handled today line.
 - An item is a card drawn whole, with a `border` outline and no Close control: the kind chip with "<folder> card <n>"
@@ -292,8 +297,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   runs, and shows the spinner while the answer is sent; Enter in the box presses it. In a view's card the send control is instead a solid "Send" at the box's height, with the same label, off state
   and key, and the spinner before its word while the answer is sent. A complete merge has that box, labelled "Answer to card <n>", with the
   placeholder "Your answer: yes, what to change, or no", and under it a `muted` line: "Your coordinator chat gets this
-  answer and carries it to the job." A merge's other answer is "Put aside". A merge whose project and card have a waiting menu has neither the box nor "Put aside",
-  and says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
+  answer and carries it to the job." A merge's other answer is "Put aside". A merge whose own job asks an open deliver, marker or approval question about it has neither the box nor "Put aside".
+  Decisions draws that question in its place, and its Board sheet says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
   proof has no box and says, under its missing fact, "The panel cannot read this card's waiting version, so answer in
   your coordinator chat." An answerable question has the same box
   with the placeholder "Your answer for <folder>", labelled "Answer to card <n>". Any other question offers
@@ -321,7 +326,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   - A made card keeps the retro open: its control gives way at once to the muted line "Proposal <k> is being made a
     card; the queue confirms on its next read", and the panel refreshes. It has no Undo. "Close retro" leaves the
     receipt "Closed; the queue confirms on its next read", with Undo.
-- A waiting menu is a Decisions card in the `blocked` role. Its chip reads "Waiting at a menu", with "card <n>" beside
+- A waiting menu is a Decisions card in the `blocked` role. Its chip reads "Waiting at a menu", and in the Decisions rail
+  "Show me first" for a marker question and "Live menu" for any other it can answer, with "card <n>" beside
   it for a job or the repository and "Coordinator" for a cardless question. Use that same reference in the answer
   controls' labels. The Inbox draws the detail and answers on the session's Needs you card under its own pill.
   A Claude Code job's deliver menu offers "Yes, deliver" in one single-select question and shows "Awaiting your yes".
@@ -374,7 +380,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     controls in its place. Panel answers go through the relay without typing into a terminal.
 - A pressed text answer that runs a command reads "Working" while it runs and its card's other controls are off. A
   refused one leaves the card open and a problem line "<button> failed: <reason>" in its footer, a refused send naming
-  "Send answer". A sent answer is checked first: an empty answer, or one over 500 characters, runs nothing and says so
+  "Send answer". A command that carried the owner's reply, typed or chosen, gives one of two fixed reasons, since its own
+  words could repeat the reply: "the queue refused it", or "the queue command could not run" where it ended with no exit
+  status. A sent answer is checked first: an empty answer, or one over 500 characters, runs nothing and says so
   in the same form; a sent one leaves its receipt, as above. A draft kept for a question the
   queue has changed reads "This question changed; your draft was cleared." above the new box.
 - Colour never carries meaning alone. A problem line starts with its label, "Problem:", "Proof missing:", "Refresh
@@ -426,7 +434,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An ask the owner answered | It leaves Needs you and the header count, and the Handled today line counts it; open, the line shows its row with its receipt and, where allowed, Undo; a blocked session's answered ask also leaves Herdr's agent order, and a working session whose question was answered stays a Running row, so in that order |
 | An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you; the Handled today line counts it as undoable |
 | No Handled item | No Handled today line |
-| A refused press on an ask that is now handled, with the line closed | The line, and below it that ask's whole row with "<button> failed: <reason>" |
+| A refused press on an ask that is now handled, with the line closed | The line, and below it that ask's whole row with "<button> failed: the queue refused it" or "Undo failed: <reason>" |
 | A running job whose labels do not say which run it is | A Running row with "<space>, <tab>", Open and "Step not read", with no card, title, bar or duration |
 | A running job whose delivery label cannot be read | Its card, title and duration, with the step its run last reached, else "Step not read" and no bar |
 | A running job whose card is on no board the saved queue could read | "Card title not read" in place of the title, with the step its delivery label gives, else "Step not read" and no bar |
@@ -443,7 +451,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An opened item it cannot draw | "<folder> card <number> cannot be read: <cause>" as a problem line in its place, and the rest of the view drawn |
 | An item the owner handled | Its receipt, until the next read confirms it or Undo takes it back and opens the card |
 | An Undo refused | The receipt stays with "Undo failed: <reason>" naming what moved |
-| An answer refused | The card stays with "<button> failed: <reason>" in its footer |
+| A reply refused, typed or chosen | The card stays with "<button> failed: the queue refused it", or "<button> failed: the queue command could not run", in its footer |
+| Any other press refused | The card stays with "<button> failed: <reason>" in its footer |
 | A retro proposal made a card, before the next read | The retro stays open with "Proposal <k> is being made a card; the queue confirms on its next read" in place of its control |
 | A retro proposal the queue read as a card | "Proposal <k> is now <folder> card <n>" above the footer's controls |
 | A retro with no card draft | "No card can be made from this retro." and "Close retro" alone |

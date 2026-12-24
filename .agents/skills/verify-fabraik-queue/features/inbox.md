@@ -89,6 +89,7 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
   longer counts it, and the closed Handled today line counts it. Press the line: its Handled row shows the receipt and
   "Asked" with a time, with no Undo, since a sent answer cannot be taken back. Press the line again and the row goes.
+  Where the queue refuses the answer, the card stays with "<button> failed: the queue refused it", without the refusal's own words.
 - Dismiss, where an undelivered handoff waits: press Dismiss, then take a fresh `shot`. The card has left Needs you
   and the Handled today line counts one undoable. Press the line: its Handled row shows a ghost Undo. Press Undo and the card returns to Needs you.
 - Running (`inbox.running`), on a stand-in board read as [board.md](board.md) describes, whose cards include three In

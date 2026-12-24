@@ -61,7 +61,7 @@ word. The keycap is monospace 10, padded 1 by 4, with a 4 radius and its own 1 `
 and keycap are `muted` at rest and `foreground` under the pointer, where the control's fill is `hover`; on focus its
 outline turns `foreground`. Monospace, Herdr's terminal font, sets only digits,
 clock times, card references and the close control's "Esc" keycap at 10: the view buttons' count pills and the header's
-read time at 11, the three counts at 12, a side sheet's read time, a Decisions rail row's meta line and wait time, a section heading's count, the detail card's
+read time at 11, the three counts at 12, a side sheet's read time, a Decisions rail row's reference and the digits of its wait time, a section heading's count, the detail card's
 reference and a digest line's time, each at 11 except a digest line's time at 13. On Settings, it sets a count and the cap and turns boxes, as that view's section names. On the
 Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 10.5, a strip pill's card number at
 11.5, a card's and a Needs you entry's reference, a merged entry's time and a Ready card's rank digit at 11, and a
@@ -82,32 +82,34 @@ too where the saved queue recorded it. The header adds no motion.
 | Role | Use |
 |---|---|
 | `surface` | View background; the rail's, the detail pane's, the digest strip's and the close control's background; the count pill's ground |
-| `canvas` | The close control's keycap's background |
-| `foreground` | Text, including every problem line, which its label leads, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's meta line and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row |
-| `muted` | Secondary text: an unselected rail row's meta line and wait time and, in a known palette, a selected one's, section counts, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of a selected rail row and of the current view button; an answer box's outline at rest; a digest line's time |
-| `dim` | A disabled control, Send and the Board button included; the read time, the middle dots between the three counts, a card's wait time and a rail section's name |
-| `raised` | Background of the detail card, a rail row at rest and the empty block |
-| `popover` | Background of a card's response footer |
-| `selected` | The selected rail row's and the current view button's background |
-| `border` | The header's lower edge, the rail's right edge, the digest strip's upper edge; the outline of the detail card, a rail row at rest, a receipt, the view buttons, the close control and its keycap; the footer's top edge; the outlined controls |
+| `canvas` | The close control's keycap's and a parked row's background |
+| `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row, a check in the project select |
+| `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons and of the current view button; an answer box's outline at rest; a digest line's time |
+| `dim` | A disabled control, Send and the Board button included; the read time, the middle dots between the three counts, and a card's wait time |
+| `raised` | Background of the detail card, a rail row at rest, the rail's switch, the project select and the empty block |
+| `popover` | Background of a card's response footer and of the project select's list |
+| `selected` | The background of the selected rail row, of the current half of the rail's switch and of the current view button |
+| `border` | The header's lower edge, the rail's right edge, the line between two repositories, the dashed line above the parked rows, the digest strip's upper edge; the outline of the detail card, a rail row at rest, a receipt, the view buttons, the close control and its keycap; the footer's top edge; the outlined controls |
 | `done` | The chip tint of a merge's chip and of the New chip; the 2 wide rule of the digest's lines; the merged today dot |
 | `ansi5` | The chip tint of a question's chip |
 | `working` | The chip tint of a usage-limit stop's chip and of the Floor button's count pill; the running dot |
-| `accent` | The chip tint of a suggested card's chip |
+| `accent` | The chip tint of a suggested card's and a weekly retro's chip; the outline of the selected rail row |
 | `idle` | The dot of a zero waiting or running count and of a count not read |
-| `blocked` | The chip tint of a failed run's and a waiting menu's chip and of the Decisions button's count pill; the waiting dot |
+| `blocked` | The chip tint of a failed run's and a waiting menu's chip and of the Decisions button's count pill, and in the rail of an In review merge's chip; a delivery failure's tint, outline and label; the waiting dot |
 | `solid`, `solid_foreground` | The main answer's and Send's background and outline at rest, and their text; focused, they take `accent` and `accent_foreground`, as in the panel |
-| `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and a digest line under the pointer, as in the panel |
+| `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and a digest line under the pointer, as in the panel; `hover` is also the project select's highlighted row |
 
 These are the panel's chip roles for the same kinds, so a kind reads the same in the Inbox and here.
 
-A rail row also takes a 3 wide rule at its left in its kind chip's role.
+A rail row also takes a 3 wide rule at its left in its kind chip's role, except a parked one.
 
 The tolerated literals are the spacing, the sizes, the widths and the screenshot height cap.
 
 - Spacing:
-  - a rail section's 12 at the sides and 10 above, 8 between its heading and its rows and 4 between rows;
-  - a rail row's 10 by 8 padding and 4 between its lines;
+  - the rail controls' 10 at the top and sides, 8 below and 8 between them;
+  - the rail list's 8 padding, 12 between its groups and 8 between rows;
+  - a rail row's 10 by 9 padding and 5 between its lines;
+  - a delivery failure's 11 by 10 padding and 6 between its parts;
   - the detail pane's 24 at the sides and 20 above and below;
   - the digest strip's 24 at the sides and 10 above and below;
   - the empty block's 18 by 16 padding and 8 between its lines.
@@ -115,19 +117,23 @@ The tolerated literals are the spacing, the sizes, the widths and the screenshot
   A card, a receipt and the digest's parts and lines take the
   [queue panel's spacing](DESIGN-SYSTEM-HERDR.md#queue-panel): a card's head is 16 at the sides and 14 above, its
   body 16 by 12, and its footer 16 at the sides, 12 above and 14 below, with 8 between their parts. A card's title
-  row puts its agent mark 8 before the title: an 18 icon, or the 11 word. A rail row's third line puts a 13 agent icon
-  4 before its reference.
+  row puts its agent mark 8 before the title: an 18 icon, or the 11 word. A rail row's first line puts a 13 agent icon
+  6 before its reference.
 - Shapes:
-  - a rail 380 wide that shrinks to no less than 300;
+  - a rail 310 wide that shrinks to no less than 240;
+  - a switch 32 high and a project select 30 high, each with a 6 radius, and list rows 28 high;
+  - a delivery failure's buttons 28 high;
   - digest lines that scroll within 112;
   - a detail card at most 760 wide, centred in its pane;
-  - an 8 radius for a rail row, and a 10 radius for a card, a receipt and the empty block;
+  - a 7 radius for a rail row and a delivery failure, and a 10 radius for a card, a receipt and the empty block;
   - a 6 dot.
 - Sizes:
   - 11 for the monospace parts the shared header names;
   - 12 for the read age;
-  - 12.5 semibold for a section heading;
-  - 13 for a rail row's title in semibold, and the pane's text;
+  - 10.5 bold for a rail section's name and 11.5 semibold for a repository's;
+  - 12 semibold for the switch and 12 medium for the project select;
+  - 12.5 semibold for a rail row's title, and 11 for its reference and wait time;
+  - 13 for the pane's text;
   - 18 for the detail card's title and the empty block's title.
 
 The pane's line height is 1.45 and the card's title uses 1.3. A 360 cap bounds a screenshot's height, as in the
@@ -137,41 +143,64 @@ panel.
 
 - The [shared header](#the-shared-header). Under it come any problem line, then the rail at the left and the detail
   pane filling the rest.
-- The rail lists the waiting cards in two sections, in the queue's order, each headed by its name in semibold with
-  its count at the right, and drawn only while it has a card:
+- The rail opens with a switch of two equal halves, "Waiting (3)" and "Handled today (2)", which choose what it lists.
+  The current half is on `selected`, and its accessible name ends ", current list". Under the switch, while the waiting
+  cards show, the project select reads "All projects (3)" or "fabraik (2)" and filters the waiting and parked cards
+  alone. It is [the queue panel's select](DESIGN-SYSTEM-HERDR.md#component-patterns). Its list names every project the
+  read holds with the count of its waiting cards, 0 included, or "not read". The header's count stays that of every
+  project.
+- The rail lists the waiting cards in two sections, each headed by its name and drawn only while it has a card:
   - "Holding up work", the merges awaiting a yes, blocking questions, usage-limit stops and waiting menus;
   - "When you can", the suggested cards and failed runs.
 
-  A "Handled" section follows while any card is a receipt. A rail row is a button. Its first line holds the kind
-  chip and, at the right, its wait time, "waiting since 14:02". Its second holds the title in semibold, which
-  wraps. Its third holds its agent's icon, then "<folder> card <n>", or "<folder> card <n>, <agent>" where there is no
-  icon, with "Project not read" for the folder of a waiting menu whose project could not be read. The icon is named by
-  the program's name for a screen reader and in its tooltip. A press selects the row.
-- One row is selected: it has a `selected` background and a `muted` outline, and the detail pane shows its card. The
-  first waiting card is selected as the view opens. `j` selects the next waiting card and `k` the one before,
-  stopping at each end, while no box holds the keyboard, no modifier is held and no sheet is open. When the selected
-  card is handled or leaves the read, the card now in its place is selected, else the last.
+  In a section the cards stand in the queue's order under their repository's folder name, the repositories in order of
+  first appearance, with "Project not read" for a waiting menu whose project could not be read. A rail row is a button. Its first line
+  holds its agent's icon, or the agent's name where there is no icon, then its reference, "card <n>", and its chip at the
+  right. Its second holds the whole title, which wraps and is never cut. Its third holds its wait time, "Waiting since
+  14:02". The icon is named by the program's name for a screen reader and in its tooltip. A press selects the row.
+- A merge and the open question of its own job about it, a deliver, marker or approval question that can be answered
+  here, are one card: the question's. An answered question, one whose session has gone and an unrelated one hide nothing.
+- A merge or question another computer holds is parked: it stands below the waiting cards under "Parked (<n>)", with a dashed
+  outline and no rule, reads "Parked on <machine>" in place of its wait time and is in no count. A press selects it. One held
+  on this machine, or whose machine is not known, waits as any card does.
+- An answer that did not reach the Coordinator that takes it is an "Unresolved delivery failure", first in the rail in both
+  lists and under every filter. It names the project and card and holds the title, one of two fixed causes, "the queue
+  refused it" or "the queue command could not run", never the owner's words, and "Open Coordinator" and "Dismiss". It stays
+  until the answer is sent or it is dismissed. Open Coordinator selects the pane of that Coordinator while it runs, else asks
+  the project's own opener for it with no runtime named and says "Requested this project's Coordinator." An enrolled
+  project's opens on its Home; where the read lacks that Home the button is off beside "This project's Home is not in this
+  read". Any other reason the button is off, or a refusal, stands in the same place.
+- One row is selected: it has a `selected` background and an `accent` outline, and the detail pane shows its card. The
+  first waiting card is selected as the view opens. `j` selects the next card of the rail and `k` the one before,
+  stopping at each end, while the waiting cards show, no box holds the keyboard, no modifier is held, the project list is
+  closed and no sheet is open. When the selected card is handled, leaves the read or is filtered out, the waiting card now in
+  its place is selected, else the last.
 - A kind chip has its label in its role's text shade on its chip tint, outlined in that tint: `done` for a
   merge awaiting a yes, `ansi5` for a blocking question, `working` for a usage-limit stop, `accent` for a suggested
-  card and `blocked` for a failed run and a waiting menu. A handled card's chip is `muted`, with no fill or outline.
+  card and `blocked` for a failed run and a waiting menu. In the rail an In review merge and a marker question read "Show
+  me first" and every other answerable menu "Live menu", each in `blocked`. A handled card's chip is `muted`, with no fill or outline.
 - The detail pane shows the selected card drawn whole, as the panel's card is:
   - a 3 wide bar down its left edge in its kind chip's role;
   - the kind chip with its reference, "<folder> card <n>";
   - the title at 18 in semibold, led by its agent mark: Herdr's icon for the runtime its card's newest claim names,
     alone, with the program's name for a screen reader and as its tooltip, or the name as a word where Herdr gives no
     icon;
-  - the item's detail;
+  - the item's detail, and for a marker question its own words below its merge's;
   - the response footer on `popover`.
 
   Its detail, footer, answers and refusal line are the panel's, and so are the commands its answers run. Its
   answer box ends in a solid "Send", labelled "Send answer for card <n>". Send is off while the box is empty or a
   command of the card runs, and has the spinner before its word while the answer is sent; Enter in the box presses
   it.
-- A handled card's receipt stands in the rail's Handled section until the queue confirms it or
-  Undo restores it.
-- When no card is waiting and no problem line shows, the detail pane holds the empty block. It reads "Nothing
-  waiting on you" in semibold and, once the owner has handled a card today, "You handled <n> cards today. Cards
-  answered in chat leave when the queue next confirms them.", with "card" in the singular for one.
+- Under "Handled today" the rail lists the receipts of the cards handled today, newest first, with Undo where the answer can
+  be taken back. An answered question counts by when its answer ended. The receipts stay for the day, a view opened again
+  included. A card the read still holds that was put aside or dismissed on an earlier day stands below, under "Put aside earlier (<n>)"
+  and outside the count. With no receipt for the day the list reads "Nothing handled today". A handled card the queue has
+  confirmed waits again if the same version comes back.
+- When no card waits under the filter and no problem line shows, the detail pane holds the empty block. It reads "Nothing
+  needs you" in semibold and, once the owner has handled a card today, "You handled <n> cards today.", with "card" in the
+  singular for one. Under one project it reads "Nothing in <folder> needs you", and for a project not read the cause as a problem
+  line in its place.
 - The digest is a strip docked at the bottom of the detail pane on a `border` upper edge. It holds the "Merged in
   the last day" heading, the fetch age, the "Clear (c)" control, the marker bar and the problem lines. Its lines
   scroll within 112. Each line reads "<folder>: <subject>, <hh:mm>", the folder in `muted` and the time in monospace `muted`. Each is a button that
@@ -194,8 +223,11 @@ panel.
 | A card whose read gives no claimed runtime | "Agent unknown" in place of its agent mark, with the card drawn whole |
 | Problems in the cache | One "Problem:" line each, first |
 | No waiting card and no problem | The empty block, and "0 waiting" in the header |
-| A card the owner handled | Its receipt in the rail's Handled section and the next card selected, until the next read confirms it or Undo restores it |
-| An answer refused | The card stays with "<button> failed: <reason>" in its footer |
+| A handled card or delivery failure record it cannot read | "Handled card not read: <key>" or "Delivery failure not read: <key>" as a problem line, the record left as it is |
+| A whole store of them it cannot read | "Handled cards not read: <cause>" or "Delivery failures not read: <cause>" as a problem line; nothing is written over it, and new ones last as long as the open view |
+| A card the owner handled | Its receipt under Handled today and the next card selected, until Undo restores it |
+| A reply refused, typed or chosen | The card stays with "<button> failed: the queue refused it", or "<button> failed: the queue command could not run", in its footer |
+| Any other press refused | The card stays with "<button> failed: <reason>" in its footer |
 | A board entry the view cannot read | The rest of the view drawn |
 | No digest line, or a digest not read | As in the panel |
 | A read running, or one queued behind it | "Reading" or "Reading, one more queued" before the read time, the Refresh icon in the text shade of `working`, and Refresh still on, a retry after a failure included |

@@ -66,7 +66,7 @@ make the read.
 
 A job whose card carries `show-me-first` waits on its question `I removed the marker`, with its draft pull request in
 In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, as a deliver
-ask's does, and Decisions lists it as a merge. While the Inbox reads the queue for it, the card says "Reading the
+ask's does, and Decisions lists the question in the merge's place. While the Inbox reads the queue for it, the card says "Reading the
 decision card" and shows no earlier one. Where the read fails, finds no card or finds one with proof missing, the card
 says why and adds "Retry" and "Read it in Decisions". Its own choices, "Park the card" among them, stay throughout.
 
@@ -84,8 +84,9 @@ merges made today, and says "not read" in place of a count it cannot make. The D
 waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
 header, the Board names its project and its Coordinator's state, with a button that opens the Coordinator controls, and
 Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
-and "When you can". It shows the selected card
-beside the rail; `j` and `k` move the selection. Decisions, Floor and Board each read the tracker on their own. One
+and "When you can" and grouped by project, with the selected card beside it; `j` and `k` move the selection. A list at the
+top of the rail filters it to one project. The count in the header stays that of every project. A merge and the question its job asks you about it
+are one card. Decisions, Floor and Board each read the tracker on their own. One
 that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the
 tracker read; a Board so opened still reads its merge reports. A clean read is one with no problem line, no board or
 part of a board it could not read, and no failed read recorded after it. Any other of them reads the tracker as it opens, even while another view's read still runs. Such a view
@@ -102,9 +103,19 @@ line stays until a read succeeds. A failure Herdr reports before the queue could
 was saved or while another write or a leftover lock held it, shows only in the view that met it, and a view opened
 then may draw a recent clean read without it.
 
-Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "card 12, waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "wait time not recorded". A menu whose ask time cannot be read says "wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
+The rail's second list, "Handled today", keeps a receipt for each card you handled today, with Undo where the answer can
+be taken back, and it is still there when you open Decisions again. A card you put aside or dismissed on an earlier day that is still
+in the queue is listed below as "Put aside earlier". A merge or question another computer holds stands apart as
+"Parked on <machine>" and is not counted as waiting on you.
 
-Each waiting card in Decisions also shows the agent that holds its card, Claude Code, Codex or Antigravity, both in the list and before the open card's title. It is shown by that agent's icon alone, with its name as the tooltip, or by its name where Herdr gives no icon. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown". A claimed Board card in Ready to build, Building or Awaiting your yes shows the same mark before its number.
+An answer that did not reach the Coordinator that takes it stays at the top of the rail as an "Unresolved delivery failure"
+until you send it again or press Dismiss. The card says that the queue refused the answer or that its command could not run,
+and does not repeat what you wrote. "Open Coordinator" goes to that Coordinator, or asks the project to start it in its
+saved default runtime.
+
+Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "Waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "Wait time not recorded". A menu whose ask time cannot be read says "Wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
+
+Each waiting card in Decisions also shows the agent that holds its card, Claude Code, Codex or Antigravity, both in the rail and before the open card's title. It is shown by that agent's icon alone, with its name as the tooltip, or by its name where Herdr gives no icon. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown". A claimed Board card in Ready to build, Building or Awaiting your yes shows the same mark before its number.
 
 The Board's Coordinator controls offer "Project settings", for any project, which opens Settings for that project. Close
 or Esc there returns to that Board with the controls open.
