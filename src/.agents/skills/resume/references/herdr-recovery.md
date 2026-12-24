@@ -27,27 +27,32 @@ the previous holder has exited. Other open states, a live holder or unsafe or un
   retry the waiting job's reservation and readiness steps. Before publishing again, the original job needs
   fresh readiness and current delivery checks.
 
-A Claude Code job holds a workflow version and runs from its snapshot, as [Guard and capability
+A Claude Code or Codex job holds a workflow version and runs from its snapshot, as [Guard and capability
 activation](../../shared-files/SKILL.md#guard-and-capability-activation) says. Its recovery differs in order and spelling:
 
 1. Resume the job through the coordinator. Resume keeps the recorded workflow version, repairs that version's
    snapshot and prints each path it wrote. A shared contract that has moved on since is named in the job's resume
-   notice, and delivery stays stopped until the cleanup in step 3 ends.
-2. While the pull request is still open, the job withdraws it with `gh pr ready <number> --undo`.
+   notice, and delivery stays stopped until the cleanup in step 3 ends. Where Codex hook definitions changed, the owner
+   trusts them in `/hooks` first.
+2. While the pull request is still open, the job withdraws it with `gh pr ready <number> --undo`. A queued Codex pull
+   request is withdrawn with
+   `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --queue-withdraw <number> <head> <entry-id>`.
 3. It runs `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <number>` until no watcher record is retained.
    That one-argument run only clears a retained watcher record and opens no new watch, whether or not a contract has
    moved.
 4. Only then are the job's records removed and a new job started.
 
-Only when the job's commit cannot be read, take the owner route instead:
+Take the owner route instead only when the job's commit cannot be read, when the Codex hook preflight still refuses
+after the owner reviewed the definitions in `/hooks`, or when he declines to trust them:
 
 1. Confirm the exact repository and the job's original watch-state directory, which the stopped-delivery message
    prints as the directory the record was read from. Where it cannot be established, hold and report.
-2. On GitHub, convert the pull request to draft, turn off auto-merge and remove the named forwarding hook.
+2. On GitHub, remove the pull request from the merge queue if it is queued, convert it to draft, turn off auto-merge and
+   remove the named forwarding hook.
 3. Wait for the old watch to end.
 4. From the root checkout, with `XDG_STATE_HOME` set so that directory is the state directory, run
    `node scripts/merge-watch.mjs <number>`.
 5. Confirm the original record file is absent before removing the predecessor.
 
-A pinned job checks itself: an accidentally replaced frozen copy is caught only at the next start or resume, where
-it is repaired. Callers without a pinned job keep the bullets above.
+A pinned Claude Code job checks itself: an accidentally replaced frozen copy is caught only at the next start or resume,
+where it is repaired. Callers without a pinned job keep the bullets above.

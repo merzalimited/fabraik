@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
@@ -13,11 +13,12 @@ import { KIND_TYPES } from './board.mjs';
 import { issueItemReply, leanBoardPage, leanNode, membership } from './board-fixtures.mjs';
 import { listCards } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
+import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSION, RUN_AT, committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT,
-  keptLabels, pinGit, pinMark, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
+  keptLabels, pinGit, pinMark, WORKFLOW_CAPABILITIES, CODEX_CAPABILITIES, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
   jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
-  nativeArgv, codex, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
+  nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
 
 test('ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied', async () => {
   const root = '/srv/projects/fabraik';
@@ -1225,7 +1226,7 @@ const assertNoHookSetting = (runs, label) => {
 // new behaviour
 test('1127 starts the requested runtime in the same Herdr project tab', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const root = fabraikRepository(t);
+  const { root, commit } = pinnedProject(t);
   const ready = (parentRuntime, savedRuntime, runtimes = ['claude', 'codex']) => {
     /** @type {Omit<ReturnType<typeof space>, 'tabs'> & {
      *   tabs: { id: string, name: string, terminals?: { terminal: string, pane: string }[] }[]
@@ -1271,9 +1272,11 @@ test('1127 starts the requested runtime in the same Herdr project tab', async (t
     assert.deepEqual(run.slice(0, 6), ['run', '--bg', '--keep', '--parent', 't0', '--outlive-parent'], label);
     assert.equal(run[run.indexOf('--cwd') + 1], root, label);
     const labels = run.filter((_, i) => run[i - 1] === '--label');
-    for (const mark of ['herdr.space=spproject1', 'herdr.tab=tbjob5', 'fabraik.space=spproject1', 'fabraik.card=5']) {
+    for (const mark of ['herdr.space=spproject1', 'herdr.tab=tbjob5', 'fabraik.space=spproject1', 'fabraik.card=5', `fabraik.workflow=${commit}`]) {
       assert.ok(labels.includes(mark), label + ' carries ' + mark);
     }
+    assert.deepEqual(run.filter((word) => word.startsWith('FABRAIK_WORKFLOW_ROOT=')), [pinMark(root, commit)], label);
+    assert.ok(!labels.some((mark) => mark.startsWith('fabraik.repository=')), `${label} carries no repository: ${labels.join(' ')}`);
     assert.deepEqual(project.tabs.find(({ name }) => name === 'job 5')?.terminals, [{ terminal: 't10', pane: 'p-t10' }], label);
     if (requested === 'codex') {
       const launch = job.calls.findIndex(([kind]) => kind === 'run');
@@ -1322,8 +1325,10 @@ test('1127 a runtime request cannot switch a recorded job', async (t) => {
     [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
 });
 
-// Make the stop marker and the current Herdr records observable through the real start command.
-function stoppedRuntimeFixture(root, foreground) {
+// Make the stop marker and the current Herdr records observable through the real start command. With `workflow` a Codex job's
+// binding and label name that commit.
+/** @param {string} root @param {string} foreground @param {string} [workflow] */
+function stoppedRuntimeFixture(root, foreground, workflow) {
   const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tbjob5', 'job 5']], null, root)],
     pages: [leanBoardPage([issue(5, { status: 'In progress' })])], branches: [5] });
   job.addJob('t15', 5, foreground, 'done', { 'fabraik.stopped': 'overload' });
@@ -1336,9 +1341,9 @@ function stoppedRuntimeFixture(root, foreground) {
   // A stopped Codex job continues only on its Codex hooks, binding and proven process, so the record carries what its binding
   // names and every start passes those checks.
   Object.assign(record, { parent: 't90', created_ms: 1795090122663 });
-  Object.assign(record.labels, { 'herdr.space': 'spproject1', 'fabraik.runstart': RUN_AT });
-  const binding = { version: 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT, terminalAddress: 't15',
-    terminalCreatedMs: record.created_ms, parentAddress: 't90', threadId: KEPT_SESSION };
+  Object.assign(record.labels, { 'herdr.space': 'spproject1', 'fabraik.runstart': RUN_AT, ...(workflow ? { 'fabraik.workflow': workflow } : {}) });
+  const binding = { version: workflow ? 3 : 1, root, repositoryId: 'R_1', card: 5, runStart: RUN_AT, terminalAddress: 't15',
+    terminalCreatedMs: record.created_ms, parentAddress: 't90', threadId: KEPT_SESSION, ...(workflow ? { workflow } : {}) };
   const start = job.start;
   job.start = (card, options = {}) => start(card, {
     checkCodexHooks: async () => ({ status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} }),
@@ -1370,10 +1375,13 @@ async function assertStoppedRuntimeChoice(job, purpose, options, continued) {
 // new behaviour
 test('1127 refuses conflicting stopped job runtime evidence', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const root = fabraikRepository(t);
+  const pin = pinnedProject(t);
+  const { root } = pin;
   const launch = {
     claude: nativeArgv(jobRunArgs('fabraik-job-5', 5, 'tbjob5', root)),
     codex: nativeArgv(codexJobRunArgs('t0', RUN_AT, undefined)),
+    pinned: nativeArgv(codexJobRunArgs('t0', RUN_AT, undefined, undefined, undefined, pin)),
+    lost: ['codex', '--no-daemon'],
   };
   const git = gitFor(settingsText({ runtimes: ['claude', 'codex'] }), [], { root, branches: [5] });
 
@@ -1383,10 +1391,13 @@ test('1127 refuses conflicting stopped job runtime evidence', async (t) => {
     { purpose: 'a Codex runtime label contradicts the Claude launch and foreground', retained: 'claude', foreground: 'claude', requested: 'claude', label: 'codex' },
     { purpose: 'matching explicit Claude', retained: 'claude', foreground: 'claude', requested: 'claude', continued: true },
     { purpose: 'matching explicit Codex', retained: 'codex', foreground: 'codex', requested: 'codex', label: 'codex', continued: true },
+    { purpose: 'matching explicit Codex on its recorded workflow version', retained: 'pinned', foreground: 'codex', requested: 'codex', label: 'codex', continued: true },
+    // existing behaviour: with its launch lost, the job's version 1 binding still proves it unpinned.
+    { purpose: 'an unpinned Codex job whose launch is lost', retained: 'lost', foreground: 'codex', requested: 'codex', label: 'codex', continued: true },
     { purpose: 'omitted runtime still continues the stopped job', retained: 'claude', foreground: 'claude', continued: true },
     { purpose: 'a Codex foreground contradicts the retained Claude session after the shell replaces its launch', retained: 'shell', foreground: 'codex', requested: 'codex', claudeSession: true },
   ]) {
-    const { job, record } = stoppedRuntimeFixture(root, foreground);
+    const { job, record } = stoppedRuntimeFixture(root, foreground, retained === 'pinned' ? pin.commit : undefined);
     record.argv = retained === 'shell' ? ['/usr/bin/bash'] : launch[retained];
     if (claudeSession) Object.assign(record.labels, keptLabels(5, { session: SESSION, runStart: RUN_AT }), { 'fabraik.workflow': OID });
     record.foreground.argv = foreground === 'claude' ? ['claude', '--session-id', SESSION] : [codexExecutable, '--no-daemon'];
@@ -1471,9 +1482,10 @@ test('1127 verifies the pinned and legacy Windows stopped job launcher', async (
 
 test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const freshArgs = codexJobRunArgs('t90', RUN_AT, undefined);
-  const firstResume = codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION);
-  const secondResume = codexJobRunArgs('t2', KEPT_RUN, KEPT_SESSION);
+  const pin = pinnedProject(t);
+  const freshArgs = codexJobRunArgs('t90', RUN_AT, undefined, undefined, undefined, pin);
+  const firstResume = codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, undefined, undefined, pin);
+  const secondResume = codexJobRunArgs('t2', KEPT_RUN, KEPT_SESSION, undefined, undefined, pin);
   const effects = (job) => {
     assert.deepEqual(trackerWrites(job), [], 'binding and ordinary recovery leave the claim unchanged');
     assert.deepEqual(job.app.filter(([kind]) => kind !== 'ls'), [], 'the existing job tab is reused');
@@ -1493,7 +1505,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   const assertCleanupOrder = (job, original, replacement) => {
     const closeLaunchLock = job.calls.findIndex(([kind]) => kind === '</lock>');
     const run = job.calls.findIndex(([kind]) => kind === 'run');
-    const binding = job.calls.findIndex(([kind, root, address, thread]) => kind === '<binding>' && root === ROOT && address === replacement
+    const binding = job.calls.findIndex(([kind, root, address, thread]) => kind === '<binding>' && root === pin.root && address === replacement
       && thread === KEPT_SESSION);
     const reopen = job.calls.findIndex(([kind], index) => kind === '<lock>' && index > closeLaunchLock);
     const remove = job.calls.findIndex(([kind, address]) => kind === 'rm' && address === original);
@@ -1508,16 +1520,16 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
     assert.ok(predecessor >= 0 && predecessor < run - 1, 'the predecessor binding is read before final verification');
   };
 
-  const fresh = codexJobFixture();
+  const fresh = codexJobFixture(false, undefined, pin);
   fresh.launch('t14g', 't90', RUN_AT);
   assert.equal(await fresh.start(), 0, fresh.job.lines.join('\n'));
   assert.deepEqual(effects(fresh.job), [freshArgs]);
   assertNoHookSetting(fresh.job.runs(), 'fresh launch');
   assertFinalVerification(fresh.job);
-  assert.deepEqual(fresh.job.calls.filter(([kind]) => kind === '<hooks>'), [['<hooks>', ROOT]]);
+  assert.deepEqual(fresh.job.calls.filter(([kind]) => kind === '<hooks>'), [['<hooks>', pin.root]]);
   assert.deepEqual(preserved(fresh.job), ['t14g']);
 
-  const recovery = codexJobFixture(true);
+  const recovery = codexJobFixture(true, undefined, pin);
   addKept(recovery.job, 't9', 6, 'finished');
   let receiptReads = 0;
   recovery.launch('t14h', 't90', KEPT_RUN, (receipt) => () => (++receiptReads === 1 ? null : receipt));
@@ -1532,7 +1544,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   recovery.job.lines.length = 0;
   stop(recovery.job, 't14h');
   recovery.job.coordinatorAddresses = ['t2'];
-  recovery.job.details.t2 = { ...liveRecord({ foregroundPid: 100 }), address: 't2', cwd: ROOT };
+  recovery.job.details.t2 = { ...liveRecord({ foregroundPid: 100 }), address: 't2', cwd: pin.root };
   recovery.launch('t14j', 't2', KEPT_RUN);
   assert.equal(await recovery.start({ parent: 't2' }), 0, recovery.job.lines.join('\n'));
   assert.deepEqual(effects(recovery.job), [secondResume, ['rm', 't14h']]);
@@ -1541,7 +1553,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(preserved(recovery.job), ['t14j', 't9']);
 
   const generationChanged = 'native Codex executable generation changed';
-  const changedFresh = codexJobFixture(false, []);
+  const changedFresh = codexJobFixture(false, [], pin);
   assert.equal(await changedFresh.start({ verifyExecutable: () => {
     const opened = changedFresh.job.app.findIndex(([kind, command]) => kind === 'do' && command === 'tab.new');
     assert.ok(opened >= 0 && changedFresh.job.app.slice(opened + 1).some(([kind]) => kind === 'ls'),
@@ -1551,7 +1563,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.match(changedFresh.job.lines.join('\n'), new RegExp(generationChanged));
   assert.deepEqual(changedFresh.job.runs(), []);
 
-  const changedResume = codexJobFixture(true);
+  const changedResume = codexJobFixture(true, undefined, pin);
   const kept = structuredClone(changedResume.job.details.t10);
   assert.equal(await changedResume.start({ verifyExecutable: () => {
     throw new Error(generationChanged);
@@ -1561,7 +1573,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(preserved(changedResume.job), ['t10']);
   assert.deepEqual(changedResume.job.details.t10, kept);
 
-  const untrusted = codexJobFixture(true);
+  const untrusted = codexJobFixture(true, undefined, pin);
   untrusted.launch('t11', 't90', KEPT_RUN);
   assert.equal(await untrusted.start({ checkCodexHooks: async () => { throw new Error('installed Bash hook is missing'); } }), 1);
   assert.match(untrusted.job.lines.join('\n'), /installed Bash hook is missing/);
@@ -1574,7 +1586,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
     { reason: 'receipt for a different address', alter: (receipt) => ({ ...receipt, terminalAddress: 't99' }) },
     { reason: 'receipt for a different launch', alter: (receipt) => ({ ...receipt, terminalCreatedMs: receipt.terminalCreatedMs + 1 }) },
   ]) {
-    const refused = codexJobFixture(true);
+    const refused = codexJobFixture(true, undefined, pin);
     refused.receipts.set('t10', alter(refused.receipts.get('t10')));
     assert.equal(await refused.start(), 1, `${reason}: ${refused.job.lines.join('\n')}`);
     assert.deepEqual(effects(refused.job), [], reason);
@@ -1586,14 +1598,14 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
     { reason: 'a different root thread', alter: (receipt) => ({ ...receipt, threadId: SESSION }) },
     { reason: 'the old address with the right thread', alter: (receipt) => ({ ...receipt, terminalAddress: 't10' }) },
   ]) {
-    const refused = codexJobFixture(true);
+    const refused = codexJobFixture(true, undefined, pin);
     refused.launch('t11', 't90', KEPT_RUN, alter);
     assert.equal(await refused.start(), 1, `${reason}: ${refused.job.lines.join('\n')}`);
     assert.deepEqual(effects(refused.job), [firstResume], reason);
     assert.deepEqual(preserved(refused.job), ['t10', 't11'], reason);
   }
 
-  const mismarked = codexJobFixture(true);
+  const mismarked = codexJobFixture(true, undefined, pin);
   mismarked.launch('t11', 't90', KEPT_RUN, (receipt) => {
     mismarked.job.details.t11.argv = mismarked.job.details.t11.argv.filter((arg) => arg !== 'FABRAIK_COORDINATED_JOB=1');
     mismarked.job.details.t11.foreground.argv = mismarked.job.details.t11.argv;
@@ -1603,7 +1615,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(effects(mismarked.job), [firstResume], 'an acknowledgment cannot replace the native launch marks');
   assert.deepEqual(preserved(mismarked.job), ['t10', 't11']);
 
-  const contested = codexJobFixture(true);
+  const contested = codexJobFixture(true, undefined, pin);
   contested.launch('t11', 't90', KEPT_RUN);
   let locks = 0;
   assert.equal(await contested.start({ capLock: (work) => {
@@ -1614,14 +1626,14 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(effects(contested.job), [firstResume]);
   assert.deepEqual(preserved(contested.job), ['t10', 't11', 't20']);
 
-  const missingAddress = codexJobFixture(true);
+  const missingAddress = codexJobFixture(true, undefined, pin);
   missingAddress.launch('t11', 't90', KEPT_RUN);
   missingAddress.job.launch.stdout = '{}';
   assert.equal(await missingAddress.start(), 1, missingAddress.job.lines.join('\n'));
   assert.deepEqual(effects(missingAddress.job), [firstResume], 'inventory cannot replace the address from this launch reply');
   assert.deepEqual(preserved(missingAddress.job), ['t10', 't11']);
 
-  const ambiguous = codexJobFixture(true);
+  const ambiguous = codexJobFixture(true, undefined, pin);
   ambiguous.launch('t11', 't90', KEPT_RUN, (receipt) => {
     stop(ambiguous.job, 't11');
     ambiguous.job.details.t11.labels['fabraik.session'] = KEPT_SESSION;
@@ -1634,7 +1646,7 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(effects(ambiguous.job), [], 'copied labels cannot authorize a later replacement of ambiguous records');
   assert.deepEqual(preserved(ambiguous.job), ['t10', 't11']);
 
-  const failed = codexJobFixture(true);
+  const failed = codexJobFixture(true, undefined, pin);
   failed.job.launch = { code: 1, stdout: '', stderr: 'native launch failed' };
   assert.equal(await failed.start(), 1, failed.job.lines.join('\n'));
   assert.match(failed.job.lines.join('\n'), /native launch failed/);
@@ -1642,25 +1654,135 @@ test('967 sends Herdr delivery instructions only to Codex Herdr jobs', async (t)
   assert.deepEqual(preserved(failed.job), ['t10']);
 });
 
+// The workflow version labels and launch marks of the job launches of `job`.
+const launchPins = (job) => ({
+  labels: job.runs().flatMap((run) => run.filter((word) => word.startsWith('fabraik.workflow='))),
+  marks: job.runs().flatMap((run) => run.filter((word) => word.startsWith('FABRAIK_WORKFLOW_ROOT='))),
+});
+
+// new behaviour: a standalone Codex job resumes on the workflow version it recorded once main has moved on, and only a new job
+// takes the new version. Oracle: both commits in the run's label and launch mark. Recurring cost: one repository and two
+// starts in process, no network.
+test('ANTI-REGRESSION: 25 a standalone Codex job resumes on its recorded version after main advances, and a new job takes the new one', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, commit: recorded } = pinnedProject(t);
+  const advanced = advanceMain(root, 'M2');
+  const resumed = codexJobFixture(true, undefined, { root, workflow: recorded });
+  resumed.launch('t14h', 't90', KEPT_RUN);
+  const resumedCode = await resumed.start();
+  const fresh = codexJobFixture(false, undefined, { root });
+  fresh.launch('t14g', 't90', RUN_AT);
+  const freshCode = await fresh.start();
+  assert.deepStrictEqual({
+    resumed: { code: resumedCode, ...launchPins(resumed.job), removed: resumed.job.calls.filter(([kind]) => kind === 'rm') },
+    fresh: { code: freshCode, ...launchPins(fresh.job) },
+  }, {
+    resumed: { code: 0, labels: [`fabraik.workflow=${recorded}`], marks: [pinMark(root, recorded)], removed: [['rm', 't10']] },
+    fresh: { code: 0, labels: [`fabraik.workflow=${advanced}`], marks: [pinMark(root, advanced)] },
+  }, `resumed: ${resumed.job.lines.join('\n')}\nfresh: ${fresh.job.lines.join('\n')}`);
+});
+
+// new behaviour: a stopped Codex job whose Codex contracts drifted is told what drifted and both ways to withdraw, in a
+// replacement's prompt and in the message that continues it in place, whose damaged version is repaired before its stop label is
+// cleared; a hook preflight that refuses leaves it stopped. Oracle: the notice written out here and the snapshot read at each
+// act. Recurring cost: one repository and three starts in process, no network.
+test('25 a stopped Codex job is told its drift and how to withdraw, in a replacement and in place', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, commit } = pinnedProject(t);
+  writeFileSync(join(root, '.codex', 'hooks.json'), '{"hooks":{"Stop":[]}}\n');
+  advanceMain(root, 'Change the Codex hooks');
+  const notice = `Workflow drift: the integration checkout's .codex/hooks.json differ from this job's workflow version ${commit}, which it keeps, so its delivery stays stopped. `
+    + 'Recover by withdrawing with gh pr ready <n> --undo while the pull request is still open, or with node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --queue-withdraw <n> <head> <entry-id> where it is queued, '
+    + 'then running node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" <n> until no record is retained; only then are its records removed and a new job started.';
+
+  const replaced = codexJobFixture(true, undefined, { root, workflow: commit });
+  replaced.launch('t14h', 't90', KEPT_RUN);
+  const replacedCode = await replaced.start();
+
+  // The same job live and stopped for overload, its version's copy damaged: what its label and send did, and whether the copy was
+  // intact at each.
+  const continueInPlace = async (options = {}) => {
+    repairWorkflowSnapshot({ cwd: root, commit });
+    const dir = pinnedRoot(root, commit);
+    chmodSync(join(dir, 'notes.txt'), 0o644);
+    writeFileSync(join(dir, 'notes.txt'), 'damaged\n');
+    const { job, start } = codexJobFixture(true, undefined, { root, workflow: commit });
+    const record = job.details.t10;
+    Object.assign(record, { state: 'live', status: { app: 'codex', state: 'done' }, foreground: { name: 'codex', pid: codex.pid, argv: record.argv, cwd: root } });
+    record.labels['fabraik.stopped'] = 'overload';
+    Object.assign(job.terminals.find(({ address }) => address === 't10') ?? {}, { state: 'live' });
+    const acts = [];
+    const code = await start({ ...options, hc: (args) => {
+      if (!['ls', 'get'].includes(args[0])) {
+        let intact = true;
+        try {
+          verifyWorkflowSnapshot({ cwd: root, commit, dir });
+        } catch {
+          intact = false;
+        }
+        acts.push({ args, intact });
+      }
+      return job.hc(args);
+    } });
+    return { seen: { code, acts, state: job.details.t10?.state, stopped: job.details.t10?.labels['fabraik.stopped'] }, said: job.lines.join('\n') };
+  };
+  const continued = await continueInPlace();
+  const refused = await continueInPlace({ checkCodexHooks: async () => { throw new Error('installed Bash hook is missing'); } });
+
+  assert.deepStrictEqual({
+    replaced: { code: replacedCode, told: replaced.job.runs().map((run) => run.at(-1).includes(` Otherwise carry on with card #5. ${notice} For delivery follow `)) },
+    continued: continued.seen,
+    refused: refused.seen,
+  }, {
+    replaced: { code: 0, told: [true] },
+    continued: { code: 0, state: 'live', stopped: '', acts: [{ args: ['label', 't10', 'fabraik.stopped='], intact: true },
+      { args: ['send', 't10', `Carry on with card #5. ${notice}`], intact: true }] },
+    refused: { code: 1, state: 'live', stopped: 'overload', acts: [] },
+  }, `replaced: ${replaced.job.lines.join('\n')}\ncontinued: ${continued.said}\nrefused: ${refused.said}`);
+});
+
+// new behaviour: a stopped Codex job bound to a workflow version is not continued once Herdr's record of it has lost both the
+// launch and the label that name the version, though the version's copy is intact. Oracle: card #25's rule that a pinned job
+// carries on only at its proven version, read as no act on the terminal and its stop label still set. Recurring cost: one
+// repository and one start in process, no network.
+test('ANTI-REGRESSION: 25 a stopped pinned Codex job whose launch and workflow label are lost is not continued', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, commit } = pinnedProject(t);
+  repairWorkflowSnapshot({ cwd: root, commit });
+  const { job, start } = codexJobFixture(true, undefined, { root, workflow: commit });
+  const record = job.details.t10;
+  const bare = ['codex', '--no-daemon'];
+  Object.assign(record, { state: 'live', status: { app: 'codex', state: 'done' }, argv: bare, foreground: { name: 'codex', pid: codex.pid, argv: bare, cwd: root } });
+  record.labels['fabraik.stopped'] = 'overload';
+  delete record.labels['fabraik.workflow'];
+  Object.assign(job.terminals.find(({ address }) => address === 't10') ?? {}, { state: 'live' });
+  const code = await start();
+  assert.deepStrictEqual({
+    code, acts: job.calls.filter(([verb]) => ['label', 'send'].includes(verb)), stopped: job.details.t10?.labels['fabraik.stopped'],
+  }, { code: 1, acts: [], stopped: 'overload' }, job.lines.join('\n'));
+});
+
 test('929 repairs a Codex stale claim only for its verified current parent', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const pin = pinnedProject(t);
+  const { root: project } = pin;
   const { repo, issueUrl, earlierClaim, claim, claimReceipt } = codexClaimFixture();
   const laterClaim = { ...claim, id: 'IC_later', createdAt: '2026-11-19T12:12:00Z', url: `${issueUrl}#issuecomment-4123456790`,
     body: 'Claim: here, Codex, 2026-11-19T12:12Z' };
   const replacementClaim = { ...laterClaim, createdAt: '2026-11-19T12:31:00Z', body: 'Claim: here, Codex, 2026-11-19T12:31Z' };
-  const history = [claimReceipt(claim, [earlierClaim])];
+  const history = [claimReceipt(claim, [earlierClaim], { cwd: project })];
   const removeAssignee = ['issue', 'edit', '5', '--remove-assignee', 'owner'];
   const moveReady = ['project', 'item-edit', '--id', 'PVTI_5', '--project-id', 'PVT_fixture',
     '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-ready'];
   const staleClaim = ({ parent = 't90', items = history, ready = false, trackerChanged = false, herdrChanged = false,
-    afterLaunch = '', sourceAppears = false } = {}) => {
+    afterLaunch = '', sourceAppears = false, workflow = /** @type {string | undefined} */ (undefined) } = {}) => {
     let status = ready ? 'Ready' : 'In progress';
     let assignees = ready ? [] : ['owner'];
     let evidence = ready ? [earlierClaim] : [earlierClaim, claim];
     let itemId = 'PVTI_5';
     let commentReads = 0;
     const branches = [];
-    const { job, start, launch } = codexJobFixture(true, undefined, { branches, pages: () => {
+    const { job, start, launch } = codexJobFixture(true, undefined, { root: project, workflow, branches, pages: () => {
       job.calls.push(['<board>', status, itemId]);
       return [leanBoardPage([leanNode({ id: itemId, title: 'Card 5', status, content: { __typename: 'Issue', number: 5, assignees } })])];
     } });
@@ -1669,7 +1791,7 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
     const publishReplacementClaim = (verified) => {
       status = 'In progress';
       assignees = ['owner'];
-      if (verified) items = [...items, claimReceipt(replacementClaim, evidence)];
+      if (verified) items = [...items, claimReceipt(replacementClaim, evidence, { cwd: project })];
       evidence = [...evidence, replacementClaim];
       job.calls.push(['<replacement-claim>']);
     };
@@ -1740,16 +1862,16 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
       readCodexClaimHistory: ({ root, threadId }) => {
         job.calls.push(['<claim-history>', root, threadId]);
         if (herdrChanged && !job.details.t20) job.addJob('t20', 5, 'claude', 'working');
-        return root === ROOT && threadId === KEPT_SESSION ? structuredClone(items) : [];
+        return root === project && threadId === KEPT_SESSION ? structuredClone(items) : [];
       },
     });
     const writes = () => trackerWrites(job).filter(([tool, verb]) => !(tool === 'issue' && verb === 'view'));
     return { job, run, writes, original };
   };
 
-  const resumed = codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION);
+  const resumed = codexJobRunArgs('t90', KEPT_RUN, KEPT_SESSION, undefined, undefined, pin);
   const terminalWrites = (job) => job.calls.filter(([kind]) => !['ls', 'get'].includes(kind) && !kind.includes('<'));
-  const replacementBoundAt = (job) => job.calls.findIndex(([kind, root, address, thread]) => kind === '<binding>' && root === ROOT
+  const replacementBoundAt = (job) => job.calls.findIndex(([kind, root, address, thread]) => kind === '<binding>' && root === project
     && address === 't11' && thread === KEPT_SESSION);
 
   const mismatched = structuredClone(history);
@@ -1779,7 +1901,7 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
   const moveAt = job.calls.findIndex(([kind]) => kind === '<move-ready>');
   const runAt = job.calls.findIndex(([kind]) => kind === 'run');
   const beforeRepair = job.calls.slice(0, removeAt);
-  const historyAt = beforeRepair.findIndex(([kind, root, thread]) => kind === '<claim-history>' && root === ROOT && thread === KEPT_SESSION);
+  const historyAt = beforeRepair.findIndex(([kind, root, thread]) => kind === '<claim-history>' && root === project && thread === KEPT_SESSION);
   assert.ok(historyAt >= 0, 'repair observes native history for the verified project and original thread');
   assert.ok(beforeRepair.slice(0, historyAt).some(([kind, , evidence]) => kind === '<card>' && evidence === 'comments'));
   const rereads = beforeRepair.slice(historyAt + 1);
@@ -1867,11 +1989,11 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
     assert.deepEqual(job.terminals.map(({ address }) => address), ['t11']);
   });
 
-  const quoted = claimReceipt(claim, [earlierClaim]);
+  const quoted = claimReceipt(claim, [earlierClaim], { cwd: project });
   quoted.item.command = `/usr/bin/bash -lc 'node scripts/board-claim.mjs 5 --intake intake.txt --runtime "Codex"'`;
   for (const { name, items } of [
     { name: 'accepts the quoted operational Codex runtime', items: [quoted] },
-    { name: 'ignores a successful claim from an earlier launch', items: [claimReceipt(earlierClaim, []), ...history] },
+    { name: 'ignores a successful claim from an earlier launch', items: [claimReceipt(earlierClaim, [], { cwd: project }), ...history] },
   ]) {
     await t.test(name, async () => {
       const { job, run, writes } = staleClaim({ items });
@@ -1880,6 +2002,32 @@ test('929 repairs a Codex stale claim only for its verified current parent', asy
       assert.deepEqual(terminalWrites(job), [resumed, ['rm', 't10']]);
     });
   }
+
+  // new behaviour: a resume at a version whose capability marker cannot be read stops before the stale claim repair, whether
+  // the job recorded that version or takes it from local main; at a readable one the same setup repairs the claim. It runs last
+  // because it advances the project's main. Oracle: the tracker writes, launches and kept record. Recurring cost: four starts.
+  await t.test('25 a resume whose workflow version cannot be read leaves the stale claim alone', async () => {
+    const resumeAt = async (marker, recorded) => {
+      writeFileSync(join(project, WORKFLOW_CAPABILITIES), marker);
+      pinGit(project, 'add', WORKFLOW_CAPABILITIES);
+      const commit = advanceMain(project, `marker ${marker}, recorded ${recorded}`);
+      const { job, run, writes, original } = staleClaim(recorded ? { workflow: commit } : {});
+      const code = await run();
+      return { seen: { code, writes: writes(), terminals: terminalWrites(job).map(([kind]) => kind), kept: isDeepStrictEqual(job.details.t10, original),
+        named: job.lines.some((line) => line.includes(`${commit}:${WORKFLOW_CAPABILITIES}`)) }, said: job.lines.join('\n') };
+    };
+    const rows = {
+      readableAdopted: await resumeAt(CODEX_CAPABILITIES, false),
+      readableRecorded: await resumeAt(CODEX_CAPABILITIES, true),
+      malformedAdopted: await resumeAt('{"capabilities":', false),
+      malformedRecorded: await resumeAt('{"capabilities":', true),
+    };
+    const repaired = { code: 0, writes: [removeAssignee, moveReady], terminals: ['run', 'rm'], kept: false, named: false };
+    const refused = { code: 1, writes: [], terminals: [], kept: true, named: true };
+    assert.deepStrictEqual(Object.fromEntries(Object.entries(rows).map(([row, { seen }]) => [row, seen])), {
+      readableAdopted: repaired, readableRecorded: repaired, malformedAdopted: refused, malformedRecorded: refused,
+    }, Object.entries(rows).map(([row, { seen, said }]) => `${row}: ${JSON.stringify(seen)} ${said}`).join('\n'));
+  });
 });
 
 test('929 refuses a live holder in a registered sibling worktree', async (t) => {

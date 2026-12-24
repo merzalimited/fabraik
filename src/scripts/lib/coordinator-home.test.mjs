@@ -16,9 +16,9 @@ import { gitEnvironment } from './factory-sync.mjs';
 import { localHomeProject } from './home-project.mjs';
 import { STORE } from './workflow-pin.mjs';
 import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, RUN_AT, KEPT_SESSION, KEPT_RUN, keptLabels, pinGit, pinMark, liveRecord,
-  deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_JOB_PROMPT, jobFixture, READY_BOARD, worktreeOf, addKept,
+  deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_CAPABILITIES, CODEX_JOB_PROMPT, CODEX_PINNED_GUIDANCE, jobFixture, READY_BOARD, worktreeOf, addKept,
   launchesReplacement, resumeOptions, advanceMain, retainedArgv, workflowLabels, addRetained, trackerWrites, assertStartReadsOnly, codexExecutable,
-  CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
+  CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, commitCodexContracts, pinnedProject, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
   enrolledHome, homeJobFixture, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
 
 // A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
@@ -451,8 +451,8 @@ test('coordinator home: a Linux Codex job for an enrolled project launches at th
 });
 
 // Card 5's retained Codex job of an enrolled project `enrolled`, launched at the Home root by the Home Coordinator t1 into the
-// project's tab job 5 and pinned to the Home's main: its record t11, finished with the retained argv `argv`, its full enrolled
-// launch unless given, or with `live` a live Codex stopped for overload on that launch; and its version 2 binding to the thread
+// project's tab job 5 and pinned to the Home's main, which holds every shared contract of a Codex job: its record
+// t11, finished with the retained argv `argv`, its full enrolled launch unless given, or with `live` a live Codex stopped for overload on that launch; and its version 2 binding to the thread
 // 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at the Home root, kept by address in `receipts`. As the real reader, a binding is found
 // only at the root it was written for. The roster lists t11 in the project's tab `tab`, job 5 tbprojjob5 unless given,
 // whatever its labels say, or in no tab when `tab` is null. `jobTab` is the id of the roster's tab named job 5, tbprojjob5 unless
@@ -460,13 +460,13 @@ test('coordinator home: a Linux Codex job for an enrolled project launches at th
 // its terminals, none beyond t11, and `unreadableTab` adds a tab tbunread that lists none, as a Herdr that cannot read it
 // would. A launch makes the replacement t20, live Codex in the launch folder with that launch's labels and argv, bound at the
 // Home root to the same thread in the tab its herdr.tab label names. `branches` and `pages` are the clone's job branches and the
-// board; `store` is the Home's workflow store and `project` the roster's space.
-/** @param {import('node:test').TestContext} t @param {{ argv?: string[], live?: boolean, tab?: string | null, jobTab?: string | null, unreadableTab?: boolean, branches?: number[], pages?: unknown }} [options] */
-function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', jobTab = 'tbprojjob5', unreadableTab = false, branches = [5], pages } = {}) {
+// board; `store` is the Home's workflow store and `project` the roster's space. `marker` is the Home's capability marker.
+/** @param {import('node:test').TestContext} t @param {{ argv?: string[], live?: boolean, tab?: string | null, jobTab?: string | null, unreadableTab?: boolean, branches?: number[], pages?: unknown, marker?: string }} [options] */
+function enrolledCodexJob(t, { argv, live = false, tab = 'tbprojjob5', jobTab = 'tbprojjob5', unreadableTab = false, branches = [5], pages, marker } = {}) {
   const repository = `${ENROLLED_OWNER}/enrolled`;
   const enrolled = enrolledRepository(t, 'enrolled');
-  const home = enrolledHome([enrolled], settingsText({ runtimes: ['claude', 'codex'], coordinator: { model: 'sonnet', effort: 'high' } }));
-  const homeMain = pinGit(home, 'rev-parse', 'refs/heads/main');
+  const home = enrolledHome([enrolled], settingsText({ runtimes: ['claude', 'codex'], coordinator: { model: 'sonnet', effort: 'high' } }), marker);
+  const homeMain = commitCodexContracts(home);
   const homeCommonDir = pinGit(home, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const marks = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${KEPT_RUN}`, 'PRE_APPROVED_RUN_CARD=5', 'PRE_APPROVED_RUN_REPO=R_enrolled',
     'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${join(homeCommonDir, STORE, homeMain)}`, `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`];
@@ -529,7 +529,7 @@ test("307 launches a Codex job under the preflight's Codex home and still recogn
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const home = `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`;
 
-  const fresh = codexJobFixture();
+  const fresh = codexJobFixture(false, undefined, pinnedProject(t));
   fresh.launch('t14g', 't90', RUN_AT);
   assert.equal(await fresh.start(), 0, fresh.job.lines.join('\n'));
   const launched = nativeArgv(fresh.job.runs()[0]);
@@ -716,9 +716,9 @@ test('307 refuses a Codex process proof that returns no re-verifier', async (t) 
     assert.deepEqual(job.calls.filter(([verb]) => verb === 'send' || verb === 'label'), [], said);
   });
 
-  await t.test('a replacement recovery', async () => {
+  await t.test('a replacement recovery', async (row) => {
     const recorded = { model: 'gpt-6.1-terra', effort: 'high' };
-    const resumed = codexJobFixture(true);
+    const resumed = codexJobFixture(true, undefined, pinnedProject(row));
     Object.assign(resumed.job.details.t10.labels, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
     resumed.job.details.t10.argv = nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', recorded));
     resumed.launch('t14h', 't90', KEPT_RUN, undefined, { 'fabraik.model': recorded.model, 'fabraik.effort': recorded.effort });
@@ -764,6 +764,36 @@ test('coordinator home: an enrolled Codex job resumes its exact thread on its Ho
     assert.ok(job.lines.includes("Card 5's Codex job resumed its bound thread 9cfca99b-cf2b-447c-a7c8-bfca98b32db7 at t20."), said);
     assert.ok(job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), `${label}: the predecessor is removed`);
   }
+});
+
+// new behaviour: a Home's Codex job keeps the Home commit it started on once the Home's reviewed main moves on, whether a
+// replacement resumes it or it continues in place, where that commit declares its Codex hook dispatch; only then is it told to
+// run the pinned delivery scripts. Oracle: the first commit in the run's label and launch mark, and the cleared and sent
+// terminal. Recurring cost: two enrolled Homes in process, no network.
+test('ANTI-REGRESSION: 25 a Home Codex job resumes and continues on its recorded version after the Home advances', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const advance = ({ home }) => {
+    pinGit(home, 'commit', '--allow-empty', '-m', 'second');
+    pinGit(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  };
+  const resumed = enrolledCodexJob(t, { marker: CODEX_CAPABILITIES });
+  advance(resumed);
+  const resumedCode = await resumed.start();
+  const runs = resumed.job.runs();
+  const continued = enrolledCodexJob(t, { marker: CODEX_CAPABILITIES, live: true, pages: [leanBoardPage([issue(5, { status: 'In progress' })])] });
+  advance(continued);
+  const continuedCode = await continued.start({ runtimeOverride: 'codex' });
+  assert.deepStrictEqual({
+    resumed: { code: resumedCode, labels: runs.flatMap((run) => runLabels(run).filter((label) => label.startsWith('fabraik.workflow='))),
+      marks: runs.flatMap((run) => run.filter((word) => word.startsWith('FABRAIK_WORKFLOW_ROOT='))),
+      guided: runs.map((run) => run.at(-1).endsWith(` ${CODEX_PINNED_GUIDANCE}`)),
+      removed: resumed.job.calls.filter(([verb]) => verb === 'rm') },
+    continued: { code: continuedCode, acts: changingCalls(continued.job) },
+  }, {
+    resumed: { code: 0, labels: [`fabraik.workflow=${resumed.homeMain}`], marks: [`FABRAIK_WORKFLOW_ROOT=${join(resumed.store, resumed.homeMain)}`],
+      guided: [true], removed: [['rm', 't11']] },
+    continued: { code: 0, acts: [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #5.']] },
+  }, `resumed: ${resumed.job.lines.join('\n')}\ncontinued: ${continued.job.lines.join('\n')}`);
 });
 
 // new behaviour: an enrolled Codex job resumes or continues only on its own Home pin, tab, project and repository. Any other

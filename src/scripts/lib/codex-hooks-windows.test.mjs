@@ -43,6 +43,10 @@ const POWERSHELLS = [['powershell.exe', 'powershell'], ['pwsh.exe', 'pwsh']]
   .filter(Boolean);
 const NEEDS_POWERSHELL = { skip: POWERSHELLS.length === 0 && 'no PowerShell on PATH: this proof runs on the Windows CI job' };
 
+// The hooks judge an ordinary checkout here, so the marks of the Herdr job running this suite never reach them.
+const HOOK_ENV = { ...process.env };
+for (const name of ['FABRAIK_WORKFLOW_ROOT', 'FABRAIK_COORDINATED_JOB', 'HC_TERMINAL_ID']) delete HOOK_ENV[name];
+
 function runEach(commandWindows, { cwd, input, env = {} }) {
   return POWERSHELLS.map((ps) => {
     // On macOS, CoreCLR puts its named-mutex files under the child's TMPDIR.
@@ -52,7 +56,7 @@ function runEach(commandWindows, { cwd, input, env = {} }) {
         cwd,
         input,
         encoding: 'utf8',
-        env: { ...process.env, ...env, ...(pwshTemp ? { TMPDIR: pwshTemp } : {}) },
+        env: { ...HOOK_ENV, ...env, ...(pwshTemp ? { TMPDIR: pwshTemp } : {}) },
       });
       return { ps, status: r.status, stderr: r.stderr };
     } finally {

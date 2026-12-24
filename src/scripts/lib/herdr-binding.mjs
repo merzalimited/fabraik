@@ -18,9 +18,11 @@ import { CODEX_ROOT_THREAD, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 export const RUN_START = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
 // Version 2 binds an enrolled project's job launched at its home: `root` is the home, `projectRoot` the project's clone.
+// Version 3 binds a standalone job, launched at its own project's root, to its workflow version; version 1 records none.
 const BIND_FIELDS = new Map([
   [1, 'card,parentAddress,repositoryId,root,runStart,terminalAddress,terminalCreatedMs,threadId,version'],
   [2, 'card,parentAddress,projectRoot,repositoryId,root,runStart,spaceId,tabId,terminalAddress,terminalCreatedMs,threadId,version,workflow'],
+  [3, 'card,parentAddress,repositoryId,root,runStart,terminalAddress,terminalCreatedMs,threadId,version,workflow'],
 ]);
 
 // Both the host writer and the reader locate the acknowledgment from the canonical root and native address.
@@ -80,7 +82,7 @@ export async function observeCodexBinding({ root, address, wait, env = process.e
   }
 }
 
-/** @typedef {{ version: 1 | 2, root: string, repositoryId: string, card: number, runStart: string, terminalAddress: string, terminalCreatedMs: number, parentAddress: string, threadId: string, projectRoot?: string, spaceId?: string, tabId?: string, workflow?: string }} CodexBinding */
+/** @typedef {{ version: 1 | 2 | 3, root: string, repositoryId: string, card: number, runStart: string, terminalAddress: string, terminalCreatedMs: number, parentAddress: string, threadId: string, projectRoot?: string, spaceId?: string, tabId?: string, workflow?: string }} CodexBinding */
 
 /** @returns {CodexBinding} */
 export function validateCodexBinding(binding, root, address) {
@@ -89,7 +91,7 @@ export function validateCodexBinding(binding, root, address) {
   }
   if (binding.root !== root) throw new Error('Codex bind record has a different root');
   if (binding.version === 2) {
-    const { projectRoot, spaceId, tabId, workflow } = binding;
+    const { projectRoot, spaceId, tabId } = binding;
     let canonical = false;
     try {
       canonical = managedPath(projectRoot) && realpathSync.native(projectRoot) === projectRoot;
@@ -100,7 +102,9 @@ export function validateCodexBinding(binding, root, address) {
     if (typeof spaceId !== 'string' || !spaceId || typeof tabId !== 'string' || !tabId) {
       throw new Error('Codex bind record has an invalid project space or job tab');
     }
-    if (typeof workflow !== 'string' || !FULL_COMMIT.test(workflow)) throw new Error('Codex bind record has an invalid workflow commit');
+  }
+  if (binding.version !== 1 && (typeof binding.workflow !== 'string' || !FULL_COMMIT.test(binding.workflow))) {
+    throw new Error('Codex bind record has an invalid workflow commit');
   }
   if (binding.terminalAddress !== address) throw new Error('Codex bind record has a different terminal address');
   if (typeof binding.repositoryId !== 'string' || !/^[A-Za-z0-9_+/=-]+$/.test(binding.repositoryId)) {
@@ -169,8 +173,8 @@ export async function checkedCodexPlacement(binding, { herdrApp, hc, finished = 
 
 export const WORKFLOW_ROOT_MARK = 'FABRAIK_WORKFLOW_ROOT=';
 
-// The launch marks of a job; only a pinned job, a Claude job or a home's Codex job, carries its pinned workflow root
-// `workflowRoot`, and only a job a home starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
+// The launch marks of a job; only a job pinned to a workflow version carries its workflow root `workflowRoot`, and
+// only a job a home starts for an enrolled project the GitHub id `repositoryId` of the repository it is bound to.
 export const jobLaunchMarks = (card, runStart, workflowRoot, repositoryId) => [LAUNCH_PROGRAM, `PRE_APPROVED_RUN_SESSION=${runStart}`,
   `PRE_APPROVED_RUN_CARD=${card}`, ...(repositoryId === undefined ? [] : [`PRE_APPROVED_RUN_REPO=${repositoryId}`]), 'FABRAIK_COORDINATED_JOB=1',
   ...(workflowRoot === undefined ? [] : [`${WORKFLOW_ROOT_MARK}${workflowRoot}`])];

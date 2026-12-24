@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gitEnvironment } from './factory-sync.mjs';
 import { homeJobOf } from './home-project.mjs';
+import { nativeCodexLaunch } from './process-inspection.mjs';
+import { LOCAL_HERDR_TERMINAL, SEAT_ROLE_ENV } from './runtimes.mjs';
 
 /** @type {NodeJS.ProcessEnv | undefined} */
 let gitEnv;
@@ -28,11 +30,27 @@ const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export const DELIVERY_LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 // The marker naming what a workflow version's code supports; a version without it supports nothing it names.
 const CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
+// The capability of a version whose own Codex hooks act on the root checkout when they run from its snapshot.
+const CODEX_HOOK_DISPATCH = 'codex-hook-dispatch';
+const PIN_MODULE = 'scripts/lib/workflow-pin.mjs';
 // The paths every open Claude job shares with the root checkout; of the settings file only its `hooks` value.
-const SHARED_CONTRACTS = [SETTINGS, 'scripts/lib/workflow-pin.mjs', DELIVERY_LANE_CONTRACT];
-// The paths whose change the follow-main drain holds on: the marker counts here but not for pin drift, where a path
-// absent on both sides would read as drift though it is none.
-const DRAIN_CONTRACTS = [...SHARED_CONTRACTS, CAPABILITIES];
+const CLAUDE_SHARED_CONTRACTS = [SETTINGS, PIN_MODULE, DELIVERY_LANE_CONTRACT];
+// The paths every open Codex job shares with the root checkout: what runs there before a workflow version is chosen,
+// and the delivery lane.
+export const CODEX_SHARED_CONTRACTS = [
+  '.codex/hooks.json',
+  '.codex/hooks/block-unsafe-git.mjs',
+  '.codex/hooks/check-builder-handoff.mjs',
+  '.codex/hooks/owner-menu.mjs',
+  '.codex/hooks/record-factory-dispatch.mjs',
+  '.codex/hooks/verify-green.sh',
+  PIN_MODULE,
+  'scripts/lib/process-inspection.mjs',
+  DELIVERY_LANE_CONTRACT,
+];
+/** @typedef {'claude' | 'codex'} JobRuntime */
+/** @type {Record<JobRuntime, string[]>} */
+const SHARED_CONTRACTS = { claude: CLAUDE_SHARED_CONTRACTS, codex: CODEX_SHARED_CONTRACTS };
 
 /**
  * @param {string} cwd
@@ -410,14 +428,14 @@ const sameLines = (/** @type {Buffer} */ a, /** @type {Buffer} */ b) => {
 };
 
 /**
- * Returns the shared contracts, as repository-relative paths, whose copy under `root` differs from the commit's or
- * cannot be read from either. The settings file is compared by its parsed `hooks` value, every other path by bytes, CRLF and LF counting as the same.
- * Throws an Error naming the settings copy that is not JSON.
- * @param {{ cwd: string, commit: string, root: string }} options
+ * Returns the shared contracts of `runtime`'s jobs, as repository-relative paths, whose copy under `root` differs from
+ * the commit's or cannot be read from either. The settings file is compared by its parsed `hooks` value, every other
+ * path by bytes, CRLF and LF counting as the same. Throws an Error naming the settings copy that is not JSON.
+ * @param {{ cwd: string, commit: string, root: string, runtime?: JobRuntime }} options
  * @returns {string[]}
  */
-export function workflowDrift({ cwd, commit, root }) {
-  return SHARED_CONTRACTS.filter((path) => {
+export function workflowDrift({ cwd, commit, root, runtime = 'claude' }) {
+  return SHARED_CONTRACTS[runtime].filter((path) => {
     /** @type {Buffer} */
     let pinned;
     /** @type {Buffer} */
@@ -458,15 +476,17 @@ const readContract = (cwd, commit, path, what = 'the shared contract') => {
 };
 
 /**
- * Returns the shared contracts and the capability marker, as repository-relative paths, that differ between the commits
- * `from` and `to`. The settings file is compared by its parsed `hooks` value, every other path by its blob ID, so a
- * line-ending-only change counts. A path absent at both is unchanged. Throws an Error naming `<commit>:<path>` for any
- * contract it cannot read.
- * @param {{ cwd: string, from: string, to: string }} options
+ * Returns the shared contracts of the named runtimes' jobs and the capability marker, as repository-relative paths, that
+ * differ between the commits `from` and `to`. The marker counts here but not in workflowDrift, where a path absent on
+ * both sides would read as drift though it is none. The settings file is compared by its parsed `hooks` value, every
+ * other path by its blob ID, so a line-ending-only change counts. A path absent at both is unchanged. Throws an Error
+ * naming `<commit>:<path>` for any contract it cannot read.
+ * @param {{ cwd: string, from: string, to: string, runtimes?: JobRuntime[] }} options
  * @returns {string[]}
  */
-export function contractChanges({ cwd, from, to }) {
-  return DRAIN_CONTRACTS.filter((path) => {
+export function contractChanges({ cwd, from, to, runtimes = ['claude'] }) {
+  const paths = new Set([...runtimes.flatMap((runtime) => SHARED_CONTRACTS[runtime]), CAPABILITIES]);
+  return [...paths].filter((path) => {
     const before = readContract(cwd, from, path);
     const after = readContract(cwd, to, path);
     if (before === undefined || after === undefined) return before !== after;
@@ -510,6 +530,13 @@ export function pinCapabilities({ cwd, commit }) {
 export const watchDriftAllowed = (args) => args.length === 1 && /^[1-9][0-9]*$/.test(args[0]);
 
 /**
+ * True only for the delivery modes that withdraw a queue entry or read its status, so submit nothing.
+ * @param {string | undefined} mode
+ * @returns {boolean}
+ */
+export const queueRecoveryMode = (mode) => mode === 'queue-withdraw' || mode === 'queue-status';
+
+/**
  * Returns the checkout a module runs from, `code`, and the checkout it acts on, `operating`. Code inside the store
  * `<common-dir>/fabraik-workflow/<commit>` operates on the checkout that owns the common directory; any other code
  * operates on its own checkout. Path arithmetic only.
@@ -524,33 +551,146 @@ export function workflowRoots(moduleUrl) {
 }
 
 /**
+ * Throws an Error naming `root`, a Codex job's claimed workflow root, unless it is spelled exactly as `canonical`, the
+ * store path of a full commit, and both the store and that path are directories rather than symbolic links. A link above
+ * the store is the clone's own layout and is allowed. Reads nothing inside the root.
+ * @param {string} root
+ * @param {string} canonical
+ */
+const requireExactPin = (root, canonical) => {
+  if (!COMMIT_ID.test(basename(canonical)) || root !== canonical) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
+  if (![dirname(root), root].every((path) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory())) {
+    throw new Error(`${root}: the workflow root or its store is missing or not a directory`);
+  }
+};
+
+/**
  * Checks the job's pinned workflow root, `env.FABRAIK_WORKFLOW_ROOT`: it must be the canonical store path of the
- * commit it names and hold that commit's tree intact. With `drift`, it also refuses when a shared contract in the
- * checkout owning the common directory differs from the pinned commit's. The workflow owner is `cwd`'s repository,
- * or the home where `cwd` is a home job's worktree, as homeJobOf finds it. Throws an Error naming the root and the
- * cause, or the recovery message when no root is recorded.
- * @param {{ env: NodeJS.ProcessEnv, cwd: string, drift: boolean }} options
+ * commit it names and hold that commit's tree intact. A Claude job's root may reach that path through an alias; a
+ * Codex job's must be its exact spelling, with neither it nor the store a symbolic link. With `drift`, it also refuses
+ * when a shared contract of `runtime`'s jobs in the checkout owning the common directory differs from the pinned
+ * commit's. The workflow owner is `cwd`'s repository, or the home where `cwd` is a home job's worktree, as homeJobOf
+ * finds it. Throws an Error naming the root and the cause, or the recovery message when no root is recorded.
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string, drift: boolean, runtime?: JobRuntime }} options
  * @returns {{ commit: string, root: string }}
  */
-export function verifyJobPin({ env, cwd: at, drift }) {
+export function verifyJobPin({ env, cwd: at, drift, runtime = 'claude' }) {
   const root = env.FABRAIK_WORKFLOW_ROOT;
   if (root === undefined || root === '') throw new Error('this job has no recorded workflow version; resume it through the coordinator');
   const cwd = homeJobOf(at)?.home ?? at;
   const common = commonDir(cwd);
   const commit = basename(root);
   const canonical = join(common, STORE, commit);
-  /** @type {boolean} */
-  let same;
-  try {
-    same = COMMIT_ID.test(commit) && realpathSync(root) === realpathSync(canonical);
-  } catch (error) {
-    throw new Error(`${root}: cannot resolve the workflow root or ${canonical} (${/** @type {Error} */ (error).message})`);
+  if (runtime === 'codex') {
+    requireExactPin(root, canonical);
+  } else {
+    /** @type {boolean} */
+    let same;
+    try {
+      same = COMMIT_ID.test(commit) && realpathSync(root) === realpathSync(canonical);
+    } catch (error) {
+      throw new Error(`${root}: cannot resolve the workflow root or ${canonical} (${/** @type {Error} */ (error).message})`);
+    }
+    if (!same) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
   }
-  if (!same) throw new Error(`${root}: not the canonical workflow root ${canonical}`);
   verifyWorkflowSnapshot({ cwd, commit, dir: root });
   if (drift) {
-    const drifted = workflowDrift({ cwd, commit, root: dirname(common) });
+    const drifted = workflowDrift({ cwd, commit, root: dirname(common), runtime });
     if (drifted.length > 0) throw new Error(`${root}: the integration checkout's ${drifted.join(', ')} differ from ${commit}`);
   }
   return { commit, root };
+}
+
+/**
+ * Herdr's live record of the terminal `address`, or undefined when it cannot be read. codex-hook-adapters.mjs keeps its
+ * own read, because this module is a shared contract and loads none of the guard's modules.
+ * @param {string | undefined} address
+ * @param {string} cwd
+ * @param {NodeJS.ProcessEnv} hcEnv
+ * @returns {{ argv?: unknown, labels?: Record<string, unknown> } | undefined}
+ */
+const liveTerminal = (address, cwd, hcEnv) => {
+  if (!address || !LOCAL_HERDR_TERMINAL.test(address)) return undefined;
+  const reply = spawnSync('hc', ['get', address, '--json'], {
+    cwd, env: hcEnv, encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (reply.error || reply.status !== 0) return undefined;
+  try {
+    const record = JSON.parse(reply.stdout);
+    return record?.address === address && record.state === 'live' ? record : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Whether a terminal's launch words are a coordinated job's that runs `program`.
+ * @param {unknown} argv
+ * @param {string} program
+ * @returns {boolean}
+ */
+const jobLaunchRuns = (argv, program) => Array.isArray(argv) && argv.includes('FABRAIK_COORDINATED_JOB=1')
+  && argv.some((word) => typeof word === 'string' && basename(word) === program);
+
+/**
+ * Whether a record whose launch nativeCodexLaunch cannot read is still a Codex job's, by its labels or its launch words.
+ * @param {unknown} argv
+ * @param {Record<string, unknown>} labels
+ * @returns {boolean}
+ */
+const looksLikeCodexJob = (argv, labels) => {
+  if (labels['fabraik.runtime'] === 'codex' && labels['fabraik.role'] === 'job') return true;
+  return jobLaunchRuns(argv, 'codex');
+};
+
+/**
+ * The runtime of the job in this terminal, from Herdr's live record of it, or undefined where the record cannot be read
+ * or shows neither runtime. CODEX_THREAD_ID never answers, because a child process can inherit or lose it.
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
+ * @returns {JobRuntime | undefined}
+ */
+export function terminalJobRuntime({ env, cwd }) {
+  const record = liveTerminal(env.HC_TERMINAL_ID, cwd, env);
+  if (record === undefined) return undefined;
+  if (nativeCodexLaunch(record.argv) || looksLikeCodexJob(record.argv, record.labels ?? {})) return 'codex';
+  return jobLaunchRuns(record.argv, 'claude') ? 'claude' : undefined;
+}
+
+/**
+ * Returns the path of the calling Codex hook's copy in its job's verified workflow snapshot, for the hook to run in its
+ * own place, or undefined where the hook runs its own code: off Linux, from the snapshot itself, in a read-only seat, in
+ * a session that is no pinned Codex job, and for a version that cannot dispatch or never had the hook. Only Herdr's live
+ * record of the launch names the version; the environment and the labels can refuse it but never choose it. Throws an
+ * Error naming the cause when the version of a Codex job, or of a session carrying a job's mark, cannot be verified.
+ * Drift is not checked here: it stops publication, never the choice of hook.
+ * @param {string} moduleUrl the hook's own file URL, two directories below its checkout
+ * @param {{ env?: NodeJS.ProcessEnv }} [options]
+ * @returns {string | undefined}
+ */
+export function pinnedCodexHook(moduleUrl, { env = process.env } = {}) {
+  const { code, operating } = workflowRoots(moduleUrl);
+  if (process.platform !== 'linux' || code !== operating || env[SEAT_ROLE_ENV] !== undefined) return undefined;
+  const marked = env.FABRAIK_WORKFLOW_ROOT || undefined;
+  const record = liveTerminal(env.HC_TERMINAL_ID, operating, env);
+  if (record === undefined) {
+    if (env.FABRAIK_COORDINATED_JOB !== '1' && marked === undefined) return undefined;
+    throw new Error("Herdr's live record of this terminal could not be read");
+  }
+  const labels = record.labels ?? {};
+  const launch = nativeCodexLaunch(record.argv);
+  if (launch === undefined) {
+    if (looksLikeCodexJob(record.argv, labels)) throw new Error("Herdr's record of this job holds no readable launch");
+    return undefined;
+  }
+  const claim = launch.workflowRoot;
+  const commit = claim === undefined ? undefined : basename(claim);
+  const label = labels['fabraik.workflow'];
+  if (label !== undefined && label !== commit) throw new Error(`its fabraik.workflow label names ${label}, not its launch's ${commit ?? 'unpinned version'}`);
+  if (marked !== undefined && marked !== claim) throw new Error(`its environment names ${marked}, not its launch's ${claim ?? 'unpinned version'}`);
+  if (claim === undefined || commit === undefined) return undefined;
+  requireExactPin(claim, join(workflowStore(operating), commit));
+  if (!pinCapabilities({ cwd: operating, commit }).has(CODEX_HOOK_DISPATCH)) return undefined;
+  verifyJobPin({ env: { FABRAIK_WORKFLOW_ROOT: claim }, cwd: operating, drift: false, runtime: 'codex' });
+  const hook = join(claim, '.codex', 'hooks', basename(fileURLToPath(moduleUrl)));
+  return occupied(hook) ? hook : undefined;
 }

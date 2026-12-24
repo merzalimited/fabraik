@@ -13,7 +13,7 @@ import { leftOutCause, needNotResolveCause, readSettingsFile, readSettingsHeader
 import * as ownerMenuModule from './owner-menu.mjs';
 import { MANUAL_LIMIT, productTailShapeProblem, profileShapeProblem } from './repository-shape.mjs';
 import { blockReason } from './unsafe-git.mjs';
-import { repairWorkflowSnapshot, verifyJobPin, workflowStore } from './workflow-pin.mjs';
+import { CODEX_SHARED_CONTRACTS, repairWorkflowSnapshot, verifyJobPin, workflowStore } from './workflow-pin.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SETTINGS = treeSettings(ROOT);
@@ -63,6 +63,7 @@ test('ANTI-REGRESSION: cleanup approval is bound to the trusted root hook', { sk
     'scripts/lib/checkout-context.mjs',
     'scripts/lib/posix-shell.mjs',
     'scripts/lib/workflow-pin.mjs',
+    'scripts/lib/process-inspection.mjs',
     'scripts/lib/home-project.mjs',
     'scripts/lib/tracker.mjs',
     'scripts/lib/gh-exec.mjs',
@@ -537,7 +538,7 @@ test('1213 the shipped Antigravity question hook prints nothing and exits 0 when
 // Recurring cost: disposable Git fixtures and bounded hook starts, no network.
 const GUARDS = {
   claude: { hook: '.claude/hooks/block-unsafe-git.mjs', modules: [], payload: (cwd, command) => ({ cwd, tool_input: { command } }) },
-  codex: { hook: '.codex/hooks/block-unsafe-git.mjs', modules: ['scripts/lib/codex-hook-adapters.mjs', 'scripts/lib/process-inspection.mjs', 'scripts/lib/owner-menu.mjs'], payload: (cwd, command) => ({ cwd, tool_input: { cmd: command } }) },
+  codex: { hook: '.codex/hooks/block-unsafe-git.mjs', modules: ['scripts/lib/codex-hook-adapters.mjs', 'scripts/lib/owner-menu.mjs'], payload: (cwd, command) => ({ cwd, tool_input: { cmd: command } }) },
 };
 const GUARD_MODULES = [
   'scripts/lib/unsafe-git.mjs',
@@ -548,6 +549,7 @@ const GUARD_MODULES = [
   'scripts/lib/run-marks.mjs',
   'scripts/lib/runtimes.mjs',
   'scripts/lib/workflow-pin.mjs',
+  'scripts/lib/process-inspection.mjs',
   'scripts/lib/home-project.mjs',
   'scripts/lib/tracker.mjs',
   'scripts/lib/gh-exec.mjs',
@@ -786,9 +788,15 @@ test('929 recognizes a Herdr child without a launch mark and refuses missing pro
   const root = join(dir, 'repo');
   const gh = standInGh(dir);
   const readTerminal = ['get', 't14g', '--json'];
+  // On Linux the hook's dispatcher reads the terminal before the guard does.
+  const terminalReads = process.platform === 'linux' ? [readTerminal, readTerminal] : [readTerminal];
+  // The native reads of each refused publication, compared last so a wrong count hides no outcome.
+  /** @type {Record<string, string[][]>} */
+  const reads = {};
   const jobArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const terminal = {
     address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 1210,
+    argv: ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_START}`, 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', ...jobArgv],
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
       'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
@@ -838,12 +846,12 @@ test('929 recognizes a Herdr child without a launch mark and refuses missing pro
     assertNativeRefusal(refused, /Codex Herdr/i);
     assert.match(refused.stderr, /binding/i);
     assert.match(refused.stderr, /missing|unverified|unavailable|could not be verified/i);
-    assert.deepEqual(hcCalls().slice(previousReads), [readTerminal], 'the hook must read the actual native terminal');
+    reads[`merge, run mark ${mark}`] = hcCalls().slice(previousReads);
   }
 
   const beforePush = hcCalls().length;
   const plainPush = run('git push --dry-run origin job/7');
-  assert.deepEqual(hcCalls().slice(beforePush), [readTerminal]);
+  reads.push = hcCalls().slice(beforePush);
 
   const readParent = ['get', 't9y', '--json'];
   const unlabelledTerminal = { ...terminal, argv: jobArgv, labels: { 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' } };
@@ -891,10 +899,11 @@ test('929 recognizes a Herdr child without a launch mark and refuses missing pro
     const knownBinding = run(merge);
     assert.equal(knownBinding.status, 2);
     assert.match(knownBinding.stderr, /Codex Herdr job binding is unavailable/i);
-    assert.deepEqual(knownBindingCalls().slice(previousReads), [readTerminal]);
+    reads['merge, private binding'] = knownBindingCalls().slice(previousReads);
     assert.deepEqual(appCalls().slice(rosterReads.length), [['ls']], 'a private binding must also match the local project roster');
     assert.deepEqual(gh.calls(), [], 'publication must be held before any GitHub call');
   }
+  assert.deepEqual(reads, Object.fromEntries(Object.keys(reads).map((name) => [name, terminalReads])), 'the hook must read the actual native terminal');
 });
 
 // Oracle: card 967's rule that only the owner removes the show-me-first marker. A Codex Herdr job whose delivery binding
@@ -909,6 +918,7 @@ test('967 a Codex Herdr job whose binding cannot be read never clears the show-m
   const jobArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const hcCalls = standInHerdrRead(dir, gh.bin, 'hc', [[readTerminal, {
     address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 1210,
+    argv: ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_START}`, 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', ...jobArgv],
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
       'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
@@ -945,6 +955,7 @@ test('213 a Codex Herdr job whose binding cannot be read never writes its own de
   const jobArgv = ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'scratch job'];
   const hcCalls = standInHerdrRead(dir, gh.bin, 'hc', [[readTerminal, {
     address: 't14g', state: 'live', cwd: root, created_ms: 1795090122648, parent: 't9y', pid: 1210,
+    argv: ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_START}`, 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', ...jobArgv],
     labels: {
       'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
       'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7',
@@ -1012,12 +1023,13 @@ function observedDirectory(path) {
 // `rootFolder` names the launch checkout. With `homeLaunch`, it is a Home whose one coordinated entry, `fixture`, records
 // `boundRepository` and has its clone at projects/fixture: the job is launched at the Home root, pinned to the Home's
 // commit, works in the clone's worktree at worktrees/fixture/job-7 and its tab is in the clone's space; a Codex job
-// there holds a version 2 binding naming that clone, space, tab and pin. The hook's `judge` returns a refusal rather than
+// there holds a version 2 binding naming that clone, space, tab and pin. `pinned` pins a Codex job launched at a plain
+// checkout the same way, its version 3 binding naming the pin. The hook's `judge` returns a refusal rather than
 // failing on it, its `jobTab` is the tab the native roster lists the job in, its `jobRecord` is what the native read
 // of the job's terminal answers, its `payload` fields replace the callback's own, and its `extraEnv` is added to the
 // hook's environment; a hook whose `extraEnv` carries FABRAIK_SEAT_ROLE must never read the job's terminal.
-/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, rootFolder?: string }} [options] */
-function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, rootFolder = 'repo' } = {}) {
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, pinned?: boolean, rootFolder?: string }} [options] */
+function witnessHookFixture(t, runtime, { automatedStartup = false, boundRepository, homeLaunch = false, pinned = homeLaunch, rootFolder = 'repo' } = {}) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
   const root = realpathSync.native(join(dir, rootFolder));
   // Install the hook's optional dependency graph, including the witness module once it ships.
@@ -1033,6 +1045,8 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
       repository: 'o/fixture', repositoryId: boundRepository, board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true }] }));
   }
   if (runtime === 'claude') cpSync(join(ROOT, '.claude/settings.json'), join(root, '.claude/settings.json'));
+  // The rest of the files a Codex job shares with its launch checkout, whose guard and modules are installed above.
+  else for (const path of CODEX_SHARED_CONTRACTS.filter((name) => name.startsWith('.codex/'))) cpSync(join(ROOT, path), join(root, path));
   if (automatedStartup) {
     cpSync(join(ROOT, 'scripts/resume-start.mjs'), join(root, 'scripts/resume-start.mjs'));
     const pkg = { name: 'fixture', version: '1.0.0' };
@@ -1102,14 +1116,14 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   const runMarks = { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7',
     ...(boundRepository === undefined ? {} : { PRE_APPROVED_RUN_REPO: boundRepository }), FABRAIK_COORDINATED_JOB: '1' };
   const pin = join(workflowStore(root), commit);
-  if (!codex || homeLaunch) {
+  if (!codex || pinned) {
     const log = t.mock.method(console, 'log', () => {});
     try {
       repairWorkflowSnapshot({ cwd: root, commit });
     } finally {
       log.mock.restore();
     }
-    // The Claude hook runs from the pin; a Codex job runs the Home's own hooks and carries the pin only as its mark.
+    // The Claude hook runs from the pin; a Codex job starts the root's registered hooks, which dispatch to the pin.
     if (!codex) assert.deepEqual(verifyJobPin({ env: { FABRAIK_WORKFLOW_ROOT: pin }, cwd: worktree, drift: true }), { root: pin, commit });
     Object.assign(runMarks, { FABRAIK_WORKFLOW_ROOT: pin });
   }
@@ -1122,9 +1136,9 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     : ['claude', '--permission-mode', 'auto', '--session-id', sessionId, '--', 'fixture job'];
   const labels = { 'fabraik.role': 'job', 'fabraik.card': '7', 'fabraik.runstart': RUN_START,
     'fabraik.space': 'sp1', 'herdr.space': 'sp1', 'herdr.tab': 'tbjob7' };
-  Object.assign(labels, codex ? { 'fabraik.runtime': 'codex' }
+  Object.assign(labels, codex ? { 'fabraik.runtime': 'codex', ...(pinned && { 'fabraik.workflow': commit }) }
     : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' },
-    homeLaunch ? { 'fabraik.repository': boundRepository, ...(codex && { 'fabraik.workflow': commit }) } : {});
+    homeLaunch ? { 'fabraik.repository': boundRepository } : {});
   const terminal = {
     address: 't14g', state: 'live', keep: true, cwd: root,
     created_ms: codex ? Math.floor(statSync(binary).ctimeMs) : 1795090122648, parent: 't9y', pid: 2147483647,
@@ -1162,7 +1176,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     const fields = { version: 1, root, repositoryId: 'R_1', card: 7, runStart: RUN_START, terminalAddress: terminal.address,
       terminalCreatedMs: terminal.created_ms, parentAddress: terminal.parent, threadId: sessionId };
     writeFileSync(binding, JSON.stringify(homeLaunch ? { ...fields, version: 2, repositoryId: boundRepository, projectRoot: clone,
-      spaceId: 'sp1', tabId: 'tbjob7', workflow: commit } : fields), { mode: 0o600 });
+      spaceId: 'sp1', tabId: 'tbjob7', workflow: commit } : pinned ? { ...fields, version: 3, workflow: commit } : fields), { mode: 0o600 });
   }
 
   // Codex holds an exclusive flock on its thread writer lock, a single-link file unchanged since its birth.
@@ -1420,10 +1434,11 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
 
 // new behaviour: card #89's guard and witness for an enrolled Codex job launched at its Home. Without the live binding
 // and roster placement it meets card #460's restricted floor, where a read runs and its commit, push, claim and startup
-// are refused; branch work and publishing also need the bound job worktree, wherever a `-C` aims them. Oracle: the plan's
+// are refused; a terminal or launch that cannot be read under its job label or marks refuses the read too. Branch work
+// and publishing also need the bound job worktree, wherever a `-C` aims them. Oracle: the plan's
 // C3a rows, with literal Home layout paths and commands, card #250's witness layout (root the product clone, launchFolder
 // the Home) and card #460's acceptance criteria 2 and 4. Recurring cost: one disposable Home fixture (a Home, its clone
-// and two linked job worktrees), one plain fixture for the outside-a-Home row, and thirty-nine installed hook starts, no
+// and two linked job worktrees), one plain fixture for the outside-a-Home row, and forty-one installed hook starts, no
 // network.
 test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home job worktree and placement and witnesses product root with Home launch folder", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
@@ -1440,6 +1455,7 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
   const push = 'git push -u origin job/7';
   const claim = 'node scripts/board-claim.mjs 7 --project fixture --intake intake.md --runtime Codex';
   const startup = 'node scripts/resume-start.mjs --home-job fixture 7 codex';
+  const PIN_REFUSED = /^Blocked: this Codex job's workflow version could not be verified: .+\. Retry once Herdr answers, or resume the job through the coordinator\.$/m;
   // The hook's decision on `command` run with `workdir` as its Bash folder: admitted, refused, or its raw outcome.
   const decide = (command, workdir = job, options = {}) => {
     const { status, stderr } = hook({ judge: true, workdir, toolInput: { command, workdir }, ...options });
@@ -1487,14 +1503,14 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     }, { commit: 'refused', push: 'refused', read: 'admitted', claim: 'refused', startup: 'refused' });
     assert.deepEqual(namedWitnesses(), []);
   });
-  // new behaviour: card #460's finding 4, a job whose labels remain but whose native launch marks are missing meets the
-  // restricted floor rather than only the publication refusal.
-  await t.test('with its labels kept and its native launch marks missing, a read is admitted and its commit, claim and startup are refused', () => {
+  // new behaviour: a job whose labels remain but whose native launch marks are missing names no verifiable workflow
+  // version, so even its read is refused.
+  await t.test('with its labels kept and its native launch marks missing, its read, commit, claim and startup are all refused', () => {
     const unmarked = { jobRecord: { ...terminal, argv: terminal.argv.filter((word) => !Object.keys(runMarks).some((key) => word.startsWith(`${key}=`))) } };
     assert.deepEqual({
       read: decide('git rev-parse HEAD', job, unmarked), commit: decide(commit, job, unmarked),
       claim: decide(claim, home, unmarked), startup: decide(startup, home, unmarked),
-    }, { read: 'admitted', commit: 'refused', claim: 'refused', startup: 'refused' });
+    }, { read: 'refused', commit: 'refused', claim: 'refused', startup: 'refused' });
   });
   // existing behaviour for the commit and claim; new behaviour for the read, which card #460's restricted floor admits,
   // and for the marker clearing, which keeps its owner-only refusal at the floor.
@@ -1507,6 +1523,15 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     }, { read: 'admitted', commit: 'refused', claim: 'refused', marker: 'refused' });
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(git('-C', job, 'rev-parse', 'HEAD'), head);
+  });
+  // new behaviour: the same unreadable terminal under the job's own marks, whose workflow version cannot be verified.
+  await t.test("at a Home, an unreadable terminal identity under the job's launch marks refuses the read and the commit", () => {
+    const outcome = (command) => {
+      const { status, stderr } = hook({ judge: true, toolInput: { command, workdir: job }, jobRecord: null, extraEnv: runMarks });
+      return PIN_REFUSED.test(stderr) ? `exit ${status}, version unverified` : `exit ${status}: ${stderr}`;
+    };
+    assert.deepEqual({ read: outcome('git rev-parse HEAD'), commit: outcome(commit) },
+      { read: 'exit 2, version unverified', commit: 'exit 2, version unverified' });
   });
   await t.test('at a Home whose marker lookup fails, an unreadable terminal identity is still refused by the guard, not by a crash', () => {
     // The hook's operating root is the Home folder; a self-linking `.agents` makes resolving the marker path throw ELOOP.
@@ -1564,6 +1589,57 @@ test("ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home
     assert.deepEqual(ghCalls().slice(calls), []);
     assert.equal(worktrees(), listed);
   });
+});
+
+// new behaviour, both rows. Oracle: card #25's rule that a pinned job's own version judges its calls, and card 929's that a
+// job whose labels are lost publishes nothing. The root's rules are a stub that admits every command, so only the
+// snapshot's guard can refuse. Recurring cost: one disposable plain fixture and one Home fixture, and one installed hook
+// start each, no network.
+test("ANTI-REGRESSION: 25 a pinned Codex job that lost its labels is refused its push from its own snapshot's guard", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  /** @type {Record<string, { status: number | null, refusal: string }>} */
+  const outcomes = {};
+  for (const [row, options] of /** @type {const} */ ([
+    ['standalone', { pinned: true }], ['Home', { homeLaunch: true, boundRepository: 'R_1' }],
+  ])) {
+    const { hook, record, terminal } = witnessHookFixture(t, 'codex', options);
+    writeFileSync(join(record.launchFolder, 'scripts/lib/unsafe-git.mjs'), `export const blockReason = () => '';
+export const CODEX_HERDR_UNAVAILABLE = 'root stub';
+export const READ_ONLY_SEAT = 'root stub';
+`);
+    const labels = Object.fromEntries(Object.entries(terminal.labels).filter(([name]) => !name.startsWith('fabraik.')));
+    const { status, stderr } = hook({ judge: true, jobRecord: { ...terminal, labels },
+      toolInput: { command: 'git push -u origin job/7', workdir: record.worktree.path } });
+    outcomes[row] = { status, refusal: /^Blocked: a Codex Herdr job binding is unavailable/.exec(stderr)?.[0] ?? stderr };
+  }
+  const refused = { status: 2, refusal: 'Blocked: a Codex Herdr job binding is unavailable' };
+  assert.deepEqual(outcomes, { standalone: refused, Home: refused });
+});
+
+// new behaviour, both rows. Oracle: card #25's rule that a pinned Codex job whose shared contracts differ from the root's
+// publishes nothing and can still take its pull request back to draft. Recurring cost: one disposable plain fixture and
+// one Home fixture, and two installed guard starts each, no network.
+test('ANTI-REGRESSION: 25 the installed guard refuses gh pr ready for a drifted Codex job', {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const contract = 'scripts/lib/process-inspection.mjs';
+  /** @type {Record<string, { ready: string, undo: string }>} */
+  const outcomes = {};
+  for (const [row, options] of /** @type {const} */ ([
+    ['standalone', { pinned: true }], ['Home', { homeLaunch: true, boundRepository: 'R_1' }],
+  ])) {
+    const { hook, record } = witnessHookFixture(t, 'codex', options);
+    const path = join(record.launchFolder, contract);
+    writeFileSync(path, `${readFileSync(path, 'utf8')}// changed at the root\n`);
+    const decide = (command) => {
+      const { status, stderr } = hook({ judge: true, toolInput: { command, workdir: record.worktree.path } });
+      return status === 2 && stderr.includes(contract) ? `exit 2 naming ${contract}` : `exit ${status}: ${stderr}`;
+    };
+    outcomes[row] = { ready: decide('gh pr ready 12'), undo: decide('gh pr ready 12 --undo') };
+  }
+  const expected = { ready: `exit 2 naming ${contract}`, undo: 'exit 0: ' };
+  assert.deepEqual(outcomes, { standalone: expected, Home: expected });
 });
 
 // new behaviour. Oracle: Codex 0.177.4 runs a fresh child's hooks in its parent's turn folder, the Home, with the root's
@@ -1784,8 +1860,9 @@ test('929 preserves ordinary Codex on the default Herdr core', { skip: without('
   assert.deepEqual(hcCalls(), [], 'an ordinary Codex session outside Herdr needs no native lookup');
   const ordinary = hook(merge, { ...env, HC_TERMINAL_ID: 't10' });
   assert.equal(ordinary.status, 0, ordinary.stderr);
-  assert.deepEqual(hcCalls(), [readTerminal], 'the guard must classify the actual default-core terminal');
   assert.deepEqual(gh.calls(), []);
+  // On Linux the hook's dispatcher reads the terminal before the guard does.
+  assert.deepEqual(hcCalls(), process.platform === 'linux' ? [readTerminal, readTerminal] : [readTerminal], 'the guard must classify the actual default-core terminal');
 });
 
 // Oracle: card 770 retires the product manager run, so its mark names no session and restricts none.

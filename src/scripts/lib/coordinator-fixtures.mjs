@@ -16,7 +16,7 @@ import { boardReadExec, boardRequestKind, issuesPage, leanBoardPage, leanNode, o
 import * as coordinator from './coordinator.mjs';
 import { followMain, launchCoordinator, listUnfinished, openCoordinator, startForwarder, startJob } from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
-import { STORE, repairWorkflowSnapshot } from './workflow-pin.mjs';
+import { CODEX_SHARED_CONTRACTS, STORE, repairWorkflowSnapshot } from './workflow-pin.mjs';
 import { shortNameOf } from './board-toolkit-copy.mjs';
 
 export const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,6 +146,8 @@ export const WORKFLOW_CAPABILITIES = 'scripts/lib/workflow-capabilities.json';
 export const SETTLED_CAPABILITIES = '{"capabilities":["settled-root-advance"]}\n';
 // A workflow version's marker that also declares project-bound publication, which an enrolled start requires.
 export const BOUND_CAPABILITIES = '{"capabilities":["settled-root-advance","project-bound-publish"]}\n';
+// A workflow version's marker that also declares its Codex hook dispatch, which lets a Codex job outlive its owner's advance.
+export const CODEX_CAPABILITIES = '{"capabilities":["settled-root-advance","project-bound-publish","codex-hook-dispatch"]}\n';
 
 // The native process reads of one follow-main pass over `rows`: each a process with its parent, group, foreground
 // group, tty, session, device, start tick and time, and where given its terminal address, folder, executable, argv and
@@ -1645,6 +1647,9 @@ const CODEX_BIND_FIRST = 'First run exactly node scripts/coordinator.mjs bind-jo
 
 const CODEX_DELIVERY_GUIDANCE = 'For delivery follow the Codex Herdr job route in .agents/skills/resume/references/herdr-job.md. Merge only with the pinned merge once the required checks pass; only the waits its merge route names wait for the owner.';
 
+// The delivery guidance a Codex job gets after CODEX_DELIVERY_GUIDANCE where its workflow version declares codex-hook-dispatch.
+export const CODEX_PINNED_GUIDANCE = 'Run every merge-watch command as node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs", and the approval preflight as node "$FABRAIK_WORKFLOW_ROOT/scripts/owner-queue.mjs" prepare-approval.';
+
 export const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card)} ${CODEX_DELIVERY_GUIDANCE}`;
 
 // `text` as a regular expression that matches it literally.
@@ -1797,6 +1802,26 @@ export function fabraikRepository(t, name = 'fabraik', marker = null) {
   return join(source, name);
 }
 
+// Commits a stand-in for each shared contract of a Codex job that `root` lacks and moves origin/main with main; the new commit. A
+// contract missing from both the pinned commit and the checkout reads as drift.
+export function commitCodexContracts(root) {
+  for (const path of CODEX_SHARED_CONTRACTS.filter((contract) => !existsSync(join(root, contract)))) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), `${path}\n`);
+    pinGit(root, 'add', path);
+  }
+  pinGit(root, 'commit', '-m', 'Codex contracts');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return pinGit(root, 'rev-parse', 'HEAD');
+}
+
+// A fabraikRepository a Codex job can start from, as `root`, with every shared contract of a Codex job committed, and its main as
+// `commit`, the workflow version a fresh job there takes.
+export const pinnedProject = (t) => {
+  const root = fabraikRepository(t);
+  return { root, commit: commitCodexContracts(root) };
+};
+
 export const worktreeOf = (card) => `${ROOT}/.claude/worktrees/job-${card}`;
 
 // Adds a kept terminal to a job fixture.
@@ -1832,7 +1857,7 @@ export function workflowRepository(t) {
   return root;
 }
 
-// Makes `root` a repository whose one commit M1, on main and origin/main, holds the three shared contracts and notes.txt.
+// Makes `root` a repository whose one commit M1, on main and origin/main, holds the shared contracts of a Claude job and notes.txt.
 export function commitWorkflow(root) {
   pinGit(root, 'init', '-b', 'main');
   for (const [path, text] of [['.claude/settings.json', '{"hooks":{}}\n'], ['scripts/lib/workflow-pin.mjs', '// pin\n'], [LANE_CONTRACT, '// lane\n'], ['notes.txt', 'M1\n']]) {
@@ -1925,6 +1950,9 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * `native` gives t5 a captured Herdr record in place of the built one: its `detail` keeps its own keys, status and omitted
  * foreground, and its `row` replaces t5's listing entry, each taking t5's address, name, parent and folder, the detail also its
  * creation time, keep, pid, launch argv and labels.
+ * `retained`, with `runtime` 'codex' and no `home`, makes t5 a finished Codex record with no process left, which keeps its workflow
+ * label and the mark in its launch-form argv; fetched main then also changes the file `path`, committed at the pin as `from`, to
+ * `to`, and the delivery lane follow-main reads for a contract change is an empty one in a scratch folder.
  * `terminalCwdErrorAfter` has the terminal's process 4100 read its folder once and then fail with that code. The job's
  * processes, terminal 4100, tool 4101, child and grandchild, are in pid order. With `home`, the repository is instead
  * the coordinated project `enrolled` of a home beside it, whose Coordinator t1 runs from the home, and follow-main runs for
@@ -1942,10 +1970,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, to: string }, windows?: WindowsSettledJob }} [options]
  */
 export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, windows = {} } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -1955,6 +1983,10 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   const homeRoot = home ? committedRoot(join(scratch, 'home')) : undefined;
   // The workflow owner, which holds the capability marker and the pinned copy: the home for an enrolled project's job.
   const owner = homeRoot ?? root;
+  if (retained) {
+    mkdirSync(dirname(join(root, retained.path)), { recursive: true });
+    writeFileSync(join(root, retained.path), retained.from);
+  }
   if (marker !== null) {
     mkdirSync(join(owner, 'scripts', 'lib'), { recursive: true });
     if (marker === 'symlink') {
@@ -1978,6 +2010,7 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   const pin = pinGit(owner, 'rev-parse', 'refs/heads/main');
   repairWorkflowSnapshot({ cwd: owner, commit: pin });
   const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
+  if (retained) writeFileSync(join(root, retained.path), retained.to);
   const fetchedOid = advanceMain(root, 'M2');
   pinGit(root, 'reset', '--hard', localOid);
   const checkout = join(scratch, 'job-5');
@@ -2022,16 +2055,16 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   const configuredNode = process.platform === 'win32' ? process.execPath : WINDOWS_NODE;
   const recordedNode = windows.node === 'alias' ? WINDOWS_NODE_ALIAS : windows.node === 'portable' ? PORTABLE_NODE
     : windows.node === 'network' ? NETWORK_NODE : configuredNode;
-  const retained = retainedArgv([markWord]).slice(1);
+  const launchWords = retainedArgv([markWord]).slice(1);
   const launchCards = { 'claude-argument-only': ['PRE_APPROVED_RUN_CARD=5'], 'repeated-in-claude': ['PRE_APPROVED_RUN_CARD=9'] }[windows.launchCard] ?? [];
   const launcher = [recordedNode, win32.join(windows.script === 'root' ? projectRoot : markRoot, 'scripts', 'coordinator.mjs'), 'launch-job',
-    ...retained.filter((word) => windows.launchCard !== 'claude-argument-only' || word !== 'PRE_APPROVED_RUN_CARD=5')
+    ...launchWords.filter((word) => windows.launchCard !== 'claude-argument-only' || word !== 'PRE_APPROVED_RUN_CARD=5')
       .map((word) => (windows.launchCard === 'noncanonical' && word === 'PRE_APPROVED_RUN_CARD=5' ? 'PRE_APPROVED_RUN_CARD=05' : word)), ...launchCards];
   const runStart = codexLabels['fabraik.runstart'];
   const unforegrounded = !claude && foreground === 'none';
   const codexLaunch = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1',
-    'codex', '--no-daemon', '--enable', 'default_mode_request_user_input'];
-  const argv = !claude ? (unforegrounded && record === 'launched' ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
+    ...(retained ? [markWord] : []), 'codex', '--no-daemon', '--enable', 'default_mode_request_user_input'];
+  const argv = !claude ? (retained || (unforegrounded && record === 'launched') ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
   const program = claude ? ['claude', '--resume', KEPT_SESSION] : ['codex'];
 
   // The Windows tree under t5: the launcher, its Claude child or children, and the tool Claude runs.
@@ -2064,12 +2097,12 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   };
   const jobName = `${folder.slice(0, 32 - '-job-5'.length)}-job-5`;
   const jobLabels = claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) }
-    : { ...codexLabels, 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) };
-  job.terminals.push(native?.row ? { ...native.row, address: 't5', name: jobName, parent: 't1', cwd: launchFolder } : { address: 't5', cwd: launchFolder, state: 'live' });
+    : { ...codexLabels, ...(retained ? { 'fabraik.workflow': label } : {}), 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) };
+  job.terminals.push(native?.row ? { ...native.row, address: 't5', name: jobName, parent: 't1', cwd: launchFolder } : { address: 't5', cwd: launchFolder, state: retained ? 'finished' : 'live' });
   job.details.t5 = native ? { ...native.detail, address: 't5', name: jobName, parent: 't1', cwd: launchFolder, created_ms: created, keep: true, pid: jobPid, argv, labels: jobLabels }
-    : { address: 't5', name: jobName, state: 'live', keep: true, cwd: launchFolder,
-      created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded ? null : terminalForeground(),
-      status: { app: claude ? 'claude-code' : 'codex', state: 'working' }, labels: jobLabels };
+    : { address: 't5', name: jobName, state: retained ? 'finished' : 'live', keep: true, cwd: launchFolder,
+      created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded || retained ? null : terminalForeground(),
+      status: retained ? null : { app: claude ? 'claude-code' : 'codex', state: 'working' }, labels: jobLabels };
   if (unforegrounded) {
     // The job's Codex binding, as the host writes it, from t5's own folder, creation time and parent.
     const state = join(scratch, 'state');
@@ -2103,7 +2136,7 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
       ...(terminalCwdErrorAfter ? { cwdErrorAfter: terminalCwdErrorAfter } : {}) },
     { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
       cwd: child?.toolOutside ? scratch : processDir, exe: '/usr/bin/bash' },
-  ];
+  ].filter(({ pid }) => !retained || ![jobPid, toolPid].includes(pid));
   /** @type {{ pid: number, parent: number, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string }[]} */
   const descendants = child ? [{ pid: 4102, parent: toolPid, ...child },
     ...(child.grandchild ? [{ ...child.grandchild, pid: 4104, parent: Number(child.grandchild.ppid ?? 4102) }] : [])] : [];
@@ -2170,6 +2203,12 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   };
   const git = gitIn(root);
   const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove };
+  if (retained) {
+    pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+    const world = deliveryWorld(t);
+    Object.assign(follow, { gh: () => JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } }),
+      deliveryState: { platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } });
+  }
   let tipRoot = root;
   if (homeRoot) {
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
@@ -2226,12 +2265,15 @@ const resumedPrompt = `${CODEX_BIND_FIRST} Your session was resumed after a rest
   + 'If it names settings or check, follow the merge route in .agents/skills/resume/references/herdr-job.md, whose verdict for your delivery phase decides whether to ask that question again. '
   + `Otherwise carry on with card #5. ${CODEX_DELIVERY_GUIDANCE}`;
 
-export const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
-  '--name', 'fabraik-job-5', '--cwd', ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
+// The exact `hc run` of card 5's Codex job from the coordinator `parent`, resuming `thread` where given. `pin` is the real root it
+// runs from and its workflow version; without it the launch is one of ROOT that records no version.
+/** @param {string} parent @param {string} runStart @param {string} [thread] @param {string} [program] @param {{ model: string, effort: string }} [choice] @param {{ root: string, commit: string }} [pin] */
+export const codexJobRunArgs = (parent, runStart, thread, program = codexExecutable, choice, pin) => ['run', '--bg', '--keep', '--parent', parent, '--outlive-parent',
+  '--name', 'fabraik-job-5', '--cwd', pin?.root ?? ROOT, '--label', 'herdr.space=spproject1', '--label', 'herdr.tab=tbjob5',
   '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1', '--label', 'fabraik.card=5',
   '--label', 'fabraik.runtime=codex', '--label', `fabraik.codexhome=${CODEX_PREFLIGHT_FIXTURE.codexHome}`, ...(choice ? ['--label', `fabraik.model=${choice.model}`, '--label', `fabraik.effort=${choice.effort}`] : []),
-  '--label', `fabraik.runstart=${runStart}`, '--json', '--', '/usr/bin/env',
-  `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`,
+  ...(pin ? ['--label', `fabraik.workflow=${pin.commit}`] : []), '--label', `fabraik.runstart=${runStart}`, '--json', '--', '/usr/bin/env',
+  `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', ...(pin ? [pinMark(pin.root, pin.commit)] : []), `CODEX_HOME=${CODEX_PREFLIGHT_FIXTURE.codexHome}`,
   program, '--no-daemon', '--enable', 'default_mode_request_user_input',
   ...(thread ? ['resume', thread] : []), ...(choice ? ['-m', choice.model, '-c', `model_reasoning_effort=${choice.effort}`] : []),
   '--', thread ? resumedPrompt : CODEX_JOB_PROMPT(5)];
@@ -2240,36 +2282,44 @@ export const nativeArgv = (command) => command.slice(command.indexOf('--') + 1);
 
 export const codex = liveRecord({ foreground: 'codex', argv: ['codex', '--no-daemon'], status: { state: 'working' }, foregroundPid: 100 });
 
-/** @param {boolean} [restart] @param {[string, string][]} [tabs] @param {{ branches?: number[], pages?: unknown }} [tracker] */
+// Card 5's Codex job started by the Codex coordinator t90 from `root`, which must be a real repository, such as fabraikRepository
+// makes, for a start that launches. With `restart` its stopped record t10 is pinned to the commit `workflow` in its label, launch and
+// version 3 binding, or without `workflow` records no workflow version and has a version 1 binding. `launch(address, ...)` makes
+// the next `hc run` start the replacement `address`, carrying that run's Codex home and workflow labels and `labels`; its binding,
+// version 3 where the run is labelled with a workflow version, passes through `alter`.
+/** @param {boolean} [restart] @param {[string, string][]} [tabs] @param {{ root?: string, workflow?: string, branches?: number[], pages?: unknown }} [options] */
 export const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
+  root = ROOT,
+  workflow,
   branches = restart ? [5] : [],
   pages = restart ? [leanBoardPage([issue(5, { status: 'In progress' })])] : READY_BOARD(),
 } = {}) => {
   const receipts = new Map();
   let onLaunch = () => {};
-  const job = jobFixture({ spaces: [space('spproject1', 'fabraik', tabs, null, ROOT)],
+  const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', tabs, null, root)],
     pages, branches, onLaunch: () => onLaunch() });
   job.coordinatorAddresses = ['t90'];
-  job.details.t90 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't90', cwd: ROOT };
+  job.details.t90 = { ...codex, status: { app: 'codex', state: 'working' }, address: 't90', cwd: root };
   const record = (address, parent, runStart, argv, state, extra = {}) => {
     const labels = { 'herdr.space': 'spproject1', 'herdr.tab': 'tbjob5', 'fabraik.role': 'job', 'fabraik.space': 'spproject1',
       'fabraik.card': '5', 'fabraik.runtime': 'codex', 'fabraik.runstart': runStart, ...extra };
     const created_ms = 1795090122648 + Number.parseInt(address.slice(1), 36);
-    const entry = { address, agent: 'codex', cwd: ROOT, name: 'fabraik-job-5', parent, state };
-    const foreground = state === 'live' ? { name: 'codex', pid: codex.pid, argv, cwd: ROOT } : undefined;
+    const entry = { address, agent: 'codex', cwd: root, name: 'fabraik-job-5', parent, state };
+    const foreground = state === 'live' ? { name: 'codex', pid: codex.pid, argv, cwd: root } : undefined;
     job.terminals.push(entry);
     job.details[address] = { ...entry, keep: true, created_ms, pid: codex.pid, argv, labels, foreground,
       status: state === 'live' ? { app: 'codex', state: 'working' } : null };
-    return { version: 1, root: ROOT, repositoryId: 'R_1', card: 5, runStart, terminalAddress: address,
-      terminalCreatedMs: created_ms, parentAddress: parent, threadId: KEPT_SESSION };
+    const pinned = labels['fabraik.workflow'];
+    return { version: pinned ? 3 : 1, root, repositoryId: 'R_1', card: 5, runStart, terminalAddress: address,
+      terminalCreatedMs: created_ms, parentAddress: parent, threadId: KEPT_SESSION, ...(pinned ? { workflow: pinned } : {}) };
   };
-  if (restart) receipts.set('t10', record('t10', 't90', KEPT_RUN, nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex')), 'finished'));
+  if (restart) receipts.set('t10', record('t10', 't90', KEPT_RUN, nativeArgv(codexJobRunArgs('t90', KEPT_RUN, undefined, 'codex', undefined, workflow ? { root, commit: workflow } : undefined)), 'finished',
+    workflow ? { 'fabraik.workflow': workflow } : {}));
   const launch = (address, parent, runStart, alter = (receipt) => receipt, labels = {}) => {
     job.launch = { code: 0, stdout: JSON.stringify({ address }), stderr: '' };
     onLaunch = () => {
       const run = job.runs().at(-1);
-      const homeLabel = run.find((word) => word.startsWith('fabraik.codexhome='));
-      const launched = homeLabel ? { 'fabraik.codexhome': homeLabel.slice('fabraik.codexhome='.length) } : {};
+      const launched = Object.fromEntries(run.filter((word) => /^fabraik\.(?:codexhome|workflow)=/.test(word)).map((word) => word.split('=')));
       const receipt = record(address, parent, runStart, nativeArgv(run), 'live', { ...launched, ...labels });
       receipts.set(address, alter(receipt));
     };
@@ -2277,18 +2327,18 @@ export const codexJobFixture = (restart = false, tabs = [['tbjob5', 'job 5']], {
   /** @param {{ verifyExecutable?: () => void, [key: string]: unknown }} [options] */
   const start = ({ verifyExecutable = () => {}, ...options } = {}) => job.start(5, {
     parent: 't90',
-    git: gitFor(settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } }), [], { branches }),
-    checkCodexHooks: async ({ root }) => {
-      job.calls.push(['<hooks>', root]);
+    git: gitFor(settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } }), [], { root, branches }),
+    checkCodexHooks: async ({ root: checked }) => {
+      job.calls.push(['<hooks>', checked]);
       return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {
         job.calls.push(['<verify-executable>']);
         verifyExecutable();
       } };
     },
-    readCodexBinding: ({ root, address }) => {
+    readCodexBinding: ({ root: bound, address }) => {
       const receipt = receipts.get(address);
       const observed = typeof receipt === 'function' ? receipt() : receipt ?? null;
-      job.calls.push(['<binding>', root, address, observed?.threadId ?? 'absent']);
+      job.calls.push(['<binding>', bound, address, observed?.threadId ?? 'absent']);
       return observed;
     },
     capLock: async (work) => {

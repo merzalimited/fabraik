@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // The exact Codex native question hook. owner-menu.mjs owns the ask and decision contract.
 import { execFile } from 'node:child_process';
-import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { codexQuestionGit, readCodexQuestionIdentity } from '../../scripts/lib/codex-hook-adapters.mjs';
 import { ownerMenu } from '../../scripts/lib/owner-menu.mjs';
+import { pinnedCodexHook, workflowRoots } from '../../scripts/lib/workflow-pin.mjs';
 
 const entry = Date.now();
 const env = process.env;
-const operatingRoot = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+const operatingRoot = workflowRoots(import.meta.url).operating;
 const MAX_INPUT = 1024 * 1024;
 
 const command = (program, signal) => (args) => new Promise((done) => {
@@ -21,6 +21,11 @@ const command = (program, signal) => (args) => new Promise((done) => {
 });
 
 async function main() {
+  const pinned = pinnedCodexHook(import.meta.url);
+  if (pinned) {
+    await import(pathToFileURL(pinned).href);
+    return;
+  }
   if (env.FABRAIK_COORDINATED_JOB !== '1' && env.FABRAIK_COORDINATED_COORDINATOR !== '1') return;
   const chunks = [];
   let length = 0;
@@ -55,5 +60,5 @@ async function main() {
   });
 }
 
-// A refusal or unavailable identity leaves the question in its original tab.
+// A refusal, an unverified workflow version or an unavailable identity leaves the question in its original tab.
 await main().catch(() => {});

@@ -97,3 +97,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L70](guard-loosenings/gates.md#l70) | `gates` | Script-suite baseline carry on pull request routes | #550 | job-evidence.test.mjs, review-pair.test.mjs |
 | [L71](guard-loosenings/gates.md#l71) | `gates` | Starter workflow fast path for `inert` changes | #377 | ci-gate.test.mjs |
 | [L72](guard-loosenings/git-delivery.md#l72) | `git-delivery` | macOS delivery lane and version-named Claude Code identity for a fresh start and delivery | #33 | coordinator-delivery.test.mjs, coordinator-start.test.mjs, coordinator-forward.test.mjs, delivery-lane-contract.test.mjs |
+| [L73](guard-loosenings/herdr-process.md#l73) | `herdr-process` | Pinned Codex job resume after the Home advances, and queue withdrawal under drift | #25 | coordinator-home.test.mjs, merge-watch.test.mjs |

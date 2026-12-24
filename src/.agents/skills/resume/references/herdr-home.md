@@ -43,7 +43,7 @@ stays in the home's space.
 | Project sweep | home root | `node scripts/coordinator.mjs sweep --project <name>` | the enrolled clone after its six preflight reads and origin check |
 | Deferral or testing-gaps approval | home root | `answer-menu` with `--covers`, and `--shown` for testing gaps, as **A job that needs the owner** says, which records it; by hand `node scripts/owner-queue.mjs approve-deferral --card=<N> --pull=<url> --head=<head> --review=<fingerprint> --project=<name> --clone=<clone>`, adding `--kind=testing-gaps '--shown=<question text>'` for testing gaps | the entry's repository |
 | Settings approval | home root | `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex> --project=<name> --clone=<clone>`, then, only after its exit 0, `answer-menu`; the Queue panel records it the same way | the entry's repository |
-| Approval preflight | a folder of the home, the job worktree included, or the enrolled clone | `node <home>/scripts/owner-queue.mjs prepare-approval --card=<N> --kind=<deferral\|testing-gaps\|settings> --project=<name> --clone=<clone>` | the entry's repository |
+| Approval preflight | a folder of the home, the job worktree included, or the enrolled clone | `node <home>/scripts/owner-queue.mjs prepare-approval --card=<N> --kind=<deferral\|testing-gaps\|settings> --project=<name> --clone=<clone>`; a pinned Codex job runs the same command from `$FABRAIK_WORKFLOW_ROOT` | the entry's repository |
 | Marker release | home root | `gh issue edit <N> --repo <repository> --remove-label show-me-first`, read back with `gh issue view <N> --repo <repository> --json labels,state`, then `answer-menu` | the project the owner named |
 
 `board.mjs --project` serves the listing modes, `--closeout`, `--intake` and `--waits`;
@@ -107,9 +107,10 @@ item 4a says.
   workflow version. Its first command, `bind-job`, binds it to the home Coordinator, the project's space and tab, its
   native thread, the project's GitHub repository and that version; until that bind succeeds the job's git guard
   holds it to the restricted floor: its reads run, while push, pull request publication, claims, startups and branch work are refused. It saves each builder handoff in its own job worktree, as
-  [the Codex reference](codex.md#5-build) says. A resume or continue keeps the same thread and refuses unless the
-  home root is still at the job's pinned version. On macOS and Windows `start` refuses a Codex job for an enrolled
-  project, fresh or a retained stopped job, before any label, send or run; start it as a Claude Code job there.
+  [the Codex reference](codex.md#5-build) says. A resume or continue keeps the same thread and its pinned version after
+  the home root advances; a job pinned to a version without the `codex-hook-dispatch` capability still needs the home
+  root at that version. On macOS and Windows `start` refuses a Codex job for an enrolled project, fresh or a retained
+  stopped job, before any label, send or run; start it as a Claude Code job there.
 ## Job watch scopes
 
 Apply [Job watch](herdr-lead.md#job-watch) to the home's own space and every coordinated entry, including empty

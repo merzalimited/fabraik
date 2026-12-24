@@ -78,6 +78,13 @@ Trust is local to each machine and runtime. After a relevant definition changes,
 [documented Windows limits](../workflow/AI-WORKFLOW-runtimes.md#failure-modes). A green installed test does not prove the
 interactive runtime activated them.
 
+On Linux, a Codex Herdr job keeps the workflow version it started with. Codex still reads and trusts the hook
+definitions in the root `.codex/hooks.json`. The files those definitions name check the job's Herdr record and its
+verified snapshot, then run the snapshot's copy. An update that leaves the definitions unchanged needs no new trust.
+When the version cannot be verified, for example while Herdr does not answer, the Bash guard, the builder handoff
+guard and the Stop gate block the job. If an update changes the definitions, review them in `/hooks` before you resume
+a stopped Codex job.
+
 ## Optional: approve the tester's breaks in auto mode
 
 You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's

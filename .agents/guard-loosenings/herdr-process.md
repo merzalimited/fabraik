@@ -258,3 +258,18 @@ Guard test:
 - `460 ANTI-REGRESSION: a home Codex caller whose identity proof failed meets the restricted floor: its reads run, and its publish, claim, startup, branch mutations and owner-only commands are refused` in `scripts/lib/unsafe-git.test.mjs`
 - `460 ANTI-REGRESSION: in an installed Home Codex job, a stamped read-only seat carrying the job's inherited terminal ID and stale run marks runs a read, while its push, claim, commit and marker clearing are refused` in `scripts/lib/workflow-contract.test.mjs`
 - `ANTI-REGRESSION: an enrolled Codex job's guarded Bash admits only its Home job worktree and placement and witnesses product root with Home launch folder` in `scripts/lib/workflow-contract.test.mjs`
+
+## L73
+
+PR / Card: #25
+
+A Home's stopped Codex job pinned to a version that declares `codex-hook-dispatch` resumes or continues after the Home
+root advances, where before the Home had to be checked out at that version. Its version must still be on reviewed
+`origin/main`, its snapshot is verified on every hook call, and L54's placement rule is unchanged. A pinned Codex job
+whose root contracts drifted may also withdraw its queue entry and read its queue status. It cannot submit, reserve,
+pass readiness, mark ready, merge or push `main`, and a damaged snapshot stops all of it.
+
+Guard test:
+
+- `ANTI-REGRESSION: 25 a Home Codex job resumes and continues on its recorded version after the Home advances` in `scripts/lib/coordinator-home.test.mjs`
+- `ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else` in `scripts/lib/merge-watch.test.mjs`

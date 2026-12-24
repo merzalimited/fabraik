@@ -182,6 +182,15 @@ The command prints these steps, in this order, then lists every optional feature
    a push of more than 300 files. Direct pushes require a qualifying gate already on remote `main`.
 3. Mark the pull request ready and see the `tests` workflow report the check named `test`.
 
+### Codex jobs and workflow updates
+
+New Codex Herdr jobs use the reviewed version on local `main`; running and resumed ones keep theirs. Every Codex job
+shares a few root files, which `CODEX_SHARED_CONTRACTS` in `scripts/lib/workflow-pin.mjs` names: the hook definitions,
+the five files they run on Linux, the pin and launch modules and the delivery-lane contract. Let every live or
+retained job finish before you apply an update that changes one. If one changed anyway, resume the job, let it
+withdraw its pull request and clear its retained watch, then remove its records and start a new job. A Codex job that
+is still running also holds the automatic update of the root checkout.
+
 ### Protect the branch and finish
 
 4. Only then set up the two branch rulesets and require `test`, as

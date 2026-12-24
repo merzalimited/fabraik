@@ -71,8 +71,8 @@ as the last line of the reply. Forcing the send would type into the owner's ques
 
 ## Choose the delivery route
 
-A coordinated Herdr job delivering a pull request runs `node scripts/merge-watch.mjs --delivery-route`, as
-`node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-route` in Claude Code. A direct push takes no
+A coordinated Herdr job delivering a pull request runs `node scripts/merge-watch.mjs --delivery-route`, a pinned job as
+`node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-route`. A direct push takes no
 verdict and reserves. Only exit 0 with the one line `queue` or `reserved` is a verdict. Any other result stops
 delivery while draft, releases a held reservation as **Release while waiting** in [Deliver](deliver-reserve.md)
 says and reports the printed reason.
@@ -113,8 +113,8 @@ Deliver through the job's reviewed pull request without a local reservation or h
    return the pull request to draft and repeat the evidence and Ready steps.
 4. Revalidate the checked head, review, recorded skip and the card verdict. If a declared check applies, require
    the [merge verdict](merge-on-evidence.md#merge-or-return-to-draft). Submit once from the live job's worktree,
-   passing the literal reviewed commit. In Codex, run `node scripts/merge-watch.mjs --queue-submit <number> <head>`.
-   An already pinned Claude Code job uses `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs"` from its
+   passing the literal reviewed commit. Run `node scripts/merge-watch.mjs --queue-submit <number> <head>`.
+   An already pinned job uses `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs"` from its
    verified workflow version with the same arguments. Keep that spelling for all three forms.
    The command checks the effective queue rule and required reports and sends the exact head as the enqueue condition.
    Exit 0 confirms enqueue or exact queue readback with one identifiable queue addition event. Record the
@@ -206,8 +206,8 @@ the ordinary verdict.
    `gh pr merge --squash --delete-branch --match-head-commit <head> <number>` with the literal full head and the pull
    request number, and no `--auto`. The guard reads the marker and the settings hold at
    submission, and GitHub refuses any other head.
-6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>` (Codex, the
-   same command without the pinned path), then release the reservation and run `closeout`.
+6. **Confirm.** Run `node "$FABRAIK_WORKFLOW_ROOT/scripts/merge-watch.mjs" --delivery-pr <number> <head>`, then release the
+   reservation and run `closeout`.
 
 **An owner-approved reviewer fallback.** A valid declaration under the [owner-approved primary
 fallback](review-routes.md#owner-approved-primary-fallback), which also governs the marker, settles the review part of
@@ -256,6 +256,8 @@ After preparation, use the registered physical Git worktree for that card and ru
 
 On restart, the coordinator resumes the recorded Codex thread. Bind again before claims or worktree changes. A job
 that was waiting on the owner first runs `node scripts/board.mjs --waits <card> --herdr`, as the resume prompt says.
+
+A Codex job whose prompt does not give the pinned spelling uses the plain one.
 
 A Codex Herdr job reads [Wait for the marker](herdr-codex-marker.md) whole before it prepares delivery. On the direct
 route it pushes as [Deliver directly to main](deliver-direct.md#deliver-directly-to-main) says.

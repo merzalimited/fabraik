@@ -333,6 +333,28 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
     line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
 });
 
+// new behaviour: a finished Codex job kept on a workflow version holds its root's update while a shared contract of a Codex job
+// changes from that version, and a change only a Claude job shares, or one no job shares, leaves it be. Oracle: the exit code,
+// the report line and the tip. Recurring cost: three settled follow-main fixtures in process, no network.
+test('ANTI-REGRESSION: 25 a retained Codex job holds follow-main on a changed Codex contract and not on a Claude-only one', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const follow = async (path, from, to) => {
+    const { code, line, tip } = await settledJobFollow(t, { runtime: 'codex', retained: { path, from, to } });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: `${path}: ${line}` };
+  };
+  const rows = {
+    codexContract: await follow('scripts/lib/process-inspection.mjs', '// inspection\n', '// inspection changed\n'),
+    claudeHooks: await follow('.claude/settings.json', '{"hooks":{}}\n', '{"hooks":{"Stop":[]}}\n'),
+    // existing behaviour: the shared guard is no contract of either runtime.
+    sharedGuard: await follow('scripts/lib/unsafe-git.mjs', '// guard\n', '// guard changed\n'),
+  };
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(rows).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    codexContract: { code: 7, tip: 'local', line: 'Root update held: retained job record t5 must drain before the workflow pin contract changes.' },
+    claudeHooks: { code: 0, tip: 'fetched' },
+    sharedGuard: { code: 0, tip: 'fetched' },
+  }, Object.values(rows).map(({ said }) => said).join('\n'));
+});
+
 // new behaviour: a live enrolled job's Claude stays at the Home root, so once its Home-owned store and capabilities pass, the
 // Linux process observer holds the Home's root update on that terminal, as it holds any live job not yet settled in its worktree.
 test("ANTI-REGRESSION: the Home's root update holds a live enrolled job at the Home root on its process, after its Home store and capabilities pass", async (t) => {

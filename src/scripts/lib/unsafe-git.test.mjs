@@ -2389,7 +2389,7 @@ test('ANTI-REGRESSION: a coordinated job pushes main only as the squash of the v
   );
 });
 
-/** @typedef {{ verified?: boolean, coordinated?: boolean, appRun?: boolean }} DeliveryMark */
+/** @typedef {{ verified?: boolean, coordinated?: boolean, appRun?: boolean, contractHold?: () => string }} DeliveryMark `contractHold` is a pinned Codex job's own */
 
 // The test owns this verified context. Only the Git and provider reads cross a simulated boundary.
 /**
@@ -2398,7 +2398,7 @@ test('ANTI-REGRESSION: a coordinated job pushes main only as the squash of the v
  * @param {DeliveryMark} [mark]
  * @param {{ from?: string, options?: object }} [home] a home session's folder, and the further blockReason options it passes
  */
-function pinnedDelivery(command, fixture, { verified = true, coordinated = false, appRun = false } = {}, { from, options = {} } = {}) {
+function pinnedDelivery(command, fixture, { verified = true, coordinated = false, appRun = false, contractHold } = {}, { from, options = {} } = {}) {
   const pinnedReads = [];
   const run = preApprovedRun({ ...fixture, boundCard: '7', pinnedReads });
   const worktree = realpathSync(run.cwd);
@@ -2410,6 +2410,7 @@ function pinnedDelivery(command, fixture, { verified = true, coordinated = false
       card: 7,
       runStart: RUN_START,
       threadId: '11111111-1111-4111-8111-111111111111',
+      ...(contractHold && { contractHold }),
     },
   } : coordinated ? { coordinated: true } : {};
   const unexpected = [];
@@ -3727,6 +3728,30 @@ test('ANTI-REGRESSION: no session writes the settings approval status raw, and a
     }
   }
   assert.deepEqual(actual, expected);
+});
+
+// new behaviour. Oracle: card #25's rule that a Codex job whose shared contracts drifted publishes nothing and can still
+// withdraw. Recurring cost: twelve in-process guard decisions on stand-in reads and two session directories, no child.
+test("ANTI-REGRESSION: 25 contract drift refuses a Codex job's readiness, pinned merge and direct push, and allows its return to draft", (t) => {
+  const HOLD = `its shared contracts scripts/lib/process-inspection.mjs differ from its workflow version ${'c'.repeat(40)}, so it only withdraws with gh pr ready <n> --undo`;
+  const session = (body) => sessionDirectory({ 'body.md': body }, (remove) => t.after(remove));
+  const cwd = session(CLEAR);
+  const draft = { cwd, pinnedPull: { ...PINNED_PULL, isDraft: true } };
+  const squash = { cwd: session(edit(CLEAR, 'tier=code', 'tier=document')), squash: {}, localHead: SQUASH_COMMIT };
+  const rows = /** @type {[string, string, object, string][]} */ ([
+    ['readiness', READY, draft, 'held'],
+    ['the pinned merge', PINNED_MERGE, { cwd, pinnedPull: PINNED_PULL }, 'held'],
+    ['the direct push', `git push --no-follow-tags origin ${SQUASH_COMMIT}^{object}:refs/heads/main`, squash, 'held'],
+    ['a return to draft', 'gh pr ready 12 --undo', { cwd, pinnedPull: PINNED_PULL }, ''],
+    ['a draft creation', 'gh pr create --draft --title t --body b', { cwd }, ''],
+    ['a branch push', PUSH, { cwd }, ''],
+  ]);
+  const outcomes = (contractHold) => Object.fromEntries(rows.map(([row, command, fixture]) => {
+    const { reason } = pinnedDelivery(command, fixture, { contractHold });
+    return [row, reason.includes(HOLD) ? 'held' : reason];
+  }));
+  assert.deepEqual(outcomes(() => ''), Object.fromEntries(rows.map(([row]) => [row, ''])), 'intact shared contracts');
+  assert.deepEqual(outcomes(() => HOLD), Object.fromEntries(rows.map(([row, , , held]) => [row, held])), 'drifted shared contracts');
 });
 
 test('929 pins a Codex Herdr direct push to the checked squash', (t) => {

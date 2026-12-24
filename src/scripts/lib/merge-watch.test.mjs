@@ -21,8 +21,9 @@
 // start the fake extension child and read the process table. The three draft wire cases initialize Git repositories.
 // The six event-route wire cases each start Node, the fake gh and its extension child, and read the process table; the
 // recovery case starts Node twice. The pinned cleanup case initializes one Git repository with a worktree, writes its
-// commit's snapshot, and starts the command twice from that snapshot. The held-read case starts Node about five times,
-// once for the stand-in `hc` and once for each faked gh call, in one to two seconds.
+// commit's snapshot, and starts the command six times from that snapshot; the drifted Codex job's case and the recorded
+// runtime's case do the same with four and five starts, those in a Herdr terminal over a stand-in `hc`. The held-read case
+// starts Node about five times, once for the stand-in `hc` and once for each faked gh call, in one to two seconds.
 // The delivery route's early-failure case starts the command four times, twice from a temporary settings folder.
 // The Home job's delivery case initializes a Home and two clones with worktrees, writes the Home commit's snapshot, and
 // runs `main` in process over the Herdr add-on's delivery world five times, holding the lane once.
@@ -42,7 +43,7 @@ import { herdrCommand, readRecord as readHerdrRecord } from './board-claim.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import { presentRuntimes } from './runtimes.mjs';
-import { repairWorkflowSnapshot, workflowStore } from './workflow-pin.mjs';
+import { CODEX_SHARED_CONTRACTS, repairWorkflowSnapshot, workflowStore } from './workflow-pin.mjs';
 // A namespace import, so a missing export fails where it is called rather than when the file loads.
 import * as watchLib from './merge-watch.mjs';
 import { main } from '../merge-watch.mjs';
@@ -3036,15 +3037,19 @@ test('a stopped watch ends its forwarder', { skip: process.platform === 'win32' 
 // ── a pinned job's merge watch ───────────────────────────────────────────────
 // The expected outcomes come from the plan's frozen rule: a merge watch run from a job's workflow version, named by
 // FABRAIK_WORKFLOW_ROOT, verifies that version before it dispatches, with drift allowed only for the exact one-argument
-// cleanup `<n>`, which under drift clears a retained record and opens no new watch. The run starts from the snapshot of a
-// real repository whose one commit holds this checkout's merge watch, its library and the three shared contracts, the
-// delivery-lane contract a synthetic one since an install with the Herdr add-on off has none, in a job worktree, over
-// the fake gh, with or without a crashed watch's record retained in its state directory.
+// cleanup `<n>`, which under drift clears a retained record and opens no new watch, and for a Codex job's queue status
+// and withdrawal. The run starts from the snapshot of a real repository whose one commit holds this checkout's merge
+// watch, its library, settings with the Herdr add-on on and the shared contracts of both runtimes, the delivery-lane
+// contract and each Codex contract the library lacks synthetic ones since an install without that add-on or runtime has
+// none, in a job worktree, over the fake gh, with or without a crashed watch's record retained in its state directory.
 
 const CODE_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const withoutClaude = !presentRuntimes(CODE_ROOT).includes('claude') && 'the settings file names no claude runtime';
 const SHARED_PIN = 'scripts/lib/workflow-pin.mjs';
 const SHARED_LANE = 'scripts/lib/delivery-lane-contract.test.mjs';
+const CODEX_HOOKS = '.codex/hooks.json';
+const CLAUDE_SETTINGS = '.claude/settings.json';
+const CODEX_THREAD = '123e4567-e89b-42d3-a456-426614174000';
 
 const gitIn = (cwd, args) => {
   const run = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -3060,6 +3065,14 @@ const unlock = (path) => {
   if (stat.isDirectory()) for (const name of readdirSync(path)) unlock(join(path, name));
 };
 
+// Writes a synthetic file for each shared contract of a Codex job that `root` lacks.
+const writeCodexContracts = (root) => {
+  for (const path of CODEX_SHARED_CONTRACTS.filter((contract) => !existsSync(join(root, contract)))) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), `${path}\n`);
+  }
+};
+
 function pinnedWatch(t) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'pinned-watch-')));
   t.after(() => {
@@ -3072,6 +3085,9 @@ function pinnedWatch(t) {
     copyFileSync(join(CODE_ROOT, path), join(repo, path));
   }
   writeFileSync(join(repo, SHARED_LANE), '// The fixture delivery-lane contract.\n');
+  writeCodexContracts(repo);
+  mkdirSync(join(repo, '.agents'), { recursive: true });
+  writeFileSync(join(repo, '.agents/factory-settings.json'), '{"version":1,"herdr":true}\n');
   gitIn(repo, ['init', '-q', '-b', 'main']);
   gitIn(repo, ['add', '-A']);
   gitIn(repo, ['-c', 'user.email=test@test.dev', '-c', 'user.name=Test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'workflow']);
@@ -3087,24 +3103,56 @@ function pinnedWatch(t) {
 // An open draft pull request: a full watch of it waits, so only a run that opens no watch ends on it.
 const OPEN_DRAFT = { view: view('OPEN', 'DRAFT'), checks: UNREPORTED, runs: NO_RUNS };
 
+const PINNED_TERMINAL = 't7';
+// The stand-in `hc` is a POSIX shell script, and Windows starts no such file by the name `hc`.
+const withoutStandInHc = process.platform === 'win32' && 'the stand-in hc is a POSIX shell script on a colon-separated PATH';
+
+// Herdr's live record of the pinned job's terminal, launched as a Codex or a Claude Code job of the workflow version at `root`.
+const jobRecord = (root, runtime) => ({
+  address: PINNED_TERMINAL, state: 'live',
+  argv: ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-01-01T00:00:00Z', 'PRE_APPROVED_RUN_CARD=7', 'FABRAIK_COORDINATED_JOB=1', `FABRAIK_WORKFLOW_ROOT=${root}`,
+    ...(runtime === 'codex' ? ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input'] : ['claude', '--permission-mode', 'auto'])],
+  labels: { 'fabraik.role': 'job', ...(runtime === 'codex' ? { 'fabraik.runtime': 'codex' } : {}) },
+});
+
+// Runs the snapshot's merge watch with `args` in the job worktree over the scenario in `dir`, with the Codex thread `thread`
+// where one is given. With `terminal` the run is in a Herdr terminal whose record is that runtime's job record, is `bare`,
+// naming no runtime, or cannot be read; a stand-in `hc` first on the PATH answers for it. Without one the run names no terminal.
+/** @typedef {{ thread?: string, terminal?: 'codex' | 'claude' | 'bare' | 'unreadable' }} PinnedJob */
+/** @param {{ root: string, worktree: string }} pin @param {string} dir @param {string[]} args @param {PinnedJob} [job] */
+const pinnedRun = (pin, dir, args, { thread = '', terminal } = {}) => {
+  const bin = join(dir, 'bin');
+  if (terminal) {
+    const record = join(dir, 'terminal.json');
+    mkdirSync(bin);
+    if (terminal !== 'unreadable') {
+      writeFileSync(record, JSON.stringify(terminal === 'bare' ? { ...jobRecord(pin.root, 'codex'), argv: ['/opt/codex'], labels: {} } : jobRecord(pin.root, terminal)));
+    }
+    writeFileSync(join(bin, 'hc'), `#!/bin/sh\n[ "$*" = 'get ${PINNED_TERMINAL} --json' ] || exit 9\nexec cat '${record}'\n`, { mode: 0o755 });
+  }
+  return spawnSync(process.execPath, [join(pin.root, 'scripts/merge-watch.mjs'), ...args], {
+    cwd: pin.worktree,
+    encoding: 'utf8',
+    timeout: 30_000,
+    env: routeGh.env({
+      MERGE_WATCH_SCENARIO: dir, XDG_STATE_HOME: join(dir, 'state'), FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: pin.root,
+      CODEX_THREAD_ID: thread, ...(terminal ? { HC_TERMINAL_ID: PINNED_TERMINAL, PATH: `${bin}:${process.env.PATH}` } : {}),
+    }, thread ? [] : ['CODEX_THREAD_ID']),
+  });
+};
+
 // Runs `node <root>/scripts/merge-watch.mjs 7` in the job worktree over the pull request `steps`, by default with a
 // crashed watch's record retained: whether it ended, its exit status, its output, its gh calls, its forwarding launches,
 // whether a record is left and whether it is the retained one with its bytes.
-function pinnedCleanup(pin, { steps = [MERGED], retain = true } = {}) {
+/** @param {{ root: string, worktree: string }} pin @param {{ steps?: object[], retain?: boolean } & PinnedJob} [options] */
+function pinnedCleanup(pin, { steps = [MERGED], retain = true, ...job } = {}) {
   const dir = writeScenario(steps);
   const stateDir = join(dir, 'state', 'fabraik-merge-watch');
   const recordPath = join(stateDir, `${RECORD_KEY}.json`);
   const retained = JSON.stringify(crashedRecord({ launcher: null, forwarder: null, hookId: null }));
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   if (retain) writeFileSync(recordPath, retained, { mode: 0o600 });
-  const run = spawnSync(process.execPath, [join(pin.root, 'scripts/merge-watch.mjs'), '7'], {
-    cwd: pin.worktree,
-    encoding: 'utf8',
-    timeout: 30_000,
-    env: routeGh.env({
-      MERGE_WATCH_SCENARIO: dir, XDG_STATE_HOME: join(dir, 'state'), FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: pin.root,
-    }),
-  });
+  const run = pinnedRun(pin, dir, ['7'], job);
   const calls = readCalls(dir);
   const result = {
     ended: run.error === undefined,
@@ -3137,6 +3185,11 @@ test('ANTI-REGRESSION: delivery stops on a changed or drifted workflow version',
   writeFileSync(join(pin.repo, SHARED_PIN), Buffer.concat([contract, Buffer.from('// moved on\n')]));
   const drifted = pinnedCleanup(pin, { steps: [OPEN_DRAFT] });
   const driftedBare = pinnedCleanup(pin, { retain: false });
+  // existing behaviour: a Codex job's cleanup stays open when a contract only its runtime shares moves on. Windows runs no
+  // Codex job and no stand-in `hc`, so there the row is a Claude Code job's.
+  writeFileSync(join(pin.repo, SHARED_PIN), contract);
+  writeFileSync(join(pin.repo, CODEX_HOOKS), 'moved on\n');
+  const driftedCodex = pinnedCleanup(pin, { steps: [OPEN_DRAFT], ...(withoutStandInHc ? {} : { thread: CODEX_THREAD, terminal: 'codex' }) });
 
   assert.deepEqual({
     'no drift': { ended: watched.ended, forwards: watched.forwards, recordLeft: watched.recordLeft },
@@ -3144,17 +3197,107 @@ test('ANTI-REGRESSION: delivery stops on a changed or drifted workflow version',
     'corrupt snapshot': { refused: refused.status !== 0, namesTheDamage: refused.output.includes(damaged), ghCalls: refused.calls.length, recordKept: refused.recordKept },
     'drift, a retained record and an open draft': { ended: drifted.ended, forwards: drifted.forwards, recordLeft: drifted.recordLeft },
     'drift and no retained record': { ended: driftedBare.ended, forwards: driftedBare.forwards, recordLeft: driftedBare.recordLeft },
+    'a Codex job, drift, a retained record and an open draft': { ended: driftedCodex.ended, forwards: driftedCodex.forwards, recordLeft: driftedCodex.recordLeft },
   }, {
     'no drift': { ended: true, forwards: 0, recordLeft: false },
     'no drift, a retained record and an open draft': { ended: true, forwards: 0, recordLeft: false },
     'corrupt snapshot': { refused: true, namesTheDamage: true, ghCalls: 0, recordKept: true },
     'drift, a retained record and an open draft': { ended: true, forwards: 0, recordLeft: false },
     'drift and no retained record': { ended: true, forwards: 0, recordLeft: false },
-  }, [watched.output, refused.output, intactDraft.output, drifted.output, driftedBare.output].join('\n---\n'));
+    'a Codex job, drift, a retained record and an open draft': { ended: true, forwards: 0, recordLeft: false },
+  }, [watched.output, refused.output, intactDraft.output, drifted.output, driftedBare.output, driftedCodex.output].join('\n---\n'));
 });
 
 // The in-process delivery world is a Herdr add-on file, so an install with the add-on off skips the Home delivery cases.
 const withoutHerdr = !existsSync(join(CODE_ROOT, 'scripts/lib/coordinator-fixtures.mjs')) && 'the Herdr add-on is not installed';
+
+const DELIVERED_HEAD = 'a721703df82011ab072e6293942e7d79eb4f4065';
+const DRAFT = ['--draft', 'job/7'];
+const ARM = ['--delivery-pr', '41', DELIVERED_HEAD, '--arm'];
+const WITHDRAW = ['--queue-withdraw', '41', DELIVERED_HEAD, 'MQE_queue_alpha'];
+
+// Runs `args` as the pinned job `job` while the integration checkout's copy of `path`, where one is given, has moved on, for the
+// Claude Code settings in their hooks alone: whether it was refused at the entry, which cause the output names, the changed
+// `path` or the unshown runtime, whether the delivery's own refusal ended it, and its gh calls.
+/** @param {{ repo: string, root: string, worktree: string }} pin @param {string[]} args @param {{ path?: string } & PinnedJob} job */
+function pinnedEntry(pin, args, { path, ...job }) {
+  const moved = path && join(pin.repo, path);
+  const contract = moved ? readFileSync(moved, 'utf8') : '';
+  if (moved) writeFileSync(moved, path === CLAUDE_SETTINGS ? JSON.stringify({ ...JSON.parse(contract), hooks: {} }) : `${contract}\n// moved on\n`);
+  const dir = writeScenario([MERGED]);
+  try {
+    const { status, stdout, stderr } = pinnedRun(pin, dir, args, job);
+    const output = `${stdout}${stderr}`.trimEnd();
+    return {
+      status,
+      refusedAtEntry: output.includes('merge watch refused:'),
+      cause: path !== undefined && output.includes(path) ? 'the changed contract'
+        : output.includes('does not show whether the job runs Codex or Claude Code') ? 'the unshown runtime' : undefined,
+      endsInDelivery: output.endsWith('Herdr could not verify the live job generation.'),
+      ghCalls: readCalls(dir),
+    };
+  } finally {
+    if (moved) writeFileSync(moved, contract);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const REFUSED_AT_ENTRY = { status: 1, refusedAtEntry: true, cause: 'the changed contract', endsInDelivery: false, ghCalls: [] };
+
+// new behaviour. Oracle: card #25's criterion that a Codex job may still withdraw after a contract changed, while every
+// other delivery form is refused at the entry. The Codex job's stand-in record holds only what tells its runtime, so the
+// delivery behind the entry refuses the withdrawal with its own sentence and calls no gh.
+// Recurring cost: one Git repository with a worktree and a snapshot, and three Node starts.
+test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else', {
+  skip: (process.platform !== 'linux' && 'only a Claude Code job delivers off Linux') || withoutClaude || withoutHerdr,
+}, (t) => {
+  const pin = pinnedWatch(t);
+  /** @type {{ thread: string, terminal: 'codex' }} */
+  const codex = { thread: CODEX_THREAD, terminal: 'codex' };
+  assert.deepEqual({
+    'queue withdrawal': pinnedEntry(pin, WITHDRAW, { ...codex, path: SHARED_PIN }),
+    'queue submit': pinnedEntry(pin, ['--queue-submit', '41', DELIVERED_HEAD], { ...codex, path: SHARED_PIN }),
+    'readiness, only the Codex hooks changed': pinnedEntry(pin, ['--delivery-ready', '1'], { ...codex, path: CODEX_HOOKS }),
+  }, {
+    'queue withdrawal': { status: 1, refusedAtEntry: false, cause: undefined, endsInDelivery: true, ghCalls: [] },
+    'queue submit': REFUSED_AT_ENTRY,
+    'readiness, only the Codex hooks changed': REFUSED_AT_ENTRY,
+  });
+});
+
+// new behaviour. Oracle: card #25's rule that each job is held to its own runtime's shared contracts, the runtime being the one
+// Herdr records for its terminal: an inherited or missing CODEX_THREAD_ID changes no answer, and where the record does not
+// show the runtime, because it cannot be read or names none, nothing but the cleanup runs. The cleanup needs no readable record,
+// for a thread's job too, so a stopped Codex job can still clean its retained watch while Herdr is out; with none retained, as
+// here, it ends on its own line and exit 1. An unshown runtime is the refusal's cause whatever contract changed.
+// Recurring cost: one Git repository with a worktree and a snapshot, and eight Node starts.
+test("ANTI-REGRESSION: 25 the installed merge watch takes a job's runtime from Herdr's record, not from CODEX_THREAD_ID", {
+  skip: withoutClaude || withoutHerdr || withoutStandInHc,
+}, (t) => {
+  const pin = pinnedWatch(t);
+  /** @type {{ thread: string, terminal: 'claude' }} */
+  const claude = { thread: CODEX_THREAD, terminal: 'claude' };
+  assert.deepEqual({
+    "a Claude Code job's draft wait, only its hooks changed": pinnedEntry(pin, DRAFT, { ...claude, path: CLAUDE_SETTINGS }),
+    "a Claude Code job's arming, nothing changed": pinnedEntry(pin, ARM, claude),
+    "a Claude Code job's queue withdrawal": pinnedEntry(pin, WITHDRAW, { ...claude, path: SHARED_PIN }),
+    "a Codex job's draft wait without its thread, only the Codex hooks changed": pinnedEntry(pin, DRAFT, { terminal: 'codex', path: CODEX_HOOKS }),
+    'a thread with an unreadable record, only the Claude hooks changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'unreadable', path: CLAUDE_SETTINGS }),
+    'an unreadable record without a thread, only the Codex hooks changed': pinnedEntry(pin, DRAFT, { terminal: 'unreadable', path: CODEX_HOOKS }),
+    'a record that names no runtime, only the Codex hooks changed': pinnedEntry(pin, DRAFT, { thread: CODEX_THREAD, terminal: 'bare', path: CODEX_HOOKS }),
+    "a thread's cleanup with an unreadable record": pinnedEntry(pin, ['41'], { thread: CODEX_THREAD, terminal: 'unreadable' }),
+  }, {
+    "a Claude Code job's draft wait, only its hooks changed": REFUSED_AT_ENTRY,
+    "a Claude Code job's arming, nothing changed": { status: 1, refusedAtEntry: false, cause: undefined, endsInDelivery: true, ghCalls: [] },
+    "a Claude Code job's queue withdrawal": REFUSED_AT_ENTRY,
+    "a Codex job's draft wait without its thread, only the Codex hooks changed": REFUSED_AT_ENTRY,
+    'a thread with an unreadable record, only the Claude hooks changed': { ...REFUSED_AT_ENTRY, cause: 'the unshown runtime' },
+    'an unreadable record without a thread, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, cause: 'the unshown runtime' },
+    'a record that names no runtime, only the Codex hooks changed': { ...REFUSED_AT_ENTRY, cause: 'the unshown runtime' },
+    "a thread's cleanup with an unreadable record": { status: 1, refusedAtEntry: false, cause: undefined, endsInDelivery: false, ghCalls: [['api', 'repos/{owner}/{repo}']] },
+  });
+});
+
 const homeDeliverySkip = { skip: (process.platform !== 'linux' && 'requires Linux /proc process identity') || withoutHerdr };
 // A Home that enrols `enrolled` with card 5's worktree at worktrees/enrolled/job-5, an unlisted clone's worktree for
 // card 6, the Home's pin of its main, and the delivery world its Claude and Codex jobs run in; `ghCalls` records each gh call.
@@ -3185,6 +3328,7 @@ async function homeDelivery(t) {
   write(home, '.claude/settings.json', '{"hooks":{}}\n');
   write(home, SHARED_PIN, '// pin\n');
   write(home, SHARED_LANE, '// lane\n');
+  writeCodexContracts(home);
   const homeMain = commitAll(home, 'Home workflow');
   write(home, '.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'enrolled', path: join(home, 'projects', 'enrolled'), repository,
     repositoryId, board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));

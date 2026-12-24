@@ -16,11 +16,38 @@
 #                           observation did not complete, and stderr says so; a product gate that
 #                           could not verify states its own reason and exits 0
 #   exit 2, stated reason — verified and failed, including a product gate that exited non-zero or is
-#                           not executable, or a resolved root that cannot be entered
+#                           not executable, or a resolved root that cannot be entered; or this Codex
+#                           job's pinned workflow version could not be verified
 input=$(cat)
 
 # Avoid the Stop-hook infinite loop: if we already forced one continuation, let it stop.
 case "$input" in *'"stop_hook_active"'*true*) exit 0 ;; esac
+
+# A Codex Herdr job runs its pinned workflow version's copy of this gate; pinnedCodexHook in
+# workflow-pin.mjs owns the choice. The bridge prints that path, nothing where this file is the one to
+# run, or the cause with exit 1. Outside Herdr and without a job mark there is nothing to ask.
+if [ -n "${HC_TERMINAL_ID:-}${FABRAIK_COORDINATED_JOB:-}${FABRAIK_WORKFLOW_ROOT:-}" ]; then
+  if ! pinned=$(node --input-type=module -e '
+    import { resolve } from "node:path";
+    import { pathToFileURL } from "node:url";
+    const script = pathToFileURL(resolve(process.argv[1])).href;
+    try {
+      const { pinnedCodexHook } = await import(new URL("../../scripts/lib/workflow-pin.mjs", script).href);
+      process.stdout.write(pinnedCodexHook(script) ?? "");
+    } catch (error) {
+      process.stdout.write(error.message);
+      process.exitCode = 1;
+    }
+  ' -- "$0"); then
+    printf "Blocked: this Codex job's workflow version could not be verified: %s. Retry once Herdr answers, or resume the job through the coordinator.\n" \
+      "${pinned:-node could not run the version check}" >&2
+    exit 2
+  fi
+  if [ -n "$pinned" ]; then
+    printf '%s' "$input" | sh "$pinned"
+    exit $?
+  fi
+fi
 
 # A home holds `.agents/home-projects.json` as a regular file under a real `.agents` folder in the
 # operating root: this hook's own checkout, or the checkout owning the pin store it sits in. There the

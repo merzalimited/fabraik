@@ -60,8 +60,20 @@ const HOSTILE_RUN_MARKS = {
   PRE_APPROVED_RUN_SESSION: 'hostile-session', PRE_APPROVED_RUN_CARD: '9999',
   PRODUCT_MANAGER_RUN_SESSION: 'hostile-manager', FABRAIK_COORDINATED_JOB: '1',
 };
-// The pinned contract paths of scripts/lib/workflow-pin.mjs (`SHARED_CONTRACTS`, not exported).
+// The pinned contract paths of each runtime in scripts/lib/workflow-pin.mjs, written by hand, never read from the module
+// under test.
 const CONTRACT_PATHS = ['.claude/settings.json', 'scripts/lib/workflow-pin.mjs', 'scripts/lib/delivery-lane-contract.test.mjs'];
+const CODEX_CONTRACT_PATHS = [
+  '.codex/hooks.json',
+  '.codex/hooks/block-unsafe-git.mjs',
+  '.codex/hooks/check-builder-handoff.mjs',
+  '.codex/hooks/owner-menu.mjs',
+  '.codex/hooks/record-factory-dispatch.mjs',
+  '.codex/hooks/verify-green.sh',
+  'scripts/lib/workflow-pin.mjs',
+  'scripts/lib/process-inspection.mjs',
+  'scripts/lib/delivery-lane-contract.test.mjs',
+];
 const RUNTIME_WITNESSES = {
   claude: ['CLAUDE.md', '.claude/settings.json', '.claude/agents/reviewer.md', '.claude/agents/reviewer-supplemental.md', '.claude/hooks/verify-green.sh', 'scripts/lib/test-output-filter.mjs'],
   codex: ['.codex/hooks.json', '.codex/agents/reviewer.toml', '.codex/agents/reviewer-supplemental.toml', '.codex/hooks/verify-green.mjs', 'scripts/lib/codex-hook-adapters.mjs'],
@@ -410,7 +422,10 @@ function contractPaths(sample) {
   assert.deepEqual(installed, ['.claude/settings.json', 'scripts/lib/workflow-pin.mjs']);
   // A Herdr-only file, and this sample has Herdr off.
   assert.deepEqual(absent, ['scripts/lib/delivery-lane-contract.test.mjs']);
-  return { installed, absent };
+  const codexAbsent = CODEX_CONTRACT_PATHS.filter((path) => !existsSync(join(sample.target, path)));
+  assert.deepEqual(codexAbsent, ['scripts/lib/delivery-lane-contract.test.mjs']);
+  const codexInstalled = CODEX_CONTRACT_PATHS.filter((path) => !codexAbsent.includes(path));
+  return { files: [...new Set([...installed, ...codexInstalled])], absent, codexAbsent };
 }
 
 // existing behaviour: edits a repeated init would refuse, then the contract files checked out again under the sample's line-ending conversion.
@@ -418,10 +433,10 @@ export function seedInstalledHazards(sample) {
   replaceOnce(join(sample.target, 'scripts/lib/board-config.mjs'), '"epic":"epic"', '"epic":"type: epic"');
   replaceOnce(join(sample.target, 'scripts/lib/doc-lint.mjs'), "'docs/', 'workflow/',", "'docs/', 'supabase/', 'workflow/',");
   runSampleGit(sample, 'add', '--all');
-  const { installed } = contractPaths(sample);
-  for (const path of installed) rmSync(join(sample.target, path));
-  runSampleGit(sample, 'checkout', '--', ...installed);
-  for (const path of installed) assert.ok(!readFileSync(join(sample.target, path)).includes(0x0d), `${path} holds a carriage return`);
+  const { files } = contractPaths(sample);
+  for (const path of files) rmSync(join(sample.target, path));
+  runSampleGit(sample, 'checkout', '--', ...files);
+  for (const path of files) assert.ok(!readFileSync(join(sample.target, path)).includes(0x0d), `${path} holds a carriage return`);
 }
 
 // existing behaviour: the adopter documentation lint passes beside a customer folder.
@@ -434,18 +449,19 @@ export function assertHostileLint(sample) {
 export async function assertHostileDrift(sample) {
   runSampleGit(sample, 'commit', '--quiet', '--no-verify', '-m', 'Hostile contract files');
   const commit = runSampleGit(sample, 'rev-parse', 'HEAD');
-  const { installed, absent } = contractPaths(sample);
+  const { files, absent, codexAbsent } = contractPaths(sample);
   const attributes = join(sample.target, '.git/info/attributes');
   mkdirSync(dirname(attributes), { recursive: true });
-  writeFileSync(attributes, installed.map((path) => `${path} text eol=crlf\n`).join(''));
-  for (const path of installed) rmSync(join(sample.target, path));
-  runSampleGit(sample, 'checkout', '--', ...installed);
-  for (const path of installed) assert.ok(readFileSync(join(sample.target, path)).includes('\r\n'), `${path} lacks CRLF`);
+  writeFileSync(attributes, files.map((path) => `${path} text eol=crlf\n`).join(''));
+  for (const path of files) rmSync(join(sample.target, path));
+  runSampleGit(sample, 'checkout', '--', ...files);
+  for (const path of files) assert.ok(readFileSync(join(sample.target, path)).includes('\r\n'), `${path} lacks CRLF`);
   const { workflowDrift } = await import(pathToFileURL(join(sample.target, 'scripts/lib/workflow-pin.mjs')).href);
   assert.deepEqual(workflowDrift({ cwd: sample.target, commit, root: sample.target }), absent);
+  assert.deepEqual(workflowDrift({ cwd: sample.target, commit, root: sample.target, runtime: 'codex' }), codexAbsent);
   rmSync(attributes);
-  for (const path of installed) rmSync(join(sample.target, path));
-  runSampleGit(sample, 'checkout', '--', ...installed);
+  for (const path of files) rmSync(join(sample.target, path));
+  runSampleGit(sample, 'checkout', '--', ...files);
 }
 
 // Linux runs every profile's full child suite; a scoped platform runs one profile's and names each omission.

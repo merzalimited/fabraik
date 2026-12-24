@@ -5,16 +5,15 @@
 // scripts/lib/unsafe-git.mjs says what does and does not limit a push. blockReason() judges the
 // command using its checkout and the session's run restrictions. The run can be marked by the
 // launcher or bound to a native app session. A failed native lookup cannot drop those restrictions.
+// A Codex Herdr job's calls are judged by its pinned workflow version's copy of this file, which this one runs in its place.
 // PRE_APPROVED_RUN_CARD, which the coordinator sets on each job session it starts, binds that session to the one card it names.
-import { fileURLToPath } from "node:url";
+import { pathToFileURL } from "node:url";
 import { lstatSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { READ_ONLY_SEAT, blockReason } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
 import { CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard, codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal } from "../../scripts/lib/codex-hook-adapters.mjs";
 import { SEAT_ROLE_ENV, treeSettings } from "../../scripts/lib/runtimes.mjs";
-
-const operatingRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
 /** @returns {never} */
 function refuse(reason, terminalHint = false) {
@@ -28,9 +27,9 @@ function refusePreApproved(why) {
   refuse(`a pre-approved run session ${why}`);
 }
 
-let raw = "";
-process.stdin.on("data", (d) => (raw += d));
-process.stdin.on("end", async () => {
+let operatingRoot = "";
+
+async function judge(raw) {
   let payload;
   try {
     payload = JSON.parse(raw);
@@ -80,7 +79,8 @@ process.stdin.on("end", async () => {
     try { return lstatSync(join(operatingRoot, ".agents", "home-projects.json"), { throwIfNoEntry: false }) !== undefined; } catch { return true; }
   };
   if (herdr && !herdr.terminal && herdr.runUnavailable && atHome()) {
-    // At a home, a terminal whose identity cannot be read may be one of its jobs, so it meets the restricted floor.
+    // At a home, a terminal whose identity cannot be read may be one of its jobs without its marks, so it meets the
+    // restricted floor. On Linux the dispatch below refuses one whose marks remain before this runs.
     homeCodex = { refusal: herdr.runUnavailable, worktree: "" };
   } else if (herdr?.terminal && !binding) {
     let launchRefusal = "";
@@ -126,4 +126,22 @@ process.stdin.on("end", async () => {
     }
   }
   process.exit(0);
-});
+}
+
+// The pin module is loaded here, not at the top, so failing to load it blocks as any other unverified version does. Each
+// blocking Codex hook carries this message itself for the same reason.
+let pinned;
+try {
+  const { pinnedCodexHook, workflowRoots } = await import("../../scripts/lib/workflow-pin.mjs");
+  operatingRoot = workflowRoots(import.meta.url).operating;
+  pinned = pinnedCodexHook(import.meta.url);
+  if (pinned) await import(pathToFileURL(pinned).href);
+} catch (error) {
+  console.error(`Blocked: this Codex job's workflow version could not be verified: ${/** @type {Error} */ (error).message}. Retry once Herdr answers, or resume the job through the coordinator.`);
+  process.exit(2);
+}
+if (!pinned) {
+  let raw = "";
+  process.stdin.on("data", (d) => (raw += d));
+  process.stdin.on("end", () => judge(raw));
+}

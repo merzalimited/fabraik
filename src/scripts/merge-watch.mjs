@@ -13,9 +13,10 @@
 // the error stream, when the route cannot be confirmed.
 // Native queue submit, status and withdrawal exit 0 on confirmation. Exit 74 means unknown, 75 means pending,
 // and 3 means the Herdr add-on is off.
-// A coordinated Claude job's run from its workflow version, FABRAIK_WORKFLOW_ROOT, exits 1 before any dispatch unless that
-// version verifies, drift included except for the one-argument cleanup `<pull-request-number>`. That cleanup only clears a
-// retained watch record and opens no watch, drifted or not: exit 0 once it cleared one, 1 when none was found.
+// A coordinated job's run from its workflow version, FABRAIK_WORKFLOW_ROOT, exits 1 before any dispatch unless that
+// version verifies, drift included except for the one-argument cleanup `<pull-request-number>` and a Codex job's queue
+// status and withdrawal. That cleanup only clears a retained watch record and opens no watch, drifted or not: exit 0 once
+// it cleared one, 1 when none was found.
 // Exit 2 on a bad argument, before any external read. The reason is always the last line of output.
 // A pull request watch reads through the probe-free `startGh`, awaiting each read so timers and other processes keep
 // running meanwhile; a `gh` failure, or a stop during a read, makes no further read.
@@ -32,7 +33,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
 import { homeJobOf, readJobPolicy } from './lib/home-project.mjs';
 import { CHECKS_LIMIT_MS, clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchChecks, watchDraft, watchMerge } from './lib/merge-watch.mjs';
-import { verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
+import { queueRecoveryMode, terminalJobRuntime, verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
 
 const USAGE = 'usage: node scripts/merge-watch.mjs <pull-request-number> | --draft job/<issue>';
 const ROUTE_USAGE = 'usage: node scripts/merge-watch.mjs --delivery-route';
@@ -268,12 +269,21 @@ function routeHold(output, sentence) {
 }
 
 // A pinned run's standing: `{ refusal }` with the cause its workflow version fails to verify for, or `{ cleanupOnly }`, true
-// for the one-argument cleanup, which verifies with drift allowed; an unpinned run gets `{}`.
+// for the one-argument cleanup; an unpinned run gets `{}`. That cleanup and a Codex job's queue status and withdrawal verify
+// with drift allowed. Herdr's record of the terminal tells the job's runtime, never CODEX_THREAD_ID alone, and where it does
+// not, no shared contract is compared, as whose apply is unknown, and every form but the cleanup is refused; the delivery
+// decides again from that record and the job's binding.
 function pinStanding(args) {
   if (process.env.FABRAIK_COORDINATED_JOB !== '1' || !process.env.FABRAIK_WORKFLOW_ROOT) return {};
   const cleanupOnly = watchDriftAllowed(args);
   try {
-    verifyJobPin({ env: process.env, cwd: process.cwd(), drift: !cleanupOnly });
+    const runtime = terminalJobRuntime({ env: process.env, cwd: process.cwd() });
+    const driftAllowed = cleanupOnly || (runtime === 'codex' && queueRecoveryMode(deliveryForm(args)?.mode));
+    verifyJobPin({ env: process.env, cwd: process.cwd(), drift: !driftAllowed && runtime !== undefined, runtime });
+    // Only after the pin verifies, so that a damaged pin keeps its own cause.
+    if (runtime === undefined && !cleanupOnly) {
+      return { refusal: "Herdr's live record of this terminal does not show whether the job runs Codex or Claude Code" };
+    }
   } catch (error) {
     return { refusal: messageOf(error) };
   }

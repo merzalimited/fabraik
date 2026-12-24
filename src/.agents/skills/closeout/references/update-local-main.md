@@ -24,12 +24,16 @@ independent cleanup or work selection.
    requesting the write. Check all other root holders and the activity of project jobs and holders of registered
    project job worktrees. A blocked runtime still uses the project. Defer if another task owns or uses `main`,
    actual use cannot be resolved, or observations conflict.
-   Before step 3 or 4, drain. Compare fetched `main` with each retained Herdr job's pinned workflow version, and with
-   local `main` for a job record that has no pin, a Codex job record, a `ready.json` reservation or a watcher record.
-   Where a compared change touches `.claude/settings.json` hooks, `scripts/lib/workflow-pin.mjs` or the delivery-lane
-   contract test, defer and report the holder's own reason; a change to the delivery-lane contract also defers on a
-   retained receipt and goes to the owner. A job record whose workflow claim is damaged, or a comparison that cannot
-   be read, leaves the root untouched and reports why. A pinned Claude job on Linux or Windows whose live processes
+   Before step 3 or 4, drain. The shared contracts are the capability marker, `CAPABILITIES` in
+   `scripts/lib/workflow-pin.mjs`, and, for Claude Code, the `hooks` of `.claude/settings.json`, that script itself and
+   the delivery-lane contract test, and for Codex every path in `CODEX_SHARED_CONTRACTS`. Compare each live or retained
+   pinned job's own version, for its own runtime's contracts, with the fetched `main` of the repository that owns that
+   version: the home's for a home's job, and otherwise this repository's. Compare this repository's local `main` with
+   its own fetched `main`, for either runtime's, where there is a job record with no pin, a job of a project the home
+   coordinates, a `ready.json` reservation or a watcher record. Where a compared contract changes, defer and report the
+   holder's own reason; a change to the delivery-lane contract also defers on a retained receipt and goes to the owner.
+   A job record whose workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and
+   reports why. A pinned Claude job on Linux or Windows whose live processes
    are all inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a
    version that declares settled root advance, is settled and holds nothing; on Windows its own `launch-job`
    launcher, proven to be waiting on that job's Claude, may instead stay in the project root. On Linux its own
@@ -40,8 +44,8 @@ independent cleanup or work selection.
    the job's worktree or is itself such a process of that job, as Chromium's renderers under its sandboxed zygote
    are. Such a process with that verified chain in any other settled job holds the root and names its
    process, stage and error code; one without that chain, or outside a settling job, leaves the root untouched and
-   reports its terminal, process, stage and error code. Any other pinned job, a Codex job and every job on macOS
-   holds, and the reason names what is missing. The pinned jobs this protects are described under
+   reports its terminal, process, stage and error code. Any other live pinned job, a live Codex job and every live job
+   on macOS holds, and the reason names what is missing. The pinned jobs this protects are described under
    [the guard and capability activation procedure](../../shared-files/SKILL.md#guard-and-capability-activation).
    For the Coordinator, go to step 5 if `main` is checked out elsewhere or has no checkout.
 3. When `main` is checked out, corroborate a passive folder reference with native working-directory, open-file

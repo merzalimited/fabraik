@@ -292,6 +292,9 @@ update, so pause job starts before an update that changes either contract, as st
 [Drain the delivery lane](INSTALL-UPDATE.md#drain-the-delivery-lane) says. If a read cannot be made, such as an
 unreadable Herdr reply or a committed project list that does not parse, the update exits 4 with the lock unchanged.
 
+The hold does not compare the other files a running job shares with the Home. Before an update that changes one,
+follow step 5 of [Run the update](INSTALL-UPDATE.md#run-the-update).
+
 ##### Repair and rollback
 
 When the lock committed at `HEAD`, its staged entry and the lock in the checkout disagree, the update refuses before the

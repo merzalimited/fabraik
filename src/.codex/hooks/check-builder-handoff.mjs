@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { containedEntry, readContainedEntry } from "../../scripts/lib/checkout-context.mjs";
 import { HANDOFF_DIRS, codexHandoffHook } from "../../scripts/lib/codex-hook-adapters.mjs";
 
@@ -46,22 +45,11 @@ async function recordBuild({ worktree, session }) {
   return line;
 }
 
-if (process.argv[2] === RECORD) {
-  const [session, builder, handedOver] = process.argv.slice(3);
-  const text = readContainedEntry(containedEntry(".", [...HANDOFF_DIRS, session, builder + ".md"]));
-  if (digest(text) === handedOver) {
-    const archive = await import("../../scripts/lib/child-dispatch-archive.mjs");
-    archive.captureChildDispatch(".", {
-      runtime: "codex", session, sendId: "handoff-" + builder, operation: "start", target: null, body: text,
-    });
-  }
-} else {
+function guard(operatingRoot) {
   let raw = "";
   process.stdin.on("data", (d) => (raw += d));
   process.stdin.on("end", async () => {
-    const { status, stdout, stderr, bound } = await codexHandoffHook(raw, {
-      operatingRoot: resolve(fileURLToPath(new URL("../..", import.meta.url))),
-    });
+    const { status, stdout, stderr, bound } = await codexHandoffHook(raw, { operatingRoot });
     const line = bound ? await recordBuild(bound) : null;
     // Codex adds plain stdout as context but shows a warning only from JSON, so a failure line moves the exact context
     // into `additionalContext` beside it.
@@ -73,4 +61,30 @@ if (process.argv[2] === RECORD) {
     // A text has at least as many bytes as its length, so one longer than the archive keeps is never stored.
     if (bound && bound.text.length <= KEPT_BYTES) startRecorder(bound);
   });
+}
+
+if (process.argv[2] === RECORD) {
+  const [session, builder, handedOver] = process.argv.slice(3);
+  const text = readContainedEntry(containedEntry(".", [...HANDOFF_DIRS, session, builder + ".md"]));
+  if (digest(text) === handedOver) {
+    const archive = await import("../../scripts/lib/child-dispatch-archive.mjs");
+    archive.captureChildDispatch(".", {
+      runtime: "codex", session, sendId: "handoff-" + builder, operation: "start", target: null, body: text,
+    });
+  }
+} else {
+  // A Codex Herdr job runs its pinned workflow version's copy of this file. The pin module is loaded here, so failing to
+  // load it blocks as any other unverified version does; block-unsafe-git.mjs carries the same message for that reason.
+  let operatingRoot;
+  let pinned;
+  try {
+    const { pinnedCodexHook, workflowRoots } = await import("../../scripts/lib/workflow-pin.mjs");
+    operatingRoot = workflowRoots(import.meta.url).operating;
+    pinned = pinnedCodexHook(import.meta.url);
+    if (pinned) await import(pathToFileURL(pinned).href);
+  } catch (error) {
+    console.error(`Blocked: this Codex job's workflow version could not be verified: ${/** @type {Error} */ (error).message}. Retry once Herdr answers, or resume the job through the coordinator.`);
+    process.exit(2);
+  }
+  if (!pinned) guard(operatingRoot);
 }

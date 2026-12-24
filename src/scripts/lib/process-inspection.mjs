@@ -136,9 +136,10 @@ export const UTC_SECOND = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
 
 // The guard reads the private launcher prefix from Herdr, independently of the hook's inherited marks. The marks follow
 // jobLaunchMarks: a job a home launches for an enrolled project carries both the repository and the workflow root mark,
-// any other job neither; `repositoryId` and `workflowRoot` are undefined for the latter. An optional `CODEX_HOME` word
-// directly before the program must name an absolute, normalized path. `command` is the program and its arguments, the
-// command line the launched process runs.
+// any other job pinned to a workflow version the workflow root mark alone, and an unpinned job neither; `repositoryId` and
+// `workflowRoot` are undefined where their mark is absent. A repository mark without a workflow root is no job launch. An
+// optional `CODEX_HOME` word directly before the program must name an absolute, normalized path. `command` is the program
+// and its arguments, the command line the launched process runs.
 export function nativeCodexLaunch(argv) {
   if (!Array.isArray(argv)) return undefined;
   const [launcher, run, cardMark, ...rest] = argv;
@@ -154,7 +155,7 @@ export function nativeCodexLaunch(argv) {
   const card = typeof cardMark === 'string' ? Number(/^PRE_APPROVED_RUN_CARD=([1-9]\d*)$/.exec(cardMark)?.[1]) : NaN;
   if (launcher === '/usr/bin/env' && runStart && UTC_SECOND.test(runStart) && Number.isSafeInteger(card)
       && coordinated === 'FABRAIK_COORDINATED_JOB=1'
-      && (repositoryId === undefined) === (workflowRoot === undefined) && (workflowRoot === undefined || isAbsolute(workflowRoot))
+      && (repositoryId === undefined || workflowRoot !== undefined) && (workflowRoot === undefined || isAbsolute(workflowRoot))
       && (codexHome === undefined || (isAbsolute(codexHome) && resolve(codexHome) === codexHome))
       && (program === 'codex' || (typeof program === 'string' && isAbsolute(program) && basename(program) === 'codex'))
       && daemon === '--no-daemon' && enable === '--enable' && mode === 'default_mode_request_user_input') {

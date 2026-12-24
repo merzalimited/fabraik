@@ -12,8 +12,10 @@
 // `move` or `show-first` it writes to that board and repository instead of the Home's own, `relay`'s line naming the
 // project and `act` refusing `pick`. The project must be listed, coordinated, its clone `<path>` and its origin the
 // listed repository, or the command refuses before any board read. `approve-deferral` takes the pair too, and so does
-// `prepare-approval`, which reads the project from the Home holding this script, so it runs from any folder of that Home
-// or from the enrolled clone; it refuses where this script's checkout is not a Home's top level holding its project list.
+// `prepare-approval`, which reads the project from the Home holding this script or the pinned workflow snapshot it runs from,
+// so it runs from any folder of that Home or from the enrolled clone; it refuses where that checkout is not a Home's top
+// level holding its project list. Run from a snapshot, with or without the pair, `prepare-approval` first refuses one that
+// differs from its commit.
 //
 //   node scripts/owner-queue.mjs
 //   node scripts/owner-queue.mjs --projects
@@ -61,8 +63,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { configuredTracker } from './lib/board.mjs';
 import { ghExec, ghStart, readGitHubLogin } from './lib/gh-exec.mjs';
@@ -74,6 +75,7 @@ import { defaultRunner, PULL_URL, readCoordinator } from './lib/merge-evidence.m
 import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, prepareApproval, relayAnswer, report, undo } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
+import { verifyWorkflowSnapshot, workflowRoots } from './lib/workflow-pin.mjs';
 
 const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
 // The pair naming a Home's enrolled project, which the reads, `report` and every write verb take.
@@ -100,6 +102,8 @@ const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const HEAD = /^[0-9a-f]{40}$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+// The checkout this script's code comes from and the one holding it, which differ in a job's pinned workflow snapshot.
+const { code, operating } = workflowRoots(new URL('./lib/workflow-pin.mjs', import.meta.url).href);
 
 // The values of `args` as `options` names them, or null where it holds any other option or an operand.
 function strictValues(args, options) {
@@ -198,10 +202,10 @@ function readPrepareApproval(args) {
   return withEnrolled(values, { card: Number(card), kind: /** @type {'deferral' | 'testing-gaps' | 'settings'} */ (kind) });
 }
 
-// The Home holding this script: its checkout, where its real path is that checkout's git top level and holds the
-// Home's project list.
+// The Home holding this script: its own checkout or, in a pinned workflow snapshot, the checkout that owns the snapshot,
+// where its real path is that checkout's git top level and holds the Home's project list.
 function scriptHome() {
-  const home = longRealpath(fileURLToPath(new URL('..', import.meta.url)));
+  const home = longRealpath(operating);
   let top;
   try {
     top = longRealpath(workingHome(defaultRunner(gitExecutable(), 'git.exe', { cwd: home, env: gitEnvironment() })));
@@ -293,6 +297,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       output.log(JSON.stringify({ format: FORMAT, projects }, null, 2));
       return 0;
     }
+    if (verb === 'prepare-approval' && code !== operating) verifyWorkflowSnapshot({ cwd: operating, commit: basename(code), dir: code });
     // An enrolled project is read from its clone, and read and written on the GitHub board its Home lists.
     const { project, clone, ...fields } = /** @type {{ project?: string, clone?: string }} */ (request);
     // `prepare-approval` reads the Home holding this script, so it runs from the enrolled clone too.

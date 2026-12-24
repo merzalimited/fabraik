@@ -35,12 +35,13 @@ function nativeTerminal(address, root, env, killSignal) {
   return terminal;
 }
 
-// Whether the launcher's environment words carry a home mark, so a launch nativeCodexLaunch cannot read is no plain job.
+// Whether the launcher's environment words carry the repository mark, a home's alone, so a home launch nativeCodexLaunch
+// cannot read is no standalone job.
 function carriesHomeMark(argv) {
   if (!Array.isArray(argv)) return false;
   const words = argv.slice(1);
   const end = words.findIndex((word) => typeof word !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-  return words.slice(0, end < 0 ? words.length : end).some((word) => /^(?:PRE_APPROVED_RUN_REPO|FABRAIK_WORKFLOW_ROOT)=/.test(word));
+  return words.slice(0, end < 0 ? words.length : end).some((word) => word.startsWith('PRE_APPROVED_RUN_REPO='));
 }
 
 function checkedNativeBindingCard({ address, parent, created_ms: created, cwd }, root, env) {
@@ -271,8 +272,9 @@ export async function readCodexHerdrDeliveryBinding({ herdr, payload, operatingR
   }
 }
 
-// Whether a home launched this job for an enrolled project: its native launch carries a home mark, read or not.
-export const homeCodexLaunch = (terminal) => nativeCodexLaunch(terminal?.argv)?.workflowRoot !== undefined || carriesHomeMark(terminal?.argv);
+// Whether a home launched this job for an enrolled project: its native launch carries the repository mark, read
+// or not. A workflow root mark alone is a standalone job's.
+export const homeCodexLaunch = (terminal) => nativeCodexLaunch(terminal?.argv)?.repositoryId !== undefined || carriesHomeMark(terminal?.argv);
 
 // Herdr's own reads, run at `root`, in the form the Coordinator's roster readers take.
 const herdrRead = (program, root, env, killSignal) => async (args) => {
@@ -286,12 +288,27 @@ function checkedBindingIdentity(binding, job, thread) {
       || binding.parentAddress !== job.parent || binding.threadId !== thread) throw new Error('binding identity mismatch');
 }
 
+// Whether `commit` is a full commit and `workflowRoot` its canonical path in the workflow store at `root`.
+async function namesStoredVersion(root, commit, workflowRoot) {
+  const { FULL_COMMIT } = await import('./job-cards.mjs');
+  const { workflowStore } = await import('./workflow-pin.mjs');
+  return typeof commit === 'string' && FULL_COMMIT.test(commit) && workflowRoot === join(workflowStore(root), commit);
+}
+
+// A standalone job's version 3 binding, its label and its launch mark name one workflow version; beside a version 1
+// binding neither the label nor the mark exists. A mismatch throws.
+async function checkedStandaloneBinding(binding, job, launch, root) {
+  if (binding.version === 1 && job.workflow === undefined && launch.workflowRoot === undefined) return;
+  if (binding.version !== 3 || job.workflow !== binding.workflow || !await namesStoredVersion(root, binding.workflow, launch.workflowRoot)) {
+    throw new Error('standalone binding mismatch');
+  }
+}
+
 // A version 2 binding must match the job's labels and its launch marks; a mismatch throws.
 async function checkedHomeBinding(binding, job, launch, root) {
-  const { workflowStore } = await import('./workflow-pin.mjs');
   if (binding.version !== 2 || job.space !== binding.spaceId || job.tab !== binding.tabId || job.workflow !== binding.workflow
       || job.repository !== binding.repositoryId || launch.repositoryId !== binding.repositoryId
-      || launch.workflowRoot !== join(workflowStore(root), /** @type {string} */ (binding.workflow))) {
+      || !await namesStoredVersion(root, binding.workflow, launch.workflowRoot)) {
     throw new Error('home binding mismatch');
   }
 }
@@ -325,7 +342,8 @@ async function checkedSpawnEdge(root, worktree, workflow, { home, thread, rollou
 }
 
 // The launch proof, then the checkout proof. The launch proof is the live native job, its launch, root callback and
-// checked binding; for a home-launched job also the version 2 binding's labels, launch marks and native roster placement.
+// checked binding; for a standalone job also the workflow version its binding, label and launch mark share or all lack, and
+// for a home-launched job the version 2 binding's labels, launch marks and native roster placement.
 // The checkout proof adds the job worktree registered for the project's clone, which for a home-launched job is the
 // home's worktrees/<name>/job-<N>, and `validCwd`. A failure throws its check with `cause` naming the proof that failed;
 // a home-launched job's failed checkout proof carries `bound`, its binding's card and enrolled project name, which
@@ -365,6 +383,8 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
       await checkedCodexPlacement(binding, { herdrApp: herdrRead('herdr-app', root, env, killSignal), hc: herdrRead('hc', root, env, killSignal) });
       projectRoot = /** @type {string} */ (binding.projectRoot);
       bound = { card: job.card, project: dirname(projectRoot) === join(root, 'projects') ? basename(projectRoot) : '' };
+    } else {
+      await checkedStandaloneBinding(binding, job, launch, root);
     }
 
     // A child has no checkout fallback: its checkout proof failing refuses its launch.
@@ -391,7 +411,16 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     }
     observeCheckout?.({ admin, git, verify });
     // The shared publication check compares the bound origin ID against the worktree's live origin.
-    return { ...binding, worktree, ...(bound && { bound }) };
+    const verified = { ...binding, worktree, ...(bound && { bound }) };
+    const { workflow } = binding;
+    if (workflow === undefined) return verified;
+    const { workflowDrift } = await import('./workflow-pin.mjs');
+    // Why this pinned job may publish nothing but its withdrawal, or '' while its shared contracts match its version.
+    const contractHold = () => {
+      const drifted = workflowDrift({ cwd: root, commit: workflow, root, runtime: 'codex' }).join(', ');
+      return drifted && `its shared contracts ${drifted} differ from its workflow version ${workflow}, so it only withdraws with gh pr ready <n> --undo`;
+    };
+    return { ...verified, contractHold };
   } catch {
     throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound } : {});
   }
@@ -499,12 +528,11 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     verifyProcess();
 
     check = 'the native project space, job tab and Coordinator parent could not be verified';
-    // The launch scope must agree with placement: a plain job's space is the root's, a home-launched job's the clone's.
-    const home = launch.workflowRoot !== undefined;
+    // The launch scope must agree with placement: a standalone job's space is the root's, a home-launched job's the clone's.
+    const home = launch.repositoryId !== undefined;
     const { coordinatorTerminals, listSpaces, COORDINATOR_PROGRAMS } = await import('./herdr-roster.mjs');
     const { codexBindingPath, readCodexBinding } = await import('./herdr-binding.mjs');
     const { integrationGitDir } = await import('./herdr-checkout.mjs');
-    const { FULL_COMMIT } = await import('./job-cards.mjs');
     const herdrApp = herdrRead('herdr-app', root, env);
     const hc = herdrRead('hc', root, env);
     let folder = root;
@@ -543,11 +571,14 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     if (home) {
       check = 'the enrolled project or the home workflow pin could not be verified';
       const { launchableEntryAt } = await import('./home-project.mjs');
-      const { workflowStore } = await import('./workflow-pin.mjs');
       entry = launchableEntryAt(root, folder, installed);
-      if (typeof job.workflow !== 'string' || !FULL_COMMIT.test(job.workflow)
-          || launch.workflowRoot !== join(workflowStore(root), job.workflow)) throw new Error('unverified workflow pin');
+    } else {
+      if (launch.workflowRoot === undefined) {
+        return `${CODEX_HERDR_UNAVAILABLE}: this Codex job has no recorded workflow version; resume it through the coordinator`;
+      }
+      check = "the job's workflow version could not be verified";
     }
+    if (!await namesStoredVersion(root, job.workflow, launch.workflowRoot)) throw new Error('unverified workflow pin');
 
     check = 'the canonical origin repository could not be verified';
     const { checkedOriginRepository, isCanonicalLeadFolder } = await import('./pre-approved-run.mjs');
@@ -571,7 +602,7 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     };
     const record = home
       ? { version: 2, ...identity, projectRoot: folder, spaceId: job.space, tabId: job.tab, workflow: job.workflow }
-      : { version: 1, ...identity };
+      : { version: 3, ...identity, workflow: job.workflow };
     await capLock(delivery, async () => writeCodexBinding(path, record, {
       readBinding: () => readCodexBinding({ root, address: job.address, env }), isCanonicalLeadFolder, verifyProcess,
     }));
@@ -655,17 +686,19 @@ export async function codexHandoffHook(raw, { env = process.env, git = gitExecut
   return ALLOW;
 }
 
-// The worktrees a handoff is looked up in. A Home-board job lists its checkout's worktrees. An enrolled project's job,
-// by its home launch, even one whose terminal fails verification, or its repository or workflow mark, has only its bound
-// job worktree, each proof holding or the lookup refuses.
+// The worktrees a handoff is looked up in. A standalone or Home-board job lists its checkout's worktrees. An enrolled
+// project's job, by its home launch, even one whose terminal fails verification, or its repository mark, has only its
+// bound job worktree, each proof holding or the lookup refuses. A session whose workflow root mark its native launch does
+// not confirm meets the same proofs.
 async function handoffWorktrees(p, listing) {
   const { env, operatingRoot } = listing;
   const terminal = operatingRoot === undefined ? undefined : readCodexHerdrTerminal({ env, operatingRoot })?.terminal;
-  const marked = env.PRE_APPROVED_RUN_REPO !== undefined || env.FABRAIK_WORKFLOW_ROOT !== undefined;
   let launched = terminal;
   if (!terminal && operatingRoot !== undefined && env.HC_TERMINAL_ID) {
     try { launched = nativeTerminal(env.HC_TERMINAL_ID, operatingRoot, env); } catch { /* no live terminal to read */ }
   }
+  const marked = env.PRE_APPROVED_RUN_REPO !== undefined
+    || (env.FABRAIK_WORKFLOW_ROOT !== undefined && nativeCodexLaunch(launched?.argv)?.workflowRoot !== env.FABRAIK_WORKFLOW_ROOT);
   if (!homeCodexLaunch(launched) && !marked) return listWorktrees(p.cwd, listing);
   try {
     if (!terminal) throw new Error('no live Herdr job');
