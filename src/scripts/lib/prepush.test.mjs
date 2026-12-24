@@ -40,7 +40,43 @@ const REUSE_BRIDGE_SOURCE = "\n  import { pathToFileURL } from \"node:url\";\n  
 const NO_SHELL = 'a POSIX shell is required: install Git for Windows';
 
 const SHELL = fixtureShell();
-const HAS_GIT_LFS = Boolean(SHELL) && spawnSync(/** @type {string} */ (SHELL), ['-c', 'command -v git-lfs']).status === 0;
+const COMMAND_LIMIT_MS = 60_000;
+
+// A stalled command would otherwise block until the suite's limit ends the file and names no test. Off Windows
+// it leads its own process group, so the program stalled beneath its shell can be listed and ended with it.
+/**
+ * Only a caller that passes `encoding` reads the output, so it is typed as text.
+ *
+ * @param {string} file
+ * @param {readonly string[]} args
+ * @param {import('node:child_process').SpawnSyncOptions} [options]
+ * @returns {import('node:child_process').SpawnSyncReturns<string>}
+ */
+function fixtureCommand(file, args, { timeout = COMMAND_LIMIT_MS, ...options } = {}) {
+  const grouped = process.platform !== 'win32';
+  // Node's types leave `detached` out of the synchronous options, so they are built apart from the call.
+  const settings = { ...options, timeout, killSignal: /** @type {const} */ ('SIGKILL'), detached: grouped };
+  const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (spawnSync(file, args, settings));
+  if (/** @type {NodeJS.ErrnoException | undefined} */ (result.error)?.code !== 'ETIMEDOUT') return result;
+  let running = 'its processes are not listed on Windows';
+  if (grouped && result.pid) {
+    const ps = spawnSync('ps', ['-A', '-o', 'pgid=,pid=,etime=,args='], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' });
+    const listed = ps.status === 0 && !ps.error;
+    const members = listed ? ps.stdout.split('\n').filter((line) => Number(line.trim().split(/\s+/)[0]) === result.pid) : [];
+    if (!listed) running = `ps could not list its processes: ${ps.error?.message ?? ps.stderr}`;
+    else running = members.length ? `still running in it (pgid pid etime args):\n${members.join('\n')}` : 'no process was still running in it';
+    if (!listed || members.length) {
+      try {
+        process.kill(-result.pid, 'SIGKILL');
+      } catch (error) {
+        running += `\nending its process group failed: ${/** @type {Error} */ (error).message}`;
+      }
+    }
+  }
+  throw new Error(`fixture command stalled past ${timeout}ms: ${file} ${args.join(' ')}\n${running}\nstdout:\n${result.stdout ?? ''}\nstderr:\n${result.stderr ?? ''}`);
+}
+
+const HAS_GIT_LFS = Boolean(SHELL) && fixtureCommand(/** @type {string} */ (SHELL), ['-c', 'command -v git-lfs']).status === 0;
 
 function executable(path, source) {
   writeFileSync(path, source);
@@ -49,7 +85,7 @@ function executable(path, source) {
 
 function commandPath(name) {
   assert.ok(SHELL, NO_SHELL);
-  const result = spawnSync(SHELL, ['-c', `command -v ${name}`], { encoding: 'utf8' });
+  const result = fixtureCommand(SHELL, ['-c', `command -v ${name}`], { encoding: 'utf8' });
   assert.equal(result.status, 0, `fixture requires ${name}`);
   return result.stdout.trim();
 }
@@ -103,7 +139,7 @@ function realRepository(repo, isolation, options, scratch) {
     GIT_COMMITTER_EMAIL: 'test@test.dev',
   });
   const git = (args, input) => {
-    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env, input });
+    const result = fixtureCommand('git', args, { cwd: repo, encoding: 'utf8', env, input });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   };
@@ -213,6 +249,7 @@ exec "${commandPath('grep')}" "$@"
  * Naming `options.main` swaps the fake git for the real one over a real repository, and `options.tar === false`
  * leaves `tar` off the hook's PATH. `options.lfs` says what the hook finds of
  * Git LFS: `'installed'` or `'absent'` through the `git` of `lfsWrappers`, `'real'` the installed `git-lfs`.
+ * `options.timeout` limits each hook run in milliseconds, in place of `COMMAND_LIMIT_MS`.
  */
 function withFixture(options, fn) {
   const scratch = mkdtempSync(join(tmpdir(), 'workflow-prepush-'));
@@ -256,7 +293,7 @@ esac
     if (options.main) {
       // The first `rm` may be a guard that looks up the next `rm` on PATH, and on the stub folder alone that is this stub again.
       // A relative entry is dropped because it would resolve from the hook's working directory, where `../bin` is the stub folder.
-      const hostPath = spawnSync(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
+      const hostPath = fixtureCommand(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
         .split(':').filter((entry) => entry.startsWith('/')).join(':');
       const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
       executable(join(bin, 'rm'), `#!/bin/sh\nPATH=${quoted(hostPath)} exec ${quoted(commandPath('rm'))} "$@"\n`);
@@ -291,10 +328,11 @@ esac
 
     // `input` is the ref lines Git writes to the hook's stdin, one per pushed ref, and `args` the remote's
     // name and URL Git passes as the hook's arguments.
-    const run = (extra = {}, input = '', args = []) => spawnSync(/** @type {string} */ (SHELL), [HOOK, ...args], {
+    const run = (extra = {}, input = '', args = []) => fixtureCommand(/** @type {string} */ (SHELL), [HOOK, ...args], {
       cwd,
       encoding: 'utf8',
       input,
+      timeout: options.timeout,
       env: {
         PATH: bin,
         REPO_ROOT: repository.toplevel ?? repo,
@@ -317,7 +355,7 @@ esac
     const record = (command, status = 0) => {
       const result = runLog(['synthetic command outcome', '--', ...command], {
         cwd: repo, env: { ...withoutHostNpm(process.env), ...isolation }, output: { log() {}, error() {} },
-        spawnSync: (file, args, options) => file === 'git' ? spawnSync(file, args, options) : { status },
+        spawnSync: (file, args, options) => file === 'git' ? fixtureCommand(file, args, options) : { status },
       });
       assert.equal(result.exitCode, status);
       writeFileSync(calls, '');
@@ -595,7 +633,7 @@ function replaceCommit(root, sha, tree) {
     GIT_COMMITTER_EMAIL: 'test@test.dev',
   });
   const git = (args, input) => {
-    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', env, input });
+    const result = fixtureCommand('git', args, { cwd: root, encoding: 'utf8', env, input });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   };
