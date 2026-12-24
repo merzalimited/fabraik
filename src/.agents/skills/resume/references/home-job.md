@@ -113,21 +113,21 @@ have checked them.
    A Codex session starts with no inherited `GIT_DIR` or `GIT_COMMON_DIR`, because the Codex hook launcher picks its
    hook through `git rev-parse --git-common-dir`.
 
-   **Cross-family reviewers.** Codex launches keep `-C .` at the home root and Antigravity runs from the home root.
-   A job whose worktree is the home's `worktrees/<name>/job-<N>` runs the pair from the home root as
-   `node scripts/review-pair.mjs --project <name> --issue <N> --attempt <name> --writer <claude|codex> --plan <file>
-   --pending <text> --settled <file|none> --evidence <file|none>`, which reviews that worktree, saves the attempt under
-   `<home>/.claude/worklog/<name>/`, runs each Codex seat direct-exec with `-C .` at the home root, leaving a seat owed
-   with its cause where that preflight refuses, and puts these reads in each prompt. Run inside a project's clone or
-   worktree, it exits 2 and launches nothing, so a Codex job whose worktree is inside the clone takes the
-   [manual fallback](../../cross-review/SKILL.md#manual-fallback) from the home root.
-   The coordinator's freeze reads and the reviewers' own reads take `git -C <worktree>` with external diff and text
-   conversion off: the prompt says `git -C <worktree> diff --no-ext-diff --no-textconv <base>...<head>` and
-   `git -C <worktree> show --no-ext-diff --no-textconv <head>:<path>`, and `log` likewise. The Antigravity
-   session-only settings in [review-routes.md](review-routes.md) list each allowed read with that prefix, such as
-   `command(git -C <worktree> diff --no-ext-diff --no-textconv)`, keeping the same eight reads and the same denials.
-   Never pass a folder inside a project to `-C` or `--add-dir`, and never start a reviewer with a project as its working
-   folder, since that loads the project's hooks, plugins, MCP servers and configuration into the reviewer.
+   **Cross-family reviewers.** Codex launches keep `-C .` at the home root and Antigravity runs from the home root. A
+   job whose worktree is the home's `worktrees/<name>/job-<N>` runs the pair from the home root as `node
+   scripts/review-pair.mjs --project <name> --issue <N> --attempt <name> --writer <claude|codex> --plan <file> --pending
+   <text> --settled <file|none> --evidence <file|none> --context <file>`, which reviews that worktree, saves the attempt
+   under `<home>/.claude/worklog/<name>/`, runs each Codex seat direct-exec with `-C .` at the home root, leaving a seat
+   owed with its cause where that preflight refuses, and puts these reads in each prompt. Run inside a project's clone
+   or worktree, it exits 2 and launches nothing, so a Codex job whose worktree is inside the clone takes the [manual
+   fallback](../../cross-review/SKILL.md#manual-fallback) from the home root. The coordinator's freeze reads and the
+   reviewers' own reads take `git -C <worktree>` with external diff and text conversion off: the prompt says `git -C
+   <worktree> diff --no-ext-diff --no-textconv <base>...<head>` and `git -C <worktree> show --no-ext-diff --no-textconv
+   <head>:<path>`, and `log` likewise. The Antigravity session-only settings in [review-routes.md](review-routes.md)
+   list each allowed read with that prefix, such as `command(git -C <worktree> diff --no-ext-diff --no-textconv)`,
+   keeping the same eight reads and the same denials. Never pass a folder inside a project to `-C` or `--add-dir`, and
+   never start a reviewer with a project as its working folder, since that loads the project's hooks, plugins, MCP
+   servers and configuration into the reviewer.
 
    **Closeout.** [Closeout](../../closeout/SKILL.md) steps 3 to 5 apply in full, including the lasting links, the
    verified receipts and the ownership check on each target. A home session substitutes only these commands and
