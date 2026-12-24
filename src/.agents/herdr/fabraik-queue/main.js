@@ -3119,7 +3119,6 @@ export default class Queue extends View {
     this.keepPlace(() => this.store(HANDLED, versioned(item), { at: new Date().toISOString(), receipt, local, ...written, item: receiptItem(item, this.cardTitle(item)), confirmed: false }));
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
-    if (local) this.takeKeyboard();
     if (this.boardReturn?.key === item.key) {
       this.boardReturn?.handle.release();
       this.boardReturn = null;
@@ -4294,10 +4293,11 @@ export default class Queue extends View {
         ...this.proofPart(t, item, merge, subject, "receipts", ({ text }) => evidence(text).w_full().min_w(0))];
     }
     const colours = { added: ink(t, t.done), removed: ink(t, t.blocked), hunk: ink(t, t.accent), plain: t.muted };
+    // The inset is the frame's: a both-ways area adds its own padding past the marker, so the text would grow at every End.
     return this.proofPart(t, item, merge, subject, "diff", ({ runs }) => this.scrollFrame(t, "diff",
       { label: "Diff", shown: this.drawnProof(item), count: runs.length, sideways: true },
-      scrollBoth(`fabraik-queue-proof-diff:${item.key}:scroll`).p(4).track_scroll(this.areas.diff.scroll)
-        .children(runs.map(({ role, text }) => evidence(text).flex_none().whitespace_nowrap().text_color(colours[role])))));
+      scrollBoth(`fabraik-queue-proof-diff:${item.key}:scroll`).track_scroll(this.areas.diff.scroll)
+        .children(runs.map(({ role, text }) => evidence(text).flex_none().whitespace_nowrap().text_color(colours[role])))).p(4));
   }
 
   // The Screenshots tab: the chosen screenshot, else the first that can be drawn, over its own What to look at, then the
