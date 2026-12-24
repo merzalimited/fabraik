@@ -362,11 +362,10 @@ esac
         cwd: repo, env: { ...withoutHostNpm(process.env), ...isolation }, output: { log() {}, error() {} },
         spawnSync: (file, args, spawnOptions) => {
           if (file !== 'git') return { status };
-          if (failure) throw failure;
           try {
             return fixtureCommand(file, args, { ...spawnOptions, timeout: options.timeout });
           } catch (error) {
-            failure = error;
+            failure ??= error;
             throw error;
           }
         },
