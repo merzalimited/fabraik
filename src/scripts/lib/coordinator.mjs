@@ -3433,7 +3433,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     // The processes a settling Codex job may keep at its launch root.
     /** @type {Set<string>} */
     const rooted = new Set();
-    // The processes of a settling Codex job with a changed file open. Linux ends a deleted file's link with ` (deleted)`.
+    // The processes of a settling Codex job with a changed file open.
     /** @type {Set<string>} */
     const holdingChanged = new Set();
     for (const group of groups) {
@@ -3446,7 +3446,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
           if (!openFiles) throw new Error();
           return openFiles();
         });
-        if (files.some((path) => changedPaths.has(path) || changedPaths.has(path.replace(/ \(deleted\)$/u, '')))) holdingChanged.add(pid);
+        if (files.some((path) => changedPaths.has(path))) holdingChanged.add(pid);
         if (directories.get(pid) !== codex.launchRoot) continue;
         if (pid === group.terminal.pid || (ppid === group.terminal.pid && !members.some((member) => member.ppid === pid)
           && attributed(pid, () => passiveCodexHelper(handle(pid), files, codex)))) rooted.add(pid);
@@ -4197,13 +4197,26 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             stage = 'Herdr server list';
             if (!isDeepStrictEqual(holders, await posixHolders(hc))) throw new Error();
           }
-          const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; }, changedPaths,
-            settling, timers, enrolledJobs: new Set(currentProjects.flatMap((activity) => [...activity.settling.keys()])) });
-          if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
-          if (holder) return platform === 'darwin' ? hold('a live worktree holder is running.') : holdTerminal(holder.address);
+          // One observation of the processes in `scope`: the report of the hold it finds, or undefined.
+          /** @param {PosixScope} scope */
+          const observeHolder = (scope) => {
+            const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; }, changedPaths,
+              settling, timers, enrolledJobs: new Set(currentProjects.flatMap((activity) => [...activity.settling.keys()])) });
+            if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
+            if (holder) return platform === 'darwin' ? hold('a live worktree holder is running.') : holdTerminal(holder.address);
+            return undefined;
+          };
+          const found = observeHolder(scope);
+          if (found !== undefined) return found;
           // Herdr's listing is an asynchronous command, which the synchronous recheck inside the observation cannot await.
           stage = 'Codex job recheck';
           for (const { codex } of settling.values()) await codex?.recheckPlacement?.(hc);
+          // A job's processes can change while its tab is looked up, so they are observed again after it.
+          if ([...settling.values()].some(({ codex }) => codex?.recheckPlacement)) {
+            stage = 'process table';
+            const foundAfterLookup = observeHolder(currentScope());
+            if (foundAfterLookup !== undefined) return foundAfterLookup;
+          }
         }
       } catch (error) {
         return terminalUnavailable(error);

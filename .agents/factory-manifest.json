@@ -79,7 +79,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "ad2800b77b5ef2ce3578d7cfb5d38ea63fc3d805f568e7933b6a05172d507d7c"
+      "sha256": "02eff6a17a8372dd4f6d16a9ac688f0280a0b247793125f6cf84b3fe163e5ecd"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -759,7 +759,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "ad2800b77b5ef2ce3578d7cfb5d38ea63fc3d805f568e7933b6a05172d507d7c"
+      "sha256": "02eff6a17a8372dd4f6d16a9ac688f0280a0b247793125f6cf84b3fe163e5ecd"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "11f2b4a89d98153d09771f5c59bbda92e485878c0f5504f1d7e164e28f60a430"
+      "sha256": "ae8d905b2fac43e4417ad9b2771e256c25a1a7dc10a13a41156f65ba7738bc4b"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
