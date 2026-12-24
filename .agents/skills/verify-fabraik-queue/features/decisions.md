@@ -59,9 +59,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Project select (`decisions.projects`), on the stand-in scene in [board.md](board.md): press the select, move with
   `wtype -k Down` and pick with `wtype -k Return`. The rail holds that project's cards alone and the header's count does not
-  change. Then press Escape once: the overlay closes. Open Decisions and the list again and press Escape: only the list closes.
-  Capture the open list as `<slice>-decisions-projects`. A list that ignores the arrow keys, or an Escape that does
-  nothing after a pick, fails the proof.
+  change. Press `x` after the pick: the terminal behind the overlay must not receive it. Then press Escape once: the
+  overlay closes. Open Decisions again, reach the select by Tab alone, open it with Enter and press Escape: only the list
+  closes. Open it once more and press outside it: the list closes, and Escape then closes the overlay. With more projects
+  than fit, Down scrolls to the highlighted row. Capture the open list as `<slice>-decisions-projects`. A list that ignores
+  the arrow keys, or an Escape that does nothing after a pick, fails the proof.
 - Handled today (`decisions.handled`), on the same scene: press Dismiss on a failed run, then the switch's "Handled today"
   half: its receipt and Undo show. Close Decisions, open it again and press that half: the receipt is still there. Capture as
   `<slice>-decisions-handled`, then press Undo and see the card wait again.

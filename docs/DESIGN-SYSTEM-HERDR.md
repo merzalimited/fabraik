@@ -270,9 +270,10 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).
 - A select is one control on `raised` with a `muted` outline, 30 high, its choice and count at the left and a chevron-down
   icon in `muted` at the right. A press, Enter, up or down opens its list below it on `popover`, with a `muted` outline, a
-  6 radius and rows 28 high: a 14 check on the current choice, the name, then the count at the right. Up and down move the
-  highlight, a row on `hover`, and stop at each end; Enter or a press picks, and the view takes the keyboard; Esc or a press outside
-  closes the list alone. It is Herdr's own `Select` around a `Popup`, whose trigger is a plain element with its own press.
+  6 radius and rows 28 high: a 14 check on the current choice, the name, then the count at the right. The list is as high
+  as its rows up to 400, then scrolls to the highlighted row. Up and down move the highlight, a row on `hover` with a
+  `foreground` outline, and stop at each end; Enter or a press picks; Esc or a press outside closes the list alone. A pick
+  or a press outside gives the view the keyboard. The control is a Tab stop. It is Herdr's own `Select` around a `Popup`, whose trigger is a plain element with its own press.
 - Answering, receipts, Undo and the merged-in-the-last-day strip with its Clear live in the Decisions view, which draws
   every item whole. The Inbox draws the waiting menu on its Needs you card, a weekly retro as a Retro card and the receipt as a Handled row under the Handled today line.
 - An item is a card drawn whole, with a `border` outline and no Close control: the kind chip with "<folder> card <n>"

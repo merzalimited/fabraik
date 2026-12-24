@@ -1752,16 +1752,12 @@ export default class Queue extends View {
     /** @type {string | null} */
     this.selected = null;
     // The Decisions rail: whether it lists the handled cards, the repository its waiting cards are filtered to, or null for
-    // every project, and the project list's state, its highlighted row and whether the pointer is on its control. The
-    // control and its list take their focus handles as the list first opens.
+    // every project, and the project list's state and its highlighted row.
     this.handledListed = false;
     /** @type {string | null} */
     this.project = null;
     this.projectsOpen = false;
     this.projectAt = 0;
-    this.projectsHovered = false;
-    /** @type {{ trigger: Handle, list: Handle } | null} */
-    this.projectsFocus = null;
     // The view's scroll handle, which the Settings column and the Decisions project list track, brings a row into view: Herdr's scroll does not follow the
     // keyboard, so a row asks for itself when Tab moves it.
     this.scroll = ScrollHandle.new();
@@ -1773,6 +1769,10 @@ export default class Queue extends View {
     /** @type {Handle | null} */
     this.shortcutFocus = null;
     this.focusHandle = cx.focus_handle();
+    // The handles of the Decisions project select's control and list, made here so that the control is a Tab stop before
+    // its first press. Null in another view.
+    /** @type {{ trigger: Handle, list: Handle } | null} */
+    this.projectsFocus = this.view === "decisions" ? { trigger: cx.focus_handle(), list: cx.focus_handle() } : null;
     // The Tab trap of the Settings view and of Decisions: the view, its first control (the Decisions button in Settings,
     // the Floor button in Decisions) and the end stop after its last. Settings alone has the Edit or Collapse control that
     // a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
@@ -3933,48 +3933,57 @@ export default class Queue extends View {
   }
 
   // The select that filters the rail to one project, over the kit's own: it opens the list, takes Enter as the pick and
-  // Esc as the close, while the list moves its highlight on up and down. A pick gives the view the keyboard, since the
-  // control would leave Esc reaching nothing.
+  // Esc as the close, while the list moves its highlight on up and down. A pick gives the view the keyboard on a timer: the
+  // kit's own Enter handling runs after the pick and would undo an immediate focus, leaving the keys to the terminal behind.
   projectSelect(t, cache) {
     const rows = this.projectRows(cache);
     const current = Math.max(rows.findIndex(({ repository }) => repository === this.project), 0);
     const inert = this.beneathSheet();
     const open = this.projectsOpen && !inert;
     const at = Math.min(this.projectAt, rows.length - 1);
+    const focus = /** @type {{ trigger: Handle, list: Handle }} */ (this.projectsFocus);
     const show = (cx) => {
-      this.projectsFocus ??= { trigger: cx.focus_handle(), list: cx.focus_handle() };
       this.projectsOpen = true;
       this.projectAt = current;
-      this.projectsFocus.list.focus();
+      focus.list.focus();
       cx.notify();
     };
     const hide = (cx) => { this.projectsOpen = false; cx.notify(); };
     const pick = ({ repository }, cx) => {
       this.project = repository;
-      this.focusHandle.focus();
       hide(cx);
+      cx.timer.after(0, () => this.focusHandle.focus());
     };
     const { name, count } = rows[current];
     const trigger = h_flex().id("fabraik-queue-project").w_full().h(30).px(9).gap(6).items_center().justify_between().rounded(6)
       .border_1().border_color(t.muted).bg(t.raised).focus((s) => s.border_color(t.foreground)).text_size(12).font_medium()
-      .when(this.projectsFocus !== null, (el) => el.track_focus(this.projectsFocus?.trigger)).tab_stop(!inert)
-      .when(!inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_hover((hovered) => { this.projectsHovered = hovered; })
+      .track_focus(focus.trigger).tab_stop(!inert)
+      .when(!inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_event, cx) => (this.projectsOpen ? hide(cx) : show(cx))))
       .child(div().min_w(0).truncate().child(`${name} (${count ?? "not read"})`))
       .child(svg(CHEVRON_DOWN).size(14).flex_none().text_color(t.muted));
     const row = (entry, index) => h_flex().id(`fabraik-queue-project-${index}`).role("list_box_option").aria_selected(index === current)
       .flex_none().h(28).px(8).gap(6).items_center().rounded(4).cursor_pointer()
+      .border_1().border_color(index === at ? t.foreground : t.popover)
       .when(index === at, (el) => el.bg(t.hover).aria_active_descendant())
       .on_hover((hovered, cx) => { if (hovered && index !== at) { this.projectAt = index; cx.notify(); } })
       .on_click((_event, cx) => pick(entry, cx))
       .child(div().flex_none().w(14).when(index === current, (el) => el.child(svg(CHECK).size(14).text_color(t.foreground))))
       .child(div().flex_1().min_w(0).truncate().child(entry.name))
       .child(entry.count === null ? div().flex_none().child("not read") : monoSpan(String(entry.count)).flex_none());
-    const list = () => v_flex().id("fabraik-queue-projects").w(290).max_h(400).overflow_y_scrollbar().track_scroll(this.scroll).p(4).rounded(6)
+    // The list has a definite height, its rows and the 10 of its padding and outline, since the kit scrolls no list that has
+    // only a maximum.
+    const list = () => v_flex().id("fabraik-queue-projects").w(290).h(Math.min(rows.length * 28 + 10, 400)).overflow_y_scrollbar().track_scroll(this.scroll).p(4).rounded(6)
       .border_1().border_color(t.muted).bg(t.popover).text_size(12)
-      .when(this.projectsFocus !== null, (el) => el.track_focus(this.projectsFocus?.list))
-      // A press on the control closes the list by its own click.
-      .on_mouse_down_out((_event, cx) => { if (!this.projectsHovered) hide(cx); })
+      .track_focus(focus.list)
+      // A press on the control, the 30 high strip directly above the list, is left to the control's own click, which closes
+      // the list. Any other gives the view the keyboard at once, so that an answer box pressed then takes it.
+      .on_mouse_down_out(({ position, bounds }, cx) => {
+        if (bounds && position.x >= bounds.x && position.x <= bounds.x + bounds.width
+          && position.y >= bounds.y - 30 && position.y < bounds.y) return;
+        this.focusHandle.focus();
+        hide(cx);
+      })
       .on_key_down(({ key }, cx) => {
         if (key !== "up" && key !== "down") return;
         this.projectAt = Math.min(Math.max(at + (key === "down" ? 1 : -1), 0), rows.length - 1);
@@ -3984,7 +3993,7 @@ export default class Queue extends View {
       })
       .children(rows.map(row));
     return Select.new("fabraik-queue-project-select").accessibility_label("Project").open(open)
-      .when(this.projectsFocus !== null, (el) => el.track_focus(this.projectsFocus?.trigger).content_focus_handle(this.projectsFocus?.list))
+      .track_focus(focus.trigger).content_focus_handle(focus.list)
       .when(!inert, (el) => el.on_open_change((opened, cx) => (opened ? show(cx) : hide(cx))).on_confirm((_event, cx) => pick(rows[at], cx)))
       .child(Popup.new("fabraik-queue-project-popup", trigger).anchor("top_left").when(open, (el) => el.content(list())));
   }
@@ -4028,7 +4037,7 @@ export default class Queue extends View {
         .child(agentMark(agent, secondary, 13))
         .child(monoSpan(item.category === "menu" ? menuRecipient(item) : `card ${item.card}`).flex_grow(1).text_size(11).text_color(secondary))
         .child(roleChip(t, t[role], label).when(selected, (chip) => chip.text_color(t.foreground))))
-      .child(div().w_full().text_size(12.5).font_semibold().child(titleOf(item)))
+      .child(div().w_full().text_size(12.5).font_semibold().line_height(1.35).child(titleOf(item)))
       .child((parked ? div().child(`Parked on ${item.elsewhere}`) : waitedLine(item)).text_size(11).text_color(secondary))
       .when(!parked, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[role])));
   }

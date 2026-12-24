@@ -83,7 +83,7 @@ too where the saved queue recorded it. The header adds no motion.
 |---|---|
 | `surface` | View background; the rail's, the detail pane's, the digest strip's and the close control's background; the count pill's ground |
 | `canvas` | The close control's keycap's and a parked row's background |
-| `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row, a check in the project select |
+| `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the outline of a focused control or rail row and of the project select's highlighted row, a check in the project select |
 | `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, the fetch age, "No visual change", the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons and of the current view button; an answer box's outline at rest; a digest line's time |
 | `dim` | A disabled control, Send and the Board button included; the read time, the middle dots between the three counts, and a card's wait time |
 | `raised` | Background of the detail card, a rail row at rest, the rail's switch, the project select and the empty block |
@@ -97,7 +97,7 @@ too where the saved queue recorded it. The header adds no motion.
 | `idle` | The dot of a zero waiting or running count and of a count not read |
 | `blocked` | The chip tint of a failed run's and a waiting menu's chip and of the Decisions button's count pill, and in the rail of an In review merge's chip; a delivery failure's tint, outline and label; the waiting dot |
 | `solid`, `solid_foreground` | The main answer's and Send's background and outline at rest, and their text; focused, they take `accent` and `accent_foreground`, as in the panel |
-| `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and a digest line under the pointer, as in the panel; `hover` is also the project select's highlighted row |
+| `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and a digest line under the pointer, as in the panel; `hover` is also the fill of the project select's highlighted row |
 
 These are the panel's chip roles for the same kinds, so a kind reads the same in the Inbox and here.
 
@@ -121,7 +121,7 @@ The tolerated literals are the spacing, the sizes, the widths and the screenshot
   6 before its reference.
 - Shapes:
   - a rail 310 wide that shrinks to no less than 240;
-  - a switch 32 high and a project select 30 high, each with a 6 radius, and list rows 28 high;
+  - a switch 32 high and a project select 30 high, each with a 6 radius, list rows 28 high and a list at most 400 high;
   - a delivery failure's buttons 28 high;
   - digest lines that scroll within 112;
   - a detail card at most 760 wide, centred in its pane;
@@ -136,7 +136,7 @@ The tolerated literals are the spacing, the sizes, the widths and the screenshot
   - 13 for the pane's text;
   - 18 for the detail card's title and the empty block's title.
 
-The pane's line height is 1.45 and the card's title uses 1.3. A 360 cap bounds a screenshot's height, as in the
+The pane's line height is 1.45, the card's title uses 1.3 and a rail row's title 1.35. A 360 cap bounds a screenshot's height, as in the
 panel.
 
 #### Component patterns
