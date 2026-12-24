@@ -132,10 +132,10 @@ them merely for discovery is outside this step. Distinguish observed conventions
 code-level checks the repository runs for each of its own languages, reading package commands, checker configuration and
 continuous integration workflows: strict type checking, lint rules beyond the linter's defaults, a check for unused
 code, and import boundaries between layers where the code has layers. Record each as present, with the command or file
-that runs it and any package or folder it leaves out, or as missing. Check each lint and type-check command against
-every first-party test folder, such as `tests/`, `e2e/` and `spec/`, and record each one it does not read as left out.
-Finish exploration with a source-backed account of every starter section, the code-check inventory and a list of facts
-the owner must supply.
+that runs it and any package or folder it leaves out, or as missing. Take a language's lint commands together, and its
+type-check commands together, and record as left out every first-party test folder, such as `tests/`, `e2e/` and
+`spec/`, that none of them reads. Finish exploration with a source-backed account of every starter section, the
+code-check inventory and a list of facts the owner must supply.
 
 ## 2. Propose and confirm substantive documents
 
@@ -195,9 +195,9 @@ facts stay questions. Propose proportionate rules for confirmation rather than i
 tokens, commands or guarantees. Preserve nonstarter customer content and the inherited workflow guarantees.
 
 Beside the drafts, show the code-check inventory as a short list per language: each present check with the command or
-file that runs it, and each missing check, or package, folder or first-party test folder a present check leaves out, as
-a suggestion with one line on what it would catch in this repository. The owner decides each suggestion; setup applies
-none of them and changes no lint, type or test configuration.
+file that runs it, and each missing check, or package, folder or first-party test folder that none of a present check's
+commands reads, as a suggestion with one line on what it would catch in this repository. The owner decides each
+suggestion; setup applies none of them and changes no lint, type or test configuration.
 
 Obtain explicit confirmation of each current proposal before handing its edits to a builder. Confirmed portions
 may proceed while other portions remain unfinished; retain the document's marker until every starter section is
