@@ -1285,24 +1285,33 @@ function shownPart(text, maxLines = Infinity) {
 
 // The diff part from the one merge base of `head` and fetched main to `head`. A repository's configuration, attributes
 // and content are hostile here, so the flags keep git from starting an external diff or text conversion they name, and
-// from fetching a missing object, which would start the program a configured remote names.
+// from fetching a missing object, which would start the program a configured remote names. Attributes are read from
+// `head`, never the worktree's files, and no configured order file is read. Fetched main is resolved by its full ref
+// name alone, since merge-base would take a tag of that name where the clone has no fetched main.
 function diffPart(worktree, head, run) {
   const git = ['-C', worktree, '--no-replace-objects', '--no-lazy-fetch'];
+  const unread = (error) => ({ unread: redactedCause(cause(error)) });
+  let main;
   try {
-    let bases;
-    try {
-      bases = run([...git, 'merge-base', '--all', 'refs/remotes/origin/main', head]).trim().split('\n');
-    } catch (error) {
-      // Git exits 1 where the two share no commit, and otherwise where it could not tell.
-      if (/** @type {{ status?: number }} */ (error).status !== 1) throw error;
-      bases = [];
-    }
-    if (bases.length !== 1) return { unread: 'its branch and main have no single common commit' };
-    return shownPart(run([...git, 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short',
-      '--ignore-submodules=none', bases[0], head], { maxBuffer: DIFF_MAX_BUFFER }), DIFF_MAX_LINES);
+    main = run([...git, 'show-ref', '--verify', '--hash', 'refs/remotes/origin/main']).trim();
   } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOBUFS') return { unread: 'the diff is over 16 MB' };
-    return { unread: redactedCause(cause(error)) };
+    // Git exits 128 for a ref it cannot resolve, and 129 for an option it is too old to know.
+    return /** @type {{ status?: number }} */ (error).status === 128 ? { unread: 'this clone has no fetched main' } : unread(error);
+  }
+  let bases;
+  try {
+    bases = run([...git, 'merge-base', '--all', main, head]).trim().split('\n');
+  } catch (error) {
+    // Git exits 1 where the two share no commit, and otherwise where it could not tell.
+    if (/** @type {{ status?: number }} */ (error).status !== 1) return unread(error);
+    bases = [];
+  }
+  if (bases.length !== 1) return { unread: 'its branch and main have no single common commit' };
+  try {
+    return shownPart(run([...git, `--attr-source=${head}`, 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff', '--no-textconv',
+      '--submodule=short', '--ignore-submodules=none', '-O/dev/null', bases[0], head], { maxBuffer: DIFF_MAX_BUFFER }), DIFF_MAX_LINES);
+  } catch (error) {
+    return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOBUFS' ? { unread: 'the diff is over 16 MB' } : unread(error);
   }
 }
 
@@ -1319,10 +1328,12 @@ export function versionProof({ card, head, identity, root, run }) {
   const moved = `${branch} is not at the version named: refresh the queue`;
   const worktree = jobWorktree(root, run, branch);
   if (run(['-C', worktree, 'rev-parse', 'HEAD']).trim() !== head) throw new Error(moved);
-  // Read before its identity is taken, so a write-up that changes between the two is refused, never shown as this
-  // version.
   const writeUp = savedWriteUp(card, worktree, head);
   if (savedIdentity(card, worktree, head, (args) => run(['-C', worktree, ...args])) !== identity) throw new Error(moved);
+  // The identity hashes the files as they are now, not the text read above, so a write-up swapped between the two reads
+  // passes it. Its first id is body.md's git blob id, and the strictly decoded text encodes back to the bytes read.
+  const blob = createHash('sha1').update(`blob ${Buffer.byteLength(writeUp)}\0`).update(writeUp).digest('hex');
+  if (blob !== identity.split(',')[0]) throw new Error(moved);
   const receipts = collapsedBlock(writeUp.replace(HTML_COMMENT, ''), TEST_RECEIPTS_OPEN);
   return {
     format: FORMAT,
