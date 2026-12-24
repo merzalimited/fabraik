@@ -79,7 +79,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "02eff6a17a8372dd4f6d16a9ac688f0280a0b247793125f6cf84b3fe163e5ecd"
+      "sha256": "b8558e1dd76d21bee92df6dfab469c81915cb990b8483f18da3507f6188c8103"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -759,7 +759,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "02eff6a17a8372dd4f6d16a9ac688f0280a0b247793125f6cf84b3fe163e5ecd"
+      "sha256": "b8558e1dd76d21bee92df6dfab469c81915cb990b8483f18da3507f6188c8103"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-codex-follow.test.mjs",
-      "sha256": "7f01edd0c47e0cbbc6b09d44dea786d5a9d5ceb663d665c1b45531f80fbea4f4"
+      "sha256": "0dd66a969a9311bbbdd05ca2037b52f42cbd5d83aa9e90d134565f42fdab0779"
     },
     {
       "path": "scripts/lib/coordinator-command.test.mjs",
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "68dd1d5da157704be3d81c2ed48cd43fa52bd99946fb1d77f8f54decc254b1d1"
+      "sha256": "f1de443eab11a278c9decfbe91c9d2cfc7db08a1b8f9784a6f066903935d3d6a"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

@@ -988,7 +988,7 @@ test('follow-main advances past a settled pinned Claude job', async (t) => {
 });
 
 // new behaviour: only the settled job's own wait timer, `sleep` under its exact name and parent in its worktree, is exempt.
-// existing behaviour: the same holds for a settled Codex job. Recurring cost: four settled follow-main fixtures in process, no
+// The same holds for a settled Codex job. Recurring cost: four settled follow-main fixtures in process, no
 // network.
 test("ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);

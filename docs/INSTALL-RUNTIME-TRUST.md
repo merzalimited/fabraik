@@ -94,7 +94,8 @@ checkout being updated. No process of the job may have open a file that the upda
 update may not change `scripts/gates/stop` in the folder the job started in, because the job's Stop hook runs that copy.
 A job a home started must also still be in its own Herdr tab after its processes are read, and they are then read once
 more. Anything else holds the update and names the reason. A `node` program that `node_repl` leaves running holds it
-until that program or the job ends. A file that Codex or a helper opens and closes between readings is not seen.
+until that program or the job ends. A file that Codex or a helper opens and closes between readings is not seen. An open
+file that was since deleted or replaced does not hold the update by itself; a tracked file missing from the checkout does.
 When the job's `HEAD` check cannot save the record of its worktree, the Bash guard refuses that command and names the
 cause.
 

@@ -38,7 +38,7 @@ async function assertCodexFollows(t, rows) {
 }
 
 // new behaviour: a proven Codex job at its launch root, with its two helpers there and its tool in the worktree, no longer
-// holds a non-contract root update. existing behaviour: `node_repl` may also run with no argument. Recurring cost: two settled
+// holds a non-contract root update; `node_repl` may also run with no argument. Recurring cost: two settled
 // follow-main fixtures in process, no network.
 test('607 follow-main advances past a settled pinned standalone Codex job with its two helpers at the root', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -49,7 +49,7 @@ test('607 follow-main advances past a settled pinned standalone Codex job with i
 });
 
 // new behaviour: each fact of a Codex job's settlement but its process tree's holds the root by itself, with its own reason.
-// existing behaviour: a witness in a folder others can open holds. Recurring cost: 15 settled follow-main fixtures in process,
+// A witness in a folder others can open holds too. Recurring cost: 15 settled follow-main fixtures in process,
 // no network.
 test('ANTI-REGRESSION: 607 a pinned Codex job holds main until its version, process, checkout witness and process tree are all proven', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -76,7 +76,7 @@ test('ANTI-REGRESSION: 607 a pinned Codex job holds main until its version, proc
 });
 
 // new behaviour: a process at the root holds it unless it is exactly one of the two helpers, started by Codex, childless,
-// unaltered and with no file open in the root. existing behaviour: an image only others can write, and the root itself held
+// unaltered and with no file open in the root. An image only others can write, and the root itself held
 // open, hold too. Recurring cost: 13 settled follow-main fixtures in process, no network.
 test('ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the proven process may stay at the root', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -105,7 +105,7 @@ test('ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the
 });
 
 // new behaviour: what was proven before the process observation is proven again after it, and a helper is judged in both of
-// its samples; a change leaves the update unavailable. existing behaviour: a binding rewritten after its first read, a helper
+// its samples; a change leaves the update unavailable. A binding rewritten after its first read, a helper
 // or a tool in the worktree that closes a changed root file between its samples, and a helper whose open files cannot be
 // read, leave it unavailable too. Recurring cost: eight settled follow-main fixtures in process, no network.
 test('ANTI-REGRESSION: 607 a Codex proof or helper that changes during the observation leaves main untouched', async (t) => {

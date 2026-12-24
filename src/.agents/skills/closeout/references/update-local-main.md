@@ -45,7 +45,8 @@ independent cleanup or work selection.
    else can write and has no file open at or below that root or the root being updated. No process of that job may have
    open a file the update changes in the root being updated, the update may not change `scripts/gates/stop` in the root
    the job was launched at, and a home's job must still be in its bound tab after its processes are read, which are then
-   read once more. On a home's own update while the home has no registered job worktree, a settled enrolled-project job
+   read once more. An open file since deleted or replaced does not hold by itself; a tracked file missing from the root
+   does. On a home's own update while the home has no registered job worktree, a settled enrolled-project job
    on Linux also settles past a process other than its terminal whose working-folder link fails with `EACCES`, or reads
    `/proc/<number>/fdinfo` and fails to resolve with `ENOENT`, as Chromium's sandbox leaves it, when every parent from
    that process up to and including the job terminal either works inside
