@@ -78,8 +78,8 @@ const SHOT_MAX_HEIGHT = 360;
 // nothing else is ever drawn.
 const STORED_SHOT = /^fabraik-queue\/shots\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;
 const SHOT_REFUSED = "This screenshot cannot be shown";
-// The shared key a closing Lightbox writes its overlay's id under, which the copy that opened it watches.
-const SHOT_CLOSED = "fabraik-queue.lightbox-closed";
+// The shared key under which a closing Lightbox marks its own overlay, which the copy that opened it watches.
+const shotClosedKey = (overlay) => `fabraik-queue.lightbox-closed.${overlay}`;
 const SHOT_WATCH_MS = 150;
 const CACHE_FORMAT = 2;
 const MAX_ANSWER = 500;
@@ -539,8 +539,12 @@ const askedAbout = (merge, menu) => merge !== undefined && menu.version !== unde
 const asksAboutMerge = (item) => showsMerge(item) || APPROVAL_CHOICES.some((label) => asksJob(item, label));
 // Whether `item` is such a question, open here, which stands for that merge.
 const standsForMerge = (item) => item.answerable === true && asksAboutMerge(item);
+// The shapes of a version's head and identity, as the queue's `proof` and `show-first` take them.
+const VERSION_HEAD = /^[0-9a-f]{40}$/;
+const VERSION_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
 // Whether `merge` carries the proof of one version, its head and its saved files' identity.
-const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && isText(merge.identity);
+const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && VERSION_HEAD.test(merge.head)
+  && isText(merge.identity) && VERSION_IDENTITY.test(merge.identity);
 // Names the version of the proof `merge` shows: a change of it starts the Proof Viewer again.
 const proofVersion = (merge) => `${merge?.head} ${merge?.identity}`;
 // Whether the fence of the handled `record` names the version `merge` shows.
@@ -2141,7 +2145,7 @@ export default class Queue extends View {
     for (const watch of this.watches) watch.cancel();
     this.minute?.cancel();
     this.shotReturn?.watch.cancel();
-    if (this.view === "lightbox") setShared(SHOT_CLOSED, this.overlay);
+    if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
   }
 
   // A second request during a read runs after it, to observe a change the first request might have missed.
@@ -3532,7 +3536,7 @@ export default class Queue extends View {
   // focus during render, and the Board gives it to Project settings once it loads.
   // A Lightbox marks its close for the copy that opened it.
   closeView() {
-    if (this.view === "lightbox") setShared(SHOT_CLOSED, this.overlay);
+    if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
     if (this.returnsToBoard()) openView("board", this.repository, { controls: true });
     else closeOverlay(this.overlay);
   }
@@ -4418,14 +4422,16 @@ export default class Queue extends View {
   // it to the control `id`, or to the sheet or the view where that is no longer drawn.
   openLightbox(id, shots, at, cx) {
     const drawable = ({ path }) => isStoredShot(path);
-    // The mark outlives a restart, after which Herdr may give the same overlay id again.
-    setShared(SHOT_CLOSED, null);
     const overlay = openOverlay({ mod: PANEL_MOD, props: { view: "lightbox", shots: shots.filter(drawable), at: shots.slice(0, at).filter(drawable).length },
       kind: "dialog", modal: true, frame: "none", width: 0.98, height: 0.98 });
+    // A mark outlives a restart, after which Herdr may give the same overlay id again.
+    const closed = shotClosedKey(overlay);
+    setShared(closed, null);
     this.shotReturn?.watch.cancel();
     this.shotReturn?.handle.release();
     const opened = { id, handle: cx.focus_handle(), drawn: true, open: true, watch: cx.timer.every(SHOT_WATCH_MS, (cx) => {
-      if (shared(SHOT_CLOSED) !== overlay) return;
+      if (!shared(closed)) return;
+      setShared(closed, null);
       opened.watch.cancel();
       opened.open = false;
       (opened.drawn ? opened.handle : this.sheetOpen ? this.sheetFocus : this.focusHandle).focus();
@@ -4918,7 +4924,7 @@ export default class Queue extends View {
     const running = blocked === COORDINATOR_OPEN;
     const off = blocked !== null && !running;
     return { label: "Open Coordinator", off, said: off ? blocked : this.coordinatorOpens.get(target?.repository)?.text,
-      open: (cx) => (running ? this.goToCoordinator(target) : this.openCoordinator(target, undefined, cx)) };
+      open: (cx) => (running ? this.goToCoordinator(target, cx) : this.openCoordinator(target, undefined, cx)) };
   }
 
   // The session of a failed release's job, from the boards and terminals of this moment: the most urgent terminal whose
@@ -4969,9 +4975,10 @@ export default class Queue extends View {
       .when(said !== undefined, (el) => el.child(div().w_full().text_size(12).child(said)));
   }
 
-  // Selects the pane of a Coordinator that runs, whose one tab and pane `coordinatorOpenBlock` has checked, and closes this
-  // view, which covers it.
-  goToCoordinator(board) {
+  // Selects the pane of a Coordinator that runs and closes this view, which covers it. The press reads its one tab and pane
+  // again, since they may have gone since the drawing; then it only asks for a redraw.
+  goToCoordinator(board, cx) {
+    if (coordinatorOpenBlock(board) !== COORDINATOR_OPEN) { cx.notify(); return; }
     const { space } = coordinatorSpace(board);
     const { id: tab } = space.tabs.find(({ name }) => name === COORDINATOR_TAB);
     this.goTo({ space: space.id, tab, address: panes().find((pane) => pane.tab === tab).terminal });

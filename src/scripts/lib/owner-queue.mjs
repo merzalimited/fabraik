@@ -99,6 +99,7 @@ const PROPOSED = 'Proposed: ';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 const DECISION_CARD_OPEN = '<summary>Decision card</summary>';
 const TEST_RECEIPTS_OPEN = '<summary>Test receipts</summary>';
+const TEST_RECEIPTS_LINE = new RegExp(`^[ \\t]*${TEST_RECEIPTS_OPEN}`, 'm');
 const NO_WAITING_VERSION = 'its card names no waiting version matching its job\'s current version';
 const FINISH_OR_REOPEN = 'Finish any change request in chat, or reopen the job\'s session on this machine.';
 // The panel's actions; any other answer is the chat's.
@@ -203,11 +204,14 @@ const NOTE_MAX = 200;
 const LABEL_MAX = 80;
 const PAIRS_MAX = 10;
 
+// Whether `section`, a part of a write-up cut at its `## ` headings, is its Evidence section.
+const isEvidence = (section) => section.split(/\r?\n/, 1)[0].trim() === 'Evidence';
+
 // What the optional proof lines of the readable write-up `text` record of the saved `screenshots`, read only in its
 // Evidence section above the first collapsed block. A line repeated for its slot, empty, too long or naming no saved
-// screenshot records nothing, and more than PAIRS_MAX pair lines record no pair.
+// screenshot, or a name two saved files share, records nothing, and more than PAIRS_MAX pair lines record no pair.
 function proofLines(text, screenshots) {
-  const evidence = text.split(/^## /m).find((section) => section.split(/\r?\n/, 1)[0].trim() === 'Evidence') ?? '';
+  const evidence = text.split(/^## /m).find(isEvidence) ?? '';
   const lines = evidence.split(/^[ \t]*<details\b/im)[0].split(/\r?\n/);
   const matching = (form) => lines.map((line) => form.exec(line)).filter((match) => match !== null);
   const unrepeated = (matches, slot) => matches.filter((match) => matches.filter((other) => slot(other) === slot(match)).length === 1);
@@ -216,16 +220,18 @@ function proofLines(text, screenshots) {
     return words !== '' && words.length <= max ? words : undefined;
   };
   const names = screenshots.map((name) => name.slice(0, name.lastIndexOf('.')).toLowerCase());
+  // The place of the one saved file a line names, or -1.
+  const placeOf = (shot) => (names.indexOf(shot) === names.lastIndexOf(shot) ? names.indexOf(shot) : -1);
   const [recommended] = unrepeated(matching(RECOMMENDATION_LINE), () => '');
   const recommendation = recommended && within(recommended[1], RECOMMENDATION_MAX);
   const lookAt = names.map(() => null);
   for (const [, shot, words] of unrepeated(matching(LOOK_AT_LINE), (match) => match[1])) {
-    const at = names.indexOf(shot);
+    const at = placeOf(shot);
     if (at >= 0) lookAt[at] = within(words, NOTE_MAX) ?? null;
   }
   const paired = matching(PAIR_LINE);
   const pairs = (paired.length > PAIRS_MAX ? [] : unrepeated(paired, (match) => `${match[1]} ${match[2]}`))
-    .map(([, before, after, words]) => ({ before: names.indexOf(before), after: names.indexOf(after), label: within(words, LABEL_MAX) }))
+    .map(([, before, after, words]) => ({ before: placeOf(before), after: placeOf(after), label: within(words, LABEL_MAX) }))
     .filter(({ before, after, label }) => before >= 0 && after >= 0 && before !== after && label !== undefined);
   return { ...recommendation !== undefined && { recommendation }, lookAt, pairs };
 }
@@ -1401,7 +1407,13 @@ export function versionProof({ card, head, identity, root, run }) {
   // passes it. Its first id is body.md's git blob id, and the strictly decoded text encodes back to the bytes read.
   const blob = createHash('sha1').update(`blob ${Buffer.byteLength(writeUp)}\0`).update(writeUp).digest('hex');
   if (blob !== identity.split(',')[0]) throw new Error(moved);
-  const receipts = collapsedBlock(writeUp.replace(HTML_COMMENT, ''), TEST_RECEIPTS_OPEN);
+  // The receipts are the block whose summary opens a line in the Evidence section, not those words quoted within a line
+  // or standing in another section. The sections from there are joined again, so a receipt line beginning `## ` ends
+  // nothing. A byte order mark would hide a first heading.
+  const sections = writeUp.replace(HTML_COMMENT, '').replace(/^\uFEFF/, '').split(/^## /m);
+  const evidence = sections.findIndex(isEvidence);
+  const opened = evidence < 0 ? -1 : sections[evidence].search(TEST_RECEIPTS_LINE);
+  const receipts = opened < 0 ? null : collapsedBlock(sections.slice(evidence).join('## ').slice(opened), TEST_RECEIPTS_OPEN);
   return {
     format: FORMAT,
     receipts: receipts === null ? { unread: 'the saved write-up has no test receipts' } : shownPart(receipts),

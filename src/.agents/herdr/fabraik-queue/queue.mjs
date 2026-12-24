@@ -318,6 +318,7 @@ const TERMINALS_UNREAD = "Herdr's terminal list could not be read";
 const RECEIPT_DAMAGED = 'Machine record damaged: its release receipt is incomplete, so the panel files cannot be checked';
 const QUEUE_BUSY = `the queue is busy: another refresh or Clear held its write lock for ${LOCK_WAIT_MS / 1000} s`;
 const SHOT_UNREADABLE = { fact: 'screenshot unreadable', next: "Reopen the job's session on this machine." };
+const SHOT_CHANGED = { fact: 'a saved screenshot changed while it was read', next: 'Refresh the queue.' };
 
 // The states of a herdr-core status report; `clear` removes a report, so a terminal list never holds it.
 const REPORT_STATES = ['idle', 'working', 'blocked', 'done', 'error'];
@@ -1384,18 +1385,26 @@ function readShot(source) {
 
 // Herdr's image() draws nothing outside the Herdr home, so each screenshot is copied into `shots/`, named by the
 // sha256 of its bytes, and the item names the copy relative to the Herdr home with `/` separators. An item with an
-// unreadable screenshot becomes missing proof naming it, keeping its column, and none of its screenshots is copied.
+// unreadable screenshot, or one that is not the file its `identity` names, becomes missing proof saying so, keeping its
+// column, and none of its screenshots is copied.
 function withShotCopies(item, shots) {
   if (item.screenshots === undefined) return item;
+  const unproven = (missing) => ({ card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing });
   const shotBytes = item.screenshots.map(readShot);
-  if (shotBytes.includes(undefined)) {
-    return { card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing: SHOT_UNREADABLE };
-  }
+  if (shotBytes.includes(undefined)) return unproven(SHOT_UNREADABLE);
+  if (PROOF_IDENTITY.test(item.identity ?? '') && !areNamedShots(shotBytes, item.identity)) return unproven(SHOT_CHANGED);
   mkdirSync(shots, { recursive: true });
   return {
     ...item,
     screenshots: item.screenshots.map((source, index) => storeShot(shots, shotBytes[index], extname(source).toLowerCase())),
   };
+}
+
+// Whether `shotBytes` are the screenshots `identity` names: after body.md's id, the git blob id of each in their order.
+function areNamedShots(shotBytes, identity) {
+  const [, ...ids] = identity.split(',');
+  return ids.length === shotBytes.length
+    && shotBytes.every((bytes, index) => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === ids[index]);
 }
 
 // Keeps `bytes` in `shots/` as `<sha256><extension>` and returns the copy's place relative to the Herdr home. A copy
