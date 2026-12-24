@@ -136,7 +136,12 @@ async function judge(raw, {
         await recordCodexCheckoutWitness(codexHerdr, observedCheckout);
       }
     } catch (error) {
-      console.error(`block-unsafe-git: checkout witness unavailable: ${/** @type {Error} */ (error).message.slice(0, 400)}`);
+      // Fixed text only: the error can quote the record's content.
+      const { witnessFault } = /** @type {Error & { witnessFault?: "lock" | "existing" }} */ (error);
+      const cause = witnessFault === "lock" ? "another cleanup holds the lock"
+        : witnessFault === "existing" ? "an existing witness is unreadable or conflicts"
+          : "the checkout or its record could not be verified or written";
+      refuse(`the checkout witness for this job could not be recorded: ${cause}. Run the same command again. If it fails twice, report this cause and continue: only this command is refused, and the root update holds while this job runs`);
     }
   }
   process.exit(0);

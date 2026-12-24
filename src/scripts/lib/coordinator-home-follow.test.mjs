@@ -16,7 +16,7 @@ import { OFF_LINUX, settingsText, gitFor, space, withCoordinator, RESET_SECONDS,
   BOUND_CAPABILITIES, liveRecord, agyRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, projectFolder, writeHomeList,
   writeCoordinatedList, NO_TERMINALS, launchesReplacement, resumeOptions, workflowRepository, retainedArgv, workflowLabels, addRetained,
   pinnedFixture, ROOT_ADVANCED, settledJobFollow, nativeArgv, codex, forwardWatcherRecord, enrolledRepository, homeJobFixture, runLabels,
-  changingCalls, repoLookups, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
+  changingCalls, repoLookups, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE, deliveryWorld, DELIVERY_ORIGIN, DELIVERY_ID, DELIVERY_REPO } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledChild} SettledChild */
 
 // new behaviour
@@ -372,6 +372,47 @@ test("ANTI-REGRESSION: 607 coordinator home: a project-only Codex contract chang
     codexFollow: { code: 7, tip: 'local', line: 'Root update held: retained job record t5 must drain before the workflow pin contract changes.' },
     claudeFollow: { code: 0, tip: 'fetched' },
     codexStart: { code: 1, launches: 0, paused: true },
+  }, reports);
+});
+
+// existing behaviour: in a standalone root, a retained Codex job pinned to local main pauses a fresh start while fetched main
+// changes a Codex shared contract, and not for a change of Claude's hooks alone. Oracle: card #607's criterion 3, "pauses
+// affected fresh starts during a pending drain". Recurring cost: two starts in process over a real repository, no network.
+test("ANTI-REGRESSION: 607 a retained Codex job's pending contract drain pauses fresh starts, and a Claude-only change does not", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const start = async (changed) => {
+    const root = workflowRepository(t);
+    pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+    const commit = (path, text) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+      pinGit(root, 'add', path);
+      pinGit(root, 'commit', '-m', path);
+      return pinGit(root, 'rev-parse', 'refs/heads/main');
+    };
+    const local = commit('.codex/hooks.json', '{"hooks":{}}\n');
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', commit(changed, '{"hooks":{"Stop":[]}}\n'));
+    pinGit(root, 'reset', '--hard', local);
+    repairWorkflowSnapshot({ cwd: root, commit: local });
+    const job = pinnedFixture(root);
+    addRetained(job, 't11', ['/usr/bin/env', 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', pinMark(root, local), 'codex', '--no-daemon'],
+      { ...workflowLabels(local), 'fabraik.runtime': 'codex' });
+    launchesReplacement(job, 't20', workflowLabels(local));
+    const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    const rawGh = (args) => (args[0] === 'repo' && args[1] === 'view'
+      ? JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } }) : job.tracker.options.rawGh(args));
+    // A delivery state in a scratch folder, so the Claude change's lane read touches nothing of the host's.
+    const world = deliveryWorld(t);
+    const deliveryState = { platform: /** @type {const} */ ('linux'), accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot,
+      watchStateDir: world.watchStateDir };
+    const code = await job.start(6, { git, rawGh, deliveryState });
+    return { code, launches: job.runs().length, paused: job.lines.some((line) => line.includes(FRESH_STARTS_PAUSE)), said: job.lines.join(' | ') };
+  };
+  const observed = { codexHooks: await start('.codex/hooks.json'), claudeHooks: await start('.claude/settings.json') };
+  const reports = Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    codexHooks: { code: 1, launches: 0, paused: true },
+    claudeHooks: { code: 0, launches: 1, paused: false },
   }, reports);
 });
 

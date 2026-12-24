@@ -259,7 +259,7 @@
     },
     {
       "path": ".agents/skills/resume/references/codex.md",
-      "sha256": "11f2610c9b7c0947a0280df0873c298209599c3a7df39ec34f48ec856f51b8bb"
+      "sha256": "612c4469e6f3cf0b7b4ab736e16c32797b5e69f5927ff49fa5c4b3453047bf12"
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "8cd928b978134ba0a502d5756983b1088538b4fe5e0f45358ee98b3ea4beafb2"
+      "sha256": "831097e2f6fa2139e1fa5f6d660f7e31fe1a108cdd238289bbf53ed8fb9148b9"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "c1f4327f9d25a1743fe1208497516a5f17a0cda22febd3d86ffc40588fea8868"
+      "sha256": "01ccc83818a768da91b78d09f47ff9eec261ad194fcdf07f547f5993510162a0"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/codex.md",
-      "sha256": "11f2610c9b7c0947a0280df0873c298209599c3a7df39ec34f48ec856f51b8bb"
+      "sha256": "612c4469e6f3cf0b7b4ab736e16c32797b5e69f5927ff49fa5c4b3453047bf12"
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
@@ -975,7 +975,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "8cd928b978134ba0a502d5756983b1088538b4fe5e0f45358ee98b3ea4beafb2"
+      "sha256": "831097e2f6fa2139e1fa5f6d660f7e31fe1a108cdd238289bbf53ed8fb9148b9"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "c1f4327f9d25a1743fe1208497516a5f17a0cda22febd3d86ffc40588fea8868"
+      "sha256": "01ccc83818a768da91b78d09f47ff9eec261ad194fcdf07f547f5993510162a0"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1207,7 +1207,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "311e3843a3bbfb9c4b97abae1d84418ed86089940eb469b0fdf027f324bcd093"
+      "sha256": "08ac9bf8b94128e059d7502a9b48d67669b3dfb0b14e56cf29617ea10198a033"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
-      "sha256": "ae7cb18ed471dddc00002c219da08b6bbb98061f97874ceb8e9401e2de06dc34"
+      "sha256": "8ab274789a6b436ea1cd41ca40ec638c27ad8c84153ed7f5f5f13e4c41ce45a1"
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
@@ -1681,7 +1681,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "d0e1ccb6fa0affda0d20ddcd0f6be1a0043f7451214a409e252d3e420c895153"
+      "sha256": "31e2ca7dd5f9a3726437c37f8dddd830d24eda7aca35ef188c66d6ac57354c45"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1749,7 +1749,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "a81fa8404177b4392ec8eb14ec53b890b03f4ffc4b8164efbec6bb60a209a6b7"
+      "sha256": "1b085c4dbb774f6f59f195c51e1356b1c83387b484863d8b7e227c4d9b4d1daf"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -2021,7 +2021,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "36e5a4fa2cc6f1e902aba5252cb1acd7094eb3da513a3b5b8179f6172388d7ef"
+      "sha256": "c5f90a62f326f1ff5791bcd70a6daf15f0ef8b2b4da36151012b5cc29223bd51"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

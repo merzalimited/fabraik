@@ -1354,7 +1354,8 @@ test('ANTI-REGRESSION: guarded Bash witnesses the exact Herdr checkout generatio
         if (kind === 'symlink') symlinkSync(old, witness);
         else if (kind === 'hard link') linkSync(old, witness);
         const before = lstatSync(witness, { bigint: true });
-        const refused = hook();
+        const refused = hook({ judge: true });
+        assert.equal(refused.status, runtime === 'codex' ? 2 : 0, `${runtime} ${kind} state must exit ${runtime === 'codex' ? 2 : 0}`);
         assert.match(refused.stderr, /witness/i, `${kind} state must yield no usable witness`);
         const after = lstatSync(witness, { bigint: true });
         assert.deepEqual([after.dev, after.ino, after.nlink, after.mode], [before.dev, before.ino, before.nlink, before.mode], kind);

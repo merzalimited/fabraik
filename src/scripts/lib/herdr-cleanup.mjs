@@ -647,10 +647,18 @@ export async function localCleanupProof(scope, observation, git, reserveOuter) {
   };
 }
 
+// `witnessFault` names a known failure in code, so a caller can report it without printing anything the error holds.
+const witnessFault = (error, fault) => Object.assign(error, { witnessFault: fault });
+
 function publishCleanupRecord(path, bytes, verify) {
-  const present = witnessSnapshot(path);
+  let present;
+  try {
+    present = witnessSnapshot(path);
+  } catch (error) {
+    throw witnessFault(/** @type {Error} */ (error), 'existing');
+  }
   if (present) {
-    if (!present.bytes.equals(bytes)) throw new Error(`an existing ${basename(path)} conflicts with this cleanup observation`);
+    if (!present.bytes.equals(bytes)) throw witnessFault(new Error(`an existing ${basename(path)} conflicts with this cleanup observation`), 'existing');
     return present;
   }
 
@@ -717,7 +725,7 @@ async function recordCheckoutWitness({ root, card, terminalAddress, terminalCrea
 
   const folder = witnessFolder(root);
   const lock = await lockLeadFile(join(folder, 'cleanup.lock'), { waitMs: 0 });
-  if (!lock) throw new Error('the repository cleanup lock is held');
+  if (!lock) throw witnessFault(new Error('the repository cleanup lock is held'), 'lock');
   try {
     const recheck = () => {
       lock.check();

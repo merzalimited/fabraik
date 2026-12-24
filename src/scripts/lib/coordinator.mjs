@@ -3754,7 +3754,7 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
   const laneHold = () => deliveryLaneHold(lane, localChanges.includes(DELIVERY_LANE_CONTRACT));
   // A pinned job runs its own commit's contracts, so its runtime's are compared from that commit; every other record, a
   // coordinated project's job and the delivery lane run the root's, so they hold only a change of either runtime's from
-  // local main.
+  // local main. A project's Codex job under a home also holds a change of the Codex contracts from local main.
   /** @param {{ pins: JobPins, unpinned?: string, invalid?: string }} records */
   const contractDrain = async ({ pins, unpinned, invalid }) => {
     if (invalid) return { code: 1, reason: `${invalid}.` };
@@ -3768,6 +3768,10 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     }
     localChanges ??= contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid, runtimes: ['claude', 'codex'] });
     if (!localChanges.length) return undefined;
+    if (ownerGit !== git) {
+      const codex = [...pins].find(([, { runtime }]) => runtime === 'codex');
+      if (codex && contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid, runtimes: ['codex'] }).length) return pinHold(codex[0]);
+    }
     const holder = unpinned ?? (await projectJob(listAt(localOid)))?.address;
     if (holder) return pinHold(holder);
     lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform }, verified });
