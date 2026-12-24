@@ -255,6 +255,8 @@ const BOARD_ID = "fabraik-queue-board-";
 const NEEDS_INCOMPLETE = "Not every card was read, so more may be waiting on you";
 const PROBLEMS_UNREADABLE = "Project problems unreadable: the queue entry is not a list";
 const NO_BOARD = "No board read for this project";
+// A saved list of problem lines: an absent list is none; a present one that is not a list is a line saying so.
+const listedProblems = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
 // The Merged column collapses to this many of the newest merges, plus any a report says does not add up.
 const MERGED_SHOWN = 3;
 const MERGED_UNCHECKED = "Not every hidden merge has been checked, so one whose record does not add up may be among them";
@@ -3303,8 +3305,16 @@ export default class Queue extends View {
       if (item.repository === undefined) return [mutedLine(t, `${none}: its project could not be read: ${item.repositoryUnread}`)];
       const merge = this.savedMerge(item);
       if (merge) return this.itemDetail(merge, t);
-      const causes = this.cachedItems().filter((found) => found.category === "problem" && found.repository === item.repository)
-        .map((found) => found.problem);
+      const cache = this.state.kind === "read" ? this.state.cache : undefined;
+      const board = Array.isArray(cache?.boards) ? cache.boards.find((found) => found?.repository === item.repository) : undefined;
+      // A raw failure line is left out, since the line before it already gives the cause.
+      const lines = (cache === undefined ? [] : this.projectProblems(cache, board, item.repository))
+        .filter((text) => typeof text === "string" && !text.includes(" raw failure: "));
+      const causes = [...new Set([
+        ...(lines.length > 0 ? lines : [board?.unreadable]),
+        ...this.cachedItems().filter((found) => found.category === "problem" && found.repository === item.repository)
+          .map((found) => found.problem),
+      ].filter((text) => typeof text === "string"))];
       return [mutedLine(t, `${none}: ${causes.join("; ") || "the saved queue holds none for it"}`)];
     }
     if (item.kind === "permission") {
@@ -3881,19 +3891,23 @@ export default class Queue extends View {
     return { board, cause: boardCause(board) };
   }
 
-  // The Board's problem texts: its own board entry's lines, or with no entry its project's lines of the whole list without
-  // their folder prefix, where a project with no queue reader has its cause; then its problem items, then every
-  // machine-wide line, never another project's. An absent list is none; a present one that is not a list is a line saying so.
+  // A project's own problem lines: its board entry's, or with no entry, as where it has no queue reader, its lines of the
+  // whole list without their folder prefix.
+  projectProblems(cache, board, repository) {
+    if (board !== undefined) return listedProblems(board.problems);
+    if (typeof repository !== "string") return [];
+    const prefix = `${folderName(repository)}: `;
+    return cache.problems.filter((text) => typeof text === "string" && text.startsWith(prefix)).map((text) => text.slice(prefix.length));
+  }
+
+  // The Board's problem texts: its project's own lines, then its problem items, then every machine-wide line, never another
+  // project's.
   boardProblems(cache, board) {
-    const listed = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
-    const prefix = typeof this.repository === "string" ? `${folderName(this.repository)}: ` : null;
-    const unboarded = () => (prefix === null ? [] : cache.problems
-      .filter((text) => typeof text === "string" && text.startsWith(prefix)).map((text) => text.slice(prefix.length)));
     return [
-      ...(board === undefined ? unboarded() : listed(board.problems)),
+      ...this.projectProblems(cache, board, this.repository),
       ...cache.items.filter((item) => item.category === "problem" && item.repository === this.repository)
         .map((item) => `${folderName(item.repository)}: ${item.problem}`),
-      ...listed(cache.machineProblems),
+      ...listedProblems(cache.machineProblems),
     ];
   }
 
