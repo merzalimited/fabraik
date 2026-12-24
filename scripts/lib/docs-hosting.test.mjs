@@ -442,7 +442,8 @@ test('ANTI-REGRESSION: the central product docs workflow refuses a manual run of
 // new behaviour. Recurring cost: one read of the install guide and one YAML parse.
 test("the install guide's Cloudflare example queues the builds it publishes apart from every other build, so a manual or failed build cannot replace a waiting upload", () => {
   assert.deepEqual(installGuidePublishWorkflow().concurrency, {
-    group: 'docs-site-publish-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.conclusion }}',
+    // The upload group keeps the name existing publishers use, so an old and a new upload never overlap.
+    group: "${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'docs-site-publish' || 'docs-site-publish-unpublished' }}",
     'cancel-in-progress': false,
   });
 });
