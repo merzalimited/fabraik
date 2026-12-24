@@ -76,6 +76,7 @@ function fixtureCommand(file, args, { timeout = COMMAND_LIMIT_MS, ...options } =
   throw new Error(`fixture command stalled past ${timeout}ms: ${file} ${args.join(' ')}\n${running}\nstdout:\n${result.stdout ?? ''}\nstderr:\n${result.stderr ?? ''}`);
 }
 
+const NO_PROCESS_LIST = process.platform === 'win32' ? 'Windows has no process groups or ps to name the stalled program' : false;
 const HAS_GIT_LFS = Boolean(SHELL) && fixtureCommand(/** @type {string} */ (SHELL), ['-c', 'command -v git-lfs']).status === 0;
 
 function executable(path, source) {
@@ -407,16 +408,64 @@ test('pre-push refuses missing npm without applicable lint evidence', () => {
   });
 });
 
-test('a fixture command that stalls fails at its limit and names itself and what it was running', { skip: process.platform === 'win32' ? 'Windows has no process groups or ps to name the stalled program' : false }, () => {
+test('a fixture command that stalls fails at its limit and names itself and what it was running', { skip: NO_PROCESS_LIST }, () => {
   withFixture({ timeout: 2000 }, ({ nativeRoot, run }) => {
     // The odd duration identifies this sleep in the process list.
     executable(join(dirname(nativeRoot), 'bin', 'npm'), `#!/bin/sh\nexec "${commandPath('sleep')}" 20.614\n`);
     assert.throws(() => run(), (error) => {
       const { message } = /** @type {Error} */ (error);
       assert.ok(message.includes(HOOK) && message.includes('sleep 20.614'), message);
+      const pid = message.split('\n').find((line) => line.endsWith('sleep 20.614'))?.trim().split(/\s+/)[1];
+      assert.ok(pid, message);
+      // A killed process can stay listed as a zombie until it is reaped.
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const state = fixtureCommand('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf8' });
+        // `ps` also prints nothing when it fails, which its error output tells apart from a process that is gone.
+        assert.equal(state.stderr, '');
+        if (/^(?:$|Z)/.test(state.stdout.trim())) break;
+        assert.ok(Date.now() < deadline, `process ${pid} is still running`);
+      }
       return true;
     });
   });
+});
+
+test('a git command that stalls while a receipt is recorded fails by name, though run-log catches the error', { skip: NO_PROCESS_LIST }, () => {
+  withFixture({ main: 'admit', pushed: 'admit', receipts: true, timeout: 2000 }, ({ git, nativeRoot, record }) => {
+    // The odd duration identifies this sleep in the process list.
+    git(['config', 'filter.stall.clean', `"${commandPath('sleep')}" 5.714`]);
+    writeFileSync(join(nativeRoot, '.git', 'info', 'attributes'), `${DEFINITION_PATH} filter=stall\n`);
+    // A different length makes git read the file through the filter, not judge it unchanged by its status.
+    writeFileSync(join(nativeRoot, DEFINITION_PATH), 'changed content\n');
+    assert.throws(() => record(['npm', 'run', 'lint']), (error) => {
+      const { message } = /** @type {Error} */ (error);
+      assert.ok(message.includes('fixture command stalled past 2000ms: git') && message.includes('sleep 5.714'), message);
+      return true;
+    });
+  });
+});
+
+test('a fixture folder that cannot be removed does not hide the failure that came first', { skip: process.platform === 'win32' ? 'a folder mode does not stop removal on Windows' : false }, () => {
+  const failure = new Error('the body failed first');
+  let repository;
+  try {
+    assert.throws(() => withFixture({}, ({ nativeRoot }) => {
+      repository = nativeRoot;
+      chmodSync(repository, 0o500);
+      throw failure;
+    }), (error) => {
+      assert.equal(error, failure);
+      assert.ok(failure.cause instanceof Error, 'the removal error is the cause');
+      assert.match(String(/** @type {NodeJS.ErrnoException} */ (failure.cause).code), /^(?:EACCES|EPERM)$/);
+      return true;
+    });
+  } finally {
+    if (repository) {
+      chmodSync(repository, 0o755);
+      rmSync(dirname(repository), { recursive: true, force: true });
+    }
+  }
 });
 
 test('ANTI-REGRESSION: pre-push names a missing install before lint', async (t) => {
