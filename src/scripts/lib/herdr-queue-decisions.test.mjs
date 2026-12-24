@@ -3875,6 +3875,35 @@ test('Handled today keeps a receipt and its Undo when Decisions is opened again,
   assert.deepEqual(switchNames(kept.render()), ['Waiting (1)', 'Handled today (0), current list'], 'and Undo brings it back');
 });
 
+// new behaviour (card #414, final repair N1): a release is one act of the owner, so one receipt, also once its job has the answer.
+test('a released question whose card then saves a newer version is one receipt in Handled today', async (t) => {
+  const at = (day) => new Date(2026, 10, day, 12).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: at(11) });
+  const RELEASED = 'Released at 1111111. Answer queued for the job';
+  const answered = (_program, args) => (args[1] === 'show-first' ? { code: 0, stdout: `wake: answered t1/${menuAskId(1)}\n`, stderr: '' } : OK);
+  // The release is pressed on day `released`; the next read, on day 11, holds the same question answered today.
+  const handledToday = async (released) => {
+    t.mock.timers.setTime(at(released));
+    const question = jobMarker();
+    const host = await openedAt(releaseCache([markedMerge(), question]), question.key, answered);
+    await host.click(named(host.render(), APPROVE));
+    t.mock.timers.setTime(at(11));
+    host.setCache(releaseCache([markedMerge({ ...NEWER_VERSION, version: versionOf(99) }),
+      jobMarker({ delivery: 'delivered', handledAt: at(11), answerable: false })]));
+    await host.panel.load();
+    const names = switchNames(host.render());
+    await openHandled(host);
+    const receipts = strings(host.render()).filter((line) => line.startsWith('a card 5, ')
+      || line.startsWith('Released at ') || line.startsWith('Delivered to '));
+    return { names, receipts };
+  };
+  const once = (receipt) => ({ names: ['Waiting (1), current list', 'Handled today (1)'], receipts: ['a card 5, a5', receipt] });
+
+  assert.deepEqual(await handledToday(11), once(RELEASED), 'released today');
+  // Existing behaviour: a release of an earlier day is not in today's list, so the answer that ended today is listed.
+  assert.deepEqual(await handledToday(10), once('Delivered to the job'), 'released yesterday');
+});
+
 // new behaviour (card #414, claim 6.6): only a card another machine is known to hold sits apart.
 test("a card held by another machine is parked under that machine's name, outside the waiting count, and one with no known machine still waits", async () => {
   const titles = ['Parked merge', 'Parked question', 'Held here', 'Unnamed question', 'Unnamed merge'];

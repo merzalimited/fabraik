@@ -7046,7 +7046,8 @@ test('the proof read gives the test receipts and the diff of the version named, 
 });
 
 // new behaviour: card #414, owner-chosen last repair R2. Oracle: the Test receipts block of
-// `.github/pull_request_template.md`. The rows of final review repair F2 are existing behaviour.
+// `.github/pull_request_template.md`. The rows of final review repair F2 are existing behaviour. The indented rows are new
+// behaviour of the owner-chosen final repair N2: the template's three tags start their lines.
 test('the test receipts are the one block the template writes, and a write-up that leaves them in doubt says so', () => {
   const quoted = 'The `<summary>Test receipts</summary>` block holds them.';
   const summary = (text) => `## Summary\n\n${text}\n\n`;
@@ -7081,6 +7082,11 @@ test('the test receipts are the one block the template writes, and a write-up th
     ['another details block before the close', receiptedWriteUp(['<details>', '- receipt one', '</details>']), doubtful],
     ['a close tag after words', holding(`<details>\n${tag}\n\n- receipt one </details>\n`), doubtful],
     ['no close tag', holding(`<details>\n${tag}\n\n- receipt one\n`), doubtful],
+    ['the whole block indented as an example', holding(real.replace(/^(?=.)/gm, '    ')), doubtful],
+    ['only the details line indented', holding(real.replace('<details>', '    <details>')), doubtful],
+    ['only the tag line indented', holding(real.replace(tag, `    ${tag}`)), doubtful],
+    ['only the close line indented', holding(real.replace('</details>', '    </details>')), doubtful],
+    ['spaces after each tag', holding(real.replace(/^<.*>$/gm, '$&  ')), SHOWN_RECEIPTS],
   ];
   const drawn = rows.map(([why, text]) => [why, testReceipts(text)]);
   assert.deepEqual(drawn, rows.map(([why, , receipts]) => [why, receipts]));
