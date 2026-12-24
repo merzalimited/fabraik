@@ -1827,8 +1827,9 @@ test("ANTI-REGRESSION: a Home job's queue item takes the Home's wait level, not 
 });
 
 // new behaviour: card #406 review repair RF1: a Home job's setting-approved stand-in holds check whatever autoReviewFallback
-// the Home's or the clone's fetched main holds. Oracle: review-pair.mjs:854, where a Home job's runner compares the Home's
-// own charter against itself, so a product charter change never causes the refusal and the standing approval never applies.
+// the Home's or the clone's fetched main holds. Oracle: verifyInstalledReviewer in review-pair.mjs, where a Home job's
+// runner reads the Home's own charter or its snapshot's, so a product charter change never causes the refusal
+// and the standing approval never applies.
 test("ANTI-REGRESSION: a Home job's setting-approved stand-in holds check whatever the Home's or the clone's policy says", async (t) => {
   const rows = /** @type {[string, object, object, { category: string, reason: string | undefined, missing: undefined }][]} */ ([
     ['the Home authorized, the clone not', AUTO_REVIEW_FALLBACK, {}, { category: 'merge', reason: 'check', missing: undefined }],

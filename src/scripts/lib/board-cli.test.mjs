@@ -890,11 +890,11 @@ test('ANTI-REGRESSION: board waits merges a setting-approved stand-in only where
   assert.deepEqual(observed, rows.map(([label, , stdout]) => ({ label, status: 0, stdout, stderr: '', boardOnly: true })));
 });
 
-// new behaviour: card #406 review repair RF1: a Home job's runner compares the Home's own charter against itself
-// (review-pair.mjs:854), so the standing approval never applies to a Home job and its setting-approved stand-in holds
-// check even where the Home's fetched main authorizes autoReviewFallback. The Home and its clone at projects/enrolled
-// follow owner-queue.test.mjs's homeJobQueue; card 7's job worktree sits at the Home's worktrees/enrolled/job-7, its
-// write-up in the Home worklog.
+// new behaviour: card #406 review repair RF1: a Home job's runner reads the Home's own charter or its snapshot's,
+// never the product's (verifyInstalledReviewer in review-pair.mjs), so the standing approval never applies to a
+// Home job and its setting-approved stand-in holds check even where the Home's fetched main authorizes
+// autoReviewFallback. The Home and its clone at projects/enrolled follow owner-queue.test.mjs's homeJobQueue; card 7's
+// job worktree sits at the Home's worktrees/enrolled/job-7, its write-up in the Home worklog.
 test("ANTI-REGRESSION: board waits holds a Home job's setting-approved stand-in under check even where the Home authorizes autoReviewFallback", () => {
   const settingApproved = 'Primary review fallback: completed=claude-code unavailable=codex cause=setting-approved evidence=Codex reported its usage limit on dispatch; fetched main pre-approves this stand-in.';
   const home = newIntakeFolder();
