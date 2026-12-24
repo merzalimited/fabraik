@@ -45,7 +45,8 @@
 // the state pressed, and for off the terminal list, and shows what off did to its job's marker question; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
 // `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "lightbox", shots, at }` is the
 // Lightbox, the dialog a press on any screenshot opens: the screenshots of one card or report, one at a time, fitted or at their own size, stepped
-// by its arrows and the left and right keys. It reads nothing, checks each path again, and Esc closes it alone. One opened with `{ view: "settings" }` draws the
+// by its arrows and the left and right keys. It reads nothing, checks each path again, keeps Tab and Shift+Tab on its own controls, and
+// Esc closes it alone. One opened with `{ view: "settings" }` draws the
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
 // scope to that project; a project's scope edits its seats across its runtimes, and its Save sends every staged seat of the
@@ -211,6 +212,9 @@ const REFRESH = `mods/${PANEL_MOD}/refresh.svg`;
 const VIEW_ICONS = { decisions: `mods/${PANEL_MOD}/inbox.svg`, floor: "mods/workspace-chrome/layers.svg",
   board: "mods/workspace-chrome/panel-left.svg", settings: "mods/workspace-chrome/settings.svg" };
 const LIGHTBOX_ID = "fabraik-queue-lightbox-";
+const LIGHTBOX_CONTEXT = "FabraikQueueLightbox";
+const LIGHTBOX_NEXT = `${LIGHTBOX_ID}next`;
+const LIGHTBOX_PREV = `${LIGHTBOX_ID}prev`;
 const FLOOR_ID = "fabraik-queue-floor-";
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
@@ -236,8 +240,8 @@ const DECISIONS_NEXT = "fabraik-queue-decisions-next";
 const DECISIONS_PREV = "fabraik-queue-decisions-prev";
 const DECISIONS_ID = "fabraik-queue-decisions";
 const DECISIONS_END_ID = "fabraik-queue-decisions-end";
-// Dispatched after Tab or Shift+Tab in Settings or Decisions: the row of the scroll area that holds the keyboard handles it
-// and scrolls itself into view, as Herdr's scroll does not follow the keyboard.
+// Dispatched after Tab or Shift+Tab in Settings, Decisions or the Lightbox: in Settings the row of the scroll area that
+// holds the keyboard handles it and scrolls itself into view, as Herdr's scroll does not follow the keyboard.
 const REVEAL = "fabraik-queue-reveal";
 const PANEL_CONTEXT = "FabraikQueuePanel";
 const PASTE = "fabraik-queue-paste";
@@ -898,7 +902,8 @@ const readingBlock = (t, label, children, advice = false) => v_flex().w_full().f
 // where what changed cannot be told from the rest or no rest is held, the whole card under one label. A part carried as
 // plain text is drawn line by line under its note.
 function mergeBlocks(t, merge) {
-  const { key, changed, rest, reason, recommendation } = merge;
+  const { key, changed, rest } = merge;
+  const [reason, recommendation] = [textOf(merge.reason), textOf(merge.recommendation)];
   const text = (name, value) => (isPlainField(value) ? [mutedLine(t, PLAIN_NOTE), ...value.plain.split("\n").map((line) => div().child(line))]
     : [TextView.markdown(`queue-${name}-${key}`, value)]);
   const split = changed !== undefined && rest !== undefined;
@@ -915,6 +920,8 @@ function mergeBlocks(t, merge) {
 const isStoredShot = (path) => isText(path) && STORED_SHOT.test(path);
 // A merge's saved screenshots as the Lightbox takes them, each its path and its label.
 const shotsOf = (merge) => (merge.visual === "none" ? [] : merge.screenshots.map((path, at) => ({ path, label: `Screenshot ${at + 1}` })));
+// A saved pair: its label and the places of its two screenshots.
+const isPair = (pair) => isRecord(pair) && isText(pair.label) && Number.isInteger(pair.before) && Number.isInteger(pair.after);
 // A screenshot `width` wide, or, before its column is measured, as wide as what holds it.
 const sizedShot = (width) => (picture) => (width === null ? picture.w_full() : picture.w(width));
 // An area of a fixed height that scrolls both ways: Herdr's `overflow_scrollbar()` does not scroll down.
@@ -952,8 +959,8 @@ const evidence = (text) => div().font_family(monoFace()).text_size(11.5).child(t
 // The one line a closed item shows under its title.
 function summary(item) {
   if (item.category === "menu") return menuLine(item);
-  if (item.category === "merge") return item.missing ? `Proof missing: ${item.missing.fact}. ${item.missing.next}` : item.reason ?? firstLine(item.decisionCard ?? "");
-  return item.category === "question" ? item.question : item.reason ?? "";
+  if (item.category === "merge") return item.missing ? `Proof missing: ${item.missing.fact}. ${item.missing.next}` : textOf(item.reason) ?? firstLine(item.decisionCard ?? "");
+  return item.category === "question" ? item.question : textOf(item.reason) ?? "";
 }
 
 // A weekly retro's write-up, as Markdown or, where it is carried as plain text, line by line under its note, then its
@@ -1088,6 +1095,8 @@ const isMerge = (merge) => typeof merge?.sha === "string" && typeof merge.subjec
 // A merge's report as `queue.mjs report` prints it, checked field by field before it is drawn: a field the reader could
 // not read is `{ unread }`, and each outcome carries only its own fields. Anything else is a report the panel cannot read.
 const isText = (value) => typeof value === "string";
+// An optional text field as saved, absent where it is not text.
+const textOf = (value) => (isText(value) ? value : undefined);
 // A field of a cache item as text; anything else throws, since loading the cache does not check it.
 function textField(item, field) {
   if (!isText(item[field])) throw new Error(`its ${field} is not text`);
@@ -1927,14 +1936,14 @@ export default class Queue extends View {
     // its first press. Null in another view.
     /** @type {{ trigger: Handle, list: Handle } | null} */
     this.projectsFocus = this.view === "decisions" ? { trigger: cx.focus_handle(), list: cx.focus_handle() } : null;
-    // The Tab trap of the Settings view and of Decisions: the view, its first control (the Decisions button in Settings,
-    // the Floor button in Decisions) and the end stop after its last. Settings alone has the Edit or Collapse control that
-    // a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
+    // The Tab trap of the Settings view, Decisions and the Lightbox: the view, its first control (the Decisions button in
+    // Settings, the Floor button in Decisions, Fit in the Lightbox) and the end stop after its last. Settings
+    // alone has the Edit or Collapse control that a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
     const trapped = this.view === "settings";
-    const trap = trapped || this.view === "decisions";
+    const trap = trapped || this.view === "decisions" || this.view === "lightbox";
     this.settingsFocus = trapped ? cx.focus_handle() : null;
-    this.settingsFirst = trap ? cx.focus_handle() : null;
-    this.settingsEnd = trap ? cx.focus_handle() : null;
+    this.trapFirst = trap ? cx.focus_handle() : null;
+    this.trapEnd = trap ? cx.focus_handle() : null;
     this.seatReturn = trapped ? cx.focus_handle() : null;
     this.resultFocus = trapped ? cx.focus_handle() : null;
     // The add-ons button Esc and Cancel give the keyboard to, and the editor's toggles that opening it can. Each toggle keeps
@@ -1945,9 +1954,9 @@ export default class Queue extends View {
     this.addonFocus = { claude: toggleFocus(), codex: toggleFocus(), herdr: toggleFocus() };
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
     if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
-    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's, the Settings view's and Decisions'
-    // own deeper contexts, run first. The paste shortcuts, which Herdr binds only to its terminals, run the panel's own
-    // paste. A reload binds them again, which changes nothing.
+    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's, the Settings view's, Decisions'
+    // and the Lightbox's own deeper contexts, run first. The paste shortcuts, which Herdr binds only to its terminals,
+    // run the panel's own paste. A reload binds them again, which changes nothing.
     cx.bind_keys([
       { keystroke: "ctrl-shift-v", action: PASTE, context: PANEL_CONTEXT },
       { keystroke: "shift-insert", action: PASTE, context: PANEL_CONTEXT },
@@ -1957,6 +1966,8 @@ export default class Queue extends View {
       { keystroke: "shift-tab", action: SETTINGS_PREV, context: SETTINGS_CONTEXT },
       { keystroke: "tab", action: DECISIONS_NEXT, context: DECISIONS_CONTEXT },
       { keystroke: "shift-tab", action: DECISIONS_PREV, context: DECISIONS_CONTEXT },
+      { keystroke: "tab", action: LIGHTBOX_NEXT, context: LIGHTBOX_CONTEXT },
+      { keystroke: "shift-tab", action: LIGHTBOX_PREV, context: LIGHTBOX_CONTEXT },
     ]);
     // Each opening's return handle is also its identity for delayed motion callbacks.
     this.sheetOpen = false;
@@ -1986,8 +1997,8 @@ export default class Queue extends View {
     /** @type {Proof | null} */
     this.proof = null;
     // The screenshot press the keyboard goes back to once its Lightbox closes: its control's id, the handle made for it,
-    // whether the last draw held that control, and the watch of the close.
-    /** @type {{ id: string, handle: Handle, drawn: boolean, watch: { cancel(): void } } | null} */
+    // whether the last draw held that control, whether that Lightbox is open still, and the watch of its close.
+    /** @type {{ id: string, handle: Handle, drawn: boolean, open: boolean, watch: { cancel(): void } } | null} */
     this.shotReturn = null;
     // The Lightbox's own state: the screenshots it was handed whose path is a stored copy, the one shown, whether it is
     // fitted to the box, and that box as last measured. Only the Lightbox reads it; another view holds none.
@@ -3383,10 +3394,9 @@ export default class Queue extends View {
     });
   }
 
-  // Moves focus one step inside the trap of the sheet (`first` its Close) or the Settings view (`first` its Decisions button),
-  // `container` the trap itself. The end stop after its last control marks the place past it, whatever the trap draws, so a
-  // step onto it goes on to `first`, and a step back from `first` or the trap itself starts from it; Herdr's own order
-  // takes every other step.
+  // Moves focus one step inside the trap of the sheet (`first` its Close) or of a view `tabIn` serves, `container` the trap
+  // itself. The end stop after its last control marks the place past it, whatever the trap draws, so a step onto it goes on
+  // to `first`, and a step back from `first` or the trap itself starts from it; Herdr's own order takes every other step.
   moveInTrap(backward, { container, first, end }) {
     if (backward) {
       if (first.is_focused() || container.is_focused()) end.focus();
@@ -3399,14 +3409,26 @@ export default class Queue extends View {
     if (end.is_focused()) first.focus();
   }
 
-  // A press of Tab or Shift+Tab in the Settings view or Decisions: moves inside the trap, then dispatches the reveal, which
-  // in Settings the row holding the keyboard handles by scrolling itself into view, and stops the press there.
+  // A press of Tab or Shift+Tab in the Settings view, Decisions or the Lightbox: moves inside the trap, then dispatches the
+  // reveal, which in Settings the row holding the keyboard handles by scrolling itself into view, and stops the press there.
   tabIn(backward, cx) {
     const settings = this.view === "settings";
-    this.moveInTrap(backward, { container: settings ? this.settingsFocus : this.focusHandle, first: this.settingsFirst, end: this.settingsEnd });
+    this.moveInTrap(backward, { container: settings ? this.settingsFocus : this.focusHandle, first: this.trapFirst, end: this.trapEnd });
     // @ts-expect-error Herdr's window global has dispatch_action, which the DOM Window type lacks
     window.dispatch_action(REVEAL);
     cx.stop_propagation();
+  }
+
+  // `element` as the holder of this view's Tab trap: its key context, whose bindings dispatch `next` and `prev`. It ends the
+  // reveal no row handles.
+  trapsTab(element, context, next, prev) {
+    return element.key_context(context).on_action(REVEAL, () => {})
+      .on_action(next, (_action, cx) => this.tabIn(false, cx)).on_action(prev, (_action, cx) => this.tabIn(true, cx));
+  }
+
+  // The end stop of this view's Tab trap, drawn after its last control.
+  trapStop(id) {
+    return div().id(id).track_focus(this.trapEnd).tab_stop(true);
   }
 
   // The reveal handler of the row at `index` of the scroll area the view's handle tracks.
@@ -3729,7 +3751,7 @@ export default class Queue extends View {
     if (item.category === "merge") {
       if (item.missing) return [problemLine(t, `Proof missing: ${item.missing.fact}. ${item.missing.next}`)];
       return [
-        ...(item.reason ? [mutedLine(t, item.reason)] : []),
+        ...(textOf(item.reason) ? [mutedLine(t, item.reason)] : []),
         ...(item.decisionCard ? [TextView.markdown(`queue-card-${item.key}`, item.decisionCard)] : []),
         ...(item.visual === "none" ? [mutedLine(t, "No visual change")] : shotsOf(item).map((_shot, at, shots) =>
           this.enlargeShot(t, `fabraik-queue-shot:${item.key}:${at}`, shots, at, fromSheet, (picture) => picture.w_full().max_h(SHOT_MAX_HEIGHT)))),
@@ -3737,7 +3759,7 @@ export default class Queue extends View {
     }
     if (item.category === "question") return [div().child(item.question)];
     return [
-      ...(item.reason ? [mutedLine(t, item.reason)] : []),
+      ...(textOf(item.reason) ? [mutedLine(t, item.reason)] : []),
       ...(isRetro(item) ? retroDetail(t, item) : item.scope ? [TextView.markdown(`queue-scope-${item.key}`, item.scope)] : []),
     ];
   }
@@ -4151,13 +4173,14 @@ export default class Queue extends View {
     ];
   }
 
-  // The Before & after tab: each pair its label over its two screenshots, side by side.
+  // The Before & after tab: each pair its label over its two screenshots, side by side, or the line saying it cannot be read.
   proofPairs(t, item, merge) {
-    const pairs = merge.pairs ?? [];
+    const pairs = Array.isArray(merge.pairs) ? merge.pairs : [];
     if (pairs.length === 0) return [mutedLine(t, "Before and after pairs not recorded")];
     const shots = shotsOf(merge);
     const half = this.proofWidth === null ? null : Math.floor((this.proofWidth / zoomOf() - 8) / 2) - 2;
     return pairs.map((pair, index) => {
+      if (!isPair(pair)) return problemLine(t, "This pair cannot be read");
       const side = (name, at) => v_flex().flex_1().flex_basis(0).min_w(0).gap(4).child(mutedLine(t, name).text_size(11).font_semibold())
         .child(this.enlargeShot(t, `fabraik-queue-pair:${item.key}:${index}:${name}`, shots, at, false, sizedShot(half)));
       return v_flex().w_full().flex_none().gap(8).child(div().font_semibold().child(pair.label))
@@ -4238,9 +4261,10 @@ export default class Queue extends View {
       kind: "dialog", modal: true, frame: "none", width: 0.98, height: 0.98 });
     this.shotReturn?.watch.cancel();
     this.shotReturn?.handle.release();
-    const opened = { id, handle: cx.focus_handle(), drawn: true, watch: cx.timer.every(SHOT_WATCH_MS, (cx) => {
+    const opened = { id, handle: cx.focus_handle(), drawn: true, open: true, watch: cx.timer.every(SHOT_WATCH_MS, (cx) => {
       if (shared(SHOT_CLOSED) !== overlay) return;
       opened.watch.cancel();
+      opened.open = false;
       (opened.drawn ? opened.handle : this.sheetOpen ? this.sheetFocus : this.focusHandle).focus();
       cx.notify();
     }) };
@@ -4256,8 +4280,8 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // The Lightbox over the view's root `page`: its toolbar, then one screenshot. Fit holds it to the measured box, which
-  // never enlarges it; 100% sets no size, so it is drawn at its own and scrolls.
+  // The Lightbox over the view's root `page`, inside its Tab trap: its toolbar, then one screenshot. Fit holds
+  // it to the measured box, which never enlarges it; 100% sets no size, so it is drawn at its own and scrolls.
   lightboxView(page, t) {
     const { shots, at, fit, box } = this.lightbox;
     const zoom = zoomOf();
@@ -4271,10 +4295,10 @@ export default class Queue extends View {
     const whole = (picture) => (box === null ? picture.max_w("100%").max_h("100%") : picture.max_w(box.width / zoom).max_h(box.height / zoom));
     const stage = (picture) => (fit ? h_flex().size_full().items_center().justify_center().overflow_hidden().child(whole(picture))
       : scrollBoth(`${LIGHTBOX_ID}shot-${at}`).child(picture));
-    return page.bg(t.canvas)
+    page.bg(t.canvas)
       .child(h_flex().flex_none().h(44).px(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().child(shot === undefined ? "Screenshot" : `Screenshot ${at + 1} of ${shots.length}`))
-        .child(h_flex().flex_none().gap(4).child(mode("fit", "Fit", true)).child(mode("full", "100%", false)))
+        .child(h_flex().flex_none().gap(4).child(mode("fit", "Fit", true).track_focus(this.trapFirst)).child(mode("full", "100%", false)))
         .child(arrow("Previous", CHEVRON_LEFT, -1)).child(arrow("Next", CHEVRON_RIGHT, 1))
         .child(closeControl(t, `${LIGHTBOX_ID}close`, "Close screenshot", "Close (Esc)", () => this.closeView()).border_color(t.muted)))
       .child(v_flex().id(`${LIGHTBOX_ID}box`).w_full().flex_1().min_h(0).overflow_hidden()
@@ -4285,6 +4309,8 @@ export default class Queue extends View {
         })
         .child(shot === undefined ? problemLine(t, SHOT_REFUSED).p(16)
           : div().size_full().role("image").accessibility_label(shot.label).child(stage(image(shot.path).flex_none()))));
+    return this.trapsTab(v_flex().id(`${LIGHTBOX_ID}trap`).size_full(), LIGHTBOX_CONTEXT, LIGHTBOX_NEXT, LIGHTBOX_PREV)
+      .child(page).child(this.trapStop(`${LIGHTBOX_ID}end`));
   }
 
   // A handled card: its chip, with Undo where the answer can be taken back, above its reference and title and what was done,
@@ -5411,7 +5437,7 @@ export default class Queue extends View {
         return button.bg(t.selected).border_color(t.muted).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
       }
       return button.font_medium()
-        .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.settingsFirst !== null, (el) => el.track_focus(this.settingsFirst));
+        .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.trapFirst !== null, (el) => el.track_focus(this.trapFirst));
     }));
   }
 
@@ -6015,8 +6041,9 @@ export default class Queue extends View {
     ];
   }
 
-  // The side sheet of a card or a merge over a shade on the rest of the view. A press outside it closes it, and the
-  // controls beneath that open a sheet are inert while it is open, so a press on the shade opens nothing.
+  // The side sheet of a card or a merge over a shade on the rest of the view. A press outside it closes it, save while a
+  // Lightbox opened over it is up, since Herdr counts a press in that dialog as one outside the sheet. The controls
+  // beneath that open a sheet are inert while it is open, so a press on the shade opens nothing.
   sheet(t, cache, readAge) {
     const { repository, card, sha, at } = this.opener;
     const merge = sha !== undefined;
@@ -6025,6 +6052,7 @@ export default class Queue extends View {
     const anchor = merge ? sha.slice(0, 7) : floorRef(card);
     const heading = `${folderName(repository)} ${merge ? "merge" : "card"} ${anchor}`;
     const close = this.sheetAction((_event, cx) => this.closeSheet(cx));
+    const outside = this.sheetAction((_event, cx) => { if (!this.shotReturn?.open) this.closeSheet(cx); });
     const escape = this.sheetAction((event, cx) => {
       if (event.key !== "escape") return;
       this.closeSheet(cx);
@@ -6038,7 +6066,7 @@ export default class Queue extends View {
         .overflow_hidden()
         .when(this.sheetOpen, (el) => el.role("dialog").accessibility_label(heading).track_focus(this.sheetFocus)
           .key_context(SHEET_CONTEXT).on_action(SHEET_NEXT, tab(false)).on_action(SHEET_PREV, tab(true))
-          .on_key_down(escape).on_mouse_down_out(close))
+          .on_key_down(escape).on_mouse_down_out(outside))
         // Keep the same clipped native panel while the target changes, including a reversal during exit.
         .child(v_flex().id(SHEET_PANEL_ID).relative().size_full().bg(t.surface).border_l(1).border_color(t.border)
           .left(this.sheetEntering || this.sheetClosing ? SHEET_WIDTH : 0).transition("left", { duration: SLIDE_MS, easing: "ease-out" })
@@ -6408,25 +6436,23 @@ export default class Queue extends View {
     if (this.view === "decisions") {
       const lines = this.body(t);
       const notes = [...failures, ...(cache ? [] : lines)];
-      return v_flex().id(DECISIONS_ID).size_full().key_context(DECISIONS_CONTEXT).on_action(REVEAL, () => {})
-        .on_action(DECISIONS_NEXT, (_action, cx) => this.tabIn(false, cx)).on_action(DECISIONS_PREV, (_action, cx) => this.tabIn(true, cx))
+      return this.trapsTab(v_flex().id(DECISIONS_ID).size_full(), DECISIONS_CONTEXT, DECISIONS_NEXT, DECISIONS_PREV)
         .child(page
           .child(this.viewHeader(t, cache))
           .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
             .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
             .children(cache ? lines : []))
           .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge))))
-        .child(div().id(DECISIONS_END_ID).track_focus(this.settingsEnd).tab_stop(true));
+        .child(this.trapStop(DECISIONS_END_ID));
     }
     // The Settings view draws its own state, with no queue read to wait on, inside its Tab trap, whose end stop follows the
     // footer.
     if (this.view === "settings") {
-      return page.child(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus)
-        .key_context(SETTINGS_CONTEXT).on_action(REVEAL, () => {})
-        .on_action(SETTINGS_NEXT, (_action, cx) => this.tabIn(false, cx)).on_action(SETTINGS_PREV, (_action, cx) => this.tabIn(true, cx))
+      return page.child(this.trapsTab(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus),
+        SETTINGS_CONTEXT, SETTINGS_NEXT, SETTINGS_PREV)
         .child(this.viewHeader(t, cache, this.settings.read?.readAt ?? null)).child(this.settingsHeader(t))
         .child(v_flex().flex_1().min_h(0).children(this.settingsLines(t)))
-        .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
+        .child(this.trapStop(SETTINGS_END_ID)));
     }
     const inbox = this.inboxItems(cx);
     return page

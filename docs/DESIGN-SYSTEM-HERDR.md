@@ -442,11 +442,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - The arrows are 32 square with a 16 chevron, in a `muted` outline, named "Previous screenshot" and "Next screenshot" in
   their tooltips too. They wrap at each end and are off with one screenshot. The left and right keys do the same.
 - The close control is the shared one with a `muted` outline. Esc and the control close the Lightbox alone.
+- Tab and Shift+Tab wrap inside the Lightbox, from Fit to its last control, and never reach the view beneath.
 - It opens on Fit, which sets only the greatest width and height, so it never enlarges a screenshot. 100% sets no size, so any
   saved format is drawn at its own, in an area that scrolls both ways. Moving to another screenshot keeps the choice.
 - Herdr does not give the keyboard back to the view beneath a closed dialog. The press that opens the Lightbox starts a
   150 ms watch for its close, which ends with it or with the view, and gives the keyboard to the control pressed, or to the
   open sheet or the view where that control is gone.
+- Herdr counts a press in the Lightbox as one outside a side sheet beneath it. From the press that opens the Lightbox over
+  a sheet until the watch sees it close, a press outside leaves the sheet open; the sheet's own Esc and Close still close it.
 
 #### Monospace evidence
 
