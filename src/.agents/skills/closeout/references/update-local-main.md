@@ -31,8 +31,8 @@ independent cleanup or work selection.
    version: the home's for a home's job, and otherwise this repository's. Compare this repository's local `main` with
    its own fetched `main`, for either runtime's, where there is a job record with no pin, a job of a project the home
    coordinates, a `ready.json` reservation or a watcher record. Compare them for Codex's too where a Codex job of this
-   repository is pinned to a home's version. Where a compared contract changes, defer and report the
-   holder's own reason; a change to the delivery-lane contract also defers on a retained receipt and goes to the owner.
+   repository is pinned. Where a compared contract changes, defer and report the holder's own reason; a change to the
+   delivery-lane contract also defers on a retained receipt and goes to the owner.
    A job record whose workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and
    reports why. A pinned Claude job on Linux or Windows whose live processes
    are all inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a
@@ -42,10 +42,13 @@ independent cleanup or work selection.
    when its version also declares Codex hook dispatch, its stored copy verifies, its binding, tab and live process are
    proven and its checkout witness matches its worktree. Codex may stay at the root it was launched at, and so may a
    childless direct child of it that is exactly `codex-code-mode-host` or `node_repl`, runs a root-owned image no one
-   else can write and has no file open at or below that root or the root being updated. On a home's own update while the
-   home has no registered job worktree, a settled enrolled-project job on Linux also settles past a process other than
-   its terminal whose working-folder link fails with `EACCES`, or reads `/proc/<number>/fdinfo` and fails to resolve
-   with `ENOENT`, as Chromium's sandbox leaves it, when every parent from that process up to and including the job terminal either works inside
+   else can write and has no file open at or below that root or the root being updated. No process of that job may have
+   open a file the update changes in the root being updated, the update may not change `scripts/gates/stop` in the root
+   the job was launched at, and a home's job must still be in its bound tab after its processes are read. On a home's
+   own update while the home has no registered job worktree, a settled enrolled-project job on Linux also settles past a
+   process other than its terminal whose working-folder link fails with `EACCES`, or reads `/proc/<number>/fdinfo` and
+   fails to resolve with `ENOENT`, as Chromium's sandbox leaves it, when every parent from that process up to and
+   including the job terminal either works inside
    the job's worktree or is itself such a process of that job, as Chromium's renderers under its sandboxed zygote
    are. Such a process with that verified chain in any other settled job holds the root and names its
    process, stage and error code; one without that chain, or outside a settling job, leaves the root untouched and

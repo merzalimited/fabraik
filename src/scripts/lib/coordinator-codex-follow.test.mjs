@@ -172,9 +172,9 @@ test('ANTI-REGRESSION: 607 a changed product gate holds the root its settled Cod
 });
 
 // new behaviour: a settled Codex job's process that works in the worktree still holds the root while it has open a file there
-// that the update changes, and not for a file of its worktree or a root file the update leaves alone. Oracle: card #607's
-// criterion 2, "without exempting real root-checkout work". Recurring cost: three settled follow-main fixtures in process,
-// no network.
+// that the update changes, and not for a file of its worktree or a root file the update leaves alone; a deleted file still
+// holds. Oracle: card #607's criterion 2, "without exempting real root-checkout work". Recurring cost: four settled
+// follow-main fixtures in process, no network.
 test("ANTI-REGRESSION: 607 a settled Codex job's process with a file open that the update changes holds main", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   /** @param {(job: import('./coordinator-fixtures.mjs').CodexJobState) => string} held */
@@ -187,10 +187,12 @@ test("ANTI-REGRESSION: 607 a settled Codex job's process with a file open that t
     worktreeFile: await follow(({ worktree }) => join(worktree, 'notes.txt')),
     unchangedRootFile: await follow(({ launchRoot }) => join(launchRoot, 'scripts/lib/workflow-pin.mjs')),
     changedRootFile: await follow(({ launchRoot }) => join(launchRoot, 'notes.txt')),
+    deletedChangedRootFile: await follow(({ launchRoot }) => `${join(launchRoot, 'notes.txt')} (deleted)`),
   }, {
     worktreeFile: { code: 0, tip: 'fetched' },
     unchangedRootFile: { code: 0, tip: 'fetched' },
     changedRootFile: codexHeld(CODEX_NOT_SETTLED),
+    deletedChangedRootFile: codexHeld(CODEX_NOT_SETTLED),
   });
 });
 
