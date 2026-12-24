@@ -89,8 +89,9 @@ read the install pull request's files instead, the row is `unknown: the install 
   the owner says it is retired.
 - **Orphaned**: any other check. No workflow file produces it before the merge, so a pull request can wait on it
   forever. Recommend that the owner remove it once they confirm that nothing without a workflow file, such as an outside
-  service or CodeQL default setup, still reports it. Where the orphaned check is `test`, recommend restoring its
-  workflow instead, since row 4 requires that check.
+  service or CodeQL default setup, still reports it.
+
+Never recommend removing `test`, which row 4 requires: recommend enabling or restoring its workflow instead.
 
 One check that is orphaned, disabled or missing from the merge queue makes the row not matching; otherwise one `unknown`
 makes it `unknown`.
