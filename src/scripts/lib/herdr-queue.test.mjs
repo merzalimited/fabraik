@@ -3576,14 +3576,41 @@ test('queue proof runs only in a listed repository, refuses any other argument s
   const before = contentsOf(home);
 
   // Runs `queue proof` through the script's own `main` in this process, reporting what a run of it would.
-  const inProcess = async (...operands) => {
+  const inProcess = async (main, ...operands) => {
     const printed = t.mock.method(console, 'error', () => {});
     const drawn = t.mock.method(console, 'log', () => {});
-    const status = await queueMain([...operands, '--home', home]);
+    const status = await main([...operands, '--home', home]);
     const written = ({ mock }) => mock.calls.map(({ arguments: args }) => `${args.join(' ')}\n`).join('');
     const run = { status, stdout: written(drawn), stderr: written(printed) };
     printed.mock.restore();
     drawn.mock.restore();
+    return run;
+  };
+
+  // The accepted and malformed replies read in this process go through a freshly loaded queue module whose `execFile`
+  // gives the reply and starts no process, recording every launch that reaches it.
+  const launches = [];
+  let replying;
+  const realExecFile = childProcess.execFile;
+  childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => Reflect.apply(realExecFile, undefined, args), {
+    [promisify.custom]: (file, argv, options) => {
+      launches.push({ file, args: optionsAfter(argv, 2), cwd: options.cwd });
+      return Promise.resolve({ stdout: typeof replying === 'string' ? replying : JSON.stringify(replying), stderr: '' });
+    },
+  })));
+  syncBuiltinESMExports();
+  t.after(() => {
+    childProcess.execFile = realExecFile;
+    syncBuiltinESMExports();
+  });
+  // @ts-expect-error the query string loads a fresh module instance, which the checker cannot resolve
+  const { main: repliedQueueMain } = await import('../../.agents/herdr/fabraik-queue/queue.mjs?proof-replies');
+  const replied = async (reply, named) => {
+    replying = reply;
+    launches.length = 0;
+    const run = await inProcess(repliedQueueMain, 'proof', key, head, named);
+    assert.deepEqual(launches, [{ file: process.execPath, cwd: repository,
+      args: [join(repository, 'scripts', 'owner-queue.mjs'), 'proof', '--card=5', `--head=${head}`, `--identity=${named}`] }]);
     return run;
   };
 
@@ -3599,8 +3626,7 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     ['an unread diff part', { format: 1, receipts: part, diff: unread }],
     ['an empty diff', { format: 1, receipts: part, diff: { text: '', lines: 0, shown: 0 } }],
   ])) {
-    reading(reply);
-    const printed = await inProcess('proof', key, head, id);
+    const printed = await replied(reply, id);
     assert.equal(printed.status, 0, `${name}: ${printed.stderr}`);
     assert.deepEqual(JSON.parse(printed.stdout), reply, name);
   }
@@ -3626,7 +3652,7 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     [key, head],
     [key, head, identity, 'extra'],
   ]) {
-    assert.deepEqual(await inProcess('proof', ...operands), { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
+    assert.deepEqual(await inProcess(queueMain, 'proof', ...operands), { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
   }
   const elsewhere = queue('proof', `${unlisted}#5`, head, identity);
   assert.deepEqual({ status: elsewhere.status, stdout: elsewhere.stdout, stderr: elsewhere.stderr },
@@ -3646,8 +3672,8 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     ['both unread and text', { ...document, diff: { ...cut, ...unread } }, 'diff'],
     ['a text that is a number', { ...document, diff: { ...cut, text: 5 } }, 'diff'],
   ]).entries()) {
-    reading(reply);
-    const refused = at === 0 ? queue('proof', key, head, identity) : await inProcess('proof', key, head, identity);
+    if (at === 0) reading(reply);
+    const refused = at === 0 ? queue('proof', key, head, identity) : await replied(reply, identity);
     assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
       { status: 1, stdout: '', stderr: `queue: ${key}: the reader's proof has a malformed ${broken}\n` }, name);
   }
@@ -4285,10 +4311,15 @@ test('a pull request link goes only to the github.com repository its own clone n
   // Each project as [name, origin or null, the board its reader prints, what the panel's entry holds of it].
   const rows = /** @type {[string, string | null, Record<string, unknown>, Record<string, unknown>][]} */ ([
     ['https', `${address('https')}.git`, board('https'), { pullsAt: address('https') }],
-    ['bare', address('bare'), board('bare'), { pullsAt: address('bare') }],
-    ['ssh', 'ssh://git@github.com/example-owner/ssh.git', board('ssh'), { pullsAt: address('ssh') }],
-    ['scp', 'git@github.com:example-owner/scp.git', board('scp'), { pullsAt: address('scp') }],
-    ['cased', 'https://github.com/Example-Owner/Cased.git', board('cased'), { pullsAt: 'https://github.com/Example-Owner/Cased' }],
+    ['bare', address('bare'), board('bare', { pullsUnread: 'two\nlines' }), { pullsUnread: undefined, pullsAt: address('bare') }],
+    ['ssh', 'ssh://git@github.com/example-owner/ssh.git', board('ssh', { pullsUnread: 3 }), { pullsUnread: undefined, pullsAt: address('ssh') }],
+    ['scp', 'git@github.com:example-owner/scp.git', board('scp', { cards: [card(1, { pulls: [...eleven.slice(0, 5), { number: 0, draft: false }, ...eleven.slice(5)] })] }),
+      { pullsAt: address('scp'), cards: [card(1, { pulls: eleven })] }],
+    ['cased', 'https://github.com/Example-Owner/Cased.git', board('cased', { cards: [
+      card(1, { pulls: [{ number: '5', draft: false }, { number: 1.5, draft: false }, { number: 7, draft: 'yes' }, null, { number: 8, draft: true }] }),
+      card(2, { pulls: 'none' }),
+      card(3, { pulls: [{ number: -1, draft: false }] }),
+    ] }), { pullsAt: 'https://github.com/Example-Owner/Cased', cards: [card(1, { pulls: [{ number: 8, draft: true }] }), card(2), card(3)] }],
     ['otherhost', 'https://gitlab.example/example-owner/otherhost.git', board('otherhost'), { pullsAtUnread: notGitHub }],
     ['lookalike', 'https://github.com.example/example-owner/lookalike.git', board('lookalike'), { pullsAtUnread: notGitHub }],
     ['elsewhere', 'https://github.com/example-owner/somewhere-else.git', board('elsewhere'), { pullsAtUnread: another }],
@@ -4302,21 +4333,11 @@ test('a pull request link goes only to the github.com repository its own clone n
       pullsUnread: 'the read failed' }), { cards: [card(1)], pullsUnread: 'the read failed' }],
     ['unnamed', address('unnamed'), { cards: linked }, { pullsFrom: undefined, pullsAtUnread: unnamed }],
     ['badfrom', address('badfrom'), board('badfrom', { pullsFrom: 'https://evil.example/x' }), { pullsFrom: undefined, pullsAtUnread: unnamed }],
-    ['badcause', address('badcause'), board('badcause', { pullsUnread: 'two\nlines' }), { pullsUnread: undefined, pullsAt: address('badcause') }],
-    ['numbercause', address('numbercause'), board('numbercause', { pullsUnread: 3 }), { pullsUnread: undefined, pullsAt: address('numbercause') }],
-    ['badentry', address('badentry'), board('badentry', { cards: [card(1, { pulls: [...eleven.slice(0, 5), { number: 0, draft: false }, ...eleven.slice(5)] })] }),
-      { pullsAt: address('badentry'), cards: [card(1, { pulls: eleven })] }],
-    ['badentries', address('badentries'), board('badentries', { cards: [
-      card(1, { pulls: [{ number: '5', draft: false }, { number: 1.5, draft: false }, { number: 7, draft: 'yes' }, null, { number: 8, draft: true }] }),
-      card(2, { pulls: 'none' }),
-      card(3, { pulls: [{ number: -1, draft: false }] }),
-    ] }), { pullsAt: address('badentries'), cards: [card(1, { pulls: [{ number: 8, draft: true }] }), card(2), card(3)] }],
-    ['hostcase', 'https://GitHub.com/example-owner/hostcase.git', board('hostcase'), { pullsAt: address('hostcase') }],
+    ['hostcase', 'https://GitHub.com/example-owner/hostcase.git', board('hostcase', { cards: [
+      card(1, { pulls: [{ number: 8, draft: true, note: TOKEN, url: 'https://evil.example/8' }] }),
+    ] }), { pullsAt: address('hostcase'), cards: [card(1, { pulls: [{ number: 8, draft: true }] })] }],
     ['dotowner', 'https://github.com/../dotowner.git', board('dotowner', { pullsFrom: '../dotowner' }), { pullsAtUnread: notGitHub }],
     ['dotname', 'https://github.com/example-owner/...git', board('dotname', { pullsFrom: 'example-owner/..' }), { pullsAtUnread: notGitHub }],
-    ['furtherfields', address('furtherfields'), board('furtherfields', { cards: [
-      card(1, { pulls: [{ number: 8, draft: true, note: TOKEN, url: 'https://evil.example/8' }] }),
-    ] }), { pullsAt: address('furtherfields'), cards: [card(1, { pulls: [{ number: 8, draft: true }] })] }],
     ['nested', address('nested'), board('nested'), { pullsAtUnread: notGitHub }],
     ['linked', address('linked'), board('linked'), { pullsAt: address('linked') }],
     ['listfrom', address('listfrom'), board('listfrom', { pullsFrom: ['example-owner/listfrom'] }),

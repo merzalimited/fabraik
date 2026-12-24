@@ -40,7 +40,7 @@ function copyOwnerQueueToolkit(config = GITHUB_TEST_CONFIG) {
 
 const toolkit = copyOwnerQueueToolkit();
 after(() => toolkit.cleanup());
-const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo, versionProof } = await toolkit.load('lib/owner-queue.mjs');
+const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, testReceipts, undo, versionProof } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
   boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, pullsPage, walkedIssue,
@@ -7047,30 +7047,7 @@ test('the proof read gives the test receipts and the diff of the version named, 
 
 // new behaviour: card #414, owner-chosen last repair R2. Oracle: the Test receipts block of
 // `.github/pull_request_template.md`. The rows of final review repair F2 are existing behaviour.
-test('the test receipts are the one block the template writes, and a write-up that leaves them in doubt says so', (t) => {
-  // A repository with no commit, its own job worktree. `run` stands in for git and starts no process; the worktree's
-  // registration is still checked by the real git.
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-receipts-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  realGit(root, 'init', '-q');
-  const blobOf = (bytes) => createHash('sha1').update(`blob ${Buffer.byteLength(bytes)}\0`).update(bytes).digest('hex');
-  // The receipts part of the write-up `text`, saved as the version at a head of its own.
-  const receiptsOf = (text, at) => {
-    const head = String(at).padStart(40, '0');
-    const folder = join(root, '.claude', 'worklog', `job_27-review-${head}`);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, 'body.md'), text);
-    const run = (args) => {
-      if (args[0] === 'worktree') return `worktree ${root}\0HEAD ${head}\0branch refs/heads/job/27\0\0`;
-      if (args.includes('rev-parse')) return `${head}\n`;
-      if (args.includes('hash-object')) return `${args.slice(args.indexOf('--') + 1).map((file) => blobOf(readFileSync(file))).join('\n')}\n`;
-      // There is no fetched main, so no diff is read.
-      if (args.includes('show-ref')) throw Object.assign(new Error('no such ref'), { status: 128 });
-      return assert.fail(`an unexpected git call: ${args.join(' ')}`);
-    };
-    return versionProof({ card: 27, head, identity: blobOf(text), root, run }).receipts;
-  };
-
+test('the test receipts are the one block the template writes, and a write-up that leaves them in doubt says so', () => {
   const quoted = 'The `<summary>Test receipts</summary>` block holds them.';
   const summary = (text) => `## Summary\n\n${text}\n\n`;
   const block = (title, lines) => `<details>\n<summary>${title}</summary>\n\n${lines}\n\n</details>\n`;
@@ -7105,7 +7082,7 @@ test('the test receipts are the one block the template writes, and a write-up th
     ['a close tag after words', holding(`<details>\n${tag}\n\n- receipt one </details>\n`), doubtful],
     ['no close tag', holding(`<details>\n${tag}\n\n- receipt one\n`), doubtful],
   ];
-  const drawn = rows.map(([why, text], at) => [why, receiptsOf(text, at + 1)]);
+  const drawn = rows.map(([why, text]) => [why, testReceipts(text)]);
   assert.deepEqual(drawn, rows.map(([why, , receipts]) => [why, receipts]));
 });
 
