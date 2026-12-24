@@ -204,7 +204,8 @@ row's title 1.35.
   first waiting card is selected as the view opens. `j` selects the next card of the rail and `k` the one before,
   stopping at each end, while the waiting cards show, no box holds the keyboard, no modifier is held, the project list is
   closed and no sheet is open. When the selected card is handled, leaves the read or is filtered out, the waiting card now in
-  its place is selected, else the last.
+  its place is selected, else the last. For a card handled in the view or gone from the read, that place is counted over the
+  cards the rail drew, so a merge hidden behind its question counts for nothing.
 - A kind chip has its label in its role's text shade on its chip tint, outlined in that tint: `done` for a
   merge awaiting a yes, `ansi5` for a blocking question, `working` for a usage-limit stop, `accent` for a suggested
   card and `blocked` for a failed run and a waiting menu. In the rail and the reading column an In review merge and a
@@ -282,6 +283,17 @@ row's title 1.35.
 - Tab moves through the header, the switch, the project select, the delivery failures, the rail's cards, the pull request
   links, the footer's buttons, the note box, the proof tabs, the current tab's controls and the Merged today bar, in that
   order, and wraps.
+- What the keyboard reaches is brought into view, since Herdr's scroll does not follow it. Tab and Shift-Tab scroll the
+  rail, the reading column, the footer, the proof tab or the open merged rows to the part that holds the focused control, and
+  `j` and `k` scroll the rail to the card they select. Each rail label, card and receipt, each reading block, each footer
+  line, each part of a proof tab and each merged row is a direct child of its area, which is all Herdr can scroll to. Another
+  card starts at the top of its text, footer and proof, and another tab at the top of its proof; a read or a redraw of the
+  same card and tab keeps the place.
+- The view takes the keyboard as a press starts that disables or removes its own control: an answer, a retro choice, a release,
+  Request changes, Put aside, a Dismiss, an Undo or the proof's Try again. It takes it again when the shown card gives way to
+  another through `j`, `k`, a command that ends or a read. Herdr would otherwise hand it to the terminal behind the view, and
+  what the owner typed next would go into that job. A command or read that ends with the same card shown leaves the keyboard
+  where it is, as does a press on a rail card, and an open sheet, Lightbox or project list keeps it.
 - Motion is the merge sheet's slide, as on the Floor.
 - No all-caps labels, eyebrows or arrow suffixes, no middle dots but the shared header's two, and no monospace beyond what the shared
   header names.
@@ -289,7 +301,7 @@ row's title 1.35.
 #### Proof Viewer
 
 - A tab bar holds "Screenshots (3)", "Before & after", "Test log" and "Diff". All four are drawn for every card, and the
-  current one's accessible name ends ", current tab". A tab scrolls under the bar. Another card, or a new version of the
+  current one's accessible name ends ", current tab". A tab scrolls under the bar and opens at its top. Another card, or a new version of the
   card, starts at Screenshots and its first image.
 - Screenshots holds a stage: a bar with "Screenshot 1 of 3" and "Enlarge", then that screenshot at the stage's width. Under
   it is one "What to look at" block with the note the job wrote for it, then every screenshot as a thumbnail with its
@@ -1155,9 +1167,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   or Open settings, gives the keyboard to the view. Enter or Space presses the focused control. Edit gives the keyboard
   to its seat's Collapse and Collapse gives it back to that seat's Edit. Tab and Shift-Tab scroll the column to the
   part that holds the focused control, each seat, each choice setting, each pull line and each other part of a group
-  footer being a separate part of the column, so the focused control is in view. In Decisions, Tab and
-  Shift-Tab wrap inside the view. One limit remains: a row of the open Merged today bar below its visible part
-  holds the keyboard out of view.
+  footer being a separate part of the column, so the focused control is in view.
 - No all-caps labels, eyebrows or arrow suffixes, no middle dots but the shared header's two, and no monospace beyond what this section
   names.
 

@@ -123,6 +123,10 @@ const railSections = (items) => [
 // A section's cards by repository, the repositories in order of first appearance.
 const byRepository = (items) => [...new Set(items.map((item) => item.repository))]
   .map((repository) => items.filter((item) => item.repository === repository));
+// What sets a part of the rail apart from the one before, over the 8 between rows: 12 before a group, and a line with 12 on
+// either side before another repository or list.
+const railGroup = (el) => el.mt(4);
+const railRule = (t) => (el) => railGroup(el).pt(12).border_t(1).border_color(t.border);
 // The rail's cards in drawn order, its sections one after the other.
 const railOrder = (items) => railSections(items).flatMap(([, group]) => byRepository(group).flat());
 // Whether another computer holds the card, which the queue says only of a merge or a question. One whose computer has no
@@ -908,7 +912,7 @@ const readingBlock = (t, label, children, advice = false) => v_flex().w_full().f
 // A merge's decision card as the reading column's blocks: what changed, why it waited, the recommendation and the rest, or,
 // where what changed cannot be told from the rest or either part is absent or unusable, the whole card under one label. A
 // part carried as plain text is drawn line by line under its note, and so is a card that could not be split, since
-// nothing says it holds no image or HTML.
+// nothing says it holds no image or HTML. Each block is a part of the reading column, keyed by its label.
 function mergeBlocks(t, merge) {
   const { key, changed, rest } = merge;
   const [reason, recommendation] = [textOf(merge.reason), textOf(merge.recommendation)];
@@ -918,11 +922,12 @@ function mergeBlocks(t, merge) {
   const split = isReadOr(changed, isDrawable) && isDrawable(rest);
   const whole = !split || isUnreadField(changed);
   const card = split ? rest : merge.decisionCard && { plain: merge.decisionCard };
+  const block = (label, children, advice = false) => [label, readingBlock(t, label, children, advice)];
   return [
-    ...(whole ? (card ? [readingBlock(t, "Decision card", text("card", card))] : []) : [readingBlock(t, "What changed", text("changed", changed))]),
-    readingBlock(t, "Why it waited", [reason ? div().child(reason) : mutedLine(t, "Reason not recorded")]),
-    readingBlock(t, "Recommendation", [recommendation ? div().child(recommendation) : mutedLine(t, "Recommendation not recorded")], true),
-    ...(!whole && rest ? [readingBlock(t, "Rest of the decision card", text("rest", rest))] : []),
+    ...(whole ? (card ? [block("Decision card", text("card", card))] : []) : [block("What changed", text("changed", changed))]),
+    block("Why it waited", [reason ? div().child(reason) : mutedLine(t, "Reason not recorded")]),
+    block("Recommendation", [recommendation ? div().child(recommendation) : mutedLine(t, "Recommendation not recorded")], true),
+    ...(!whole && rest ? [block("Rest of the decision card", text("rest", rest))] : []),
   ];
 }
 
@@ -1929,6 +1934,14 @@ export default class Queue extends View {
     // The view's scroll handle, which the Settings column and the Decisions project list track, brings a row into view: Herdr's scroll does not follow the
     // keyboard, so a row asks for itself when Tab moves it.
     this.scroll = ScrollHandle.new();
+    // The five Decisions areas that hold controls and scroll, each with a handle of its own, since a handle brings only a
+    // direct child of its area into view; and `shown`, which `showTop` keeps for the reading column, the footer and the
+    // proof: what the area showed when last drawn, null where it was not drawn.
+    /** @type {Record<string, { scroll: Handle, shown: string | null }>} */
+    this.areas = Object.fromEntries(["rail", "reading", "footer", "proof", "merged"].map((name) => [name, { scroll: ScrollHandle.new(), shown: null }]));
+    // The key of the rail card that j or k selected and the next draw brings into view, or null.
+    /** @type {string | null} */
+    this.railSought = null;
     // Whether the Inbox's Handled today line is open on its rows.
     this.handledOpen = false;
     // Whether the Board's Coordinator controls are open, which lasts only for this opening; they start open where Close in
@@ -2297,15 +2310,15 @@ export default class Queue extends View {
       if (repeated.size > 0) {
         cache = { ...cache, items, problems: [...cache.problems, ...[...repeated].map((key) => `${key} appears more than once in the read; only its first copy is drawn`)] };
       }
-      const before = this.state.kind === "read" ? this.state.cache.items : [];
-      if (!this.projectRows(cache).some(({ repository }) => repository === this.project)) this.project = null;
-      // A read that drops the selected card selects the card now in its place, else the last.
-      if (this.view === "decisions") this.selected = this.selectedItem(before, cache.items)?.key ?? null;
-      if (this.view !== "panel") this.syncItems(cache.items, problemTexts(cache).length === 0, readStart(cache) ?? Infinity);
+      const before = this.cachedItems();
+      this.keepPlace(() => {
+        if (!this.projectRows(cache).some(({ repository }) => repository === this.project)) this.project = null;
+        if (this.view !== "panel") this.syncItems(cache.items, problemTexts(cache).length === 0, readStart(cache) ?? Infinity);
+        this.state = { kind: "read", cache };
+      });
       const listed = new Set((Array.isArray(cache.boards) ? cache.boards : []).filter(isProject)
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
       for (const key of this.outcomes.keys()) if (!listed.has(key)) this.outcomes.delete(key);
-      this.state = { kind: "read", cache };
       // A Board write's line stays until a read lands begun after the write's end, or begun in its millisecond where that
       // read is this copy's own one the write asked for, or a later one.
       const began = readStart(cache);
@@ -3009,6 +3022,7 @@ export default class Queue extends View {
     this.running.set(item.key, label);
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
+    this.takeKeyboard();
     cx.notify();
     cx.spawn(async (cx) => {
       const { code, failure, stdout } = await this.run(...args);
@@ -3019,7 +3033,7 @@ export default class Queue extends View {
       if (cause !== null) this.failures.set(item.key, `${label} failed: ${cause}`);
       else if (command === "undo") this.unmark(item, cx);
       else if (command === "answer-menu") {
-        this.sent.add(item.askId);
+        this.keepPlace(() => this.sent.add(item.askId));
         if (this.view === "panel") this.readAsks(cx);
         else this.refresh(cx);
       } else if (action === "pick") {
@@ -3052,6 +3066,7 @@ export default class Queue extends View {
       ...(question === undefined ? [] : [question.terminal, question.askId])];
     this.running.set(item.key, RELEASE_LABEL);
     this.failures.delete(item.key);
+    this.takeKeyboard();
     cx.notify();
     cx.spawn(async (cx) => {
       const { code, failure, stdout } = await this.run(...args);
@@ -3085,11 +3100,12 @@ export default class Queue extends View {
   }
 
   // A written receipt also holds its action and the record that action's Undo hands back, "" where the queue printed none; a
-  // Show me first card's holds its `fence`.
+  // Show me first card's holds its `fence`. A `local` one is its own press, which runs no command.
   mark(item, receipt, local, cx, written = {}) {
-    this.store(HANDLED, versioned(item), { at: new Date().toISOString(), receipt, local, ...written, item: receiptItem(item, this.cardTitle(item)), confirmed: false });
+    this.keepPlace(() => this.store(HANDLED, versioned(item), { at: new Date().toISOString(), receipt, local, ...written, item: receiptItem(item, this.cardTitle(item)), confirmed: false }));
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
+    if (local) this.takeKeyboard();
     if (this.boardReturn?.key === item.key) {
       this.boardReturn?.handle.release();
       this.boardReturn = null;
@@ -3099,7 +3115,7 @@ export default class Queue extends View {
   }
 
   unmark(item, cx) {
-    this.unstore(HANDLED, versioned(item));
+    this.keepPlace(() => this.unstore(HANDLED, versioned(item)));
     this.keepFocusInSheet(item);
     cx.notify();
   }
@@ -3419,7 +3435,8 @@ export default class Queue extends View {
   }
 
   // A press of Tab or Shift+Tab in the Settings view, Decisions or the Lightbox: moves inside the trap, then dispatches the
-  // reveal, which in Settings the row holding the keyboard handles by scrolling itself into view, and stops the press there.
+  // reveal, which in Settings and Decisions the part of a scroll area holding the keyboard handles by scrolling itself into
+  // view, and stops the press there.
   tabIn(backward, cx) {
     const settings = this.view === "settings";
     this.moveInTrap(backward, { container: settings ? this.settingsFocus : this.focusHandle, first: this.trapFirst, end: this.trapEnd });
@@ -3440,12 +3457,31 @@ export default class Queue extends View {
     return div().id(id).track_focus(this.trapEnd).tab_stop(true);
   }
 
-  // The reveal handler of the row at `index` of the scroll area the view's handle tracks.
-  revealRow(index) {
+  // The reveal handler of the row at `index` of the scroll area the handle `scroll` tracks.
+  revealRow(scroll, index) {
     return (_action, cx) => {
-      this.scroll.scroll_to_item(index);
+      scroll.scroll_to_item(index);
       cx.notify();
     };
+  }
+
+  // `area` drawn as the Decisions area `name` over its `parts`, each `[key, part, apart]`: a key named for what the part
+  // holds, since Herdr drops the keyboard from an element whose id changes, and what sets it apart from the part before,
+  // if anything does beyond the area's gap.
+  scrollArea(area, name, parts) {
+    const { scroll } = this.areas[name];
+    return area.track_scroll(scroll).children(parts.map(([key, part, apart], index) => div().id(`fabraik-queue-${name}-part:${key}`)
+      .w_full().flex_none().when(index > 0 && apart !== undefined, apart).on_action(REVEAL, this.revealRow(scroll, index)).child(part)));
+  }
+
+  // Asks for the top of the Decisions area `name` where it shows another thing than when last drawn, since its handle keeps
+  // its place from one to the next; `shown` is null where the area is not drawn. Called once its content is built, so that a
+  // draw that fails changes nothing.
+  showTop(name, shown) {
+    const area = this.areas[name];
+    if (area.shown === shown) return;
+    area.shown = shown;
+    if (shown !== null) area.scroll.scroll_to_item(0);
   }
 
   // Closes this copy's overlay, or, in Settings opened from a Board, replaces it with that Board, its Coordinator controls
@@ -3487,6 +3523,14 @@ export default class Queue extends View {
   // the keyboard as its press starts.
   takeKeyboardInSettings() {
     this.settingsFocus.focus();
+  }
+
+  // Gives the Decisions view the keyboard as a press starts that disables or removes its own control, and where the shown
+  // card gives way to another: Herdr would hand it to the terminal behind the overlay, which would take what the owner
+  // types next. An open sheet, Lightbox or project list keeps it.
+  takeKeyboard() {
+    if (this.view !== "decisions" || this.sheetOpen || this.shotReturn?.open || this.projectsOpen) return;
+    this.focusHandle.focus();
   }
 
   // The versioned keys of the queue items of the card the sheet shows.
@@ -3634,25 +3678,49 @@ export default class Queue extends View {
     if (this.handledListed) return;
     const { items } = this.state.cache;
     const cards = this.railCards(items).flat();
-    const next = cards[Math.min(Math.max(cards.indexOf(this.selectedItem(items)) + by, 0), cards.length - 1)];
+    const shown = this.selectedItem(items);
+    const next = cards[Math.min(Math.max(cards.indexOf(shown) + by, 0), cards.length - 1)];
     if (next === undefined) return;
+    if (next !== shown) this.takeKeyboard();
     this.selected = next.key;
+    this.railSought = next.key;
     cx.notify();
   }
 
-  // The card the Decisions view selects among `items`: the one `this.selected` names while the rail still holds it in `next`,
-  // a read about to replace `items`; else the waiting card at its rail position, counting the waiting cards before it, else
-  // the last; the first waiting card where none is named. A parked card is selected only by name.
-  selectedItem(items, next = items) {
-    const [waiting, parked] = this.railCards(next);
-    const among = (cards) => {
-      const kept = new Set(cards.map((item) => item.key));
-      return (item) => kept.has(item.key) && !this.answeredAsk(item);
-    };
-    const order = [...railOrder(items.filter((item) => !isParked(item))), ...items.filter(isParked)];
+  // The card the Decisions view selects among `items`: the one `this.selected` names while the rail holds it; else, as under
+  // another project's filter, the waiting card at its rail position, counting the waiting cards before it, else the last; the
+  // first waiting card where none is named. A parked card is selected only by name.
+  selectedItem(items) {
+    const [waiting, parked] = this.railCards(items);
+    const named = [...waiting, ...parked].find((item) => item.key === this.selected);
+    if (named !== undefined) return named;
+    const open = this.waitingItems(items);
+    const counted = items.filter((item) => item.key === this.selected || open.includes(item));
+    const order = [...railOrder(counted.filter((item) => !isParked(item))), ...counted.filter(isParked)];
     const at = order.findIndex((item) => item.key === this.selected);
-    if (at !== -1 && among([...waiting, ...parked])(order[at])) return order[at];
-    return waiting[at === -1 ? 0 : order.slice(0, at).filter(among(waiting)).length] ?? waiting.at(-1);
+    return waiting[at === -1 ? 0 : order.slice(0, at).filter((item) => waiting.includes(item)).length] ?? waiting.at(-1);
+  }
+
+  // Runs `change`, which may take the shown Decisions card from the rail. That card stays selected while the rail holds it;
+  // else the waiting card the rail then draws in its place is, or the last, as for a parked one, and the view takes the
+  // keyboard, since the shown card's controls go with it.
+  keepPlace(change) {
+    if (this.view !== "decisions") {
+      change();
+      return;
+    }
+    const before = this.cachedItems();
+    const shown = this.selectedItem(before);
+    const place = this.railCards(before)[0].indexOf(shown);
+    change();
+    const items = this.cachedItems();
+    const [waiting, parked] = this.railCards(items);
+    if (shown === undefined) this.selected = this.selectedItem(items)?.key ?? null;
+    else if ([...waiting, ...parked].some((item) => item.key === shown.key)) this.selected = shown.key;
+    else {
+      this.selected = (waiting[place] ?? waiting.at(-1))?.key ?? null;
+      this.takeKeyboard();
+    }
   }
 
   // Whether the Decisions view's own controls lie beneath the open sheet, which holds none of them, so that each takes no
@@ -3804,13 +3872,13 @@ export default class Queue extends View {
     if (item.delivery === "undelivered") {
       const words = item.words === undefined ? "" : ` Your answer: ${item.words}.`;
       const problem = problemLine(t, `Not delivered: ${item.cause}.${words} Answer in the ${session}'s tab or send again.`);
-      if (!item.answerable) return { lines: [problem], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
+      if (!item.answerable) return { lines: [["undelivered", problem]], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
       const again = this.menuResponses({ ...item, delivery: undefined }, t, local, fromSheet);
-      return { ...again, lines: [problem, ...again.lines] };
+      return { ...again, lines: [["undelivered", problem], ...again.lines] };
     }
-    if (HELD_RECEIPTS.has(item.delivery)) return { lines: [mutedLine(t, HELD_RECEIPTS.get(item.delivery))], buttons: [] };
+    if (HELD_RECEIPTS.has(item.delivery)) return { lines: [["sent", mutedLine(t, HELD_RECEIPTS.get(item.delivery))]], buttons: [] };
     if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
-      return { lines: [mutedLine(t, sentReceipt(item))], buttons: [] };
+      return { lines: [["sent", mutedLine(t, sentReceipt(item))]], buttons: [] };
     }
     if (!item.answerable) return { lines: [], buttons: [] };
     const released = this.releasedBy(item);
@@ -3822,7 +3890,7 @@ export default class Queue extends View {
       ? undefined : (preferred ?? form[0].options[0]).label;
     const recipient = menuRecipient(item);
     const refusals = [...new Set(form.flatMap((q) => q.options.map((option) => unrecordable(item, option.label))).filter((cause) => cause !== undefined))]
-      .map((cause) => mutedLine(t, `${CANNOT_RECORD}${cause}`));
+      .map((cause) => [`unrecordable:${cause}`, mutedLine(t, `${CANNOT_RECORD}${cause}`)]);
     const choice = ({ label }, index) => {
       const off = unrecordable(item, label) !== undefined;
       return this.response(t, item, `choice-${index}`, label,
@@ -3833,7 +3901,7 @@ export default class Queue extends View {
       if (!askedAbout(merge, item)) {
         const why = item.versionUnread !== undefined ? `${MENU_VERSION_UNREAD}: ${item.versionUnread}` : merge ? MENU_OTHER_VERSION : undefined;
         return {
-          lines: [...refusals, ...(why === undefined ? [] : [mutedLine(t, why)])],
+          lines: [...refusals, ...(why === undefined ? [] : [["version", mutedLine(t, why)]])],
           buttons: [
             ...(isSimple(item) ? form[0].options.flatMap((option, index) => (option.label === DELIVER_APPROVE ? [] : [choice(option, index)])) : []),
             ...this.readInDecisions(t, item),
@@ -3849,16 +3917,16 @@ export default class Queue extends View {
         this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx)), true, !complete);
       const asideToo = this.view === "decisions" && isMarkerQuestion(item);
       return {
-        lines: [...refusals, ...form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)),
-          ...(asideToo ? [mutedLine(t, RELEASE_AT_BOARD)] : [])],
+        lines: [...refusals, ...form.map((q, index) => [`question:${index}`, this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)]),
+          ...(asideToo ? [["release", mutedLine(t, RELEASE_AT_BOARD)]] : [])],
         buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading,
           ...(asideToo ? [this.asideButton(t, item, this.fenceOf(item, shown))] : [])],
       };
     }
     const label = `Other answer for ${recipient}`;
-    if (this.view !== "panel") return { lines: [...refusals, div().child(label), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
+    if (this.view !== "panel") return { lines: [...refusals, ["label", div().child(label)], ["answer", this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))]], buttons: form[0].options.map(choice) };
     // The Inbox draws a single question's choices as tiles in the card's body, and its visible label muted.
-    const lines = [...refusals, mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))];
+    const lines = [...refusals, ["label", mutedLine(t, label).text_size(11.5)], ["answer", this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))]];
     if (item.kind !== "question" || isDeliver(item)) return { lines, buttons: form[0].options.map(choice) };
     return { lines, buttons: reading, tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
   }
@@ -3950,8 +4018,8 @@ export default class Queue extends View {
     const written = this.fenceOf(item, merge);
     return {
       lines: [
-        off ?? commitLine(t, [["Releases only if the job is still at ", merge.head], [" Later repairs merge without asking again."]]),
-        ...(asks ? [] : [mutedLine(t, NO_NOTE_LINE).text_size(11)]),
+        ["release", off ?? commitLine(t, [["Releases only if the job is still at ", merge.head], [" Later repairs merge without asking again."]])],
+        ...(asks ? [] : [["no-note", mutedLine(t, NO_NOTE_LINE).text_size(11)]]),
       ],
       buttons: [
         this.response(t, item, "release", RELEASE_LABEL, this.itemAction(false, (_event, cx) => this.release(item, merge, written, cx)),
@@ -3960,13 +4028,13 @@ export default class Queue extends View {
           false, !asks, releaseButton(ink(t, t.blocked))),
         this.asideButton(t, item, written),
       ],
-      tail: asks ? [v_flex().w_full().gap(4).child(div().text_size(12).child(NOTE_LABEL))
-        .child(h_flex().w_full().child(this.answerInput(t, menuDraftKey(item, 0), NOTE_LABEL, false).min_h(30).bg(t.canvas)))] : [],
+      tail: asks ? [["note", v_flex().w_full().gap(4).child(div().text_size(12).child(NOTE_LABEL))
+        .child(h_flex().w_full().child(this.answerInput(t, menuDraftKey(item, 0), NOTE_LABEL, false).min_h(30).bg(t.canvas)))]] : [],
     };
   }
 
   // The lines and buttons that answer an item, and what follows its buttons; the solid button is its main answer and comes
-  // first.
+  // first. Each line, and what follows, is a part `[role, element]`, its role distinct within the item.
   responses(item, t, fromSheet = false) {
     const local = (name, label, receipt, solid = false) => this.response(t, item, name, label,
       this.itemAction(fromSheet, (_event, cx) => this.mark(item, receipt, true, cx)), solid);
@@ -3974,33 +4042,33 @@ export default class Queue extends View {
       this.itemAction(fromSheet, (_event, cx) => this.press(item, label, args, receipt, cx)), solid);
     const act = (action) => ["act", item.key, action, item.version];
     if (item.category === "menu") return this.menuResponses(item, t, local, fromSheet);
-    if (this.askFor(item) !== undefined) return { lines: [mutedLine(t, MERGE_AT_MENU)], buttons: [] };
+    if (this.askFor(item) !== undefined) return { lines: [["merge-at-menu", mutedLine(t, MERGE_AT_MENU)]], buttons: [] };
     const released = this.releasedBy(item);
     if (released !== undefined) return this.releaseResponses(item, released, t);
     if (item.category === "merge" && item.column === "In review") {
-      return { lines: [mutedLine(t, item.missing === undefined ? SHOW_FIRST_AT_BOARD : UNREAD_VERSION_LINE)], buttons: [] };
+      return { lines: [["release", mutedLine(t, item.missing === undefined ? SHOW_FIRST_AT_BOARD : UNREAD_VERSION_LINE)]], buttons: [] };
     }
     if (item.category === "merge") {
       const lines = item.missing === undefined
-        ? [this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet), mutedLine(t, CARRY_LINE)]
-        : [mutedLine(t, UNREAD_VERSION_LINE)];
+        ? [["answer", this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)], ["carry", mutedLine(t, CARRY_LINE)]]
+        : [["version", mutedLine(t, UNREAD_VERSION_LINE)]];
       return { lines, buttons: [written("park", "Put aside", act("park"), RECEIPTS.park)] };
     }
     if (item.category === "question" && item.answerable) {
       return {
-        lines: [...(this.replaced.has(item.key) ? [mutedLine(t, REPLACED_LINE)] : []), this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)],
+        lines: [...(this.replaced.has(item.key) ? [["replaced", mutedLine(t, REPLACED_LINE)]] : []), ["answer", this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)]],
         buttons: [],
       };
     }
-    if (item.category === "question") return { lines: [mutedLine(t, heldLine(item.heldOn))], buttons: [] };
+    if (item.category === "question") return { lines: [["held", mutedLine(t, heldLine(item.heldOn))]], buttons: [] };
     if (isRetro(item)) {
       const making = ({ n }) => this.picks.has(`${item.key}#${n}`);
       const unmade = item.proposals.filter((draft) => draft.card === undefined);
       return {
         lines: [
           ...item.proposals.filter((draft) => draft.card !== undefined)
-            .map(({ n, card }) => mutedLine(t, `Proposal ${n} is now ${folderName(card.repository)} card ${card.number}`)),
-          ...unmade.filter(making).map(({ n }) => mutedLine(t, `Proposal ${n} is being made a card${NEXT_READ}`)),
+            .map(({ n, card }) => [`proposal:${n}`, mutedLine(t, `Proposal ${n} is now ${folderName(card.repository)} card ${card.number}`)]),
+          ...unmade.filter(making).map(({ n }) => [`proposal:${n}`, mutedLine(t, `Proposal ${n} is being made a card${NEXT_READ}`)]),
         ],
         buttons: [
           ...unmade.filter((draft) => !making(draft)).map(({ n, title }) => written(`pick-${n}`, `Make proposal ${n} a card`, [...act("pick"), String(n)], null)
@@ -4012,7 +4080,7 @@ export default class Queue extends View {
     if (item.category === "suggested") {
       const { accept } = suggestedChoices(item);
       return {
-        lines: accept ? [] : [mutedLine(t, NO_SCOPE_LINE)],
+        lines: accept ? [] : [["no-scope", mutedLine(t, NO_SCOPE_LINE)]],
         buttons: [...(accept ? [written("keep", "Accept card", act("keep"), RECEIPTS.keep, true)] : []), written("drop", "Reject", act("drop"), RECEIPTS.drop)],
       };
     }
@@ -4025,14 +4093,15 @@ export default class Queue extends View {
     return { lines: [], buttons: [] };
   }
 
+  // An item's responses as parts, its refusal line above its buttons.
   responseContent(item, t, fromSheet) {
     const { lines, buttons, tail = [] } = this.responses(item, t, fromSheet);
     if (lines.length === 0 && buttons.length === 0) return [];
     const refused = this.failures.get(item.key);
     return [
       ...lines,
-      ...(refused ? [problemLine(t, refused)] : []),
-      ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(fromSheet ? 6 : 7).children(buttons)] : []),
+      ...(refused ? [["refused", problemLine(t, refused)]] : []),
+      ...(buttons.length > 0 ? [["buttons", h_flex().flex_wrap().gap(fromSheet ? 6 : 7).children(buttons)]] : []),
       ...tail,
     ];
   }
@@ -4082,22 +4151,31 @@ export default class Queue extends View {
         : this.releasedBy(item) === undefined ? this.questionLines(t, item.questions[0]) : [div().child(item.questions[0].question)];
       const project = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository) ? `${folderName(item.repository)} ` : "";
       const column = (share, narrowest) => v_flex().flex_grow(share).flex_basis(0).min_w(narrowest).min_h(0).overflow_hidden().bg(t.canvas);
-      return h_flex().w_full().flex_1().min_h(0).items_stretch().overflow_hidden()
+      // The first part of the text and of the footer makes up, with the gap after it, the area's top padding.
+      const reading = [
+        ["top", div().h(2)],
+        ["meta", h_flex().w_full().flex_wrap().items_center().gap(6)
+          .child(roleChip(t, t[role], label))
+          .child(monoSpan(`${project}${cardRef(item)}`).text_size(11).text_color(t.muted))
+          .children(this.pullLinks(t, item))
+          .child(waitedLine(item).text_size(11).text_color(t.muted))],
+        ["title", h_flex().w_full().items_start().gap(8)
+          .child(agentMark(itemProgram(item, Array.isArray(boards) ? boards : [], this.programs?.list ?? null), t.muted, 18))
+          .child(div().flex_1().min_w(0).text_size(17).font_semibold().line_height(1.3).child(this.cardTitle(item)))],
+        ...(proved ? mergeBlocks(t, merge) : detail.length > 0 ? [["detail", readingBlock(t, null, detail)]] : []),
+        ...(asked.length > 0 ? [["question", readingBlock(t, null, asked)]] : []),
+      ];
+      const card = h_flex().w_full().flex_1().min_h(0).items_stretch().overflow_hidden()
         .child(column(42, 300).border_r(1).border_color(t.border)
-          .child(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(16).gap(14)
-            .child(h_flex().w_full().flex_none().flex_wrap().items_center().gap(6)
-              .child(roleChip(t, t[role], label))
-              .child(monoSpan(`${project}${cardRef(item)}`).text_size(11).text_color(t.muted))
-              .children(this.pullLinks(t, item))
-              .child(waitedLine(item).text_size(11).text_color(t.muted)))
-            .child(h_flex().w_full().flex_none().items_start().gap(8)
-              .child(agentMark(itemProgram(item, Array.isArray(boards) ? boards : [], this.programs?.list ?? null), t.muted, 18))
-              .child(div().flex_1().min_w(0).text_size(17).font_semibold().line_height(1.3).child(this.cardTitle(item))))
-            .children(proved ? mergeBlocks(t, merge) : detail.length > 0 ? [readingBlock(t, null, detail)] : [])
-            .children(asked.length > 0 ? [readingBlock(t, null, asked)] : []))
-          .when(responses.length > 0, (el) => el.child(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scroll()
-            .px(16).py(11).gap(8).bg(t.surface).border_t(1).border_color(t.border).children(responses))))
+          .child(this.scrollArea(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).pb(16).gap(14), "reading", reading))
+          .when(responses.length > 0, (el) => el.child(this.scrollArea(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scroll()
+            .px(16).pb(11).gap(8).bg(t.surface).border_t(1).border_color(t.border), "footer", [["top", div().h(3)], ...responses]))))
         .child(column(58, 360).children(this.proofPane(t, item, standsForMerge(item) ? this.savedMerge(item) : merge)));
+      const { tab } = /** @type {Proof} */ (this.proof);
+      this.showTop("reading", item.key);
+      this.showTop("footer", responses.length > 0 ? item.key : null);
+      this.showTop("proof", tab === "diff" ? null : `${item.key} ${tab}`);
+      return card;
     } catch (error) {
       return div().px(18).py(16).child(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
     }
@@ -4118,27 +4196,31 @@ export default class Queue extends View {
         if ((name === "log" || name === "diff") && isComplete(merge) && proof.read === null) this.readProof(proof, merge, cx);
         cx.notify();
       })).flex_none().h(28).px(10).rounded(5);
-    const content = v_flex().w_full().gap(12).text_size(13);
+    const content = this.proofContent(t, item, merge);
     return [
       h_flex().flex_none().h(40).px(14).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).children([...PROOF_TABS].map(tab)),
-      // Each tab scrolls by itself, so a tab opens at its top. The diff scrolls inside its own area, both ways.
+      // The diff scrolls inside its own area, both ways. Another tab's first part makes up, with the gap after it, the area's
+      // top padding, and measures the width its parts have.
       v_flex().id(`fabraik-queue-proof:${item.key}`).flex_1().min_h(0).child(proof.tab === "diff"
-        ? content.flex_1().min_h(0).px(16).py(14).children(this.proofContent(t, item, merge))
-        : v_flex().id(`fabraik-queue-proof-${proof.tab}:${item.key}:scroll`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(14)
-          .child(content.flex_none().on_size_change(({ width }, cx) => { if (width !== this.proofWidth) { this.proofWidth = width; cx.notify(); } })
-            .children(this.proofContent(t, item, merge)))),
+        ? v_flex().w_full().flex_1().min_h(0).px(16).py(14).gap(12).text_size(13).children(content.map(([, part]) => part))
+        : this.scrollArea(v_flex().id(`fabraik-queue-proof-${proof.tab}:${item.key}:scroll`).flex_1().min_h(0).overflow_y_scrollbar()
+          .px(16).pb(14).gap(12).text_size(13), "proof", [
+          ["top", div().w_full().h(2).on_size_change(({ width }, cx) => { if (width !== this.proofWidth) { this.proofWidth = width; cx.notify(); } })],
+          ...content,
+        ])),
     ];
   }
 
+  // The current tab's parts, each `[key, element]`.
   proofContent(t, item, merge) {
     const { tab } = /** @type {Proof} */ (this.proof);
     const subject = PROOF_TABS.get(tab)?.subject;
-    if (merge === undefined) return [mutedLine(t, "This card has no saved proof")];
-    if (merge.missing) return [problemLine(t, `${subject} not read: ${merge.missing.fact}`)];
+    if (merge === undefined) return [["unread", mutedLine(t, "This card has no saved proof")]];
+    if (merge.missing) return [["unread", problemLine(t, `${subject} not read: ${merge.missing.fact}`)]];
     if (tab === "shots") return this.proofShots(t, item, merge);
     if (tab === "pairs") return this.proofPairs(t, item, merge);
     if (tab === "log") {
-      return [v_flex().w_full().gap(4).children(checkLines(merge.decisionCard).map((line) => div().child(line))),
+      return [["checks", v_flex().w_full().gap(4).children(checkLines(merge.decisionCard).map((line) => div().child(line)))],
         ...this.proofPart(t, item, merge, subject, "receipts", ({ text }) => evidence(text).w_full().min_w(0))];
     }
     const colours = { added: ink(t, t.done), removed: ink(t, t.blocked), hunk: ink(t, t.accent), plain: t.muted };
@@ -4150,7 +4232,7 @@ export default class Queue extends View {
   // The Screenshots tab: the chosen screenshot, else the first that can be drawn, over its own What to look at, then the
   // whole strip, where a press only chooses.
   proofShots(t, item, merge) {
-    if (merge.visual === "none") return [mutedLine(t, "This job says it has no visual change")];
+    if (merge.visual === "none") return [["none", mutedLine(t, "This job says it has no visual change")]];
     const proof = /** @type {Proof} */ (this.proof);
     const shots = shotsOf(merge);
     const at = proof.at ?? shots.findIndex(({ path }) => isStoredShot(path));
@@ -4169,58 +4251,58 @@ export default class Queue extends View {
     };
     return [
       ...(at === -1 ? [] : [
-        v_flex().w_full().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
+        ["frame", v_flex().w_full().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
           .child(h_flex().w_full().flex_none().h(39).px(12).gap(8).items_center().justify_between().bg(t.surface).border_b(1).border_color(t.border)
             .child(div().text_size(12).font_semibold().child(`Screenshot ${at + 1} of ${shots.length}`))
             .child(this.returnsHere(controlButton(t, enlargeId, "Enlarge",
               this.itemAction(false, (_event, cx) => this.openLightbox(enlargeId, shots, at, cx))).border_color(t.muted).text_size(12), enlargeId)))
           // The stage's outline and padding and the press's own outline stand beside the picture.
           .child(div().w_full().p(12).child(this.enlargeShot(t, `fabraik-queue-shot:${item.key}:preview`, shots, at, false,
-            sizedShot(width === null ? null : width - 28)))),
-        isText(note) ? readingBlock(t, "What to look at", [div().child(note)]) : mutedLine(t, "What to look at: not recorded"),
+            sizedShot(width === null ? null : width - 28))))],
+        ["note", isText(note) ? readingBlock(t, "What to look at", [div().child(note)]) : mutedLine(t, "What to look at: not recorded")],
       ]),
-      h_flex().w_full().flex_none().flex_wrap().items_start().gap(8).children(shots.map(thumbnail)),
+      ["strip", h_flex().w_full().flex_none().flex_wrap().items_start().gap(8).children(shots.map(thumbnail))],
     ];
   }
 
   // The Before & after tab: each pair its label over its two screenshots, side by side, or the line saying it cannot be read.
   proofPairs(t, item, merge) {
     const pairs = Array.isArray(merge.pairs) ? merge.pairs : [];
-    if (pairs.length === 0) return [mutedLine(t, "Before and after pairs not recorded")];
+    if (pairs.length === 0) return [["none", mutedLine(t, "Before and after pairs not recorded")]];
     const shots = shotsOf(merge);
     const half = this.proofWidth === null ? null : Math.floor((this.proofWidth / zoomOf() - 8) / 2) - 2;
+    // A version's pairs never change, so a pair's place among them names it.
     return pairs.map((pair, index) => {
-      if (!isPair(pair)) return problemLine(t, "This pair cannot be read");
+      if (!isPair(pair)) return [`pair:${index}`, problemLine(t, "This pair cannot be read")];
       const side = (name, at) => v_flex().flex_1().flex_basis(0).min_w(0).gap(4).child(mutedLine(t, name).text_size(11).font_semibold())
         .child(this.enlargeShot(t, `fabraik-queue-pair:${item.key}:${index}:${name}`, shots, at, false, sizedShot(half)));
-      return v_flex().w_full().flex_none().gap(8).child(div().font_semibold().child(pair.label))
-        .child(h_flex().w_full().items_start().gap(8).child(side("Before", pair.before)).child(side("After", pair.after)));
+      return [`pair:${index}`, v_flex().w_full().flex_none().gap(8).child(div().font_semibold().child(pair.label))
+        .child(h_flex().w_full().items_start().gap(8).child(side("Before", pair.before)).child(side("After", pair.after)))];
     });
   }
 
-  // One part of the proof read, `receipts` or `diff`, drawn by `draw`, with how much of it is shown where it was cut; or
+  // The parts of one half of the proof read, `receipts` or `diff`, drawn by `draw`, with how much of it is shown where it was cut; or
   // that it is being read, that none is recorded, or why it was not read, with Try again where another run can help.
   proofPart(t, item, merge, subject, name, draw) {
-    if (!isComplete(merge)) return [problemLine(t, `${subject} not read: the saved queue does not name its version`)];
+    if (!isComplete(merge)) return [["unread", problemLine(t, `${subject} not read: the saved queue does not name its version`)]];
     const proof = /** @type {Proof} */ (this.proof);
     const read = proof.read;
-    if (read === null || read.reading) return [mutedLine(t, "Reading")];
+    if (read === null || read.reading) return [["reading", mutedLine(t, "Reading")]];
     const part = read.failure === undefined ? read[name] : { unread: read.failure };
-    if (name === "receipts" && part.unread === NO_RECEIPTS) return [mutedLine(t, "Test receipts not recorded")];
+    if (name === "receipts" && part.unread === NO_RECEIPTS) return [["none", mutedLine(t, "Test receipts not recorded")]];
     if (part.unread !== undefined) {
       const again = this.itemAction(false, (_event, cx) => {
-        // The press takes its own button away, so the view takes the keyboard.
-        this.focusHandle.focus();
+        this.takeKeyboard();
         this.readProof(proof, merge, cx);
       });
-      return [problemLine(t, `${subject} not read: ${part.unread}`),
-        h_flex().flex_none().child(controlButton(t, `fabraik-queue-proof-again:${item.key}:${name}`, "Try again", again).border_color(t.muted))];
+      return [["unread", problemLine(t, `${subject} not read: ${part.unread}`)],
+        ["again", h_flex().flex_none().child(controlButton(t, `fabraik-queue-proof-again:${item.key}:${name}`, "Try again", again).border_color(t.muted))]];
     }
     const pulls = this.pullsOf(item);
     const linked = pulls !== null && pulls.safe && pulls.pulls.length > 0;
     return [
-      ...(part.shown < part.lines ? [mutedLine(t, `First ${thousands(part.shown)} of ${thousands(part.lines)} lines shown.${linked ? " Open the pull request for the rest." : ""}`).flex_none()] : []),
-      draw(part),
+      ...(part.shown < part.lines ? [["cut", mutedLine(t, `First ${thousands(part.shown)} of ${thousands(part.lines)} lines shown.${linked ? " Open the pull request for the rest." : ""}`).flex_none()]] : []),
+      [name, draw(part)],
     ];
   }
 
@@ -4338,9 +4420,12 @@ export default class Queue extends View {
     // A question names its project as a merge does, so that receipts of several projects are not ambiguous.
     const reference = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository)
       ? `${folderName(item.repository)} ${cardRef(item)}` : cardRef(item);
-    const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => (mark.local
-      ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx))),
-    false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${reference}`);
+    const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => {
+      if (mark.local) {
+        this.takeKeyboard();
+        this.unmark(item, cx);
+      } else this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx);
+    }), false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${reference}`);
     if (panel) {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
         .child(h_flex().w_full().items_center().gap(6)
@@ -4454,8 +4539,8 @@ export default class Queue extends View {
       .child(stampLine("Read", cache.refreshedAt).flex_none().text_size(11).text_color(t.muted))
       .when(digest.length > 0, (el) => el.child(controlButton(t, "fabraik-queue-clear", "Clear (c)",
         inert ? null : (_event, cx) => this.clear(cx), false, t.muted).flex_none()));
-    return [line, ...(open ? [v_flex().id("fabraik-queue-merged-lines").flex_none().max_h("40%").overflow_y_scroll()
-      .px(14).pb(8).gap(4).bg(t.surface).children(merges.map((entry) => opener(entry, true)))] : [])];
+    return [line, ...(open ? [this.scrollArea(v_flex().id("fabraik-queue-merged-lines").flex_none().max_h("40%").overflow_y_scroll()
+      .px(14).pb(8).gap(4).bg(t.surface), "merged", merges.map((entry) => [`${entry.repository}@${entry.merge.sha}`, opener(entry, true)]))] : [])];
   }
 
   body(t) {
@@ -4531,17 +4616,22 @@ export default class Queue extends View {
     const handled = this.handledLists(items, t);
     const selected = this.selectedItem(items);
     const notes = [...problemTexts(cache).map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t), ...this.storeNotices(t, HANDLED, FAILURES)];
-    const failed = [...this.stored(FAILURES).good].map(([key, record]) => this.deliveryFailure(t, key, record));
+    const parts = [
+      ...[...this.stored(FAILURES).good].map(([key, record]) => [`failure:${key}`, this.deliveryFailure(t, key, record), railGroup]),
+      ...(this.handledListed ? this.handledCards(t, handled) : this.waitingCards(t, items, selected)),
+    ];
     const rail = v_flex().w(310).min_w(240).flex_shrink(1).min_h(0).bg(t.surface).border_r(1).border_color(t.border)
       .child(v_flex().flex_none().px(10).pt(10).pb(8).gap(8)
         .child(this.railSwitch(t, this.waitingCount(cache), handled.today.length))
         .when(!this.handledListed, (el) => el.child(this.projectSelect(t, cache))))
-      .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(12)
-        .children(failed).children(this.handledListed ? this.handledCards(t, handled) : this.waitingCards(t, items, selected)));
+      .child(this.scrollArea(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(8), "rail", parts));
     const pane = v_flex().flex_1().min_w(660).min_h(0)
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).bg(t.canvas)
         .child(selected === undefined ? v_flex().w_full().max_w(760).mx_auto().px(24).py(20).children(this.nothingWaits(t, cache, handled.today.length))
           : this.fullCard(selected, t)));
+    const sought = this.railSought === null ? -1 : parts.findIndex(([key]) => key === `card:${this.railSought}`);
+    if (sought !== -1) this.areas.rail.scroll.scroll_to_item(sought);
+    this.railSought = null;
     return [v_flex().flex_1().min_h(0)
       .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
       .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scroll().child(rail).child(pane))
@@ -4665,21 +4755,22 @@ export default class Queue extends View {
       .child(Popup.new("fabraik-queue-project-popup", trigger).anchor("top_left").when(open, (el) => el.content(list())));
   }
 
-  // The rail's waiting cards: each section's label, then its cards under their repository's name, a line between
+  // The rail's waiting cards as its parts: each section's label, then its cards under their repository's name, a line between
   // repositories; and, below a dashed line, the parked ones.
   waitingCards(t, items, selected) {
     const [waiting, parked] = this.railCards(items);
     const label = (text) => div().text_size(10.5).font_bold().text_color(t.muted).child(text);
-    const cards = (group) => group.map((item) => this.isolated(t, item, () => this.railRow(t, item, item === selected)));
-    const repository = (group, index) => v_flex().gap(8).when(index > 0, (el) => el.pt(12).border_t(1).border_color(t.border))
-      .child(div().text_size(11.5).font_semibold().text_color(t.muted)
-        .child(isText(group[0].repository) ? folderName(group[0].repository) : PROJECT_UNREAD))
-      .children(cards(group));
+    const cards = (group) => group.map((item) => [`card:${item.key}`, this.isolated(t, item, () => this.railRow(t, item, item === selected))]);
+    const repository = (section, group, index) => [
+      [`repository:${section}:${group[0].repository}`, div().text_size(11.5).font_semibold().text_color(t.muted)
+        .child(isText(group[0].repository) ? folderName(group[0].repository) : PROJECT_UNREAD), index > 0 ? railRule(t) : railGroup],
+      ...cards(group),
+    ];
     return [
       ...railSections(waiting).filter(([, group]) => group.length > 0)
-        .map(([name, group]) => v_flex().gap(12).child(label(name)).children(byRepository(group).map(repository))),
-      ...(parked.length === 0 ? [] : [v_flex().gap(8).pt(12).border_t(1).border_dashed().border_color(t.border)
-        .child(label(`Parked (${parked.length})`)).children(cards(parked))]),
+        .flatMap(([name, group]) => [[`section:${name}`, label(name), railGroup],
+          ...byRepository(group).flatMap((held, index) => repository(name, held, index))]),
+      ...(parked.length === 0 ? [] : [["parked", label(`Parked (${parked.length})`), (el) => railRule(t)(el).border_dashed()], ...cards(parked)]),
     ];
   }
 
@@ -4711,17 +4802,17 @@ export default class Queue extends View {
 
   // The receipts the rail lists, newest first: `today`'s, the cards the owner handled today and the read's answered
   // questions whose answer ended today or has no recorded end, and `earlier`'s, the cards handled on an earlier day that
-  // still keep a card of the read out of Waiting, so that none stays hidden with no word.
+  // still keep a card of the read out of Waiting, so that none stays hidden with no word. Each receipt is a part of the rail.
   handledLists(items, t) {
     const held = new Set(items.map(versioned));
     const own = [...this.stored(HANDLED).good].map(([key, record]) => ({
       at: Date.parse(record.at), hides: (held.has(key) && this.markOf(record.item) !== undefined) || this.fenceHolds(record, items),
-      item: record.item, draw: () => this.receipt(record.item, record, t),
+      name: `receipt:${key}`, item: record.item, draw: () => this.receipt(record.item, record, t),
     }));
     const answered = items.filter((item) => item.category === "menu" && this.markOf(item) === undefined && this.answeredAsk(item))
-      .map((item) => ({ at: Number.isFinite(item.handledAt) ? item.handledAt : Date.now(), item,
+      .map((item) => ({ at: Number.isFinite(item.handledAt) ? item.handledAt : Date.now(), name: `answered:${versioned(item)}`, item,
         draw: () => this.receipt(receiptItem(item, this.cardTitle(item)), this.answerReceipt(item), t) }));
-    const newest = (receipts) => receipts.sort((a, b) => b.at - a.at).map(({ item, draw }) => this.isolated(t, item, draw));
+    const newest = (receipts) => receipts.sort((a, b) => b.at - a.at).map(({ name, item, draw }) => [name, this.isolated(t, item, draw)]);
     return {
       today: newest([...own, ...answered].filter(({ at }) => isToday(at))),
       earlier: newest(own.filter(({ at, hides }) => !isToday(at) && hides)),
@@ -4730,9 +4821,10 @@ export default class Queue extends View {
 
   handledCards(t, { today, earlier }) {
     return [
-      v_flex().gap(8).children(today.length === 0 ? [mutedLine(t, "Nothing handled today")] : today),
-      ...(earlier.length === 0 ? [] : [v_flex().gap(8).pt(12).border_t(1).border_color(t.border)
-        .child(div().text_size(10.5).font_bold().text_color(t.muted).child(`Put aside earlier (${earlier.length})`)).children(earlier)]),
+      ...(today.length === 0 ? [["none", mutedLine(t, "Nothing handled today"), railGroup]]
+        : today.map(([key, receipt], index) => [key, receipt, index === 0 ? railGroup : undefined])),
+      ...(earlier.length === 0 ? [] : [["earlier", div().text_size(10.5).font_bold().text_color(t.muted).child(`Put aside earlier (${earlier.length})`), railRule(t)],
+        ...earlier]),
     ];
   }
 
@@ -4797,7 +4889,7 @@ export default class Queue extends View {
       .child(div().w_full().text_size(12).child(cause))
       .child(h_flex().flex_wrap().gap(6)
         .child(control("open", action, (_event, cx) => open(cx), off))
-        .child(control("dismiss", "Dismiss", (_event, cx) => { this.unstore(FAILURES, key); this.focusHandle.focus(); cx.notify(); })))
+        .child(control("dismiss", "Dismiss", (_event, cx) => { this.unstore(FAILURES, key); this.takeKeyboard(); cx.notify(); })))
       .when(said !== undefined, (el) => el.child(div().w_full().text_size(12).child(said)));
   }
 
@@ -5011,7 +5103,7 @@ export default class Queue extends View {
           .when(gone, (el) => el.child(this.scopePill(t, scope, this.settings.scopeFolder))))),
       v_flex().id("fabraik-queue-settings").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).bg(t.canvas).text_size(12.5).line_height(1.4).py(16)
         .children(parts.flat().map(({ key, node, start }, index) => column().id(`fabraik-queue-part:${key}`).when(start && index > 0, (el) => el.mt(12))
-          .on_action(REVEAL, this.revealRow(index)).child(node))),
+          .on_action(REVEAL, this.revealRow(this.scroll, index)).child(node))),
       ...(footer === null ? [] : [v_flex().flex_none().bg(t.canvas).py(10).child(column().child(footer))]),
     ];
   }
@@ -5991,7 +6083,7 @@ export default class Queue extends View {
           const responses = this.responseContent(item, t, true);
           if (itemTitle !== title) well.push(sheetHeading(t, itemTitle));
           well.push(...detail);
-          actions.push(...responses);
+          actions.push(...responses.map(([, part]) => part));
         } catch (error) {
           well.push(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
         }
@@ -6185,6 +6277,7 @@ export default class Queue extends View {
     try {
       const kind = askKind(ask);
       const { lines, buttons, tiles = [] } = this.responses(ask, t);
+      const said = lines.map(([, line]) => line);
       const refused = this.failures.get(ask.key);
       const row = buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons.map((button) => button.min_h(28)))] : [];
       const problem = refused ? [problemLine(t, refused)] : [];
@@ -6194,7 +6287,7 @@ export default class Queue extends View {
         title: this.askTitle(ask),
         links: this.pullLinks(t, ask),
         body: [...this.askWell(t, ask), ...tiles],
-        footer: rowFirst ? [...row, ...problem, ...lines] : [...lines, ...problem, ...row],
+        footer: rowFirst ? [...row, ...problem, ...said] : [...said, ...problem, ...row],
       };
     } catch (error) {
       const cause = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
