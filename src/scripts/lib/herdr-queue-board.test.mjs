@@ -780,7 +780,7 @@ test('a Board card leads with its monospace reference, a Ready card after its ra
   }
   const merging = boardCardOf(tree, 7);
   assert.deepEqual(nodesOf(merging, 'progress').map(labelOf), ['Step 4 of 4, Merging'], 'card 7: an In review card draws its four-step bar');
-  assertInOrder(strings(merging), ['#7', 'Merging one', 'Merging'], 'card 7: its step is named under its title');
+  assert.deepEqual(strings(merging).slice(0, 3), ['#7', 'Merging one', 'Merging'], 'card 7: its step is named under its title');
   assert.deepEqual([sizeOf(merging, 'Merging'), colourOf(merging, 'Merging')], [11, 'muted'], 'card 7: the step name is 11 muted');
   assert.ok(![...walk(merging)].some(([node]) => lastCall(node, 'bg') === 'working26'), 'card 7: it draws no Merging state chip');
   assertDottedChip(boardCardOf(tree, 8), 'Awaiting your yes', 'ansi2', 'card 8');
@@ -1754,13 +1754,15 @@ const PALETTE_CARDS = [
   boardCard(8, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' }),
 ];
 // The trees `apply` draws, run on each host before it loads: a Board of every card state beside another project's waiting
-// merge, Decisions with two waiting merges and no merge today, and Decisions with nothing read, whose Board tab is off.
+// merge and one of its own parked on another machine, Decisions with two waiting merges and no merge today, and Decisions
+// with nothing read, whose Board tab is off.
 async function paletteTrees(apply) {
   const board = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
   const decisions = await loadPanel(OK, { view: 'decisions' });
   const empty = await loadPanel(OK, { view: 'decisions' });
   for (const host of [board, decisions, empty]) apply(host);
-  board.setCache({ ...panelCache([inRepository('b', 'merge', 9)]), boards: [boardOf('a', PALETTE_CARDS)] });
+  const boardItems = [inRepository('b', 'merge', 9), queueItem('merge', 10, { elsewhere: 'studio' })];
+  board.setCache({ ...panelCache(boardItems), boards: [boardOf('a', PALETTE_CARDS)] });
   decisions.setCache({ ...panelCache([inRepository('a', 'merge', 1), inRepository('b', 'merge', 2)]), boards: [] });
   empty.setCache(panelCache([]));
   for (const host of [board, decisions, empty]) await host.panel.load();
@@ -2599,7 +2601,9 @@ test('ANTI-REGRESSION: a Board card shows Show me first as its read holds it, sa
     assert.ok(called(row, 'flex_wrap').length > 0 && called(row, 'gap').at(-1)?.[0] === 6, `card ${card}'s control row wraps with a gap of 6`);
   }
   const [, row6] = [...walk(boardCardOf(tree, 6))].find(([node]) => node === switchOf(tree, 6));
-  assert.deepEqual(buttonsIn(row6).map(accessibleName), ['Move card 6 up to place 1', 'Move card 6 back to Backlog'], "card 6's switch shares the row of its moves");
+  assert.deepEqual(buttonsIn(row6).map(accessibleName), [], "card 6's switch row holds no button");
+  const moves6 = holderOf(boardCardOf(tree, 6), named(boardCardOf(tree, 6), 'Move card 6 back to Backlog'), "card 6's move to Backlog");
+  assert.ok(drawOrder(tree, moves6) < drawOrder(tree, row6), "card 6's moves are drawn in a row before its switch row");
   assert.deepEqual(switchesIn(tree).map(labelOf).sort(), SWITCH_CARDS.map((card) => `Show me first for card ${card}, ${[4, 8].includes(card) ? 'on' : 'off'}`),
     'only the Ready to build and In progress cards whose marker was read carry a switch: none on Backlog, the proposal or card 5');
 
