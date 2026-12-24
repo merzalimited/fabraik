@@ -281,8 +281,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   and each screenshot at the column's width, at most 360 high, or "No visual change"; a question as plain text; a stop or
   failure reason; a suggested card's scope as Markdown under its reason. Below it a pinned footer on `surface`, under
   a border, holds the item's answers. A usage-limit stop has none, so it draws no footer.
-  - A handled card is a receipt: the chip in the muted role, "<folder> card <n>, <title>" cut with an ellipsis, and Undo
-    where the answer can be taken back, on one row, with what was done under it, wrapping inside the card. A sent merge
+  - A handled card is a receipt: the chip in the muted role and, where the answer can be taken back, Undo at the right, on
+    one row; under it "<folder> card <n>, <title>", then what was done, each wrapping inside the card. A sent merge
     answer's receipt reads "Sent to your coordinator chat"; a question's reads "Answer recorded on the card; the queue
     confirms on its next read". Undo on "Dismiss" runs nothing. Undo on "Put aside", "Accept card" or "Reject" runs queue.mjs undo, reads "Working" while
     it runs, and takes the answer back only while the card is as the answer left it; a refusal keeps the receipt with
