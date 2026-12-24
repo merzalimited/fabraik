@@ -1190,13 +1190,12 @@ const inWorktree = (folder, worktree) => typeof folder === "string" && typeof wo
   && (folder === worktree || folder.startsWith(`${worktree}/`) || folder.startsWith(`${worktree}\\`));
 const urgency = (terminal) => AGENT_STATES.indexOf(terminal.report?.state ?? null);
 
-// Each card's most urgent tied terminal, by `<repository>#<card>`, and the card each tied terminal's address ties to, from
-// readable boards and a checked terminal list. Only this computer's agents take part. A terminal ties to one card at most,
-// by the first of two folder rules that holds, boards in cache order: its live folder in a card's job worktree; then its
-// launch folder there. `holders` holds each tied terminal with every card whose worktree its deciding folder lies in.
+// Each card's most urgent tied terminal, by `<repository>#<card>`, from readable boards and a checked terminal list. Only
+// this computer's agents take part. A terminal ties to one card at most, by the first of two folder rules that holds,
+// boards in cache order: its live folder in a card's job worktree; then its launch folder there. `holders` holds each
+// tied terminal with every card whose worktree its deciding folder lies in.
 function tieAgents(boards, list) {
   const ties = new Map();
-  const tiedCards = new Map();
   const holders = new Map();
   for (const terminal of list) {
     if (terminal.address.includes("/") || terminal.program.agent !== true) continue;
@@ -1206,11 +1205,10 @@ function tieAgents(boards, list) {
     const keys = live.size > 0 ? live : holding(terminal.cwd);
     if (keys.size === 0) continue;
     const [key] = keys;
-    tiedCards.set(terminal.address, key);
     holders.set(terminal, keys);
     if (!ties.has(key) || urgency(terminal) < urgency(ties.get(key))) ties.set(key, terminal);
   }
-  return { ties, tiedCards, holders };
+  return { ties, holders };
 }
 
 // The program a card's claim names: Herdr's own from `programs` (null where Herdr's table was not read), else the
@@ -4760,11 +4758,12 @@ export default class Queue extends View {
   // a terminal more than one card holds may be this card's, or the terminal list was not read.
   jobSession({ repository, card, terminal }) {
     const { boards } = this.state.cache;
-    const { tiedCards, holders } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
+    const { holders } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
     const key = `${repository}#${card}`;
     const held = [...holders ?? []].filter(([, keys]) => keys.has(key));
     const [own] = held.filter(([, keys]) => keys.size === 1).map(([holder]) => holder).sort((a, b) => urgency(a) - urgency(b));
-    const address = own?.address ?? (held.length === 0 && tiedCards?.has(terminal) === false ? terminal : undefined);
+    const address = own?.address ?? (holders !== null && held.length === 0
+      && [...holders.keys()].every((holder) => holder.address !== terminal) ? terminal : undefined);
     return agents().filter(isAgent).find((agent) => agent.address === address);
   }
 
@@ -4811,27 +4810,25 @@ export default class Queue extends View {
     this.closeView();
   }
 
-  // The agents the Floor reads for its projects: the tied terminals, the card each ties to and every card that may hold
-  // each (ties, tiedCards and holders are null where the terminal list was not read, and terminalsUnread says why) and
+  // The agents the Floor reads for its projects: each card's most urgent terminal and every card that may hold each
+  // tied terminal (ties and holders are null where the terminal list was not read, and terminalsUnread says why) and
   // Herdr's program table (programs is null where it was not, programsUnread says why).
   floorAgents(projects) {
     /** @type {string | null} */
     let terminalsUnread = null;
     /** @type {Map<string, { address: string }> | null} */
     let ties = null;
-    /** @type {Map<string, string> | null} */
-    let tiedCards = null;
     /** @type {Map<{ address: string, report?: { state: string } | null }, Set<string>> | null} */
     let holders = null;
     try {
       const list = terminals();
-      if (isTerminalList(list)) ({ ties, tiedCards, holders } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
+      if (isTerminalList(list)) ({ ties, holders } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
       else terminalsUnread = "the terminal list is not one this view can read";
     } catch (error) {
       terminalsUnread = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
     }
     const { list: programs = null, unread: programsUnread } = this.programs;
-    return { ties, tiedCards, holders, programs, terminalsUnread, programsUnread };
+    return { ties, holders, programs, terminalsUnread, programsUnread };
   }
 
   // The Floor's lines: problem lines, then the grid. A board entry naming no project is a problem line, never a row.
