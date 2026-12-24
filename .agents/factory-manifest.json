@@ -1453,7 +1453,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-board.test.mjs",
-      "sha256": "6a8532e48ed68730ae09610a065390423a1444755bfc5c20825a93b8dbb260c2"
+      "sha256": "7e13112bce7a563a1138f1b0f351d35870aa5eb0cf472573522eed0356a8faf6"
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",

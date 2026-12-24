@@ -2335,6 +2335,41 @@ test("the Board's Coordinator control opens the saved default, its notes and the
   }
 });
 
+// new behaviour: card #414 claim 5.3
+test("the Board's Coordinator controls take no press while a card's sheet is open", async () => {
+  const host = await openCoordinatorControls(await boardScene('/repos/a',
+    { ...panelCache([]), boards: [boardOf('a', [boardCard(2, 'Build it', 'Ready', 1)], COORDINATOR_RULES)] }));
+  const names = ['Open Claude Code once', 'Open Codex once', 'Coordinator controls, open', 'Project settings for a'];
+  const assertLive = (tree, when) => {
+    for (const name of names) {
+      const button = named(tree, name);
+      assert.ok(button.click !== null && !isDisabled(button), `${name} takes a press ${when}`);
+      assert.notEqual(lastCall(button, 'tab_stop'), false, `${name} holds a Tab stop ${when}`);
+    }
+  };
+  const before = host.render();
+  assertLive(before, 'before the sheet opens');
+  const kept = named(before, 'Open Claude Code once');
+
+  await host.click(titleOf(host.render(), 2));
+  const tree = host.render();
+  assert.equal(labelOf(nodeWithId(tree, SHEET_ID)), 'a card #2', "card 2's sheet is open");
+  for (const name of names) {
+    const button = named(tree, name);
+    assert.equal(button.click, null, `${name} takes no press while the sheet is open`);
+    assert.equal(lastCall(button, 'tab_stop'), false, `${name} is no tab stop while the sheet is open`);
+  }
+  const pressing = host.click(kept);
+  assert.ok(!strings(host.render()).includes('Opening…'), 'a press already in flight shows no Opening… line');
+  await pressing;
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'open-coordinator'), [], 'a press already in flight starts no Coordinator');
+
+  await host.press('escape');
+  const closed = host.render();
+  assert.equal(nodeWithId(closed, SHEET_ID), undefined, 'the sheet is closed');
+  assertLive(closed, 'once the sheet has closed');
+});
+
 // new behaviour: card #414 claim 5.2
 test('Project settings opens from the Board for a standalone, an enrolled and an unreadable project, and Close and Esc return to that Board', async () => {
   const ENROLLED = 'this project is enrolled in a Home, which runs its coordinator';
