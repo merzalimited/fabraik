@@ -1475,11 +1475,11 @@ test("ANTI-REGRESSION: 607 a Codex job's HEAD check is refused with a fixed caus
 }, (t) => {
   const { hook, record, witness } = witnessHookFixture(t, 'codex', { automatedStartup: true });
   const bytes = JSON.stringify(record) + '\n';
-  const sentinel = 'sentinel-607-record-content';
+  const sentinel = 'marker-607';
   hook();
   assertPrivateWitness(witness, bytes, 'the HEAD check in the worktree records the witness');
   rmSync(witness);
-  // No brace: Node's parse error quotes this text, so a refusal that printed the error would show it.
+  // Node's parse error quotes ten characters of this text, so a refusal that printed the error would show it whole.
   writeFileSync(witness, sentinel, { mode: 0o600 });
   const refused = hook({ judge: true });
   // Judged after the admitted calls below, so a failing refusal still shows that each of them passed.
