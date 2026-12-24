@@ -147,9 +147,10 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
   acting further.
 - **1 means refusal or a stopped outcome.** Read the reason. For an evicted, failed or closed entry, confirm the
   outcome against GitHub's queue and pull request timeline. For a replacement, hold and report the mismatch.
-  Retry only after resolving the old entry and its cause and settling fresh review, counted as the **Repair stop**
-  in [repair-stop.md](repair-stop.md) says, and checks. Queue commands do not resubmit. A refused submit
-  ends the attempt: hold and report.
+  Settle the old entry first. An eviction then follows
+  [Retry an evicted entry](herdr-recovery.md#retry-an-evicted-entry). Retry anything else only after resolving its
+  cause and settling fresh review, counted as the **Repair stop** in [repair-stop.md](repair-stop.md) says, and
+  checks. Queue commands do not resubmit. A refused submit ends the attempt: hold and report.
 - **Withdraw before a planned hold.** When the owner marks a queued card, or tells you to, and before any edit to a queued pull request's body, first verify and withdraw its
   recorded entry with `node scripts/merge-watch.mjs --queue-withdraw <number> <old-head> <entry-id>`. Wait for
   exit 0 confirming the exact withdrawal and an open, unqueued pull request. If a late marker or moved head is
