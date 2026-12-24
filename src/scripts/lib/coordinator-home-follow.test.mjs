@@ -258,12 +258,12 @@ syncBuiltinESMExports();
   return { code: followed.status, report: rootReport(said), said, mainNow: pinGit(root, 'rev-parse', 'refs/heads/main'), main };
 }
 
-// existing behaviour: the real process proof proves the job, so the root is held.
+// existing behaviour: the real process proof proves the job, which is pinned to no workflow version, so the root is held.
 test('331 the follow-main command holds the root on a live Codex job with no foreground that its real process proof proves', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { code, report, said, mainNow, main } = followMainOnCodexJobWithoutForeground(t, true);
   assert.deepStrictEqual({ code, report },
-    { code: 7, report: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' }, said);
+    { code: 7, report: 'Root update held: the live job in terminal t5 is running: its workflow version predates settled root updates.' }, said);
   assert.equal(mainNow, main, said);
 });
 
@@ -425,6 +425,40 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
   const damaged = await settledJobFollow(t, { home: true, mark: 'no-commit' });
   assert.deepStrictEqual({ code: damaged.code, line: damaged.line, tip: damaged.tip }, { code: 1, tip: 'local',
     line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
+});
+
+// new behaviour: a Codex job the Home launched for a project holds neither root once its binding, tab, repository, witness and
+// processes prove it settled in its card's worktree, and each unproven one holds the Home's root. Oracle: card #607's
+// settlement predicate. Both controls come first, so a hold has only its own row's fact as cause. Recurring cost: seven settled
+// follow-main fixtures in process, no network.
+test('ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance past a settled Home-launched Codex job and hold on an unproven one', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {NonNullable<Parameters<typeof settledJobFollow>[1]>['codex']} [codex] */
+  const follow = async (codex = {}, followProject = false) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject, codex });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const observed = {
+    homeRoot: await follow(),
+    projectRoot: await follow({}, true),
+    listedInAnotherTab: await follow({ listedTab: 'tbjob6' }),
+    repositoryLabelConflicts: await follow({ repositoryLabel: 'R_other' }),
+    bindingForAnotherProject: await follow({ binding: 'other-project' }),
+    witnessMissing: await follow({ witness: 'missing' }),
+    shellAtHomeRoot: await follow({ processes: () => [{ pid: 4120, exe: '/usr/bin/bash', argv: ['/usr/bin/bash'] }] }),
+  };
+  const projectHeld = (reason) => ({ code: 7, tip: 'local', line: `Root update held: a live job of project enrolled is running in terminal t5: ${reason}.` });
+  const notBound = projectHeld('its live process is not bound to its recorded workflow version');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    homeRoot: { code: 0, tip: 'fetched' },
+    projectRoot: { code: 0, tip: 'fetched' },
+    listedInAnotherTab: notBound,
+    repositoryLabelConflicts: notBound,
+    bindingForAnotherProject: notBound,
+    witnessMissing: projectHeld('its checkout witness is missing or does not match; run its HEAD check again'),
+    // The process observer names the terminal, not the project.
+    shellAtHomeRoot: { code: 7, tip: 'local', line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
 });
 
 // new behaviour: a finished Codex job kept on a workflow version holds its root's update while a shared contract of a Codex job

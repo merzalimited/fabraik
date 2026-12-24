@@ -152,8 +152,9 @@ export const CODEX_CAPABILITIES = '{"capabilities":["settled-root-advance","proj
 // The native process reads of one follow-main pass over `rows`: each a process with its parent, group, foreground
 // group, tty, session, device, start tick and time, and where given its terminal address, folder, executable, argv and
 // the workflow root its environment carries beside the Herdr terminal marks. A `cwdErrorAfter` folder reads once, then
-// every later read throws that code; a `cwdErrorFirst` folder throws that code once, then reads.
-/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, exe?: string, argv?: string[], workflow?: string }} SettledProcess */
+// every later read throws that code; a `cwdErrorFirst` folder throws that code once, then reads. `uid` and `mode` are its
+// running image's owner and mode, and `openFiles` the link text of each file it holds open.
+/** @typedef {{ pid: number, parent: number, group: number, fg: number, tty: string, session: number, device: number, tick: number, time: string, address?: string, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, exe?: string, argv?: string[], workflow?: string, uid?: number, mode?: number, openFiles?: string[] }} SettledProcess */
 /** @param {{ rows: SettledProcess[], socket: string, callerPid: number }} options */
 export function settledProcessOps({ rows, socket, callerPid }) {
   const metadataFields = ['pid=', 'ppid=', 'pgid=', 'tpgid=', 'tty=', 'lstart='];
@@ -206,6 +207,14 @@ export function settledProcessOps({ rows, socket, callerPid }) {
           if (field === 'cwd' && row.cwd) return row.cwd;
           if (field === 'exe' && row.exe) return row.exe;
           throw new Error('unexpected scoped process link');
+        },
+        imageStat() {
+          if (row.uid === undefined || row.mode === undefined) throw new Error('unexpected process image read');
+          return { uid: row.uid, mode: row.mode, file: true };
+        },
+        openFiles() {
+          if (!row.openFiles) throw new Error('unexpected process open file read');
+          return [...row.openFiles];
         },
         close() {},
       };
@@ -1928,6 +1937,32 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * @typedef {{ labelCard?: number | string, junction?: true, script?: 'root', node?: 'alias' | 'portable' | 'network', image?: 'foreign', argv?: 'stale', children?: 'two' | 'not-claude', launcherAt?: 'worktree' | 'other-card' | 'subfolder', claudeAt?: 'worktree' | 'root' | 'case-sibling' | 'other-card' | 'alias' | 'foreign', toolAt?: 'root', foreground?: 'claude', probe?: 'denied' | 'malformed-launches' | 'duplicate-launch' | 'changed-sample', launchCard?: 'claude-argument-only' | 'noncanonical' | 'repeated-in-claude', longPath?: (path: string) => string }} WindowsSettledJob
  */
 
+// The Codex program, its two helpers and the open file links of a helper at rest, as a live Codex 0.180.0 showed them.
+const CODEX_PROGRAM = '/usr/lib/openai-codex/bin/codex';
+export const CODE_MODE_HOST = '/usr/lib/openai-codex/bin/codex-code-mode-host';
+export const NODE_REPL = '/usr/lib/chatgpt/resources/cua_node/bin/node_repl';
+const HELPER_FILES = ['/dev/null', 'pipe:[1001]', 'socket:[1002]'];
+// The process ids of the settled Codex job's helpers in settledJobFollow.
+export const NODE_REPL_PID = 4110;
+export const CODE_MODE_HOST_PID = 4111;
+
+/**
+ * What a settledJobFollow `codex` job hands its callbacks: the root its card belongs to, the root it was launched at, its
+ * registered worktree, its checkout witness file and the process rows, which a callback may change.
+ * @typedef {{ root: string, launchRoot: string, worktree: string, witness: string, rows: SettledProcess[] }} CodexJobState
+ */
+/**
+ * The settled Codex job of settledJobFollow, each option breaking one fact: `unpinned` launches it on no workflow version;
+ * `copy` 'damaged' changes one file of its stored version; `launchCard` names another card in its launch only;
+ * `repositoryLabel` replaces its repository label only; `listedTab` lists t5 in that tab in place of the bound tbjob5;
+ * `binding` 'missing' writes none, 'other-workflow' names another commit and 'other-project' names a second project, whose
+ * own space also lists t5; `witness` 'missing' writes none, 'other-thread' names another thread and 'symlink' links to a
+ * correct copy; `processes` changes the process rows of the pids it names and adds the ones it lists anew, by default a
+ * Codex child with a root-owned image and no open file in a checkout; `change` applies once, when the process observation
+ * starts, after every record was read, or between its two samples.
+ * @typedef {{ unpinned?: true, copy?: 'damaged', launchCard?: number, repositoryLabel?: string, listedTab?: string, binding?: 'missing' | 'other-workflow' | 'other-project', witness?: 'missing' | 'other-thread' | 'symlink', processes?: (job: CodexJobState) => (Partial<SettledProcess> & { pid: number })[], change?: { at: 'observation' | 'between-samples', apply: (job: CodexJobState) => void } }} SettledCodexJob
+ */
+
 /** @typedef {{ cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string, toolOutside?: boolean, grandchild?: { cwd?: string, cwdError?: string, ppid?: string } }} SettledChild */
 /**
  * Runs follow-main once over a real repository whose main is the pinned commit of card 5's live Claude job t5, working
@@ -1964,6 +1999,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * With `home` and `followProject`, follow-main runs for the project instead, as `follow-main --project` calls it: the
  * project's git and commits, the home as `coordinatorRoot` and no `enrolledProjects`; the tip is then the project's, and
  * `retained.from` is committed in the project before its local main is read.
+ * `codex` makes t5 a Codex job settled in card 5's worktree, on a version that declares its hook dispatch: pinned, bound,
+ * witnessed and proven, with its tool in the worktree and Codex and both helpers at the root it was launched at. It is
+ * bound as a standalone job, or with `home` and `launchAt` 'home' as a job the home launched for the project. Its binding
+ * and witness lie under the test-scoped XDG_STATE_HOME. SettledCodexJob says what each of its options breaks.
  *
  * On `platform` 'win32' t5 is a Windows tab instead: its terminal process is the job's `launch-job` launcher, which the
  * configured Node runs from the pin's script with the record's argv at the project root, and its sole child claude.exe,
@@ -1974,9 +2013,9 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, to: string }, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, to: string }, windows?: WindowsSettledJob, codex?: SettledCodexJob }} [options]
  */
-export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
+export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABILITIES : SETTLED_CAPABILITIES, platform = 'linux', runtime = codex ? 'codex' : 'claude', worktree = 'registered',
   processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, windows = {} } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
@@ -2049,8 +2088,14 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   const environRoot = environ === 'other-root' ? facing(pinnedRoot(join(scratch, 'other'), pin)) : markRoot;
   const coordinatorFolder = facing(homeRoot ?? root);
 
+  // Only a job a home launched is judged on the tab Herdr lists it in.
+  const listing = (tab) => ({ tabs: [{ id: tab, name: 'job 5', terminals: [{ terminal: 't5', pane: `p-${tab}` }] }] });
+  const otherProject = join(scratch, 'other-project');
+  if (codex?.binding === 'other-project') mkdirSync(otherProject);
   const job = jobFixture({ root: projectRoot, coordinatorFolder, pages: [],
-    spaces: [...(homeRoot ? [space('sphome', 'home', [], null, facing(homeRoot))] : []), space('spproject1', basename(root), [], null, projectRoot)] });
+    spaces: [...(homeRoot ? [space('sphome', 'home', [], null, facing(homeRoot))] : []),
+      { ...space('spproject1', basename(root), [], null, projectRoot), ...(codex && homeRoot ? listing(codex.listedTab ?? 'tbjob5') : {}) },
+      ...(codex?.binding === 'other-project' ? [{ ...space('spother', 'other-project', [], null, otherProject), ...listing('tbother5') }] : [])] });
   const created = Date.parse('2026-11-27T10:00:00Z');
   const socket = '/tmp/fixture-herdr.sock';
   const [holderPid, coordinatorPid, callerPid, jobPid, toolPid, waitPid] = [80, 100, 101, 4100, 4101, 4200];
@@ -2074,8 +2119,12 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   const unforegrounded = !claude && foreground === 'none';
   const codexLaunch = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1',
     ...(retained ? [markWord] : []), 'codex', '--no-daemon', '--enable', 'default_mode_request_user_input'];
-  const argv = !claude ? (retained || (unforegrounded && record === 'launched') ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
-  const program = claude ? ['claude', '--resume', KEPT_SESSION] : ['codex'];
+  const codexProgram = [CODEX_PROGRAM, '--no-daemon', '--enable', 'default_mode_request_user_input'];
+  const pinnedCodexLaunch = ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${runStart}`, `PRE_APPROVED_RUN_CARD=${codex?.launchCard ?? 5}`,
+    ...(homeRoot ? ['PRE_APPROVED_RUN_REPO=R_settled'] : []), 'FABRAIK_COORDINATED_JOB=1', ...(codex?.unpinned ? [] : [markWord]),
+    'CODEX_HOME=/fixture/codex-home', ...codexProgram];
+  const argv = codex ? pinnedCodexLaunch : !claude ? (retained || (unforegrounded && record === 'launched') ? codexLaunch : ['codex']) : record === 'label-only' ? (win ? WINDOWS_RESTORED.argv : ['/usr/bin/bash']) : win ? launcher : retainedArgv([markWord]);
+  const program = claude ? ['claude', '--resume', KEPT_SESSION] : codex ? codexProgram : ['codex'];
 
   // The Windows tree under t5: the launcher, its Claude child or children, and the tool Claude runs.
   const claudePid = 4101;
@@ -2103,16 +2152,19 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
         : { name: win32.basename(recordedNode), pid: jobPid, cwd: launcherDir, argv: launcher };
     }
     return foreground === 'child' ? { name: 'bash', pid: toolPid, cwd: processDir, argv: ['bash'] }
-      : { name: program[0], pid: jobPid, cwd: facing(processDir), argv: program };
+      : { name: basename(program[0]), pid: jobPid, cwd: facing(processDir), argv: program };
   };
   const jobName = `${folder.slice(0, 32 - '-job-5'.length)}-job-5`;
   const jobLabels = claude ? { ...workflowLabels(pin), 'fabraik.workflow': label, ...(windows.labelCard ? { 'fabraik.card': String(windows.labelCard) } : {}) }
-    : { ...codexLabels, ...(retained ? { 'fabraik.workflow': label } : {}), 'fabraik.runtime': 'codex', ...(unforegrounded ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}) };
+    : { ...codexLabels, ...(retained || (codex && !codex.unpinned) ? { 'fabraik.workflow': label } : {}), 'fabraik.runtime': 'codex',
+      ...(unforegrounded || codex ? { 'fabraik.codexhome': '/fixture/codex-home' } : {}),
+      ...(codex && homeRoot ? { 'fabraik.repository': codex.repositoryLabel ?? 'R_settled' } : {}) };
   job.terminals.push(native?.row ? { ...native.row, address: 't5', name: jobName, parent: 't1', cwd: launchFolder } : { address: 't5', cwd: launchFolder, state: retained ? 'finished' : 'live' });
   job.details.t5 = native ? { ...native.detail, address: 't5', name: jobName, parent: 't1', cwd: launchFolder, created_ms: created, keep: true, pid: jobPid, argv, labels: jobLabels }
     : { address: 't5', name: jobName, state: retained ? 'finished' : 'live', keep: true, cwd: launchFolder,
       created_ms: created, parent: 't1', pid: jobPid, reason: null, argv, foreground: unforegrounded || retained ? null : terminalForeground(),
       status: retained ? null : { app: claude ? 'claude-code' : 'codex', state: 'working' }, labels: jobLabels };
+  const thread = '7c1e2a90-5b3d-4f6e-8a21-c4d9e0f1a2b3';
   if (unforegrounded) {
     // The job's Codex binding, as the host writes it, from t5's own folder, creation time and parent.
     const state = join(scratch, 'state');
@@ -2121,8 +2173,41 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
     const bindingKey = createHash('sha256').update(launchFolder + '\0t5').digest('hex');
     writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
       version: 1, root: launchFolder, repositoryId: 'R_settled', card: 5, runStart,
-      terminalAddress: 't5', terminalCreatedMs: created, parentAddress: 't1', threadId: '7c1e2a90-5b3d-4f6e-8a21-c4d9e0f1a2b3',
+      terminalAddress: 't5', terminalCreatedMs: created, parentAddress: 't1', threadId: thread,
     }), { mode: 0o600 });
+  }
+  // The witness file of t5's generation in the project's cleanup folder, named and written as the HEAD check records it.
+  const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+  const witnessDir = join(scratch, 'state', 'fabraik-lead', 'cleanup', sha256(root));
+  const witness = join(witnessDir, `witness-${sha256(JSON.stringify(['t5', created, 't1', launchFolder]))}.json`);
+  if (codex) {
+    const repository = homeRoot ? `${ENROLLED_OWNER}/enrolled` : 'example/one';
+    pinGit(root, 'remote', 'add', 'origin', `https://github.com/${repository}.git`);
+    if (codex.copy === 'damaged') {
+      const stored = join(pinnedRoot(owner, pin), 'notes.txt');
+      const { mode } = lstatSync(stored);
+      chmodSync(stored, 0o600);
+      writeFileSync(stored, 'damaged\n');
+      chmodSync(stored, mode & 0o7777);
+    }
+    const bindDir = join(scratch, 'state', 'fabraik-lead', 'codex-delivery');
+    mkdirSync(bindDir, { recursive: true, mode: 0o700 });
+    const bound = { version: homeRoot ? 2 : 3, root: launchFolder, repositoryId: 'R_settled', card: 5, runStart, terminalAddress: 't5',
+      terminalCreatedMs: created, parentAddress: 't1', threadId: thread, workflow: codex.binding === 'other-workflow' ? 'b'.repeat(40) : pin,
+      ...(homeRoot ? { projectRoot: root, spaceId: 'spproject1', tabId: 'tbjob5' } : {}),
+      ...(codex.binding === 'other-project' ? { projectRoot: otherProject, spaceId: 'spother', tabId: 'tbother5' } : {}) };
+    if (codex.binding !== 'missing') writeFileSync(join(bindDir, `bind-${sha256(`${launchFolder}\0t5`)}.json`), JSON.stringify(bound), { mode: 0o600 });
+    mkdirSync(witnessDir, { recursive: true, mode: 0o700 });
+    const bytes = `${JSON.stringify({ version: 1, root, origin: repository, card: 5, terminalAddress: 't5', terminalCreatedMs: created,
+      parentAddress: 't1', launchFolder, runStart, runtime: 'codex',
+      sessionId: codex.witness === 'other-thread' ? '7c1e2a90-5b3d-4f6e-8a21-000000000000' : thread,
+      worktree: wakeIdentity(checkout), gitAdmin: wakeIdentity(pinGit(checkout, 'rev-parse', '--absolute-git-dir')) })}\n`;
+    if (codex.witness === 'symlink') {
+      writeFileSync(join(witnessDir, 'copy.json'), bytes, { mode: 0o600 });
+      symlinkSync('copy.json', witness);
+    } else if (codex.witness !== 'missing') {
+      writeFileSync(witness, bytes, { mode: 0o600 });
+    }
   }
   const timerArgv = wait === 'timer' ? ['sleep', '600'] : [process.execPath, 'build.mjs'];
   if (wait) {
@@ -2142,10 +2227,11 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
     // The job's Claude keeps the terminal's process; its tool command runs beside it in the same foreground group, or with
     // `foreground` 'child' in its own group, which then owns the terminal's foreground.
     { pid: jobPid, parent: holderPid, group: jobPid, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 200, time: '10:00:00',
-      address: 't5', cwd: processesAt === 'leaderAtRoot' ? root : processDir, exe: `/usr/local/bin/${program[0]}`, workflow: claude ? environRoot : undefined,
+      address: 't5', cwd: codex ? launchFolder : processesAt === 'leaderAtRoot' ? root : processDir, exe: codex ? CODEX_PROGRAM : `/usr/local/bin/${program[0]}`,
+      workflow: claude || (codex && !codex.unpinned) ? environRoot : undefined,
       ...(terminalCwdErrorAfter ? { cwdErrorAfter: terminalCwdErrorAfter } : {}) },
     { pid: toolPid, parent: jobPid, group: toolGroup, fg: toolGroup, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
-      cwd: child?.toolOutside ? scratch : processDir, exe: '/usr/bin/bash' },
+      cwd: child?.toolOutside ? scratch : codex ? checkout : processDir, exe: '/usr/bin/bash' },
   ].filter(({ pid }) => !retained || ![jobPid, toolPid].includes(pid));
   /** @type {{ pid: number, parent: number, cwd?: string, cwdError?: string, cwdErrorAfter?: string, cwdErrorFirst?: string }[]} */
   const descendants = child ? [{ pid: 4102, parent: toolPid, ...child },
@@ -2156,6 +2242,20 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   }
   if (wait) rows.push({ pid: waitPid, parent: holderPid, group: waitPid, fg: waitPid, tty: 'pts/8', session: waitPid, device: 34824,
     tick: 300, time: '10:00:01', address: 't6', cwd: checkout, exe: wait === 'timer' ? '/usr/bin/sleep' : process.execPath, argv: timerArgv });
+  /** @type {CodexJobState} */
+  const codexJob = { root, launchRoot: launchFolder, worktree: checkout, witness, rows };
+  if (codex) {
+    // Codex starts each helper in its own process group, on its own terminal and session, at the root it was launched at.
+    const helper = (pid) => ({ pid, parent: jobPid, group: pid, fg: jobPid, tty: 'pts/7', session: jobPid, device: 34823, tick: 300, time: '10:00:01',
+      cwd: launchFolder, uid: 0, mode: 0o100755, openFiles: [...HELPER_FILES] });
+    rows.push({ ...helper(NODE_REPL_PID), exe: NODE_REPL, argv: [NODE_REPL, '--require-browser-access'] },
+      { ...helper(CODE_MODE_HOST_PID), exe: CODE_MODE_HOST, argv: [CODE_MODE_HOST, '--listen', 'grpc+stdio://'] });
+    for (const changed of codex.processes?.(codexJob) ?? []) {
+      const row = rows.find(({ pid }) => pid === changed.pid);
+      if (row) Object.assign(row, changed);
+      else rows.push({ ...helper(changed.pid), ...changed });
+    }
+  }
   const accountHome = facing(join(scratch, 'account'));
   const interpreter = win32.join(accountHome, '.local', 'share', 'fabraik', 'root-observer', 'Scripts', 'python.exe');
   const nativeArgv = windows.argv === 'stale' ? [...launcher.slice(0, -1), 'a later prompt'] : launcher;
@@ -2189,6 +2289,19 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
         directories: tree.map(({ pid, cwd }) => ({ pid, path: cwd })), launches }) };
     },
   } : settledProcessOps({ rows, socket, callerPid });
+  if (codex?.change) {
+    // The observer reads the process table once before its first sample and once after each sample.
+    const { at, apply } = codex.change;
+    const { run } = manualProcessOps;
+    let tableReads = 0;
+    manualProcessOps.run = (tool, args, input) => {
+      if (tool === 'ps') {
+        tableReads += 1;
+        if (tableReads === (at === 'observation' ? 1 : 2)) apply(codexJob);
+      }
+      return run(tool, args, input);
+    };
+  }
   const hc = async (args) => {
     if (args.join(' ') === 'server status --json') return fixtureHolders(holderPid);
     const reply = await job.hc(args);
@@ -2212,7 +2325,7 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
     return stdout;
   };
   const git = gitIn(root);
-  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove };
+  const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove ?? (codex ? codexProcessProof().prove : undefined) };
   if (retained) {
     pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
     const world = deliveryWorld(t);
@@ -2230,7 +2343,8 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   // existing behaviour: the binding's XDG_STATE_HOME holds only during this call, so the process keeps its own value
   // however many calls one test makes.
   const stateHome = process.env.XDG_STATE_HOME;
-  if (unforegrounded) process.env.XDG_STATE_HOME = join(scratch, 'state');
+  const scopedState = unforegrounded || codex !== undefined;
+  if (scopedState) process.env.XDG_STATE_HOME = join(scratch, 'state');
   let code;
   try {
     code = await followMain({
@@ -2238,7 +2352,7 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
       platform, manualProcessOps, ...(win ? { node: configuredNode } : {}), ...follow,
     });
   } finally {
-    if (unforegrounded) {
+    if (scopedState) {
       if (stateHome === undefined) delete process.env.XDG_STATE_HOME;
       else process.env.XDG_STATE_HOME = stateHome;
     }
