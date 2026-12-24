@@ -4,6 +4,7 @@ import { assertReleaseUpgrade, upgradeReleases } from './upgrade-fixture.mjs';
 
 // The synthetic predecessor records its release through its tagged init.
 // Linux also runs the upgraded shared suite of the enrolled home.
+// The name sorts before release-upgrade-oldest, so the two longest files, this and both-greptile, run in different shards.
 /** @type {ReturnType<typeof upgradeReleases> | undefined} */
 let releases;
 // Every scratch repository a setup attempt created, including one a failed attempt left, is removed after the file.
