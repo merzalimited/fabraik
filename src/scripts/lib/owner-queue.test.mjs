@@ -807,6 +807,11 @@ test('a write-up line that is absent, repeated, too long, outside Evidence or na
     }, { recommendation: 'Release it.', lookAt: [null, null], pairs: [] }],
     ['a note on a write-up with no screenshot', { screenshots: [], evidence: `No visual change.\n\n${release}\nLook at: screenshot-1 | Nothing saved` },
       { recommendation: 'Release it.', lookAt: [], pairs: [] }],
+    // Card #414, final review repair F5 (new behaviour): a name two saved files share names neither.
+    ['a note and pairs naming a stem two files share, beside a note for the third', {
+      screenshots: ['screenshot-1.jpg', 'screenshot-1.png', 'screenshot-2.png'],
+      evidence: ['Look at: screenshot-1 | Which one', 'Look at: screenshot-2 | Two', pairLine(1, 2, 'From either'), pairLine(2, 1, 'To either')].join('\n'),
+    }, { lookAt: [null, null, 'Two'], pairs: [] }],
   ];
 
   const observed = await Promise.all(rows.map(async ([row, writeUp]) => ({ row, ...proofLines(await provenMerge(writeUp)) })));
@@ -6999,6 +7004,28 @@ test('the proof read gives the test receipts and the diff of the version named, 
   const emptied = save(head, receiptedWriteUp([]));
   assert.deepEqual(await printed(head, emptied),
     { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: partOf(patch) }, 'an empty receipts block');
+
+  // Card #414, final review repair F2: the receipts are the block whose summary opens a line in the Evidence section.
+  // New behaviour, save the `## ` receipt line, which is existing behaviour.
+  const quoted = 'The `<summary>Test receipts</summary>` block holds them.';
+  const summary = (text) => `## Summary\n\n${text}\n\n`;
+  const block = (title, lines) => `<details>\n<summary>${title}</summary>\n\n${lines}\n\n</details>\n`;
+  const none = { unread: 'the saved write-up has no test receipts' };
+  const unblocked = writeUp('Card 27 is proven.', 'No visual change.', block('Construction claims', '- a claim'));
+  const headed = ['- receipt one', '## not a new section', '- receipt two'];
+  /** @type {[string, string, object][]} */
+  const tagged = [
+    ['a Summary line quoting the tag', summary(quoted) + receiptedWriteUp(RECEIPT_LINES), SHOWN_RECEIPTS],
+    ['an Evidence line quoting the tag', writeUp('Card 27 is proven.', quoted, block('Test receipts', RECEIPT_LINES.join('\n'))), SHOWN_RECEIPTS],
+    ['a block in an earlier section', summary(block('Test receipts', '- an earlier receipt')) + receiptedWriteUp(RECEIPT_LINES), SHOWN_RECEIPTS],
+    ['a receipt line that begins ##', receiptedWriteUp(headed), partOf(headed)],
+    ['a Summary line quoting the tag over no receipts block', summary(quoted) + unblocked, none],
+    ['an Evidence line quoting the tag over no receipts block',
+      writeUp('Card 27 is proven.', quoted, block('Construction claims', '- a claim')), none],
+  ];
+  const drawn = [];
+  for (const [why, text] of tagged) drawn.push([why, (await printed(head, save(head, text))).receipts]);
+  assert.deepEqual(drawn, tagged.map(([why, , receipts]) => [why, receipts]));
 
   const noCommonCommit = { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'its branch and main have no single common commit' } };
   // A commit of the empty tree with no parent, which shares no history with job/27.

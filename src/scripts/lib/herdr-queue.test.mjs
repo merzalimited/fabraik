@@ -9,6 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync,
   utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -146,6 +147,49 @@ test('a rebuild after restart gives the same items once each and keeps cleared d
   const restarted = await import('../../.agents/herdr/fabraik-queue/queue.mjs?after-clear');
   await restarted.refresh({ home, runCollector: collector([c4, c3, c2, c1]) });
   assert.deepEqual(keys(), [`${repository}#5`, `${repository}@c4`]);
+});
+
+// Card #414, final review repair F1. New behaviour for the replaced bytes and the wrong counts; the rest is existing
+// behaviour. Each blob id is git's, `sha1` of `blob <length>\0` and the bytes, taken here.
+test('a screenshot that is not the one its version names is never shown under that version', async (t) => {
+  const blob = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+  const [body, head] = ['d'.repeat(40), '1'.repeat(40)];
+  const [one, two] = [blob('png-one'), blob('png-two')];
+  const changed = { fact: 'a saved screenshot changed while it was read', next: 'Refresh the queue.' };
+  const rows = [
+    { why: 'the bytes its identity names', identity: `${body},${one},${two}`, kept: true },
+    { why: 'a screenshot replaced', identity: `${body},${one},${two}`, second: 'png-other', kept: false },
+    { why: 'one id too few', identity: `${body},${one}`, column: 'In review', kept: false },
+    { why: 'one id too many', identity: `${body},${one},${two},${two}`, kept: false },
+    { why: 'no identity', kept: true },
+    { why: 'an identity of another shape', identity: 'legacy', second: 'png-other', kept: true },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { why, identity, second = 'png-two', column, kept } of rows) {
+    const repository = temporaryFolder(t, 'herdr-queue-repo-');
+    const review = temporaryFolder(t, 'herdr-queue-review-');
+    const { home, state, cache } = releasedHome(t, [repository]);
+    const bytes = ['png-one', second];
+    const screenshots = bytes.map((text, index) => {
+      const path = join(review, `screenshot-${index + 1}.png`);
+      writeFileSync(path, text);
+      return path;
+    });
+    const item = { card: 5, title: 'a5', category: 'merge', ...(column !== undefined && { column }), decisionCard: 'Ship it.',
+      ...(identity !== undefined && { head, identity }), screenshots };
+
+    await refresh({ home, runCollector: () => collectorDocument({ items: [item] }) });
+
+    const shots = join(state, 'shots');
+    const copies = bytes.map((text) => `${sha256(text)}.png`);
+    observed.push({ why, items: cache().items, stored: existsSync(shots) ? readdirSync(shots).sort() : [] });
+    const whole = { ...item, screenshots: copies.map((name) => `fabraik-queue/shots/${name}`), repository, key: `${repository}#5` };
+    const missing = { card: 5, title: 'a5', category: 'merge', ...(column !== undefined && { column }), missing: changed,
+      repository, key: `${repository}#5` };
+    expected.push({ why, items: [kept ? whole : missing], stored: kept ? [...copies].sort() : [] });
+  }
+  assert.deepEqual(observed, expected);
 });
 
 test('a refresh records when its read began, before any collector ran', async (t) => {
@@ -1981,7 +2025,7 @@ test('show-first off with the version shown removes the marker then answers the 
 
 // new behaviour: card #414 claim 4.3, the plan's command shape `show-first <key> off <terminals> [<head> <identity>
 // [<terminal> <askId>]]`.
-test('queue show-first takes a version whole and a question only with a version, and refuses any other shape before any reader runs', (t) => {
+test('queue show-first takes a version whole and a question only with a version, and refuses any other shape before any reader runs', async (t) => {
   const { head, identity } = RELEASED;
   const TERMINALS = blockedAt('t1');
   const askId = askIdOf(2);
@@ -2006,14 +2050,22 @@ test('queue show-first takes a version whole and a question only with a version,
     ['show-first', key, 'on', TERMINALS, head, identity],
     ['show-first', key, 'on', head, identity, 't1', askId],
   ];
-  const command = (args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', scene.home], { encoding: 'utf8' });
-  const observed = [];
-  const expected = [];
-  for (const args of refused) {
-    const run = command(args);
-    observed.push({ args, status: run.status, usage: run.stderr.startsWith('usage: node queue.mjs'), ran: scene.ran() });
+  const spawned = spawnSync(process.execPath, [QUEUE, ...refused[0], '--home', scene.home], { encoding: 'utf8' });
+  /** @type {object[]} */
+  const observed = [{ args: refused[0], status: spawned.status, usage: spawned.stderr.startsWith('usage: node queue.mjs'), ran: scene.ran() }];
+  /** @type {object[]} */
+  const expected = [{ args: refused[0], status: 2, usage: true, ran: [] }];
+  // The other shapes run in process through `main`; the spawned refusal above proves the entry reaches it.
+  const printed = t.mock.method(console, 'error', () => {});
+  const drawn = t.mock.method(console, 'log', () => {});
+  for (const args of refused.slice(1)) {
+    printed.mock.resetCalls();
+    const status = await queueMain([...args, '--home', scene.home]);
+    observed.push({ args, status, usage: String(printed.mock.calls[0]?.arguments[0]).startsWith('usage: node queue.mjs'), ran: scene.ran() });
     expected.push({ args, status: 2, usage: true, ran: [] });
   }
+  printed.mock.restore();
+  drawn.mock.restore();
   assert.deepEqual(scene.ran(), [], 'no refused shape ran the reader');
   // The accepted shapes, each on its own Home so one's answer never changes another's waiting questions. An identity of
   // two ids is well formed; no question waits there to differ from it.
@@ -3468,7 +3520,7 @@ const contentsOf = (folder) => readdirSync(folder, { recursive: true }).map(Stri
 
 // new behaviour: card #414 claim 3.4. Oracle: the plan's Exact shapes for `queue.mjs proof`, on reply documents written
 // by hand.
-test('queue proof runs only in a listed repository, refuses any other argument shape and stores nothing', (t) => {
+test('queue proof runs only in a listed repository, refuses any other argument shape and stores nothing', async (t) => {
   const { repository, unlisted, home, queue, forwarded, reading } = reportReaders(t);
   const key = `${repository}#5`;
   const head = 'a'.repeat(40);
@@ -3499,8 +3551,12 @@ test('queue proof runs only in a listed repository, refuses any other argument s
   }
 
   const run = forwarded().length;
+  const spawned = queue('proof', key, head.slice(1), identity);
+  assert.deepEqual({ status: spawned.status, stdout: spawned.stdout, stderr: spawned.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE });
+  // The other shapes run in process through `main`; the spawned refusal above proves the entry reaches it.
+  const printed = t.mock.method(console, 'error', () => {});
+  const drawn = t.mock.method(console, 'log', () => {});
   for (const operands of [
-    [key, head.slice(1), identity],
     [key, head.toUpperCase(), identity],
     [key, `${head}a`, identity],
     [key, head, ''],
@@ -3517,10 +3573,14 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     [key, head],
     [key, head, identity, 'extra'],
   ]) {
-    const refused = queue('proof', ...operands);
-    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
-      { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
+    printed.mock.resetCalls();
+    drawn.mock.resetCalls();
+    const code = await queueMain(['proof', ...operands, '--home', home]);
+    assert.deepEqual({ code, stdout: drawn.mock.calls.length, stderr: printed.mock.calls.map(({ arguments: args }) => args) },
+      { code: 2, stdout: 0, stderr: [[QUEUE_USAGE.trimEnd()]] }, JSON.stringify(operands));
   }
+  printed.mock.restore();
+  drawn.mock.restore();
   const elsewhere = queue('proof', `${unlisted}#5`, head, identity);
   assert.deepEqual({ status: elsewhere.status, stdout: elsewhere.stdout, stderr: elsewhere.stderr },
     { status: 1, stdout: '', stderr: `queue: ${unlisted}#5: the machine record does not list ${unlisted}\n` });

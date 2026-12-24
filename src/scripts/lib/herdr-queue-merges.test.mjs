@@ -1281,6 +1281,40 @@ test('a screenshot in Decisions, the Inbox and a merge report opens one Lightbox
   const reportImage = () => pressesOf(nodeWithId(report.render(), SHEET_ID), b)[0];
   assertImagePress(reportImage(), 'a report screenshot');
   await closeAndReturn(report, await openFrom(report, reportImage, [a, b], b, 'the report'), () => [reportImage()], 'the report');
+
+  // Card #414, final review repair F3. A dialog copy of the panel, over the store of `host`, that closes as `id`.
+  const closes = async (host, props, id) => {
+    const dialog = await loadPanel(OK, { ...props, overlay: id });
+    dialog.sharedState = host.sharedState;
+    await dialog.press('escape');
+    assert.deepEqual(dialog.closedOverlays, [id], 'the dialog closes itself');
+  };
+  const imageOf = (host) => () => pressesOf(nodeWithId(host.render(), `fabraik-queue-proof:${merge.key}`), a)[0];
+  // Existing behaviour: a mark outlives a restart, and one left under the id Herdr gives again closes nothing.
+  const restarted = await selectedScene([merge], merge.key);
+  await closes(restarted, { view: 'lightbox', at: 0, shots: left.props.shots }, 'overlay-1');
+  const reused = await openFrom(restarted, imageOf(restarted), shots, a, 'under an id given before');
+  for (const handle of restarted.handles) handle.focused = false;
+  await restarted.task(() => reused.timer.handler(restarted.cx));
+  assert.deepEqual(restarted.handles.filter((handle) => handle.is_focused()), [], 'the old mark moves no keyboard');
+  assert.ok(!reused.timer.cancelled, 'and leaves the watch running');
+
+  // New behaviour: a second copy of the panel opens a Lightbox before the first opener's watch sees its own close.
+  const one = await selectedScene([merge], merge.key);
+  const two = await selectedScene([merge], merge.key);
+  two.sharedState = one.sharedState;
+  // Herdr gives each overlay its own id.
+  two.overlays.push({}, {});
+  const own = await openFrom(one, imageOf(one), shots, a, 'the first copy');
+  await closes(one, own.props, own.id);
+  const next = await openFrom(two, imageOf(two), shots, a, 'the second copy');
+  for (const handle of [...one.handles, ...two.handles]) handle.focused = false;
+  await two.task(() => next.timer.handler(two.cx));
+  assert.deepEqual(two.handles.filter((handle) => handle.is_focused()), [], "the first's mark moves no keyboard in the second");
+  assert.ok(!next.timer.cancelled, "and leaves the second's watch running");
+  await one.task(() => own.timer.handler(one.cx));
+  assert.deepEqual({ returned: trackedFocused(imageOf(one)()), stopped: own.timer.cancelled }, { returned: true, stopped: true },
+    'the first opener still takes its keyboard back and its watch ends');
 });
 
 const lightbox = async (paths, at = 0) => loadPanel(OK, { view: 'lightbox', at, overlay: 'overlay-1',

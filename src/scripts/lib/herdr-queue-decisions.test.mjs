@@ -3970,6 +3970,46 @@ test('a failed Coordinator handoff stays a delivery failure until it is sent or 
   const alone = await failedOn({ unreadable: 'its remote refused' });
   await alone.click(named(failureCard(alone.render()), 'Open Coordinator'));
   assert.deepEqual(opens(alone), [queueCall('open-coordinator', '/repos/a')], "a standalone project's unreadable board still opens");
+
+  // Card #414, final review repair F6 (new behaviour, save the first row): the press reads the running Coordinator again,
+  // so one whose tab, pane or space has gone since the drawing is not gone to.
+  const rows = [
+    { why: 'nothing gone', gone: () => {}, expected: { selected: [['pane.focus', { terminal: 'term-p1' }]], left: true, redraw: false } },
+    { why: 'its tab gone', gone: (host) => { host.spaceList = [herdrSpace('s1', '/repos/home', [])]; },
+      expected: { selected: [], left: false, redraw: true, off: false, unread: [] } },
+    { why: 'its pane gone', gone: (host) => { host.paneList = []; },
+      expected: { selected: [], left: false, redraw: true, off: true, unread: ['Coordinator state unread: its Coordinator pane is ambiguous'] } },
+    { why: 'its space gone', gone: (host) => { host.spaceList = []; },
+      expected: { selected: [], left: false, redraw: true, off: false, unread: [] } },
+  ];
+  const observed = [];
+  for (const { why, gone, expected } of rows) {
+    const scene = await openedDecisions({ ...panelCache(items), boards: boards('/repos/home', [homeBoard]) },
+      (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK));
+    scene.spaceList = [herdrSpace('s1', '/repos/home', [herdrTab('t1', 'Coordinator')])];
+    scene.paneList = [herdrPane('p1', 't1', 'working')];
+    await sendWords(scene, keyOf(5), 5, 'yes');
+    const open = named(failureCard(scene.render()), 'Open Coordinator');
+    assert.equal(isDisabled(open), false, `${why}: the running Coordinator's control is on as drawn`);
+    gone(scene);
+    const notified = scene.notified;
+    /** @type {string | null} */
+    let error = null;
+    try {
+      await scene.click(open);
+    } catch (thrown) {
+      error = String(thrown);
+    }
+    const left = scene.closedOverlays.length > 0;
+    const seen = { why, error, selected: scene.runs.filter(([name]) => name === 'pane.focus'), left, redraw: scene.notified > notified };
+    if (expected.off !== undefined) {
+      const card = failureCard(scene.render());
+      Object.assign(seen, { off: isDisabled(named(card, 'Open Coordinator')),
+        unread: strings(card).filter((line) => line.startsWith('Coordinator state unread')) });
+    }
+    observed.push(seen);
+  }
+  assert.deepEqual(observed, rows.map(({ why, expected }) => ({ why, error: null, ...expected })));
 });
 
 // new behaviour (card #414, claim 6.8): a hostile shared store.
@@ -4078,6 +4118,12 @@ const OLD_READER_LINE = "This project's queue reader predates releasing from Dec
 const JOB_TERMINALS = [{ address: 't1', report: { state: 'blocked' } }];
 const NEWER_VERSION = { head: '3'.repeat(40), identity: '4'.repeat(40) };
 const markedMerge = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, column: 'In review', ...fields });
+// Versions the `proof` and `show-first` commands refuse.
+const UNNAMED_VERSIONS = [
+  { why: 'an empty head and identity', fields: { head: '', identity: '' } },
+  { why: 'a short head', fields: { head: '1'.repeat(39) } },
+  { why: 'identity legacy', fields: { identity: 'legacy' } },
+];
 const jobMarker = (fields, n = 1) => waitingMenu(n, { version: DELIVER_VERSION, questions: [MARKER_QUESTION], ...fields });
 const releaseCache = (items, /** @type {Record<string, unknown>} */ board = { releases: true }, card = {}) => ({ ...panelCache(items),
   boards: [boardOf('a', [boardCard(5, 'a5', 'In review', 1, card)], { moves: true, places: true, ...board })] });
@@ -4147,6 +4193,21 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
     for (const button of drawnNamed(tree, APPROVE)) await host.click(button);
     assert.deepEqual(ran(host).slice(before), [], `${why}: nothing runs`);
   }
+
+  // Card #414, final review repair F4 (new behaviour): a version is whole only as the command takes it, so any other
+  // turns the release off and a put-aside keeps no fence of it.
+  const observed = [];
+  for (const { why, fields } of UNNAMED_VERSIONS) {
+    const host = await openedAt(releaseCache([markedMerge(fields)]), keyOf(5));
+    const tree = host.render();
+    const before = ran(host).length;
+    const pressable = pressableNamed(tree, APPROVE).length;
+    const said = flatText(paneOf(tree)).includes('Release needs the saved proof of this version: the saved queue does not name it');
+    await host.click(named(tree, 'Put aside'));
+    observed.push({ why, pressable, said, ran: ran(host).slice(before),
+      fences: Object.values(host.sharedState[HANDLED_STORE] ?? {}).map((record) => record.fence ?? null) });
+  }
+  assert.deepEqual(observed, UNNAMED_VERSIONS.map(({ why }) => ({ why, pressable: 0, said: true, ran: [], fences: [null] })));
 });
 
 // new behaviour (card #414, claim 7.2): each unfinished release says what is known of the marker and the job.
@@ -4741,6 +4802,22 @@ test('the Proof Viewer always shows Screenshots, Before and after, Test log and 
     assertNoRetry(loose, unnamed.key, `${tab}: nothing to try again`);
   }
   assert.deepEqual(proofCalls(loose), [], 'no version, no proof');
+
+  // Card #414, final review repair F4 (new behaviour): a version the command refuses is an unnamed version too.
+  const observed = [];
+  for (const { why, fields } of UNNAMED_VERSIONS) {
+    const unwhole = proofMerge(8, fields);
+    const host = await selectedScene([unwhole], unwhole.key);
+    const tabs = [];
+    for (const [tab, subject] of [['Test log', 'Test receipts'], ['Diff', 'Diff']]) {
+      await pressTab(host, unwhole.key, tab);
+      tabs.push({ tab, said: proofText(host, unwhole.key).includes(`${subject} not read: the saved queue does not name its version`),
+        retries: buttonsIn(cardOf(host.render(), unwhole.key)).filter((button) => nameOf(button) === 'Try again').length });
+    }
+    observed.push({ why, tabs, calls: proofCalls(host) });
+  }
+  const unread = ['Test log', 'Diff'].map((tab) => ({ tab, said: true, retries: 0 }));
+  assert.deepEqual(observed, UNNAMED_VERSIONS.map(({ why }) => ({ why, tabs: unread, calls: [] })));
 
   // No merge: a live menu, a retro, a failure and a review question whose merge the saved queue does not hold.
   for (const item of [waitingMenu(3, { card: '9', questions: [COLOUR_QUESTION] }), retroItem(), queueItem('failure', 13),
