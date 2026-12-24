@@ -3,8 +3,9 @@
 //
 // Exit 0: every selected seat is valid. Exit 1: a seat is invalid or a read or launch failed. Exit 2: bad
 // usage, a run inside a Home's enrolled clone or its job worktree, a `--project` run the Home does not admit, a dirty
-// tree, owed or invalid pre-review evidence, a HEAD that moved after pre-review, an unsafe or existing attempt path or a
-// malformed seat/settings file, with nothing launched.
+// tree, owed or invalid pre-review evidence, a HEAD that moved after pre-review, an unsafe or existing attempt path, a
+// malformed seat/settings file, or a Codex review whose session or workflow snapshot reviewWorkflow refuses, with nothing
+// launched.
 //
 // --project <name>, run from a Home's root checkout, reviews that project's job worktree for --issue: every read of it
 // is `git -C <worktree>` from the Home root, every reviewer starts at the Home root on the Home's seats, the attempt is
@@ -37,6 +38,7 @@ import { recordJobEvent } from './job-history.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { LIGHT_MODELS } from './light-shadow.mjs';
 import { authorizedClaudeReviewFallback, readFetchedSettings } from './merge-evidence.mjs';
+import { nativeCodexLaunch } from './process-inspection.mjs';
 import { LOCAL_HERDR_TERMINAL, readOnlySeatEnv, treeSettings } from './runtimes.mjs';
 import { resolveSqliteHome, verifyDirectNativeReview, verifyNativeReview, within } from './review-pair-native.mjs';
 import {
@@ -44,6 +46,7 @@ import {
   validateAntigravityResult, validateClaudeResult,
 } from './review-result.mjs';
 import { cardRef } from './tracker.mjs';
+import { REVIEW_WORKFLOW_ROOT_ENV, launchedWorkflow, onReviewedMain, verifyJobPin } from './workflow-pin.mjs';
 
 export const REVIEW_PAIR_USAGE =
   'usage: node scripts/review-pair.mjs --issue <n> --attempt <name> --plan <file> --pending <text> --settled <file|none> --evidence <file|none>\n' +
@@ -344,6 +347,40 @@ function reviewTarget(cwd, { project, issue }, env) {
   }
 }
 
+/** @typedef {{ commit: string, root: string }} ReviewWorkflow A coordinated job's verified workflow snapshot. */
+
+/**
+ * The verified snapshot a coordinated job's Codex reviewers run from, or null for a hand-started session, one with no
+ * coordinator mark in its environment or in Herdr's record. The snapshot must be the one that record names, intact, on
+ * reviewed main and equal to the integration checkout in every shared contract. Every refusal is a UsageError, a session
+ * in a Herdr terminal whose record cannot be read included, since that record may hold the only mark it has left.
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
+ * @returns {ReviewWorkflow | null}
+ */
+function reviewWorkflow({ env, cwd }) {
+  const launched = launchedWorkflow({ env, cwd });
+  const claimed = env.FABRAIK_WORKFLOW_ROOT || undefined;
+  if (env.FABRAIK_COORDINATED_JOB !== '1' && claimed === undefined && !launched?.coordinated) {
+    if (env.HC_TERMINAL_ID && launched === undefined) {
+      throw new UsageError("Herdr's record of this terminal could not be read, so this session cannot be shown to be hand-started; run the review again");
+    }
+    return null;
+  }
+  try {
+    if (launched === undefined) throw new Error("Herdr's record of this terminal could not be read");
+    if (launched.root === undefined) throw new Error("Herdr's record of this job's launch names no single workflow root");
+    if (launched.root !== claimed) {
+      throw new Error(`Herdr's record of this job's launch names ${launched.root}, but its environment names ${claimed ?? 'no workflow root'}`);
+    }
+    const workflow = verifyJobPin({ env, cwd, drift: true, runtime: 'codex' });
+    if (!onReviewedMain({ cwd, commit: workflow.commit })) throw new Error(`the workflow commit ${workflow.commit} is not on origin/main`);
+    return workflow;
+  } catch (error) {
+    // A git failure can span lines; the refusal is one.
+    throw new UsageError(`${messageOf(error).replace(/\s*\n\s*/g, ' ')}; resume the job through the coordinator`);
+  }
+}
+
 // The branch names the attempt folder, so a Home review reads only the card's own branch, at admission and at freezing.
 function requireJobBranch(worktree, branch, issue) {
   if (branch !== `job/${issue}`) {
@@ -368,7 +405,7 @@ const CODEX_HOOKS = '.codex/hooks.json';
 const CODEX_ADAPTER = 'scripts/lib/codex-hook-adapters.mjs';
 const HANDOFF_ENTRYPOINT = '.codex/hooks/check-builder-handoff.mjs';
 const HANDOFF_COMMAND = 'node "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/' + HANDOFF_ENTRYPOINT + '"';
-const HOOK_ENV_UNSET = ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV'];
+const HOOK_ENV_UNSET = ['NODE_OPTIONS', 'NODE_PATH', 'BASH_ENV', 'ENV', REVIEW_WORKFLOW_ROOT_ENV];
 // Both direct transports run with no approval, no environment inherited into shell commands and one child agent at most.
 const DIRECT_REVIEWER_FLAGS = ['--ask-for-approval', 'never', '--disable', 'apps', '--disable', 'plugins', '--disable', 'memories',
   '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
@@ -403,6 +440,13 @@ function verifyCommittedEntrypoint(root, cwd, path) {
   if (!installed.equals(installedRead(cwd, path))
     || !installed.equals(boundedRead('git', ['--no-replace-objects', 'show', `HEAD:${path}`], { cwd: root }))) throw new Error();
   return installed;
+}
+
+// The snapshot's copy of a file Codex loads from the integration checkout, whose own copy must be a physical file equal to it.
+function verifyPinnedEntrypoint(root, workflowRoot, path) {
+  const pinned = installedRead(workflowRoot, path);
+  if (!installedRead(root, path).equals(pinned)) throw new Error();
+  return pinned;
 }
 
 function readExecutionReceipts(file) {
@@ -674,14 +718,18 @@ async function registeredJobCheckout(cwd, issue) {
 }
 
 /**
- * Verifies the integration checkout's committed hook, seat charter, handoff entrypoint, hook adapter and seat settings,
- * naming each step's cause through `step` before it runs. `reportedHook` is the hook command Codex on `platform` reports.
+ * Verifies the hook, seat charter, handoff entrypoint, hook adapter and seat settings a reviewer runs on, naming each
+ * step's cause through `step` before it runs. With no `workflow` they are the integration checkout's committed copies.
+ * With one, the hook and seat are its snapshot's and the integration checkout's hook definition and handoff hook must
+ * equal it. The adapter and the other shared files need no step, because the caller verified the whole snapshot and its
+ * drift. `reportedHook` is the hook command Codex on `platform` reports.
  * @param {{ root: string, cwd: string, seat: string, requested: ReturnType<typeof seatSettings>, platform: NodeJS.Platform,
- *   trustArgs: readonly string[] }} input @param {(cause: string) => void} step
+ *   trustArgs: readonly string[], workflow: ReviewWorkflow | null }} input @param {(cause: string) => void} step
  */
-function verifyInstalledReviewer({ root, cwd, seat, requested, platform, trustArgs }, step) {
+function verifyInstalledReviewer({ root, cwd, seat, requested, platform, trustArgs, workflow }, step) {
   step('the installed integration hook or reviewer charter differs or cannot be read');
-  const hookGroups = JSON.parse(verifyCommittedEntrypoint(root, cwd, CODEX_HOOKS).toString()).hooks.PreToolUse;
+  const definition = workflow ? verifyPinnedEntrypoint(root, workflow.root, CODEX_HOOKS) : verifyCommittedEntrypoint(root, cwd, CODEX_HOOKS);
+  const hookGroups = JSON.parse(definition.toString()).hooks.PreToolUse;
   const expectedHooks = hookGroups.flatMap(({ matcher, hooks }) => matcher == null
     ? hooks.filter(({ type, command }) => type === 'command' && command === HANDOFF_COMMAND) : []);
   // hooks/list verifies active trust but does not expose the native failure policy.
@@ -689,16 +737,22 @@ function verifyInstalledReviewer({ root, cwd, seat, requested, platform, trustAr
   const reportedHook = platform === 'win32' ? expectedHooks[0].commandWindows : HANDOFF_COMMAND;
   if (typeof reportedHook !== 'string' || !reportedHook.trim()) throw new Error();
   const { parse } = createRequire(import.meta.url)('../../.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
+  const seatFile = `.codex/agents/${seat}.toml`;
   const { name, sandbox_mode: sandbox, developer_instructions: charter, model, model_reasoning_effort: effort } =
-    parse(verifyCommittedEntrypoint(root, cwd, `.codex/agents/${seat}.toml`).toString());
+    parse((workflow ? installedRead(workflow.root, seatFile) : verifyCommittedEntrypoint(root, cwd, seatFile)).toString());
   if (name !== seat || sandbox !== 'read-only' || typeof charter !== 'string' || !charter.trim()) throw new Error();
   verifyDirectHookTrustArgs(trustArgs, root, parse);
 
-  step('the installed handoff hook entrypoint could not be read or differs from the trusted integration commit');
-  verifyCommittedEntrypoint(root, cwd, HANDOFF_ENTRYPOINT);
+  if (workflow) {
+    step("the integration checkout's handoff hook entrypoint could not be read or differs from the verified workflow snapshot");
+    verifyPinnedEntrypoint(root, workflow.root, HANDOFF_ENTRYPOINT);
+  } else {
+    step('the installed handoff hook entrypoint could not be read or differs from the trusted integration commit');
+    verifyCommittedEntrypoint(root, cwd, HANDOFF_ENTRYPOINT);
 
-  step('the installed Codex hook adapter could not be read or differs from the trusted integration commit');
-  verifyCommittedEntrypoint(root, cwd, CODEX_ADAPTER);
+    step('the installed Codex hook adapter could not be read or differs from the trusted integration commit');
+    verifyCommittedEntrypoint(root, cwd, CODEX_ADAPTER);
+  }
 
   step('the requested model or effort does not match the installed integration reviewer settings');
   if (typeof model !== 'string' || !model.trim() || typeof effort !== 'string' || !effort.trim()
@@ -734,12 +788,14 @@ function verifyListedHook(data, { cwd, sourcePath, hookCommand }) {
 /**
  * An in-process proof can compose the live binding with a disposable checkout and its trust settings. The seat's
  * private folder, named by its seat folder `dir`, is made under the caller's attempt staging root, beside its peers',
- * which its profile denies.
- * @param {{cwd: string, issue: string, seat: string, dir: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string}} input
+ * which its profile denies. With a coordinated job's verified `workflow`, the parent terminal's launch must still name it,
+ * and the seat and its hooks run from it.
+ * @param {{cwd: string, issue: string, seat: string, dir: string, requested: ReturnType<typeof seatSettings>, stagingRoot: string,
+ *   workflow?: ReviewWorkflow | null}} input
  * @param {{readBinding?: typeof import('./herdr-binding.mjs').readLiveCodexBinding, codexConfigArgs?: readonly string[],
  * listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, probeHook?: typeof probeInstalledHook}} dependencies
  */
-export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, stagingRoot }, {
+export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, stagingRoot, workflow = null }, {
   readBinding, codexConfigArgs = [], listHooks = directHookList, listMcp = mcpInventory, probeHook = probeInstalledHook,
 } = {}) {
   const hookTrustArgs = Object.freeze([...codexConfigArgs]);
@@ -760,8 +816,10 @@ export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, 
     const parent = binding.terminalAddress;
     if (binding.card !== Number(issue) || !LOCAL_HERDR_TERMINAL.test(parent)) throw new Error();
 
-    cause = 'the exact native Codex executable could not be verified';
     const live = await readHerdrJson(hc, ['get', '--json', parent]);
+    if (workflow && nativeCodexLaunch(live?.argv)?.workflowRoot !== workflow.root) throw new Error();
+
+    cause = 'the exact native Codex executable could not be verified';
     const foreground = live?.foreground;
     const argv0 = Array.isArray(foreground?.argv) ? foreground.argv[0] : undefined;
     if (live?.address !== parent || live.state !== 'live' || live.created_ms !== binding.terminalCreatedMs
@@ -773,7 +831,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, 
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
     if (!DIRECT_SEATS.some((entry) => entry.seat === seat && entry.dir === dir)) throw new Error();
     const { charter, model, effort } = verifyInstalledReviewer({ root, cwd, seat, requested, platform: process.platform,
-      trustArgs: hookTrustArgs }, step);
+      trustArgs: hookTrustArgs, workflow }, step);
 
     cause = 'the same-job execution receipts are missing or could not be safely frozen';
     const receipts = readExecutionReceipts(join(worklog, worklogFileName(`job/${issue}`)));
@@ -785,6 +843,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, 
     /** @type {NodeJS.ProcessEnv} */
     const env = { ...process.env, PATH: hookPath, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' };
     for (const name of HOOK_ENV_UNSET) delete env[name];
+    if (workflow) env[REVIEW_WORKFLOW_ROOT_ENV] = workflow.root;
     const options = { cwd, env };
     const flags = [...hookTrustArgs, ...DIRECT_REVIEWER_FLAGS,
       '-c', `sqlite_home=${tomlString(sqliteHome)}`,
@@ -832,7 +891,7 @@ export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, 
     if (!hookPath || probeHook({ ...options, command }) !== true) throw new Error();
 
     return { cause: null, context: { hc, parent, cwd, codexHome, sqliteHome, indexPath, executable, flags, staging, inputs,
-      charter, permissionProfile, receipts, hookPath } };
+      charter, permissionProfile, receipts, hookPath, workflow } };
   } catch {
     if (staging) discardDirectStaging(staging);
     return { cause, context: null };
@@ -843,12 +902,14 @@ export async function prepareDirectReviewer({ cwd, issue, seat, dir, requested, 
  * Prepares a seat to run `codex exec` directly under its committed read-only sandbox where no Herdr binding applies.
  * The one command PATH gives the job runs every native call; there is no foreground process image to bind. The seat
  * writes only into its reserved worklog folder; the native index is the pinned one. With `homeRoot`, `cwd` is the Home
- * root checkout the caller has verified, whose committed hook and seats the reviewer runs on.
- * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, homeRoot?: boolean}} input
+ * root checkout the caller has verified. The reviewer runs on the hook and seats of a coordinated job's verified
+ * `workflow`, or on the integration checkout's committed ones where there is none.
+ * @param {{cwd: string, issue: string, seat: string, requested: ReturnType<typeof seatSettings>, homeRoot?: boolean,
+ *   workflow?: ReviewWorkflow | null}} input
  * @param {{platform?: NodeJS.Platform, commandOnPath?: (name: string) => NativeCommand | null,
  *   listHooks?: typeof directHookList, listMcp?: typeof mcpInventory, runSync?: RunSync}} [dependencies]
  */
-export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot = false }, {
+export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot = false, workflow = null }, {
   platform = process.platform, commandOnPath: resolveCommand = commandOnPath, listHooks = directHookList,
   listMcp = mcpInventory, runSync = spawnSync,
 } = {}) {
@@ -860,7 +921,7 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot 
     cause = 'the installed integration hook or reviewer charter differs or cannot be read';
     if (!SEATS.some((entry) => entry.seat === seat)) throw new Error();
     const { charter, model, effort, reportedHook } = verifyInstalledReviewer({ root, cwd, seat, requested, platform,
-      trustArgs: [] }, step);
+      trustArgs: [], workflow }, step);
 
     cause = 'codex could not be resolved on PATH';
     const command = resolveCommand('codex');
@@ -874,6 +935,7 @@ export async function prepareDirectExec({ cwd, issue, seat, requested, homeRoot 
     const env = readOnlySeatEnv({ ...(homeRoot ? gitEnv() : process.env), CODEX_HOME: codexHome,
       CODEX_SQLITE_HOME: sqliteHome, FABRAIK_CODEX_DIRECT_REVIEWER: '1' }, seat);
     for (const name of HOOK_ENV_UNSET) delete env[name];
+    if (workflow) env[REVIEW_WORKFLOW_ROOT_ENV] = workflow.root;
     const options = { cwd, env };
     const flags = [...DIRECT_REVIEWER_FLAGS, '-c', `sqlite_home=${tomlString(sqliteHome)}`,
       '-c', `model=${tomlString(model)}`, '-c', `model_reasoning_effort=${tomlString(effort)}`,
@@ -973,7 +1035,7 @@ export async function runDirectHerdrTerminal({ hc, parent, cwd, attempt, staging
 
 /** @param {DirectContext} direct */
 async function launchDirect(entry, direct, attempt, snapshots) {
-  const { staging, inputs, hc, parent, cwd, codexHome, sqliteHome, executable, flags, hookPath } = direct;
+  const { staging, inputs, hc, parent, cwd, codexHome, sqliteHome, executable, flags, hookPath, workflow } = direct;
   const prompt = Buffer.from(entry.promptText);
   const paths = { review: join(staging, 'review.md'), events: join(staging, 'events.jsonl'), stderr: join(staging, 'stderr.log') };
   const promptPath = join(staging, 'prompt.md');
@@ -989,7 +1051,8 @@ async function launchDirect(entry, direct, attempt, snapshots) {
       spawnError: 'the standalone frozen review inputs could not be staged' };
   }
   try {
-    const argv = ['/bin/sh', '-c', DIRECT_SHELL, 'fabraik-direct-review', codexHome, sqliteHome, promptPath, paths.events, paths.stderr,
+    // The /usr/bin/env prefix runDirectHerdrTerminal adds reads the leading word as an assignment.
+    const argv = [...(workflow ? [`${REVIEW_WORKFLOW_ROOT_ENV}=${workflow.root}`] : []), '/bin/sh', '-c', DIRECT_SHELL, 'fabraik-direct-review', codexHome, sqliteHome, promptPath, paths.events, paths.stderr,
       executable, ...flags, 'exec', '--skip-git-repo-check', '--json', '-o', paths.review, '-C', cwd, '-'];
     observed = await runDirectHerdrTerminal({ hc, parent, cwd, attempt, staging, argv, hookPath });
   } catch {
@@ -1002,8 +1065,8 @@ async function launchDirect(entry, direct, attempt, snapshots) {
 }
 
 /**
- * A bound Herdr seat, or a Home review's direct-exec seat, whose preflight refused stays owed with that cause on its
- * `transport`: nothing launches on any other transport.
+ * A bound Herdr seat, or the direct-exec seat of a coordinated job or a Home review, whose preflight refused stays owed
+ * with that cause on its `transport`: nothing launches on any other transport.
  * @param {{ seat: string, dir: string, runtime: string }} entry
  * @param {ReturnType<typeof seatSettings>} requested @param {string} cause
  * @param {'herdr-direct' | 'direct-exec'} [transport]
@@ -1203,9 +1266,12 @@ export async function main(args = process.argv.slice(2), {
     const homeCheckout = homeJob ? checkout : undefined;
     const selected = SEATS.filter(({ dir }) => options.seats === 'both' || options.seats === dir);
     const peerFamily = options.writer === 'codex' ? 'claude' : 'codex';
+    const workflow = peerFamily === 'codex' ? reviewWorkflow({ env: process.env, cwd }) : null;
+    // A coordinated job's Codex review takes its route settings and seats from its verified snapshot.
+    const reviewerRoot = workflow?.root ?? cwd;
     let settings;
     try {
-      settings = treeSettings(cwd);
+      settings = treeSettings(reviewerRoot);
     } catch (error) {
       throw new UsageError(messageOf(error));
     }
@@ -1245,7 +1311,7 @@ export async function main(args = process.argv.slice(2), {
     const settingsOf = (dir) => {
       const file = `.codex/agents/${dir === 'primary' ? 'reviewer' : 'reviewer-supplemental'}.toml`;
       try {
-        return seatSettings(readFileSync(join(cwd, file), 'utf8'), file);
+        return seatSettings(readFileSync(join(reviewerRoot, file), 'utf8'), file);
       } catch (error) {
         throw new UsageError(messageOf(error));
       }
@@ -1405,8 +1471,8 @@ export async function main(args = process.argv.slice(2), {
 
     // A Codex seat in a Codex Herdr job on Linux, inside a Herdr terminal with a Codex thread, launches directly, or stays
     // owed with its preflight cause and launches nothing. Anywhere else, including a Claude Herdr job, it runs
-    // `direct-exec`, or the named launcher once its direct-exec preflight has refused. A Home review's seat runs only
-    // `direct-exec` at the Home root, or stays owed.
+    // `direct-exec`, or the named launcher once its direct-exec preflight has refused. A coordinated job's seat never takes
+    // the named launcher, and a Home review's runs only `direct-exec` at the Home root: each stays owed instead.
     /** @type {Map<string, DirectContext>} */
     const direct = new Map();
     /** @type {Map<string, DirectExecContext>} */
@@ -1421,7 +1487,7 @@ export async function main(args = process.argv.slice(2), {
         // Only a Codex launcher carries requested seat settings.
         const requested = 'requested' in entry ? entry.requested : null;
         if (!requested) continue;
-        const input = { cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat, requested };
+        const input = { cwd: longRealpath(cwd), issue: options.issue, seat: entry.seat, requested, workflow };
         if (directRoot) {
           const { cause, context } = await prepareDirect({ ...input, dir: entry.dir, stagingRoot: directRoot });
           if (context) direct.set(entry.dir, context);
@@ -1429,7 +1495,7 @@ export async function main(args = process.argv.slice(2), {
         } else {
           const { cause, context } = await prepareExec({ ...input, homeRoot: Boolean(homeJob) });
           if (context) directExec.set(entry.dir, context);
-          else if (homeJob) owed.set(entry.dir, owedDirect(entry, requested, cause, 'direct-exec'));
+          else if (homeJob || workflow) owed.set(entry.dir, owedDirect(entry, requested, cause, 'direct-exec'));
           else output.log(`${seatLabel(entry)}: fallback to named Codex reviewer (${cause})`);
         }
       }

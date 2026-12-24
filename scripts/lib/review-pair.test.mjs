@@ -20,6 +20,7 @@ import { parseReviewVerdict, validateAntigravityResult, validateClaudeResult, va
 import { parseJobHistory } from './job-history.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { JOB_IDENTITY_ENV, SEAT_ROLE_ENV } from './runtimes.mjs';
+import { CODEX_SHARED_CONTRACTS, repairWorkflowSnapshot } from './workflow-pin.mjs';
 
 const SCRIPT = fileURLToPath(new URL('../review-pair.mjs', import.meta.url));
 const scratch = mkdtempSync(join(tmpdir(), 'review-pair-'));
@@ -244,8 +245,10 @@ process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
 const JOB_IDENTITY_NAMES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'PRE_APPROVED_RUN_SESSION',
   'PRE_APPROVED_RUN_CARD', 'PRE_APPROVED_RUN_REPO', 'FABRAIK_COORDINATED_JOB', 'FABRAIK_COORDINATED_COORDINATOR',
   'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID'];
-// Every one of those names set in a run's environment, so a launch that leaks one is observed.
-const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES.map((name) => [name, `seeded-${name}`]));
+// Those names set in a run's environment, so a launch that leaks one is observed, except the two whose presence alone
+// marks a session as a Herdr terminal's or a coordinated job's.
+const SEEDED_JOB_IDENTITY = Object.fromEntries(JOB_IDENTITY_NAMES
+  .filter((name) => name !== 'HC_TERMINAL_ID' && name !== 'FABRAIK_WORKFLOW_ROOT').map((name) => [name, `seeded-${name}`]));
 
 // Seat identity comes from the `-o` result path (`.../<primary|supplemental|light>/review.md`). Each seat records its start,
 // then waits (bounded) for its peer's start marker and fails if the peer never starts, so a runner that awaits one
@@ -453,8 +456,18 @@ if (indexDefect !== 'missing') {
 finish(0);
 `;
 
+/** @template T @param {T | null | undefined} value @returns {T} the value once the test has asserted it present */
+function present(value) {
+  assert.ok(value !== null && value !== undefined);
+  return value;
+}
+
+// The suite may itself run inside a coordinated job, whose identity only a case's own `extra` may give a run.
 function cleanEnv(extra = {}) {
-  const env = { ...process.env, ...extra };
+  /** @type {NodeJS.ProcessEnv} */
+  const env = { ...process.env };
+  for (const name of JOB_IDENTITY_NAMES) delete env[name];
+  Object.assign(env, extra);
   for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
   return env;
 }
@@ -1299,6 +1312,11 @@ test('review pair whose every seat is owed records no review', {
   writeFileSync(join(fixture.repo, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"jobHistory":true,"herdr":true}\n');
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-am', 'herdr on'],
     { cwd: fixture.repo, env: cleanEnv() });
+  // Herdr's record shows a hand-started session, and every other question to it fails.
+  writeFileSync(join(fixture.bin, 'hc'), `#!/usr/bin/env node
+if (process.argv.slice(2).join(' ') !== 'get t1 --json') process.exit(1);
+process.stdout.write(${JSON.stringify(launchRecord())});
+`, { mode: 0o755 });
   const owed = runCommand(fixture, pairArgs(fixture), { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: '019f1d1f-06f4-7000-8000-000000000999' });
   assert.equal(owed.status, 1, owed.stdout + owed.stderr);
   assert.ok(!marked(fixture, 'log.txt'), 'a seat was launched');
@@ -2428,9 +2446,12 @@ const OBSERVED_WINDOWS_HANDOFF = '$r = Split-Path -Parent (git rev-parse --path-
 /**
  * A registered `job/1190` worktree of a Herdr repository with the trusted hook, both direct reviewer seats, same-job
  * receipts and a native index. `hc` doubles the Herdr parent and each reviewer terminal, recording every launch with
- * the seat markers its profile reads and denies; `codex` on PATH only records that it ran.
+ * the seat markers its profile reads and denies; `codex` on PATH only records that it ran. The installed commit holds
+ * every shared Codex contract and is on fetched main. With `pinnedIn`, the test the fixture serves, the result's `pinned`
+ * is that commit's snapshot, the snapshot of a second commit with the same tree, and a coordinated job's environment.
+ * @param {string} name @param {{ herdr?: boolean, pinnedIn?: import('node:test').TestContext }} [options]
  */
-function directPreflightFixture(name, { herdr = true } = {}) {
+function directPreflightFixture(name, { herdr = true, pinnedIn } = {}) {
   const reviewerCharter = 'Synthetic reviewer charter.';
   const supplementalCharter = 'Synthetic supplemental reviewer charter.';
   const seatToml = (seat, model, effort, charter) => `name = "${seat}"\nmodel = "${model}"\nmodel_reasoning_effort = "${effort}"\n`
@@ -2452,16 +2473,19 @@ function directPreflightFixture(name, { herdr = true } = {}) {
     PreToolUse: [{ hooks: [{ type: 'command', command, commandWindows: COMMITTED_WINDOWS_HANDOFF, onFailure: 'block' }] }],
   } }));
   mkdirSync(join(root, '.codex', 'hooks'));
-  copyFileSync(new URL('../../.codex/hooks/check-builder-handoff.mjs', import.meta.url), join(root, entrypointPath));
   mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+  for (const path of CODEX_SHARED_CONTRACTS) {
+    if (path !== hookPath) copyFileSync(new URL(`../../${path}`, import.meta.url), join(root, path));
+  }
   writeFileSync(join(root, adapterPath), readFileSync(new URL('./codex-hook-adapters.mjs', import.meta.url)));
   mkdirSync(join(root, '.agents'));
   writeFileSync(join(root, settingsPath), JSON.stringify({ version: 1, seats: {}, herdr }) + '\n');
   const gitExecutable = realTool('git');
   const git = (...args) => execFileSync(gitExecutable, ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
     '-c', 'commit.gpgsign=false', ...args], { cwd: root, env: cleanEnv() });
-  git('add', hookPath, adapterPath, entrypointPath, settingsPath);
+  git('add', ...CODEX_SHARED_CONTRACTS, adapterPath, settingsPath);
   git('commit', '-q', '-m', 'install direct review hook fixture');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   git('worktree', 'add', '-q', '-b', 'job/1190', cwd);
   const worklog = join(cwd, '.claude', 'worklog');
   const receiptPath = join(worklog, 'job_1190.md');
@@ -2518,6 +2542,9 @@ const markers = (path) => {
 };
 if (args.join(' ') === 'get --json t1') {
   process.stdout.write(process.env.FAKE_HERDR_LIVE);
+} else if (args.join(' ') === 'get t1 --json') {
+  // FAKE_HERDR_LAUNCH answers the runner's read of its own launch where a case needs it to differ from the preflight's.
+  process.stdout.write(process.env.FAKE_HERDR_LAUNCH ?? process.env.FAKE_HERDR_LIVE);
 } else if (args[0] === 'run') {
   const option = (flag) => args[args.indexOf(flag) + 1];
   let address;
@@ -2541,6 +2568,12 @@ if (args.join(' ') === 'get --json t1') {
   const seatMarkers = Object.fromEntries(Object.entries(reached).map(([access, found]) => [access, [...new Set(found)].sort()]));
   fs.writeFileSync(join(terminals, address, 'record.json'), JSON.stringify(record));
   fs.writeFileSync(join(terminals, address, 'launch.json'), JSON.stringify({ name: record.name, markers: seatMarkers }));
+  if (process.env.FAKE_HERDR_RECORDER) {
+    // Runs the launch's exact command with the recorder in place of the Codex executable, the sixth word after the shell's name.
+    const [program, ...words] = args.slice(args.indexOf('--') + 1);
+    words[words.indexOf('fabraik-direct-review') + 6] = process.env.FAKE_HERDR_RECORDER;
+    require('node:child_process').execFileSync(program, words);
+  }
   reply({ address });
 } else if (args.length === 3 && args[0] === 'get' && args[1] === '--json' && /^t[2-9]$/.test(args[2])
   && fs.existsSync(join(terminals, args[2], 'record.json'))) {
@@ -2558,23 +2591,38 @@ if (args.join(' ') === 'get --json t1') {
   const codexInvocations = () => (existsSync(codexLog) ? readFileSync(codexLog, 'utf8').trim().split('\n') : []);
   // A Herdr fixture runs inside the bound terminal the doubles' binding names; any other runs outside every Herdr terminal.
   /** @type {NodeJS.ProcessEnv} */
-  const env = cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome });
-  if (herdr) {
-    env.HC_TERMINAL_ID = 't1';
-    env.CODEX_THREAD_ID = nativeThreadId;
-  } else {
-    delete env.HC_TERMINAL_ID;
-    delete env.CODEX_THREAD_ID;
+  const env = cleanEnv({ PATH: fixture.bin, CODEX_HOME: codexHome, CODEX_SQLITE_HOME: sqliteHome,
+    ...(herdr ? { HC_TERMINAL_ID: 't1', CODEX_THREAD_ID: nativeThreadId } : {}) });
+  /** @type {{ commit: string, root: string, otherRoot: string, env: NodeJS.ProcessEnv } | null} */
+  let pinned = null;
+  if (pinnedIn) {
+    const store = join(root, '.git', 'fabraik-workflow');
+    pinnedIn.after(() => { spawnSync('chmod', ['-R', 'u+w', store]); }); // a snapshot is read-only
+    pinnedIn.mock.method(console, 'log', () => {}); // the repair prints each snapshot's path
+    const snapshot = () => {
+      const commit = git('rev-parse', 'HEAD').toString().trim();
+      repairWorkflowSnapshot({ cwd: root, commit });
+      return commit;
+    };
+    const commit = snapshot();
+    git('commit', '-q', '--allow-empty', '-m', 'a second workflow version');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const other = snapshot();
+    pinnedIn.mock.restoreAll();
+    const workflowRoot = join(store, commit);
+    pinned = { commit, root: workflowRoot, otherRoot: join(store, other), env: { ...env, HC_TERMINAL_ID: 't1',
+      FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: workflowRoot, FAKE_LAUNCH_ARGV: JSON.stringify(coordinatedLaunch(workflowRoot)) } };
   }
   return { fixture, reviewerCharter, supplementalCharter, root, cwd, sqliteHome, codexHome, nativeRollout, worklog, receiptPath, gitExecutable, git,
-    hookPath, entrypointPath, adapterPath, reviewerPath, command, terminals, launches, codexInvocations, env };
+    hookPath, entrypointPath, adapterPath, reviewerPath, command, terminals, launches, codexInvocations, env, pinned };
 }
 
-// Shared by the direct preflight subprocess scripts, which bind `parse`, `longRealpath` and `rmSync` before it.
+// Shared by the direct preflight subprocess scripts, which bind `parse`, `longRealpath` and `rmSync` before it. The live
+// record's launch words are a hand-started session's unless FAKE_LAUNCH_ARGV holds a coordinated job's.
 const DIRECT_PREFLIGHT_DOUBLES = `
 const binding = { card: 1190, terminalAddress: 't1', terminalCreatedMs: 2000 };
 process.env.FAKE_HERDR_LIVE = JSON.stringify({
-  address: 't1', state: 'live', created_ms: 2000,
+  address: 't1', state: 'live', created_ms: 2000, labels: {}, argv: JSON.parse(process.env.FAKE_LAUNCH_ARGV ?? '["codex"]'),
   foreground: { name: 'codex', pid: process.pid, argv: [process.execPath] },
 });
 const trustedHook = (sourcePath, command) => ({ source: 'project', sourcePath, eventName: 'preToolUse', matcher: null,
@@ -3127,7 +3175,7 @@ const { DatabaseSync } = require('node:sqlite');
 const { parse } = require(${JSON.stringify(DIRECT_TOML)});
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cwd(), direct: process.env.FABRAIK_CODEX_DIRECT_REVIEWER ?? null,
-  sqliteHome: process.env.CODEX_SQLITE_HOME ?? null,
+  sqliteHome: process.env.CODEX_SQLITE_HOME ?? null, workflowRoot: process.env.FABRAIK_REVIEW_WORKFLOW_ROOT ?? null,
   identity: ${JSON.stringify(JOB_IDENTITY_NAMES)}.filter((name) => process.env[name] !== undefined),
   seat: process.env.FABRAIK_SEAT_ROLE ?? null,
   foreign: ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'].filter((name) => process.env[name] !== undefined) }) + '\\n');
@@ -3403,10 +3451,10 @@ console.log('TMP-ENTRIES ' + JSON.stringify([...new Set(tmpEntries)].sort()));
  * GitHub origin, and a committed project list naming the coordinated `proj` and the uncoordinated `side`; fetched main
  * holds those settings. `proj`'s repository carries its own reviewer seats, its clone sits at projects/proj and its job
  * worktree at worktrees/proj/job-1190 on `job/1190`, whose merge base and head are `base` and `head`.
- * @param {string} name
+ * @param {string} name @param {import('node:test').TestContext} [pinnedIn] as directPreflightFixture takes it
  */
-function homeReviewFixture(name) {
-  const prepared = directPreflightFixture(name, { herdr: false });
+function homeReviewFixture(name, pinnedIn) {
+  const prepared = directPreflightFixture(name, { herdr: false, pinnedIn });
   const home = prepared.root;
   const gitIn = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
     '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: cleanEnv() }).trim();
@@ -3965,6 +4013,344 @@ console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, index
     for (const args of calls) assert.deepEqual(args.slice(-3), ['mcp', 'list', '--json']);
     assert.ok(!calls[0].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
     assert.ok(calls[1].includes('mcp_servers={"fixture-connector"={enabled=false}}'));
+  });
+});
+
+// The snapshot tests below share these. The words Herdr records for a coordinated Codex job's launch, `root` naming its
+// workflow version, and one terminal record of the bound terminal `t1`, hand-started unless a case says otherwise.
+const coordinatedLaunch = (root) => ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=1190',
+  'FABRAIK_COORDINATED_JOB=1', ...(root ? [`FABRAIK_WORKFLOW_ROOT=${root}`] : []), 'codex', '--no-daemon', '--enable',
+  'default_mode_request_user_input', '--', 'fixture job'];
+const launchRecord = ({ argv = ['codex'] } = {}) => JSON.stringify({ address: 't1', state: 'live', created_ms: 2000, argv, labels: {} });
+
+/**
+ * Runs the pair command with both real preflights over the direct preflight doubles. FAKE_HOOK_TRUST replaces the trust
+ * status Codex reports for the handoff hook.
+ * Both preflights' hook probes pass only where their environment names the snapshot `workflowRoot`, or none where null.
+ * @param {ReturnType<typeof directPreflightFixture>} prepared
+ * @param {{ attempt: string, env: NodeJS.ProcessEnv, cwd?: string, project?: string, workflowRoot?: string | null }} options
+ */
+function pinnedPairRun({ fixture, root, cwd: job, hookPath, command }, { attempt, env, cwd = job, project, workflowRoot = null }) {
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { createRequire } from 'node:module';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { main, prepareDirectExec, prepareDirectReviewer } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
+const hook = { ...trustedHook(sourcePath, command), trustStatus: process.env.FAKE_HOOK_TRUST ?? 'trusted' };
+const listMcp = () => new Map();
+const namesSnapshot = (env) => (env.FABRAIK_REVIEW_WORKFLOW_ROOT ?? null) === ${JSON.stringify(workflowRoot)};
+process.exitCode = await main(args, { cwd, output: console,
+  prepareDirectExec: (input) => prepareDirectExec(input, { listHooks: execHookList({ cwd, hook }), listMcp,
+    runSync: (_file, args, options) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+      : namesSnapshot(options.env) ? { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' }
+        : { status: 0, stdout: '', stderr: '' } }),
+  prepareDirectReviewer: (input) => prepareDirectReviewer(input, { readBinding: async () => binding,
+    listHooks: effectiveHookList({ cwd, hook }), listMcp, probeHook: ({ env }) => namesSnapshot(env) }),
+});
+`;
+  const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+    ...(project ? ['--project', project] : []), '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
+    '--pending', 'the full suite', '--settled', 'none', '--evidence', 'none'], { cwd, encoding: 'utf8', env });
+  assert.ifError(result.error);
+  const out = join(cwd, '.claude', 'worklog', ...(project ? [project] : []), 'job', '1190-cross-review', attempt);
+  const output = result.stdout + result.stderr;
+  return { status: result.status, output, outcomes: () => ['primary', 'supplemental'].map((dir) => {
+    assert.ok(existsSync(join(out, dir, 'outcome.json')), `${dir} saved no outcome\n${output}`);
+    const { transport, valid, nativeVerification, cause } = savedOutcome({ out }, dir);
+    return { transport, valid, nativeVerification, cause };
+  }) };
+}
+
+const jsonLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : []);
+// What each logged `codex` launch was given, by seat, each setting as its TOML text.
+const launchFacts = (codexLog) => jsonLines(codexLog).map(({ args, seat, workflowRoot, identity }) => {
+  const setting = (key) => args.filter((arg, index) => args[index - 1] === '-c' && arg.startsWith(`${key}=`))
+    .map((arg) => arg.slice(key.length + 1));
+  return { seat, charter: setting('developer_instructions'), model: setting('model'), effort: setting('model_reasoning_effort'),
+    workflowRoot, identity };
+}).sort((a, b) => String(a.seat).localeCompare(String(b.seat)));
+// The launches both seats owe on the fixture's first commit, written out here.
+const committedSeatLaunches = (workflowRoot) => [
+  { seat: 'reviewer', charter: ['"Synthetic reviewer charter."'], model: ['"gpt-6.2-sol"'], effort: ['"high"'], workflowRoot, identity: [] },
+  { seat: 'reviewer-supplemental', charter: ['"Synthetic supplemental reviewer charter."'], model: ['"gpt-6.1-terra"'],
+    effort: ['"medium"'], workflowRoot, identity: [] },
+];
+
+// new behaviour: a coordinated job's seats, route and hook version come from the snapshot its launch names, never from the
+// root checkout, which has moved on, or from the job's own edited files. Shared contracts stay as they were.
+test("ANTI-REGRESSION: 606 review pair command: a coordinated job's direct-exec review runs on its launch's snapshot after main advances", {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, async (t) => {
+  /** Commits another charter and model for both seats, and another hook adapter and `settings` where given. */
+  const commitLater = (checkout, charter, settings) => {
+    for (const seat of ['reviewer.toml', 'reviewer-supplemental.toml']) {
+      const file = join(checkout, '.codex', 'agents', seat);
+      writeFileSync(file, readFileSync(file, 'utf8').replace(/^model = .*$/m, 'model = "gpt-6.9-later"')
+        .replace(/^developer_instructions = .*$/m, `developer_instructions = "${charter}"`));
+    }
+    if (settings) {
+      writeFileSync(join(checkout, 'scripts', 'lib', 'codex-hook-adapters.mjs'), '// a later synthetic adapter\n');
+      writeFileSync(join(checkout, '.agents', 'factory-settings.json'), JSON.stringify(settings) + '\n');
+    }
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-am',
+      'later reviewer files'], { cwd: checkout, env: cleanEnv() });
+  };
+  const antigravity = { version: 1, seats: {}, herdr: false, supplementalReviewer: { runtime: 'antigravity' } };
+  const reviewed = (prepared, pinned, options = {}) => {
+    const { fixture, git } = prepared;
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    const codexLog = useDirectExecCodex(prepared);
+    installFakeAgy(fixture);
+    const state = join(dirname(prepared.root), 'state');
+    mkdirSync(state);
+    const run = pinnedPairRun(prepared, { attempt: 'a1', ...options, workflowRoot: pinned.root,
+      env: { ...SEEDED_JOB_IDENTITY, ...pinned.env, FAKE_MARKS: fixture.marks, FAKE_SOLO: '1', XDG_STATE_HOME: state } });
+    assert.deepEqual({ status: run.status, launches: launchFacts(codexLog), antigravity: marked(fixture, 'supplemental.call.json') },
+      { status: 0, launches: committedSeatLaunches(pinned.root), antigravity: false }, run.output);
+    const verified = { transport: 'direct-exec', valid: true, nativeVerification: 'verified', cause: null };
+    assert.deepEqual(run.outcomes(), [verified, verified], run.output);
+  };
+
+  await t.test('standalone', (t) => {
+    const prepared = directPreflightFixture('pinned-standalone', { herdr: false, pinnedIn: t });
+    commitLater(prepared.root, 'Later root charter.', antigravity);
+    commitLater(prepared.cwd, 'Edited job charter.', antigravity);
+    reviewed(prepared, present(prepared.pinned));
+  });
+  await t.test('Home', (t) => {
+    const prepared = homeReviewFixture('pinned home', t);
+    commitLater(prepared.home, 'Later root charter.', { ...antigravity, jobHistory: true });
+    commitLater(prepared.worktree, 'Edited job charter.');
+    reviewed(prepared, present(prepared.pinned), { cwd: prepared.home, project: 'proj' });
+  });
+});
+
+// new behaviour, corrupt input: a session with any coordinator mark reviews only from the verified snapshot its launch
+// names, and one whose Herdr record cannot be read may have lost its marks, so each case is refused with its cause before
+// any launch or card read. The test above holds the nearest allowed run.
+test("ANTI-REGRESSION: 606 review pair command: a job whose snapshot is missing, changed, drifted, unreviewed or not its launch's own starts no reviewer", {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, async (t) => {
+  const prepared = directPreflightFixture('pinned-refusals', { herdr: false, pinnedIn: t });
+  const { fixture, root, cwd, entrypointPath, git, launches, codexInvocations, env } = prepared;
+  const pinned = present(prepared.pinned);
+  const codexLog = useDirectExecCodex(prepared);
+  const mark = { FABRAIK_COORDINATED_JOB: '1' };
+  const marks = { ...mark, FABRAIK_WORKFLOW_ROOT: pinned.root };
+  const pinnedRecord = launchRecord({ argv: coordinatedLaunch(pinned.root) });
+  const retry = "Herdr's record of this terminal could not be read, so this session cannot be shown to be hand-started; run the review again";
+  const noRoot = 'names no single workflow root';
+  /** Rewrites one file for a case and returns its restore. */
+  const edit = (file) => {
+    const bytes = readFileSync(file);
+    writeFileSync(file, Buffer.concat([bytes, Buffer.from('\n// drifted\n')]));
+    return () => writeFileSync(file, bytes);
+  };
+  /** @type {{ name: string, session: NodeJS.ProcessEnv, record: string, named: string[], retried?: boolean, change?: () => () => void }[]} */
+  const rows = [
+    { name: 'a mark with no root', session: mark, record: launchRecord({ argv: coordinatedLaunch() }), named: [noRoot] },
+    { name: 'both marks and an unreadable record', session: marks, record: '', named: ["Herdr's record of this terminal could not be read"] },
+    { name: 'no mark and an unreadable record', session: {}, record: '', named: [retry], retried: true },
+    { name: "no mark and a coordinated job's record", session: {}, record: pinnedRecord, named: [pinned.root] },
+    { name: 'an environment naming a second valid snapshot', session: { ...mark, FABRAIK_WORKFLOW_ROOT: pinned.otherRoot },
+      record: pinnedRecord, named: [pinned.root, pinned.otherRoot] },
+    { name: 'a changed snapshot file that is no shared contract', session: marks, record: pinnedRecord,
+      named: [`${join(pinned.root, 'a.txt')}: content `], change: () => {
+        chmodSync(join(pinned.root, 'a.txt'), 0o644);
+        return edit(join(pinned.root, 'a.txt'));
+      } },
+    { name: "a drifted handoff trampoline in the root checkout", session: marks, record: pinnedRecord,
+      named: [`the integration checkout's .codex/hooks/check-builder-handoff.mjs differ from ${pinned.commit}`],
+      change: () => edit(join(root, entrypointPath)) },
+    { name: 'a commit that is not on origin/main', session: marks, record: pinnedRecord, named: [pinned.commit, 'origin/main'],
+      change: () => {
+        git('update-ref', 'refs/remotes/origin/main', fixture.base);
+        return () => git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+      } },
+  ];
+  for (const [index, { name, session, record, named, retried = false, change }] of rows.entries()) {
+    await t.test(name, () => {
+      for (const file of [codexLog, join(fixture.marks, 'gh.txt')]) rmSync(file, { force: true });
+      const restore = change?.();
+      try {
+        const result = runCommand({ ...fixture, repo: cwd }, pairArgs(fixture).map((arg) => (arg === 'a1' ? `row-${index}` : arg)),
+          { ...env, HC_TERMINAL_ID: 't1', ...session, FAKE_HERDR_LIVE: record });
+        const output = result.stdout + result.stderr;
+        assert.deepEqual({ status: result.status, codex: jsonLines(codexLog).length, named: codexInvocations(), herdr: launches(),
+          card: marked(fixture, 'gh.txt') }, { status: 2, codex: 0, named: [], herdr: [], card: false }, output);
+        const refusal = result.stderr.split('\n').find((line) => line.startsWith('review-pair: ')) ?? '';
+        assert.deepEqual(named.filter((cause) => !refusal.includes(cause)), [], `the refusal must name its cause: ${output}`);
+        assert.ok(refusal.endsWith(retried ? retry : 'resume the job through the coordinator'), output);
+      } finally {
+        restore?.();
+      }
+    });
+  }
+});
+
+// new behaviour: a coordinated standalone job's refused seat never reaches the named launcher. A hand-started session keeps
+// the committed comparison, and drops an inherited snapshot name, so its reviewer's hooks run the root's code.
+test("ANTI-REGRESSION: 606 review pair command: a coordinated job's refused seat is owed, and a hand-started review in a Herdr terminal keeps the committed comparison", {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, async (t) => {
+  const prepared = directPreflightFixture('pinned-owed', { herdr: false, pinnedIn: t });
+  const pinned = present(prepared.pinned);
+  const codexLog = useDirectExecCodex(prepared);
+
+  await t.test('a pinned job with an untrusted hook leaves both seats owed', () => {
+    const run = pinnedPairRun(prepared, { attempt: 'untrusted', env: { ...pinned.env, FAKE_HOOK_TRUST: 'untrusted' },
+      workflowRoot: pinned.root });
+    assert.deepEqual({ status: run.status, launches: jsonLines(codexLog).length, fallback: /fallback to named/.test(run.output) },
+      { status: 1, launches: 0, fallback: false }, run.output);
+    const owed = { transport: 'direct-exec', valid: false, nativeVerification: 'not-run',
+      cause: 'the installed direct-exec reviewer hook is missing, untrusted, or unsupported for this checkout' };
+    assert.deepEqual(run.outcomes(), [owed, owed], run.output);
+  });
+  await t.test('a hand-started session runs both seats on the committed charter', () => {
+    rmSync(codexLog, { force: true });
+    const run = pinnedPairRun(prepared, { attempt: 'hand-started',
+      env: { ...prepared.env, ...SEEDED_JOB_IDENTITY, HC_TERMINAL_ID: 't1', FABRAIK_REVIEW_WORKFLOW_ROOT: pinned.root } });
+    assert.deepEqual({ status: run.status, launches: launchFacts(codexLog) }, { status: 0, launches: committedSeatLaunches(null) }, run.output);
+  });
+});
+
+// new behaviour: the Herdr launch command itself carries the verified snapshot, or drops an inherited one, and still hands
+// Codex its homes and arguments. The parent record is read again at preflight, so one that names another version is refused.
+test("ANTI-REGRESSION: 606 review pair command: a Herdr-direct reviewer's launch passes its snapshot and arguments to Codex", {
+  skip: process.platform !== 'linux' && 'the Herdr-direct route is Linux-only',
+}, async (t) => {
+  const prepared = directPreflightFixture('pinned-herdr', { pinnedIn: t });
+  const { fixture, codexHome, sqliteHome, terminals, launches, codexInvocations, env } = prepared;
+  const pinned = present(prepared.pinned);
+  const recorderLog = join(fixture.marks, 'recorder.jsonl');
+  const recorder = join(fixture.marks, 'recorder');
+  writeFileSync(recorder, `#!/usr/bin/env node
+const { CODEX_HOME, CODEX_SQLITE_HOME, FABRAIK_REVIEW_WORKFLOW_ROOT = null } = process.env;
+require('node:fs').appendFileSync(${JSON.stringify(recorderLog)}, JSON.stringify({ workflowRoot: FABRAIK_REVIEW_WORKFLOW_ROOT,
+  codexHome: CODEX_HOME, sqliteHome: CODEX_SQLITE_HOME, first: process.argv[2], last: process.argv.at(-1) }) + '\\n');
+`, { mode: 0o755 });
+  const review = (attempt, session, /** @type {string | null} */ workflowRoot = null) => {
+    rmSync(recorderLog, { force: true });
+    rmSync(terminals, { recursive: true });
+    mkdirSync(terminals);
+    const run = pinnedPairRun(prepared, { attempt, env: { ...session, FAKE_HERDR_RECORDER: recorder }, workflowRoot });
+    return { ...run, recorded: jsonLines(recorderLog) };
+  };
+  const launch = (workflowRoot) => ({ workflowRoot, codexHome, sqliteHome, first: '--ask-for-approval', last: '-' });
+
+  await t.test('a pinned job', () => {
+    const { recorded, output } = review('pinned', pinned.env, pinned.root);
+    assert.deepEqual(recorded, [launch(pinned.root), launch(pinned.root)], output);
+  });
+  await t.test('a hand-started session with an inherited snapshot name', () => {
+    const { recorded, output } = review('hand-started', { ...env, FABRAIK_REVIEW_WORKFLOW_ROOT: pinned.root });
+    assert.deepEqual(recorded, [launch(null), launch(null)], output);
+  });
+  await t.test("a pinned job whose parent's later record names the second snapshot", () => {
+    const run = review('later-record', { ...pinned.env, FAKE_HERDR_LAUNCH: launchRecord({ argv: coordinatedLaunch(pinned.root) }),
+      FAKE_LAUNCH_ARGV: JSON.stringify(coordinatedLaunch(pinned.otherRoot)) }, pinned.root);
+    assert.deepEqual({ status: run.status, recorded: run.recorded, launches: launches(), codex: codexInvocations() },
+      { status: 1, recorded: [], launches: [], codex: [] }, run.output);
+    const owed = { transport: 'herdr-direct', valid: false, nativeVerification: 'not-run',
+      cause: 'the current Codex Herdr job binding could not be verified' };
+    assert.deepEqual(run.outcomes(), [owed, owed], run.output);
+  });
+});
+
+// new behaviour unless a row says otherwise: with a workflow, the seat and hook definition come from the snapshot, and the
+// root's hook definition and handoff hook must be physical files equal to it. The adapter and seat copies may differ.
+test("ANTI-REGRESSION: 606 review pair command: a coordinated job's preflight reads its seat and hook definition from the snapshot and holds the root's hook definition and handoff hook to it", {
+  skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
+}, async (t) => {
+  const prepared = directPreflightFixture('pinned-preflight', { herdr: false, pinnedIn: t });
+  const { root, cwd, hookPath, entrypointPath, adapterPath, reviewerPath, command, env } = prepared;
+  const pinned = present(prepared.pinned);
+  spawnSync('chmod', ['-R', 'u+w', pinned.root]); // so a row can edit the snapshot
+  const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
+  const evaluate = `
+import { createRequire } from 'node:module';
+const require = createRequire(${JSON.stringify(moduleUrl)});
+const { parse } = require(${JSON.stringify(DIRECT_TOML)});
+const { longRealpath } = await import(${JSON.stringify(new URL('./factory-sync.mjs', import.meta.url).href)});
+const { prepareDirectExec } = await import(${JSON.stringify(moduleUrl)});
+${DIRECT_PREFLIGHT_DOUBLES}
+const [cwd, sourcePath, command, workflow] = process.argv.slice(1);
+const { cause, context } = await prepareDirectExec({ cwd, issue: '1190', seat: 'reviewer',
+  requested: { model: 'gpt-6.2-sol', effort: 'high' }, workflow: JSON.parse(workflow) }, {
+  listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
+  listMcp: () => new Map(),
+  runSync: (_file, args, options) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+    : (options.env.FABRAIK_REVIEW_WORKFLOW_ROOT ?? null) === JSON.parse(workflow).root
+      ? { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' } : { status: 0, stdout: '', stderr: '' },
+});
+console.log(JSON.stringify({ cause, charter: context && context.flags.filter((flag) => flag.startsWith('developer_instructions=')) }));
+`;
+  const prepare = () => {
+    const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
+      JSON.stringify({ commit: pinned.commit, root: pinned.root })], { cwd, encoding: 'utf8', env });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  /** Prepares with each named file replaced by `change`'s text, or absent where it returns null, then restores it. */
+  const prepareWith = (files, change) => {
+    const originals = files.map((file) => readFileSync(file));
+    try {
+      files.forEach((file, index) => {
+        const text = change(originals[index].toString());
+        if (text === null) rmSync(file);
+        else writeFileSync(file, text);
+      });
+      return prepare();
+    } finally {
+      files.forEach((file, index) => writeFileSync(file, originals[index]));
+    }
+  };
+  const inBoth = (path) => [root, cwd].map((checkout) => join(checkout, path));
+  const reviewerCause = 'the installed integration hook or reviewer charter differs or cannot be read';
+  const entrypointCause = 'the integration checkout\'s handoff hook entrypoint could not be read or differs from the verified workflow snapshot';
+  const entrypoint = join(root, entrypointPath);
+
+  await t.test("admits a stale adapter and edited charter in root and job, and the job's edited hook definition, on the pinned charter", () => {
+    const admitted = prepareWith([...inBoth(adapterPath), ...inBoth(reviewerPath), join(cwd, hookPath)], (text) => {
+      if (text.includes('developer_instructions')) return text.replace('Synthetic reviewer charter.', 'Edited synthetic charter.');
+      if (!text.startsWith('{"hooks":')) return '// stale\n';
+      const config = JSON.parse(text);
+      delete config.hooks.PreToolUse[0].hooks[0].onFailure;
+      return JSON.stringify(config);
+    });
+    assert.deepEqual(admitted, { cause: null, charter: ['developer_instructions="Synthetic reviewer charter."'] });
+  });
+  await t.test('existing behaviour: refuses an absent, then a stale, root handoff entrypoint', () => {
+    assert.deepEqual(prepareWith([entrypoint], () => null), { cause: entrypointCause, charter: null });
+    assert.deepEqual(prepareWith([entrypoint], () => '// stale synthetic entrypoint\n'), { cause: entrypointCause, charter: null });
+  });
+  await t.test('existing behaviour: refuses a root handoff entrypoint that links to an equal copy', () => {
+    const copy = join(dirname(root), 'entrypoint-copy.mjs');
+    renameSync(entrypoint, copy);
+    symlinkSync(copy, entrypoint);
+    try {
+      assert.deepEqual(prepare(), { cause: entrypointCause, charter: null });
+    } finally {
+      rmSync(entrypoint);
+      renameSync(copy, entrypoint);
+    }
+  });
+  await t.test('existing behaviour: refuses a hook with no failure policy in both the snapshot and the root', () => {
+    const refused = prepareWith([join(pinned.root, hookPath), join(root, hookPath)], (text) => {
+      const config = JSON.parse(text);
+      delete config.hooks.PreToolUse[0].hooks[0].onFailure;
+      return JSON.stringify(config);
+    });
+    assert.deepEqual(refused, { cause: reviewerCause, charter: null });
+  });
+  await t.test("refuses a snapshot seat file that holds another seat's name", () => {
+    const refused = prepareWith([join(pinned.root, reviewerPath)], (text) => text.replace('name = "reviewer"', 'name = "reviewer-supplemental"'));
+    assert.deepEqual(refused, { cause: reviewerCause, charter: null });
   });
 });
 

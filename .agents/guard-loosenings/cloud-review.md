@@ -49,3 +49,24 @@ other key, value or spelling is still refused.
 Guard test:
 
 - `434 ANTI-REGRESSION: the direct reviewer admits an effective shell policy whose only set is npm_config_ignore_scripts = "true", and refuses any other set` in `scripts/lib/review-pair.test.mjs`
+
+## L74
+
+PR / Card: #606
+
+On card #606 a coordinated job's direct Codex review takes its reviewer seat and hook adapter from the job's verified
+workflow snapshot, so a copy in the integration checkout or the job checkout that differs from the other, or from the
+integration commit, no longer refuses it. The snapshot must be the one the job's Herdr launch names and the canonical,
+unchanged tree of a commit on fetched `origin/main`. The preflight no longer compares the job checkout's own hook
+definition and handoff trampoline with the integration commit, because the review runs neither copy. In their place,
+every shared Codex contract in the integration checkout must hold the snapshot's content, line endings aside, and its
+hook definition and trampoline must be physical files holding the snapshot's exact bytes. With no such snapshot no
+reviewer starts. A session with no coordinator mark keeps the comparison with the integration commit, unchanged; one in
+a Herdr terminal whose record cannot be read is refused.
+
+Guard test:
+
+- `ANTI-REGRESSION: 606 review pair command: a coordinated job's direct-exec review runs on its launch's snapshot after main advances` in `scripts/lib/review-pair.test.mjs`
+- `ANTI-REGRESSION: 606 review pair command: a job whose snapshot is missing, changed, drifted, unreviewed or not its launch's own starts no reviewer` in `scripts/lib/review-pair.test.mjs`
+- `ANTI-REGRESSION: 606 review pair command: a coordinated job's preflight reads its seat and hook definition from the snapshot and holds the root's hook definition and handoff hook to it` in `scripts/lib/review-pair.test.mjs`
+- `review pair: real preflight requires trusted hooks and disabled connectors` in `scripts/lib/review-pair.test.mjs`

@@ -419,7 +419,8 @@ function present(value) {
   return value;
 }
 
-const HERDR_VARIABLES = { HC_TERMINAL_ID: 'terminal-1', CODEX_THREAD_ID: 'thread-1', HERDR_PANE_ID: 'pane-1', HERDR_SOCKET_PATH: '/x/herdr.sock' };
+const HERDR_VARIABLES = { HC_TERMINAL_ID: 'terminal-1', CODEX_THREAD_ID: 'thread-1', HERDR_PANE_ID: 'pane-1', HERDR_SOCKET_PATH: '/x/herdr.sock',
+  FABRAIK_COORDINATED_JOB: '1', FABRAIK_WORKFLOW_ROOT: '/x/workflow' };
 
 const CLI_RUNNER = `import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -636,7 +637,8 @@ test('new behaviour: run drives the configuration runner in the sealed repositor
     // The child environment carries none of the Herdr-launch variables, whatever the parent holds.
     assert.equal(typeof call.env.PATH, 'string');
     for (const name of Object.keys(call.env)) {
-      assert.equal(name === 'HC_TERMINAL_ID' || name === 'CODEX_THREAD_ID' || name.startsWith('HERDR_'), false, `${name} must be removed`);
+      assert.equal(name === 'HC_TERMINAL_ID' || name === 'CODEX_THREAD_ID' || name.startsWith('HERDR_')
+        || name === 'FABRAIK_COORDINATED_JOB' || name === 'FABRAIK_WORKFLOW_ROOT', false, `${name} must be removed`);
     }
     // Outputs land in the reserved result folder, and the temporary folders are gone.
     assert.match(readFileSync(join(world.resultFolder('case-b'), 'attempt', 'codex', 'events.jsonl'), 'utf8'), /Card for case-b/);

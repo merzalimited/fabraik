@@ -5,15 +5,21 @@
 // scripts/lib/unsafe-git.mjs says what does and does not limit a push. blockReason() judges the
 // command using its checkout and the session's run restrictions. The run can be marked by the
 // launcher or bound to a native app session. A failed native lookup cannot drop those restrictions.
-// A Codex Herdr job's calls are judged by its pinned workflow version's copy of this file, which this one runs in its place.
+// A Codex Herdr job's calls, and a direct reviewer's whose launch names a workflow snapshot, are judged by that version's
+// copy of this file, which this one runs in its place.
 // PRE_APPROVED_RUN_CARD, which the coordinator sets on each job session it starts, binds that session to the one card it names.
 import { pathToFileURL } from "node:url";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { READ_ONLY_SEAT, blockReason } from "../../scripts/lib/unsafe-git.mjs";
-import { checkoutContext, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
-import { CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard, codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal } from "../../scripts/lib/codex-hook-adapters.mjs";
-import { SEAT_ROLE_ENV, treeSettings } from "../../scripts/lib/runtimes.mjs";
+
+// Loaded only once this copy is known to judge the call, so a checkout whose guard modules are broken or have moved on
+// cannot stop a pinned version's guard.
+const loadGuard = async () => ({
+  ...await import("../../scripts/lib/unsafe-git.mjs"),
+  ...await import("../../scripts/lib/checkout-context.mjs"),
+  ...await import("../../scripts/lib/codex-hook-adapters.mjs"),
+  ...await import("../../scripts/lib/runtimes.mjs"),
+});
 
 /** @returns {never} */
 function refuse(reason, terminalHint = false) {
@@ -29,7 +35,15 @@ function refusePreApproved(why) {
 
 let operatingRoot = "";
 
-async function judge(raw) {
+/**
+ * @param {string} raw
+ * @param {Awaited<ReturnType<typeof loadGuard>>} guard
+ */
+async function judge(raw, {
+  READ_ONLY_SEAT, blockReason, checkoutContext, homeJobWorktrees, CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard,
+  codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal, SEAT_ROLE_ENV,
+  treeSettings,
+}) {
   let payload;
   try {
     payload = JSON.parse(raw);
@@ -141,7 +155,8 @@ try {
   process.exit(2);
 }
 if (!pinned) {
+  const guard = await loadGuard().catch((error) => refuse(`the guard's modules could not be loaded: ${error.message}`));
   let raw = "";
   process.stdin.on("data", (d) => (raw += d));
-  process.stdin.on("end", () => judge(raw));
+  process.stdin.on("end", () => judge(raw, guard));
 }

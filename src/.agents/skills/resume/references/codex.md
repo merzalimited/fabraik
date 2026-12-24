@@ -145,15 +145,17 @@ the first row that fits:
 | Situation | Route |
 |---|---|
 | Herdr on, on Linux, in a Codex Herdr job (`HC_TERMINAL_ID` and `CODEX_THREAD_ID` set) | The pinned profile only (`herdr-direct`). A failed preflight leaves the seat owed with its cause and never downgrades. |
-| Not in a Codex Herdr job (a Claude Herdr job included), `herdr` off, or not Linux | `direct-exec`: `codex exec -s read-only` under the seat's committed charter, model and effort. |
-| A failed `direct-exec` preflight | The [named read-only seat launcher](#named-read-only-seat-launcher), logged as `<seat>: fallback to named Codex reviewer (<cause>)`. |
+| Not in a Codex Herdr job (a Claude Herdr job included), `herdr` off, or not Linux | `direct-exec`: `codex exec -s read-only` under the seat's charter, model and effort, taken from a coordinated job's verified workflow snapshot or a hand-started session's integration commit. |
+| A failed `direct-exec` preflight in a coordinated job or at a Home root | The seat stays owed with its cause and never downgrades. |
+| A failed `direct-exec` preflight in a hand-started session outside a Home | The [named read-only seat launcher](#named-read-only-seat-launcher), logged as `<seat>: fallback to named Codex reviewer (<cause>)`. |
 
 Before starting a direct route, the runner checks:
 
 | Check | `direct-exec` | `herdr-direct` |
 |---|---|---|
 | The exact registered job checkout | yes | yes |
-| The installed handoff hook blocks on failure, and the committed charter, entrypoints and requested model and effort match the integration checkout | yes | yes |
+| In a hand-started session, the installed handoff hook blocks on failure, and the committed charter, entrypoints and requested model and effort match the integration checkout | yes | yes |
+| In a coordinated job, the verified workflow snapshot supplies the requested charter, model and effort and a handoff hook that blocks on failure, and the integration checkout's hook definition and handoff hook are physical files equal to it | yes | yes |
 | Every MCP server is disabled | yes | yes |
 | `hooks/list` reports the one project handoff hook active and trusted, and the hook runs with its expected behavior | yes | yes |
 | The physical native Codex home and SQLite index pinned | yes | yes |
@@ -161,9 +163,16 @@ Before starting a direct route, the runner checks:
 | The effective permission profile and shell policy matching the pinned profile | no | yes |
 
 A `herdr-direct` seat whose native index cannot be pinned stays owed with that cause, never downgraded; a
-`direct-exec` seat falls back to the named launcher. Each seat's outcome
+`direct-exec` seat follows the route table. Each seat's outcome
 records its `transport` and its `nativeVerification`: `verified`, `refused` where the run finished but its proof was
 refused, or `not-run`.
+
+For Codex seats the runner first decides which kind of session it is in. A coordinated job, marked in its environment
+or in Herdr's live record of its launch, reviews from the workflow version that record names. Where the record cannot
+be read or disagrees with the environment, or the snapshot is missing, changed, drifted or not on reviewed `main`, the
+runner exits 2 with nothing launched: resume the job through the coordinator. A session with no mark is hand-started
+and is compared with the integration commit. Where such a session runs in a Herdr terminal whose record cannot be read,
+the runner exits 2: run the review again.
 
 On Codex 0.174.0 and later the runtime encrypts the launcher child's assignment, so the launcher route refuses it
 with `the runtime encrypted the child assignment, so it cannot be compared with the frozen review dispatch` and the

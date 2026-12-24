@@ -367,9 +367,9 @@ Once that drain leaves only a receipt, run the destination updater on the origin
 account and merge-watch state directory. The updater archives the receipt only after verifying its exact pull request
 merged or closed and its holder exited.
 A Codex Herdr job is pinned the same way: the root hook files dispatch to its verified snapshot. Its pin covers
-`CODEX_SHARED_CONTRACTS` in `scripts/lib/workflow-pin.mjs`: `.codex/hooks.json`, the five hook files it runs on Linux,
-`scripts/lib/workflow-pin.mjs`, `scripts/lib/process-inspection.mjs` and the delivery-lane contract. The same defer
-rule applies to each of them.
+`CODEX_SHARED_CONTRACTS` in `scripts/lib/workflow-pin.mjs`: `.codex/hooks.json`, the six hook files it runs on Linux or
+Windows, `scripts/lib/workflow-pin.mjs`, `scripts/lib/process-inspection.mjs`, `scripts/lib/posix-shell.mjs` and the
+delivery-lane contract. The same defer rule applies to each of them.
 
 Two limits stay accepted. A pinned Claude Code job checks itself, so a frozen copy replaced by accident, the owner-menu
 writer included, is caught only at the next start or resume, where it is repaired. A bypassed drain can briefly split the

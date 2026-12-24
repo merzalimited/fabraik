@@ -69,9 +69,11 @@ const CODEX_CONTRACT_PATHS = [
   '.codex/hooks/check-builder-handoff.mjs',
   '.codex/hooks/owner-menu.mjs',
   '.codex/hooks/record-factory-dispatch.mjs',
+  '.codex/hooks/verify-green.mjs',
   '.codex/hooks/verify-green.sh',
   'scripts/lib/workflow-pin.mjs',
   'scripts/lib/process-inspection.mjs',
+  'scripts/lib/posix-shell.mjs',
   'scripts/lib/delivery-lane-contract.test.mjs',
 ];
 const RUNTIME_WITNESSES = {
