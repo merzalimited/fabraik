@@ -17,6 +17,7 @@ Running as boxes and one Handled today line that opens to the answered asks as f
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card: while the Inbox reads for its decision card, where
   it finds none or fails, and once it shows the card.
+- `inbox.pull-link`: the open pull requests of a Needs you card's board card, each a link under its meta line.
 - `inbox.handled`: the Handled today line. Answer a card, see it leave Needs you and be counted on the line, open the
   line to its row with its receipt and the time it was asked, and press its Undo where one is offered.
 - `inbox.running`: the Running section. A job's row shows its space and card number, its card's title, a bar of four steps,
@@ -86,6 +87,9 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
     `<slice>-inbox-marker-after`.
   - A merge drawn while the phase is before, a control drawn while the read runs, or "Retry" or "Read it in Decisions"
     still drawn once the card shows, fails the proof.
+- Pull request links (`inbox.pull-link`), where a waiting card's board card has open pull requests: a row under its meta
+  line holds "PR #<n>", or "PR #<n>, draft", for each, the same links its Decisions card shows, or "No pull request link:
+  <cause>" where the read gives no address. Do not press one in a stand-in scene, since it opens the owner's browser.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
   longer counts it, and the closed Handled today line counts it. Press the line: its Handled row shows the receipt and
   "Asked" with a time, with no Undo, since a sent answer cannot be taken back. Press the line again and the row goes.

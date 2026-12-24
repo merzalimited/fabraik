@@ -68,11 +68,27 @@ A job whose card carries `show-me-first` waits on its question `I removed the ma
 In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, as a deliver
 ask's does, and Decisions lists the question in the merge's place. While the Inbox reads the queue for it, the card says "Reading the
 decision card" and shows no earlier one. Where the read fails, finds no card or finds one with proof missing, the card
-says why and adds "Retry" and "Read it in Decisions". Its own choices, "Park the card" among them, stay throughout.
+says why and adds "Retry" and "Read it in Decisions". Its own choices, "Park the card" among them, stay throughout in the Inbox.
 
-Turning Show me first off for that card on the Board removes the marker and then answers that question, which wakes the
-job to finish its merge; the Board line says whether a question was answered. An In review merge with no waiting question offers no answer box and no Put aside; its card says to turn Show
-me first off on the Board. A merge already queued is listed as missing proof, since Show me first does not stop it.
+In Decisions that card has three buttons while its job waits on the question, and in In review even where it does not:
+
+- **Approve & release Show me first** removes the marker and answers the job's question, which wakes the job to finish
+  its merge. It releases exactly the version you are looking at: the line above it names the commit, and where the job
+  has moved on nothing is released and the card says why. Repairs the job makes after the release merge without asking
+  you again. The button is off, with the cause, where the saved proof is missing or is of another version than the job
+  asked about, or where the project's queue reader is too old.
+- **Request changes** sends your note to the job as its answer and leaves the marker on. It needs a note, and is off
+  where the job no longer waits on its question; write to the job in its own tab instead.
+- **Put aside** only hides the card, the merge and its question together, and runs nothing. The card returns when the job
+  has a new commit or a new write-up, or asks a new question. Undo brings it back at once.
+
+A release that did not finish stays at the top of the rail and says what is known: the marker is off but the job was not
+told, the marker is off and could not be put back after the job changed, or the release did not finish. Its "Open job
+tab" takes you to the job. Check Show me first on the Board before you try again. A marker question asked together with
+other questions keeps its own choices in Decisions, and is released on the Board.
+
+Turning Show me first off for that card on the Board also removes the marker and then answers that question; the Board
+line says whether a question was answered. A merge already queued is listed as missing proof, since Show me first does not stop it.
 
 For an approval question (deferring findings, accepting disclosed testing gaps or approving a settings change past Tier
 2), the panel checks whether the approval can be recorded before offering the approving button. Where it cannot be
@@ -84,7 +100,8 @@ merges made today, and says "not read" in place of a count it cannot make. The D
 waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
 header, the Board names its project and its Coordinator's state, with a button that opens the Coordinator controls, and
 Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
-and "When you can" and grouped by project, with the selected card beside it; `j` and `k` move the selection. A list at the
+and "When you can" and grouped by project, with the selected card beside it: its text, which scrolls above its answers, and its screenshots in a column of their own.
+`j` and `k` move the selection. A list at the
 top of the rail filters it to one project. The count in the header stays that of every project. A merge and the question its job asks you about it
 are one card. Decisions, Floor and Board each read the tracker on their own. One
 that opens within 30 seconds of the start of a clean read draws that read with its "Read at" time and skips the
@@ -114,6 +131,10 @@ and does not repeat what you wrote. "Open Coordinator" goes to that Coordinator,
 saved default runtime. It is off where the project's Home could not be read, and the card says so.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "Waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "Wait time not recorded". A menu whose ask time cannot be read says "Wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
+
+A card's open pull requests are links on its Decisions card and its Inbox card, "PR #412" or "PR #412, draft", and a press
+opens one in your browser. Where the queue has no safe address for them, or could not read the whole list, the card says
+so and why.
 
 Each waiting card in Decisions also shows the agent that holds its card, Claude Code, Codex or Antigravity, both in the rail and before the open card's title. It is shown by that agent's icon alone, with its name as the tooltip, or by its name where Herdr gives no icon. It is the runtime the card's newest claim names. A card with no claimed runtime, or whose board was not read, says "Agent unknown". A claimed Board card in Ready to build, Building or Awaiting your yes shows the same mark before its number.
 

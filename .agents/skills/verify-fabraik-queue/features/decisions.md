@@ -1,7 +1,8 @@
 # Decisions
 
 Decisions is an overlay with a rail of the cards that wait on the owner, split into "Holding up work" and "When you
-can" and grouped by repository, and the selected card beside it. The rail's switch turns it to the cards handled today.
+can" and grouped by repository, and the selected card beside it: a reading column over its pinned footer, then a proof
+column. The rail's switch turns it to the cards handled today.
 
 ## Sub-features
 
@@ -20,11 +21,15 @@ can" and grouped by repository, and the selected card beside it. The rail's swit
 - `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
 - `decisions.in-review-merge`: an In review card's show-me-first merge, drawn as the one card of its job's waiting marker
   question.
-- `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, which
-  points to the Board.
+- `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, with its
+  release and Put aside.
+- `decisions.release`: a Show me first card's release of the version drawn, its refusal and a release that did not finish.
+- `decisions.request-changes`: the note sent to the job as its marker question's answer, with the marker left on.
+- `decisions.put-aside`: a Show me first card hidden whole, with its return at a new version or question.
+- `decisions.pull-link`: the selected card's open pull requests, each a link in its meta row.
 
 The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
-selected card's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
+reading column's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
 name is written in its place.
 
 ## How to get to it (user POV)
@@ -45,7 +50,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   with `swaymsg -s $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.
-- Frozen observation: the rail beside the selected card or the empty block, and no problem
+- Frozen observation: the rail beside the selected card's reading and proof columns or the empty block, and no problem
   line but the expected "files differ from release <tag>", with no "Reading" word before the read time. While that
   problem line shows, the header's middle reads "waiting not read" and the Decisions button has no pill.
 - Failed read: a fresh "Read at" with any other `Problem:` line. That fails the proof even with the rail drawn.
@@ -149,8 +154,9 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   - With the phase at before, save the ask, under a new id and with the earlier ask folder removed where a step already
     saved one. Once the Inbox's card shows no decision card, set the phase to after and press its "Read it in
     Decisions". The rail holds one card for 951, with the chip "Show me first", and no merge beside it, and the header counts
-    it once. Select it: its `show-me-first` reason, its decision card, its screenshot and its question show above its own
-    choices. Capture as `<slice>-decisions-in-review-merge`. A second card for 951, or a missing one, fails the proof.
+    it once. Select it: the reading column shows its decision card, its `show-me-first` reason under "Why it waited", its
+    recommendation and its question, the proof column its screenshot, and the pinned footer the release line, "Approve &
+    release Show me first", "Request changes", "Put aside" and the "Note for the job" box, with none of its own choices. Capture as `<slice>-decisions-in-review-merge`. A second card for 951, or a missing one, fails the proof.
   - The menu's card in Decisions, loading, shown and failed. Once the read has ended, select "Show me first": the same
     reason, decision card and screenshot show. Capture as `<slice>-decisions-marker-shown`. Make the hold file and press
     Refresh: "Reading" stands before the read time and the card keeps them. Capture as
@@ -160,10 +166,30 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     the last two captures the "Reading" word and the failure line are what is observed, an exception to
     [SKILL.md](../SKILL.md)'s rule to wait for a view's read.
 - In review merge with no menu (`decisions.in-review-no-menu`), on the Show me first scene with the phase after, the
-  marker on and no saved ask: select 951's merge. Its reason, decision card and screenshot show, and its footer's one
-  line reads "Turn Show me first off on the Board to let its job finish its merge.", with no answer box and no Put
-  aside. Capture as `<slice>-decisions-in-review-no-menu`. An answer box, a Put aside or another footer line fails the
-  proof.
+  marker on and no saved ask: select 951's merge. Its reason, decision card and screenshot show. Its footer holds the
+  release line, the release, Request changes drawn off, Put aside and "No question of this job waits for a note. Write it
+  in the job's tab.", with no answer box. Capture as `<slice>-decisions-in-review-no-menu`. An answer box, a Request
+  changes that takes a press or a missing line fails the proof.
+- Release (`decisions.release`), on the same scene with the stand-in reader and its write extended first: the read reports
+  what the panel needs to release from Decisions and gives 951's merge a `head` and an `identity`, and the ask names that
+  version. Without the first, the release is off beside "This project's queue reader predates releasing from Decisions. Use
+  Show me first on the Board.", which is an observation of its own. Press the release: the write log gains one
+  `show-first` for 951 to off, and the receipt under "Handled today" reads "Released at <commit>. Answer queued for the
+  job". Capture as `<slice>-decisions-release`. With the stand-in's write made to fail, the card stays with "Approve &
+  release failed: <reason>". A release that never reports its end stands first in the rail with "Open job tab"; capture it
+  as `<slice>-decisions-release-unfinished`. A write for another card or version fails the proof.
+- Request changes (`decisions.request-changes`), on the same scene with the ask waiting: press it with the note box empty
+  and read "Request changes needs a note". Type a note and press it again: the ask folder holds an `answer.json` with the
+  note, the write log gains no `show-first` and the marker file is unchanged. Capture the first as
+  `<slice>-decisions-note-missing`.
+- Put aside (`decisions.put-aside`), on the same scene with the ask waiting: press it. Neither 951's merge nor its question
+  waits, the write log is unchanged, and "Handled today" holds "Put aside for now" with Undo. Press Refresh: the card stays
+  hidden. Remove the ask folder and refresh: it still does. Change the merge's `head` and refresh: the card waits again.
+  Capture the receipt as `<slice>-decisions-put-aside`.
+- Pull request links (`decisions.pull-link`), where the read gives a card open pull requests and their address: each reads
+  "PR #<n>", or "PR #<n>, draft", in the meta row, with the tooltip "Open pull request <n> in the browser". Do not press
+  one in a stand-in scene, since it opens the owner's browser. With no address the row reads "No pull request link:
+  <cause>" and holds no link.
 - Switch: press the Floor button, then the Board button; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 

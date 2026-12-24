@@ -20,11 +20,14 @@
 // kept in `fabraik-queue/reports/`, in the file its sha and a digest of its repository name, else runs `queue.mjs report` with `<repository>@<sha>`, or joins that run
 // where one is already going; the Board also reads its merges' reports that way in the background after each queue
 // read. A copy opened with the props `{ view: "decisions" }` draws the
-// saved queue as the Decisions view: a rail beside the selected card drawn whole. The rail lists the waiting cards, all
+// saved queue as the Decisions view: a rail beside the selected card drawn whole, its text above its pinned answers and its
+// screenshots in a column of their own. The rail lists the waiting cards, all
 // or one project's, in two sections by repository, Holding up work and When you can, then the cards another computer holds,
 // or, under Handled today, the receipts of the day; above both stand the answers that did not reach a Coordinator, whose Open
-// Coordinator runs `queue.mjs open-coordinator` with the project alone. j and k move the selection. A merge whose job asks an
-// open question about it is that question's one card. The handled cards and those failures are kept in Herdr's shared state.
+// Coordinator runs `queue.mjs open-coordinator` with the project alone, and the releases that did not finish. A Show me first
+// card's release runs `queue.mjs show-first` off with the head, the write-up and the question drawn; its Request changes
+// answers its job's marker question and its Put aside runs nothing. Its card and an Inbox card link their open pull requests. j and k move the selection. A merge whose job asks an
+// open question about it is that question's one card, and is put aside with it. The handled cards and those failures are kept in Herdr's shared state.
 // The Board's Coordinator controls run `queue.mjs open-coordinator` with the registered project and runtime. Each card leads its title with the agent its card's claim names,
 // or "Agent unknown". A card the view
 // cannot read is a problem line in its place. One opened with `{ view: "floor" }`
@@ -131,8 +134,18 @@ const MENU_SEND_ALL = "Send answers";
 const MENU_SEVERAL = "You may pick more than one";
 const MENU_NOT_WHOLE = "The panel does not show this call whole, so it cannot allow it: deny it here, or answer in the job's tab";
 const MERGE_AT_MENU = "Answer this card at its waiting menu, where the job waits for your answer";
-// The line of an In review merge with no waiting menu: it waits on Show me first, which only the Board turns off.
+// The Board sheet's line on an In review merge with no waiting menu: it waits on Show me first, whose switch is beside it.
 const SHOW_FIRST_AT_BOARD = "Turn Show me first off on the Board to let its job finish its merge.";
+// The Decisions footer of a Show me first card: its two named controls, and why one is off. A marker question asked with
+// others is released on the Board, since a release answers that question alone.
+const RELEASE_LABEL = "Approve & release Show me first";
+const CHANGES_LABEL = "Request changes";
+const NOTE_LABEL = "Note for the job";
+const NOTE_PLACEHOLDER = "Say what should change";
+const NOTE_MISSING = "Request changes needs a note";
+const NO_NOTE_LINE = "No question of this job waits for a note. Write it in the job's tab.";
+const RELEASE_AT_BOARD = "Release Show me first on the Board";
+const RELEASE_OLD_READER = "This project's queue reader predates releasing from Decisions. Use Show me first on the Board.";
 // Why a deliver menu offers no yes: the decision card it shows is of another version than the one its job
 // asked about, or the job could not read that version.
 const MENU_OTHER_VERSION = "The decision card shown is not the version the job asked about";
@@ -146,6 +159,7 @@ const PROJECT_UNREAD = "Project not read";
 const NEXT_READ = "; the queue confirms on its next read";
 const RECEIPTS = {
   dismissed: "Dismissed",
+  aside: "Put aside for now",
   park: `Put aside${NEXT_READ}`,
   answer: `Answer recorded on the card${NEXT_READ}`,
   relay: "Sent to your coordinator chat",
@@ -484,9 +498,20 @@ const monoSpan = (text) => div().font_family(monoFace()).child(text);
 // as the string the job's mark holds.
 const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository === undefined ? undefined
   : items.find((found) => found.category === "merge" && found.repository === menu.repository && found.card === Number(menu.card)));
-// Whether a deliver menu's job asked about the version `merge` shows: its head and its saved files' identities.
+// Whether a menu's job asked about the version `merge` shows: its head and its saved files' identities.
 const askedAbout = (merge, menu) => merge !== undefined && menu.version !== undefined
   && merge.head === menu.version.head && merge.identity === menu.version.identity;
+// Whether `item` is an open question here that stands for its card's merge: its job's marker, deliver or approval question.
+const standsForMerge = (item) => item.category === "menu" && !isCoordinatorMenu(item) && item.answerable === true
+  && (showsMerge(item) || APPROVAL_CHOICES.some((label) => asksJob(item, label)));
+// Whether `merge` carries the proof of one version, its head and its saved files' identity.
+const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && isText(merge.identity);
+// Whether the fence of the handled `record` names the version `merge` shows.
+const isFenced = ({ fence }, merge) => fence !== undefined && isComplete(merge) && fence.head === merge.head && fence.identity === merge.identity;
+// Whether the question `ask` was asked after the owner handled its card as `record`: it is not the one he handled, and its
+// time is later than the fence's, or either time is not known.
+const isFresh = ({ item, fence }, ask) => !(item.category === "menu" && item.askId === ask.askId)
+  && !(fence.asked !== undefined && askTimeReadable(ask.askedAt) && ask.askedAt <= fence.asked);
 // Why the queue cannot record the choice `label` of the waiting menu `item`, or undefined where it can or `label` is no approval.
 // A missing verdict is a refusal.
 function unrecordable(item, label) {
@@ -665,6 +690,15 @@ function solidButton(t, id, label, onClick, disabled) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer()).when(disabled, (el) => el.opacity(0.6)).child(label);
 }
 
+// A Show me first card's footer button, 30 high: outlined in `muted` with its label in `colour`, or, as the main one,
+// filled in `accent`, whose focus is the foreground outline.
+const releaseButton = (colour, main = false) => (t, id, label, onClick, disabled) => pressedBy(Button.new(id).h(30).px(12)
+  .flex().items_center().justify_center().rounded(6).border_1().border_color(main ? t.accent : t.muted).bg(main ? t.accent : t.surface)
+  .focus((s) => s.border_color(t.foreground)).text_size(12).font_medium()
+  .text_color(disabled && !main ? t.dim : colour).disabled(disabled), onClick)
+  .when(!disabled && onClick !== null, (el) => el.cursor_pointer().when(!main, (button) => button.hover((s) => s.bg(t.hover))))
+  .when(main && disabled, (el) => el.opacity(0.6)).child(label);
+
 // A part of the Settings column: its rows, each `[key, element]`, the key naming what the row holds so that it never changes
 // with its place or its content. The column's direct children are these rows, each of which scrolls itself into view.
 const part = (...rows) => rows.map(([key, node], index) => ({ key, node, start: index === 0 }));
@@ -748,8 +782,8 @@ const seenNotice = (t) => {
 };
 
 // Two more shared keys hold, by the item's key and version, the cards the owner handled, and, by the item's key, the answers
-// that did not reach a Coordinator, so a copy opened again finds them. No record leaves by age: a handled one leaves by Undo
-// and a failure by Dismiss or an answer that is sent. A record that fails its check is named by its key, draws nothing and
+// that did not reach a Coordinator and the releases that did not finish, so a copy opened again finds them. No record leaves by age: a handled one leaves by Undo
+// and a failure by Dismiss, or by an answer that is sent or a release that ends. A record that fails its check is named by its key, draws nothing and
 // is left in place; a store that is no record is named and never written over.
 const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const isAbsentOr = (check, value) => value === undefined || check(value);
@@ -758,13 +792,16 @@ const receiptItem = (item) => ({
   category: item.category, key: item.key, version: textVersion(item), askId: item.askId, repository: item.repository, card: item.card,
   role: item.role, title: titleOf(item), label: kindLabel(item), askedAt: item.askedAt,
 });
+// The version of a Show me first card and when its question was asked, or its read began, where that time is known.
+const isFence = (fence) => isRecord(fence) && isText(fence.head) && isText(fence.identity) && isAbsentOr(Number.isFinite, fence.asked);
 const isReceiptItem = (item) => isRecord(item) && WAITING.includes(item.category) && [item.key, item.title, item.label].every(isText)
   && [item.version, item.askId, item.role].every((value) => isAbsentOr(isText, value)) && isAbsentOr(Number.isFinite, item.askedAt)
   && (item.category !== "menu" ? isText(item.repository) && isCardId(item.card)
     : isCoordinatorMenu(item) ? isText(item.repository) : isAbsentOr(isText, item.repository) && isAbsentOr(isText, item.card));
 const isHandledRecord = (key, record) => isRecord(record) && isTime(record.at) && isText(record.receipt)
   && typeof record.local === "boolean" && typeof record.confirmed === "boolean"
-  && isAbsentOr(isText, record.action) && isAbsentOr(isText, record.record) && isReceiptItem(record.item) && versioned(record.item) === key;
+  && isAbsentOr(isText, record.action) && isAbsentOr(isText, record.record) && isAbsentOr(isFence, record.fence)
+  && isReceiptItem(record.item) && versioned(record.item) === key;
 // The one cause a failure card gives, chosen by how the command ended: its own text may hold the owner's reply.
 const ANSWER_REFUSED = "the queue refused it";
 const ANSWER_NOT_RUN = "the queue command could not run";
@@ -774,7 +811,7 @@ const FAILURE_CAUSES = {
     "the release did not finish; check Show me first on the Board"],
 };
 const isFailureRecord = (_key, record) => isRecord(record) && isTime(record.at) && isText(record.repository)
-  && isAbsentOr(isCardId, record.card) && isText(record.title) && isAbsentOr(isText, record.terminal)
+  && (record.kind === "release" ? isCardId(record.card) : isAbsentOr(isCardId, record.card)) && isText(record.title) && isAbsentOr(isText, record.terminal)
   && Object.hasOwn(FAILURE_CAUSES, record.kind) && FAILURE_CAUSES[record.kind].includes(record.cause);
 const HANDLED = { key: "fabraik-queue.handled", valid: isHandledRecord, one: "Handled card not read", all: "Handled cards not read" };
 const FAILURES = { key: "fabraik-queue.failures", valid: isFailureRecord, one: "Delivery failure not read", all: "Delivery failures not read" };
@@ -815,12 +852,38 @@ function waitedLine(item) {
 // When a handled ask was asked, which is not when it was answered.
 const askedLine = (at) => (askTimeReadable(at) ? timeLine("Asked ", at) : div().child("ask time unreadable"));
 
-// The kind chip, the item's reference and its wait time, which lead a row and an open card.
-function cardHeading(t, item) {
-  return h_flex().items_center().gap(8).child(kindChip(t, item))
-    .child(h_flex().text_size(11).text_color(t.muted).child(div().font_family(monoFace()).child(cardRef(item)))
-      .child(div().text_color(t.dim).child(`, ${waitedText(item)}`)));
+// A line of small text whose sentences each end in the short form of a commit, monospace, where they name one.
+const commitLine = (t, sentences) => h_flex().flex_wrap().text_size(11).text_color(t.muted)
+  .children(sentences.flatMap(([words, head]) => [div().min_w(0).child(words),
+    ...(head === undefined ? [] : [h_flex().child(monoSpan(head.slice(0, 7))).child(".")])]));
+
+// A block of the Decisions reading column under its label, if any; `advice`, the recommendation's, stands on a tint of
+// `accent` behind a rule in it, in place of the outline.
+const readingBlock = (t, label, children, advice = false) => v_flex().w_full().flex_none().px(13).py(11).gap(5).rounded(7).text_size(13)
+  .when(advice, (el) => el.bg(tint(t, t.accent)).border_l(3).border_color(t.accent))
+  .when(!advice, (el) => el.bg(t.raised).border_1().border_color(t.border))
+  .when(label !== null, (el) => el.child(div().text_size(10.5).font_bold().text_color(t.muted).child(label))).children(children);
+
+// A merge's decision card as the reading column's blocks: what changed, why it waited, the recommendation and the rest, or,
+// where what changed cannot be told from the rest, the whole card under one label. A part carried as plain text is drawn
+// line by line under its note.
+function mergeBlocks(t, merge) {
+  const { key, changed, rest, reason, recommendation } = merge;
+  const text = (name, value) => (isPlainField(value) ? [mutedLine(t, PLAIN_NOTE), ...value.plain.split("\n").map((line) => div().child(line))]
+    : [TextView.markdown(`queue-${name}-${key}`, value)]);
+  const whole = changed === undefined || isUnreadField(changed);
+  const card = changed === undefined ? merge.decisionCard : rest;
+  return [
+    ...(whole ? (card ? [readingBlock(t, "Decision card", text("card", card))] : []) : [readingBlock(t, "What changed", text("changed", changed))]),
+    readingBlock(t, "Why it waited", [reason ? div().child(reason) : mutedLine(t, "Reason not recorded")]),
+    readingBlock(t, "Recommendation", [recommendation ? div().child(recommendation) : mutedLine(t, "Recommendation not recorded")], true),
+    ...(!whole && rest ? [readingBlock(t, "Rest of the decision card", text("rest", rest))] : []),
+  ];
 }
+
+// A complete merge's screenshots, or the line saying it has none to show.
+const mergeShots = (t, merge) => (merge.visual === "none" ? [mutedLine(t, "No visual change")]
+  : merge.screenshots.map((path) => image(path).w_full().max_h(SHOT_MAX_HEIGHT)));
 
 // The one line a closed item shows under its title.
 function summary(item) {
@@ -2185,7 +2248,7 @@ export default class Queue extends View {
     for (const [key, [item, index]] of wanted) {
       if (this.drafts.has(key)) continue;
       if (item.category === "question" && stale.some((old) => old.startsWith(`${item.key}@`))) this.replaced.add(item.key);
-      this.drafts.set(key, this.newDraft(item, key, index));
+      this.drafts.set(key, this.newDraft(item, key, index, items));
     }
     for (const key of stale) {
       this.drafts.get(key).release();
@@ -2199,14 +2262,15 @@ export default class Queue extends View {
     for (const pick of this.picks) if (!unmade.has(pick)) this.picks.delete(pick);
   }
 
-  newDraft(item, key, index) {
+  newDraft(item, key, index, items) {
     const menu = item.category === "menu";
-    const placeholder = menu ? MENU_PLACEHOLDER : item.category === "merge" ? "Your answer: yes, what to change, or no" : `Your answer for ${folderName(item.repository)}`;
+    const placeholder = this.releasedBy(item, items) !== undefined ? NOTE_PLACEHOLDER : menu ? MENU_PLACEHOLDER : item.category === "merge" ? "Your answer: yes, what to change, or no" : `Your answer for ${folderName(item.repository)}`;
     const state = InputState.new({ placeholder });
     state.on("change", (_event, cx) => this.draftChanged(item, key, index, cx));
     state.on("submit", (_event, cx) => {
       if (!this.draftLive(item)) return;
-      if (menu) this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx);
+      if (this.releasedBy(item) !== undefined) this.requestChanges(item, cx);
+      else if (menu) this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx);
       else this.send(item, cx);
     });
     state.on("focus", () => this.typing.set(key, { item, index }));
@@ -2845,7 +2909,53 @@ export default class Queue extends View {
     }
   }
 
-  // A written receipt also holds its action and the record that action's Undo hands back, "" where the queue printed none.
+  // Turns Show me first off for the merge drawn, at its head and write-up, and answers the marker question drawn, where
+  // `item` is one. Its exit status and its last line say what is known of the marker and the job: told, or no question
+  // waiting, leaves a receipt; refused leaves the card open with the reason; any other end leaves a delivery failure. The
+  // queue is read again after each.
+  release(item, merge, written, cx) {
+    if (this.running.has(item.key)) return;
+    const key = `${merge.repository}#${merge.card}`;
+    const failureKey = `${key}:release`;
+    const question = item.category === "menu" ? item : undefined;
+    const args = ["show-first", key, "off", JSON.stringify(menuTerminalReports()), merge.head, merge.identity,
+      ...(question === undefined ? [] : [question.terminal, question.askId])];
+    this.running.set(item.key, RELEASE_LABEL);
+    this.failures.delete(item.key);
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { code, failure, stdout } = await this.run(...args);
+      this.running.delete(item.key);
+      const wake = code === 0 ? stdout.trim().split("\n").at(-1) : "";
+      const receipt = wake.startsWith("wake: answered ") ? `Released at ${merge.head.slice(0, 7)}. Answer queued for the job`
+        : wake === "wake: none waiting" ? "Marker removed; no question of its job was waiting" : undefined;
+      if (receipt !== undefined) {
+        this.unstore(FAILURES, failureKey);
+        this.mark(item, receipt, false, cx, { action: "release", ...written });
+      } else if (code === 1 || code === 2) this.failures.set(item.key, `Approve & release failed: ${failure}`);
+      else {
+        const [notTold, leftOff, unfinished] = FAILURE_CAUSES.release;
+        this.store(FAILURES, failureKey, { at: new Date().toISOString(), repository: merge.repository, card: merge.card, title: merge.title,
+          kind: "release", cause: code === 6 ? notTold : code === 7 ? leftOff : unfinished, terminal: question?.terminal });
+      }
+      this.refresh(cx);
+      cx.notify();
+    });
+  }
+
+  // Sends the note as the typed answer to the marker question `item`, which leaves Show me first on.
+  requestChanges(item, cx) {
+    const text = this.drafts.get(menuDraftKey(item, 0)).value().trim();
+    if (text === "") {
+      this.failures.set(item.key, NOTE_MISSING);
+      cx.notify();
+      return;
+    }
+    this.sendMenu(item, [{ text }], CHANGES_LABEL, cx);
+  }
+
+  // A written receipt also holds its action and the record that action's Undo hands back, "" where the queue printed none; a
+  // Show me first card's holds its `fence`.
   mark(item, receipt, local, cx, written = {}) {
     this.store(HANDLED, versioned(item), { at: new Date().toISOString(), receipt, local, ...written, item: receiptItem(item), confirmed: false });
     this.failures.delete(item.key);
@@ -3317,13 +3427,13 @@ export default class Queue extends View {
   // The open question that stands for `merge` among `items`: its job's marker, deliver or approval question, while it can be
   // answered here and has not been. A merge gives up its place and its controls to that question alone.
   askFor(merge, items = this.cachedItems()) {
-    return merge.category !== "merge" ? undefined : items.find((item) => item.category === "menu" && !isCoordinatorMenu(item)
-      && item.repository === merge.repository && Number(item.card) === merge.card && item.answerable === true
-      && (showsMerge(item) || APPROVAL_CHOICES.some((label) => asksJob(item, label))) && !this.answeredAsk(item));
+    return merge.category !== "merge" ? undefined : items.find((item) => standsForMerge(item)
+      && item.repository === merge.repository && Number(item.card) === merge.card && !this.answeredAsk(item));
   }
 
   // The items of `items` that wait on the owner here, each card once, which Decisions, the Inbox and the header draw and
-  // count. Every other item of a waiting kind is handled, parked, or a merge its own question stands for.
+  // count. Every other item of a waiting kind is handled, parked, put aside with its card, or a merge its own question
+  // stands for.
   waitingItems(items) {
     return items.filter((item) => !isParked(item) && this.isOpen(item, items));
   }
@@ -3334,7 +3444,23 @@ export default class Queue extends View {
   }
 
   isOpen(item, items) {
-    return WAITING.includes(item.category) && !this.answeredAsk(item) && this.askFor(item, items) === undefined;
+    return WAITING.includes(item.category) && !this.answeredAsk(item) && this.askFor(item, items) === undefined && !this.isAside(item, items);
+  }
+
+  // Whether the owner handled the card of `item`, a merge or a question that stands for one, in either form: a record's fence
+  // holds for its merge and no fresh question is asked, or its merge's own question is put aside. A put-aside's fence holds
+  // through every read; a release's only until a read confirms it.
+  isAside(item, items) {
+    const asks = standsForMerge(item);
+    const merge = item.category === "merge" ? item : asks ? mergeOf(items, item) : undefined;
+    if (merge === undefined) return false;
+    if (!asks && items.some((ask) => standsForMerge(ask) && mergeOf(items, ask) === merge && this.markOf(ask)?.local === true)) return true;
+    return [...this.stored(HANDLED).good.values()].some((record) => this.fenceHolds(record, items)
+      && mergeOf(items, record.item) === merge && !(asks && isFresh(record, item)));
+  }
+
+  fenceHolds(record, items) {
+    return (record.local || !record.confirmed) && isFenced(record, mergeOf(items, record.item));
   }
 
   inProject(item) {
@@ -3479,9 +3605,7 @@ export default class Queue extends View {
       return [
         ...(item.reason ? [mutedLine(t, item.reason)] : []),
         ...(item.decisionCard ? [TextView.markdown(`queue-card-${item.key}`, item.decisionCard)] : []),
-        ...(item.visual === "none"
-          ? [mutedLine(t, "No visual change")]
-          : item.screenshots.map((path) => image(path).w_full().max_h(SHOT_MAX_HEIGHT))),
+        ...mergeShots(t, item),
       ];
     }
     if (item.category === "question") return [div().child(item.question)];
@@ -3514,7 +3638,8 @@ export default class Queue extends View {
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
   // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
-  // above the same controls and no Dismiss. An approving choice the queue cannot record is drawn off, is never the solid or
+  // above the same controls and no Dismiss. In Decisions a marker question asked alone, its merge saved, has its merge's
+  // release footer instead, and one asked with others adds Put aside. An approving choice the queue cannot record is drawn off, is never the solid or
   // preferred one and promotes no other, and its cause is the first line.
   menuResponses(item, t, local, fromSheet) {
     const session = menuSession(item);
@@ -3522,14 +3647,16 @@ export default class Queue extends View {
       const words = item.words === undefined ? "" : ` Your answer: ${item.words}.`;
       const problem = problemLine(t, `Not delivered: ${item.cause}.${words} Answer in the ${session}'s tab or send again.`);
       if (!item.answerable) return { lines: [problem], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
-      const { lines, buttons, tiles } = this.menuResponses({ ...item, delivery: undefined }, t, local, fromSheet);
-      return { lines: [problem, ...lines], buttons, ...(tiles && { tiles }) };
+      const again = this.menuResponses({ ...item, delivery: undefined }, t, local, fromSheet);
+      return { ...again, lines: [problem, ...again.lines] };
     }
     if (HELD_RECEIPTS.has(item.delivery)) return { lines: [mutedLine(t, HELD_RECEIPTS.get(item.delivery))], buttons: [] };
     if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
       return { lines: [mutedLine(t, sentReceipt(item))], buttons: [] };
     }
     if (!item.answerable) return { lines: [], buttons: [] };
+    const released = this.releasedBy(item);
+    if (released !== undefined) return this.releaseResponses(item, released, t);
     const form = menuForm(item);
     const preferred = isCoordinatorMenu(item) || isHeldMenu(item) ? undefined
       : form[0].options.find((option) => APPROVING.includes(option.label) && unrecordable(item, option.label) === undefined);
@@ -3562,9 +3689,12 @@ export default class Queue extends View {
       const complete = this.menuEntries(item).every((entry) => Object.keys(entry).length > 0);
       const send = this.response(t, item, "send", MENU_SEND_ALL,
         this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx)), true, !complete);
+      const asideToo = this.view === "decisions" && isMarkerQuestion(item);
       return {
-        lines: [...refusals, ...form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet))],
-        buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading],
+        lines: [...refusals, ...form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)),
+          ...(asideToo ? [mutedLine(t, RELEASE_AT_BOARD)] : [])],
+        buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading,
+          ...(asideToo ? [this.asideButton(t, item, this.fenceOf(item, shown))] : [])],
       };
     }
     const label = `Other answer for ${recipient}`;
@@ -3616,7 +3746,68 @@ export default class Queue extends View {
       .child(this.answerInput(t, key, isCoordinatorMenu(item) || isHeldMenu(item) ? `${label} for ${menuRecipient(item)}` : label, fromSheet));
   }
 
-  // The lines and buttons that answer an item; the solid button is its main answer and comes first.
+  // The merge whose Show me first the Decisions footer of `item` releases: an In review merge itself, or the saved merge of
+  // its job's marker question, where that is asked alone and can be answered here; none in any other view.
+  releasedBy(item, items = this.cachedItems()) {
+    if (this.view !== "decisions") return undefined;
+    if (item.category === "merge") return item.column === "In review" ? item : undefined;
+    return isMarkerQuestion(item) && isSimple(item) && item.answerable === true ? mergeOf(items, item) : undefined;
+  }
+
+  // The line saying why the version drawn cannot be released, or null where it can.
+  releaseOff(item, merge, t) {
+    const line = (text) => mutedLine(t, text).text_size(11);
+    if (!isComplete(merge)) return line(`Release needs the saved proof of this version: ${merge.missing?.fact ?? "the saved queue does not name it"}`);
+    if (item.versionUnread !== undefined) return line(`The version this question asks about was not read: ${item.versionUnread}`);
+    if (item.category === "menu" && item.version !== undefined && !askedAbout(merge, item)) {
+      return item.version.head === merge.head ? line(MENU_OTHER_VERSION)
+        : commitLine(t, [["The proof shown is commit ", merge.head], [" The job asked about ", item.version.head]]);
+    }
+    const board = this.boardOf(merge.repository);
+    if (board === undefined) return line(NO_BOARD);
+    return board.releases === true ? null : line(RELEASE_OLD_READER);
+  }
+
+  // What a put-aside of the Show me first card `item`, its merge drawn as `merge`, keeps of it: its version and when its
+  // question was asked, else when its read began. Nothing where its merge has no complete proof.
+  fenceOf(item, merge) {
+    if (!isComplete(merge)) return {};
+    const asked = item.category === "menu" && askTimeReadable(item.askedAt) ? item.askedAt : readStart(this.state.cache) ?? undefined;
+    return { fence: { head: merge.head, identity: merge.identity, ...(asked !== undefined && { asked }) } };
+  }
+
+  asideButton(t, item, written) {
+    return this.response(t, item, "aside", "Put aside", this.itemAction(false, (_event, cx) => this.mark(item, RECEIPTS.aside, true, cx, written)),
+      false, false, releaseButton(t.foreground));
+  }
+
+  // The Decisions footer of a Show me first card, `item` the form of it drawn and `merge` its merge: the line saying what a
+  // release is bound to, or why it is off, then the three controls, then the note that Request changes sends, which has no
+  // Send of its own. The controls hold the version and the question drawn, so a read landing before the press changes
+  // nothing it sends.
+  releaseResponses(item, merge, t) {
+    const asks = item.category === "menu";
+    const off = this.releaseOff(item, merge, t);
+    const written = this.fenceOf(item, merge);
+    return {
+      lines: [
+        off ?? commitLine(t, [["Releases only if the job is still at ", merge.head], [" Later repairs merge without asking again."]]),
+        ...(asks ? [] : [mutedLine(t, NO_NOTE_LINE).text_size(11)]),
+      ],
+      buttons: [
+        this.response(t, item, "release", RELEASE_LABEL, this.itemAction(false, (_event, cx) => this.release(item, merge, written, cx)),
+          false, off !== null, releaseButton(t.accent_foreground, true)),
+        this.response(t, item, "changes", CHANGES_LABEL, this.itemAction(false, (_event, cx) => this.requestChanges(item, cx)),
+          false, !asks, releaseButton(ink(t, t.blocked))),
+        this.asideButton(t, item, written),
+      ],
+      tail: asks ? [v_flex().w_full().gap(4).child(div().text_size(12).child(NOTE_LABEL))
+        .child(h_flex().w_full().child(this.answerInput(t, menuDraftKey(item, 0), NOTE_LABEL, false).min_h(30).bg(t.canvas)))] : [],
+    };
+  }
+
+  // The lines and buttons that answer an item, and what follows its buttons; the solid button is its main answer and comes
+  // first.
   responses(item, t, fromSheet = false) {
     const local = (name, label, receipt, solid = false) => this.response(t, item, name, label,
       this.itemAction(fromSheet, (_event, cx) => this.mark(item, receipt, true, cx)), solid);
@@ -3625,6 +3816,8 @@ export default class Queue extends View {
     const act = (action) => ["act", item.key, action, item.version];
     if (item.category === "menu") return this.menuResponses(item, t, local, fromSheet);
     if (this.askFor(item) !== undefined) return { lines: [mutedLine(t, MERGE_AT_MENU)], buttons: [] };
+    const released = this.releasedBy(item);
+    if (released !== undefined) return this.releaseResponses(item, released, t);
     if (item.category === "merge" && item.column === "In review") {
       return { lines: [mutedLine(t, item.missing === undefined ? SHOW_FIRST_AT_BOARD : UNREAD_VERSION_LINE)], buttons: [] };
     }
@@ -3674,35 +3867,75 @@ export default class Queue extends View {
   }
 
   responseContent(item, t, fromSheet) {
-    const { lines, buttons } = this.responses(item, t, fromSheet);
+    const { lines, buttons, tail = [] } = this.responses(item, t, fromSheet);
     if (lines.length === 0 && buttons.length === 0) return [];
     const refused = this.failures.get(item.key);
     return [
       ...lines,
       ...(refused ? [problemLine(t, refused)] : []),
-      ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons)] : []),
+      ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(fromSheet ? 6 : 7).children(buttons)] : []),
+      ...tail,
     ];
   }
 
-  // An item drawn whole as a Decisions card. A card that cannot be drawn is one problem line in its place, so it fails
-  // neither the cards beside it nor the view.
+  // The links to a card's open pull requests, in the order its board entry gives them, only at the address the queue built,
+  // then why one is not offered or the list may be short. None for a Coordinator's question or a card with no board read.
+  pullLinks(t, item) {
+    const board = this.state.kind === "read" && !isCoordinatorMenu(item) ? this.boardOf(item.repository) : undefined;
+    if (board === undefined || boardCause(board) !== null) return [];
+    const pulls = board.cards.find((card) => card.card === Number(item.card))?.pulls ?? [];
+    const safe = isText(board.pullsAt) && board.pullsAt.startsWith("https://github.com/");
+    const link = ({ number, draft }) => {
+      const open = this.itemAction(false, (_event, cx) => cx.open_url(`${board.pullsAt}/pull/${number}`));
+      return pressedBy(Button.new(`fabraik-queue-pull:${item.key}:${number}`).h(24).min_w(24).px(8).flex().items_center().justify_center()
+        .rounded(5).border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground)).text_size(12).text_color(ink(t, t.accent)), open)
+        .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .tooltip(`Open pull request ${number} in the browser`).child(`PR #${number}${draft ? ", draft" : ""}`);
+    };
+    const cause = (text) => mutedLine(t, text).min_w(0).text_size(11);
+    return [
+      ...(safe ? pulls.map(link) : []),
+      ...(!safe && pulls.length > 0 ? [cause(`No pull request link: ${board.pullsAtUnread ?? "the saved queue holds no address for it"}`)] : []),
+      ...(board.pullsUnread === undefined ? [] : [cause(`Pull requests not read: ${board.pullsUnread}`)]),
+    ];
+  }
+
+  // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and title
+  // over its text, which scrolls above the pinned footer of its answers, and the proof column, its merge's screenshots. A
+  // question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is one problem line in
+  // place of both, so it fails neither the rail nor the view.
   fullCard(item, t) {
     try {
+      const { boards } = this.state.cache;
+      const { label, role } = railKind(item);
       const responses = this.responseContent(item, t, false);
-      return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-        .child(div().flex_none().w(3).bg(t[KIND_ROLES[item.category]]))
-        .child(v_flex().flex_1().min_w(0)
-          .child(v_flex().px(16).pt(14).gap(8)
-            .child(cardHeading(t, item))
-            .child(h_flex().items_center().gap(8)
-              .child(agentMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
-              .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
-          .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t))
-            .when(isMarkerQuestion(item) && isSimple(item), (el) => el.children(this.questionLines(t, item.questions[0]))))
-          .when(responses.length > 0, (el) => el.child(v_flex().px(16).pt(12).pb(14).gap(8)
-            .border_t(1).border_color(t.border).bg(t.popover).children(responses))));
+      const merge = item.category === "merge" ? item : showsMerge(item) ? this.savedMerge(item) : undefined;
+      const proved = merge !== undefined && !merge.missing;
+      const detail = proved ? [] : this.itemDetail(item, t);
+      const asked = !isMarkerQuestion(item) || !isSimple(item) ? []
+        : this.releasedBy(item) === undefined ? this.questionLines(t, item.questions[0]) : [div().child(item.questions[0].question)];
+      const project = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository) ? `${folderName(item.repository)} ` : "";
+      const column = (share, narrowest) => v_flex().flex_grow(share).flex_basis(0).min_w(narrowest).min_h(0).bg(t.canvas);
+      return h_flex().w_full().flex_1().min_h(0).items_stretch().overflow_hidden()
+        .child(column(42, 300).border_r(1).border_color(t.border)
+          .child(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).py(16).gap(14)
+            .child(h_flex().w_full().flex_none().flex_wrap().items_center().gap(6)
+              .child(roleChip(t, t[role], label))
+              .child(monoSpan(`${project}${cardRef(item)}`).text_size(11).text_color(t.muted))
+              .children(this.pullLinks(t, item))
+              .child(waitedLine(item).text_size(11).text_color(t.muted)))
+            .child(h_flex().w_full().flex_none().items_start().gap(8)
+              .child(agentMark(itemProgram(item, Array.isArray(boards) ? boards : [], this.programs?.list ?? null), t.muted, 18))
+              .child(div().flex_1().min_w(0).text_size(17).font_semibold().line_height(1.3).child(titleOf(item))))
+            .children(proved ? mergeBlocks(t, merge) : detail.length > 0 ? [readingBlock(t, null, detail)] : [])
+            .children(asked.length > 0 ? [readingBlock(t, null, asked)] : []))
+          .when(responses.length > 0, (el) => el.child(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scrollbar()
+            .px(16).py(11).gap(8).bg(t.surface).border_t(1).border_color(t.border).children(responses))))
+        .child(column(58, 360)
+          .child(v_flex().id(`fabraik-queue-proof:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(16).py(14)
+            .children(proved ? [v_flex().w_full().flex_none().gap(12).children(mergeShots(t, merge))] : [])));
     } catch (error) {
-      return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+      return div().px(18).py(16).child(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
     }
   }
 
@@ -3713,7 +3946,7 @@ export default class Queue extends View {
   receipt(item, mark, t, fromSheet = false) {
     const refused = this.failures.get(item.key);
     const undoable = offersUndo(mark);
-    const why = item.category === "menu" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
+    const why = item.category === "menu" || mark.action === "release" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
       : mark.action !== "answer" ? `No Undo: ${folderName(item.repository)}'s queue reader predates it`
       : NO_UNDO_COORDINATOR;
     const panel = this.view === "panel";
@@ -3744,13 +3977,16 @@ export default class Queue extends View {
       .when(!undoable, (el) => el.child(mutedLine(t, why).w_full().min_w(0).text_size(12)));
   }
 
-  // The owner's own mark on this version of the item, which a read that no longer held it has not confirmed.
+  // The owner's own mark on this version of the item, which a read that no longer held it has not confirmed. One with a
+  // fence ends where the card's merge shows another version, so its question waits again with it.
   markOf(item) {
     const key = versioned(item);
     const kept = this.unstored[HANDLED.key].get(key);
     const { records } = storeRead(HANDLED);
     const record = kept ?? (Object.hasOwn(records, key) && isHandledRecord(key, records[key]) ? records[key] : undefined);
-    return record === undefined || record.confirmed ? undefined : record;
+    if (record === undefined || record.confirmed) return undefined;
+    const merge = record.fence === undefined ? undefined : mergeOf(this.cachedItems(), record.item);
+    return isComplete(merge) && !isFenced(record, merge) ? undefined : record;
   }
 
   // A handled item has the owner's mark or, for a menu alone, a receipt from its own runtime hook.
@@ -3858,10 +4094,11 @@ export default class Queue extends View {
     ];
   }
 
-  // The Decisions view: problem lines, then the rail beside the detail pane. The rail holds its switch, the project select
+  // The Decisions view: problem lines, then the rail, the reading column and the proof column, which scroll sideways together
+  // where the window cannot hold their least widths. The rail holds its switch, the project select
   // and one scrolling list: the delivery failures, whatever the filter, then the waiting cards in two sections by repository
-  // with the parked ones below, or, under Handled today, the receipts. The pane draws the selected card whole, or the empty
-  // block where nothing waits, above the digest strip.
+  // with the parked ones below, or, under Handled today, the receipts. The two columns draw the
+  // selected card whole, or the empty block where nothing waits, above the digest strip.
   decisionLines(cache, t) {
     const { items, digestUnread, fetchedAt } = cache;
     const handled = this.handledLists(items, t);
@@ -3874,14 +4111,14 @@ export default class Queue extends View {
         .when(!this.handledListed, (el) => el.child(this.projectSelect(t, cache))))
       .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(12)
         .children(failed).children(this.handledListed ? this.handledCards(t, handled) : this.waitingCards(t, items, selected)));
-    const pane = v_flex().flex_1().min_w(0).min_h(0)
-      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(v_flex().w_full().max_w(760).mx_auto().px(24).py(20)
-          .children(selected === undefined ? this.nothingWaits(t, cache, handled.today.length) : [this.fullCard(selected, t)])))
+    const pane = v_flex().flex_1().min_w(660).min_h(0)
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).bg(t.canvas)
+        .child(selected === undefined ? v_flex().w_full().max_w(760).mx_auto().px(24).py(20).children(this.nothingWaits(t, cache, handled.today.length))
+          : this.fullCard(selected, t)))
       .children(this.digestSection(digestOf(cache), digestUnread, fetchedAt, t));
     return [v_flex().flex_1().min_h(0)
       .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
-      .child(h_flex().flex_1().min_h(0).items_stretch().child(rail).child(pane))];
+      .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scrollbar().child(rail).child(pane))];
   }
 
   // A rail card or receipt; one that cannot be drawn is one problem line in its place, so it fails neither the cards beside
@@ -4052,11 +4289,12 @@ export default class Queue extends View {
 
   // The receipts the rail lists, newest first: `today`'s, the cards the owner handled today and the read's answered
   // questions whose answer ended today or has no recorded end, and `earlier`'s, the cards handled on an earlier day that
-  // the read still holds, so that none stays hidden with no word.
+  // still keep a card of the read out of Waiting, so that none stays hidden with no word.
   handledLists(items, t) {
     const held = new Set(items.map(versioned));
     const own = [...this.stored(HANDLED).good].map(([key, record]) => ({
-      key, at: Date.parse(record.at), confirmed: record.confirmed, item: record.item, draw: () => this.receipt(record.item, record, t),
+      at: Date.parse(record.at), hides: (held.has(key) && this.markOf(record.item) !== undefined) || this.fenceHolds(record, items),
+      item: record.item, draw: () => this.receipt(record.item, record, t),
     }));
     const answered = items.filter((item) => item.category === "menu" && this.markOf(item) === undefined && this.answeredAsk(item))
       .map((item) => ({ at: Number.isFinite(item.handledAt) ? item.handledAt : Date.now(), item,
@@ -4064,7 +4302,7 @@ export default class Queue extends View {
     const newest = (receipts) => receipts.sort((a, b) => b.at - a.at).map(({ item, draw }) => this.isolated(t, item, draw));
     return {
       today: newest([...own, ...answered].filter(({ at }) => isToday(at))),
-      earlier: newest(own.filter(({ key, at, confirmed }) => !isToday(at) && !confirmed && held.has(key))),
+      earlier: newest(own.filter(({ at, hides }) => !isToday(at) && hides)),
     };
   }
 
@@ -4081,15 +4319,32 @@ export default class Queue extends View {
     return Array.isArray(boards) ? boards.find((board) => isProject(board) && board.repository === repository) : undefined;
   }
 
-  // An answer that did not reach the Coordinator that takes it: the project's own, or its Home's for an enrolled project.
-  // The card stays until the answer is sent or Dismiss, says why Open Coordinator is off, and else what its press did.
-  deliveryFailure(t, key, { repository, card, title, cause }) {
+  // The control of a failed answer's card, which opens the Coordinator that takes it: the project's own, or its Home's for
+  // an enrolled project; whether it is off, and the line saying why, or what its press did.
+  coordinatorAction(repository) {
     const own = this.boardOf(repository);
     const target = own?.home === undefined ? own : this.boardOf(own.home);
     const blocked = target !== undefined ? coordinatorOpenBlock(target) : own === undefined ? NO_BOARD : "This project's Home is not in this read";
     const running = blocked === COORDINATOR_OPEN;
     const off = blocked !== null && !running;
-    const said = off ? blocked : this.coordinatorOpens.get(target?.repository)?.text;
+    return { label: "Open Coordinator", off, said: off ? blocked : this.coordinatorOpens.get(target?.repository)?.text,
+      open: (cx) => (running ? this.goToCoordinator(target) : this.openCoordinator(target, undefined, cx)) };
+  }
+
+  // The same of a failed release, which goes to its job's tab: the terminal that asked, else the one Herdr ties to the card.
+  jobAction({ repository, card, terminal }) {
+    const board = this.boardOf(repository);
+    const address = terminal ?? this.floorAgents(board === undefined ? [] : [board]).ties?.get(`${repository}#${card}`)?.address;
+    const session = agents().filter(isAgent).find((agent) => agent.address === address);
+    return { label: "Open job tab", off: session === undefined, said: session === undefined ? "No open tab of this job was found" : undefined,
+      open: () => { this.goTo(session); this.closeView(); } };
+  }
+
+  // An answer that did not reach the Coordinator that takes it, or a release that did not finish. The card stays until the
+  // answer is sent, a release of its card ends or Dismiss.
+  deliveryFailure(t, key, record) {
+    const { repository, card, title, cause } = record;
+    const { label: action, off, said, open } = record.kind === "release" ? this.jobAction(record) : this.coordinatorAction(repository);
     const name = `${folderName(repository)} ${card === undefined ? COORDINATOR_TAB : `card ${card}`}`;
     const inert = this.beneathSheet();
     const control = (id, label, onClick, disabled = false) => controlButton(t, `fabraik-queue-failure:${key}:${id}`, label, inert ? null : onClick, disabled)
@@ -4100,7 +4355,7 @@ export default class Queue extends View {
       .child(div().w_full().text_size(12.5).font_semibold().child(title))
       .child(div().w_full().text_size(12).child(cause))
       .child(h_flex().flex_wrap().gap(6)
-        .child(control("open", "Open Coordinator", (_event, cx) => (running ? this.goToCoordinator(target) : this.openCoordinator(target, undefined, cx)), off))
+        .child(control("open", action, (_event, cx) => open(cx), off))
         .child(control("dismiss", "Dismiss", (_event, cx) => { this.unstore(FAILURES, key); this.focusHandle.focus(); cx.notify(); })))
       .when(said !== undefined, (el) => el.child(div().w_full().text_size(12).child(said)));
   }
@@ -4119,7 +4374,7 @@ export default class Queue extends View {
   floorAgents(projects) {
     /** @type {string | null} */
     let terminalsUnread = null;
-    /** @type {Map<unknown, unknown> | null} */
+    /** @type {Map<string, { address: string }> | null} */
     let ties = null;
     try {
       const list = terminals();
@@ -5469,7 +5724,7 @@ export default class Queue extends View {
       .reduce((latest, item) => (latest === undefined || item.askedAt > latest.askedAt ? item : latest), undefined);
   }
 
-  // What a Needs you card draws of its ask: its title; its body, the detail well and a single question's option tiles; and
+  // What a Needs you card draws of its ask: its title; its card's pull request links; its body, the detail well and a single question's option tiles; and
   // its footer, the answer row, any problem line, then the answer box under its label, or, for several questions, each
   // question's group before the one Send answers. The footer is empty where the ask has no answer. An ask that cannot be
   // drawn is one problem line in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
@@ -5484,12 +5739,13 @@ export default class Queue extends View {
       return {
         kind,
         title: this.askTitle(ask),
+        links: this.pullLinks(t, ask),
         body: [...this.askWell(t, ask), ...tiles],
         footer: rowFirst ? [...row, ...problem, ...lines] : [...lines, ...problem, ...row],
       };
     } catch (error) {
       const cause = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
-      return { kind: askKind(undefined), title: undefined, body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
+      return { kind: askKind(undefined), title: undefined, links: [], body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
     }
   }
 
@@ -5521,11 +5777,11 @@ export default class Queue extends View {
 
   // A Needs you card, also holding a working Codex or Antigravity session's unanswered question: the bar in its kind's role,
   // then its head row of pill, anchors and Open, its title, its meta line, which ends with the runtime's mark, or its name
-  // where Herdr gives no icon, and its body, over its footer band. A session
+  // where Herdr gives no icon, its pull request links and its body, over its footer band. A session
   // with no ask is a compact card on the surface sending the owner to its tab.
   needsCard(t, agent, ask) {
     const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
-    const { kind, title, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, body: [], footer: [] } : this.askParts(t, ask);
+    const { kind, title, links, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, links: [], body: [], footer: [] } : this.askParts(t, ask);
     const { label, role, anchors } = kind;
     const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
@@ -5544,6 +5800,7 @@ export default class Queue extends View {
         .child(head(anchors.map((anchor, at) => div().font_family(face).text_size(11).text_color(at === anchors.length - 1 ? t.dim : t.muted).child(anchor)), this.goControl(t, agent)))
         .when(typeof title === "string" && title !== "", (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
         .child(meta)
+        .when(links.length > 0, (el) => el.child(h_flex().w_full().flex_wrap().items_center().gap(6).children(links)))
         .children(body))
       .when(footer.length > 0, (el) => el.child(v_flex().w_full().px(12).py(10).gap(6).bg(t.popover).border_t(1).border_color(t.border)
         .children(footer))));
