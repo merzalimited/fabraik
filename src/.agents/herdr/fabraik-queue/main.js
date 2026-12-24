@@ -491,7 +491,7 @@ const menuForm = (item) => (item.kind === "question" ? item.questions
 // A job's question, held or not, offering `label`. A malformed question offers none rather than throwing, since the menus
 // read asks this of every menu, outside any card's own guard.
 const asksJob = (item, label) => item.category === "menu" && !isCoordinatorMenu(item) && item.kind === "question"
-  && Boolean(item.questions?.some((q) => q.options?.some((option) => option.label === label)));
+  && Boolean(item.questions?.some((q) => q?.options?.some((option) => option?.label === label)));
 // A Claude job's deliver question needs a matching delivery version before the yes is offered.
 const isDeliver = (item) => asksJob(item, DELIVER_APPROVE) && !isHeldMenu(item);
 // A job's marker question, held or not, which waits for its card's show-me-first marker to be removed, shows its merge as
@@ -500,7 +500,7 @@ const isMarkerQuestion = (item) => asksJob(item, MARKER_REMOVED);
 const showsMerge = (item) => isDeliver(item) || isMarkerQuestion(item);
 // A menu with one single-select question is answered by one press on a choice; any other is answered by one send.
 const isSimple = (item) => menuForm(item).length === 1 && !menuForm(item)[0].multiSelect;
-const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? item.questions[index].id : index}`;
+const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? item.questions[index]?.id : index}`;
 const menuTitle = (item) => (item.kind === "question" ? item.questions[0].header : item.kind === "permission" ? item.toolName : "Plan");
 const menuLine = (item) => (item.kind === "question" ? item.questions[0].question : item.kind === "permission" ? `Wants to run ${item.toolName}` : "Plan ready");
 const titleOf = (item) => (item.category === "menu" ? menuTitle(item) : item.title);
@@ -545,8 +545,9 @@ const VERSION_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
 // Whether `merge` carries the proof of one version, its head and its saved files' identity.
 const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && VERSION_HEAD.test(merge.head)
   && isText(merge.identity) && VERSION_IDENTITY.test(merge.identity);
-// Names the version of the proof `merge` shows: a change of it starts the Proof Viewer again.
-const proofVersion = (merge) => `${merge?.head} ${merge?.identity}`;
+// Names the version of the proof `merge` shows: a change of it starts the Proof Viewer again. A version the merge does not
+// carry whole has one name, since a malformed head or identity may not be made text.
+const proofVersion = (merge) => (isComplete(merge) ? `${merge.head} ${merge.identity}` : "unnamed");
 // Whether the fence of the handled `record` names the version `merge` shows.
 const isFenced = ({ fence }, merge) => fence !== undefined && isComplete(merge) && fence.head === merge.head && fence.identity === merge.identity;
 // Whether the question `ask` was asked after the owner handled its card as `record`: it is not the one he handled, and its
@@ -4194,10 +4195,12 @@ export default class Queue extends View {
       const { boards } = this.state.cache;
       const { label, role } = railKind(item);
       const responses = this.responseContent(item, t, false);
-      const merge = item.category === "merge" ? item : showsMerge(item) ? this.savedMerge(item) : undefined;
+      const merge = this.proofMerge(item);
       const proved = merge !== undefined && !merge.missing;
       const detail = proved ? [] : this.itemDetail(item, t);
-      const asked = !isMarkerQuestion(item) || !isSimple(item) ? []
+      // A single marker or approval question's merge says nothing of the question, so its words follow the merge's blocks.
+      // Where no merge is drawn the detail above gives them.
+      const asked = !(isMarkerQuestion(item) || (proved && item.category === "menu" && !isDeliver(item))) || !isSimple(item) ? []
         : this.releasedBy(item) === undefined ? this.questionLines(t, item.questions[0]) : [div().child(item.questions[0].question)];
       const project = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository) ? `${folderName(item.repository)} ` : "";
       const column = (share, narrowest) => v_flex().flex_grow(share).flex_basis(0).min_w(narrowest).min_h(0).overflow_hidden().bg(t.canvas);

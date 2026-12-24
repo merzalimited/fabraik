@@ -509,7 +509,7 @@ const PLAIN_EVIDENCE_START = /^\p{White_Space}*(?!\p{Default_Ignorable_Code_Poin
 const DETAILS_TAG = /<(\/)details[ \t\n\f\r]*>|<details(?:[ \t\n\f\r](?:[^"'<>]|"[^"]*"|'[^']*')*)?\/?>/gi;
 
 // The indices of `lines` outside fenced code blocks; an unclosed fence runs to the end.
-const unfencedIndices = (lines) => {
+export const unfencedIndices = (lines) => {
   let fence;
   return lines.flatMap((line, at) => {
     if (fence === undefined) {

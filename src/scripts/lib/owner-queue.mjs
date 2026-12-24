@@ -74,7 +74,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -99,7 +99,6 @@ const PROPOSED = 'Proposed: ';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 const DECISION_CARD_OPEN = '<summary>Decision card</summary>';
 const TEST_RECEIPTS_OPEN = '<summary>Test receipts</summary>';
-const TEST_RECEIPTS_LINE = new RegExp(`^[ \\t]*${TEST_RECEIPTS_OPEN}`, 'm');
 const NO_WAITING_VERSION = 'its card names no waiting version matching its job\'s current version';
 const FINISH_OR_REOPEN = 'Finish any change request in chat, or reopen the job\'s session on this machine.';
 // The panel's actions; any other answer is the chat's.
@@ -1356,6 +1355,32 @@ function shownPart(text, maxLines = Infinity) {
   return { text: lines.slice(0, shown).join('\n'), lines: lines.length, shown };
 }
 
+// The Test receipts part of `writeUp`, as `shownPart` cuts it, or `{ unread }` with its cause. Only the block in the
+// template's form is read: in the Evidence section, `<details>` alone, then the summary tag alone, then text up to a
+// `</details>` alone, holding no other details tag. A line in a fenced code block is text, never markup. Where the form
+// leaves in doubt which text is the receipts, none is given.
+function testReceipts(writeUp) {
+  // A byte order mark would hide a first heading.
+  const lines = writeUp.replace(HTML_COMMENT, '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const unfenced = unfencedIndices(lines);
+  let inEvidence = false;
+  const candidates = unfenced.filter((at) => {
+    if (lines[at].startsWith('## ')) inEvidence = isEvidence(lines[at].slice(3));
+    return inEvidence && lines[at].replace(/^[ \t]*(?:<details>[ \t]*)?/, '').startsWith(TEST_RECEIPTS_OPEN);
+  });
+  const none = { unread: 'the saved write-up has no test receipts' };
+  if (candidates.length === 0) return none;
+  const [tag] = candidates;
+  const opening = lines.slice(0, tag).findLast((line) => line.trim() !== '');
+  const close = unfenced.find((at) => at > tag && /<\/?details/i.test(lines[at]));
+  if (candidates.length > 1 || lines[tag].trim() !== TEST_RECEIPTS_OPEN || opening?.trim() !== '<details>'
+    || close === undefined || lines[close].trim() !== '</details>') {
+    return { unread: "the saved write-up's test receipts cannot be told from its other text" };
+  }
+  const text = lines.slice(tag + 1, close).join('\n').trim();
+  return text === '' ? none : shownPart(text);
+}
+
 // The diff part from the one merge base of `head` and fetched main to `head`. A repository's configuration, attributes
 // and content are hostile here, so the flags keep git from starting an external diff or text conversion they name, and
 // from fetching a missing object, which would start the program a configured remote names. Attributes are read from
@@ -1407,16 +1432,9 @@ export function versionProof({ card, head, identity, root, run }) {
   // passes it. Its first id is body.md's git blob id, and the strictly decoded text encodes back to the bytes read.
   const blob = createHash('sha1').update(`blob ${Buffer.byteLength(writeUp)}\0`).update(writeUp).digest('hex');
   if (blob !== identity.split(',')[0]) throw new Error(moved);
-  // The receipts are the block whose summary opens a line in the Evidence section, not those words quoted within a line
-  // or standing in another section. The sections from there are joined again, so a receipt line beginning `## ` ends
-  // nothing. A byte order mark would hide a first heading.
-  const sections = writeUp.replace(HTML_COMMENT, '').replace(/^\uFEFF/, '').split(/^## /m);
-  const evidence = sections.findIndex(isEvidence);
-  const opened = evidence < 0 ? -1 : sections[evidence].search(TEST_RECEIPTS_LINE);
-  const receipts = opened < 0 ? null : collapsedBlock(sections.slice(evidence).join('## ').slice(opened), TEST_RECEIPTS_OPEN);
   return {
     format: FORMAT,
-    receipts: receipts === null ? { unread: 'the saved write-up has no test receipts' } : shownPart(receipts),
+    receipts: testReceipts(writeUp),
     diff: diffPart(worktree, head, run),
   };
 }

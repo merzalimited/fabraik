@@ -1392,7 +1392,7 @@ function withShotCopies(item, shots) {
   const unproven = (missing) => ({ card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing });
   const shotBytes = item.screenshots.map(readShot);
   if (shotBytes.includes(undefined)) return unproven(SHOT_UNREADABLE);
-  if (PROOF_IDENTITY.test(item.identity ?? '') && !areNamedShots(shotBytes, item.identity)) return unproven(SHOT_CHANGED);
+  if (typeof item.identity === 'string' && PROOF_IDENTITY.test(item.identity) && !areNamedShots(shotBytes, item.identity)) return unproven(SHOT_CHANGED);
   mkdirSync(shots, { recursive: true });
   return {
     ...item,

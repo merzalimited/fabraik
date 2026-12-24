@@ -223,7 +223,7 @@ row's title 1.35.
     did not split, with either part absent or unusable, is drawn as plain text: every line as written under the muted
     note "Shown as written, without formatting or links." One whose read says why it gives no change keeps its
     formatting. For any other item, its detail in one block with no label;
-  - for a marker question, its own words in a last block.
+  - for a marker or approval question, its own words in a last block.
 - A reading block is a `raised` box in a `border` outline, its label in `muted` over its text. The recommendation's has no
   outline: it is on the `accent` tint behind a 3 wide `accent` rule at its left. A block with nothing recorded says "Reason
   not recorded" or "Recommendation not recorded" in `muted`.
