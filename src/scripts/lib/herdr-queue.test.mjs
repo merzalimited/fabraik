@@ -190,6 +190,34 @@ test('a screenshot that is not the one its version names is never shown under th
     expected.push({ why, items: [kept ? whole : missing], stored: kept ? [...copies].sort() : [] });
   }
   assert.deepEqual(observed, expected);
+
+  // Card #414, owner-chosen last repair R3 (new behaviour): only a text identity names a version. Another value is an item
+  // with no version, and neither its sibling nor another project's item is lost with it.
+  const read = [];
+  const whole = [];
+  for (const [why, identity] of /** @type {[string, unknown][]} */ ([
+    ['a list holding a valid id', [body]],
+    ['an object that cannot be made text', { toString: null }],
+  ])) {
+    const [first, other] = [temporaryFolder(t, 'herdr-queue-repo-'), temporaryFolder(t, 'herdr-queue-repo-')];
+    const review = temporaryFolder(t, 'herdr-queue-review-');
+    const screenshot = join(review, 'screenshot-1.png');
+    writeFileSync(screenshot, 'png-one');
+    const item = (card, fields) => ({ card, title: `a${card}`, category: 'merge', decisionCard: 'Ship it.', screenshots: [screenshot], ...fields });
+    const items = { [first]: [item(5, { head, identity }), item(6)], [other]: [item(7)] };
+    const { home, state, cache } = releasedHome(t, [first, other]);
+
+    const failed = await refresh({ home, runCollector: (repository) => collectorDocument({ items: items[repository] }) })
+      .then(() => null, (error) => error.message);
+
+    const saved = existsSync(join(state, 'queue.json')) ? cache().items : [];
+    read.push({ why, failed, items: saved.map(({ key, identity: named, screenshots }) => ({ key, identity: named, screenshots }))
+      .sort((a, b) => a.key.localeCompare(b.key)) });
+    const copy = [`fabraik-queue/shots/${sha256('png-one')}.png`];
+    whole.push({ why, failed: null, items: [{ key: `${first}#5`, identity, screenshots: copy }, { key: `${first}#6`, identity: undefined, screenshots: copy },
+      { key: `${other}#7`, identity: undefined, screenshots: copy }].sort((a, b) => a.key.localeCompare(b.key)) });
+  }
+  assert.deepEqual(read, whole);
 });
 
 test('a refresh records when its read began, before any collector ran', async (t) => {
@@ -1977,22 +2005,37 @@ test('show-first off with the version shown removes the marker then answers the 
     const meets = line.is !== undefined ? printed === line.is : line.starts !== undefined ? printed.startsWith(line.starts) : printed.endsWith(line.ends);
     return meets ? line : printed;
   };
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  t.mock.method(console, 'error', (line) => lines.push(line));
   const observed = [];
   const expected = [];
-  for (const { row, asks, named = [], terminals = TERMINALS, exit, replacing, code, line, wrote, answers } of rows) {
+  // A refusal before any write runs through the script's own `main` in this process, except the first; every row that
+  // reaches the reader runs as its own process.
+  const spawnedRefusal = rows.find(({ wrote }) => !wrote);
+  for (const each of rows) {
+    const { row, asks, named = [], terminals = TERMINALS, exit, replacing, code, line, wrote, answers } = each;
     const scene = releaseScene(t, asks, { exit, replacing });
-    const run = scene.run(terminals, RELEASED.head, RELEASED.identity, ...named);
-    const printed = `${run.stdout}${run.stderr}`.split('\n').filter(Boolean).at(-1);
-    observed.push({ row, code: run.status, line: worded(line, printed), ran: scene.ran(), answers: scene.answered() });
+    const operands = [RELEASED.head, RELEASED.identity, ...named];
+    let status;
+    let output;
+    if (wrote || each === spawnedRefusal) {
+      const run = scene.run(terminals, ...operands);
+      status = run.status;
+      output = `${run.stdout}${run.stderr}`;
+    } else {
+      lines.length = 0;
+      status = await queueMain(['show-first', `${scene.repository}#5`, 'off', terminals, ...operands, '--home', scene.home]);
+      output = lines.join('\n');
+    }
+    const printed = output.split('\n').filter(Boolean).at(-1);
+    observed.push({ row, code: status, line: worded(line, printed), ran: scene.ran(), answers: scene.answered() });
     expected.push({ row, code, line, ran: wrote ? [RELEASE_ARGS] : [], answers });
   }
 
   // A reader stopped before it ends is the one case no process can act out here: a freshly loaded queue module whose
   // `execFile` ends the reader's run at once as a killed child, recording the deadline it was given.
   const scene = releaseScene(t, [at()]);
-  const lines = [];
-  t.mock.method(console, 'log', (line) => lines.push(line));
-  t.mock.method(console, 'error', (line) => lines.push(line));
   const realExecFile = childProcess.execFile;
   const deadlines = [];
   childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => Reflect.apply(realExecFile, undefined, args), {
@@ -3532,6 +3575,18 @@ test('queue proof runs only in a listed repository, refuses any other argument s
   const document = { format: 1, receipts: part, diff: cut };
   const before = contentsOf(home);
 
+  // Runs `queue proof` through the script's own `main` in this process, reporting what a run of it would.
+  const inProcess = async (...operands) => {
+    const printed = t.mock.method(console, 'error', () => {});
+    const drawn = t.mock.method(console, 'log', () => {});
+    const status = await queueMain([...operands, '--home', home]);
+    const written = ({ mock }) => mock.calls.map(({ arguments: args }) => `${args.join(' ')}\n`).join('');
+    const run = { status, stdout: written(drawn), stderr: written(printed) };
+    printed.mock.restore();
+    drawn.mock.restore();
+    return run;
+  };
+
   reading(document);
   const shown = queue('proof', key, head, identity);
   assert.equal(shown.status, 0, shown.stderr);
@@ -3545,7 +3600,7 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     ['an empty diff', { format: 1, receipts: part, diff: { text: '', lines: 0, shown: 0 } }],
   ])) {
     reading(reply);
-    const printed = queue('proof', key, head, id);
+    const printed = await inProcess('proof', key, head, id);
     assert.equal(printed.status, 0, `${name}: ${printed.stderr}`);
     assert.deepEqual(JSON.parse(printed.stdout), reply, name);
   }
@@ -3554,8 +3609,6 @@ test('queue proof runs only in a listed repository, refuses any other argument s
   const spawned = queue('proof', key, head.slice(1), identity);
   assert.deepEqual({ status: spawned.status, stdout: spawned.stdout, stderr: spawned.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE });
   // The other shapes run in process through `main`; the spawned refusal above proves the entry reaches it.
-  const printed = t.mock.method(console, 'error', () => {});
-  const drawn = t.mock.method(console, 'log', () => {});
   for (const operands of [
     [key, head.toUpperCase(), identity],
     [key, `${head}a`, identity],
@@ -3573,20 +3626,15 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     [key, head],
     [key, head, identity, 'extra'],
   ]) {
-    printed.mock.resetCalls();
-    drawn.mock.resetCalls();
-    const code = await queueMain(['proof', ...operands, '--home', home]);
-    assert.deepEqual({ code, stdout: drawn.mock.calls.length, stderr: printed.mock.calls.map(({ arguments: args }) => args) },
-      { code: 2, stdout: 0, stderr: [[QUEUE_USAGE.trimEnd()]] }, JSON.stringify(operands));
+    assert.deepEqual(await inProcess('proof', ...operands), { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
   }
-  printed.mock.restore();
-  drawn.mock.restore();
   const elsewhere = queue('proof', `${unlisted}#5`, head, identity);
   assert.deepEqual({ status: elsewhere.status, stdout: elsewhere.stdout, stderr: elsewhere.stderr },
     { status: 1, stdout: '', stderr: `queue: ${unlisted}#5: the machine record does not list ${unlisted}\n` });
   assert.equal(forwarded().length, run, 'a refused shape and an unlisted repository run no queue reader');
 
-  for (const [name, reply, broken] of /** @type {[string, object | string, string][]} */ ([
+  // One malformed reply runs as its own process; the others run in this one.
+  for (const [at, [name, reply, broken]] of /** @type {[string, object | string, string][]} */ ([
     ['output that is not JSON', 'not a document', 'document'],
     ['an extra field', { ...document, card: 5 }, 'document'],
     ['another format', { ...document, format: 2 }, 'format'],
@@ -3597,9 +3645,9 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     ['an empty unread', { ...document, receipts: { unread: '' } }, 'receipts'],
     ['both unread and text', { ...document, diff: { ...cut, ...unread } }, 'diff'],
     ['a text that is a number', { ...document, diff: { ...cut, text: 5 } }, 'diff'],
-  ])) {
+  ]).entries()) {
     reading(reply);
-    const refused = queue('proof', key, head, identity);
+    const refused = at === 0 ? queue('proof', key, head, identity) : await inProcess('proof', key, head, identity);
     assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
       { status: 1, stdout: '', stderr: `queue: ${key}: the reader's proof has a malformed ${broken}\n` }, name);
   }

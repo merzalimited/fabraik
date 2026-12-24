@@ -7005,28 +7005,6 @@ test('the proof read gives the test receipts and the diff of the version named, 
   assert.deepEqual(await printed(head, emptied),
     { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: partOf(patch) }, 'an empty receipts block');
 
-  // Card #414, final review repair F2: the receipts are the block whose summary opens a line in the Evidence section.
-  // New behaviour, save the `## ` receipt line, which is existing behaviour.
-  const quoted = 'The `<summary>Test receipts</summary>` block holds them.';
-  const summary = (text) => `## Summary\n\n${text}\n\n`;
-  const block = (title, lines) => `<details>\n<summary>${title}</summary>\n\n${lines}\n\n</details>\n`;
-  const none = { unread: 'the saved write-up has no test receipts' };
-  const unblocked = writeUp('Card 27 is proven.', 'No visual change.', block('Construction claims', '- a claim'));
-  const headed = ['- receipt one', '## not a new section', '- receipt two'];
-  /** @type {[string, string, object][]} */
-  const tagged = [
-    ['a Summary line quoting the tag', summary(quoted) + receiptedWriteUp(RECEIPT_LINES), SHOWN_RECEIPTS],
-    ['an Evidence line quoting the tag', writeUp('Card 27 is proven.', quoted, block('Test receipts', RECEIPT_LINES.join('\n'))), SHOWN_RECEIPTS],
-    ['a block in an earlier section', summary(block('Test receipts', '- an earlier receipt')) + receiptedWriteUp(RECEIPT_LINES), SHOWN_RECEIPTS],
-    ['a receipt line that begins ##', receiptedWriteUp(headed), partOf(headed)],
-    ['a Summary line quoting the tag over no receipts block', summary(quoted) + unblocked, none],
-    ['an Evidence line quoting the tag over no receipts block',
-      writeUp('Card 27 is proven.', quoted, block('Construction claims', '- a claim')), none],
-  ];
-  const drawn = [];
-  for (const [why, text] of tagged) drawn.push([why, (await printed(head, save(head, text))).receipts]);
-  assert.deepEqual(drawn, tagged.map(([why, , receipts]) => [why, receipts]));
-
   const noCommonCommit = { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'its branch and main have no single common commit' } };
   // A commit of the empty tree with no parent, which shares no history with job/27.
   realGit(clone, 'update-ref', 'refs/remotes/origin/main', realGit(clone, 'commit-tree', realGit(clone, 'write-tree'), '-m', 'unrelated'));
@@ -7065,6 +7043,70 @@ test('the proof read gives the test receipts and the diff of the version named, 
     assert.deepEqual({ code: done.code, stdout: done.stdout, errors: done.errors, calls: done.calls, git: done.gitTrace },
       { code: 2, stdout: '', errors: [usage], calls: [], git: '' }, name);
   }
+});
+
+// new behaviour: card #414, owner-chosen last repair R2. Oracle: the Test receipts block of
+// `.github/pull_request_template.md`. The rows of final review repair F2 are existing behaviour.
+test('the test receipts are the one block the template writes, and a write-up that leaves them in doubt says so', (t) => {
+  // A repository with no commit, its own job worktree. `run` stands in for git and starts no process; the worktree's
+  // registration is still checked by the real git.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-receipts-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  realGit(root, 'init', '-q');
+  const blobOf = (bytes) => createHash('sha1').update(`blob ${Buffer.byteLength(bytes)}\0`).update(bytes).digest('hex');
+  // The receipts part of the write-up `text`, saved as the version at a head of its own.
+  const receiptsOf = (text, at) => {
+    const head = String(at).padStart(40, '0');
+    const folder = join(root, '.claude', 'worklog', `job_27-review-${head}`);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'body.md'), text);
+    const run = (args) => {
+      if (args[0] === 'worktree') return `worktree ${root}\0HEAD ${head}\0branch refs/heads/job/27\0\0`;
+      if (args.includes('rev-parse')) return `${head}\n`;
+      if (args.includes('hash-object')) return `${args.slice(args.indexOf('--') + 1).map((file) => blobOf(readFileSync(file))).join('\n')}\n`;
+      // There is no fetched main, so no diff is read.
+      if (args.includes('show-ref')) throw Object.assign(new Error('no such ref'), { status: 128 });
+      return assert.fail(`an unexpected git call: ${args.join(' ')}`);
+    };
+    return versionProof({ card: 27, head, identity: blobOf(text), root, run }).receipts;
+  };
+
+  const quoted = 'The `<summary>Test receipts</summary>` block holds them.';
+  const summary = (text) => `## Summary\n\n${text}\n\n`;
+  const block = (title, lines) => `<details>\n<summary>${title}</summary>\n\n${lines}\n\n</details>\n`;
+  const none = { unread: 'the saved write-up has no test receipts' };
+  const doubtful = { unread: "the saved write-up's test receipts cannot be told from its other text" };
+  const unblocked = writeUp('Card 27 is proven.', 'No visual change.', block('Construction claims', '- a claim'));
+  const headed = ['- receipt one', '## not a new section', '- receipt two'];
+  // A write-up whose Evidence section holds `text` where the receipts block goes.
+  const holding = (text) => writeUp('Card 27 is proven.', 'No visual change.', text);
+  const real = block('Test receipts', RECEIPT_LINES.join('\n'));
+  const example = `\`\`\`md\n${block('Test receipts', '- an example receipt')}\`\`\`\n\n`;
+  const logged = ['```', '## a heading in a log', '</details>', '```', '- receipt two'];
+  const tag = '<summary>Test receipts</summary>';
+  /** @type {[string, string, object][]} */
+  const rows = [
+    ['a Summary line quoting the tag', summary(quoted) + receiptedWriteUp(RECEIPT_LINES), SHOWN_RECEIPTS],
+    ['an Evidence line quoting the tag', writeUp('Card 27 is proven.', quoted, real), SHOWN_RECEIPTS],
+    ['a block in an earlier section', summary(block('Test receipts', '- an earlier receipt')) + receiptedWriteUp(RECEIPT_LINES), SHOWN_RECEIPTS],
+    ['a receipt line that begins ##', receiptedWriteUp(headed), partOf(headed)],
+    ['a Summary line quoting the tag over no receipts block', summary(quoted) + unblocked, none],
+    ['an Evidence line quoting the tag over no receipts block',
+      writeUp('Card 27 is proven.', quoted, block('Construction claims', '- a claim')), none],
+    ['a fenced example above the block', holding(example + real), SHOWN_RECEIPTS],
+    ['a fenced example and no block', holding(example), none],
+    ['a fenced heading above the block', holding(`\`\`\`\n## Example\n\`\`\`\n\n${real}`), SHOWN_RECEIPTS],
+    ['a fenced log inside the block', receiptedWriteUp(logged), partOf(logged)],
+    ['two blocks', holding(real + real), doubtful],
+    ['words after the tag', holding(`<details>\n${tag} (raw)\n\n- receipt one\n\n</details>\n`), doubtful],
+    ['the tag on the line of its details tag', holding(`<details>${tag}\n\n- receipt one\n\n</details>\n`), doubtful],
+    ['words between the details tag and the tag', holding(`<details>\nThe receipts follow.\n${tag}\n\n- receipt one\n\n</details>\n`), doubtful],
+    ['another details block before the close', receiptedWriteUp(['<details>', '- receipt one', '</details>']), doubtful],
+    ['a close tag after words', holding(`<details>\n${tag}\n\n- receipt one </details>\n`), doubtful],
+    ['no close tag', holding(`<details>\n${tag}\n\n- receipt one\n`), doubtful],
+  ];
+  const drawn = rows.map(([why, text], at) => [why, receiptsOf(text, at + 1)]);
+  assert.deepEqual(drawn, rows.map(([why, , receipts]) => [why, receipts]));
 });
 
 // new behaviour: card #414 claim 3.2. Oracle: the plan's fixed `git diff` flags, the marker each planted program writes,

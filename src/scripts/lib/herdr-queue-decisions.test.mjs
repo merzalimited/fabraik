@@ -2961,6 +2961,22 @@ test('a card the view cannot read is a problem line in its place, beside the car
   assert.deepEqual(failed(tree), [], 'a menu the rail cannot read does not fail the view');
   assert.ok(railRowOf(tree, valid.key), 'the merge beside it still has its rail row');
   assert.equal(strings(tree).filter((line) => line.includes('cannot be read')).length, 1, `the menu is one problem line saying it cannot be read: ${strings(tree).join(' | ')}`);
+
+  // Card #414, owner-chosen last repair R5 (new behaviour): a question or an option that is null offers no approval, and
+  // costs the merge beside it nothing.
+  const observed = [];
+  const malformed = [{ why: 'a null question', questions: [null] }, { why: 'a null option', questions: [{ header: 'Colour', question: 'Which colour do you pick?', options: [null] }] },
+    { why: 'a null question in a held menu', questions: [null], toolName: 'request_user_input' }];
+  for (const { why, ...fields } of malformed) {
+    const odd = waitingMenu(9, { card: '6', repository: '/repos/c', ...fields });
+    const host = await decisionsScene(panelCache([valid, odd]));
+    if (railRowOf(host.render(), valid.key)) await selectCard(host, valid.key);
+    const merge = strings(host.render()).includes('Ship the valid card.');
+    if (railRowOf(host.render(), odd.key)) await selectCard(host, odd.key);
+    const tree = host.render();
+    observed.push({ why, merge, problems: strings(tree).filter((line) => line.includes('cannot be read')).length, failed: failed(tree) });
+  }
+  assert.deepEqual(observed, malformed.map(({ why }) => ({ why, merge: true, problems: 1, failed: [] })));
 });
 
 test('a card key the read repeats draws its first card once, with one problem line naming the key', async () => {
@@ -3500,6 +3516,38 @@ test('a waiting merge and the open question asking about it are one card and one
     stated.push({ delivery, rows: rowKeys(tree).sort(), count: waitingCount(tree) });
   }
   assert.deepEqual(stated, states.map((delivery) => ({ delivery, rows: [keyOf(5), keyOf(6)], count: '2 waiting' })));
+
+  // card #414, owner-chosen last repair R1 (new behaviour): an approval question's card reads its merge, with the
+  // question's words in a last block. Where the merge misses its proof, the question stands alone, once.
+  const [changed, rest, reason, advice] = ['The panel gains a release.', 'The second paragraph explains the risk.', 'check; sign-off',
+    'Release it after the screenshots.'];
+  const words = ['Do you accept what the review left?', 'Merge it as it stands', 'Keep the job open'];
+  const unproven = { fact: 'no saved write-up for its worktree', next: 'Reopen the job session.' };
+  const blocks = ['What changed', 'Why it waited', 'Recommendation', 'Decision card', 'Rest of the decision card'];
+  const read = [];
+  const wanted = [];
+  for (const label of [DEFER_LABEL, 'Merge and accept these testing gaps', SETTINGS_LABEL]) {
+    const menu = ask({ question: words[0], header: 'Gaps', multiSelect: false,
+      options: [{ label, description: words[1] }, { label: 'Park the card', description: words[2] }] }, { approvals: { [label]: null } });
+    for (const [proof, fields] of /** @type {const} */ ([
+      ['saved', { changed, rest, reason, recommendation: advice, decisionCard: `${changed}\n\n${rest}` }],
+      ['missing', { missing: unproven }],
+    ])) {
+      const host = await selectedScene([queueItem('merge', 5, { ...DELIVER_VERSION, ...fields }), menu], menu.key);
+      const tree = host.render();
+      const column = nodeWithId(tree, `fabraik-queue-reading:${menu.key}`);
+      const text = flatText(column);
+      const times = (part) => text.split(part).length - 1;
+      read.push({ label, proof, words: words.map(times), parts: [changed, reason, advice, rest].map(times),
+        blocks: blocks.filter((name) => strings(column).includes(name)),
+        controls: [label, 'Park the card'].filter((name) => buttonOf(tree, menu.key, name) !== undefined) });
+      const saved = proof === 'saved';
+      wanted.push({ label, proof, words: [1, 1, 1], parts: saved ? [1, 1, 1, 1] : [0, 0, 0, 0],
+        blocks: saved ? ['What changed', 'Why it waited', 'Recommendation', 'Rest of the decision card'] : [],
+        controls: [label, 'Park the card'] });
+    }
+  }
+  assert.deepEqual(read, wanted);
 });
 
 // new behaviour (card #414, claim 6.2): the project select filters the rail alone.
@@ -4831,6 +4879,21 @@ test('the Proof Viewer always shows Screenshots, Before and after, Test log and 
     }
     assert.deepEqual(proofCalls(other), [], `${item.key}: no proof is read`);
   }
+
+  // Card #414, owner-chosen last repair R4 (new behaviour): a version that cannot be made text neither stops the view
+  // reading again nor hides the card beside it.
+  const reread = [];
+  const malformed = [{ why: 'a head that cannot be made text', fields: { head: { toString: null } } },
+    { why: 'an identity that cannot be made text', fields: { identity: { toString: null } } }];
+  for (const { why, fields } of malformed) {
+    const [odd, valid] = [proofMerge(8, fields), proofMerge(5, { decisionCard: 'Ship the valid card.' })];
+    const host = await selectedScene([odd, valid], odd.key);
+    await reload(host, [odd, valid]);
+    const tree = host.render();
+    reread.push({ why, unread: strings(tree).filter((line) => line.includes('cannot be read') || line.startsWith('Queue cache unreadable')),
+      rows: [odd, valid].map((item) => railRowOf(tree, item.key) !== undefined) });
+  }
+  assert.deepEqual(reread, malformed.map(({ why }) => ({ why, unread: [], rows: [true, true] })));
 });
 
 // new behaviour (card #414, claim 8.2): the preview shows the chosen image with its own note, above the whole strip.
