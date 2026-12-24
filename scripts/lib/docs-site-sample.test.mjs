@@ -305,17 +305,20 @@ function searchedBytes(out, outputFiles, fragments) {
 
 const namesIn = (searched, names) => searched.flatMap(([file, bytes]) => names.filter((name) => bytes.includes(name)).map((name) => `${file}: ${name}`));
 
-function startingProfile() {
+// The one code block of the owner page that carries this language and file title.
+function ownerPageExample(lang, file) {
   const page = fromMarkdown(readFileSync(path.join(root, 'docs/INSTALL-DOCS-SITE.md'), 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   const examples = [];
   const collect = (node) => {
-    if (node.type === 'code' && node.lang === 'json' && node.meta === 'title=".agents/docs-site.json"') examples.push(node.value);
+    if (node.type === 'code' && node.lang === lang && node.meta === `title="${file}"`) examples.push(node.value);
     for (const child of node.children ?? []) collect(child);
   };
   collect(page);
-  assert.equal(examples.length, 1, 'the owner page holds one .agents/docs-site.json example');
-  return parseSiteProfile(examples[0]);
+  assert.equal(examples.length, 1, `the owner page holds one ${file} example`);
+  return examples[0];
 }
+
+const startingProfile = () => parseSiteProfile(ownerPageExample('json', '.agents/docs-site.json'));
 
 const WORKFLOW_FIELDS = ['sharedPaths', 'vendoredSkills', 'runtimes', 'sharedFrom'];
 
@@ -769,6 +772,20 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on a push o
   const upload = build.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(upload?.with.name, 'docs-site', 'the publisher downloads the artifact docs-site');
   assert.equal(upload?.with.path, 'fabraik/docs-site/build');
+});
+
+// new behaviour. Recurring cost: two reads of the owner page and one YAML parse.
+test("the owner page's central calling workflow builds on a push to main that changes a file its example site reads, or on a manual run, and on nothing else", () => {
+  const { documents, brand } = JSON.parse(ownerPageExample('json', 'docs-site.json'));
+  assert.deepEqual({ documents, brand: brand.folder }, { documents: ['README.md', 'handbook/**/*.md'], brand: 'handbook/brand' }, 'the example profile the paths below cover');
+  assert.deepEqual(load(ownerPageExample('yaml', '.github/workflows/docs-build.yml')).on, {
+    push: {
+      branches: ['main'],
+      // The profile, its documents and brand folder, the manifest the build reads to refuse workflow files, and the caller.
+      paths: ['docs-site.json', 'README.md', 'handbook/**', '.agents/factory-manifest.json', '.github/workflows/docs-build.yml'],
+    },
+    workflow_dispatch: null,
+  });
 });
 
 test("the owner page's starting profile is valid and keeps only values the sample repository builds", () => {
