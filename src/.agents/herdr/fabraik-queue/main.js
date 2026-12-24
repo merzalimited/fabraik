@@ -37,12 +37,12 @@
 // draws it as the Floor: a grid of every project's open cards, a row per project and a column per stage, whose card
 // tiles are buttons that open the card's side sheet, which reads the card's current state as it opens, shows its detail and answers from the latest read,
 // with an Open tab control on a Building card whose job runs on this computer and an Open coordinator one on a project whose Coordinator runs. One opened with
-// `{ view: "board", repository }` draws that project's board as the Board: a header naming the project and its Coordinator, with a button
+// `{ view: "board", repository }` draws that project's board as the Board: a row with the project dropdown, which opens another project's Board, its Coordinator,
+// a search box, which draws only the cards and merges whose number, title or agent holds its text, Open coordinator where one runs and a button
 // that opens the Coordinator controls, among them Project settings, which opens Settings on that project and which Close and
-// Esc there return from, a
-// strip of what waits in other projects, and five columns, Needs you, Backlog, Ready to build, In progress and Merged,
-// whose cards open the same side sheet and, on a GitHub board, carry the moves Move to Ready, Back to Backlog and Move
-// up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does, adding the place, and on a Ready to build or In progress
+// Esc there return from, and five columns, Needs you, Backlog, Ready to build, In progress and Merged (24h),
+// whose cards open the same side sheet, an In progress one with its job's step, how long it has run and an Open tab control, and, on a GitHub board, carry the moves Move to Ready, Back to Backlog and Move
+// up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does while nothing is searched for, adding the place, and on a Ready to build or In progress
 // card, and in that card's Board sheet, a Show me first switch, which runs `queue.mjs show-first` with the card's key and
 // the state pressed, and for off the terminal list, and shows what off did to its job's marker question; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
 // `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "lightbox", shots, at }` is the
@@ -56,12 +56,12 @@
 // through `settings-save` where the reader's tier allows and otherwise by pull request through `settings-pull`; a tightening
 // saved is undone by pull request through `settings-undo`, and `settings-pulls` reads the project's settings pull requests as
 // its scope is first shown, at each Refresh and after one is opened. Opened with a `repository` too, it starts on that
-// project's scope. The inbox's Decisions, Floor, Board and Settings controls, a retro card's Open in Decisions, the Board strip's last control and the Floor's Open board
+// project's scope. The inbox's Decisions, Floor, Board and Settings controls, a retro card's Open in Decisions, the Board's project dropdown and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
 // later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Board's runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's top bar counts what waits,
 // what runs and what merged today, and shows when it read, with Refresh and Close. Esc in a view ends a drag, else closes
-// its open sheet, else closes the overlay, as its Close control does; in the inbox it hides the panel, as the panel's close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
+// its open sheet, else closes the overlay, as its Close control does; in the inbox it hides the panel, as the panel's close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer or search box.
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
@@ -320,16 +320,16 @@ const BOARD_COLUMNS = [
   { id: "backlog", label: "Backlog", role: "idle", note: "Moving a card to Ready approves it to be built.", empty: "Nothing in the backlog" },
   { id: "ready", label: "Ready to build", role: "ansi5", note: "Cards start from the top.", empty: "Nothing ready to build" },
   { id: "progress", label: "In progress", role: "working", empty: "Nothing in progress" },
-  { id: "merged", label: "Merged", role: "done", empty: "Nothing merged in the last day" },
+  { id: "merged", label: "Merged (24h)", role: "done", empty: "Nothing merged in the last day" },
 ];
 const BOARD_PLACES = new Map([[null, "backlog"], ["Backlog", "backlog"], ["Ready", "ready"], ["In progress", "progress"],
   ["In review", "progress"], ["Awaiting push", "progress"]]);
-// The line under a proposal's title, and the state chip a card of a column In progress gathers carries, with its role.
+// The line under a proposal's title, and the state of a card of a column In progress gathers: its rule's role and, where its
+// step does not say it, its chip's label.
 const SUGGESTED_LINE = "Suggested card: accept or reject it in Needs you";
-const CARD_STATES = new Map([["In review", { role: "working", label: "Merging" }], ["Awaiting push", { role: "done", label: "Awaiting your yes" }]]);
-// The strip's chips name each kind shortly; it shows three at most.
-const SHORT_KINDS = { merge: "merge", question: "question", "usage-limit": "stopped", suggested: "suggested", failure: "failed run" };
-const STRIP_CHIPS = 3;
+const CARD_STATES = new Map([["In review", { role: "working" }], ["Awaiting push", { role: "done", label: "Awaiting your yes" }]]);
+// What a Board column says in place of its cards while a search matches none of them.
+const NO_MATCH = "No card here matches";
 // 14 is 8 %, the faint tint on Herdr's own colours: the fill of a blocked note and of a column list a dragged card would
 // land in.
 const FAINT_ALPHA = "14";
@@ -448,6 +448,7 @@ const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
 const CHEVRON_LEFT = "mods/workspace-chrome/chevron-left.svg";
 const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
+const SEARCH = "mods/workspace-chrome/search.svg";
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
 const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 const twoDigits = (number) => String(number).padStart(2, "0");
@@ -690,7 +691,7 @@ const countPill = (t, role, count, outlined = false) => div().flex_none().rounde
     .font_family(monoFace()).text_size(11).font_semibold().text_color(ink(t, role)).bg(tint(t, role))
     .when(outlined, (el) => el.border_1().border_color(tint(t, role))).child(String(count)));
 
-// The row under the top bar of the Board and Settings that says what the view shows.
+// The row under the top bar of the Board and Settings that says what the view shows; the Board draws its own taller.
 const slimRow = (t, parts) => h_flex().flex_none().h(34).px(12).gap(10).items_center().bg(t.surface).border_b(1).border_color(t.border)
   .children(parts);
 
@@ -779,6 +780,9 @@ const footPart = (t, bar, ...children) => h_flex().w_full().items_stretch().bg(t
 
 // The 12 spinner of work that runs now.
 const workingSpinner = (t) => svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900);
+
+// The spinner of a card whose agent works now, its name read by a screen reader.
+const buildingMark = (t) => div().flex_none().accessibility_label("Building now").child(workingSpinner(t));
 
 // What a running save or pull request says, beside the spinner.
 const savingLine = (t, text) => h_flex().items_center().gap(6).text_color(ink(t, t.working))
@@ -876,6 +880,9 @@ function storeRead({ key }) {
   const held = shared(key) ?? {};
   return isRecord(held) ? { records: held, cause: null } : { records: {}, cause: "the store is not a record of cards" };
 }
+
+// The chip naming the computer that holds a parked card.
+const parkedChip = (t, machine) => roleChip(t, t.idle, div().min_w(0).truncate().child(`Parked on ${machine}`), false, true).max_w_full();
 
 // The chip leading a Floor or Board merge the owner has not seen: "New" in done's text shade on a tint of done, outlined in it.
 const newChip = (t) => roleChip(t, t.done, "New");
@@ -1412,6 +1419,10 @@ const stepBar = (t, id, step) => Progress.new(id).value(step * 100 / JOB_STEPS.l
   .child(h_flex().w_full().gap(3).children(JOB_STEPS.map((_name, at) => div().flex_1().h(4).rounded(2)
     .bg(at + 1 < step ? t.done : at + 1 > step ? t.selected : step === JOB_STEPS.length ? t.accent : t.working))));
 
+// A Floor tile's or Board card's job: its bar over its step's name, and, at the right of the first line, how long it has run.
+const stepLines = (t, id, step) => [stepBar(t, id, step), div().text_size(11).text_color(t.muted).child(JOB_STEPS[step - 1])];
+const runTime = (t, duration) => monoSpan(duration).ml_auto().flex_none().text_size(11).text_color(t.dim).accessibility_label(`Running for ${duration}`);
+
 // Why a project's Floor row or Board cannot draw its cards, or null where it can.
 function boardCause(board) {
   if (typeof board.unreadable === "string") return `Board unreadable: ${board.unreadable}`;
@@ -1495,21 +1506,19 @@ function cardTile(t, repository, { card, stage, agent, program, machine, light, 
     .when(!tiles.inert, (el) => el.cursor_pointer().on_click(tiles.open(repository, card.card)))
     .when(returned !== null, (el) => el.track_focus(returned));
   const chips = [
-    ...(parked === null ? [] : [roleChip(t, t.idle, div().min_w(0).truncate().child(parked), false, true).max_w_full()]),
+    ...(parked === null ? [] : [parkedChip(t, machine)]),
     ...(building && card.showFirst === true ? [roleChip(t, t.blocked, SHOW_FIRST, false, true)] : []),
   ];
   const face = floorTileFace(t, { role, parked: parked !== null })
     .when(Boolean(light), (el) => el.child(div().text_size(11).font_semibold().child(light.label)))
     .child(h_flex().items_center().gap(4)
-      .when(building && state === "working", (el) => el.child(div().flex_none().accessibility_label("Building now").child(workingSpinner(t))))
+      .when(building && state === "working", (el) => el.child(buildingMark(t)))
       .when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
       .child(div().text_size(11).text_color(t.muted).child(ref))
       .when(next, (el) => el.child(h_flex().ml_auto().flex_none().items_center().gap(4).children(nextMark(t))))
-      .when(Boolean(job?.duration), (el) => el.child(monoSpan(job.duration).ml_auto().flex_none().text_size(11).text_color(t.dim)
-        .accessibility_label(`Running for ${job.duration}`))))
+      .when(Boolean(job?.duration), (el) => el.child(runTime(t, job.duration))))
     .child(tileTitle(title))
-    .when(building, (el) => el.child(stepBar(t, `${FLOOR_ID}step-${repository}#${card.card}`, job.step))
-      .child(div().text_size(11).text_color(t.muted).child(JOB_STEPS[job.step - 1])))
+    .when(building, (el) => el.children(stepLines(t, `${FLOOR_ID}step-${repository}#${card.card}`, job.step)))
     .when(Boolean(agent) && light?.label !== AGENT_WAITING && !(building && state === "working"), (el) => el.child(h_flex().items_center().gap(4)
       .text_size(11).text_color(quiet)
       .when(state === "working", (line) => line.text_color(ink(t, t.working)).child(workingSpinner(t)))
@@ -1583,7 +1592,8 @@ function floorRow(t, { board, cause, staged, columns }, index, { ties, tiles }) 
     .child(div().min_w(0).text_size(13).font_semibold().tooltip(name).child(name))
     .child(v_flex().items_start().child(coordinatorPill(t, coordinator)))
     .children(lines)
-    .child(v_flex().mt_auto().pt(6).items_start().children(openCoordinator === null ? [] : [openCoordinator])
+    // The ghost controls' 8 padding and outline hang left of the cell's edge, so their words start where the name does.
+    .child(v_flex().mt_auto().ml(-9).pt(6).items_start().children(openCoordinator === null ? [] : [openCoordinator])
       .child(ghostButton(t, `${FLOOR_ID}open-${index}`, "Open board →", tiles.openBoard(board.repository), tiles.inert)
         .accessibility_label(`Open the ${name} board`)));
   const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().flex_none().bg(t.surface)
@@ -1656,8 +1666,8 @@ function cardMoves(board, card, rank, ordered) {
   }
   if (card.column !== "Ready") return [];
   return [
-    ...(rank > 1 ? [{ move: "up", label: "Move up", name: `Move card ${number} up to place ${rank - 1}`, done: "Moved up" }] : []),
     { move: "backlog", label: "Back to Backlog", name: `Move card ${number} back to Backlog`, done: "Moved back to Backlog" },
+    ...(rank > 1 ? [{ move: "up", label: "Move up", name: `Move card ${number} up to place ${rank - 1}`, done: "Moved up" }] : []),
   ];
 }
 
@@ -1734,6 +1744,16 @@ const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().item
 
 // The mark of a project's next card: its rank badge, then "Next".
 const nextMark = (t) => [rankBadge(t, 1), div().text_size(10).font_bold().text_color(ink(t, t.ansi5)).accessibility_label("Next").child("Next")];
+
+// Whether one of `texts`, what a card or merge is known by, holds `search`, a lower-case text, as it stands: never a pattern.
+const holdsText = (search, texts) => texts.some((text) => text.toLowerCase().includes(search));
+
+// How the record of a merge whose report ended as `outcome` stands, as the badge of its Merged entry: none where it adds up.
+function recordBadge(t, outcome) {
+  if (outcome === "disagrees") return [roleChip(t, t.blocked, "Disagrees", false, true).tooltip("Merged, but its record does not add up")];
+  if (outcome !== undefined && outcome !== "unread") return [];
+  return [mutedLine(t, outcome === undefined ? "Record not checked yet" : "Record not read").text_size(10.5)];
+}
 
 // A sentence as one child per word, each keeping the space after it: Herdr's wrapping row breaks only between children.
 const words = (text) => text.match(/\S+\s*/g);
@@ -2037,13 +2057,17 @@ export default class Queue extends View {
     /** @type {string | null} */
     this.selected = null;
     // The Decisions rail: whether it lists the handled cards, the repository its waiting cards are filtered to, or null for
-    // every project, and the project list's state and its highlighted row.
+    // every project; and the project list's state and its highlighted row, there and on the Board.
     this.handledListed = false;
     /** @type {string | null} */
     this.project = null;
     this.projectsOpen = false;
     this.projectAt = 0;
-    // The view's scroll handle, which the Settings column and the Decisions project list track, brings a row into view: Herdr's scroll does not follow the
+    // The Board's search box, null in another view, and whether it holds the keyboard.
+    /** @type {Handle | null} */
+    this.search = this.view === "board" ? this.newSearch() : null;
+    this.searchFocused = false;
+    // The view's scroll handle, which the Settings column and the project list track, brings a row into view: Herdr's scroll does not follow the
     // keyboard, so a row asks for itself when Tab moves it.
     this.scroll = ScrollHandle.new();
     // The key of the rail card that j or k selected and the next draw brings into view, or null.
@@ -2065,10 +2089,10 @@ export default class Queue extends View {
     const framed = () => area(cx.focus_handle());
     /** @type {Record<string, { scroll: Handle, shown: string | null, focus: Handle, at: { x: number, y: number } }>} */
     this.areas = { rail: area(null), reading: framed(), footer: area(null), proof: framed(), merged: area(null), diff: framed(), picture: framed() };
-    // The handles of the Decisions project select's control and list, made here so that the control is a Tab stop before
-    // its first press. Null in another view.
+    // The handles of the Decisions and Board project select's control and list, made here so that the control is a Tab stop
+    // before its first press. Null in another view.
     /** @type {{ trigger: Handle, list: Handle } | null} */
-    this.projectsFocus = this.view === "decisions" ? { trigger: cx.focus_handle(), list: cx.focus_handle() } : null;
+    this.projectsFocus = ["decisions", "board"].includes(this.view) ? { trigger: cx.focus_handle(), list: cx.focus_handle() } : null;
     // The Tab trap of the Settings view, Decisions and the Lightbox: the view, its first control (the Decisions button in
     // Settings, the Floor button in Decisions, Fit in the Lightbox) and the end stop after its last. Settings
     // alone has the Edit or Collapse control that a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
@@ -2249,6 +2273,7 @@ export default class Queue extends View {
     for (const watch of this.watches) watch.cancel();
     this.minute?.cancel();
     this.shotReturn?.watch.cancel();
+    this.search?.release();
     if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
   }
 
@@ -2557,18 +2582,40 @@ export default class Queue extends View {
     return !this.beneathSheet();
   }
 
+  // The Board's search box. A search turns dragging off, so typing in it ends a drag.
+  newSearch() {
+    const state = InputState.new({ placeholder: "Filter cards or #id..." });
+    const focused = (/** @type {boolean} */ held) => (_event, cx) => { this.searchFocused = held; cx.notify(); };
+    state.on("change", (_event, cx) => { this.endDrag(cx); cx.notify(); });
+    state.on("focus", focused(true));
+    state.on("blur", focused(false));
+    return state;
+  }
+
+  // What the Board is searched for, in lower case with no outer spaces, or "" for nothing.
+  searchText() {
+    return this.search.value().trim().toLowerCase();
+  }
+
   // Herdr takes these shortcuts before a focused Input sees them, so an eligible press is always taken, whatever the clipboard holds.
   paste(cx) {
+    // Herdr does not say whether replace fires change; a second run of the change changes nothing.
+    const into = (state, changed) => {
+      cx.stop_propagation();
+      const text = cx.read_from_clipboard();
+      if (typeof text !== "string" || text === "") return;
+      state.replace(text);
+      changed();
+    };
+    if (this.searchFocused && !this.sheetOpen) {
+      into(this.search, () => { this.endDrag(cx); cx.notify(); });
+      return;
+    }
     const [entry] = this.typing;
     if (entry === undefined) return;
     const [key, { item, index }] = entry;
     if (!this.draftLive(item) || this.running.has(item.key)) return;
-    cx.stop_propagation();
-    const text = cx.read_from_clipboard();
-    if (typeof text !== "string" || text === "") return;
-    this.drafts.get(key).replace(text);
-    // Herdr does not say whether replace fires change; a second run of the change changes nothing.
-    this.draftChanged(item, key, index, cx);
+    into(this.drafts.get(key), () => this.draftChanged(item, key, index, cx));
   }
 
   // Starts a read and returns its number, or, while one runs, queues one more however often it is asked, which starts once
@@ -4780,7 +4827,7 @@ export default class Queue extends View {
       : listed[0]?.installed === true ? null : "Antigravity is not installed on this machine.";
     const choices = [...COORDINATOR_RUNTIMES].filter(([value]) => installed.includes(value) && (value !== "antigravity" || antigravityNote === null));
     const controls = choices.map(([value, name]) => controlButton(t, `fabraik-queue-open-${value}-${repository}`, `Open ${name} once`,
-      this.sheetOpen ? null : (_event, cx) => this.openCoordinator(board, value, cx), blocked !== null || opened?.pending === true));
+      this.sheetOpen ? null : (_event, cx) => this.openCoordinator(board, value, cx), blocked !== null || opened?.pending === true, t.muted));
     return [
       mutedLine(t, `Saved default: ${COORDINATOR_RUNTIMES.get(runtime)}`).text_size(12),
       ...(!installed.includes(runtime) ? [mutedLine(t, "The saved default is unavailable because it is not installed.").text_size(12)] : []),
@@ -4801,6 +4848,7 @@ export default class Queue extends View {
   // selected card whole, or the empty block where nothing waits. The Merged today bar stands under all three.
   decisionLines(cache, t) {
     const { items } = cache;
+    const projects = [{ repository: null, name: "All projects", count: this.waitingCount(cache) }, ...this.projectRows(cache)];
     const handled = this.handledLists(items, t);
     const selected = this.selectedItem(items);
     const notes = [...problemTexts(cache).map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t), ...this.storeNotices(t, HANDLED, FAILURES)];
@@ -4811,7 +4859,10 @@ export default class Queue extends View {
     const rail = v_flex().w(310).min_w(240).flex_shrink(1).min_h(0).bg(t.surface).border_r(1).border_color(t.border)
       .child(v_flex().flex_none().px(10).pt(10).pb(8).gap(8)
         .child(this.railSwitch(t, this.waitingCount(cache), handled.today.length))
-        .when(!this.handledListed, (el) => el.child(this.projectSelect(t, cache))))
+        .when(!this.handledListed, (el) => el.child(this.projectSelect(t, projects, {
+          current: Math.max(projects.findIndex(({ repository }) => repository === this.project), 0), width: 290, inert: this.beneathSheet(),
+          choose: (repository) => { this.project = repository; },
+        }))))
       .child(this.scrollArea(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(8), "rail", parts));
     const pane = v_flex().flex_1().min_w(660).min_h(0)
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).bg(t.canvas)
@@ -4862,8 +4913,8 @@ export default class Queue extends View {
       .child(half("waiting", `Waiting (${waiting ?? "not read"})`, false)).child(half("handled", `Handled today (${handled})`, true));
   }
 
-  // The rows of the project select: every project, then each one the read names, with the count of its waiting items, or
-  // null where it was not read whole.
+  // The rows of the project select: each project the read names, with the count of its waiting items, or null where it was
+  // not read whole.
   projectRows(cache) {
     const listed = (entries) => (Array.isArray(entries) ? entries.filter(isProject) : []);
     const boards = listed(cache.boards);
@@ -4872,40 +4923,38 @@ export default class Queue extends View {
     const unread = [...boards.filter((board) => boardCause(board) !== null), ...listed(cache.unboarded)].map((entry) => entry.repository);
     const partial = (repository) => unread.includes(repository)
       || this.boardProblems(cache, boards.find((board) => board.repository === repository), repository).length > 0;
-    return [{ repository: null, name: "All projects", count: this.waitingCount(cache) },
-      ...[...new Set([...read, ...unread])].map((repository) => ({ repository, name: folderName(repository),
-        count: partial(repository) ? null : waiting.filter((item) => item.repository === repository).length }))];
+    return [...new Set([...read, ...unread])].map((repository) => ({ repository, name: folderName(repository),
+      count: partial(repository) ? null : waiting.filter((item) => item.repository === repository).length }));
   }
 
-  // The select that filters the rail to one project, over the kit's own: it opens the list, takes Enter as the pick and
+  // The select of a project, which filters the Decisions rail or changes the Board, over the kit's own. `rows` are its
+  // projects, `current` the place of the one shown, -1 for none, `width` its list's and `choose` what a pick does. It opens the list, takes Enter as the pick and
   // Esc as the close, while the list moves its highlight on up and down. A pick gives the view the keyboard on a timer: the
   // kit's own Enter handling runs after the pick and would undo an immediate focus, leaving the keys to the terminal behind.
-  projectSelect(t, cache) {
-    const rows = this.projectRows(cache);
-    const current = Math.max(rows.findIndex(({ repository }) => repository === this.project), 0);
-    const inert = this.beneathSheet();
+  projectSelect(t, rows, { current, width, inert, choose }) {
     const open = this.projectsOpen && !inert;
     const at = Math.min(this.projectAt, rows.length - 1);
     const focus = /** @type {{ trigger: Handle, list: Handle }} */ (this.projectsFocus);
     const show = (cx) => {
       this.projectsOpen = true;
-      this.projectAt = current;
+      this.projectAt = Math.max(current, 0);
       focus.list.focus();
       cx.notify();
     };
     const hide = (cx) => { this.projectsOpen = false; cx.notify(); };
     const pick = ({ repository }, cx) => {
-      this.project = repository;
+      choose(repository);
       hide(cx);
-      cx.timer.after(0, () => this.focusHandle.focus());
+      // A pick on the Board opens a copy in this one's place, which then holds the keyboard.
+      cx.timer.after(0, () => { if (!this.closed) this.focusHandle.focus(); });
     };
-    const { name, count } = rows[current];
+    const shown = current === -1 ? "Choose a project" : `${rows[current].name} (${rows[current].count ?? "not read"})`;
     const trigger = h_flex().id("fabraik-queue-project").w_full().h(30).px(9).gap(6).items_center().justify_between().rounded(6)
       .border_1().border_color(t.muted).bg(t.raised).focus((s) => s.border_color(t.foreground)).text_size(12).font_medium()
       .track_focus(focus.trigger).tab_stop(!inert)
       .when(!inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
         .on_click((_event, cx) => (this.projectsOpen ? hide(cx) : show(cx))))
-      .child(div().min_w(0).truncate().child(`${name} (${count ?? "not read"})`))
+      .child(div().min_w(0).truncate().child(shown))
       .child(svg(CHEVRON_DOWN).size(14).flex_none().text_color(t.muted));
     const row = (entry, index) => h_flex().id(`fabraik-queue-project-${index}`).role("list_box_option").aria_selected(index === current)
       .flex_none().h(28).px(8).gap(6).items_center().rounded(4).cursor_pointer()
@@ -4918,7 +4967,7 @@ export default class Queue extends View {
       .child(entry.count === null ? div().flex_none().child("not read") : monoSpan(String(entry.count)).flex_none());
     // The list has a definite height, its rows and the 10 of its padding and outline, since the kit scrolls no list that has
     // only a maximum.
-    const list = () => v_flex().id("fabraik-queue-projects").w(290).h(Math.min(rows.length * 28 + 10, 400)).overflow_y_scrollbar().track_scroll(this.scroll).p(4).rounded(6)
+    const list = () => v_flex().id("fabraik-queue-projects").w(width).h(Math.min(rows.length * 28 + 10, 400)).overflow_y_scrollbar().track_scroll(this.scroll).p(4).rounded(6)
       .border_1().border_color(t.muted).bg(t.popover).text_size(12)
       .track_focus(focus.list)
       // A press on the control, the 30 high strip directly above the list, is left to the control's own click, which closes
@@ -5094,14 +5143,15 @@ export default class Queue extends View {
     this.closeView();
   }
 
-  // The ghost control that goes to the project's Coordinator, null where none runs. It is off beneath the sheet.
-  coordinatorButton(t, id, board) {
+  // The control that goes to the project's Coordinator, null where none runs: a ghost on the Floor, outlined in `muted` on
+  // the Board. It is off beneath the sheet.
+  coordinatorButton(t, id, board, build = /** @type {typeof controlButton} */ (ghostButton)) {
     if (coordinatorOpenBlock(board) !== COORDINATOR_OPEN) return null;
-    return ghostButton(t, id, "Open coordinator", (_event, cx) => this.goToCoordinator(board, cx), this.sheetOpen)
+    return build(t, id, "Open coordinator", (_event, cx) => this.goToCoordinator(board, cx), this.sheetOpen, t.muted)
       .accessibility_label(`Open coordinator of ${folderName(board.repository)}`);
   }
 
-  // The agents the Floor reads for its projects: each card's most urgent terminal and every card that may hold each
+  // The agents the Floor and the Board read for their projects: each card's most urgent terminal and every card that may hold each
   // tied terminal (ties and holders are null where the terminal list was not read, and terminalsUnread says why) and
   // Herdr's program table (programs is null where it was not, programsUnread says why).
   floorAgents(projects) {
@@ -5187,33 +5237,61 @@ export default class Queue extends View {
     ];
   }
 
-  // The Board's row under the top bar: the project's folder, then a dim bar and its Coordinator's state, a pill in the
-  // state's role, or muted words where the line has no state, then the button that shows or hides the Coordinator controls,
-  // which stand in a second row. A project with no board entry, or one that cannot be read, still has the button.
+  // The Board's project dropdown: every project the read names, then the Board's own where the read does not. A pick of
+  // another project opens its Board in this one's place; a pick of the current one only closes the list.
+  boardProjects(t, cache) {
+    const { repository } = this;
+    const read = cache === null ? [] : this.projectRows(cache);
+    const known = typeof repository !== "string" || read.some((row) => row.repository === repository);
+    const rows = known ? read : [...read, { repository, name: folderName(repository), count: null }];
+    return v_flex().flex_none().w(239).child(this.projectSelect(t, rows, {
+      current: rows.findIndex((row) => row.repository === repository), width: 239, inert: this.sheetOpen || rows.length === 0,
+      choose: (picked) => { if (picked !== repository) openView("board", picked); },
+    }));
+  }
+
+  // The Board's search box, its outline `foreground` while it holds the keyboard; inert while the sheet is open.
+  searchBox(t) {
+    return h_flex().flex_none().w(210).h(28).px(8).gap(6).items_center().rounded(6).border_1()
+      .border_color(this.searchFocused ? t.foreground : t.muted).bg(t.background)
+      .child(svg(SEARCH).size(13).flex_none().text_color(t.muted))
+      .child(Input.new(this.search).accessibility_label("Filter cards").flex_1().min_w(0).h(26).text_color(t.foreground)
+        .when(this.sheetOpen, (el) => el.tab_stop(false).disabled(true)));
+  }
+
+  // The Board's row under the top bar: the project dropdown, its Coordinator's state, a pill in the state's role, or muted
+  // words where the line has no state, and the search box; then, at the right, Open coordinator where one runs and the
+  // button that shows or hides the Coordinator controls, which stand in a second row. A project with no board entry, or one
+  // that cannot be read, still has the button. The row scrolls across where it is narrower than its parts, and cuts none.
   boardHeader(t, cache) {
     const { board } = cache === null ? {} : this.shownBoard(cache);
     const coordinator = board === undefined ? null : coordinatorStatus(board);
     const { repository } = this;
-    if (typeof repository !== "string") return [slimRow(t, [])];
+    const row = (parts) => slimRow(t, [this.boardProjects(t, cache), ...parts]).id(`${BOARD_ID}row`).h(51).gap(8)
+      .overflow_x_scroll().whitespace_nowrap().text_size(12);
+    if (typeof repository !== "string") return [row([])];
     const folder = folderName(repository);
     const open = this.controlsOpen;
     const toggle = ghostButton(t, `${BOARD_ID}coordinator`,
       svg(open ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted), this.sheetOpen ? null : (_event, cx) => {
         this.controlsOpen = !this.controlsOpen;
         cx.notify();
-      }).flex_none().w(24).px(0).rounded(5).accessibility_label(`Coordinator controls, ${open ? "open" : "closed"}`)
+      }).flex_none().w(24).px(0).rounded(5).border_color(t.muted).accessibility_label(`Coordinator controls, ${open ? "open" : "closed"}`)
       .tooltip("Coordinator controls");
-    const row = slimRow(t, [
-      div().min_w(0).truncate().text_size(14).font_semibold().child(folder),
-      ...(coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinatorPill(t, coordinator).flex_none()]),
+    const goes = board === undefined ? null : this.coordinatorButton(t, `${BOARD_ID}go-coordinator`, board, controlButton);
+    const header = row([
+      ...(coordinator === null ? [] : [coordinatorPill(t, coordinator).flex_none()]),
+      this.searchBox(t),
+      div().flex_1(),
+      ...(goes === null ? [] : [goes.flex_none()]),
       toggle,
     ]);
-    if (!open) return [row];
+    if (!open) return [header];
     const shortcut = controlButton(t, `${BOARD_ID}settings`, "Project settings",
-      this.sheetOpen ? null : () => openView("settings", repository, { from: "board" }))
+      this.sheetOpen ? null : () => openView("settings", repository, { from: "board" }), false, t.muted)
       .accessibility_label(`Project settings for ${folder}`)
       .when(this.shortcutFocus !== null, (el) => el.track_focus(this.shortcutFocus));
-    return [row, v_flex().flex_none().items_start().gap(6).px(12).py(8).bg(t.surface).border_b(1).border_color(t.border)
+    return [header, v_flex().flex_none().items_start().gap(6).px(12).py(8).bg(t.surface).border_b(1).border_color(t.border)
       .text_size(13).line_height(1.35).children(this.coordinatorControls(t, board, coordinator, shortcut))];
   }
 
@@ -5862,30 +5940,10 @@ export default class Queue extends View {
         this.sheetOpen ? null : () => this.closeView())));
   }
 
-  // The strip under the header while other projects have items waiting on the owner: their count, a chip for each of the
-  // first three, which opens its card's sheet here, and the rest in Decisions.
-  boardStrip(t, cache) {
-    const others = cache.items.filter((item) => TIERS.includes(item.category) && item.repository !== this.repository
-      && this.markOf(item) === undefined);
-    if (others.length === 0) return [];
-    const more = others.length - STRIP_CHIPS;
-    return [h_flex().flex_none().h(38).px(12).gap(6).items_center().overflow_x_scrollbar().whitespace_nowrap().bg(t.canvas)
-      .border_b(1).border_color(t.border)
-      .child(h_flex().flex_none().items_center().gap(6).child(div().font_medium().text_size(11.5).text_color(t.muted).child("Also waiting on you"))
-        .child(countChip(t, t.blocked, String(others.length), true)))
-      .children(others.slice(0, STRIP_CHIPS).map((item) => this.sheetOpener(`${BOARD_ID}strip-${item.key}`, { repository: item.repository, card: item.card })
-        .tooltip(`${kindLabel(item)}, ${cardRef(item)}, ${item.title}`).flex_none().h(24).px(9).gap(6).flex().items_center().rounded(12)
-        .bg(t.surface).border_1().border_color(t.border).focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover)).text_size(11.5)
-        .child(div().flex_none().size(6).rounded(3).bg(t[KIND_ROLES[item.category]]))
-        .child(div().text_color(t.muted).child(`${folderName(item.repository)}:`))
-        .child(SHORT_KINDS[item.category])
-        .child(monoSpan(floorRef(item.card)))))
-      .when(more > 0, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}more`, `${more} more →`, () => openView("decisions")).flex_none().accessibility_label(`${more} more`)))];
-  }
-
   // An item of this project waiting on the owner, as a Needs you entry under a 3 wide rule in its kind's role: its
   // monospace card number and dotted kind chip, its title, which opens its card's sheet, and its summary; a suggestion's
-  // scope excerpt; the line naming a refused action; and its footer, where its kind has one. Its receipt once handled.
+  // scope excerpt; the line naming a refused action; and its footer, where its kind has one. Its receipt once handled. One
+  // another computer holds is dashed on `canvas` with no rule and no footer, and names that computer.
   needsEntry(t, item) {
     const mark = this.markOf(item);
     if (mark) return this.receipt(receiptItem(item, this.cardTitle(item)), mark, t);
@@ -5894,14 +5952,16 @@ export default class Queue extends View {
     const opener = { repository: item.repository, card: item.card };
     const refused = this.failures.get(item.key);
     const choices = item.category === "suggested" && !isRetro(item) ? suggestedChoices(item) : null;
-    const footer = this.needsFooter(t, item, opener, choices);
-    return h_flex().id(`${BOARD_ID}needs-entry-${item.key}`).w_full().items_stretch().overflow_hidden().rounded(6).bg(t.raised)
-      .border_1().border_color(t.border).border_l(0)
-      .child(div().flex_none().w(3).bg(role))
+    const parked = isParked(item);
+    const footer = parked ? null : this.needsFooter(t, item, opener, choices);
+    return h_flex().id(`${BOARD_ID}needs-entry-${item.key}`).w_full().items_stretch().overflow_hidden().rounded(6).border_1()
+      .when(parked, (el) => el.border_dashed().border_color(t.muted).bg(t.canvas))
+      .when(!parked, (el) => el.border_color(t.border).bg(t.raised).border_l(0).child(div().flex_none().w(3).bg(role)))
       .child(v_flex().flex_1().min_w(0)
         .child(v_flex().pt(7).px(9).pb(8).gap(5)
           .child(h_flex().flex_wrap().items_center().gap(6).child(monoSpan(floorRef(item.card)).text_size(11).text_color(t.dim))
-            .child(roleChip(t, role, kindLabel(item), true, true)))
+            .child(roleChip(t, role, kindLabel(item), true, true))
+            .when(parked, (el) => el.child(parkedChip(t, item.elsewhere))))
           .child(this.sheetOpener(`${BOARD_ID}needs-${item.key}`, opener).accessibility_label(`${kindLabel(item)}, card ${item.card}, ${item.title}`)
             .w_full().min_w(0).min_h(24).flex().flex_col().items_start().justify_center().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground))
@@ -5940,7 +6000,7 @@ export default class Queue extends View {
     const controls = item.category === "merge"
       ? [solidFace(t, this.sheetOpener(`${BOARD_ID}review-${item.key}`, opener)).min_h(24).text_size(11.5).child("Review merge")]
       : choices !== null
-        ? [...(choices.accept ? [choice("keep", "Accept", RECEIPTS.keep, controlButton)] : []),
+        ? [...(choices.accept ? [choice("keep", "Accept", RECEIPTS.keep, controlButton).border_color(t.muted)] : []),
           choice("drop", "Reject", RECEIPTS.drop, ghostButton)]
         : [];
     if (controls.length === 0) return null;
@@ -5949,8 +6009,8 @@ export default class Queue extends View {
   }
 
   // A merge of this project's last day, as a Merged entry: while unseen, a `done` rule at its left and a line holding the New
-  // chip, the bare time in `dim` monospace and a ghost check that marks it seen without opening the sheet; once seen, the
-  // time as "merged at hh:mm" in `dim`. Under the line, its title, which opens its merge's sheet and keeps the keyboard
+  // chip, the bare time in `dim` monospace, its record's badge and a ghost Mark seen that marks it without opening the sheet;
+  // once seen, the time as "merged at hh:mm" in `dim` and the badge. Under the line, its title, which opens its merge's sheet and keeps the keyboard
   // through the mark: in the foreground while unseen, muted once seen. Both controls are inert while the sheet is open.
   mergedEntry(t, merge) {
     const { repository } = this;
@@ -5965,8 +6025,9 @@ export default class Queue extends View {
         .child(h_flex().id(`${BOARD_ID}merged-line-${merge.sha}`).flex_wrap().items_center().gap(6)
           .when(unseen, (el) => el.child(newChip(t)))
           .child(stamp)
-          .when(unseen, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}merged-seen-${merge.sha}`, "✓",
-            this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(key, [merge.sha], cx))
+          .children(recordBadge(t, this.outcomes.get(key)))
+          .when(unseen, (el) => el.child(div().flex_1()).child(ghostButton(t, `${BOARD_ID}merged-seen-${merge.sha}`, "Mark seen",
+            this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(key, [merge.sha], cx)).text_size(11.5)
             .tooltip("Mark as seen").accessibility_label(`Mark ${merge.subject} as seen`))))
         .child(this.sheetOpener(`${BOARD_ID}merged-${merge.sha}`, { repository, sha: merge.sha, at: merge.at })
           .accessibility_label(`${unseen ? "New, " : ""}${merge.subject}, ${time}`).tooltip(merge.subject)
@@ -5988,23 +6049,28 @@ export default class Queue extends View {
   // order, or every merge once expanded; the footer control that shows all or fewer, drawn only where collapsing hides a merge;
   // while collapsed, the notice that a hidden merge is not noted or noted `unread`; the count of merges still New and,
   // while one is, "✓✓ Mark all", named Mark all seen, which marks every listed merge seen at once and moves the keyboard to the first title; or
-  // the line naming the list it cannot read.
-  mergedColumn(t, { merged }) {
-    const cause = mergesCause(merged);
-    if (cause !== null) return { count: null, list: [problemLine(t, cause)] };
+  // the line naming the list it cannot read. A search draws every merge that holds `search`, wherever it stands, with no
+  // footer; "Mark all" then marks those alone; `hides` is how many it leaves out.
+  mergedColumn(t, { merged: listed }, search) {
+    const cause = mergesCause(listed);
+    if (cause !== null) return { count: null, list: [problemLine(t, cause)], hides: 0 };
+    const merged = listed.filter((merge) => holdsText(search, [merge.subject]));
+    const hides = listed.length - merged.length;
     const unseen = merged.filter((merge) => isUnseen(this.repository, merge.sha));
     const outcomeOf = (merge) => this.outcomes.get(`${this.repository}@${merge.sha}`);
-    const collapsed = merged.filter((merge, index) => index < MERGED_SHOWN || outcomeOf(merge) === "disagrees");
+    const collapsed = merged.filter((merge, index) => search !== "" || index < MERGED_SHOWN || outcomeOf(merge) === "disagrees");
     const hidden = merged.filter((merge) => !collapsed.includes(merge));
     const shown = this.mergedExpanded ? merged : collapsed;
     return {
-      count: `${unseen.length} new`,
+      count: hides > 0 ? `${merged.length} of ${listed.length}` : `${unseen.length} new`,
       list: shown.map((merge) => this.mergedEntry(t, merge)),
+      hides,
+      ...(listed.length > 0 && merged.length === 0 ? { empty: NO_MATCH } : {}),
       ...(hidden.length === 0 ? {} : { footer: this.mergedMoreControl(t, merged.length) }),
       ...(this.mergedExpanded || !hidden.some((merge) => [undefined, "unread"].includes(outcomeOf(merge)))
         ? {} : { notice: problemLine(t, MERGED_UNCHECKED) }),
       action: unseen.length === 0 ? null : controlButton(t, `${BOARD_ID}merged-seen-all`, "✓✓ Mark all",
-        this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(`${this.repository}@${merged[0].sha}`, unseen.map((merge) => merge.sha), cx))
+        this.sheetOpen ? null : (_event, cx) => this.markMergedSeen(`${this.repository}@${merged[0].sha}`, unseen.map((merge) => merge.sha), cx), false, t.muted)
         .accessibility_label("Mark all seen").flex_none(),
     };
   }
@@ -6019,7 +6085,7 @@ export default class Queue extends View {
       cx.notify();
     };
     const control = controlButton(t, `${BOARD_ID}merged-more`, this.mergedExpanded ? "Show fewer" : `Show all ${count} merges`,
-      this.sheetOpen ? null : press);
+      this.sheetOpen ? null : press, false, t.muted);
     return (this.mergedMore === null ? control : control.track_focus(this.mergedMore)).min_h(26).w_full();
   }
 
@@ -6069,26 +6135,27 @@ export default class Queue extends View {
   }
 
   // A card's `move` control, a button named for its card and move and tooltipped with the move: Move to Ready outlined
-  // in its words and an arrow, Back to Backlog and Move up ghost glyphs, ↶ and ↑, those two 24 wide; "Working" at its
-  // natural width while its own write runs. A press on it starts no drag.
+  // in its words and an arrow, Back to Backlog and Move up ghost words, "Backlog" and "Move up"; "Working" while its own
+  // write runs. A press on it starts no drag.
   moveControl(t, board, card, key, move, off) {
     const working = this.boardMove?.key === key && this.boardMove?.label === move.label;
-    const face = working ? "Working" : move.move === "ready" ? `${move.label} →` : div().text_size(14).child(move.move === "backlog" ? "↶" : "↑");
+    const face = working ? "Working" : move.move === "ready" ? `${move.label} →` : move.move === "backlog" ? "Backlog" : move.label;
     const id = `${BOARD_ID}move-${card.card}-${move.move}`;
     const press = (_event, cx) => this.writeCard(board, card, moveWrite(key, card, move), cx);
-    const button = move.move === "ready" && !working ? controlButton(t, id, face, press, off).text_size(12) : ghostButton(t, id, face, press, off);
-    return button.accessibility_label(move.name).tooltip(move.label).on_mouse_down("left", (_event, cx) => this.controlPress(cx))
-      .when(!working && move.move !== "ready", (el) => el.w(24).px(0));
+    const button = move.move === "ready" && !working ? controlButton(t, id, face, press, off, t.muted).text_size(12) : ghostButton(t, id, face, press, off).text_size(11.5);
+    return button.accessibility_label(move.name).tooltip(move.label).on_mouse_down("left", (_event, cx) => this.controlPress(cx));
   }
 
   // A Board card: a 3 wide rule at its left in the role of its state, where one applies; a meta row of a Ready card's
-  // rank, Next on the first, in an agent's stage the mark of the runtime its claim names, its monospace reference and,
-  // where it has one, a chip of its state; its title, which opens its sheet; a
+  // rank, Next on the first, on a card In progress or In review the spinner while its agent works, in an agent's stage the
+  // runtime's mark, its monospace reference and, where it has one, how long its job has run or a chip of its state; its title,
+  // which opens its sheet; the step of a card In progress or In review; a
   // proposal's line, dashed on `surface`; the box of what blocks it; the note that an In review card's queued merge is not
-  // stopped; and, on a `popover` footer drawn only when it holds one, a row of its move controls and Show me first switch,
-  // then the lines of that switch and of its last write. `rank` is null outside Ready and where the build order is not read, which `ordered` says. It
-  // drags while it offers a move control that is on, and a ranked card tells a drag the pointer is near it.
-  boardCard(t, board, card, rank, ordered) {
+  // stopped; and, on a `popover` footer drawn only when it holds one, a row of its move controls, a row of its Show me first
+  // switch and, at the right, Open tab, then the lines of that switch and of its last write. `entry` is the card as `stagedCard`
+  // gives it. `rank` is null outside Ready and where the build order is not read, which `ordered` says. While `drags` it
+  // drags where it offers a move control that is on, and a ranked card tells a drag the pointer is near it.
+  boardCard(t, board, { card, stage, agent, program }, { rank = null, ordered, drags }) {
     const ref = floorRef(card.card);
     const title = floorTitle(card.title);
     const blocked = blockedNote(card);
@@ -6101,9 +6168,12 @@ export default class Queue extends View {
     const off = this.boardMove !== null || this.boardMoved !== null || this.sheetOpen;
     const { toggle, lines, queued } = this.showFirstSlot(t, `${BOARD_ID}show-first-${card.card}`, board, card, off, false);
     const failure = this.boardFailures.get(key);
-    const controls = moves.length > 0 || toggle !== null ? h_flex().flex_wrap().items_center().gap(6).min_h(24)
-      .children(moves.map((move) => this.moveControl(t, board, card, key, move, off)))
-      .when(toggle !== null, (row) => row.child(toggle.ml_auto().on_mouse_down("left", (_event, cx) => this.controlPress(cx)))) : null;
+    const job = stage === "building" ? this.cardJob(t, `${BOARD_ID}tab-${card.card}`, board.repository, card, agent) : null;
+    const controls = [
+      moves.map((move) => this.moveControl(t, board, card, key, move, off)),
+      [...(toggle === null ? [] : [toggle.on_mouse_down("left", (_event, cx) => this.controlPress(cx))]),
+        ...(job === null || job.openTab === null ? [] : [job.openTab.ml_auto()])],
+    ].filter((row) => row.length > 0).map((row) => h_flex().flex_wrap().items_center().gap(6).min_h(24).children(row));
     const notes = [
       ...lines,
       ...(failure === undefined ? [] : [problemLine(t, failure).text_size(12)]),
@@ -6113,7 +6183,6 @@ export default class Queue extends View {
     const before = this.drag?.target?.before;
     const mark = rank === null || before === undefined ? null
       : before === rank ? "top" : before === (this.drag?.count ?? 0) + 1 && rank === this.drag?.count ? "bottom" : null;
-    const { program } = stagedCard(board, card, { ties: null, programs: this.programs?.list ?? null });
     return h_flex().id(`${BOARD_ID}card-${card.card}`).flex_none().items_stretch().rounded(6).border_1().border_color(t.border)
       .overflow_hidden().bg(proposal ? t.surface : t.raised)
       .when(proposal, (el) => el.border_dashed())
@@ -6122,22 +6191,25 @@ export default class Queue extends View {
         .child(v_flex().pt(7).px(9).pb(8).gap(5)
           .child(h_flex().items_center().gap(6)
             .when(rank !== null, (row) => row.children(rank === 1 ? nextMark(t) : [rankBadge(t, rank)]))
-            .when(program !== null, (row) => row.child(agentMark(program, t.muted, 13)))
+            .when(job !== null && agent?.report?.state === "working", (row) => row.child(buildingMark(t)))
+            .when(Boolean(program), (row) => row.child(agentMark(program, t.muted, 13)))
             .child(monoSpan(ref).text_size(11).text_color(t.muted))
+            .when(Boolean(job?.duration), (row) => row.child(runTime(t, job?.duration)))
             .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true, true).ml_auto()))
-            .children(rank === null && state !== undefined ? [roleChip(t, t[state.role], state.label, true, true)] : []))
+            .children(rank === null && state?.label !== undefined ? [roleChip(t, t[state.role], state.label, true, true)] : []))
           .child(this.sheetOpener(`${BOARD_ID}title-${card.card}`, { repository: board.repository, card: card.card }).accessibility_label(name).tooltip(name)
             .w_full().min_w(0).min_h(24).flex().flex_col().items_start().justify_center().rounded(4).border_1().border_color(t.foreground + GHOST_ALPHA)
             .focus((s) => s.border_color(t.foreground)).hover((s) => s.underline())
             .when(this.boardReturn?.key === key, (el) => el.track_focus(this.boardReturn?.handle))
             .child(div().text_size(13).font_medium().line_height("17px").max_h(51).overflow_hidden()
               .when(proposal, (el) => el.text_color(t.muted)).child(title)))
+          .children(job === null ? [] : stepLines(t, `${BOARD_ID}step-${card.card}`, job.step))
           .when(proposal, (el) => el.child(div().text_size(12).text_color(t.accent).child(SUGGESTED_LINE)))
           .when(Boolean(blocked), (el) => el.child(this.blockerNote(t, board, card, rank === 1)))
           .when(queued, (el) => el.child(queuedNote(t))))
-        .when(controls !== null || notes.length > 0, (el) => el.child(v_flex().px(6).py(4).gap(4).bg(t.popover).border_t(1).border_color(t.border)
-          .when(controls !== null, (footer) => footer.child(controls)).children(notes))))
-      .when(moves.length > 0 && !off, (el) => el.cursor_grab().on_mouse_down("left", (event, cx) => this.holdCard(board, card, rank, moves, event, cx)))
+        .when(controls.length + notes.length > 0, (el) => el.child(v_flex().px(6).py(4).gap(4).bg(t.popover).border_t(1).border_color(t.border)
+          .children(controls).children(notes))))
+      .when(drags && moves.length > 0 && !off, (el) => el.cursor_grab().on_mouse_down("left", (event, cx) => this.holdCard(board, card, rank, moves, event, cx)))
       .when(rank !== null, (el) => el.on_mouse_move((event, cx) => this.dragNear(rank, event, cx)))
       .when(this.drag?.key === key && this.drag.target !== null, (el) => el.opacity(0.6))
       .when(mark !== null, (el) => el.relative().child(div().absolute().left(8).right(8).h(2).bg(t.accent)
@@ -6162,8 +6234,10 @@ export default class Queue extends View {
       .when(next, (el) => el.child(mutedLine(t, "Skipped until these blockers merge.")));
   }
 
-  // The Board's lines and columns: problem lines, a line for each card in a column the Board has no place for, then the
-  // five columns. A board the view cannot draw is the line naming why, never empty columns.
+  // The Board's lines and columns: problem lines, a line for each card in a column the Board has no place for, the line
+  // saying how many cards a search hides, then the five columns. A search draws a card in every column that holds it where
+  // one of its texts there matches; a hidden card counts once, and ranks are places among all the cards. A board the view
+  // cannot draw is the line naming why, never empty columns.
   boardLines(cache, t) {
     const { board, cause } = this.shownBoard(cache);
     const problems = this.boardProblems(cache, board).map((text) => problemLine(t, `Problem: ${text}`));
@@ -6172,41 +6246,75 @@ export default class Queue extends View {
     if (cause !== null) return [boardNotes([...problems, problemLine(t, cause)])];
     const orderIssue = orderCause(board);
     const ordered = orderIssue === null;
+    const { ties, programs } = this.floorAgents(cache.boards.filter(isProject));
     const places = { backlog: [], ready: [], progress: [] };
     const unplaced = [];
     for (const card of board.cards) {
       const place = boardColumn(card);
       if (place === null) unplaced.push(problemLine(t, `Card ${floorRef(card.card)} is in ${card.column}, which has no column here`));
-      else places[place].push(card);
+      else places[place].push(stagedCard(board, card, { ties, programs }));
     }
-    const needs = cache.items.filter((item) => TIERS.includes(item.category) && item.repository === this.repository);
+    const waits = cache.items.filter((item) => TIERS.includes(item.category) && item.repository === this.repository);
+    const needs = [...waits.filter((item) => !isParked(item)), ...waits.filter(isParked)];
+    const search = this.searchText();
+    const placed = Object.values(places).flat();
+    const listed = new Set([...placed.map(({ card }) => card.card), ...needs.map((item) => item.card)]);
+    const found = new Set([
+      ...placed.filter(({ card, program }) => holdsText(search, [floorRef(card.card), floorTitle(card.title), program?.name ?? ""])).map(({ card }) => card.card),
+      ...needs.filter((item) => holdsText(search, [floorRef(item.card), item.title])).map((item) => item.card),
+    ]);
+    // A column's cards that match, the count of those that count, of all where the search hides one, and its words where it hides all.
+    const matching = (entries, cardOf, counts = (/** @type {unknown} */ _entry) => true) => {
+      const shown = entries.filter((entry) => found.has(cardOf(entry)));
+      const [all, left] = [entries.filter(counts).length, shown.filter(counts).length];
+      return { shown, count: left < all ? `${left} of ${all}` : all, ...(entries.length > 0 && shown.length === 0 ? { empty: NO_MATCH } : {}) };
+    };
+    const drags = search === "";
+    const cardColumn = (entries, options = (/** @type {number} */ _at) => ({})) => {
+      const { shown, ...column } = matching(entries, ({ card }) => card.card);
+      return { ...column, list: shown.map((entry) => this.boardCard(t, board, entry, { ordered, drags, ...options(entries.indexOf(entry)) })) };
+    };
     // Cards or sources not read may hide waiting items, so Needs you claims no count and no empty line then.
     const incomplete = problems.length > 0 || (board.waitsOnUnread ?? []).length > 0 || board.cards.some((card) => card.unread !== undefined);
+    const { shown: needsShown, count: needsCount, ...needsEmpty } = matching(needs, (item) => item.card, (item) => !isParked(item) && this.markOf(item) === undefined);
+    const { hides, ...merged } = this.mergedColumn(t, board, search);
     const columns = {
       needs: {
-        count: incomplete ? null : needs.filter((item) => this.markOf(item) === undefined).length,
-        list: needs.map((item) => this.needsEntry(t, item)),
+        count: incomplete ? null : needsCount,
+        list: needsShown.map((item) => this.needsEntry(t, item)),
         ...(incomplete ? { notice: problemLine(t, NEEDS_INCOMPLETE), empty: null } : {}),
+        ...needsEmpty,
       },
-      backlog: { count: places.backlog.length, list: places.backlog.map((card) => this.boardCard(t, board, card, null, ordered)) },
-      ready: { count: places.ready.length, list: places.ready.map((card, index) => this.boardCard(t, board, card, ordered ? index + 1 : null, ordered)),
+      backlog: cardColumn(places.backlog),
+      ready: { ...cardColumn(places.ready, (at) => ({ rank: ordered ? at + 1 : null })),
         notice: ordered ? null : problemLine(t, `Order not read: ${orderIssue}`) },
-      progress: { count: places.progress.length, list: places.progress.map((card) => this.boardCard(t, board, card, null, ordered)) },
-      merged: this.mergedColumn(t, board),
+      progress: cardColumn(places.progress),
+      merged,
     };
+    const hidden = listed.size - found.size + hides;
     const noMoves = board.moves === undefined ? MOVES_OLD_READER : null;
     const oldMarkers = board.moves === true && board.cards.some((card) => card.showFirst === undefined);
     const notes = [...problems, ...seenNotice(t), ...this.storeNotices(t, HANDLED), ...unplaced, ...(noMoves === null ? [] : [mutedLine(t, noMoves)]),
       ...(board.moves === true && board.places !== true ? [mutedLine(t, PLACES_OLD_READER)] : []),
-      ...(oldMarkers ? [mutedLine(t, SHOW_FIRST_OLD_READER)] : [])];
-    // Backlog and Ready to build follow a dragged card and take its release.
+      ...(oldMarkers ? [mutedLine(t, SHOW_FIRST_OLD_READER)] : []),
+      ...(hidden === 0 ? [] : [h_flex().flex_wrap().items_center().gap(6)
+        .child(mutedLine(t, `${plural(hidden, "card")} hidden by the filter`).text_size(12))
+        .child(ghostButton(t, `${BOARD_ID}search-clear`, "Clear", this.sheetOpen ? null : (_event, cx) => this.clearSearch(cx)))])];
+    // Backlog and Ready to build follow a dragged card and take its release, but not in a search.
     const drop = (id) => ({ marked: this.drag?.target?.column === id, move: (event, cx) => this.dragOver(id, event, cx),
       release: (_event, cx) => this.dropCard(id, cx) });
     return [
       ...(notes.length === 0 ? [] : [boardNotes(notes)]),
       h_flex().id(`${BOARD_ID}kanban`).flex_1().min_h(0).items_stretch().overflow_x_scrollbar().p(10).gap(8)
-        .children(BOARD_COLUMNS.map((column) => kanbanColumn(t, column, columns[column.id], ["backlog", "ready"].includes(column.id) ? drop(column.id) : null))),
+        .children(BOARD_COLUMNS.map((column) => kanbanColumn(t, column, columns[column.id], drags && ["backlog", "ready"].includes(column.id) ? drop(column.id) : null))),
     ];
+  }
+
+  // Empties the search box and gives it the keyboard, since the Clear control goes with its line.
+  clearSearch(cx) {
+    this.search.set_value("");
+    this.search.focus();
+    cx.notify();
   }
 
   // The count every view's top bar and the rail give of the items that wait on the owner, or null where a problem of the read
@@ -6808,13 +6916,12 @@ export default class Queue extends View {
           .children(failures).children(this.body(t)))
         .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge)));
     }
-    // The Board's controls open the side sheet, as the Floor's tiles do, and its strip's last control opens Decisions;
-    // it has the Floor's keys.
+    // The Board's controls open the side sheet, as the Floor's tiles do, and its project dropdown opens another Board; it has
+    // the Floor's keys, and those its search box types.
     if (this.view === "board") {
       const lines = cache ? [] : this.body(t);
       return page
         .child(this.viewHeader(t, cache)).children(this.boardHeader(t, cache))
-        .when(Boolean(cache), (el) => el.children(this.boardStrip(t, cache)))
         // The Board follows the pointer through a drag. A release over Backlog or Ready to build reaches that column first,
         // which ends the drag; any other release, Esc, a press other than the one that began it, as after a release the
         // Board never saw, and a press outside the Board end it with no move.
