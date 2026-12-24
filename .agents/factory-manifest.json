@@ -99,7 +99,7 @@
     },
     {
       "path": ".agents/skills/council/SKILL.md",
-      "sha256": "1e066bbc2fe91008f9efd79b87f259a358a396a24a08843dcdb8d9733ef786e3"
+      "sha256": "d91e23a4e1eb9c15eefed4f6bfc08cc6a21472ff528bcedf2f0ea9a70a822e30"
     },
     {
       "path": ".agents/skills/council/references/launch.md",
@@ -779,7 +779,7 @@
     },
     {
       "path": ".claude/skills/council/SKILL.md",
-      "sha256": "1e066bbc2fe91008f9efd79b87f259a358a396a24a08843dcdb8d9733ef786e3"
+      "sha256": "d91e23a4e1eb9c15eefed4f6bfc08cc6a21472ff528bcedf2f0ea9a70a822e30"
     },
     {
       "path": ".claude/skills/council/references/launch.md",
@@ -1271,7 +1271,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "371128000e7f7054579fcec45b539871f654e0f5da10f86c09ebd5fbb8b83ba7"
+      "sha256": "edf6725d241b7d7d0a9cfe44076f96eb184f6f73c93c013548449cabb6f2859a"
     },
     {
       "path": "CLAUDE.md",
