@@ -6713,3 +6713,44 @@ test('a diff over the limit is cut and counts all its lines', async (t) => {
   const huge = change({ 'huge.txt': `${'x'.repeat(999)}\n`.repeat(17_000) });
   assert.deepEqual(await printed(huge, receipted), { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'the diff is over 16 MB' } });
 });
+
+// new behaviour: card #414 claim 3.5. Oracle: the plan's claim 3.5, and git's own run of the same diff, which starts the
+// upload program a promisor remote names to fetch an object the clone does not hold.
+test('ANTI-REGRESSION: the proof diff fetches no missing object from a remote a repository configures', async (t) => {
+  const { clone, worktree, base, change, save, args, read } = proofJob(t);
+  const planted = mkdtempSync(join(tmpdir(), 'owner-queue-promisor-'));
+  t.after(() => rmSync(planted, { recursive: true, force: true }));
+  // Git runs the upload program through a shell, which reads a path written with `/` on every platform.
+  const shellPath = (name) => join(planted, name).replaceAll('\\', '/');
+  writeFileSync(join(planted, 'upload.sh'), `: > '${shellPath('upload-ran')}'\nexit 1\n`);
+  const head = change({ 'missing.txt': 'a blob the clone does not hold\n' });
+  const identity = save(head, receiptedWriteUp(RECEIPT_LINES));
+  const blob = realGit(worktree, 'rev-parse', `${head}:missing.txt`);
+  rmSync(join(clone, '.git', 'objects', blob.slice(0, 2), blob.slice(2)));
+  // Git reads an unchanged checked-out file in place of its loose blob.
+  rmSync(join(worktree, 'missing.txt'));
+  // A remote of its own name, since `origin` must keep naming the board's repository.
+  for (const [key, value] of [
+    ['remote.planted.url', shellPath('remote')],
+    ['remote.planted.promisor', 'true'],
+    ['remote.planted.uploadpack', `sh '${shellPath('upload.sh')}'`],
+    ['core.repositoryformatversion', '1'],
+    ['extensions.partialClone', 'planted'],
+  ]) realGit(clone, 'config', key, value);
+
+  const marker = join(planted, 'upload-ran');
+  assert.ok(!existsSync(marker), 'the fixture starts no fetch');
+  // The plant is live: the same diff, allowed to fetch, starts the upload program.
+  spawnSync('git', ['-C', worktree, '--no-replace-objects', 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff',
+    '--no-textconv', '--submodule=short', '--ignore-submodules=none', base, head], { encoding: 'utf8', env: gitEnvironment() });
+  assert.ok(existsSync(marker), 'git fetches the missing object');
+  rmSync(marker);
+
+  const done = await read(args(head, identity));
+  assert.deepEqual({ code: done.code, errors: done.errors }, { code: 0, errors: [] });
+  const { receipts, diff } = JSON.parse(done.stdout);
+  assert.deepEqual(receipts, SHOWN_RECEIPTS);
+  assert.deepEqual(Object.keys(diff), ['unread']);
+  assert.ok(typeof diff.unread === 'string' && diff.unread !== '', 'the unread diff names its cause');
+  assert.ok(!existsSync(marker), 'the proof read started no program to fetch the object');
+});
