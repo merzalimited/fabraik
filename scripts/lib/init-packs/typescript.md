@@ -13,7 +13,9 @@
 
 ## Tool config
 
-`tsconfig.json`: strict, plus the two checks `strict` leaves off.
+`tsconfig.json`: strict, plus the two checks `strict` leaves off. `include` names the product
+source and every first-party test folder, such as `tests/`, `e2e/` and `spec/`; put your own
+folders there. A build that must leave tests out uses a second `tsconfig`.
 
 ```json
 {
@@ -21,12 +23,15 @@
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true
-  }
+  },
+  "include": ["src", "tests", "e2e", "spec"]
 }
 ```
 
 ESLint: in the flat config your product's own lint command reads, not
 `scripts/lib/lint-config.mjs`, a disable comment that no longer disables anything is an error.
+Your lint command reads the same folders; list only those that exist, since ESLint stops on a
+missing one.
 
 ```js
 { linterOptions: { reportUnusedDisableDirectives: 'error' } }

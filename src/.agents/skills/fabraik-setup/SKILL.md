@@ -132,8 +132,10 @@ them merely for discovery is outside this step. Distinguish observed conventions
 code-level checks the repository runs for each of its own languages, reading package commands, checker configuration and
 continuous integration workflows: strict type checking, lint rules beyond the linter's defaults, a check for unused
 code, and import boundaries between layers where the code has layers. Record each as present, with the command or file
-that runs it and any package or folder it leaves out, or as missing. Finish exploration with a source-backed account of
-every starter section, the code-check inventory and a list of facts the owner must supply.
+that runs it and any package or folder it leaves out, or as missing. Take a language's lint commands together, and its
+type-check commands together, and record as left out every first-party test folder, such as `tests/`, `e2e/` and
+`spec/`, that none of them reads. Finish exploration with a source-backed account of every starter section, the
+code-check inventory and a list of facts the owner must supply.
 
 ## 2. Propose and confirm substantive documents
 
@@ -151,7 +153,7 @@ edits is not a reviewable proposal. Cover every starter section:
 | `.agents/skills/verify-<app>/`, for a repository with a screen | The verification skill and feature map the installed `create-verification-skill` skill drafts from its interview, and the `visual verification` row's pointer to it. After confirmation the builder writes them and drives every feature page as that skill says; a page whose drive changes it is proposed again |
 | `GLOSSARY.md` | Terms with fixed domain meanings grounded in the product's language; use the installed domain-modeling skill when sharpening the model |
 | `docs/ISSUE-TRACKER.md` | Existing tracker/board, workstream convention, issue-body sections, triage vocabulary and the route for filing work. Derive configured names from the installed board configuration; proposed conventions need confirmation |
-| `docs/CODING-STANDARDS.md` | Naming, structure and local idioms, boundaries/errors, dead code/scope, design quality and test economics appropriate to this codebase, or the existing pointer authority |
+| `docs/CODING-STANDARDS.md` | Naming, structure and local idioms, boundaries/errors, dead code/scope, design quality, the folders lint and type checking cover and test economics appropriate to this codebase, or the existing pointer authority |
 | `docs/TESTING-STRATEGY.md` | Evidence admissions proposed below, independent expectations and discrimination, actual suite commands and where they run, or the existing pointer authority |
 | `docs/DESIGN-SYSTEM.md` | For an interface: token locations/values, tolerated literals and reusable component patterns derived from real styles/components, or the existing pointer authority. Otherwise preserve the true no-interface page |
 | The documentation format pages | Each starter section, written to `docs/DOCUMENTATION-STANDARD.md` from the product sources: the architecture's goals, context, parts and interfaces, runtime scenarios, deployment and decisions; the tours' worked steps; the diagrams. An architecture section the sources cannot answer stays a named gap; a tour or diagram the project does not need is left out |
@@ -193,9 +195,9 @@ facts stay questions. Propose proportionate rules for confirmation rather than i
 tokens, commands or guarantees. Preserve nonstarter customer content and the inherited workflow guarantees.
 
 Beside the drafts, show the code-check inventory as a short list per language: each present check with the command or
-file that runs it, and each missing check, or package or folder a present check leaves out, as a suggestion with one
-line on what it would catch in this repository. The owner decides each suggestion; setup applies none of them and
-changes no lint, type or test configuration.
+file that runs it, and each missing check, or package, folder or first-party test folder that none of a present check's
+commands reads, as a suggestion with one line on what it would catch in this repository. The owner decides each
+suggestion; setup applies none of them and changes no lint, type or test configuration.
 
 Obtain explicit confirmation of each current proposal before handing its edits to a builder. Confirmed portions
 may proceed while other portions remain unfinished; retain the document's marker until every starter section is

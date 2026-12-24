@@ -1,9 +1,11 @@
 // init-documents.test.mjs — the documents `fabraik init` writes hold what the installed contract test requires of them
 // (workflow-contract.test.mjs: the product headings, the Surfaces rows, the profile headings and Conventions rows),
-// and the marker line marks exactly the starters.
+// and the marker line marks exactly the starters. The language packs keep their fixed shape, and they, the setup skill
+// and the starter coding standards name the same first-party test folders.
 // Run: node --test scripts/lib/init-documents.test.mjs   (or `npm run test:scripts`)
 // Price tag: in-process string checks, no subprocess. The starter security-link check reads path existence; the guide-link
-// check also reads the workflow guide pages and this repository's testing strategy from disk and parses them in process.
+// check also reads the workflow guide pages and this repository's testing strategy from disk and parses them in process,
+// as the pack and test-folder checks do the pack templates and the setup skill.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -23,6 +25,9 @@ const BOARD = { owner: 'octocat', ownerType: 'user', repository: 'Widgets', proj
 const WEB = { runtimes: ['claude', 'codex'], board: BOARD, userInterface: true, webInterface: true };
 const SCREEN = { runtimes: ['claude'], board: BOARD, userInterface: true, webInterface: false };
 const NO_INTERFACE = { runtimes: ['claude', 'codex'], board: BOARD, userInterface: false, webInterface: false };
+
+const walk = (node, visit) => { visit(node); for (const child of node.children ?? []) walk(child, visit); };
+const collect = (node, types) => { const found = []; walk(node, (each) => { if (types.includes(each.type)) found.push(each); }); return found; };
 
 test('the manual tail holds exactly the four product headings, the six surface rows and a numbered guarantee', () => {
   const tail = manualTail();
@@ -210,8 +215,6 @@ The framework manual.
 });
 
 test('every workflow guide link into the testing strategy lands on a heading of the starter and of this repository', () => {
-  const walk = (node, visit) => { visit(node); for (const child of node.children ?? []) walk(child, visit); };
-  const collect = (node, types) => { const found = []; walk(node, (each) => { if (types.includes(each.type)) found.push(each); }); return found; };
   // A second copy of the slug rule in docs-site.test.mjs `markdownHeadings`, kept because that one is local to another test file.
   const slugs = (markdown) => collect(fromMarkdown(markdown), ['heading']).map((heading) => collect(heading, ['text', 'inlineCode']).map((part) => part.value).join('')
     .toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-'));
@@ -259,4 +262,27 @@ test('the pack templates are exactly the five fixed packs, each a title, one Rul
     const prose = source.split('\n').filter((line, index) => line.trim() !== '' && !codeLines.has(index + 1));
     assert.ok(prose.length <= 25, `${name}: ${prose.length} prose lines, at most 25 allowed`);
   }
+});
+
+test('the TypeScript pack type-checks product source and the first-party test folders', () => {
+  const blocks = collect(fromMarkdown(readFileSync(new URL('./init-packs/typescript.md', import.meta.url), 'utf8')), ['code']).filter((block) => block.lang === 'json');
+  assert.equal(blocks.length, 1, 'init-packs/typescript.md holds one json block, its tsconfig.json');
+  const config = JSON.parse(blocks[0].value);
+  assert.deepEqual(config.include.toSorted(), ['e2e', 'spec', 'src', 'tests']);
+  assert.equal(config.exclude, undefined, 'an exclude could drop a folder include names');
+});
+
+test('the setup skill, the starter coding standards and the TypeScript and web interface packs name the same first-party test folders', () => {
+  const documents = {
+    '.agents/skills/fabraik-setup/SKILL.md': readFileSync(resolve(ROOT, '.agents/skills/fabraik-setup/SKILL.md'), 'utf8'),
+    'the starter coding standards': starterCodingStandards(),
+    'init-packs/typescript.md': readFileSync(new URL('./init-packs/typescript.md', import.meta.url), 'utf8'),
+    'init-packs/ui-web.md': readFileSync(new URL('./init-packs/ui-web.md', import.meta.url), 'utf8'),
+  };
+  const namesFolders = (paragraph) => {
+    const spans = collect(paragraph, ['inlineCode']).map((span) => span.value);
+    return ['tests/', 'e2e/', 'spec/'].every((folder) => spans.includes(folder));
+  };
+  const lacking = Object.keys(documents).filter((name) => !collect(fromMarkdown(documents[name]), ['paragraph']).some(namesFolders));
+  assert.deepEqual(lacking, [], `no paragraph names tests/, e2e/ and spec/ in: ${lacking.join(', ')}`);
 });

@@ -11,12 +11,13 @@
 ## Tool config
 
 ESLint: add this object to the flat config your product's own lint command reads, not
-`scripts/lib/lint-config.mjs`, which lints only the workflow's scripts, and make that command
-cover the interface source. It reports `innerHTML` and `outerHTML` assignments,
-`insertAdjacentHTML` calls, `dangerouslySetInnerHTML` and a hex colour string given to a property,
-attribute or variable whose name names a colour, such as `color`, `fill` or `borderTop`. It misses
-computed property access, template literals, a hex string anywhere else, and `rgb()`, `hsl()` or
-named colours. For `.ts` and `.tsx`
+`scripts/lib/lint-config.mjs`, which lints only the workflow's scripts, and make that command,
+and your type-check command if you have one, cover the interface source and its first-party test
+folders, such as `tests/`, `e2e/` and `spec/`. It reports `innerHTML` and `outerHTML`
+assignments, `insertAdjacentHTML` calls, `dangerouslySetInnerHTML` and a hex colour string given
+to a property, attribute or variable whose name names a colour, such as `color`, `fill` or
+`borderTop`. It misses computed property access, template literals, a hex string anywhere else,
+and `rgb()`, `hsl()` or named colours. For `.ts` and `.tsx`
 files, add their patterns and set `languageOptions.parser` to `@typescript-eslint/parser`.
 Where your config already sets `no-restricted-syntax` for these files, add the four selectors to
 that rule's list instead, since a later object replaces the rule's options.

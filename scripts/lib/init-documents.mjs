@@ -189,6 +189,7 @@ export function starterCodingStandards() {
     ['Refusals', 'Starter: how a new refusal, whether a check, a hook or a "never" rule, names the harm it prevents and refuses only the narrowest thing that causes it.'],
     ['Dead code and scope', 'Starter: what a change may and may not leave behind.'],
     ['Design quality', 'Starter: how a design is chosen here, for example that the more robust option wins over one that only saves effort, within the scope asked, and that this governs product design, not how much test tooling is built.'],
+    ['Static checks', 'Starter: the lint and type-check commands this repository runs, and the folders each check covers across its commands: product source and every first-party test folder, such as `tests/`, `e2e/` and `spec/`.'],
     ['Test economics', 'Starter: what a new or extended test or tool may cost to run and keep, and how a plan states that cost.'],
   ]);
 }
