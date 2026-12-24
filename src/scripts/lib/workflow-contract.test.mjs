@@ -1044,7 +1044,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
     writeFileSync(join(root, '.agents/home-projects.json'), JSON.stringify({ projects: [{ name: 'fixture', path: clone,
       repository: 'o/fixture', repositoryId: boundRepository, board: { tracker: 'github', owner: 'o', project: 1 }, coordinated: true }] }));
   }
-  if (runtime === 'claude') cpSync(join(ROOT, '.claude/settings.json'), join(root, '.claude/settings.json'));
+  if (runtime === 'claude') for (const path of ['.claude/settings.json', '.claude/hooks/filter-test-output.mjs']) cpSync(join(ROOT, path), join(root, path));
   // The rest of the files a Codex job shares with its launch checkout, whose guard and modules are installed above.
   else for (const path of CODEX_SHARED_CONTRACTS.filter((name) => name.startsWith('.codex/'))) cpSync(join(ROOT, path), join(root, path));
   if (automatedStartup) {
@@ -1257,6 +1257,27 @@ syncBuiltinESMExports();
     if (!judge) assert.deepEqual(gh.calls(), [], 'a safe read uses no GitHub commands');
     return { status: run.status, stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
   };
+  // Each hook the installed settings register for `payload`'s event and tool, run as its runtime runs it: the registered
+  // command through a shell, from the launch folder, in the job terminal's whole environment. Gives each hook file's
+  // answer: admitted, refused for `reason`, or its raw outcome. One `hook` call comes first, since it writes the Herdr
+  // stand-ins. NODE_OPTIONS carries the process redirection through the shell.
+  /** @param {{ hook_event_name: string, tool_name?: string, [field: string]: unknown }} payload @param {string} [reason] */
+  const registered = (payload, reason) => {
+    const { hooks } = JSON.parse(readFileSync(join(root, codex ? '.codex/hooks.json' : '.claude/settings.json'), 'utf8'));
+    const groups = hooks[payload.hook_event_name].filter(({ matcher }) => matcher === undefined || new RegExp(`^(?:${matcher})$`).test(payload.tool_name ?? ''));
+    return Object.fromEntries(groups.flatMap((group) => group.hooks).map(({ command: line }) => {
+      const run = spawnSync('sh', ['-c', line], {
+        cwd: root, encoding: 'utf8', timeout: 15_000,
+        input: JSON.stringify({ session_id: sessionId, cwd: root, transcript_path: transcript(sessionId), ...payload }),
+        env: { ...env, ...runMarks, HC_TERMINAL_ID: terminal.address, ...(codex ? {} : { CLAUDE_PROJECT_DIR: root }), NODE_OPTIONS: `--import=${preload}` },
+      });
+      const output = `${run.stdout}${run.stderr}`;
+      const answer = run.status === 0 && output === '' ? 'admitted'
+        : run.status === 2 && reason !== undefined && run.stdout === '' && run.stderr.startsWith('Blocked: ') && run.stderr.includes(reason) ? 'refused'
+          : `exit ${run.status ?? run.error?.message}: ${output}`;
+      return [/\/hooks\/([\w.-]+)"/.exec(line)?.[1] ?? line, answer];
+    }));
+  };
   const record = {
     version: 1, root: integration, origin: 'o/fixture', card: 7, terminalAddress: terminal.address, terminalCreatedMs: terminal.created_ms,
     parentAddress: terminal.parent, launchFolder: root, runStart: RUN_START, runtime, sessionId,
@@ -1265,7 +1286,7 @@ syncBuiltinESMExports();
   const generation = witnessHash(JSON.stringify([record.terminalAddress, record.terminalCreatedMs, record.parentAddress, record.launchFolder]));
   const folder = join(state, 'fabraik-lead', 'cleanup', witnessHash(integration));
   const namedWitnesses = () => existsSync(folder) ? readdirSync(folder).filter((name) => name.startsWith('witness-')) : [];
-  return { hook, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId, git, binding,
+  return { hook, registered, record, folder, witness: join(folder, `witness-${generation}.json`), namedWitnesses, foreignId, git, binding,
     ghCalls: gh.calls, env, codexHome, runMarks, worktree, sessionId, terminal };
 }
 
@@ -1642,6 +1663,29 @@ test('ANTI-REGRESSION: 25 the installed guard refuses gh pr ready for a drifted 
   assert.deepEqual(outcomes, { standalone: expected, Home: expected });
 });
 
+// A builder child of a Home Codex job: its rollout, its spawn edge in the Codex home's index and its saved handoff, slice_two.
+function homeBuilderChild({ codexHome, sessionId, worktree }) {
+  const child = '123e4567-e89b-42d3-a456-426614174437';
+  const rollout = join(codexHome, 'sessions/2026/11/19', `rollout-2026-11-19T12-00-00-${child}.jsonl`);
+  writeFileSync(rollout, '', { mode: 0o600 });
+  const index = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
+  try {
+    index.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT);
+      CREATE TABLE thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT PRIMARY KEY);`);
+    index.prepare('INSERT INTO thread_spawn_edges VALUES (?, ?)').run(sessionId, child);
+  } finally {
+    index.close();
+  }
+
+  const text = ['Slice: Home child fixture', 'Claim: a builder thread acts on this handoff', 'Construction mode: evidence-required',
+    `Working directory: ${worktree}`, 'Focused verification command: node --test scripts/lib/example.test.mjs',
+    'Stop condition: the focused test passes'].join('\n') + '\n';
+  const handoffs = join(worktree, '.claude/worklog/handoffs');
+  mkdirSync(handoffs, { recursive: true });
+  writeFileSync(join(handoffs, 'slice_two.md'), text);
+  return { child, rollout, text };
+}
+
 // new behaviour. Oracle: Codex 0.177.4 runs a fresh child's hooks in its parent's turn folder, the Home, with the root's
 // session_id and the child's agent_id, after the spawn edge write it awaits; card #437. A child in a sibling workdir or
 // without its spawn edge meets card #460's restricted floor: its read runs and its commit is refused. Recurring cost: one
@@ -1655,17 +1699,7 @@ test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's
     mkdirSync(dirname(join(home, path)), { recursive: true });
     cpSync(join(ROOT, path), join(home, path));
   }
-  const child = '123e4567-e89b-42d3-a456-426614174437';
-  const rollout = join(codexHome, 'sessions/2026/11/19', `rollout-2026-11-19T12-00-00-${child}.jsonl`);
-  writeFileSync(rollout, '', { mode: 0o600 });
-  const index = new DatabaseSync(join(codexHome, 'state_5.sqlite'));
-  try {
-    index.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, rollout_path TEXT NOT NULL, agent_path TEXT);
-      CREATE TABLE thread_spawn_edges (parent_thread_id TEXT NOT NULL, child_thread_id TEXT PRIMARY KEY);`);
-    index.prepare('INSERT INTO thread_spawn_edges VALUES (?, ?)').run(sessionId, child);
-  } finally {
-    index.close();
-  }
+  const { child, rollout, text } = homeBuilderChild({ codexHome, sessionId, worktree });
 
   // The root's first call writes the Herdr stand-ins the handoff hook reads; a status read records no witness.
   hook({ toolInput: { command: 'git status --short', workdir: worktree } });
@@ -1677,12 +1711,7 @@ test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's
     });
     return { status, stdout, stderr };
   };
-  const text = ['Slice: Home child fixture', 'Claim: a builder thread acts on this handoff', 'Construction mode: evidence-required',
-    `Working directory: ${worktree}`, 'Focused verification command: node --test scripts/lib/example.test.mjs',
-    'Stop condition: the focused test passes'].join('\n') + '\n';
   const handoffs = join(worktree, '.claude/worklog/handoffs');
-  mkdirSync(handoffs, { recursive: true });
-  writeFileSync(join(handoffs, 'slice_two.md'), text);
   assert.deepEqual(handoffHook({ hook_event_name: 'PreToolUse', tool_name: 'spawn_agent', session_id: sessionId, cwd: home,
     tool_input: { agent_type: 'builder', task_name: 'slice_two', message: 'opaque' } }), { status: 0, stdout: '', stderr: '' });
   assert.deepEqual(handoffHook({ hook_event_name: 'SubagentStart', session_id: sessionId, agent_id: child, agent_type: 'builder', cwd: home }),
@@ -1717,6 +1746,63 @@ test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's
   assert.equal(decide(read), 'exit 0: ', 'a read from a child without its spawn edge');
   assert.equal(decide({ command: 'git commit -qm wip', workdir: worktree }), 'refused', 'a commit from a child without its spawn edge');
   assert.deepEqual(namedWitnesses(), []);
+});
+
+// existing behaviour. Oracle: card #495's criteria, card #444's outcome (a dispatched builder works in its job worktree and
+// publishes nothing) and guarantee 1 (guard outcomes); hook file names are literals, so a dropped registration fails.
+// Mutations: the handoff check lists only the payload folder's worktrees, a native job's child is not told apart, and the
+// guard drops its run-unavailable verdict or its refusal. Recurring cost: one disposable Home fixture and thirteen hook starts, no
+// network. Remove with the Herdr job route.
+test("495 ANTI-REGRESSION: the hooks a Home Codex job registers admit its read and its dispatched builder's read and commit in the job worktree, and refuse its commit in the Home checkout and the builder's push", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const fixture = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
+  const { hook, registered, record, worktree } = fixture;
+  const { child, rollout, text } = homeBuilderChild(fixture);
+  hook({ toolInput: { command: 'git status --short', workdir: worktree } });
+  const builder = { agent_id: child, agent_type: 'builder', transcript_path: rollout };
+  const bash = (command, workdir, fields = {}, reason) => registered({ hook_event_name: 'PreToolUse', tool_name: 'Bash',
+    tool_use_id: 'tool-495', tool_input: { command, workdir }, ...fields }, reason);
+  const [guard, handoff] = ['block-unsafe-git.mjs', 'check-builder-handoff.mjs'];
+  assert.deepEqual({
+    read: bash('git rev-parse HEAD', worktree),
+    homeCommit: bash('git commit -qm wip', record.launchFolder, {}, "a home's Codex job commits and does other branch work only in the job worktree it is bound to"),
+    dispatch: registered({ hook_event_name: 'PreToolUse', tool_name: 'collaborationspawn_agent', tool_input: { agent_type: 'builder', task_name: 'slice_two', message: 'opaque' } }),
+    start: registered({ hook_event_name: 'SubagentStart', agent_id: child, agent_type: 'builder' }),
+    builderRead: bash('git rev-parse HEAD', worktree, builder),
+    builderCommit: bash('git commit -qm wip', worktree, builder),
+    builderPush: bash('git push -u origin job/7', worktree, builder, 'a child thread publishes nothing'),
+  }, {
+    read: { [guard]: 'admitted', [handoff]: 'admitted' },
+    homeCommit: { [guard]: 'refused', [handoff]: 'admitted' },
+    dispatch: { [handoff]: 'admitted' },
+    start: { [handoff]: `exit 0: Your builder handoff, checked against .agents/templates/builder-handoff.md and bound to this builder thread:\n\n${text}` },
+    builderRead: { [guard]: 'admitted', [handoff]: 'admitted' },
+    builderCommit: { [guard]: 'admitted', [handoff]: 'admitted' },
+    builderPush: { [guard]: 'refused', [handoff]: 'admitted' },
+  });
+});
+
+// existing behaviour. Oracle: card #495's criteria and guarantee 1 (guard outcomes); hook file names are literals, so a
+// dropped registration fails. The push row holds only through the inherited run marks: an unmarked session's ordinary push
+// passes this guard. Mutations: the guard loses its refusal or its inherited run marks, and the output filter throws.
+// Recurring cost: one disposable Home fixture and seven hook starts, no network. Remove with the Herdr job route.
+test('495 ANTI-REGRESSION: the hooks a Home Claude job registers for Bash admit its job worktree read, and refuse its commit in the Home checkout and its push to another branch', {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, (t) => {
+  const { hook, registered, record, worktree } = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_1' });
+  hook();
+  const bash = (command, reason) => registered({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-495', tool_input: { command } }, reason);
+  const [guard, filter] = ['block-unsafe-git.mjs', 'filter-test-output.mjs'];
+  assert.deepEqual({
+    read: bash(`git -C ${worktree} rev-parse HEAD`),
+    homeCommit: bash(`git -C ${record.launchFolder} commit -qm wip`, 'git commit in the integration checkout: the root stays on main'),
+    otherPush: bash(`git -C ${worktree} push origin job/8`, 'pushes only its own branch job/7 to origin'),
+  }, {
+    read: { [guard]: 'admitted', [filter]: 'admitted' },
+    homeCommit: { [guard]: 'refused', [filter]: 'admitted' },
+    otherPush: { [guard]: 'refused', [filter]: 'admitted' },
+  });
 });
 
 // new behaviour: a read-only seat launch stamped with FABRAIK_SEAT_ROLE meets the restricted floor without its inherited
