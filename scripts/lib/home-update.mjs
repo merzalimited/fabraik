@@ -4,6 +4,8 @@
 // is built by plumbing from C0, the HEAD the run started on, and the branch moves to it only if it still names C0. No
 // digest folder is ever altered or removed, so an older release stays resolvable and `update <older tag>` rolls back.
 // The lock's canonical repository is the authority for every catalog and release read.
+// The target's decisions print before activation; each crossed release's adopt lines print after exit 0, with no lane
+// locked.
 // An activation that changes the delivery-lane or Home coordinator contract is held while a job, live or retained, of a
 // project the list committed at C0 coordinates remains, or a delivery record of its lane; on Linux and Windows every such
 // lane stays locked from that read through the write.
@@ -17,7 +19,7 @@ import { lstatSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readRegular } from './fabraik-check.mjs';
-import { listReleases, loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
+import { adoptLines, decisionLines, listReleases, loadRelease, quote, validReleaseTag } from './fabraik-release.mjs';
 import { MANIFEST_PATH, settingsWithSeats } from '../../src/scripts/lib/factory-sync.mjs';
 import { ghExec } from '../../src/scripts/lib/gh-exec.mjs';
 import { readLock } from './home-init.mjs';
@@ -208,6 +210,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   let cache;
   try {
     next = await loadRelease({ tag: /** @type {string} */ (tag), exec, canonical: lock.canonical });
+    for (const line of decisionLines(next)) log(line);
     settingsWithSeats(readSettingsFile(root), next.manifest);
     cache = buildCache({ release: next, root: releases, platform });
   } catch (error) {
@@ -290,50 +293,56 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     return 0;
   };
 
-  // 5. The hold. Each contract is judged alone by its bytes, presence included, in the active and target releases.
-  const coordinator = await import('../../src/scripts/lib/coordinator.mjs');
-  /** @param {string} path */
-  const contractChanged = (path) => {
-    const bytesOf = (release) => release.manifest.entries.find((listed) => listed.path === path)?.sha256;
-    return bytesOf(active) !== bytesOf(next);
-  };
-  const laneChanged = contractChanged(DELIVERY_LANE_CONTRACT);
-  if (!laneChanged && !contractChanged(coordinator.HOME_COORDINATOR_CONTRACT)) return activate();
-  const held = (cause) => {
-    log(`update: held (${cause}); the lock is unchanged and ${tag}'s cache is staged at ${cache.folder}; update again once it drains.`);
-    return 7;
-  };
-  /** @type {number | undefined} */
-  let activated;
-  // The coordinator's reads take the platform as Node names it.
-  const nodePlatform = /** @type {NodeJS.Platform} */ (platform);
-  try {
-    const projects = coordinator.committedCoordinatedProjects(git, c0, root);
-    if (projects.length === 0) return activate();
-    const { herdrCommand } = await import('../../src/scripts/lib/board-claim.mjs');
-    const job = await coordinator.firstProjectJob({ hc: hc ?? herdrCommand('hc', 5_000), spaces: await coordinator.listSpaces(herdrApp ?? herdrCommand('herdr-app', 5_000)), projects, platform: nodePlatform });
-    if (job !== undefined) return held(`a job of project ${job.name} is live or retained in terminal ${job.address}`);
-    // Two enrolled clones of one repository share its lane, which is locked once.
-    const lanes = [...new Map(projects.map(({ name, path, repository }) => {
-      const lane = coordinator.deliveryLaneRecords({ git: gitIn(path), gh, state: { ...deliveryState, platform: nodePlatform } });
-      if (lane.repo.toLowerCase() !== repository.toLowerCase()) throw new Error(`project "${name}"'s clone origin is ${lane.repo}, not ${repository}`);
-      return [lane.context.lockPath, lane];
-    })).values()];
-    const laneHold = () => lanes.map((lane) => coordinator.deliveryLaneHold(lane, laneChanged)).find((hold) => hold !== undefined);
-    const decide = async () => {
-      const hold = laneHold();
-      if (hold !== undefined) return held(hold.reason.replace(/\.$/, ''));
-      return (activated = await activate());
+  const activateUnlessHeld = async () => {
+    // 5. The hold. Each contract is judged alone by its bytes, presence included, in the active and target releases.
+    const coordinator = await import('../../src/scripts/lib/coordinator.mjs');
+    /** @param {string} path */
+    const contractChanged = (path) => {
+      const bytesOf = (release) => release.manifest.entries.find((listed) => listed.path === path)?.sha256;
+      return bytesOf(active) !== bytesOf(next);
     };
-    // Only Linux and Windows keep a locked delivery lane; elsewhere the lanes are read again just before the write.
-    if (platform !== 'linux' && platform !== 'win32') return await decide();
-    /** @param {number} at @returns {Promise<number>} */
-    const lockedFrom = (at) => (at === lanes.length ? decide() : coordinator.withDeliveryLaneLocked(lanes[at].context, () => lockedFrom(at + 1)));
-    return await lockedFrom(0);
-  } catch (error) {
-    // A lock released with an error after the activation ran leaves that activation's outcome standing.
-    if (activated !== undefined) return activated;
-    log(`update: incomplete (the hold could not be decided: ${message(error)}); the lock is unchanged.`);
-    return 4;
-  }
+    const laneChanged = contractChanged(DELIVERY_LANE_CONTRACT);
+    if (!laneChanged && !contractChanged(coordinator.HOME_COORDINATOR_CONTRACT)) return activate();
+    const held = (cause) => {
+      log(`update: held (${cause}); the lock is unchanged and ${tag}'s cache is staged at ${cache.folder}; update again once it drains.`);
+      return 7;
+    };
+    /** @type {number | undefined} */
+    let activated;
+    // The coordinator's reads take the platform as Node names it.
+    const nodePlatform = /** @type {NodeJS.Platform} */ (platform);
+    try {
+      const projects = coordinator.committedCoordinatedProjects(git, c0, root);
+      if (projects.length === 0) return activate();
+      const { herdrCommand } = await import('../../src/scripts/lib/board-claim.mjs');
+      const job = await coordinator.firstProjectJob({ hc: hc ?? herdrCommand('hc', 5_000), spaces: await coordinator.listSpaces(herdrApp ?? herdrCommand('herdr-app', 5_000)), projects, platform: nodePlatform });
+      if (job !== undefined) return held(`a job of project ${job.name} is live or retained in terminal ${job.address}`);
+      // Two enrolled clones of one repository share its lane, which is locked once.
+      const lanes = [...new Map(projects.map(({ name, path, repository }) => {
+        const lane = coordinator.deliveryLaneRecords({ git: gitIn(path), gh, state: { ...deliveryState, platform: nodePlatform } });
+        if (lane.repo.toLowerCase() !== repository.toLowerCase()) throw new Error(`project "${name}"'s clone origin is ${lane.repo}, not ${repository}`);
+        return [lane.context.lockPath, lane];
+      })).values()];
+      const laneHold = () => lanes.map((lane) => coordinator.deliveryLaneHold(lane, laneChanged)).find((hold) => hold !== undefined);
+      const decide = async () => {
+        const hold = laneHold();
+        if (hold !== undefined) return held(hold.reason.replace(/\.$/, ''));
+        return (activated = await activate());
+      };
+      // Only Linux and Windows keep a locked delivery lane; elsewhere the lanes are read again just before the write.
+      if (platform !== 'linux' && platform !== 'win32') return await decide();
+      /** @param {number} at @returns {Promise<number>} */
+      const lockedFrom = (at) => (at === lanes.length ? decide() : coordinator.withDeliveryLaneLocked(lanes[at].context, () => lockedFrom(at + 1)));
+      return await lockedFrom(0);
+    } catch (error) {
+      // A lock released with an error after the activation ran leaves that activation's outcome standing.
+      if (activated !== undefined) return activated;
+      log(`update: incomplete (the hold could not be decided: ${message(error)}); the lock is unchanged.`);
+      return 4;
+    }
+  };
+  const status = await activateUnlessHeld();
+  // Read only once every delivery lane is unlocked; a failed read is an `adopt: unavailable` line, never another exit.
+  if (status === 0) for (const line of await adoptLines({ previous: active, next, from: lock.canonical, to: lock.canonical, exec })) log(line);
+  return status;
 }

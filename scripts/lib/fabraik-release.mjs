@@ -324,3 +324,42 @@ export async function listReleases({ exec, canonical = CANONICAL }) {
   }
   return catalog.sort((a, b) => Date.parse(a.publishedAt) - Date.parse(b.publishedAt) || a.id - b.id);
 }
+
+export const decisionLines = (release) => release.decisions.map((decision) => `decision: ${quote(decision)}`);
+
+// Each skipped load makes its own release requests, anonymous and rate-limited per address for a public release.
+const MAX_SKIPPED_RELEASES = 10;
+// A detail safe to publish: an exit status or an error code, never a message, which can carry a path or gh's stderr.
+function safeDiagnostic(error) {
+  for (const value of [error, error?.cause]) if (Number.isSafeInteger(value?.status)) return `status ${value.status}`;
+  for (const value of [error, error?.cause]) if (typeof value?.code === 'string' && /^[A-Z][A-Z0-9_]{0,39}$/.test(value.code)) return value.code;
+  return undefined;
+}
+export async function adoptLines({ previous, next, from, to, exec }) {
+  if (from === to && previous.metadata.id === next.metadata.id) return [];
+  const own = (release) => release.adoptable === null
+    ? [`adopt: ${release.metadata.tag}: none (release predates the list)`]
+    : release.adoptable.length ? release.adoptable.map((entry) => `adopt: ${release.metadata.tag}: ${quote(entry)}`) : [`adopt: ${release.metadata.tag}: none`];
+  const unavailable = (cause) => [`adopt: unavailable (${quote(cause)}); read the notes of each release in between`, ...own(next)];
+  const failed = (stage, error) => { const diagnostic = safeDiagnostic(error); return diagnostic ? `${stage} (${diagnostic})` : stage; };
+  if (from !== to) return unavailable(`the installed release is on ${from} and the new one on ${to}`);
+  let catalog;
+  try { catalog = await listReleases({ exec, canonical: to }); } catch (error) { return unavailable(failed(`the release catalog of ${to} could not be read`, error)); }
+  // The match fabraik check uses: id, tag and publication time.
+  const at = (release) => catalog.findIndex((row) => row.id === release.metadata.id && row.tag === release.metadata.tag && row.publishedAt === release.publishedAt);
+  const start = at(previous);
+  if (start < 0) return unavailable(`installed release ${previous.metadata.tag} is not in the release catalog as verified`);
+  const end = at(next);
+  if (end < 0) return unavailable(`release ${next.metadata.tag} is not in the release catalog as verified`);
+  if (end < start) return unavailable(`release ${next.metadata.tag} was published before the installed release ${previous.metadata.tag}`);
+  const skipped = catalog.slice(start + 1, end);
+  if (skipped.length > MAX_SKIPPED_RELEASES) return unavailable(`${skipped.length} releases lie between ${previous.metadata.tag} and ${next.metadata.tag}, more than the ${MAX_SKIPPED_RELEASES} an update loads`);
+  const lines = [];
+  for (const row of skipped) {
+    let release;
+    try { release = await loadRelease({ tag: row.tag, exec, canonical: to }); } catch (error) { return unavailable(failed(`release ${row.tag} could not be loaded and verified`, error)); }
+    if (release.metadata.id !== row.id || release.publishedAt !== row.publishedAt) return unavailable(`release ${row.tag} differs from its catalog entry`);
+    for (const line of own(release)) lines.push(line);
+  }
+  return [...lines, ...own(next)];
+}
