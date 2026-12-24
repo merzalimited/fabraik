@@ -110,6 +110,13 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
    on:
      push:
        branches: [main]
+       paths:
+         - docs-site.json
+         - README.md
+         - 'handbook/**'
+         - .agents/factory-manifest.json
+         - .github/workflows/docs-build.yml
+     workflow_dispatch:
 
    permissions: {}
 
