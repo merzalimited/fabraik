@@ -792,6 +792,14 @@ test('a write-up line that is absent, repeated, too long, outside Evidence or na
     ['lines inside a collapsed block', {
       evidence: `Look at: screenshot-1 | Shown\n\n<details>\n\nRecommendation: Folded.\nLook at: screenshot-2 | Folded\n${pairLine(1, 2, 'Folded')}\n\n</details>`,
     }, { lookAt: ['Shown', null], pairs: [] }],
+    ['lines below a collapsed block', {
+      evidence: `Look at: screenshot-1 | Shown\n\n<details>\n\nFolded.\n\n</details>\n\nRecommendation: Below.\nLook at: screenshot-2 | Below\n${pairLine(1, 2, 'Below')}`,
+    }, { lookAt: ['Shown', null], pairs: [] }],
+    ['an empty recommendation, note and label', {
+      evidence: `Recommendation:\nLook at: screenshot-1 |\nLook at: screenshot-2 | Two\n${pairLine(1, 2, '')}`,
+    }, { lookAt: [null, 'Two'], pairs: [] }],
+    ['a recommendation of spaces alone', { evidence: 'Recommendation:   \nLook at: screenshot-1 | One' },
+      { lookAt: ['One', null], pairs: [] }],
     ['lines inside a comment and a fence', {
       evidence: `${release}\n\n<!--\nLook at: screenshot-2 | Commented\n-->\n\n\`\`\`\nRecommendation: Fenced.\nLook at: screenshot-1 | Fenced\n\`\`\``,
     }, { recommendation: 'Release it.', lookAt: [null, null], pairs: [] }],
@@ -820,6 +828,8 @@ test('a waiting merge\'s what changed and the rest of its card together lose no 
       { changed: { plain: 'The panel is <b>wider</b>.' }, rest: '**Risk:** none.' }],
     ['no summary before the first later block', '**Risk:** none.\n\nReach: the panel.',
       { changed: { unread: 'card #70\'s decision card opens with no summary' }, rest: '**Risk:** none.\n\nReach: the panel.' }],
+    ['a bare label before the first later block', 'What changes:\n\n**Risk:** none.',
+      { changed: { unread: 'card #70\'s decision card opens with no summary' }, rest: 'What changes:\n\n**Risk:** none.' }],
   ];
 
   const observed = await Promise.all(rows.map(async ([row, decision]) => {
@@ -1156,8 +1166,6 @@ test('a board whose worktrees could not be read explains why its waits are unrea
   });
 });
 
-// A GitHub board card carries whether the tracker holds the show-me-first marker on it, read with the board and so
-// present on a card whose details were not read; labels that are not text give the cause, never an absent marker.
 // The queue reader's walk of a repository with no open pull request, as the private fakes below answer it.
 const NO_PULLS = JSON.stringify([pullsPage([])]);
 
@@ -1307,6 +1315,8 @@ test('an unread pull request list is named on the board and leaves every count r
   ])) assert.deepEqual(await listed(pulls), expected(cause, ...numbers), why);
 });
 
+// A GitHub board card carries whether the tracker holds the show-me-first marker on it, read with the board and so
+// present on a card whose details were not read; labels that are not text give the cause, never an absent marker.
 test('ANTI-REGRESSION: each GitHub board card carries its show-me-first marker as the tracker holds it, and a card whose labels are not text as unread, never off', async () => {
   const page = leanBoardPage([
     card(10, 'A card marked in lower case', 'Ready', ['bug', 'show-me-first']),
