@@ -2481,8 +2481,9 @@ async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, spa
 /** @typedef {{ address: string, cwd: string, pid: number }} ManualTerminal */
 // A Codex job whose stored version, binding, process and checkout witness were proven: the root it was launched at, the
 // `root` being judged, its proven program, and `recheck`, which throws once its process proof, binding or witness has
-// changed.
-/** @typedef {{ launchRoot: string, root: string, program: string, recheck: () => void }} SettlingCodex */
+// changed. A job a home launched also has `recheckPlacement`, which rejects once the `hc` it is given and Herdr no longer
+// place the job in its bound tab.
+/** @typedef {{ launchRoot: string, root: string, program: string, recheck: () => void, recheckPlacement?: (hc: HerdrCommand) => Promise<unknown> }} SettlingCodex */
 /** @typedef {Record<string, unknown> & { labels: Record<string, string> }} CodexJobRecord */
 // A job the observation must still prove settled; on Windows also its recorded `launch` argv and its project `root`, and
 // for a Codex job its `codex` proof.
@@ -3282,11 +3283,12 @@ function linuxScopeGenerations(scope, handles, addressOf) {
 }
 
 // Whether `process`, a childless direct child of the proven Codex `program` at its `launchRoot`, is one of Codex's two
-// helpers, unaltered and with no file open at or below that root or the judged `root`. Reads only until one fact fails.
-/** @param {ProcessHandle} process @param {SettlingCodex} codex */
-function passiveCodexHelper(process, { launchRoot, root, program }) {
-  const { imageStat, openFiles } = process;
-  if (!imageStat || !openFiles) throw new Error();
+// helpers, unaltered and with none of its `openFiles` at or below that root or the judged `root`. Reads only until one fact
+// fails.
+/** @param {ProcessHandle} process @param {string[]} openFiles @param {SettlingCodex} codex */
+function passiveCodexHelper(process, openFiles, { launchRoot, root, program }) {
+  const { imageStat } = process;
+  if (!imageStat) throw new Error();
   const exe = process.readLink('exe');
   const name = posixPath.basename(exe);
   const forms = name === 'node_repl' ? [[exe], [exe, '--require-browser-access']]
@@ -3295,7 +3297,7 @@ function passiveCodexHelper(process, { launchRoot, root, program }) {
   const argv = linuxProcessFields(process, 'cmdline');
   if (!forms.some((form) => isDeepStrictEqual(argv, form))) return false;
   const { uid, mode, file } = imageStat();
-  return file && uid === 0 && (mode & 0o022) === 0 && !openFiles().some((path) => beneath(path, launchRoot) || beneath(path, root));
+  return file && uid === 0 && (mode & 0o022) === 0 && !openFiles.some((path) => beneath(path, launchRoot) || beneath(path, root));
 }
 
 // The terminal holding the root as `{ address, reason? }`, or undefined. A `settling` job is settled, and holds nothing,
@@ -3303,14 +3305,15 @@ function passiveCodexHelper(process, { launchRoot, root, program }) {
 // worktree; otherwise it holds with the reason. A settled job's `timers` entry holds nothing while every live process of
 // that terminal runs exactly the timer's argv in the job's worktree. Settlement is read on Linux only.
 // A settling Codex job may also keep, exactly at the root it was launched at, Codex itself and its passive helpers; both
-// samples must agree on them, and its proof is rechecked after the second.
+// samples must agree on them, and its proof is rechecked after the second. None of its processes, wherever it works, may
+// have open one of `changedPaths`, the absolute paths the update changes in the root.
 // A sandboxed child of a settling Claude job, whose working folder reads `EACCES` (non-dumpable) or `/proc/<pid>/fdinfo` that no
 // longer resolves (Chromium's sandbox), counts as inside its worktree when every parent up to the terminal works there or is
 // itself such a child, the job is one of `enrolledJobs` and the root has no job worktree; with that chain it otherwise holds
 // with its PID and errno.
-/** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void, settling?: Map<string, { worktree: string, mark: string, codex?: SettlingCodex }>, timers?: Map<string, { job: string, argv: string[] }>, enrolledJobs?: Set<string> }} options
+/** @param {{ ops: ManualProcessOps, terminals: PosixTerminal[], folders: string[], platform: NodeJS.Platform, coordinatorPid: number, scope: PosixScope, currentScope: () => PosixScope, enterStage: (stage: string) => void, settling?: Map<string, { worktree: string, mark: string, codex?: SettlingCodex }>, timers?: Map<string, { job: string, argv: string[] }>, enrolledJobs?: Set<string>, changedPaths: Set<string> }} options
  * @returns {{ address: string, reason?: string } | undefined} */
-function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage, settling = new Map(), timers = new Map(), enrolledJobs = new Set() }) {
+function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordinatorPid, scope, currentScope, enterStage, changedPaths, settling = new Map(), timers = new Map(), enrolledJobs = new Set() }) {
   const linux = platform === 'linux';
   const groups = scope.groups.filter(({ terminal }) => Number(terminal.pid) !== coordinatorPid);
   const pidOf = (address) => {
@@ -3430,14 +3433,23 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     // The processes a settling Codex job may keep at its launch root.
     /** @type {Set<string>} */
     const rooted = new Set();
+    // The processes of a settling Codex job with a changed file open. Linux ends a deleted file's link with ` (deleted)`.
+    /** @type {Set<string>} */
+    const holdingChanged = new Set();
     for (const group of groups) {
       const codex = settlingPids.get(group.terminal.pid)?.codex;
       if (!codex) continue;
       const members = judged(group);
       for (const { pid, ppid } of members) {
+        const files = attributed(pid, () => {
+          const { openFiles } = handle(pid);
+          if (!openFiles) throw new Error();
+          return openFiles();
+        });
+        if (files.some((path) => changedPaths.has(path) || changedPaths.has(path.replace(/ \(deleted\)$/u, '')))) holdingChanged.add(pid);
         if (directories.get(pid) !== codex.launchRoot) continue;
         if (pid === group.terminal.pid || (ppid === group.terminal.pid && !members.some((member) => member.ppid === pid)
-          && attributed(pid, () => passiveCodexHelper(handle(pid), codex)))) rooted.add(pid);
+          && attributed(pid, () => passiveCodexHelper(handle(pid), files, codex)))) rooted.add(pid);
       }
     }
     const launches = new Map();
@@ -3455,7 +3467,7 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
       const timer = timerPids.get(terminal.pid);
       if (timer) commands.set(terminal.pid, live(members).every(({ pid }) => attributed(pid, () => isDeepStrictEqual(linuxProcessFields(handle(pid), 'cmdline'), timer.argv))));
     }
-    return { idle, directories, exceptions, rooted, launches, bound, commands };
+    return { idle, directories, exceptions, rooted, holdingChanged, launches, bound, commands };
   };
 
   try {
@@ -3533,7 +3545,8 @@ function posixManualWorktreeHolder({ ops, terminals, folders, platform, coordina
     if (sandboxHold) return sandboxHold;
     const within = (pid, worktree) => {
       const folder = manualDirectory(worktree);
-      return judged(groupOf(pid)).every((member) => accepted.has(member.pid) || second.rooted.has(member.pid) || beneath(/** @type {string} */ (second.directories.get(member.pid)), folder));
+      return judged(groupOf(pid)).every((member) => !second.holdingChanged.has(member.pid)
+        && (accepted.has(member.pid) || second.rooted.has(member.pid) || beneath(/** @type {string} */ (second.directories.get(member.pid)), folder)));
     };
     const { held, exempt } = settledJobs(settlingPids, { bound: (pid) => second.bound.get(pid) === true, within: (pid, { worktree }) => within(pid, worktree) });
     if (held) return held;
@@ -3601,7 +3614,7 @@ async function provenCodexJob({ native, address, card, worktree, mark, space, ro
     reverify();
     if (!isDeepStrictEqual(readBinding(), binding)) throw new Error();
     verifyWitness();
-  } } };
+  }, ...(binding.version === 2 && { recheckPlacement: (liveHc) => checkedCodexPlacement(binding, { herdrApp, hc: liveHc }) }) } };
 }
 
 // Unlike cap accounting, a blocked or stopped-but-running job still uses its project. A running job is `held` with the
@@ -3774,6 +3787,7 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
 }
 
 const HOME_PROJECT_LIST = '.agents/home-projects.json';
+const PRODUCT_STOP_GATE = 'scripts/gates/stop';
 // The home side of the coordinator a project's jobs run under: its cleanup, which also holds RESUMED_LABELS.
 export const HOME_COORDINATOR_CONTRACT = 'scripts/lib/herdr-cleanup.mjs';
 
@@ -3843,8 +3857,8 @@ export function deliveryLaneHold(lane, laneChanged) {
 
 // The drain a root owes before it moves from `localOid` to `fetchedOid`, read through `git` bound to that root, which
 // follow-main and start share. `pendingDrain(records)` judges the root's job records `{ pins, unpinned, invalid }`: the
-// shared-contract drain of each pinned version and, for a change from local main, of every other record, each coordinated
-// project's job and the delivery lane; then the home drain, which holds while a job is live or retained of a project
+// shared-contract drain of each pinned version and, for a change from local main, of every Codex pin, every unpinned
+// record, each coordinated project's job and the delivery lane; then the home drain, which holds while a job is live or retained of a project
 // either list coordinates where the home coordinator contract changes, or of a project whose coordinated entry the
 // project list adds, removes or changes in an identity field. It returns undefined
 // where nothing is owed, else `{ code, reason }`: 7 holds, 1 where the decision cannot be read. `gitDir`, `localChanges`,
@@ -3869,7 +3883,8 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
   const laneHold = () => deliveryLaneHold(lane, localChanges.includes(DELIVERY_LANE_CONTRACT));
   // A pinned job runs its own commit's contracts, so its runtime's are compared from that commit; every other record, a
   // coordinated project's job and the delivery lane run the root's, so they hold only a change of either runtime's from
-  // local main. A project's Codex job under a home also holds a change of the Codex contracts from local main.
+  // local main. A pinned Codex job also holds a change of the Codex contracts from local main, even where its pin equals
+  // fetched main.
   /** @param {{ pins: JobPins, unpinned?: string, invalid?: string }} records */
   const contractDrain = async ({ pins, unpinned, invalid }) => {
     if (invalid) return { code: 1, reason: `${invalid}.` };
@@ -3883,10 +3898,8 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     }
     localChanges ??= contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid, runtimes: ['claude', 'codex'] });
     if (!localChanges.length) return undefined;
-    if (ownerGit !== git) {
-      const codex = [...pins].find(([, { runtime }]) => runtime === 'codex');
-      if (codex && contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid, runtimes: ['codex'] }).length) return pinHold(codex[0]);
-    }
+    const codex = [...pins].find(([, { runtime }]) => runtime === 'codex');
+    if (codex && contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid, runtimes: ['codex'] }).length) return pinHold(codex[0]);
     const holder = unpinned ?? (await projectJob(listAt(localOid)))?.address;
     if (holder) return pinHold(holder);
     lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform }, verified });
@@ -4032,12 +4045,16 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const holdProject = (name, { address, reason }) => hold(`a live job of project ${name} is running in terminal ${address}${reason ? `: ${reason}` : ''}.`);
       const drain = rootDrain({ root, git, ownerGit, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid });
       // A settling job's version must declare that its code supports a root that moves under it, and a Codex job's also that
-      // its hooks run from its own stored copy and not from that root.
+      // its hooks run from its own stored copy and not from that root. Its Stop hook still runs the product gate of the root
+      // it was launched at, so a change of that file holds that root.
       const settlementHold = (settling) => {
         try {
           for (const [address, { commit, codex }] of settling) {
             const capabilities = pinCapabilities({ cwd: drain.ownerGitDir(), commit });
             if (!capabilities.has(SETTLED_ROOT_ADVANCE) || (codex && !capabilities.has(CODEX_HOOK_DISPATCH))) return holdJob({ address, reason: PREDATES_SETTLEMENT });
+            if (codex?.launchRoot === root && !isDeepStrictEqual(treeEntry(git, localOid, PRODUCT_STOP_GATE), treeEntry(git, fetchedOid, PRODUCT_STOP_GATE))) {
+              return holdJob({ address, reason: `the update changes ${PRODUCT_STOP_GATE}, which its Stop hook runs from this root` });
+            }
           }
           return undefined;
         } catch (error) {
@@ -4155,6 +4172,14 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         } else if (folders.length || settling.size) {
           if ((platform !== 'linux' && platform !== 'darwin')
             || !local.some(({ address }) => address === coordinator.address)) throw new Error();
+          /** @type {Set<string>} */
+          let changedPaths = new Set();
+          if ([...settling.values()].some(({ codex }) => codex)) {
+            stage = 'changed files';
+            const canonicalRoot = manualDirectory(root);
+            changedPaths = new Set(git(['diff', '--name-only', '-z', '--no-renames', localOid, fetchedOid]).split('\0')
+              .filter(Boolean).map((path) => posixPath.join(canonicalRoot, path)));
+          }
           stage = 'Herdr server list';
           const holders = await posixHolders(hc);
           const options = { ops: manualProcessOps, terminals: local, holders, coordinatorPid: coordinator.pid, platform };
@@ -4172,10 +4197,13 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             stage = 'Herdr server list';
             if (!isDeepStrictEqual(holders, await posixHolders(hc))) throw new Error();
           }
-          const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; },
+          const holder = posixManualWorktreeHolder({ ...options, folders, scope, currentScope, enterStage: (next) => { stage = next; }, changedPaths,
             settling, timers, enrolledJobs: new Set(currentProjects.flatMap((activity) => [...activity.settling.keys()])) });
           if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
           if (holder) return platform === 'darwin' ? hold('a live worktree holder is running.') : holdTerminal(holder.address);
+          // Herdr's listing is an asynchronous command, which the synchronous recheck inside the observation cannot await.
+          stage = 'Codex job recheck';
+          for (const { codex } of settling.values()) await codex?.recheckPlacement?.(hc);
         }
       } catch (error) {
         return terminalUnavailable(error);
