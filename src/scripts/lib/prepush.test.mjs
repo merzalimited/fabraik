@@ -369,6 +369,18 @@ test('pre-push refuses missing npm without applicable lint evidence', () => {
   });
 });
 
+test('a fixture command that stalls fails at its limit and names itself and what it was running', { skip: process.platform === 'win32' ? 'Windows has no process groups or ps to name the stalled program' : false }, () => {
+  withFixture({ timeout: 2000 }, ({ nativeRoot, run }) => {
+    // The odd duration identifies this sleep in the process list.
+    executable(join(dirname(nativeRoot), 'bin', 'npm'), `#!/bin/sh\nexec "${commandPath('sleep')}" 20.614\n`);
+    assert.throws(() => run(), (error) => {
+      const { message } = /** @type {Error} */ (error);
+      assert.ok(message.includes(HOOK) && message.includes('sleep 20.614'), message);
+      return true;
+    });
+  });
+});
+
 test('ANTI-REGRESSION: pre-push names a missing install before lint', async (t) => {
   for (const npm of [true, false]) {
     await t.test(npm ? 'npm available' : 'npm absent', () => {
