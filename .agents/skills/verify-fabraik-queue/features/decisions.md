@@ -85,6 +85,10 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   header does not count it. Send an answer on another merge: "Unresolved delivery failure" stands first in the rail under every
   project, with "the queue refused it" and none of the words sent. Capture as `<slice>-decisions-delivery-failure`, then press
   Dismiss and see it go.
+- Scrolling by keys, on a card whose text is longer than its column: Tab to the card's text, the stop after the rail's
+  cards. It takes the `foreground` outline. Press Page Down (`wtype -k Next`), End (`wtype -k End`) and Home
+  (`wtype -k Home`): the text moves on by most of a screen, to its last line and back to its first, and the outline stays
+  whole. Capture as `<slice>-decisions-text-keys`. Then press `j`: the next card shows, at the top of its text.
 - Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. What Tab, `j` and `k`
   reach is scrolled into view, and after Put aside, Clear or a proof tab the next `j` or `k` still moves the rail.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
@@ -203,9 +207,12 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     note is under it. Press the third thumbnail: it takes the `accent` outline and is shown large, and the note reads "What to
     look at: not recorded". Capture as `<slice>-decisions-proof-screenshots`.
   - Before & after: the pair's label over its two screenshots, side by side. Capture as `<slice>-decisions-proof-pairs`.
-  - Test log: the decision card's check lines, then the receipts, wrapped. Capture as `<slice>-decisions-proof-log`.
+  - Test log: the decision card's check lines, then the receipts, wrapped. Capture as `<slice>-decisions-proof-log`. Tab to the
+    log, the stop after the tabs, and press Page Down, End and Home: it moves on, to its last line and back to its top.
   - Diff: the file summary, then the change, coloured by line and not wrapped. Wheel down and sideways: both move it. The part
-    cut short says how many lines show. Capture as `<slice>-decisions-proof-diff`.
+    cut short says how many lines show. Capture as `<slice>-decisions-proof-diff`. Tab to the diff and press Page Down, End,
+    Home and Right (`wtype -k Right`): it moves on, to its last line, back to its first, then sideways, and its outline stays
+    whole.
   - Select another card and come back: the tab is Screenshots and the first screenshot shows. A card with no merge draws the
     same four tabs, each reading "This card has no saved proof".
   - With the reader's `proof` made to fail, Test log and Diff each give the cause beside "Try again". A hidden tab, a blank
@@ -214,9 +221,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   - It opens over the whole window at that screenshot, on Fit, with the screenshot whole. Capture as
     `<slice>-decisions-lightbox-fit`. Press the right arrow key past the last screenshot: it wraps to the first.
   - Press "100%" on one larger than the window: it is drawn at its own size and the wheel moves it both ways. Capture as
-    `<slice>-decisions-lightbox-full`.
-  - Tab moves through "Fit", "100%", the "Previous screenshot" and "Next screenshot" arrows and the "Esc" close control
-    and wraps, and never leaves the Lightbox.
+    `<slice>-decisions-lightbox-full`. Tab to the picture, the stop after "Esc": it takes the `foreground` outline. Press Page
+    Down, End, Home and Right: the picture moves on, to its foot, back to its top, then sideways, and the same screenshot
+    shows. Tab once more to "Fit" and press Right: the next screenshot shows, at its top left.
+  - Tab moves through "Fit", "100%", the "Previous screenshot" and "Next screenshot" arrows, the "Esc" close control
+    and, at 100%, the picture, and wraps, and never leaves the Lightbox.
   - Press Escape once: Decisions is still open, and the screenshot pressed has the `foreground` outline. Press Enter: the
     Lightbox opens again. Press Escape twice, a second apart: the Lightbox closes, then Decisions. An Escape that closes both
     at once, or a second one that does nothing, fails the proof.

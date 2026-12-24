@@ -46,7 +46,7 @@
 // the state pressed, and for off the terminal list, and shows what off did to its job's marker question; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
 // `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "lightbox", shots, at }` is the
 // Lightbox, the dialog a press on any screenshot opens: the screenshots of one card or report, one at a time, fitted or at their own size, stepped
-// by its arrows and the left and right keys. It reads nothing, checks each path again, keeps Tab and Shift+Tab on its own controls, and
+// by its arrows and, but from a picture at its own size, which they scroll, the left and right keys. It reads nothing, checks each path again, keeps Tab and Shift+Tab on its own controls, and
 // Esc closes it alone. One opened with `{ view: "settings" }` draws the
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
@@ -940,6 +940,8 @@ const shotsOf = (merge) => (merge.visual === "none" ? [] : merge.screenshots.map
 const isPair = (pair) => isRecord(pair) && isText(pair.label) && Number.isInteger(pair.before) && Number.isInteger(pair.after);
 // A screenshot `width` wide, or, before its column is measured, as wide as what holds it.
 const sizedShot = (width) => (picture) => (width === null ? picture.w_full() : picture.w(width));
+// The place at the top left of a text that scrolls.
+const TOP = { x: 0, y: 0 };
 // An area of a fixed height that scrolls both ways: Herdr's `overflow_scrollbar()` does not scroll down.
 const scrollBoth = (id) => v_flex().id(id).size_full().items_start().overflow_scroll();
 
@@ -1936,11 +1938,6 @@ export default class Queue extends View {
     // The view's scroll handle, which the Settings column and the Decisions project list track, brings a row into view: Herdr's scroll does not follow the
     // keyboard, so a row asks for itself when Tab moves it.
     this.scroll = ScrollHandle.new();
-    // The five Decisions areas that hold controls and scroll, each with a handle of its own, since a handle brings only a
-    // direct child of its area into view; and `shown`, which `showTop` keeps for the reading column, the footer and the
-    // proof: what the area showed when last drawn, null where it was not drawn.
-    /** @type {Record<string, { scroll: Handle, shown: string | null }>} */
-    this.areas = Object.fromEntries(["rail", "reading", "footer", "proof", "merged"].map((name) => [name, { scroll: ScrollHandle.new(), shown: null }]));
     // The key of the rail card that j or k selected and the next draw brings into view, or null.
     /** @type {string | null} */
     this.railSought = null;
@@ -1952,6 +1949,14 @@ export default class Queue extends View {
     /** @type {Handle | null} */
     this.shortcutFocus = null;
     this.focusHandle = cx.focus_handle();
+    // The areas that scroll in Decisions, and the Lightbox's picture at 100%, each with a handle of its own, since a handle
+    // brings only a direct child of its area into view; `shown`, which `showTop` keeps for all but the rail and the merged
+    // rows: what the area showed when last drawn, null where it was not drawn; and, for the four that `scrollFrame` draws, the
+    // focus handle of the frame and the place of its marker, `at`.
+    const area = (/** @type {Handle} */ focus) => ({ scroll: ScrollHandle.new(), shown: null, focus, at: TOP });
+    const framed = () => area(cx.focus_handle());
+    /** @type {Record<string, { scroll: Handle, shown: string | null, focus: Handle, at: { x: number, y: number } }>} */
+    this.areas = { rail: area(null), reading: framed(), footer: area(null), proof: framed(), merged: area(null), diff: framed(), picture: framed() };
     // The handles of the Decisions project select's control and list, made here so that the control is a Tab stop before
     // its first press. Null in another view.
     /** @type {{ trigger: Handle, list: Handle } | null} */
@@ -3483,13 +3488,43 @@ export default class Queue extends View {
       .w_full().flex_none().when(index > 0 && apart !== undefined, apart).on_action(REVEAL, this.revealRow(scroll, index)).child(part)));
   }
 
-  // Asks for the top of the Decisions area `name` where it shows another thing than when last drawn, since its handle keeps
-  // its place from one to the next; `shown` is null where the area is not drawn. Called once its content is built, so that a
-  // draw that fails changes nothing.
+  // `area`, the text that scrolls by the handle of the area `name` and holds `count` children, in a frame that is a Tab stop
+  // named `label`. Herdr cannot scroll by an amount, so the frame's keys place a marker, the text's last child, at the edge
+  // the view should reach and scroll to it; Left and Right are taken only where the text also scrolls `sideways`. The frame
+  // holds the outline, since one on the text would scroll away with it. `shown` is what `showTop` is told once the draw ends:
+  // where it is another thing than when last drawn, the marker is at the top from this draw on.
+  scrollFrame(t, name, { label, shown, count, sideways = false }, area) {
+    const text = this.areas[name];
+    const { scroll, focus } = text;
+    const at = text.shown === shown ? text.at : TOP;
+    // Where the marker goes for a move of `step` along one axis: the last pixel to come into view forward, the first back.
+    const edge = (offset, view, content, step) => (step > 0 ? Math.min(offset + view + step, content) - 1 : Math.max(offset + step, 0));
+    const onKey = ({ key, modifiers }, cx) => {
+      if (!focus.is_focused() || modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift) return;
+      const [offset, view, content] = [scroll.offset(), scroll.viewport_size(), scroll.content_size()];
+      const page = view.height * 0.9;
+      const down = { pagedown: page, pageup: -page, down: 40, up: -40, end: Infinity, home: -Infinity }[key];
+      const across = sideways ? { right: 40, left: -40 }[key] : undefined;
+      if (down !== undefined) text.at = { x: offset.x, y: edge(offset.y, view.height, content.height, down) };
+      else if (across !== undefined) text.at = { x: edge(offset.x, view.width, content.width, across), y: offset.y };
+      else return;
+      scroll.scroll_to_item(count);
+      cx.stop_propagation();
+      cx.notify();
+    };
+    return v_flex().id(`fabraik-queue-frame-${name}`).w_full().flex_1().min_h(0).role("region").accessibility_label(label)
+      .track_focus(focus).tab_stop(true).border_1().border_color(t.canvas).focus((s) => s.border_color(t.foreground)).on_key_down(onKey)
+      .child(area.relative().child(div().absolute().left(at.x).top(at.y).w(1).h(1)));
+  }
+
+  // Asks for the top of the area `name` where it shows another thing than when last drawn, since its handle keeps its place
+  // from one to the next, and puts its marker back there; `shown` is null where the area is not drawn. Called once its
+  // content is built, so that a draw that fails changes nothing.
   showTop(name, shown) {
     const area = this.areas[name];
     if (area.shown === shown) return;
     area.shown = shown;
+    area.at = TOP;
     if (shown !== null) area.scroll.scroll_to_item(0);
   }
 
@@ -3603,6 +3638,7 @@ export default class Queue extends View {
   // card of the rail and k the one before, stopping at each end, with no modifier held; none of them acts while an input holds
   // the keyboard, where it is typed text, while the project list is open, or while the sheet is open, which keeps every key
   // from the view beneath. The Lightbox has its own keys: Esc, which goes no further, and left and right.
+  // A text or picture that scrolls takes its own keys first, in `scrollFrame`.
   keyDown({ key, modifiers }, cx) {
     if (this.view === "lightbox") {
       if (key === "escape") {
@@ -3722,8 +3758,7 @@ export default class Queue extends View {
     const before = this.cachedItems();
     const shown = this.selectedItem(before);
     const place = this.railCards(before)[0].indexOf(shown);
-    const drawnVersion = (item) => `${versioned(item)} ${proofVersion(this.proofMerge(item))}`;
-    const was = shown === undefined ? undefined : drawnVersion(shown);
+    const was = shown === undefined ? undefined : this.drawnVersion(shown);
     change();
     const items = this.cachedItems();
     const [waiting, parked] = this.railCards(items);
@@ -3731,7 +3766,7 @@ export default class Queue extends View {
     else {
       const kept = [...waiting, ...parked].find((item) => item.key === shown.key);
       this.selected = (kept ?? waiting[place] ?? waiting.at(-1))?.key ?? null;
-      if (kept === undefined || drawnVersion(kept) !== was) this.takeKeyboard();
+      if (kept === undefined || this.drawnVersion(kept) !== was) this.takeKeyboard();
     }
   }
 
@@ -4177,16 +4212,19 @@ export default class Queue extends View {
         ...(proved ? mergeBlocks(t, merge) : detail.length > 0 ? [["detail", readingBlock(t, null, detail)]] : []),
         ...(asked.length > 0 ? [["question", readingBlock(t, null, asked)]] : []),
       ];
+      const version = this.drawnVersion(item);
+      const text = this.scrollArea(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).pb(16).gap(14), "reading", reading);
       const card = h_flex().w_full().flex_1().min_h(0).items_stretch().overflow_hidden()
         .child(column(42, 300).border_r(1).border_color(t.border)
-          .child(this.scrollArea(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).pb(16).gap(14), "reading", reading))
+          .child(this.scrollFrame(t, "reading", { label: "Card text", shown: version, count: reading.length }, text))
           .when(responses.length > 0, (el) => el.child(this.scrollArea(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scroll()
             .px(16).pb(11).gap(8).bg(t.surface).border_t(1).border_color(t.border), "footer", [["top", div().h(3)], ...responses]))))
         .child(column(58, 360).children(this.proofPane(t, item, this.proofMerge(item))));
-      const { tab } = /** @type {Proof} */ (this.proof);
-      this.showTop("reading", item.key);
+      const { tab, read } = /** @type {Proof} */ (this.proof);
+      this.showTop("reading", version);
       this.showTop("footer", responses.length > 0 ? item.key : null);
-      this.showTop("proof", tab === "diff" ? null : `${item.key} ${tab}`);
+      this.showTop("proof", tab === "diff" ? null : this.drawnProof(item));
+      this.showTop("diff", tab === "diff" && read?.diff?.runs ? this.drawnProof(item) : null);
       return card;
     } catch (error) {
       return div().px(18).py(16).child(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
@@ -4197,6 +4235,16 @@ export default class Queue extends View {
   proofMerge(item) {
     if (item.category === "merge") return item;
     return showsMerge(item) || standsForMerge(item) ? this.savedMerge(item) : undefined;
+  }
+
+  // The version of `item` that its card draws: its own and that of the merge whose proof it draws.
+  drawnVersion(item) {
+    return `${versioned(item)} ${proofVersion(this.proofMerge(item))}`;
+  }
+
+  // What the Proof Viewer shows of `item`: its drawn version and the current tab.
+  drawnProof(item) {
+    return `${this.drawnVersion(item)} ${/** @type {Proof} */ (this.proof).tab}`;
   }
 
   // The Proof Viewer of `item`, whose saved proof is `merge`'s: its tab bar, then the current tab, which scrolls. Every card
@@ -4215,17 +4263,21 @@ export default class Queue extends View {
         cx.notify();
       })).flex_none().h(28).px(10).rounded(5);
     const content = this.proofContent(t, item, merge);
+    // The diff scrolls inside its own area, both ways. Another tab's first part makes up, with the gap after it, the area's
+    // top padding, and measures the width its parts have.
+    const scrolled = () => {
+      const parts = [
+        ["top", div().w_full().h(2).on_size_change(({ width }, cx) => { if (width !== this.proofWidth) { this.proofWidth = width; cx.notify(); } })],
+        ...content,
+      ];
+      const area = this.scrollArea(v_flex().id(`fabraik-queue-proof-${proof.tab}:${item.key}:scroll`).flex_1().min_h(0).overflow_y_scrollbar()
+        .px(16).pb(14).gap(12).text_size(13), "proof", parts);
+      return proof.tab === "log" ? this.scrollFrame(t, "proof", { label: "Test log", shown: this.drawnProof(item), count: parts.length }, area) : area;
+    };
     return [
       h_flex().flex_none().h(40).px(14).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).children([...PROOF_TABS].map(tab)),
-      // The diff scrolls inside its own area, both ways. Another tab's first part makes up, with the gap after it, the area's
-      // top padding, and measures the width its parts have.
       v_flex().id(`fabraik-queue-proof:${item.key}`).flex_1().min_h(0).child(proof.tab === "diff"
-        ? v_flex().w_full().flex_1().min_h(0).px(16).py(14).gap(12).text_size(13).children(content.map(([, part]) => part))
-        : this.scrollArea(v_flex().id(`fabraik-queue-proof-${proof.tab}:${item.key}:scroll`).flex_1().min_h(0).overflow_y_scrollbar()
-          .px(16).pb(14).gap(12).text_size(13), "proof", [
-          ["top", div().w_full().h(2).on_size_change(({ width }, cx) => { if (width !== this.proofWidth) { this.proofWidth = width; cx.notify(); } })],
-          ...content,
-        ])),
+        ? v_flex().w_full().flex_1().min_h(0).px(16).py(14).gap(12).text_size(13).children(content.map(([, part]) => part)) : scrolled()),
     ];
   }
 
@@ -4242,8 +4294,9 @@ export default class Queue extends View {
         ...this.proofPart(t, item, merge, subject, "receipts", ({ text }) => evidence(text).w_full().min_w(0))];
     }
     const colours = { added: ink(t, t.done), removed: ink(t, t.blocked), hunk: ink(t, t.accent), plain: t.muted };
-    return this.proofPart(t, item, merge, subject, "diff", ({ runs }) => div().w_full().flex_1().min_h(0)
-      .child(scrollBoth(`fabraik-queue-proof-diff:${item.key}:scroll`)
+    return this.proofPart(t, item, merge, subject, "diff", ({ runs }) => this.scrollFrame(t, "diff",
+      { label: "Diff", shown: this.drawnProof(item), count: runs.length, sideways: true },
+      scrollBoth(`fabraik-queue-proof-diff:${item.key}:scroll`).p(4).track_scroll(this.areas.diff.scroll)
         .children(runs.map(({ role, text }) => evidence(text).flex_none().whitespace_nowrap().text_color(colours[role])))));
   }
 
@@ -4391,7 +4444,7 @@ export default class Queue extends View {
   }
 
   // The Lightbox over the view's root `page`, inside its Tab trap: its toolbar, then one screenshot. Fit holds
-  // it to the measured box, which never enlarges it; 100% sets no size, so it is drawn at its own and scrolls.
+  // it to the measured box, which never enlarges it; 100% sets no size, so it is drawn at its own and scrolls in its frame.
   lightboxView(page, t) {
     const { shots, at, fit, box } = this.lightbox;
     const zoom = zoomOf();
@@ -4403,8 +4456,12 @@ export default class Queue extends View {
       (_event, cx) => this.stepShot(by, cx), single).flex_none().w(32).h(32).px(0).border_color(t.muted)
       .accessibility_label(`${name} screenshot`).tooltip(`${name} screenshot`);
     const whole = (picture) => (box === null ? picture.max_w("100%").max_h("100%") : picture.max_w(box.width / zoom).max_h(box.height / zoom));
-    const stage = (picture) => (fit ? h_flex().size_full().items_center().justify_center().overflow_hidden().child(whole(picture))
-      : scrollBoth(`${LIGHTBOX_ID}shot-${at}`).child(picture));
+    // The picture's holder, which gives it its name for a screen reader; at 100% it stands inside the area that scrolls.
+    const named = (holder) => holder.role("image").accessibility_label(shot.label);
+    const stage = (picture) => (fit
+      ? named(div().size_full()).child(h_flex().size_full().items_center().justify_center().overflow_hidden().child(whole(picture)))
+      : this.scrollFrame(t, "picture", { label: shot.label, shown: String(at), count: 1, sideways: true },
+        scrollBoth(`${LIGHTBOX_ID}shot-${at}`).track_scroll(this.areas.picture.scroll).child(named(div().flex_none()).child(picture))));
     page.bg(t.canvas)
       .child(h_flex().flex_none().h(44).px(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().child(shot === undefined ? "Screenshot" : `Screenshot ${at + 1} of ${shots.length}`))
@@ -4418,7 +4475,8 @@ export default class Queue extends View {
           cx.notify();
         })
         .child(shot === undefined ? problemLine(t, SHOT_REFUSED).p(16)
-          : div().size_full().role("image").accessibility_label(shot.label).child(stage(image(shot.path).flex_none()))));
+          : stage(image(shot.path).flex_none())));
+    this.showTop("picture", fit || shot === undefined ? null : String(at));
     return this.trapsTab(v_flex().id(`${LIGHTBOX_ID}trap`).size_full(), LIGHTBOX_CONTEXT, LIGHTBOX_NEXT, LIGHTBOX_PREV)
       .child(page).child(this.trapStop(`${LIGHTBOX_ID}end`));
   }

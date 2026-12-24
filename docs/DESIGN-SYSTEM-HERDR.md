@@ -433,11 +433,16 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - "Fit" and "100%" are a two-part switch, each part 28 high in a `muted` outline, 4 apart. The current one is on `selected`,
   and its accessible name ends ", current size".
 - The arrows are 32 square with a 16 chevron, in a `muted` outline, named "Previous screenshot" and "Next screenshot" in
-  their tooltips too. They wrap at each end and are off with one screenshot. The left and right keys do the same.
+  their tooltips too. They wrap at each end and are off with one screenshot. The left and right keys do the same, except
+  while the picture at 100% holds the keyboard.
 - The close control is the shared one with a `muted` outline. Esc and the control close the Lightbox alone.
-- Tab and Shift+Tab wrap inside the Lightbox, from Fit to its last control, and never reach the view beneath.
+- Tab and Shift+Tab wrap inside the Lightbox, from Fit to its last stop, the close control or the picture at 100%, and never
+  reach the view beneath.
 - It opens on Fit, which sets only the greatest width and height, so it never enlarges a screenshot. 100% sets no size, so any
   saved format is drawn at its own, in an area that scrolls both ways. Moving to another screenshot keeps the choice.
+- The picture at 100% is a Tab stop that scrolls by the keys and in the outline of
+  [the Diff](DESIGN-SYSTEM-VIEWS.md#component-patterns), a region with the screenshot's label as its name. Another screenshot, or
+  100% chosen again, starts at its top left. On Fit there is no such stop.
 - Herdr does not give the keyboard back to the view beneath a closed dialog. The press that opens the Lightbox starts a
   150 ms watch for its close, which ends with it or with the view, and gives the keyboard to the control pressed, or to the
   open sheet or the view where that control is gone.
@@ -447,7 +452,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 #### Monospace evidence
 
 - Test receipts and a diff are Herdr's monospace face at 11.5, drawn as plain text: never Markdown, an image or a link.
-- Receipts wrap. A diff does not: it scrolls both ways in an area of a fixed height.
+- Receipts wrap. A diff does not: it scrolls both ways in an area of a fixed height. In the Proof Viewer the
+  keyboard scrolls both, as [the Decisions view](DESIGN-SYSTEM-VIEWS.md#component-patterns) says.
 - In a diff an added line is the text shade of `done`, a removed line that of `blocked` and an "@@" line that of `accent`.
   Every other line is `muted`, Git's file summary and file headers included. The line's own "+" or "-" says the same
   without colour.

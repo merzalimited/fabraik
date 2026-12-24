@@ -114,6 +114,10 @@ The proof has four tabs, and each says so where something was not recorded or co
 Press any screenshot in Decisions, the Inbox, a side sheet or a merge report to open it over the whole window. There, Fit shows it
 whole and 100% shows it at its own size, the arrows and the left and right keys move between screenshots, and Esc returns you to where you were.
 
+Long text scrolls from the keyboard too. Press Tab until the card's text, the Test log, the Diff or a screenshot at 100% has
+the outline, then use Page Down, Page Up, Home, End and the up and down arrows. In the Diff and a screenshot, the left and right
+arrows move it sideways, so press Tab again before you use them to change screenshot.
+
 In Decisions, `j` and `k` move the selection. A list at the
 top of the rail filters it to one project. The count in the header stays that of every project. A merge and the question its job asks you about it
 are one card. Decisions, Floor and Board each read the tracker on their own. One

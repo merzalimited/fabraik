@@ -82,8 +82,8 @@ too where the saved queue recorded it. The header adds no motion.
 | Role | Use |
 |---|---|
 | `surface` | View background; the rail's, the response footer's, the Merged today bar's and the close control's background; an outlined Show me first control's fill at rest; the count pill's ground; the Proof Viewer's tab bar, its tabs at rest and the bar over its screenshot |
-| `canvas` | The ground of the reading and proof columns and of the empty block; the note box's, the close control's keycap's and a parked row's background |
-| `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, the current proof tab, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the label of a Show me first card's Put aside; the outline of a focused control, link or rail row and of the project select's highlighted row, a check in the project select |
+| `canvas` | The ground of the reading and proof columns and of the empty block; the note box's, the close control's keycap's and a parked row's background; the outline at rest of the card's text, the Test log and the Diff |
+| `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, the current proof tab, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the label of a Show me first card's Put aside; the outline of a focused control, link or rail row, of the card's text, the Test log or the Diff with the keyboard, and of the project select's highlighted row, a check in the project select |
 | `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, a proof tab at rest, a proof line saying what is not recorded, being read or cut short, the names over a pair, a thumbnail's caption, an unchanged line of a diff, the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons and of the current view button; the outline of an outlined answer control, a Show me first card's included, of Undo, of Clear, of a pull request link, of a proof tab, of a screenshot, of Enlarge and of the proof's Try again; an answer box's outline at rest; the reading column's reference, wait time, block labels and lines saying what is not recorded or not linked; a Show me first card's footer lines; the Merged today bar's references, row times, read time and "+<n>", its name where no merge is listed, and the outline of its name, chips and rows |
 | `dim` | A disabled control, Send and the Board button included, the Merged today bar's name apart; the read time, and the middle dots between the three counts |
 | `raised` | Background of a reading block, a rail row at rest, the rail's switch, the project select, the empty block and a Merged today chip |
@@ -115,6 +115,7 @@ The tolerated literals are the spacing, the sizes and the widths.
   - a reading block's 13 at the sides, 11 above and below and 5 between its lines;
   - the footer's 16 at the sides, 11 above and below and 8 between its parts, with 7 between its buttons;
   - the proof column's 16 at the sides, 14 above and below and 12 between its parts;
+  - 4 around the Diff's text, inside its outline;
   - the proof tab bar's 14 at its sides and 8 between its tabs, and a tab's 10 at its sides;
   - 12 around the screenshot shown, a thumbnail's 6 padding and 4 over its caption, and 8 between thumbnails and between
     the two sides of a pair;
@@ -280,15 +281,24 @@ row's title 1.35.
   and changes no count, chip or row. While a sheet is open the bar's controls take no press and no Tab.
 - A problem line starts with its label: "Problem:" for the queue's own problems, and the panel's labels for a failed
   Refresh or Clear press. Each sits above the rail and the pane.
-- Tab moves through the header, the switch, the project select, the delivery failures, the rail's cards, the pull request
-  links, the footer's buttons, the note box, the proof tabs, the current tab's controls and the Merged today bar, in that
-  order, and wraps.
+- Tab moves through the header, the switch, the project select, the delivery failures, the rail's cards, the card's text, its
+  pull request links, the footer's buttons, the note box, the proof tabs, the Test log or the Diff where one shows, the current
+  tab's controls and the Merged today bar, in that order, and wraps.
+- The card's text, the Test log and the Diff are Tab stops that scroll from the keyboard, regions named "Card text", "Test
+  log" and "Diff" for a screen reader. Each stands in a 1 outline, `canvas` at rest and `foreground` with the keyboard.
+  With no modifier held, Page Down and Page Up move the text by 90 percent of the height on screen, Down and Up by 40, and End
+  and Home to its ends; in the Diff, Right and Left move it sideways by 40. Every other key acts as it does elsewhere in
+  the view, and so does every key while a control inside the text holds the keyboard. Screenshots, Before & after and a diff
+  being read or not read have no such stop.
+- A press on such a text outlines it as Tab does, since Herdr does not tell the two apart. Where a text gets shorter while the
+  same card shows, as when the window widens, blank space can stay below it until the next key or card.
 - What the keyboard reaches is brought into view, since Herdr's scroll does not follow it. Tab and Shift-Tab scroll the
   rail, the reading column, the footer, the proof tab or the open merged rows to the part that holds the focused control, and
   `j` and `k` scroll the rail to the card they select. Each rail label, card and receipt, each reading block, each footer
   line, each part of a proof tab and each merged row is a direct child of its area, which is all Herdr can scroll to. Another
-  card starts at the top of its text, footer and proof, and another tab at the top of its proof; a read or a redraw of the
-  same card and tab keeps the place.
+  card starts at the top of its text, footer and proof, a new version of the card or of the merge whose proof it draws at the
+  top of its text and proof, and another tab at the top of its proof; a read or a redraw of the same version and tab keeps
+  the place.
 - The view takes the keyboard as a press starts that disables or removes its own control: an answer, a retro choice, a release,
   Request changes, Put aside, a Dismiss, an Undo, Clear, by its button or `c`, or the proof's Try again. It takes it again
   when the shown card gives way to another through `j`, `k`, a command that ends or a read, when a read shows a new version
