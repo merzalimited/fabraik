@@ -26,6 +26,12 @@ Update prints the release's decisions, writes the verified shared files, prints 
 adopt and exits with a code that
 [Results and recovery](#results-and-recovery) explains.
 
+A Home set up by `init --home` holds only a lock and runs no update job. Move it with
+[Update a Home](INSTALL-INIT-REFERENCE.md#update-a-home), which replaces no shared file, writes no manifest and commits
+the new lock itself. The release it starts from is the `tag` in its committed `fabraik-lock.json`, so read the notes of
+each release published after that one first. [What you can adopt](#what-you-can-adopt) covers a Home too. The other
+sections describe a repository with an installed workflow, except where that page sends you to one.
+
 ## Herdr machines and the queue panel
 
 Read this before the update where the repository has the Herdr add-on on. On every Herdr machine, answer no approval
@@ -89,6 +95,8 @@ its context limit. Start the card in a fresh session.
    Exit 0 means every category is healthy, and [Read the report](INSTALL-CHECK.md#read-the-report) explains any
    finding. Then commit the update with your settings and deliver it, as
    [Results and recovery](#results-and-recovery) says.
+
+The rest of this section describes the update of an installed workflow.
 
 Update verifies the installed release from its recorded canonical repository and the new release from the distribution.
 A private-to-public update needs access to the original private release, including **Contents: read** and **Attestations: read**
@@ -252,9 +260,11 @@ establishes.
 ## What you can adopt
 
 After exit 0 to a different release, update prints what each release it crossed offers: the packs, optional settings
-and standards rules that release declares as adoptable in its notes. It finds the installed release and the new one in
-the canonical repository's release catalog, in publication order with prereleases included, and loads and verifies
-each release published between them, up to ten. Each release prints under its own tag, in that order:
+and standards rules it declares as adoptable in its notes, and the superseded policies, retired checks and improved
+starter files it names there. An update in a Home prints the same lines once it has activated the release. It finds the
+installed release and the new one in the canonical repository's release catalog, in publication order with prereleases
+included, and loads and verifies each release published between them, up to ten. Each release prints under its own tag,
+in that order:
 
 | Line | Meaning |
 |---|---|
@@ -273,11 +283,18 @@ in the update pull request body as
 [Release update in an adopting repository](../src/.agents/skills/resume/references/release-update.md) says, even where the
 job's installed copy of that reference does not yet say so.
 
-Nothing is filed or applied for you. Each entry's `Applies where` sentence says whether it fits this repository. To
-adopt one, ask for a job, which applies it through its existing route: a pack through
-[Add packs to an existing install](INSTALL-SETUP.md#add-packs-to-an-existing-install), a setting through its
-activation route in [the settings reference](INSTALL-SETTINGS-REFERENCE.md), and a standards rule through the
-[`fabraik-setup` skill](../src/.agents/skills/fabraik-setup/SKILL.md), asking it to revise the confirmed text.
+The command files and applies nothing. In a repository that runs jobs, the session that delivers the update compares
+each optional entry with what the repository holds and files a `Backlog` card for each one that applies, as [Reconcile
+adoption notices](../src/.agents/skills/resume/references/release-update.md#reconcile-adoption-notices) says. It never
+edits your documents for one. An update job run from a Home lists those entries in its pull request and files no card,
+so open a session in the project to file or decline them. A Home that holds only a lock runs no jobs, so there the lines
+are yours to read. A step a release requires is not an optional entry: it keeps the timing and approval this guide or
+the release notes give it. To adopt an entry, pick its card. To decline it, say so, and the session records that on the
+card and closes it. The card's job applies an entry through its existing route: a pack through [Add packs to an existing
+install](INSTALL-SETUP.md#add-packs-to-an-existing-install), a setting through its activation route in [the settings
+reference](INSTALL-SETTINGS-REFERENCE.md), and a change to your own documents, such as a standards rule, superseded
+policy or starter file, through the [`fabraik-setup` skill](../src/.agents/skills/fabraik-setup/SKILL.md), asking it to
+revise the confirmed text. A change that loosens a GitHub ruleset waits for your explicit sign-off.
 
 ## Settings chosen at install
 

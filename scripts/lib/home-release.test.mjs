@@ -54,10 +54,10 @@ const RELEASES = `https://api.github.com/repos/${CANONICAL}/releases`;
 
 // A synthetic release from hand-written files: its payload, metadata, digest, cache folder name and the folders its
 // files sit in.
-function release({ tag, id, assetId, commit, publishedAt, files }) {
+function release({ tag, id, assetId, commit, publishedAt, files, decisions = ['Keep customer files.'], adoptable = /** @type {string[] | undefined} */ (undefined) }) {
   const entries = files.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
   const payload = JSON.stringify({
-    format: 1, tag, renderer: 1, decisions: ['Keep customer files.'], requiredSettings: [],
+    format: adoptable === undefined ? 1 : 2, tag, renderer: 1, decisions, requiredSettings: [], ...(adoptable === undefined ? {} : { adoptable }),
     manifest: { canonical: CANONICAL, entries },
     files: files.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') })),
   });
@@ -76,10 +76,12 @@ const T1 = release({ tag: TAG, id: ID, assetId: ASSET_ID, commit: COMMIT, publis
 const T2 = release({
   tag: 'v1.6.0', id: 43, assetId: 430, commit: '2'.repeat(40), publishedAt: '2026-02-01T00:00:00Z',
   files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release two\n' }, FILES[2], { path: '.claude/agents/builder.md', bytes: '---\nname: builder\nmodel: opus\n---\n' }],
+  adoptable: ['Standards rule: release two.'],
 });
 const T3 = release({
   tag: 'v1.5.0', id: 42, assetId: 420, commit: '3'.repeat(40), publishedAt: '2026-03-01T00:00:00Z',
   files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release three\n' }, FILES[2]],
+  decisions: ['Choose release three.'], adoptable: ['Retired check: "three"\nlines.'],
 });
 // The hold's releases ship both contract files an activation is judged by: DELIVERY_LANE_CONTRACT (workflow-pin.mjs) and
 // HOME_COORDINATOR_CONTRACT (coordinator.mjs). Against HOLD_BASE, each of the next two changes one contract alone and the
@@ -124,8 +126,9 @@ function lockText(fields = {}) {
 const lockFor = (locked) => lockText({ tag: `"${locked.tag}"`, commit: `"${locked.commit}"`, id: String(locked.id), assetId: String(locked.assetId), digest: `"${locked.digest}"` });
 
 // The releases served the way GitHub serves them: attestation through `exec`, metadata, assets and the one catalog
-// page through fetch. `metadata` and `asset` replace T1's; `catalog` lists the releases the catalog page holds.
-function serve(t, { metadata = METADATA, asset = payload, catalog = [T1, T2, T3] } = {}) {
+// page through fetch. `metadata` and `asset` replace T1's; `catalog` lists the releases the catalog page holds, and
+// `onCatalog` runs when that page is requested, before the reply.
+function serve(t, { metadata = METADATA, asset = payload, catalog = [T1, T2, T3], onCatalog = async () => {} } = {}) {
   const others = [T2, T3, HOLD_BASE, LANE_ONLY, COORDINATOR_ONLY, NEITHER];
   t.mock.method(globalThis, 'fetch', async (input) => {
     const url = String(input);
@@ -135,7 +138,10 @@ function serve(t, { metadata = METADATA, asset = payload, catalog = [T1, T2, T3]
       if (url === `${RELEASES}/tags/${other.tag}`) return new Response(other.metadata);
       if (url === `${RELEASES}/assets/${other.assetId}`) return new Response(other.payload);
     }
-    if (url === `${RELEASES}?per_page=100&page=1`) return new Response(`[${catalog.map((listed) => listed.metadata).join(',')}]`);
+    if (url === `${RELEASES}?per_page=100&page=1`) {
+      await onCatalog();
+      return new Response(`[${catalog.map((listed) => listed.metadata).join(',')}]`);
+    }
     throw new Error(`unexpected fetch ${url}`);
   });
   return (args) => {
@@ -256,6 +262,7 @@ function snapshot(root) {
 
 const reply = (result) => `exit ${result.status}\n${result.text}`;
 const lineWith = (result, prefix) => result.lines.find((line) => line.startsWith(prefix));
+const linesWith = (result, prefix) => result.lines.filter((line) => line.startsWith(prefix));
 
 // The PATH that puts a stand-in for a Git older than 2.45 before `path`: it rejects --no-lazy-fetch as such a Git does,
 // drops GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git found on `path`. POSIX only.
@@ -1988,6 +1995,10 @@ test("ANTI-REGRESSION: home update rolls back through update <older tag>, reusin
 
   const back = await homeUpdate(fx, TAG, exec);
   assert.equal(back.status, 0, reply(back));
+  assert.deepEqual(linesWith(back, 'adopt:'), [
+    'adopt: unavailable ("release v1.4.0 was published before the installed release v1.6.0"); read the notes of each release in between',
+    'adopt: v1.4.0: none (release predates the list)',
+  ], reply(back));
   assert.equal(git('rev-parse', 'HEAD^'), activated, 'the rollback is not one commit on the branch');
   assert.equal(git('diff', '--name-only', 'HEAD^', 'HEAD'), LOCK);
   assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T1).trim());
@@ -2061,7 +2072,14 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
   };
 
   await t.test('the delivery-lane contract changed alone holds while a live job remains', async (st) => {
-    await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live' }), LANE_ONLY, 7);
+    const home = coordinatedHome(st, { locked: HOLD_BASE, job: 'live' });
+    const held = await refused(home, LANE_ONLY, 7);
+    assert.deepEqual(linesWith(held, 'decision: '), ['decision: "Keep customer files."'], reply(held));
+    assert.deepEqual(linesWith(held, 'adopt:'), [], reply(held));
+    // The held update leaves its release active, so the same Home shows the already-at-target case.
+    const current = await refused(home, HOLD_BASE, 3);
+    assert.deepEqual(linesWith(current, 'decision:'), [], reply(current));
+    assert.deepEqual(linesWith(current, 'adopt:'), [], reply(current));
   });
 
   await t.test('the home coordinator contract changed alone holds while a live job remains', async (st) => {
@@ -2181,6 +2199,49 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
   await t.test('a corrupt committed project list exits 4', async (st) => {
     await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live', list: '{ "projects": [\n' }), LANE_ONLY, 4);
   });
+});
+
+// new behaviour
+test("ANTI-REGRESSION: home update prints the target's decisions before activation and each crossed release's adopt lines after it", async (t) => {
+  const exec = serve(t);
+  const fx = updatable(t);
+  const git = homeGit(fx);
+  const c0 = git('rev-parse', 'HEAD');
+  const headAtDecision = [];
+  const result = await homeUpdate(fx, T3.tag, exec, (line) => {
+    if (line.startsWith('decision: ')) headAtDecision.push(git('rev-parse', 'HEAD'));
+  });
+  assert.equal(result.status, 0, reply(result));
+  assert.deepEqual(linesWith(result, 'decision: '), ['decision: "Choose release three."'], reply(result));
+  assert.deepEqual(headAtDecision, [c0], 'the decision printed after the activation commit');
+  const adopted = ['adopt: v1.6.0: "Standards rule: release two."', 'adopt: v1.5.0: "Retired check: \\"three\\"\\nlines."'];
+  assert.deepEqual(result.lines.slice(-2), adopted, reply(result));
+  assert.deepEqual(linesWith(result, 'adopt: '), adopted, reply(result));
+});
+
+// new behaviour
+test('ANTI-REGRESSION: home update reads the adopt list only after the delivery lanes unlock, and a failed read keeps exit 0', { skip: UNLOCKED_LANE }, async (t) => {
+  let lane;
+  // Whether the test itself could take the lane's delivery lock, once for each time the catalog was read.
+  const unlocked = [];
+  const exec = serve(t, {
+    onCatalog: async () => {
+      const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
+      unlocked.push(lock !== undefined);
+      lock?.release();
+      throw new Error('the catalog is down');
+    },
+  });
+  const { fx, lockRoot, runners } = coordinatedHome(t, { locked: HOLD_BASE });
+  lane = join(lockRoot, DELIVERY_LOCK_LEAF);
+  const result = await homeUpdate(fx, LANE_ONLY.tag, exec, undefined, runners);
+  assert.deepEqual(unlocked, [true], `the adopt list was not read once with the delivery lock free: ${reply(result)}`);
+  assert.equal(result.status, 0, reply(result));
+  assert.equal(homeGit(fx)('show', `HEAD:${LOCK}`), lockFor(LANE_ONLY).trim());
+  assert.deepEqual(linesWith(result, 'adopt:'), [
+    'adopt: unavailable ("the release catalog of merzalimited/fabraik could not be read"); read the notes of each release in between',
+    'adopt: v2.1.0: none (release predates the list)',
+  ], reply(result));
 });
 
 // docs preview: the product is a Git repository inside the Home, and the preview folder sits beside the release cache.

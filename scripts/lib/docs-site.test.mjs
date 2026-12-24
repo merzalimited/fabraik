@@ -1891,6 +1891,20 @@ test('the release notes template has one title and keeps the note it copies in a
   assert.equal(copied.filter((node) => node.type === 'heading' && node.depth === 1).length, 1, 'the copied note keeps one title of its own');
 });
 
+test('the release notes template lists exactly the six adoptable kinds', () => {
+  const { children } = markdownTree('docs/RELEASE-NOTES-TEMPLATE.md');
+  const tables = children.flatMap((node) => {
+    const first = node.type === 'table' ? node.children[0].children[0].children[0] : undefined;
+    return node.type === 'table' && first?.type === 'text' && first.value === 'Kind' ? [node] : [];
+  });
+
+  assert.equal(tables.length, 1, 'the template has one table of adoptable kinds, headed `Kind`');
+  // Each row's whole first cell: a kind is one code span, and any other content shows as its node type.
+  const kinds = tables[0].children.slice(1).map((row) => row.children[0].children.map((node) => (node.type === 'inlineCode' ? node.value : node.type)));
+
+  assert.deepEqual(kinds, [['Pack'], ['Setting'], ['Standards rule'], ['Superseded policy'], ['Retired check'], ['Starter file']]);
+});
+
 test('every Operations manual and the edited records end with a list of links', async () => {
   const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/WEEKLY-RETRO'];
   const pages = [...operations, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);

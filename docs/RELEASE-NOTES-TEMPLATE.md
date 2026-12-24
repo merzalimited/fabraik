@@ -23,7 +23,20 @@ Each `decisions` entry is one line of plain text with no Markdown link syntax; a
 - Update: remain on the current release or choose this explicit tag after reviewing its compatibility and decisions; retain the original baseline where `--from` is needed.
 - Migration: only the steps this release adds to or changes in an update from the previous release, in order, each with the check that confirms it, or `none`; for every other step give the bare URL of docs/INSTALL-UPDATE.md or of the earlier release's notes at this release's tag instead of restating their recipe.
 
-Each `adoptable` entry is one pack, optional setting or standards rule this release adds or strengthens since the previous release, on one line. Start it with its kind, `Pack`, `Setting` or `Standards rule`, then a colon and its name. Then say when it applies in plain repository terms, in a sentence starting `Applies where`, and why it helps, in a sentence starting `Helps by`. End with `Held in` and `Apply it through`, each with a link. After `Held in`, link the file and heading that hold it at this tag's address, `https://github.com/{{CANONICAL_REPOSITORY}}/blob/{{TAG}}/` followed by its path and heading anchor, so the link shows the text this release shipped. After `Apply it through`, link the existing route that applies it, at this tag's address. Link rule text rather than copying it, so each rule keeps one home; quote text only where no file in this tag holds it. Where the release adds nothing, write `[]`.
+Each `adoptable` entry is one line naming one thing an adopter may want to change since the previous release. Start it with its kind from this table, then a colon and its name.
+
+| Kind | Use it for |
+|---|---|
+| `Pack` | A pack this release adds or strengthens |
+| `Setting` | An optional setting this release adds or strengthens |
+| `Standards rule` | A standards rule this release adds or strengthens |
+| `Superseded policy` | A rule an adopter's own documents may still hold that this release's guidance replaces |
+| `Retired check` | A test, check or run an adopter may still require that this release no longer asks for |
+| `Starter file` | A starter document this release improves, which an existing install does not receive |
+
+Give a superseded policy or retired check its own entry even where a `Standards rule` entry replaces it, and have its `Applies where` sentence describe the old rule as an adopter's document would state it. A step an adopter must take to update belongs under Migration, not here.
+
+Then say when it applies in plain repository terms, in a sentence starting `Applies where`, and why it helps, in a sentence starting `Helps by`. End with `Held in` and `Apply it through`, each with a link. After `Held in`, link the file and heading that hold it at this tag's address, `https://github.com/{{CANONICAL_REPOSITORY}}/blob/{{TAG}}/` followed by its path and heading anchor, so the link shows the text this release shipped. After `Apply it through`, link the existing route that applies it, at this tag's address. Link rule text rather than copying it, so each rule keeps one home; quote text only where no file in this tag holds it. Where the release has nothing of any kind, write `[]`.
 
 Use a real preparation date in `YYYY-MM-DD` form. Record unavailable evidence and its next action explicitly.
 The file in the tagged checkout is the fixed notes record. See

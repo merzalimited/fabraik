@@ -250,13 +250,19 @@ branch, a failure exits 4 and says what to do.
 1. It requires a branch, a Git identity and no installed manifest. The lock committed at `HEAD`, its staged entry and the
    lock in the checkout must agree.
 2. It verifies the active release: its lock and its cache folder. A damaged selection refuses the update.
-3. It verifies the target release as an install does, builds its cache folder, or reuses one that verifies, and checks
-   the Home's seat overrides against it. A cache folder is never altered or removed, so every earlier release stays
-   resolvable.
+3. It verifies the target release as an install does and prints its decisions as `decision:` lines. It then builds its
+   cache folder, or reuses one that verifies, and checks the Home's seat overrides against it. A cache folder is never
+   altered or removed, so every earlier release stays resolvable.
 4. It decides the hold, below.
 5. It commits the new lock alone, as a child of the commit it started from, and moves the branch only if the branch is
    still at that commit. No hook runs, and no product repository gets a commit.
 6. It brings the staged entry and the lock in the checkout to the new lock, then checks them against the commit.
+
+After exit 0 it prints the `adopt:` lines of each release it crossed, as
+[What you can adopt](INSTALL-UPDATE.md#what-you-can-adopt) describes, once no delivery lock is held. A release list it
+cannot read prints `adopt: unavailable` and leaves the exit at 0. A held update prints the decisions and no `adopt:`
+line, an update already at the target prints neither, and a rollback prints `adopt: unavailable` with the older
+release's own lines. After exit 4 with the branch moved, read the release notes instead.
 
 Without a tag, the update takes the newest release by publication time, with the release identifier breaking ties.
 Prereleases that are eligible count, and the version number is not compared. The command prints
