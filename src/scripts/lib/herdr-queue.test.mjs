@@ -22,7 +22,7 @@ import { FORMAT } from './owner-queue.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, RELEASE, sha256, releaseReceipt, writePanelFiles, temporaryFolder, temporaryHome, releasedHome, collectorDocument,
   terminal, terminalList, NO_TERMINALS, PULLS_REPOSITORY, pullUrl, pullDoc, MERGE_SHA, reportDocument, fnv1a32, keptNameOf, ENROLLED, ENROLLED_CARD,
   HOME_OWN_TITLE, ENROLLED_TITLE, PRODUCT_TITLE, OTHER_TITLE, homeRoute, recordingReader, loadPanel, textOf, buttonsIn, DECISIONS, blockedAt,
-  writeAsk, askFolder, askIdOf, menuItem, codexAnswerCommand } from './herdr-queue-fixtures.mjs';
+  writeAsk, askFolder, askIdOf, menuItem, codexAnswerCommand, DELIVER_VERSION, MENU_START } from './herdr-queue-fixtures.mjs';
 
 const merge = (sha, at) => ({ sha, at, subject: `merge ${sha}` });
 
@@ -1821,6 +1821,183 @@ test('show-first off answers no marker question it cannot answer alone, and says
     observed.push({ scene, status: ran.run.status, marks: ran.marks, last: scene === 'an unreadable ask' && printed?.startsWith(PREFIX) ? PREFIX : printed,
       answered: ran.answer(ask) });
     expected.push({ scene, status: 0, marks: MARKER_WRITTEN, last: last(`${ran.repository}#5`), answered: undefined });
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// The version a release names: the head and the saved files' identity the panel drew.
+const RELEASED = DELIVER_VERSION;
+const RELEASE_ARGS = ['show-first', '--card=5', '--state=off', `--head=${RELEASED.head}`, `--identity=${RELEASED.identity}`];
+// A Home listing one repository whose stand-in reader records each run's arguments, writes the ask `replacing`, where
+// given, as the job asking again during the write, and ends with status `exit`; `asks` are written as `markerScene`
+// writes them. `run(...operands)` is the real `show-first <key> off` with `operands` after the state.
+/** @param {import('node:test').TestContext} t @param {Parameters<typeof writeAsk>[2][]} asks @param {{ exit?: number, replacing?: Parameters<typeof writeAsk>[2] }} [reader] */
+function releaseScene(t, asks, { exit = 0, replacing } = {}) {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  const record = join(repository, 'releases.jsonl');
+  const { home } = releasedHome(t, [repository]);
+  for (const { at, n, fields = {}, files } of asks) writeAsk(home, at, n, { fields: { repository, card: '5', questions: [MARKER], ...fields }, files });
+  const again = replacing && {
+    folder: askFolder(home, replacing.at, askIdOf(replacing.n)),
+    text: JSON.stringify({ format: 1, id: askIdOf(replacing.n), terminal: replacing.at, pid: process.pid, worktree: '/jobs/job-857', repository, card: '5', kind: 'question',
+      toolName: 'AskUserQuestion', questions: [MARKER], askedAt: MENU_START + replacing.n * 1000, version: RELEASED }),
+  };
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'), [
+    "import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';",
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)) + '\\n');`,
+    again ? `mkdirSync(${JSON.stringify(again.folder)}, { recursive: true });\nwriteFileSync(${JSON.stringify(join(again.folder, 'ask.json'))}, ${JSON.stringify(again.text)});` : '',
+    exit === 0 ? "process.stdout.write('owner-queue: card 5: show-me-first off written\\n');"
+      : `process.stderr.write(${JSON.stringify(exit === 1 ? 'owner-queue: card 5 changed while Show me first was being turned off, so it was put back on: refresh the queue\n' : 'owner-queue: stand-in failure\n')});\nprocess.exitCode = ${exit};`,
+    '',
+  ].join('\n'));
+  const run = (terminals, ...operands) => spawnSync(process.execPath, [QUEUE, 'show-first', `${repository}#5`, 'off', terminals, ...operands, '--home', home], { encoding: 'utf8' });
+  const ran = () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const written = [...asks, ...(replacing ? [replacing] : [])];
+  // The asks holding a queued answer, as `<terminal>/<number>`.
+  const answered = () => written.filter(({ at, n }) => existsSync(join(askFolder(home, at, askIdOf(n)), 'answer.json'))).map(({ at, n }) => `${at}/${n}`);
+  return { home, repository, run, ran, answered };
+}
+
+// new behaviour: card #414 claim 4.2. The exits, lines and answers are the plan's "Every way a versioned release ends"
+// table and its finder rules, from criterion 3 "version-fenced" and Owner answer C.
+test('show-first off with the version shown removes the marker then answers the drawn marker question alone, and one it cannot answer refuses before any write', async (t) => {
+  const OTHER = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
+  const TERMINALS = blockedAt('t1', 't2', 't3');
+  const at = (fields = {}) => ({ ...CURRENT, fields: { version: RELEASED, ...fields } });
+  const OTHER_CARD = { at: 't2', n: 3, fields: { card: '6' } };
+  const drawn = (n = CURRENT.n) => ['t1', askIdOf(n)];
+  const answeredLine = { is: `wake: answered t1/${askIdOf(2)}` };
+  // A refusal's words are the finder's cause, so only that the command itself refused is fixed.
+  const refusal = { starts: 'queue: ' };
+  const notTold = { starts: 'wake: not answered: ' };
+  const leftOff = { ends: 'card 5: show-me-first left off' };
+  const unconfirmed = { ends: 'card 5: show-me-first not confirmed' };
+  const putBack = { ends: 'card 5 changed while Show me first was being turned off, so it was put back on: refresh the queue' };
+  // Each row: the asks and the question the panel drew, then the exit, the last line, whether the reader ran and which
+  // ask holds an answer.
+  const rows = [
+    { row: 'the drawn question at the shown version', asks: [at(), OTHER_CARD], named: drawn(), code: 0, line: answeredLine, wrote: true, answers: ['t1/2'] },
+    { row: 'the drawn question records no version', asks: [CURRENT], named: drawn(), code: 0, line: answeredLine, wrote: true, answers: ['t1/2'] },
+    { row: 'no question named, one at the shown version', asks: [at()], code: 0, line: answeredLine, wrote: true, answers: ['t1/2'] },
+    { row: 'no question named, none waiting', asks: [OTHER_CARD], code: 0, line: { is: 'wake: none waiting' }, wrote: true, answers: [] },
+    { row: "another question in the drawn one's place", asks: [at()], named: drawn(1), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'the drawn question is missing', asks: [OTHER_CARD], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'an unread version', asks: [{ ...CURRENT, fields: { versionUnread: 'the worktree could not be read' } }], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded head that differs', asks: [at({ version: { ...RELEASED, head: '3'.repeat(40) } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded identity that differs', asks: [at({ version: { ...RELEASED, identity: '3'.repeat(40) } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'no question named, a recorded version that differs', asks: [at({ version: { ...RELEASED, head: '3'.repeat(40) } })], code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'no question named, one that records no version', asks: [CURRENT], code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'two questions compete', asks: [at(), { at: 't3', n: 4, fields: { version: RELEASED } }], code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a question asked with others', asks: [at({ questions: [MARKER, OTHER] })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'an unread terminal list', asks: [at()], named: drawn(), terminals: 'unread', code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'the question replaced during the write', asks: [at()], named: drawn(), replacing: { at: 't1', n: 5 }, code: 6, line: notTold, wrote: true, answers: [] },
+    { row: 'the marker put back', asks: [at()], named: drawn(), exit: 1, code: 1, line: putBack, wrote: true, answers: [] },
+    { row: 'the marker left off', asks: [at()], named: drawn(), exit: 7, code: 7, line: leftOff, wrote: true, answers: [] },
+    { row: 'the reader not confirming', asks: [at()], named: drawn(), exit: 8, code: 8, line: unconfirmed, wrote: true, answers: [] },
+    { row: 'the reader ending with another status', asks: [at()], named: drawn(), exit: 3, code: 8, line: unconfirmed, wrote: true, answers: [] },
+  ];
+  // `printed` as the row's expectation words it where it meets it, and as it is where it does not.
+  const worded = (line, printed = '') => {
+    const meets = line.is !== undefined ? printed === line.is : line.starts !== undefined ? printed.startsWith(line.starts) : printed.endsWith(line.ends);
+    return meets ? line : printed;
+  };
+  const observed = [];
+  const expected = [];
+  for (const { row, asks, named = [], terminals = TERMINALS, exit, replacing, code, line, wrote, answers } of rows) {
+    const scene = releaseScene(t, asks, { exit, replacing });
+    const run = scene.run(terminals, RELEASED.head, RELEASED.identity, ...named);
+    const printed = `${run.stdout}${run.stderr}`.split('\n').filter(Boolean).at(-1);
+    observed.push({ row, code: run.status, line: worded(line, printed), ran: scene.ran(), answers: scene.answered() });
+    expected.push({ row, code, line, ran: wrote ? [RELEASE_ARGS] : [], answers });
+  }
+
+  // A reader stopped before it ends is the one case no process can act out here: a freshly loaded queue module whose
+  // `execFile` ends the reader's run at once as a killed child, recording the deadline it was given.
+  const scene = releaseScene(t, [at()]);
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  t.mock.method(console, 'error', (line) => lines.push(line));
+  const realExecFile = childProcess.execFile;
+  const deadlines = [];
+  childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => Reflect.apply(realExecFile, undefined, args), {
+    [promisify.custom]: (file, argv, options) => {
+      if (!argv.includes('show-first')) return realExecFile[promisify.custom](file, argv, options);
+      deadlines.push(options.timeout);
+      return Promise.reject(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM', code: null, stderr: '' }));
+    },
+  })));
+  syncBuiltinESMExports();
+  t.after(() => {
+    childProcess.execFile = realExecFile;
+    syncBuiltinESMExports();
+  });
+  // @ts-expect-error the query string loads a fresh module instance, which the checker cannot resolve
+  const { main: stoppedQueueMain } = await import('../../.agents/herdr/fabraik-queue/queue.mjs?show-first-stopped');
+  const stopped = async (...version) => {
+    lines.length = 0;
+    deadlines.length = 0;
+    const code = await stoppedQueueMain(['show-first', `${scene.repository}#5`, 'off', TERMINALS, ...version, '--home', scene.home]);
+    return { code, printed: lines.at(-1), deadlines: [...deadlines], answers: scene.answered() };
+  };
+  const versioned = await stopped(RELEASED.head, RELEASED.identity, ...drawn());
+  observed.push({ row: 'the reader stopped', ...versioned, printed: worded(unconfirmed, versioned.printed) });
+  expected.push({ row: 'the reader stopped', code: 8, printed: unconfirmed, deadlines: [0], answers: [] });
+  observed.push({ row: 'the reader stopped without a version', ...await stopped() });
+  expected.push({ row: 'the reader stopped without a version', code: 1, printed: 'queue: the queue reader timed out after 120 s', deadlines: [120_000], answers: [] });
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #414 claim 4.3, the plan's command shape `show-first <key> off <terminals> [<head> <identity>
+// [<terminal> <askId>]]`.
+test('queue show-first takes a version whole and a question only with a version, and refuses any other shape before any reader runs', (t) => {
+  const { head, identity } = RELEASED;
+  const TERMINALS = blockedAt('t1');
+  const askId = askIdOf(2);
+  const scene = releaseScene(t, [{ ...CURRENT, fields: { version: RELEASED } }]);
+  const key = `${scene.repository}#5`;
+  const off = (...operands) => ['show-first', key, 'off', TERMINALS, ...operands];
+  const refused = [
+    off(head),
+    off(head, identity, 't1'),
+    off('t1', askId),
+    off(head, identity, 't1', askId, 'extra'),
+    off(head.slice(1), identity),
+    off(`${head}1`, identity),
+    off('A'.repeat(40), identity),
+    off(head, identity.slice(1)),
+    off(head, `${identity},`),
+    off(head, 'B'.repeat(40)),
+    off(head, identity, 't 1', askId),
+    off(head, identity, 't1', askId.slice(1)),
+    off(head, identity, 't1', 'A'.repeat(32)),
+    ['show-first', key, 'on', head, identity],
+    ['show-first', key, 'on', TERMINALS, head, identity],
+    ['show-first', key, 'on', head, identity, 't1', askId],
+  ];
+  const command = (args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', scene.home], { encoding: 'utf8' });
+  const observed = [];
+  const expected = [];
+  for (const args of refused) {
+    const run = command(args);
+    observed.push({ args, status: run.status, usage: run.stderr.startsWith('usage: node queue.mjs'), ran: scene.ran() });
+    expected.push({ args, status: 2, usage: true, ran: [] });
+  }
+  assert.deepEqual(scene.ran(), [], 'no refused shape ran the reader');
+  // The accepted shapes, each on its own Home so one's answer never changes another's waiting questions. An identity of
+  // two ids is well formed; no question waits there to differ from it.
+  const accepted = [
+    { shape: 'on', asks: [], args: (at) => ['show-first', at, 'on'] },
+    { shape: 'off without a version', asks: [], args: (at) => ['show-first', at, 'off', TERMINALS] },
+    { shape: 'off with a version of two ids', asks: [], args: (at) => ['show-first', at, 'off', TERMINALS, head, `${identity},${identity}`] },
+    { shape: 'off with a version and the drawn question', asks: [{ ...CURRENT, fields: { version: RELEASED } }],
+      args: (at) => ['show-first', at, 'off', TERMINALS, head, identity, 't1', askId] },
+  ];
+  for (const { shape, asks, args } of accepted) {
+    const each = releaseScene(t, asks);
+    const run = spawnSync(process.execPath, [QUEUE, ...args(`${each.repository}#5`), '--home', each.home], { encoding: 'utf8' });
+    observed.push({ shape, status: run.status, stderr: run.stderr, ran: each.ran().length });
+    expected.push({ shape, status: 0, stderr: '', ran: 1 });
   }
   assert.deepEqual(observed, expected);
 });

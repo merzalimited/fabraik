@@ -7,12 +7,14 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { NO_TERMINALS, pinnedRoot, writable } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
@@ -882,6 +884,7 @@ test('every open card of a fixed board carries its column, place, open blockers,
   assert.deepEqual(unversioned(document.board), {
     moves: true,
     places: true,
+    releases: true,
     pullsFrom: BOARD_SLUG,
     cards: [
       { card: 10, title: 'A plain ready card', column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, outcome: { text: 'Show the sheet from the right.', more: true }, showFirst: false, worktree: null },
@@ -1137,6 +1140,7 @@ test('a board read that recovered omitted cards carries no order and says why', 
   assert.deepEqual(unversioned(recovered.document.board), {
     moves: true,
     places: true,
+    releases: true,
     pullsFrom: BOARD_SLUG,
     cards: [
       { card: 10, title: 'A listed card', column: 'Ready', blockers: [], claim: null, waitsOn: null, outcome: null, showFirst: false, worktree: null },
@@ -1160,6 +1164,7 @@ test('a board whose worktrees could not be read explains why its waits are unrea
   assert.deepEqual(unversioned(document.board), {
     moves: true,
     places: true,
+    releases: true,
     pullsFrom: BOARD_SLUG,
     cards: [{ card: 8, title: 'A ready card', column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, outcome: null, showFirst: false }],
     waitsOnUnread: ['worktrees'],
@@ -2649,7 +2654,7 @@ test('ANTI-REGRESSION: Undo takes back park, keep and drop while the card is as 
 });
 
 // What the entry prints for any argument shape it refuses.
-const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
+const READER_USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
 
 test('ANTI-REGRESSION: Undo refuses a record the panel did not write and any other request shape, before any read', async () => {
   const hex = (digit) => digit.repeat(64);
@@ -3143,6 +3148,218 @@ test('the show-first command refuses any other argument shape with exit 2 before
     return { args, code, errors, logged };
   });
   assert.deepEqual(entered, shapes.map((args) => ({ args, code: 2, errors: [READER_USAGE], logged: [] })));
+});
+
+// A real repository whose job/7 worktree holds a clean saved write-up at its head, so the version a release names is
+// read from real git and real files: `head` and `identity` are that version, `gh` is card 7's board in Awaiting push
+// holding the marker, and `saveWriteUp` saves the write-up for the worktree's head at that time.
+function releaseRepository(t) {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-release-')));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const repository = join(folder, 'repository');
+  realGit(folder, 'init', '-q', '-b', 'main', repository);
+  realGit(repository, 'remote', 'add', 'origin', `https://github.com/${BOARD_SLUG}.git`);
+  mkdirSync(join(repository, '.agents'));
+  writeFileSync(join(repository, '.gitignore'), '.claude/worklog/\n');
+  writeFileSync(join(repository, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"waitForOwner":"when-needed"}');
+  realGit(repository, 'add', '--', '.gitignore', '.agents/factory-settings.json');
+  realGit(repository, 'commit', '-qm', 'settings');
+  realGit(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const worktree = join(folder, 'job-7');
+  realGit(repository, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
+  const head = realGit(worktree, 'rev-parse', 'HEAD');
+  const review = (at) => join(worktree, '.claude', 'worklog', `job_7-review-${at}`);
+  const saveWriteUp = (decision) => {
+    const at = realGit(worktree, 'rev-parse', 'HEAD');
+    mkdirSync(review(at), { recursive: true });
+    writeFileSync(join(review(at), 'body.md'), writeUp(decision, 'No visual change.'));
+    return join(review(at), 'body.md');
+  };
+  const decision = 'Card 7 ships the release.';
+  const identity = realGit(worktree, 'hash-object', '--no-filters', '--', saveWriteUp(decision));
+  const model = { login: 'owner', heads: {}, dirty: [], files: {}, cards: {
+    7: { title: 'A held merge', status: 'Awaiting push', body: 'Scope of card 7.', labels: ['show-me-first'],
+      comments: [comment(7, 3007, `Claim: ${hostname()}, Claude Code, 2026-11-02T09:00Z`)] },
+  } };
+  // The ways the job moves on from the released version: a new commit with the same saved files, the same head with
+  // another write-up, an untracked file, and no write-up at all.
+  const moves = {
+    head: () => {
+      realGit(worktree, 'commit', '-q', '--allow-empty', '-m', 'later');
+      saveWriteUp(decision);
+    },
+    writeUp: () => saveWriteUp('Card 7 ships another release.'),
+    dirty: () => writeFileSync(join(worktree, 'notes.md'), 'unsaved\n'),
+    gone: () => rmSync(review(head), { recursive: true }),
+    headAndColumn: () => {
+      moves.head();
+      model.cards[7].status = 'Backlog';
+    },
+  };
+  return { repository, head, identity, model, moves };
+}
+
+// `args` through the script's own `main` in the scene's repository, `gh` answered in process by the model: its exit, its
+// output lines, the label writes attempted in order, the label reads, the gh calls made and the card's labels after.
+// `beforeWrite` runs at the second repository read, the write's own, the queue read having made the first. `remove` and
+// `add` fail that label write, after it took effect (`landed`) or without it (`lost` for a timeout, `refused`), `during`
+// runs inside the removal, and `marker` answers the label read with a failure (`fails`) or with more labels to follow and
+// no marker among those given (`more`). Every fake throws at once.
+/** @param {ReturnType<typeof releaseRepository>} scene @param {string[]} args @param {{ beforeWrite?: () => void, during?: () => void, remove?: string, add?: string, marker?: string }} [faults] */
+async function releaseRun(scene, args, { beforeWrite, during, remove, add, marker } = {}) {
+  const gh = actExec(scene.model);
+  const writes = [];
+  let reads = 0;
+  let calls = 0;
+  let repositoryReads = 0;
+  const timeout = () => Object.assign(new Error('spawnSync gh ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  const answer = (ghArgs) => {
+    calls += 1;
+    const query = ghArgs.find((arg) => arg.startsWith('query=')) ?? '';
+    if (ghArgs[0] === 'repo' && ++repositoryReads === 2) beforeWrite?.();
+    if (query.includes('issue(number: $number)') && query.includes('labels(') && !query.includes('comments(')) {
+      reads += 1;
+      if (marker === 'fails') throw new Error('gh: HTTP 502');
+      const names = marker === 'more' ? [] : scene.model.cards[7].labels;
+      return JSON.stringify({ data: { repository: { id: 'R_act', issue: { number: 7, labels: { pageInfo: { hasNextPage: marker === 'more' }, nodes: names.map((name) => ({ name })) } } } } });
+    }
+    if (ghArgs[0] !== 'issue' || ghArgs[1] !== 'edit') return gh.exec(ghArgs);
+    const flag = ['--remove-label', '--add-label'].find((each) => isDeepStrictEqual(ghArgs, labelWrite(7, each).args));
+    writes.push(flag === '--remove-label' ? 'remove' : flag === '--add-label' ? 'add' : ghArgs.join(' '));
+    const fault = flag === '--add-label' ? add : remove;
+    if (flag === '--remove-label') during?.();
+    if (fault === 'lost') throw timeout();
+    if (fault === 'refused') throw new Error('gh: Resource not accessible (HTTP 403)');
+    const reply = gh.exec(ghArgs);
+    if (fault === 'landed') throw timeout();
+    return reply;
+  };
+  const FAKE = 'owner-queue-release-gh';
+  const realExecFileSync = childProcess.execFileSync;
+  const override = process.env.BOARD_TOOLKIT_GH;
+  const back = process.cwd();
+  const logged = [];
+  const errors = [];
+  childProcess.execFileSync = /** @type {typeof realExecFileSync} */ (/** @type {unknown} */ ((command, ...rest) => (
+    command === FAKE ? answer(rest[0]) : Reflect.apply(realExecFileSync, undefined, [command, ...rest]))));
+  syncBuiltinESMExports();
+  process.env.BOARD_TOOLKIT_GH = JSON.stringify([FAKE]);
+  process.chdir(scene.repository);
+  try {
+    const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) });
+    return { code, logged, errors, writes, reads, calls, labels: scene.model.cards[7].labels };
+  } finally {
+    process.chdir(back);
+    childProcess.execFileSync = realExecFileSync;
+    syncBuiltinESMExports();
+    if (override === undefined) delete process.env.BOARD_TOOLKIT_GH;
+    else process.env.BOARD_TOOLKIT_GH = override;
+  }
+}
+
+const releaseArgs = (scene, state = 'off') => ['show-first', '--card=7', `--state=${state}`, `--head=${scene.head}`, `--identity=${scene.identity}`];
+
+// new behaviour: card #414 claim 4.1. The exits, writes, reads and final markers are the plan's "Every way a versioned
+// release ends" and label read tables, from criterion 3 "version-fenced" and Owner answer C.
+test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the head or the write-up changed or the proof is missing, and puts the marker back where the job moved during the write', async (t) => {
+  const ON = ['show-me-first'];
+  const OFF = [];
+  const REFUSED = 'owner-queue: card 7 changed since the panel drew it: refresh the queue';
+  const PUT_BACK = 'owner-queue: card 7 changed while Show me first was being turned off, so it was put back on: refresh the queue';
+  const REMOVED = ['remove'];
+  const RESTORED = ['remove', 'add'];
+  // Each row: what happens, the fake's fault or the move it makes, and the exit, label writes, label reads, last line
+  // where the plan fixes one, and the marker the card holds after.
+  const rows = [
+    { row: 'the head moved before the queue read', before: 'head', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the write-up changed before the queue read', before: 'writeUp', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the worktree was dirtied before the queue read', before: 'dirty', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the write-up is missing', before: 'gone', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the head moved between the queue read and the write', beforeWrite: 'head', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the write-up changed between the queue read and the write', beforeWrite: 'writeUp', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the head moved during the write', during: 'head', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the write-up changed during the write', during: 'writeUp', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the worktree was dirtied during the write', during: 'dirty', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the read after the write failed', during: 'gone', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'the removal timed out after taking effect', remove: 'landed', code: 0, writes: REMOVED, reads: 1, labels: OFF },
+    { row: 'the removal timed out without taking effect', remove: 'lost', code: 8, writes: REMOVED, reads: 1, labels: ON },
+    { row: 'the removal was refused', remove: 'refused', code: 8, writes: REMOVED, reads: 1, labels: ON },
+    { row: 'the put-back timed out after taking effect', during: 'head', add: 'landed', code: 1, writes: RESTORED, reads: 1, last: PUT_BACK, labels: ON },
+    { row: 'the put-back timed out without taking effect', during: 'head', add: 'lost', code: 7, writes: RESTORED, reads: 1, labels: OFF },
+    { row: 'the put-back was refused', during: 'head', add: 'refused', code: 7, writes: RESTORED, reads: 1, labels: OFF },
+    { row: 'the removal landed and failed, and the label read failed', remove: 'landed', marker: 'fails', code: 8, writes: REMOVED, reads: 1, labels: OFF },
+    { row: 'the removal failed, and the label read failed', remove: 'lost', marker: 'fails', code: 8, writes: REMOVED, reads: 1, labels: ON },
+    { row: 'the removal failed, and the label read has more labels to follow', remove: 'lost', marker: 'more', code: 8, writes: REMOVED, reads: 1, labels: ON },
+    { row: 'the put-back failed, and the label read failed', during: 'head', add: 'lost', marker: 'fails', code: 8, writes: RESTORED, reads: 1, labels: OFF },
+    { row: 'the put-back failed, and the label read has more labels to follow', during: 'head', add: 'lost', marker: 'more', code: 8, writes: RESTORED, reads: 1, labels: OFF },
+    { row: 'the removal timed out after taking effect while the head moved', during: 'head', remove: 'landed', code: 1, writes: RESTORED, reads: 1, last: PUT_BACK, labels: ON },
+    { row: 'the head moved and the card left the four columns during the write', during: 'headAndColumn', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    { row: 'an unchanged release', code: 0, writes: REMOVED, reads: 0, labels: OFF },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { row, before, beforeWrite, during, remove, add, marker, ...outcome } of rows) {
+    const scene = releaseRepository(t);
+    if (before) scene.moves[before]();
+    let moved = false;
+    const move = (name) => name && (() => {
+      moved = true;
+      scene.moves[name]();
+    });
+    const ran = await releaseRun(scene, releaseArgs(scene), { beforeWrite: move(beforeWrite), during: move(during), remove, add, marker });
+    observed.push({ row, code: ran.code, writes: ran.writes, reads: ran.reads, labels: ran.labels, moved,
+      ...(outcome.last !== undefined && { last: ran.errors.at(-1) ?? ran.logged.at(-1) }) });
+    expected.push({ row, ...outcome, moved: Boolean(beforeWrite || during) });
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #414 claim 4.3, the plan's "Head and identity: both or neither; never with `on`. Head: 40
+// lowercase hex. Identity: comma-separated 40-hex ids."
+test('show-first takes a head and an identity together, only for off, and refuses any other shape before any read', async (t) => {
+  const HEAD = 'a'.repeat(40);
+  const ID = 'b'.repeat(40);
+  const base = ['show-first', '--card=7', '--state=off'];
+  const versioned = (head, identity, state = 'off') => ['show-first', '--card=7', `--state=${state}`, `--head=${head}`, `--identity=${identity}`];
+  const refused = [
+    [...base, `--head=${HEAD}`],
+    [...base, `--identity=${ID}`],
+    versioned(HEAD, ID, 'on'),
+    ['show-first', '--card=7', '--state=on', `--head=${HEAD}`],
+    versioned(HEAD.slice(1), ID),
+    versioned(`${HEAD}a`, ID),
+    versioned(HEAD.toUpperCase(), ID),
+    versioned('', ID),
+    versioned(HEAD, ''),
+    versioned(HEAD, ID.slice(1)),
+    versioned(HEAD, ID.toUpperCase()),
+    versioned(HEAD, `${ID},`),
+    versioned(HEAD, `${ID} ${ID}`),
+    [...versioned(HEAD, ID), 'extra'],
+  ];
+  const scene = releaseRepository(t);
+  const observed = [];
+  const expected = [];
+  for (const args of refused) {
+    const ran = await releaseRun(scene, args);
+    observed.push({ args, code: ran.code, calls: ran.calls, writes: ran.writes, usage: ran.errors.length === 1 && ran.errors[0].startsWith('usage: node scripts/owner-queue.mjs') });
+    expected.push({ args, code: 2, calls: 0, writes: [], usage: true });
+  }
+  // The accepted shapes: a version whole, of one or more ids, and either state without one. An identity of two ids is
+  // well formed and names another version than this one-file write-up, so it is refused after the reads, not as usage.
+  const accepted = [
+    { args: (at) => releaseArgs(at), code: 0, writes: ['remove'] },
+    { args: (at) => versioned(at.head, `${at.identity},${at.identity}`), code: 1, writes: [] },
+    { args: () => base, code: 0, writes: ['remove'] },
+    { args: () => ['show-first', '--card=7', '--state=on'], code: 0, writes: [] },
+  ];
+  for (const [at, { args, code, writes }] of accepted.entries()) {
+    const each = releaseRepository(t);
+    const ran = await releaseRun(each, args(each));
+    observed.push({ accepted: at, code: ran.code, writes: ran.writes });
+    expected.push({ accepted: at, code, writes });
+  }
+  assert.deepEqual(observed, expected);
 });
 
 // The fake `gh` the approve-deferral test reaches through BOARD_TOOLKIT_GH. It answers the open pull request read
