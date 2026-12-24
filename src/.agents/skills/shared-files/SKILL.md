@@ -25,9 +25,9 @@ licences, see [Vendored skills and libraries](#vendored-skills-and-libraries).
 ## Vendored skills and libraries
 
 Some skills come whole from other repositories. Each upstream repository has its own folder under `.agents/upstream/`, a
-verbatim copy kept with its licence. The canonical repository copies each such skill whole from that folder to its
-source under `src/`, never to an installed path. So you invoke a vendored skill by the same name, and reach it by the
-same path, as a first-party one. Fifteen skills come from upstream this way.
+verbatim copy kept with its licence. The canonical repository keeps that folder under `src/` and copies each such skill
+whole from it to the skill's source there, never to an installed path. So you invoke a vendored skill by the same name,
+and reach it by the same path, as a first-party one. Fifteen skills come from upstream this way.
 
 | Upstream repository | Commit | What it supplies | Kept in |
 |---|---|---|---|
@@ -36,7 +36,8 @@ same path, as a first-party one. Fifteen skills come from upstream this way.
 | anthropics/knowledge-work-plugins | 2d6f7e22dd25593f0f748010430ef86f19659735 | `accessibility-review`, from its `design/skills/accessibility-review/` folder, with the licence from that repository's root `LICENSE` | `.agents/upstream/anthropics-knowledge-work-plugins/` |
 | squirrelchat/smol-toml, version 1.9.1 from its npm package | None: taken from the package | The TOML parser's CommonJS build, `dist/index.cjs`, with its BSD-3-Clause `LICENSE`. The closeout cleanup helper loads it to read Codex's settings | `.agents/upstream/squirrelchat-smol-toml/` |
 
-Nobody edits a vendored copy. An upgrade replaces the upstream folder and each source copied from it whole.
+Nobody edits a vendored copy. An upgrade replaces the upstream folder and each source copied from it whole, all under
+`src/`.
 
 `create-verification-skill` is not vendored: it is first-party text adapted from pstack at the commit its credit line names, and it keeps that upstream's MIT licence in its own `LICENSE`.
 
@@ -87,8 +88,9 @@ staging or restoring and retrying; a refusal after a write is not a rollback pro
 After history replay (rebase or cherry-pick) or resolving a manifest conflict, verify the intended source bytes and
 modes, any retained root copy and fingerprint integrity; if recording did not run and fingerprints are stale, use the
 explicit recovery below and stage the resulting manifest with the sources and any retained root copy before continuing
-or committing. A replay that already committed a stale fingerprint is repaired as [the pull request
-route](../resume/references/deliver.md#the-pull-request-route) says.
+or committing. A replay that already committed a stale fingerprint is done again from the commit before it, recording
+the fingerprint while the source change is staged; [the pull request
+route](../resume/references/deliver.md#the-pull-request-route) gives the steps for a rebase.
 
 In the canonical repository, the recording command its Conventions table's `generated artifacts` row names remains
 explicit canonical recovery after the cause has been diagnosed and repaired, and the recording route for a canonical
