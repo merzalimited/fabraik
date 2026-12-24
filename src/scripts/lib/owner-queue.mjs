@@ -2,9 +2,10 @@
 // scripts/owner-queue.mjs, the one route by which a queue panel answer writes to a card, the one by which a merge answer
 // reaches the coordinator (`relayAnswer`), the one by which its Undo
 // takes a put-aside, accepted or rejected card back, the one by which its board moves a card, the one by which it sets
-// or removes a card's show-me-first marker, and `report`, the read of one merge's report, which the function's own
-// comment describes. `collect` writes nothing. The board reads through board-read.mjs, waiting through `pause` (a real
-// wait unless given) before each retry, `run(args)` runs git with
+// or removes a card's show-me-first marker, `report`, the read of one merge's report, and `versionProof`, the read of one
+// job version's test receipts and diff, which each function's own comment describes. `collect` writes nothing. The
+// board reads through board-read.mjs, waiting through `pause` (a real wait unless given) before each retry, `run(args)`
+// runs git with
 // the repository root as its working folder, `readFile`, `listFolder` and `fileTime` (a file's modified time as an ISO
 // string) read the files a job saved, `hostname` is what `hostname` prints on this machine, and `login` is the GitHub
 // account `gh api user --jq .login` names (null where it cannot be read; `collect` reads it itself where it is not given, and `start` starts its reads ahead as `ghStart` does). `collect` reads
@@ -72,7 +73,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -96,6 +97,7 @@ const IN_REVIEW = 'In review';
 const PROPOSED = 'Proposed: ';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 const DECISION_CARD_OPEN = '<summary>Decision card</summary>';
+const TEST_RECEIPTS_OPEN = '<summary>Test receipts</summary>';
 const NO_WAITING_VERSION = 'its card names no waiting version matching its job\'s current version';
 const FINISH_OR_REOPEN = 'Finish any change request in chat, or reopen the job\'s session on this machine.';
 // The panel's actions; any other answer is the chat's.
@@ -167,14 +169,16 @@ function jobWorktrees(porcelain) {
   return worktrees;
 }
 
-// The block between the Decision card summary and its closing `</details>`, or null where there is none.
-function decisionCard(body) {
-  const open = body.indexOf(DECISION_CARD_OPEN);
+// The trimmed text between the summary line `summary` and its closing `</details>`, or null where there is none.
+function collapsedBlock(body, summary) {
+  const open = body.indexOf(summary);
   const close = body.indexOf('</details>', open);
   if (open < 0 || close < 0) return null;
-  const block = body.slice(open + DECISION_CARD_OPEN.length, close).replace(/\n{3,}/g, '\n\n').trim();
-  return block === '' ? null : block;
+  return body.slice(open + summary.length, close).trim() || null;
 }
+
+// The Decision card block, its runs of blank lines drawn as one, or null where there is none.
+const decisionCard = (body) => collapsedBlock(body, DECISION_CARD_OPEN)?.replace(/\n{3,}/g, '\n\n') ?? null;
 
 const REOPEN = 'Reopen the job\'s session on this machine.';
 
@@ -1257,6 +1261,73 @@ function jobWorktree(root, run, branch) {
   const on = records.filter((record) => record.branch === `refs/heads/${branch}`);
   if (on.length !== 1) throw new Error(`${branch} has ${on.length} worktrees registered in ${root}, not one`);
   return registeredWorktree(root, on[0].path);
+}
+
+// The most of a proof part that is shown, and the most git output a diff is read from.
+const PART_MAX_BYTES = 200 * 1024;
+const DIFF_MAX_LINES = 1500;
+const DIFF_MAX_BUFFER = 16 * 1024 * 1024;
+
+// `text` as a proof part: its longest run of whole leading lines within PART_MAX_BYTES of UTF-8 and `maxLines`, the
+// count of all its lines, a final newline adding none, and the count shown.
+function shownPart(text, maxLines = Infinity) {
+  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+  let shown = 0;
+  // The first line has no joining newline before it.
+  let bytes = -1;
+  while (shown < lines.length && shown < maxLines) {
+    bytes += Buffer.byteLength(lines[shown]) + 1;
+    if (bytes > PART_MAX_BYTES) break;
+    shown += 1;
+  }
+  return { text: lines.slice(0, shown).join('\n'), lines: lines.length, shown };
+}
+
+// The diff part from the one merge base of `head` and fetched main to `head`. A repository's configuration, attributes
+// and content are hostile here, so the flags keep git from starting an external diff or text conversion they name.
+function diffPart(worktree, head, run) {
+  const git = ['-C', worktree, '--no-replace-objects'];
+  try {
+    let bases;
+    try {
+      bases = run([...git, 'merge-base', '--all', 'refs/remotes/origin/main', head]).trim().split('\n');
+    } catch (error) {
+      // Git exits 1 where the two share no commit, and otherwise where it could not tell.
+      if (/** @type {{ status?: number }} */ (error).status !== 1) throw error;
+      bases = [];
+    }
+    if (bases.length !== 1) return { unread: 'its branch and main have no single common commit' };
+    return shownPart(run([...git, 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff', '--no-textconv', '--submodule=short',
+      '--ignore-submodules=none', bases[0], head], { maxBuffer: DIFF_MAX_BUFFER }), DIFF_MAX_LINES);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOBUFS') return { unread: 'the diff is over 16 MB' };
+    return { unread: redactedCause(cause(error)) };
+  }
+}
+
+/**
+ * The test receipts and diff of the version of card `card` that `head` and `identity` name, writing nothing and calling
+ * no GitHub: `{ format, receipts, diff }`, each part `{ text, lines, shown }` as `shownPart` cuts it or `{ unread }`
+ * with its cause, one never stopping the other. `receipts` is the Test receipts block of the saved write-up without its
+ * HTML comments. It throws one line where the job worktree, which `run`, git in the clone at `root`, registers on
+ * `job/<card>`, is at another head, its saved files have another identity, or either cannot be read.
+ * @param {{ card: number, head: string, identity: string, root: string, run: (args: string[], options?: { maxBuffer?: number }) => string }} request
+ */
+export function versionProof({ card, head, identity, root, run }) {
+  const branch = `job/${card}`;
+  const moved = `${branch} is not at the version named: refresh the queue`;
+  const worktree = jobWorktree(root, run, branch);
+  if (run(['-C', worktree, 'rev-parse', 'HEAD']).trim() !== head) throw new Error(moved);
+  // Read before its identity is taken, so a write-up that changes between the two is refused, never shown as this
+  // version.
+  const writeUp = savedWriteUp(card, worktree, head);
+  if (savedIdentity(card, worktree, head, (args) => run(['-C', worktree, ...args])) !== identity) throw new Error(moved);
+  const receipts = collapsedBlock(writeUp.replace(HTML_COMMENT, ''), TEST_RECEIPTS_OPEN);
+  return {
+    format: FORMAT,
+    receipts: receipts === null ? { unread: 'the saved write-up has no test receipts' } : shownPart(receipts),
+    diff: diffPart(worktree, head, run),
+  };
 }
 
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);

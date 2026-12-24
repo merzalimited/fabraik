@@ -16,6 +16,8 @@
 //   node queue.mjs move <key> <move> <version> [<place>] --home <dir>
 //                                                hand a Board move on the cached item `key` to its repository
 //   node queue.mjs report <key> --home <dir>     print the report of the merge `key`, `<repository>@<sha>`
+//   node queue.mjs proof <key> <head> <identity> --home <dir>
+//                                                print the test receipts and diff of the job of the card `key` at one version
 //   node queue.mjs waiting-menu <terminal> --home <dir>
 //                                                print the one waiting menu ask of `terminal` that `answer-menu` would accept
 //   node queue.mjs answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir>
@@ -167,6 +169,15 @@
 // left, and one that does not parse names nothing and goes at a day. A `reports` or `shots` that is a link or a file fails
 // refresh and report.
 //
+// `proof <key> <head> <identity>` prints the test receipts and diff of the job of the card in `key`,
+// `<repository>#<card>`, at the version its head, 40 lowercase hex, and its saved files' ids, each 40 lowercase hex,
+// joined by commas, name. The repository must be one the machine record lists or a listed Home enrolls. It runs `node
+// <repository>/scripts/owner-queue.mjs proof --card=<n> --head=<head> --identity=<identity>` there, or for an enrolled
+// clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout, and checks
+// that the document is exactly `{ format: 1, receipts, diff }`, each part `{ text, lines, shown }` or `{ unread }`,
+// before it prints it. It stores nothing. An unlisted repository, one without a queue reader, a refusal there or a
+// document that fails its check exits 1 with the reason, printing nothing.
+//
 // One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest, report and
 // delegate: a refresh holds it from the end of the collectors through writing the cache and pruning the shots and kept
 // reports, `clear-digest` and `delegate on` and `off` for their whole run, `delegate check` while it reads the audit, and
@@ -260,7 +271,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -274,6 +285,8 @@ const MOVES = ['ready', 'backlog', 'up', 'place'];
 const SHOW_FIRST_STATES = ['on', 'off'];
 const CARD_KEY = /^(.+)#([1-9]\d*)$/;
 const REPORT_KEY = /^(.+)@([0-9a-f]{40}|[0-9a-f]{64})$/;
+// The ids of a saved write-up's files, as the repository's `owner-queue.mjs proof` takes them.
+const PROOF_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
 const REPORT_MAX_BUFFER = 64 * 1024 * 1024;
 const UNDO_RECORD = 'owner-queue: undo record ';
 const COVERS_FLAG = '--covers=';
@@ -1662,8 +1675,8 @@ async function act({ home, key, action, version, reply }) {
 // Homes' roster reads, where the source is withheld, with that cause; for a `write`, where `repository`, or any path a
 // roster lists it under, lies in the `projects/` folder of a registered Home whose roster could not be read, with that
 // Home's cause, whether the machine record lists it, another Home enrolls it or a Home enrolls that Home; and where the
-// machine record does not list `repository`, the one `key` names. A `report` is not a write and is read as a refresh
-// reads it, so that refusal never applies to it.
+// machine record does not list `repository`, the one `key` names. A `report` or `proof` is not a write and is read as a
+// refresh reads it, so that refusal never applies to it.
 async function readerSource(home, key, repository, { write }) {
   const target = pathIdentity(repository);
   const runRoster = (folder) => (pathIdentity(folder) === target ? { format: COLLECTOR_FORMAT, projects: [] } : runRosterProcess(folder));
@@ -2274,6 +2287,34 @@ async function report({ home, key }) {
     }
     return shown;
   }));
+}
+
+const isProofPart = (value) => (isUnread(value) ? value.unread !== ''
+  : notificationKeys(value, ['text', 'lines', 'shown']) && isString(value.text)
+    && [value.lines, value.shown].every(Number.isSafeInteger) && value.shown >= 0 && value.shown <= value.lines);
+
+// The name of the first part of the reader's `document` that breaks the proof format, or undefined where it keeps it.
+function proofFault(document) {
+  if (!notificationKeys(document, ['format', 'receipts', 'diff'])) return 'document';
+  if (document.format !== 1) return 'format';
+  return ['receipts', 'diff'].find((part) => !isProofPart(document[part]));
+}
+
+/**
+ * Prints the test receipts and diff of the card in `key`, `<repository>#<card>`, at the version `head` and `identity`
+ * name, from the repository's `scripts/owner-queue.mjs proof`, as JSON, storing nothing. A clone a registered Home
+ * enrolls is read through that Home's reader with `--project` and `--clone`. It throws, running no reader but the
+ * registered Homes' roster reads, where the repository is none of the sources a refresh reads or one it withholds,
+ * throws the reader's reason where it refuses or fails, and throws naming the part where its document breaks the proof
+ * format.
+ */
+async function proof({ home, key, head, identity }) {
+  const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
+  const { folder, pair } = await readerSource(home, key, repository, { write: false });
+  const document = jsonObject(await runReader(key, folder, ['proof', `--card=${card}`, `--head=${head}`, `--identity=${identity}`, ...pair]));
+  const fault = proofFault(document);
+  if (fault !== undefined) throw new Error(`${key}: the reader's proof has a malformed ${fault}`);
+  return JSON.stringify(document);
 }
 
 // --- Waiting menus ---------------------------------------------------------------------------------------------------
@@ -3675,6 +3716,7 @@ const COMMANDS = {
   undo: ({ home, operands: [key, action, record] }) => undo({ home, key, action, record }),
   move: ({ home, operands: [key, move, version, place] }) => moveCard({ home, key, move, version, place }),
   report: ({ home, operands: [key] }) => report({ home, key }),
+  proof: ({ home, operands: [key, head, identity] }) => proof({ home, key, head, identity }),
   'show-first': ({ home, operands: [key, state, terminals] }) => markCard({ home, key, state, terminals }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload, covers, shown] }) => answerMenu({
@@ -3699,8 +3741,10 @@ const isValue = (value) => Boolean(value) && !value.startsWith('--');
 // panel action, a version of 64 lowercase hex and an optional reply, which for a `pick` is its proposal number and
 // required; `undo` a `<repository>#<card>` key, an action
 // that can be taken back and a non-empty record; `move` a `<repository>#<card>` key, a Board move, a version of
-// 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64 lowercase hex; `show-first` a
-// `<repository>#<card>` key and `on`, or `off` and the terminal list; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
+// 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64
+// lowercase hex; `proof` a `<repository>#<card>` key, a head of 40 lowercase hex and one or more such ids joined by
+// commas; `show-first` a `<repository>#<card>` key and `on`, or `off` and the terminal list; `clear-digest` nothing;
+// `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id, `--answer` with the answer record as JSON, optionally `--covers=<line>` and after it optionally one
 // last `--shown=<question>`; `notify` only an optional `--initialize`;
 // `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
@@ -3723,6 +3767,8 @@ const OPERANDS = {
     && SHA256_HEX.test(version ?? '')
     && (move === 'place' ? place.length === 1 && POSITIVE_WHOLE.test(place[0]) : place.length === 0),
   report: ([key, ...extra]) => REPORT_KEY.test(key ?? '') && extra.length === 0,
+  proof: ([key, head, identity, ...extra]) => CARD_KEY.test(key ?? '') && COMMIT_OPERAND.test(head ?? '')
+    && PROOF_IDENTITY.test(identity ?? '') && extra.length === 0,
   'show-first': ([key, state, ...extra]) => CARD_KEY.test(key ?? '') && SHOW_FIRST_STATES.includes(state)
     && (state === 'off' ? extra.length === 1 && !extra[0].startsWith('-') : extra.length === 0),
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
