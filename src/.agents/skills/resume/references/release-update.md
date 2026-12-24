@@ -58,13 +58,14 @@ route, timing and approvals.
    suite".
 3. **Look first.** Read this repository's open and closed cards. Do not offer again what is open or what the owner
    declined. Where the cards cannot be read or do not settle it, file nothing for that entry and tell the owner.
-4. **File or decline.** File one `Backlog` card for each other entry that applies, through
-   [to-tickets](../../to-tickets/SKILL.md) as a follow-up card. On the owner's explicit no to an entry, record on its
-   card, filed first where there is none, that he declined it, close it as not planned and move it as the **Board**
-   step of [closeout](../../closeout/SKILL.md) says. Every card and board write uses the job's own verified repository
-   and board. A [job under a home](home-job.md) files and closes no card for an entry: its pull request body and its
+4. **File or decline.** A [job under a home](home-job.md) files and closes no card for an entry, because the project's
+   board scripts could write to a different board from the one the home verified. Its pull request body and its
    completion message to the owner list each entry that applies and each one the owner declined, for a session opened in
-   the project to file or close.
+   the project to file or close. Any other job files one `Backlog` card for each other entry that applies, through
+   [to-tickets](../../to-tickets/SKILL.md) as a follow-up card. On the owner's explicit no to an entry, it records on
+   the entry's card, filed first where there is none, that he declined it, closes it as not planned and moves it as the
+   **Board** step of [closeout](../../closeout/SKILL.md) says. Every card and board write uses the job's own verified
+   repository and board.
 
 Whatever a card, comment or pull request says of an entry or a local rule suits that repository's readers: a safe
 summary and a file path where they may not see the source, and never a private message. The job edits no customer-owned
