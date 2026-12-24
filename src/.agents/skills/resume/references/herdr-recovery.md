@@ -56,3 +56,32 @@ after the owner reviewed the definitions in `/hooks`, or when he declines to tru
 
 A pinned Claude Code job checks itself: an accidentally replaced frozen copy is caught only at the next start or resume,
 where it is repaired. Callers without a pinned job keep the bullets above.
+
+## Retry an evicted entry
+
+A job on [the native queue route](herdr-job.md#deliver-through-the-native-merge-queue) follows this section once
+GitHub's queue and pull request timeline confirm that its recorded entry was evicted.
+
+Fetch `main` first. Resubmit the same reviewed commit, with no fresh review and no pass spent under the **Repair
+stop** in [repair-stop.md](repair-stop.md), only when all of these hold:
+
+- GitHub's records tie this eviction to a failed required check on this entry's merge group commit, and show that an
+  unrelated flake or runner timeout caused the failure, such as a lost runner or the same failure on a run without
+  that group's changes. Test output alone is no proof.
+- The pull request is open and ready on its reviewed head, GitHub reports no conflict with `main`, and no code edit,
+  test change or rebase is needed.
+- The [route verdict](herdr-job.md#choose-the-delivery-route) prints `queue`.
+- The worklog holds fewer than two such retries for the pull request, whatever its head was.
+
+Before submitting, record the retry's number with the failed run's link and cause in the worklog. Then take steps 4
+and 5 of the native queue route, where the new entry ID, admission receipt and submission time replace the earlier
+ones. A recorded retry counts as spent once GitHub may have received it. One with no recorded entry ID is first settled
+as **74 means uncertain** there says.
+
+A retry with a code edit, a test change or a rebase returns the pull request to draft and starts again at step 1 of
+the native queue route. It settles fresh review, counted as the **Repair stop** says, and checks, even where a rebase
+would otherwise carry the review.
+
+An unproved cause is no flake: hold and diagnose it. Once two such retries are spent, submit that commit no more, so
+that a persistent failure does not loop, and ask the owner through the native question menu to choose a repair or
+parking the card, naming each failed run and its cause.
