@@ -544,6 +544,20 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   return host;
 }
 
+// A press of a paste shortcut reaches the view's root as the action its binding names, in the context the root draws; with no
+// binding for it the press does nothing, as the host's own Input takes it.
+export const PASTE_KEYS = ['ctrl-shift-v', 'shift-insert'];
+export function pasteWith(host, keystroke) {
+  const binding = host.bindings.find((found) => found.keystroke === keystroke);
+  if (!binding) return;
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  assert.equal(called(root, 'key_context').at(-1)?.[0], binding.context, `${keystroke}: the root is the context its binding names`);
+  const handler = called(root, 'on_action').find(([action]) => action === binding.action)?.[1];
+  assert.ok(handler, `${keystroke}: the root handles ${binding.action}`);
+  handler({ action: binding.action }, host.cx);
+}
+
 // What a read of the cache does for a view with no queue command: loads the cache the test set, then reads the Board's
 // merge reports, as the end of a refresh does.
 export const readCache = (host) => host.task((cx) => cx.spawn(async (cx) => { await host.panel.load(); host.panel.readMerges(cx); }));
@@ -719,11 +733,11 @@ export function topCounts(tree) {
     return { group, dot, text: textOf(group).replace(/\s+/g, ' ').trim(), role: lastCall(dot, 'bg') };
   });
 }
-// The slim row of the Board and Settings views, the one 34 high element, drawn straight after the top bar.
+// The row drawn straight after the top bar: the Board's, 51 high, or the Settings view's, 34 high.
 export function slimRowOf(tree) {
   const bar = headerOf(tree);
-  const rows = [...walk(tree)].filter(([node]) => lastCall(node, 'h') === 34);
-  assert.equal(rows.length, 1, `one 34 high row is drawn, found ${rows.length}`);
+  const rows = [...walk(tree)].filter(([node]) => [34, 51].includes(lastCall(node, 'h')));
+  assert.equal(rows.length, 1, `one 34 or 51 high row is drawn, found ${rows.length}`);
   const [[row, parent]] = rows;
   assert.equal(parent.kids.indexOf(row), parent.kids.indexOf(bar) + 1, 'the row is drawn straight under the top bar');
   return row;

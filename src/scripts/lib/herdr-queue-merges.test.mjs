@@ -1173,7 +1173,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(title, 'w_full').length, 1, `${drawn.subject}: the title takes the entry's full width`);
     assert.deepEqual(strings(title), [drawn.subject], `${drawn.subject}: the title holds the subject alone`);
     assert.equal(labelOf(title), `New, ${drawn.subject}, merged at ${drawn.time}`, `${drawn.subject}: the title is named for the screen reader, New first`);
-    assert.deepEqual(flowOf(line), ['New', drawn.time, '✓'], `${drawn.subject}: the bottom line reads chip, time, control`);
+    assert.deepEqual(flowOf(line), ['New', drawn.time, 'Record not checked yet', 'Mark seen'], `${drawn.subject}: the bottom line reads chip, time, badge, control`);
     assert.equal(called(line, 'flex_wrap').length, 1, `${drawn.subject}: the bottom line wraps on a narrow column`);
     const chip = [...walk(line)].map(([node]) => node).find((node) => node.kids.includes('New'));
     assert.equal(called(chip, 'flex_none').length, 1, `${drawn.subject}: the chip keeps its size`);
@@ -1181,7 +1181,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(seen, 'min_w').at(-1)?.[0], 24, `${drawn.subject}: Mark as seen is 24 wide at least`);
     assert.equal(labelOf(seen), `Mark ${drawn.subject} as seen`, `${drawn.subject}: Mark as seen names its merge`);
   }
-  assert.deepEqual(header(host), ['MERGED', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
+  assert.deepEqual(header(host), ['MERGED (24H)', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
   assert.equal(called(all(host), 'h').at(-1)?.[0], 24, 'Mark all seen is 24 high');
   assert.equal(called(all(host), 'min_w').at(-1)?.[0], 24, 'Mark all seen is 24 wide at least');
 
@@ -1194,10 +1194,10 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.ok(trackedFocused(openerOf(view, host, other)), 'focus moves to that merge title');
   assertNew(chipRowOf(view, host, other), false, 'the merge marked seen');
   assertNew(chipRowOf(view, host, merge), true, 'the merge beside it');
-  assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`], 'a seen merge keeps its time alone');
+  assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`, 'Record not checked yet'], 'a seen merge keeps its time and its badge');
   assert.equal(nodeWithId(host.render(), idOf('seen', other)), undefined, 'a seen merge offers no Mark as seen');
   assert.equal(labelOf(openerOf(view, host, other)), `${other.subject}, merged at ${other.time}`, 'a seen merge title no longer leads with New');
-  assert.deepEqual(header(host), ['MERGED', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
+  assert.deepEqual(header(host), ['MERGED (24H)', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
 
   // 3. Mark all seen: one write for the unseen merge, focus on the first title, then no New and no control remain.
   await host.click(all(host));
@@ -1206,7 +1206,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, 'Mark all seen opens no sheet');
   assert.deepEqual(ran(host), [], 'Mark all seen runs no command');
   assert.ok(trackedFocused(openerOf(view, host, merge)), 'focus moves to the first title');
-  assert.deepEqual(header(host), ['MERGED', '0 new'], 'the header counts none and offers no Mark all seen');
+  assert.deepEqual(header(host), ['MERGED (24H)', '0 new'], 'the header counts none and offers no Mark all seen');
   assert.deepEqual(controls(host), [], 'no Mark as seen is drawn once every merge is seen');
   for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), false, `${drawn.subject} after Mark all seen`);
 
@@ -1214,7 +1214,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   const restarted = await seenScene(props, mergeCache(), OK, JSON.parse(JSON.stringify(host.sharedState)));
   for (const drawn of MERGES) assertNew(chipRowOf(view, restarted, drawn), false, `${drawn.subject} after a restart`);
   assert.deepEqual(controls(restarted), [], 'a restarted copy draws no control');
-  assert.deepEqual(header(restarted), ['MERGED', '0 new'], 'a restarted copy counts none');
+  assert.deepEqual(header(restarted), ['MERGED (24H)', '0 new'], 'a restarted copy counts none');
 
   // 5. Mark all seen writes once, marks every unseen listed merge, drops a mark of 49 hours and keeps one of 47.
   const aged = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });
@@ -1264,6 +1264,10 @@ test('the Merged column shows the newest three and every merge whose record does
   };
   const more = (host) => nodeWithId(host.render(), `${BOARD_ID}merged-more`);
   const noticed = (host) => strings(boardColumnOf(host.render(), 'merged')).includes(NOTICE);
+  // The record badges a listed merge's entry draws.
+  const BADGES = ['Disagrees', 'Record not read', 'Record not checked yet'];
+  const badgesOf = (host, merge) => strings(nodeWithId(host.render(), `${BOARD_ID}merged-entry-${merge.sha}`))
+    .filter((text) => BADGES.includes(text));
   const subjects = (...shown) => shown.map((merge) => merge.subject);
 
   // 1. Before any background read has landed nothing is noted, so the newest three show and the notice says so.
@@ -1271,6 +1275,7 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.deepEqual(titles(host), subjects(m1, m2, m3), 'collapsed, the column lists the newest three');
   assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control names the whole count');
   assert.ok(noticed(host), 'a hidden merge not yet checked is named in the notice');
+  assert.deepEqual(badgesOf(host, m1), ['Record not checked yet'], 'a merge no read has noted says so');
 
   // 2. Once the read has noted all five, the one that disagrees shows beside the newest three and no notice remains.
   await readCache(host);
@@ -1278,6 +1283,8 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.deepEqual(titles(host), subjects(m1, m2, m3, m5), 'the merge whose record does not add up shows with the newest three, in list order');
   assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control still names the whole count');
   assert.ok(!noticed(host), 'every hidden merge was checked, so there is no notice');
+  assert.deepEqual([badgesOf(host, m5), badgesOf(host, m1)], [['Disagrees'], []],
+    'the merge whose record does not add up says so, and one that adds up carries no badge');
 
   // 3. Show all lists every merge and reads Show fewer, with no notice; Show fewer restores the collapsed column.
   await host.click(more(host));
@@ -1311,6 +1318,8 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.deepEqual(ran(unread), [], 'every report was the kept one, so no report was run');
   assert.deepEqual(titles(unread), subjects(m1, m2, m3, m5), 'a merge noted unread is hidden, and the one that disagrees shows');
   assert.ok(noticed(unread), 'a hidden merge noted unread is named in the notice');
+  await unread.click(more(unread));
+  assert.deepEqual(badgesOf(unread, m4), ['Record not read'], 'a merge whose record could not be read says so');
 
   // 7. While a merge's sheet is open the control takes no press and no Tab, and the column keeps its merges.
   const open = await sceneOf(merges, () => UNREACHABLE, merges);

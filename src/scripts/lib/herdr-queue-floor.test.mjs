@@ -11,7 +11,7 @@ import { terminalList, element, called, isDisabled, loadPanel, flatText, walk, b
   sheetCache, nodeWithId, iconPaths, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
   CODEX, KNOWN_AGENTS, decisionsAgentScene, boardCard, titleOf, boardScene, lastCall, declared, MOVED_TO_READY, moveCache, MOCKUP, MOCKUP_SHADES,
   GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID, SPINNER, marksIn, agentMarksIn,
-  markOf, openHandled, openWaiting, handlerOf, pathTo } from './herdr-queue-fixtures.mjs';
+  markOf, openHandled, openWaiting, handlerOf, pathTo, PASTE_KEYS, pasteWith } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -849,20 +849,6 @@ test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at it
   }
 });
 
-// A press of a paste shortcut reaches the view's root as the action its binding names, in the context the root draws; with no
-// binding for it the press does nothing, as the host's own Input takes it.
-const PASTE_KEYS = ['ctrl-shift-v', 'shift-insert'];
-function pasteWith(host, keystroke) {
-  const binding = host.bindings.find((found) => found.keystroke === keystroke);
-  if (!binding) return;
-  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
-  assert.ok(root, 'the panel root handles key presses');
-  assert.equal(called(root, 'key_context').at(-1)?.[0], binding.context, `${keystroke}: the root is the context its binding names`);
-  const handler = called(root, 'on_action').find(([action]) => action === binding.action)?.[1];
-  assert.ok(handler, `${keystroke}: the root handles ${binding.action}`);
-  handler({ action: binding.action }, host.cx);
-}
-
 // The steps and strings are written by hand from card #334's criteria: a paste shortcut puts the clipboard's text where the
 // cursor or selection of the box holding the keyboard is, as typing would, and is taken so Herdr does nothing else with it.
 // new behaviour
@@ -1681,6 +1667,31 @@ function leftInset(from, to, own) {
     + (lastCall(node, 'border_l') ?? (called(node, 'border_1').length > 0 ? 1 : 0)), 0);
 }
 
+// new behaviour: card #415 criterion 2: one left edge down a project cell. A text's edge is where its words are drawn, the
+// Coordinator pill's where its box is, and a ghost control's where its words are, its own padding and outline counted.
+test("every line and control of a Floor project cell starts at the name's left edge", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await loadPanel(OK, FLOOR);
+  Object.assign(host, { spaceList: [herdrSpace('s1', '/repos/r1', [herdrTab('s1-coordinator', 'Coordinator')])],
+    paneList: [herdrPane('p1', 's1-coordinator', 'working')] });
+  host.setCache({ ...panelCache([]), boards: [floorBoard('r1', { cards: [floorCard(5, 'Ship it', 'Ready')] }), floorBoard('r2')] });
+  await host.panel.load();
+  const rows = floorRows(host.render());
+  for (const [row, lines] of /** @type {[number, [string, boolean][]][]} */ ([
+    [0, [['Coordinator working', false], ['Nothing for you', true], ['Open coordinator', true], ['Open board →', true]]],
+    [1, [['No Herdr space for this project', true], ['Nothing for you', true], ['Open board →', true]]],
+  ])) {
+    const cell = rows[row][0];
+    const insetOf = (text, own) => {
+      const node = pathTo(cell, text).at(-1);
+      assert.ok(node, `r${row + 1} draws ${text}: ${strings(cell).join(' | ')}`);
+      return leftInset(cell, node, own);
+    };
+    assert.deepEqual(lines.map(([text, own]) => [text, insetOf(text, own)]), lines.map(([text]) => [text, insetOf(`r${row + 1}`, true)]),
+      `r${row + 1}: every line and control starts at the name's left edge`);
+  }
+});
+
 test("the Floor's headings and cards share one left inset in every column", async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const tree = (await matrixScene(floorStageBoards())).render();
@@ -1757,11 +1768,13 @@ test('a parked Floor card names the machine that holds it and stays out of the n
       asks(7),
       asks(8, { worktree: worktreeIn('a', 8) }),
       asks(9),
+      asks(10, { waitsOn: 'failure' }),
     ] }),
     // Another project's card of a parked card's number is not parked.
     floorBoard('b', { cards: [asks(7)] }),
   ], {
-    items: [queueItem('merge', 5, elsewhere), queueItem('question', 7, elsewhere), queueItem('question', 8, elsewhere), queueItem('question', 9)],
+    items: [queueItem('merge', 5, elsewhere), queueItem('question', 7, elsewhere), queueItem('question', 8, elsewhere), queueItem('question', 9),
+      queueItem('question', 10, elsewhere)],
     terminalList: [agentTerminal('t1', { live: worktreeIn('a', 8), state: 'blocked' })],
   })).render();
   const faceOf = (id) => floorTileFace(tileIn(tree, id));
@@ -1772,7 +1785,14 @@ test('a parked Floor card names the machine that holds it and stays out of the n
     assert.ok(!lines.includes(kind), `${id} draws no kind line: ${lines.join(' | ')}`);
     assert.deepEqual(look(id), [true, GRAPHITE.muted, GRAPHITE.canvas], `${id} has a dashed muted outline on canvas, with no tint`);
     assert.equal(colourOf(faceOf(id), 'Parked on studio'), MOCKUP_SHADES.graphite.idle, `${id}: the chip is in idle`);
+    // existing behaviour
+    assert.ok(tooltipOf(tileIn(tree, id)).includes('Parked on studio'), `${id}: the tooltip names the machine: ${tooltipOf(tileIn(tree, id))}`);
   }
+  // existing behaviour: a failure is no parked kind, so a parked card's own failure stays lit.
+  const failed = strings(tileIn(tree, '/repos/a#10'));
+  assert.ok(failed.includes('Parked on studio') && failed.includes('Run failed'), `a parked card that failed names both: ${failed.join(' | ')}`);
+  assert.deepEqual([lastCall(faceOf('/repos/a#10'), 'border_color'), lastCall(faceOf('/repos/a#10'), 'bg')], [GRAPHITE.blocked, `${GRAPHITE.blocked}1f`],
+    'its failure lights it');
   const local = strings(tileIn(tree, '/repos/a#8'));
   assert.ok(local.includes('Parked on studio') && local.includes('Agent waiting on you') && !local.includes('Blocking question'),
     `a parked card with a local agent waiting names both: ${local.join(' | ')}`);
@@ -1782,10 +1802,10 @@ test('a parked Floor card names the machine that holds it and stays out of the n
     assert.ok(strings(tileIn(tree, id)).includes('Blocking question'), `${id} is held here and is lit`);
     assert.deepEqual(look(id), [false, GRAPHITE.ansi5, `${GRAPHITE.ansi5}1f`], `${id} keeps its own light`);
   }
-  assert.deepEqual(floorGrid(tree).map(([project]) => project.filter((line) => line.endsWith('need you'))), [['2 need you'], ['1 need you']],
-    'a counts the local agent and the question held here, never the two parked cards with no agent');
+  assert.deepEqual(floorGrid(tree).map(([project]) => project.filter((line) => line.endsWith('need you'))), [['3 need you'], ['1 need you']],
+    'a counts the local agent, the question held here and the failure, never the two parked cards with no agent');
   const pills = [...walk(nodeWithId(tree, 'fabraik-queue-view-tab-decisions'))].map(([node]) => node).filter((node) => lastCall(node, 'h') === 18);
-  assert.deepEqual(pills.map(flatText), ['1'], "the header's count leaves out the three parked items");
+  assert.deepEqual(pills.map(flatText), ['1'], "the header's count leaves out the four parked items");
 });
 
 // A coordinated job's terminal in `card`'s worktree of project r, with the job labels the coordinator writes for `named`, a
@@ -1812,7 +1832,7 @@ test('a Building card shows its step, how long its job has run and Open tab, and
   const cards = [
     jobCard(10), jobCard(11), jobCard(12, 'In review'), jobCard(13), jobCard(14),
     floorCard(15, 'Card 15', 'In progress', { claim: { machine: 'vps', runtime: 'Claude Code' } }),
-    jobCard(16, 'In progress', { showFirst: true }), jobCard(17), jobCard(18),
+    jobCard(16, 'In progress', { showFirst: true }), jobCard(17), jobCard(18), jobCard(19),
   ];
   const unlabelled = { ...agentTerminal('t4', { live: worktreeIn('r', 13), state: 'working' }), labels: {} };
   const tree = (await matrixScene([floorBoard('r', { moves: true, cards })], {
@@ -1825,6 +1845,8 @@ test('a Building card shows its step, how long its job has run and Open tab, and
       cardJob('t6', 16, 7, { state: 'blocked' }),
       cardJob('t7', 17, 9, { fields: { 'fabraik.runstart': 'yesterday' } }),
       cardJob('t8', 18, 60, { fields: delivery('open') }),
+      // existing behaviour: Herdr lists no session for this terminal, so its job has no tab to open.
+      cardJob('t9', 19, 8),
     ],
     agentList: sessions(8),
   })).render();
@@ -1839,6 +1861,7 @@ test('a Building card shows its step, how long its job has run and Open tab, and
     [16, ['Agent waiting on you', '#16', '7m', 'Card 16', 'Building', 'Show me first'], 2, false, true, 'a marked card whose job waits'],
     [17, ['#17', 'Card 17', 'Building'], 2, true, false, "a job whose run start cannot be read"],
     [18, ['#18', '1h 0m', 'Card 18', 'Merging'], 4, true, true, 'a job whose pull request is open'],
+    [19, ['#19', '8m', 'Card 19', 'Building'], 2, true, false, 'a job that names this card and has no tab to open'],
   ];
   for (const [card, lines, step, spins, tab, why] of expected) {
     const id = `/repos/r#${card}`;
