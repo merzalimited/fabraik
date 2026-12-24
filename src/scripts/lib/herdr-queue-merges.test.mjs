@@ -624,6 +624,7 @@ test("the panel reads each receipt line as the repository's parser does and coun
     receiptLine({ label: 'never starts', outcome: 'spawn failed (ENOENT)' }),
     receiptLine({ label: '<b>bold</b> **x** [link](https://attacker.example)' }),
     receiptLine({ label: 'build | exit 1 | `check` | scope=root', command: '["bash","-c","a | b"]' }),
+    receiptLine({ label: 'build | `["x"]` | spawn failed (b', outcome: 'spawn failed (ENOENT)' }),
     receiptLine({ label: 'counted', extra: `temp=abc_1 | ${testsField(counts)}` }),
   ];
   const valid = receiptLine({ label: 'cut short' });
@@ -705,6 +706,14 @@ test("a merge's sheet shows each command receipt with its recorded result, and s
   assert.deepEqual(nodesOf(sheet, 'image'), [], 'no receipt text is drawn as an image');
   assert.equal([...walk(bodyOf(host))].filter(([node]) => node.linkClick !== null && node.kind !== 'markdown').length, 0, 'no receipt text handles a link');
   assert.deepEqual(buttonsIn(bodyOf(host)).filter((button) => strings(button).some((text) => text === label || text === command)), [], 'no receipt text is a button');
+
+  // A timed-out receipt alone is a non-zero one, and a long command is whole in its tooltip.
+  host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf([lines[2]]) }));
+  assert.deepEqual(resultsOf(host).filter((line) => line !== NON_ZERO_NOTE), ['Test results', ...CHECKS, ...rows.slice(-3)], 'a timed-out receipt alone has its row');
+  assert.ok(resultsOf(host).includes(NON_ZERO_NOTE), 'a timed-out receipt alone is explained');
+  const long = ['node', '--test', `src/${'a'.repeat(200)}.test.mjs`, '--the-ending'];
+  host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf([receiptLine({ label: 'long run', command: JSON.stringify(long) })]) }));
+  assert.ok([...walk(bodyOf(host))].some(([node]) => tooltipOf(node) === long.join(' ')), 'a long command is whole in its tooltip');
 
   // Each absent or partial state, in its own words, under the check lines.
   const without = Object.fromEntries(Object.entries(reportOf({ noScreen: true })).filter(([name]) => name !== 'receipts'));
