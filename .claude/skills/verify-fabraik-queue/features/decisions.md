@@ -29,6 +29,7 @@ Proof Viewer. The rail's switch turns it to the cards handled today.
 - `decisions.pull-link`: the selected card's open pull requests, each a link in its meta row.
 - `decisions.proof`: the Proof Viewer's four tabs, "Screenshots (<n>)", "Before & after", "Test log" and "Diff".
 - `decisions.lightbox`: the dialog a press on any screenshot opens, here, in the Inbox, a side sheet or a merge report.
+- `decisions.narrow`: the rail and the two columns in a narrow window.
 
 The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
 reading column's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
@@ -59,11 +60,15 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
   rows outlined in `border`, each row's left rule in its kind's role, and the Merged today bar's chips carry a green `done`
   dot while their merge is unseen.
-- Merged today bar: open a merge chip and compare its real facts and evidence with the
-  [shared sheet design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet). Scroll the report and check that
-  its action footer stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out,
-  makes controls inert immediately and returns focus to the chip. Reopen during exit and check that the transition
-  reverses without losing the new content or focus.
+- Merged today bar: Closed, the bar is one line: "Merged today (<n>)", the chips that fit whole, "+<n>" for the rest,
+  the read time and, while the digest holds a merge, "Clear (c)". Press its name: one row for each merge takes the
+  chips' place, a long title wrapped whole. Open a row, press Escape and see the keyboard return to that row. Press
+  Clear: the green dots go and no count, chip or row does. Capture the open rows as `<slice>-decisions-merged`. Open a
+  merge chip and compare its real facts and evidence with the [shared sheet
+  design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet). Scroll the report and check that its action footer
+  stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out, makes controls inert
+  immediately and returns focus to the chip. Reopen during exit and check that the transition reverses without losing
+  the new content or focus.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Project select (`decisions.projects`), on the stand-in scene in [board.md](board.md): press the select, move with
   `wtype -k Down` and pick with `wtype -k Return`. The rail holds that project's cards alone and the header's count does not
@@ -210,10 +215,16 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     `<slice>-decisions-lightbox-fit`. Press the right arrow key past the last screenshot: it wraps to the first.
   - Press "100%" on one larger than the window: it is drawn at its own size and the wheel moves it both ways. Capture as
     `<slice>-decisions-lightbox-full`.
+  - Tab moves through "Fit", "100%", the "Previous screenshot" and "Next screenshot" arrows and the "Esc" close control
+    and wraps, and never leaves the Lightbox.
   - Press Escape once: Decisions is still open, and the screenshot pressed has the `foreground` outline. Press Enter: the
     Lightbox opens again. Press Escape twice, a second apart: the Lightbox closes, then Decisions. An Escape that closes both
     at once, or a second one that does nothing, fails the proof.
   - Do the same from a merge report's screenshot in the side sheet: after Escape the sheet is still open.
+- Narrow window (`decisions.narrow`): set the private output to 1000 by 1000 with `swaymsg -s $SWAYSOCK output
+  HEADLESS-1 resolution 1000x1000`. The rail is narrower than before, no less than 240, and all four proof tabs show. At
+  900 wide a sideways wheel over the columns brings the last tab into view. Capture as `<slice>-decisions-narrow`, then
+  restore the size.
 - Switch: press the Floor button, then the Board button; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
