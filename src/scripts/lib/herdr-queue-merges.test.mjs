@@ -9,7 +9,9 @@ import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, w
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
   seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
-  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar, tooltipOf } from './herdr-queue-fixtures.mjs';
+  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar, tooltipOf, NON_ZERO_NOTE, receiptLine,
+  receiptsOf, bodyOf, resultsOf, badgeColoursOf, inDone, sheetHeadOf, floorBoard, floorCard, sizeOf, colourOf, MOCKUP,
+  GRAPHITE_SCENE } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -460,6 +462,9 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
     'Open pull request #12',
   ], "the report is laid out in the owner's order");
   assert.equal(chipRole(host, 'Merged, nothing needed you'), 'ansi226', 'the chip is outlined in done');
+  // new behaviour: card #415: the chip stands in the sheet's head, and its body does not repeat it.
+  assert.ok(strings(sheetHeadOf(host.render())).includes('Merged, nothing needed you'), 'the chip is in the head');
+  assert.ok(!strings(bodyOf(host)).includes('Merged, nothing needed you'), 'the chip is not in the body');
   const text = flow.join('\n');
   assert.ok(!text.includes('Show the report'), "the card was read, so its title leads, not the pull request's");
   assertInOrder(flow, [`image ${second.path}`, 'Test results', 'Passed: the focused tests', 'Failed: none', 'Untested: nothing', 'Seen'], 'the test results follow the screenshots');
@@ -599,18 +604,7 @@ test('a merge with no screen shows its test results, and each report state says 
 
 // The receipt tests' words are card #415's, written by hand from its criterion 3 and the plan's "Test results row" table.
 const CHECKS = ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'];
-const NON_ZERO_NOTE = 'A non-zero exit can be a test broken on purpose; the receipt does not say.';
-const receiptLine = ({ label, command = '["node","--test"]', outcome = 'exit 0', elapsed = '1000', reason = 'null', extra = '', scope = 'root' }) =>
-  `- 2026-12-12T08:00:00.000Z | ${label} | \`${command}\` | ${outcome} | completed=2026-12-12T08:00:01.000Z | elapsedMs=${elapsed} | rerunReason=\`${reason}\` | ${extra}scope=${scope} | head=abc123 tree=def456 diff=0a1b2c`;
-const receiptsOf = (lines) => ({ text: lines.join('\n'), lines: lines.length, shown: lines.length });
 const testsField = (summary) => `tests=\`${encodeURIComponent(JSON.stringify(summary))}\` | `;
-const bodyOf = (host) => nodeWithId(host.render(), SHEET_BODY_ID);
-// What the sheet's body draws from the "Test results" heading down, the group being the body's last.
-const resultsOf = (host) => {
-  const flow = flowOf(bodyOf(host));
-  assert.ok(flow.includes('Test results'), `the Test results group is drawn: ${JSON.stringify(flow)}`);
-  return flow.slice(flow.indexOf('Test results'));
-};
 
 // new behaviour: card #415 claim 1.2. Oracle: the repository's `parseReceipt` over the lines this test writes.
 test("the panel reads each receipt line as the repository's parser does and counts the ones it cannot read", async (t) => {
@@ -666,12 +660,6 @@ test("a merge's sheet shows each command receipt with its recorded result, and s
     receiptLine({ label: 'slow run', command: '["node","slow.mjs"]', outcome: 'timed out after 60s', extra: 'tests=unread | ' }),
   ];
   const rows = ['lint', 'exit 0', 'npm run lint', 'red run', 'exit 1', 'node --test a.test.mjs', 'slow run', 'timed out after 60s', 'node slow.mjs'];
-  // A badge's colours: the innermost of each set on the path from the body to its word.
-  const coloursOf = (body, word) => {
-    const path = pathTo(body, word);
-    return ['text_color', 'bg', 'border_color'].map((name) => path.flatMap((node) => called(node, name)).at(-1)?.[0] ?? '');
-  };
-  const inDone = (colour) => /^(ansi2|done)/.test(colour);
 
   // Every merge with a pull request shows the lines and the rows, with a screen or with none, however it merged.
   const shot = shotOf(1, storedShot('a'));
@@ -689,9 +677,9 @@ test("a merge's sheet shows each command receipt with its recorded result, and s
     for (const command of ['npm run lint', 'node --test a.test.mjs', 'node slow.mjs']) {
       assert.ok([...walk(body)].some(([node]) => tooltipOf(node) === command), `${name}: ${command} is whole in its tooltip`);
     }
-    assert.ok(coloursOf(body, 'exit 0').some(inDone), `${name}: exit 0 is in done: ${coloursOf(body, 'exit 0')}`);
+    assert.ok(badgeColoursOf(body, 'exit 0').some(inDone), `${name}: exit 0 is in done: ${badgeColoursOf(body, 'exit 0')}`);
     for (const word of ['exit 1', 'timed out after 60s']) {
-      const colours = coloursOf(body, word);
+      const colours = badgeColoursOf(body, word);
       assert.ok(!colours.some(inDone) && colours.some((colour) => colour.startsWith('muted')), `${name}: ${word} is neutral, never done: ${colours}`);
     }
   }
@@ -746,6 +734,66 @@ test("a merge's sheet shows each command receipt with its recorded result, and s
   // A change with no pull request has no receipts to show.
   host = await openedReport({ format: 1, sha: REPORT_MERGE.sha, direct: true });
   assert.ok(!flowOf(bodyOf(host)).includes('Test results'), 'a direct push draws no Test results group');
+});
+
+// new behaviour: card #415 claim 4.1. Oracle: the card's criterion 5 and the Visual direction's Side Sheet head. The stub lays
+// nothing out, so this holds the head to declaring nothing that cuts, and a picture proves the wrap itself.
+test("the side sheet's head wraps a long project name, its reference and its time and cuts none of them", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const CUTS = ['truncate', 'text_ellipsis', 'line_clamp', 'whitespace_nowrap', 'overflow_hidden', 'overflow_x_hidden', 'overflow_y_hidden'];
+  const FIXED = ['h', 'max_h', 'size'];
+  const mockup = MOCKUP.graphite;
+  const machine = 'the studio machine beside the long shelf of older computers';
+  const [merge] = MERGES;
+  const waiting = (folder, fields) => ({ ...panelCache([queueItem('merge', 10327, { repository: `/repos/${folder}`, key: `/repos/${folder}#10327`, ...fields })]),
+    boards: [floorBoard(folder, { cards: [floorCard(10327, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })] })] });
+  const mergedIn = (folder) => ({ ...panelCache([]), boards: [floorBoard(folder, { merged: [{ sha: merge.sha, at: merge.at, subject: merge.subject }] })] });
+  for (const folder of ['a project whose name runs on for far more words than one line of the sheet can ever hold', 'unbroken'.repeat(12)]) {
+    for (const [what, cache, id, chip, reference, times] of /** @type {[string, object, string, string, string, string[]][]} */ ([
+      ['a waiting card', waiting(folder), '#10327', 'Merge awaiting your yes', '#10327', ['Wait time not recorded', 'Read at ', '12:00']],
+      ['a parked card', waiting(folder, { elsewhere: machine }), '#10327', `Parked on ${machine}`, '#10327', ['Read at ', '12:00']],
+      ['a merge', mergedIn(folder), `@${merge.sha}`, 'Merged, nothing needed you', merge.sha.slice(0, 7), ['merged at ', '09:05']],
+    ])) {
+      const why = `${what} of ${folder.slice(0, 20)}`;
+      const host = await floorScene(cache, (_program, args) => (args[1] === 'report' ? reportRead(merge) : OK));
+      Object.assign(host, GRAPHITE_SCENE);
+      await host.panel.load();
+      await host.click(nodeWithId(host.render(), `${FLOOR_ID}/repos/${folder}${id}`));
+      const head = sheetHeadOf(host.render());
+      const named = strings(head).filter((text) => text.includes(folder));
+      assert.equal(named.length, 1, `${why}: the whole project name is drawn once: ${strings(head).join(' | ')}`);
+
+      const texts = [chip, named[0], reference, ...times];
+      const rows = [...walk(head)].map(([node]) => node).filter((node) => called(node, 'flex_wrap').length > 0 && texts.every((text) => strings(node).includes(text)));
+      assert.equal(rows.length, 1, `${why}: one wrapping row holds the chip, the name, the reference and the time: ${strings(head).join(' | ')}`);
+      const [row] = rows;
+      assert.equal(lastCall(row, 'gap'), 6, `${why}: the row's gap is 6`);
+      for (const time of times) assertInOrder(strings(row), [chip, named[0], reference, time], `${why}: the row's order`);
+      for (const text of texts) {
+        const path = pathTo(head, text);
+        for (const cut of CUTS) assert.ok(path.every((node) => called(node, cut).length === 0), `${why}: no ${cut} on ${text} or what holds it`);
+        // The chip keeps the box every view's chip has.
+        if (text === chip) continue;
+        for (const fixed of FIXED) assert.ok(path.every((node) => called(node, fixed).length === 0), `${why}: no fixed ${fixed} on ${text} or what holds it`);
+        const parts = path.slice(path.indexOf(row) + 1);
+        assert.ok(lastCall(parts[0], 'min_w') === 0 || called(parts[0], 'min_w_0').length > 0, `${why}: ${text} may shrink below its own width`);
+        for (const kept of ['flex_none', 'flex_shrink_0']) assert.ok(parts.every((node) => called(node, kept).length === 0), `${why}: ${text} is able to shrink (${kept})`);
+      }
+
+      assert.deepEqual([sizeOf(head, named[0]), sizeOf(head, reference), colourOf(head, reference)], [13, 11.5, mockup.muted], `${why}: the name is 13 and the reference 11.5 in muted`);
+      assert.ok(pathTo(head, named[0]).some((node) => called(node, 'font_semibold').length > 0), `${why}: the name is semibold`);
+      for (const time of times) assert.deepEqual([sizeOf(head, time), colourOf(head, time)], [11, mockup.dim], `${why}: ${time} is 11 in dim`);
+
+      assert.deepEqual([lastCall(head, 'px'), lastCall(head, 'py')], [16, 12], `${why}: the head is padded 12 by 16`);
+      assert.ok(lastCall(head, 'min_h') >= 53, `${why}: the head is at least 53 high`);
+      const close = nodeWithId(head, SHEET_CLOSE_ID);
+      assert.ok(close, `${why}: Close is in the head`);
+      assert.equal(nodeWithId(row, SHEET_CLOSE_ID), undefined, `${why}: Close stands outside the wrapping row`);
+      assert.ok(called(close, 'flex_none').length > 0, `${why}: Close is never squeezed`);
+      const aligned = new Map(walk(head)).get(close).calls.map(([name]) => name).findLast((name) => name.startsWith('items_'));
+      assert.ok(aligned === 'items_start' || called(close, 'self_start').length > 0, `${why}: Close stays on the first line: ${aligned}`);
+    }
+  }
 });
 
 test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async (t) => {

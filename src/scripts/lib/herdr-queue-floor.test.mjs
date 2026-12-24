@@ -11,7 +11,8 @@ import { terminalList, element, called, isDisabled, loadPanel, flatText, walk, b
   sheetCache, nodeWithId, iconPaths, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
   CODEX, KNOWN_AGENTS, decisionsAgentScene, boardCard, titleOf, boardScene, lastCall, declared, MOVED_TO_READY, moveCache, MOCKUP, MOCKUP_SHADES,
   GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID, SPINNER, marksIn, agentMarksIn,
-  markOf, openHandled, openWaiting, handlerOf, pathTo, PASTE_KEYS, pasteWith } from './herdr-queue-fixtures.mjs';
+  markOf, openHandled, openWaiting, handlerOf, pathTo, PASTE_KEYS, pasteWith,
+  BOARD_ID, sheetFootOf, assertSheetControl } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -584,6 +585,9 @@ test('ANTI-REGRESSION: a question names its holding computer when readable and r
   }
 });
 
+// The open sheet's Blockers fact: its label, then what it says.
+const blockersFact = (host) => strings(pathTo(nodeWithId(host.render(), SHEET_ID), 'Blockers').at(-2));
+
 test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and what it waits on from the latest read', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const boards = [
@@ -608,14 +612,15 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
     { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Awaiting your yes', 'No open blockers',
       'No Herdr space for this project', 'Not claimed', 'Merge awaiting your yes'], absent: ['Nothing here waits on you'] },
     { key: sheetKey(9), lines: ['Plain card', predates, 'Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
-    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No open blockers', 'No Herdr space for this project'],
-      absent: [predates, 'Not claimed', 'Nothing here waits on you'] },
+    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No Herdr space for this project'],
+      absent: [predates, 'Not claimed', 'Nothing here waits on you', 'No open blockers'] },
     { key: sheetKey(7, 'b'), lines: ['Partly read', 'Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
       absent: ['Nothing here waits on you'] },
   ]) {
     await host.click(sheetTileOf(host, key));
     assertLines(sheetLines(host), lines, absent, key);
     if (key === sheetKey(5)) buttonOf(host.render(), keyOf(5), 'Put aside');
+    if (key === sheetKey(4)) assert.deepEqual(blockersFact(host), ['Blockers', 'Not read'], 'a card not read says its blockers were not read');
     await host.press('escape');
   }
 
@@ -624,6 +629,26 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
     [agentTerminal('t1', { live: worktree, state: 'working' })]);
   await working.click(sheetTileOf(working, sheetKey(6)));
   assertLines(sheetLines(working), ['Building card', 'Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
+});
+
+// new behaviour: card #415 claim 4.2. Oracle: the card's criterion 5 and the Visual direction's Blockers fact.
+test('a card sheet says its blockers were not read where its details were not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const cache = moveCache([
+    boardCard(4, 'Unsure', 'Ready', 1, { unread: 'comments unavailable' }),
+    boardCard(6, 'Free', 'Ready', 2),
+    boardCard(7, 'Held', 'Ready', 3, { blockers: [6] }),
+  ]);
+  for (const [name, host, opener] of /** @type {[string, PanelHost, (tree: any, card: number) => any][]} any because an element is the stub's own untyped record */ ([
+    ['the Floor', await floorScene(cache), cardTileOf], ['the Board', await boardScene('/repos/a', cache), titleOf],
+  ])) {
+    for (const [card, says] of /** @type {[number, string][]} */ ([[4, 'Not read'], [6, 'No open blockers'], [7, 'Blocked: waits for 6']])) {
+      await host.click(opener(host.render(), card));
+      assert.deepEqual(blockersFact(host), ['Blockers', says], `${name}: card ${card}'s blockers`);
+      assert.equal(sheetLines(host).includes('No open blockers'), says === 'No open blockers', `${name}: card ${card} says it has no blocker only where that was read`);
+      await host.press('escape');
+    }
+  }
 });
 
 test('a Floor sheet follows its card to the latest read and names a card that left the Floor or the board', async (t) => {
@@ -1924,6 +1949,71 @@ test("Open tab on a Floor card goes to its job's tab and never opens the sheet",
   assert.deepEqual(await press(false), [['space.select', { id: 'space-2' }], ['tab.select', { id: 'tab-2' }], ['pane.focus', { terminal: 't2' }]],
     "the press goes to card 21's job tab");
   assert.deepEqual(await press(true), [], 'a session gone since the drawing runs nothing');
+});
+
+// new behaviour: card #415 claim 4.5. Oracle: the card's criteria 3 and 5 and the Visual direction's "Foot, running job" row: the
+// sheet offers its tab where the tile's own Open tab stands.
+test("a running card's sheet says when its proof will show and opens its job tab", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const later = "Screenshots and test results show once this job's proof is ready.";
+  const goes = [['space.select', { id: 'space-2' }], ['tab.select', { id: 'tab-2' }], ['pane.focus', { terminal: 't2' }]];
+  const cards = [jobCard(10), jobCard(12, 'In review'), jobCard(13), jobCard(14), jobCard(15), jobCard(19), jobCard(5, 'Awaiting push', { waitsOn: 'merge' }),
+    floorCard(4, 'Card 4', 'Ready')];
+  const scene = async (props) => {
+    const host = await loadPanel(OK, props);
+    Object.assign(host, { agentPrograms: KNOWN_AGENTS, agentList: sessions(5), terminalList: [cardJob('t1', 12, 5, { state: 'idle' }), cardJob('t2', 10, 192),
+      { ...cardJob('t3', 13, 1), labels: {} }, cardJob('t4', 14, 77, { named: 99 }), cardJob('t5', 5, 9), cardJob('t9', 19, 8)] });
+    host.setCache({ ...panelCache([]), boards: [floorBoard('r', { cards })] });
+    await host.panel.load();
+    return host;
+  };
+  for (const [name, props, opener] of /** @type {[string, object, (card: number) => string][]} */ ([
+    ['the Floor', FLOOR, (card) => `${FLOOR_ID}/repos/r#${card}`],
+    ['the Board', { view: 'board', repository: '/repos/r' }, (card) => `${BOARD_ID}title-${card}`],
+  ])) {
+    const open = async (card) => {
+      const host = await scene(props);
+      await host.click(nodeWithId(host.render(), opener(card)));
+      return host;
+    };
+    const jobTabs = (host) => buttonsIn(nodeWithId(host.render(), SHEET_ID)).filter((button) => nameOf(button) === 'Open job tab');
+    for (const [card, running, tab, why] of /** @type {[number, boolean, boolean, string][]} */ ([
+      [10, true, true, 'a working job'],
+      [12, true, true, 'an idle job on a card in review'],
+      [13, true, false, 'a terminal with no job labels'],
+      [14, true, false, "another card's job"],
+      [15, true, false, 'no terminal on this computer'],
+      [19, true, false, 'a job with no tab to open'],
+      [5, false, false, 'a card awaiting a yes, whose tile offers no tab'],
+      [4, false, false, 'a card not started'],
+    ])) {
+      const host = await open(card);
+      if (running) {
+        assert.equal(sheetLines(host).filter((line) => line === later).length, 1, `${name}, ${why}: the sheet says when its proof will show: ${sheetLines(host).join(' | ')}`);
+      } else if (card === 4) assert.ok(!sheetLines(host).includes(later), `${name}, ${why}: the sheet promises no proof`);
+      assert.equal(jobTabs(host).length, tab ? 1 : 0, `${name}, ${why}: the sheet ${tab ? 'offers' : 'offers no'} Open job tab`);
+      assert.deepEqual(commandsRun(host).filter((command) => command === 'proof'), [], `${name}, ${why}: no proof is read`);
+    }
+
+    const host = await open(10);
+    const [button] = jobTabs(host);
+    assertSheetControl(button, `${name}: Open job tab`);
+    assert.ok(buttonsIn(sheetFootOf(host.render())).some((found) => nameOf(found) === 'Open job tab'), `${name}: Open job tab is in the foot`);
+    await host.click(button);
+    assert.deepEqual(host.runs, goes, `${name}: the press goes to its job's tab`);
+
+    const gone = await open(10);
+    const [stale] = jobTabs(gone);
+    gone.agentList = [];
+    await gone.click(stale);
+    assert.deepEqual(gone.runs, [], `${name}: with its session gone since the drawing, the press runs nothing`);
+
+    const closed = await open(10);
+    const [left] = jobTabs(closed);
+    await closed.press('escape');
+    await closed.click(left);
+    assert.deepEqual(closed.runs, [], `${name}: once the sheet closed, its control runs nothing`);
+  }
 });
 
 test('the Floor and the Board redraw each minute while open and stop on close', async (t) => {

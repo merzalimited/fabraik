@@ -1246,6 +1246,36 @@ export const mergeCache = (merges = MERGES, items = []) => ({
 export const mergeKey = (merge) => `/repos/a@${merge.sha}`;
 
 export const reportRead = (merge) => ({ code: 0, stdout: `${JSON.stringify(reportDocument({ sha: merge.sha }))}\n`, stderr: '' });
+// Card #415: the receipt lines a saved write-up holds, and what a merge's or a waiting card's sheet draws of them. The words
+// are written by hand from the card's criterion 3 and the plan's "Test results row" table.
+export const NON_ZERO_NOTE = 'A non-zero exit can be a test broken on purpose; the receipt does not say.';
+export const receiptLine = ({ label, command = '["node","--test"]', outcome = 'exit 0', elapsed = '1000', reason = 'null', extra = '', scope = 'root' }) =>
+  `- 2026-12-12T08:00:00.000Z | ${label} | \`${command}\` | ${outcome} | completed=2026-12-12T08:00:01.000Z | elapsedMs=${elapsed} | rerunReason=\`${reason}\` | ${extra}scope=${scope} | head=abc123 tree=def456 diff=0a1b2c`;
+export const receiptsOf = (lines) => ({ text: lines.join('\n'), lines: lines.length, shown: lines.length });
+export const bodyOf = (host) => nodeWithId(host.render(), SHEET_BODY_ID);
+// What the sheet's body draws from the "Test results" heading down, the group being the body's last.
+export const resultsOf = (host) => {
+  const flow = flowOf(bodyOf(host));
+  assert.ok(flow.includes('Test results'), `the Test results group is drawn: ${JSON.stringify(flow)}`);
+  return flow.slice(flow.indexOf('Test results'));
+};
+// A badge's colours: the innermost of each set on the path from `node` to its word.
+export const badgeColoursOf = (node, word) => {
+  const path = pathTo(node, word);
+  return ['text_color', 'bg', 'border_color'].map((name) => path.flatMap((found) => called(found, name)).at(-1)?.[0] ?? '');
+};
+export const inDone = (colour) => /^(ansi2|done)/.test(colour);
+// The sheet's head and its foot, the rows of its panel ruled off below and above.
+const ruledRow = (tree, rule) => nodeWithId(tree, SHEET_PANEL_ID).kids.find((kid) => typeof kid !== 'string' && called(kid, rule).length > 0);
+export const sheetHeadOf = (tree) => ruledRow(tree, 'border_b');
+export const sheetFootOf = (tree) => ruledRow(tree, 'border_t');
+// Card #415, criterion 6: an outlined control of the sheet, `muted` at rest and `foreground` while it has the keyboard.
+export function assertSheetControl(button, what) {
+  assertControl(button, what);
+  assert.equal(lastCall(button, 'border_color'), 'muted', `${what} is outlined in muted at rest`);
+  assert.deepEqual(declared(button).filter(([name]) => name === 'border_color').at(-1), ['border_color', ['foreground']], `${what} is outlined in foreground on focus`);
+}
+
 // Card #414, claim 9.1: a chip of the Merged today bar, or its row once the bar is open, keeps the digest line's element id.
 export const DIGEST_ID = 'fabraik-queue-digest-';
 export const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => button.elementId === `${DIGEST_ID}${mergeKey(merge)}`);
