@@ -339,7 +339,7 @@ Node's native `--test-shard`, which assigns whole test files to a shard, so the 
 files. The Windows hook step runs, on the second Windows shard, exactly when the change reaches the hooks, so a failing
 hook step fails that shard; the hook test files the `existing-manual` profile receives run in its installed suite
 instead, as described below. The quality shards and the installed shards on Linux, macOS and Windows use Node.js
-26.13.1; each installed shard runs its share of the `test:installed` selection, and between them the two shards of a platform
+26.15.1; each installed shard runs its share of the `test:installed` selection, and between them the two shards of a platform
 run all five samples. All five samples per platform retain fresh init and installation acceptance; full child suites run
 in the selected profiles and the separate real Git-hook observer. The [installation
 matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured platform coverage and proof limits;

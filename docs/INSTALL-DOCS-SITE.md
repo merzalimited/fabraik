@@ -16,7 +16,7 @@ settings file's `docsSite` key chooses the mode. `local` installs the site.
 
 ## Set up a standalone site
 
-Use this route to build product documentation without installing the Fabraik workflow. You need Git, Node.js 26.13.1
+Use this route to build product documentation without installing the Fabraik workflow. You need Git, Node.js 26.15.1
 and the GitHub command-line tool `gh`, signed in with access to the Fabraik release. A private release requires
 repository Contents read permission. Start in your product Git worktree root.
 
@@ -375,7 +375,7 @@ The token lives only in an environment that admits `main` alone, and the workflo
        steps:
          - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
            with:
-             node-version: '26.13.1'
+             node-version: '26.15.1'
          # Outside the working folder; nothing from the build output is run.
          - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
            with:

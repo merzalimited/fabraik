@@ -153,7 +153,7 @@ artifact. [Shared build workflow](../src/.github/workflows/docs-site-build.yml)
 The publisher serializes production jobs without canceling an active run. The inventory job lists the
 release sites the host already serves, and the catalog job reads the published releases. When the workflow stays active and the catalog succeeds,
 the build job builds and checks the main site even if inventory fails or is skipped. It checks out current `main` with every release tag and records the commit it built. It composes the installed layout from `src/` with `node scripts/gates/candidate.mjs here`, then installs the site's
-lockfile dependencies with Node 26.13.1 using `npm ci --ignore-scripts --prefix docs-site` and builds `docs-site/build/`
+lockfile dependencies with Node 26.15.1 using `npm ci --ignore-scripts --prefix docs-site` and builds `docs-site/build/`
 with `npm --prefix docs-site run docs:build`. Only after the inventory job succeeds does it build each missing release
 site into `_releases/`. It then hands both to the deploy job as an artifact kept for one day. The deploy job runs only when
 all three jobs before it succeed. The deploy job installs Node and Wrangler 4.149.0
