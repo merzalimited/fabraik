@@ -1969,7 +1969,7 @@
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
-      "sha256": "e83d75c7d92f15f8f77d52a5f2c4da2faab882461661558b993f33fbd1c3cc83"
+      "sha256": "c0d3fc54895965feba4eefd7780e77b68b33af4040c2601374da2bd407b802af"
     },
     {
       "path": "scripts/lib/settings-save.mjs",
@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "ee7e19b090d7884022561fe76d714001f896763b374e8e629e6c762abb016a42"
+      "sha256": "111d339d982ca6263b4c59694d10b27b7b77d83a3faa90048693e2df32e5e016"
     },
     {
       "path": "scripts/light-shadow.mjs",

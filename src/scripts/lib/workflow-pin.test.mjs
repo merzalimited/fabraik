@@ -994,6 +994,97 @@ test("ANTI-REGRESSION: 25 a Codex hook takes its version only from Herdr's recor
   }
 });
 
+// Oracle: the hook selection rule of card #606, one row per line. A direct reviewer's launch names its snapshot in
+// FABRAIK_REVIEW_WORKFLOW_ROOT, which counts only beside the mark that makes the session a direct reviewer, and only for
+// the two guards and the dispatch recorder. The names are spelled out here, not imported from the code under test.
+// Cost: one repository, three snapshots and one intact copy outside the store, and one in-process call per row, no network.
+test("ANTI-REGRESSION: 606 a direct reviewer's Codex hook takes its version only from the launch that marks it a reviewer", { skip: OFF_LINUX }, (t) => {
+  const cwd = repository(t);
+  const bin = join(dirname(cwd), 'bin');
+  const calls = join(bin, 'hc-calls');
+  mkdirSync(bin);
+  // Herdr would answer that this is an ordinary session, so a hook that asks it runs the root checkout's code.
+  const ordinary = JSON.stringify({ address: 't14g', state: 'live', cwd, argv: ['codex', '--no-daemon'], labels: {} });
+  writeFileSync(join(bin, 'hc'), `#!/bin/sh\necho "$*" >> '${calls}'\necho '${ordinary}'\n`, { mode: 0o755 });
+  const GUARD = 'block-unsafe-git.mjs';
+  // Spelled from the clone's own common directory, never the module under test.
+  const store = join(cwd, '.git', 'fabraik-workflow');
+  // Commits what is staged and writes its snapshot. Card #25's test keeps its own form, which varies the capabilities.
+  const version = (message) => {
+    git(cwd, 'commit', '-m', message);
+    const id = git(cwd, 'rev-parse', 'HEAD');
+    pin.repairWorkflowSnapshot({ cwd, commit: id });
+    return { id, path: join(store, id) };
+  };
+  try {
+    for (const hook of [GUARD, 'check-builder-handoff.mjs', 'record-factory-dispatch.mjs', 'owner-menu.mjs']) {
+      stage(cwd, `.codex/hooks/${hook}`, '100644', `// ${hook}\n`);
+    }
+    stage(cwd, 'scripts/lib/workflow-capabilities.json', '100644', JSON.stringify({ capabilities: ['codex-hook-dispatch'] }));
+    const valid = version('valid');
+    stage(cwd, 'second.txt', '100644', 'second\n');
+    const second = version('second');
+    git(cwd, 'update-index', '--force-remove', `.codex/hooks/${GUARD}`);
+    const guardless = version('guardless');
+    // It keeps the commit as its last component, so only its place tells it from the canonical snapshot.
+    const outside = join(dirname(cwd), 'elsewhere', valid.id);
+    mkdirSync(outside, { recursive: true });
+    pin.workflowSnapshot({ cwd, commit: valid.id, into: outside });
+
+    // Which code the hook runs in a direct reviewer launched on `root`, and whether Herdr was asked for the terminal.
+    /** @type {(root: string, options?: { hook?: string, [mark: string]: string | undefined }) => string} */
+    const outcome = (root, { hook = GUARD, ...marks } = {}) => {
+      rmSync(calls, { force: true });
+      // Built from nothing, so none of the runner's own Herdr or job marks reach the call.
+      const callEnv = { PATH: `${bin}${delimiter}${process.env.PATH}`, HC_TERMINAL_ID: 't14g', FABRAIK_SEAT_ROLE: 'reviewer',
+        FABRAIK_CODEX_DIRECT_REVIEWER: '1', FABRAIK_REVIEW_WORKFLOW_ROOT: root, ...marks };
+      let ran;
+      try {
+        ran = pin.pinnedCodexHook(pathToFileURL(join(cwd, '.codex', 'hooks', hook)).href, { env: callEnv }) ?? 'root code';
+      } catch (error) {
+        const refusal = /** @type {Error} */ (error);
+        ran = refusal.constructor === Error ? 'refused' : String(refusal);
+      }
+      return `${ran}, Herdr ${existsSync(calls) ? 'asked' : 'not asked'}`;
+    };
+    /** @type {Record<string, string>} */
+    const observed = {
+      // new behaviour
+      'a valid snapshot': outcome(valid.path),
+      'a valid snapshot, with no seat role': outcome(valid.path, { FABRAIK_SEAT_ROLE: undefined }),
+      'a valid snapshot, the handoff guard': outcome(valid.path, { hook: 'check-builder-handoff.mjs' }),
+      'a valid snapshot, the dispatch recorder': outcome(valid.path, { hook: 'record-factory-dispatch.mjs' }),
+      'an empty name': outcome(''),
+      'a relative path': outcome(relative(cwd, valid.path)),
+      'an intact snapshot outside the store': outcome(outside),
+      'a snapshot without the hook': outcome(guardless.path),
+      'an inherited workflow root naming a second valid snapshot': outcome(valid.path, { FABRAIK_WORKFLOW_ROOT: second.path }),
+      // existing behaviour
+      'no reviewer mark': outcome(valid.path, { FABRAIK_CODEX_DIRECT_REVIEWER: undefined, FABRAIK_SEAT_ROLE: undefined }),
+      'the owner-menu hook': outcome(valid.path, { hook: 'owner-menu.mjs' }),
+    };
+    // new behaviour: the changed file is not the hook, so only a check of the whole snapshot refuses it.
+    damage(join(second.path, 'second.txt'), 0);
+    observed['a changed snapshot'] = outcome(second.path);
+    assert.deepEqual(observed, {
+      'a valid snapshot': `${store}/${valid.id}/.codex/hooks/block-unsafe-git.mjs, Herdr not asked`,
+      'a valid snapshot, with no seat role': `${store}/${valid.id}/.codex/hooks/block-unsafe-git.mjs, Herdr not asked`,
+      'a valid snapshot, the handoff guard': `${store}/${valid.id}/.codex/hooks/check-builder-handoff.mjs, Herdr not asked`,
+      'a valid snapshot, the dispatch recorder': `${store}/${valid.id}/.codex/hooks/record-factory-dispatch.mjs, Herdr not asked`,
+      'an empty name': 'refused, Herdr not asked',
+      'a relative path': 'refused, Herdr not asked',
+      'an intact snapshot outside the store': 'refused, Herdr not asked',
+      'a snapshot without the hook': 'refused, Herdr not asked',
+      'an inherited workflow root naming a second valid snapshot': 'refused, Herdr not asked',
+      'no reviewer mark': 'root code, Herdr asked',
+      'the owner-menu hook': 'root code, Herdr not asked',
+      'a changed snapshot': 'refused, Herdr not asked',
+    });
+  } finally {
+    writable(store);
+  }
+});
+
 test('workflow pin: verifies from a subfolder of the checkout', { skip: OFF_LINUX }, (t) => {
   const cwd = repository(t);
   const commitId = contracts(cwd);

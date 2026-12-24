@@ -140,10 +140,11 @@ const codexLaunch = ({ claim, home = false }) => ['/usr/bin/env', 'PRE_APPROVED_
   'codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture job'];
 
 // A root checkout whose main has moved on to the real hooks and the modules they load. `version` commits one older
-// workflow, whose stub hooks print `marker`, and writes its snapshot; `update` then installs the real files. `run` starts
-// one registered command under a stand-in `hc` answering `answer`, and returns what
-// ran and whether Herdr was asked for the terminal. A stand-in `herdr-app` always fails, so no run reaches the real Herdr.
-function codexPinFixture(t) {
+// workflow, whose stub hooks print `marker`, and writes its snapshot; `update` then installs the real files. With
+// `brokenRoot`, the snapshot holds the real files instead, and the updated root's hook adapter throws as it loads. `start`
+// runs one registered command on `call` under a stand-in `hc` answering `answer`; `run` returns what ran and
+// whether Herdr was asked for the terminal. A stand-in `herdr-app` always fails, so no run reaches the real Herdr.
+function codexPinFixture(t, { brokenRoot = false } = {}) {
   const shell = posixShell();
   assert.ok(shell, 'a POSIX shell is required');
   const dir = mkdtempSync(join(realpathSync(tmpdir()), 'pinned-codex-hooks-'));
@@ -165,10 +166,18 @@ function codexPinFixture(t) {
     git(root, ['-c', 'user.email=test@test.dev', '-c', 'user.name=Test', 'commit', '-q', '-m', message]);
     return git(root, ['rev-parse', 'HEAD']);
   };
+  const installReal = () => {
+    cpSync(join(ROOT, '.codex', 'hooks'), join(root, '.codex', 'hooks'), { recursive: true });
+    cpSync(join(ROOT, 'scripts', 'lib'), join(root, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  };
   const version = (marker) => {
-    writeHookStubs(root, CODEX_FILES, { folder: '.codex', marker, status: 0 });
-    mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
-    writeFileSync(join(root, 'scripts', 'lib', 'workflow-capabilities.json'), JSON.stringify({ capabilities: ['codex-hook-dispatch'] }));
+    if (brokenRoot) {
+      installReal();
+    } else {
+      writeHookStubs(root, CODEX_FILES, { folder: '.codex', marker, status: 0 });
+      mkdirSync(join(root, 'scripts', 'lib'), { recursive: true });
+      writeFileSync(join(root, 'scripts', 'lib', 'workflow-capabilities.json'), JSON.stringify({ capabilities: ['codex-hook-dispatch'] }));
+    }
     const id = commit(marker);
     const log = t.mock.method(console, 'log', () => {});
     try {
@@ -179,8 +188,9 @@ function codexPinFixture(t) {
     return { id, path: join(root, '.git', 'fabraik-workflow', id) };
   };
   const update = () => {
-    cpSync(join(ROOT, '.codex', 'hooks'), join(root, '.codex', 'hooks'), { recursive: true });
-    cpSync(join(ROOT, 'scripts', 'lib'), join(root, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+    installReal();
+    // Appended, so every import of the module still links and only loading it throws.
+    if (brokenRoot) appendFileSync(join(root, 'scripts', 'lib', 'codex-hook-adapters.mjs'), "\nthrow new Error('the fixture adapter does not load');\n");
     commit('updated main');
     git(root, ['worktree', 'add', '-q', job, '-b', 'job/7']);
   };
@@ -190,22 +200,26 @@ function codexPinFixture(t) {
   });
   // The runner may itself be a Herdr job, so none of its marks reach a hook.
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:HC_|FABRAIK_|PRE_APPROVED_RUN_|CODEX_)/.test(name)));
-  const run = (command, { answer, marks, cwd = job }) => {
+  const start = (command, { answer, marks, cwd = job, call = { tool_name: 'Bash', tool_input: { command: 'git status' } } }) => {
     rmSync(calls, { force: true });
     writeFileSync(reply, JSON.stringify(answer));
-    const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-25', cwd,
-      session_id: '123e4567-e89b-42d3-a456-426614174000', tool_input: { command: 'git status' } });
+    const input = JSON.stringify({ hook_event_name: 'PreToolUse', tool_use_id: 'tool-25', cwd,
+      session_id: '123e4567-e89b-42d3-a456-426614174000', ...call });
     const { status, stdout, stderr } = spawnSync(shell, ['-c', command], { cwd, encoding: 'utf8', input, env: {
       ...inherited, HOME: join(dir, 'home'), XDG_STATE_HOME: join(dir, 'home'), CODEX_HOME: join(dir, 'home'),
       PATH: `${bin}${delimiter}${process.env.PATH}`, HC_TERMINAL_ID: TERMINAL, ...marks,
     } });
+    return { status, stdout, stderr };
+  };
+  const run = (command, options) => {
+    const { status, stdout, stderr } = start(command, options);
     let ran = `exit ${status}: ${stdout}${stderr}`;
     if (status === 2 && stdout === '' && PIN_REFUSED.test(stderr)) ran = 'refused';
     else if (status === 0 && stderr === '') ran = stdout === '' ? 'root code' : stdout.trim();
     const asked = existsSync(calls) && readFileSync(calls, 'utf8').split('\n').includes(`get ${TERMINAL} --json`);
     return `${ran}, Herdr ${asked ? 'asked' : 'not asked'}`;
   };
-  return { root, version, update, terminal, run };
+  return { root, version, update, terminal, start, run };
 }
 
 const JOB_LABELS = { 'fabraik.role': 'job', 'fabraik.runtime': 'codex', 'fabraik.card': '7', 'fabraik.runstart': '2026-11-04T12:00:00Z' };
@@ -274,6 +288,55 @@ test('ANTI-REGRESSION: 25 a Codex job whose snapshot is changed or missing is re
     'record-factory-dispatch.mjs': 'exit 0: Child dispatch archive gap (unavailable).\n, Herdr asked',
   };
   assert.deepEqual({ changed, missing }, { changed: expected, missing: expected });
+});
+
+// new behaviour. Oracle: the refusals card #606's plan fixes, and the read-only seat's refusal copied out from the guard's
+// source. The root's hook adapter throws as it loads, so an answer from a guard rule can only be the snapshot's.
+// Cost: one repository, one snapshot of the real files and seven hook starts, no network.
+test("ANTI-REGRESSION: 606 a direct reviewer's registered hooks run their snapshot's guards when the root's guard modules cannot load", { skip: CODEX_PINS }, (t) => {
+  const { version, update, start } = codexPinFixture(t, { brokenRoot: true });
+  const pin = version('real');
+  update();
+  const commands = new Map(codexCommands().map(({ file, command }) => [file, command]));
+  // A direct launch clears the terminal identity, and neither session here has one.
+  const unmarked = { HC_TERMINAL_ID: undefined };
+  const reviewer = { ...unmarked, FABRAIK_SEAT_ROLE: 'reviewer', FABRAIK_CODEX_DIRECT_REVIEWER: '1', FABRAIK_REVIEW_WORKFLOW_ROOT: pin.path };
+  const spawnOracle = { tool_name: 'spawn_agent', tool_input: { agent_type: 'oracle' } };
+  const push = { tool_name: 'Bash', tool_input: { command: 'git push origin job/7' } };
+  const hook = (file, marks, call) => start(commands.get(file), { answer: null, marks, call });
+  const handoffOnSnapshot = () => {
+    const outcome = hook('check-builder-handoff.mjs', reviewer, spawnOracle);
+    return outcome.status === 2 && outcome.stdout === '' && PIN_REFUSED.test(outcome.stderr) ? 'version refused' : outcome;
+  };
+
+  /** @type {Record<string, unknown>} */
+  const observed = {
+    'reviewer, handoff guard': hook('check-builder-handoff.mjs', reviewer, spawnOracle),
+    'reviewer, Bash guard': hook('block-unsafe-git.mjs', reviewer, push),
+    'reviewer, owner menu': hook('owner-menu.mjs', reviewer, { tool_name: 'request_user_input', tool_input: { questions: [] } }),
+    'unmarked, Bash guard': hook('block-unsafe-git.mjs', unmarked, push),
+    'unmarked, handoff guard': hook('check-builder-handoff.mjs', unmarked, spawnOracle),
+  };
+  const changed = join(pin.path, '.codex', 'hooks', 'block-unsafe-git.mjs');
+  chmodSync(changed, 0o644);
+  appendFileSync(changed, '// changed\n');
+  observed['reviewer, handoff guard, snapshot changed'] = handoffOnSnapshot();
+  spawnSync('chmod', ['-R', 'u+w', pin.path]);
+  rmSync(pin.path, { recursive: true });
+  observed['reviewer, handoff guard, snapshot missing'] = handoffOnSnapshot();
+
+  const refused = (stderr) => ({ status: 2, stdout: '', stderr });
+  const notLoaded = refused("Blocked: the guard's modules could not be loaded: the fixture adapter does not load.\n");
+  assert.deepEqual(observed, {
+    'reviewer, handoff guard': refused('Blocked: reviewer may start only explorer helpers.\n'),
+    'reviewer, Bash guard': refused('Blocked: a read-only seat launch, marked FABRAIK_SEAT_ROLE, publishes, claims, starts and branches nothing (AGENTS.md guarantee 1).'
+      + " Guards Codex's tool calls only; run it in your own terminal if you truly need it.\n"),
+    'reviewer, owner menu': { status: 0, stdout: '', stderr: '' },
+    'unmarked, Bash guard': notLoaded,
+    'unmarked, handoff guard': notLoaded,
+    'reviewer, handoff guard, snapshot changed': 'version refused',
+    'reviewer, handoff guard, snapshot missing': 'version refused',
+  });
 });
 
 test('the Codex hook set is exact and cannot be widened or deleted silently', { skip: without('codex') }, () => {
