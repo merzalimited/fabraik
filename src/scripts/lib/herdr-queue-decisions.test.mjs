@@ -2452,6 +2452,19 @@ test('the Decisions detail pane draws the selected card with its title at 17 and
 
   const titles = ['Ship alpha', 'Ask beta'];
   const host = await decisionsScene(panelCache([titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true })]));
+  // card #414, slice 7 repair, L2 (new behaviour): the footer takes its content's height, up to 60 percent of the column.
+  // The kit's `overflow_y_scrollbar()` takes the whole maximum height; `overflow_y_scroll()` takes the content's.
+  const drawn = host.render();
+  const footer = nodeWithId(drawn, `fabraik-queue-footer:${keyOf(5)}`);
+  assert.deepEqual([called(footer, 'overflow_y_scroll').length, called(footer, 'overflow_y_scrollbar').length, lastCall(footer, 'max_h')],
+    [1, 0, '60%'], 'the footer is as high as its content, at most 60 percent of the column');
+  // card #414, slice 7 repair, L3 (new behaviour): both columns clip, so long text never moves the split.
+  const around = new Map(walk(drawn));
+  for (const name of ['reading', 'proof']) {
+    const column = around.get(nodeWithId(drawn, `fabraik-queue-${name}:${keyOf(5)}`));
+    assert.ok(called(column, 'overflow_hidden').length > 0, `the ${name} column clips`);
+  }
+
   for (const [title, card, kind, role] of [[titles[0], 5, 'Merge awaiting your yes', 'ansi2'], [titles[1], 6, 'Blocking question', 'ansi5']]) {
     const tree = host.render();
     assert.deepEqual(paneTitles(tree, titles), [{ title, size: 17, semibold: true }], `the pane draws only the selected card, its title at 17 in semibold`);
@@ -3346,6 +3359,20 @@ test('the rail groups cards by repository, wraps a whole title and shows its chi
 test('Handled today keeps a receipt and its Undo when Decisions is opened again, counts an answer by when it was handled, and lists an earlier put-aside apart', async (t) => {
   const at = (day, hours, minutes = 0) => new Date(2026, 10, day, hours, minutes).getTime();
   t.mock.timers.enable({ apis: ['Date'], now: at(11, 12) });
+  // card #414, slice 7 repair, L5 (new behaviour): a Decisions receipt draws its reference and title whole.
+  const LONG = 'Deliver the release footer, the reading column and every pull request link of the Decisions view';
+  const long = await openedDecisions(panelCache([waitingMenu(4, { card: '24', handledAt: at(11, 12), delivery: 'delivered',
+    answerable: false, questions: [{ ...DELIVER_QUESTION, header: LONG }] })]));
+  await openHandled(long);
+  const parents = new Map(walk(long.render()));
+  const holding = (text) => [...parents.keys()].filter((node) => node.kids.some((kid) => typeof kid === 'string' && kid.includes(text)));
+  for (const text of ['card 24', LONG]) {
+    assert.ok(holding(text).length > 0, `the receipt draws ${text}`);
+    for (const holder of holding(text)) {
+      for (let node = holder; node; node = parents.get(node)) assert.deepEqual(called(node, 'truncate'), [], `${text} is under no truncated element`);
+    }
+  }
+
   const delivered = (n, card, askedAt, handledAt) => waitingMenu(n, { card, askedAt, handledAt, delivery: 'delivered', answerable: false });
   const earlierFailure = queueItem('failure', 10);
   const host = await openedDecisions(panelCache([earlierFailure]), (_program, args) => (args[1] === 'act' ? { code: 0, stdout: '{"r":5}\n', stderr: '' } : OK));
@@ -3548,6 +3575,46 @@ test('a failed Coordinator handoff stays a delivery failure until it is sent or 
 test('a malformed handled or failure record draws nothing, names the cause and is left in place beside the good ones', async () => {
   const items = [queueItem('merge', 5), queueItem('merge', 6), queueItem('failure', 10), queueItem('failure', 11)];
   const refuse = (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK);
+
+  // card #414, slice 7 repair, C10 (existing behaviour): records written by hand, each wrong in one field; a stored null in
+  // an optional field is malformed like any other wrong value.
+  const stamped = new Date().toISOString();
+  const handledOf = (card, fields, itemFields = {}) => [`${keyOf(card)}@${versionOf(card)}`, { at: stamped, receipt: 'Dismissed',
+    local: true, confirmed: false, ...fields, item: { category: 'failure', key: keyOf(card), version: versionOf(card),
+      repository: '/repos/a', card, title: `a${card}`, label: 'Run failed', ...itemFields } }];
+  const failureOf = (card, fields) => ({ at: stamped, repository: '/repos/a', card, title: `a${card}`, kind: 'release',
+    cause: 'the marker is off, but the job was not told', ...fields });
+  const wrongHandled = Object.fromEntries([
+    handledOf(95, { fence: { head: DELIVER_VERSION.head } }),
+    handledOf(96, {}, { askId: null }),
+  ]);
+  const wrongFailures = {
+    '/repos/a#97': failureOf(97, { kind: 'answer', cause: 'a cause no command gives' }),
+    '/repos/a#98:release': failureOf(98, { card: undefined }),
+    '/repos/a#99:release': failureOf(99, { terminal: null }),
+  };
+  const preset = () => ({ [HANDLED_STORE]: structuredClone(wrongHandled), [FAILURES_STORE]: { ...wrongFailures } });
+  const wrong = await openedDecisions(panelCache(items), refuse, preset());
+  const notices = [...Object.keys(wrongHandled).map((key) => `Handled card not read: ${key}`),
+    ...Object.keys(wrongFailures).map((key) => `Delivery failure not read: ${key}`)];
+  for (const line of notices) assert.ok(strings(wrong.render()).includes(line), `${line}: ${strings(wrong.render()).join(' | ')}`);
+  assert.equal(switchNames(wrong.render())[1], 'Handled today (0)', 'no wrong handled record is drawn');
+  assert.equal(failureCards(wrong.render()).length, 0, 'no wrong failure is drawn');
+
+  // card #414, slice 7 repair, L6 (new behaviour): a notice takes its list's width and may shrink, so a long key wraps.
+  const docked = await inboxScene({ agents: [] });
+  docked.sharedState = preset();
+  const dockedNotices = Object.keys(wrongHandled).map((key) => `Handled card not read: ${key}`);
+  for (const [view, host, lines] of /** @type {const} */ ([['Decisions', wrong, notices], ['the docked Inbox', docked, dockedNotices]])) {
+    const nodes = [...walk(host.render())].map(([node]) => node);
+    for (const line of lines) {
+      const notice = nodes.find((node) => node.kids.includes(line));
+      assert.ok(notice, `${view}: ${line} is drawn`);
+      assert.ok(called(notice, 'w_full').length > 0, `${view}: ${line} takes the full width`);
+      assert.equal(lastCall(notice, 'min_w'), 0, `${view}: ${line} may shrink`);
+    }
+  }
+
   const dismiss = async (host, card) => {
     await selectCard(host, keyOf(card));
     await host.click(buttonOf(host.render(), keyOf(card), 'Dismiss'));
@@ -3641,8 +3708,10 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
     assert.ok(flatText(paneOf(tree)).includes('Releases only if the job is still at 1111111. Later repairs merge without asking again.'),
       `${why}: ${flatText(paneOf(tree))}`);
     // A newer version is saved and drawn after the control he presses was drawn.
-    host.setCache(releaseCache([markedMerge({ ...NEWER_VERSION, version: versionOf(99) }), ...(question ? [jobMarker({ version: NEWER_VERSION })] : [])]));
+    // card #414, slice 7 repair, C1 (existing behaviour): the replacement question has another terminal and ask id.
+    host.setCache(releaseCache([markedMerge({ ...NEWER_VERSION, version: versionOf(99) }), ...(question ? [jobMarker({ version: NEWER_VERSION }, 2)] : [])]));
     await host.panel.load();
+    host.render();
     const before = ran(host).length;
     await host.click(release);
     assert.deepEqual(ran(host).slice(before).filter(({ args }) => args[1] === 'show-first'),
@@ -3696,6 +3765,105 @@ test('a release that left the marker off without telling its job stays a deliver
     { why: 'the answer queued', reply: ends(0, `wake: answered ${ask}\n`), receipt: 'Released at 1111111. Answer queued for the job' },
     { why: 'no question waiting', reply: ends(0, 'wake: none waiting\n'), alone: true, receipt: 'Marker removed; no question of its job was waiting' },
   ];
+
+  // A host whose release ends as `reply` says; `question` null releases the merge alone.
+  const pressed = async (reply, question) => {
+    const host = await openedAt(releaseCache([markedMerge(), ...(question ? [question] : [])]), question?.key ?? keyOf(5),
+      (_program, args) => (args[1] === 'show-first' ? reply() : OK));
+    await host.click(named(host.render(), APPROVE));
+    return host;
+  };
+  const storedIn = (host, store) => Object.values(host.sharedState[store] ?? {});
+
+  // card #414, slice 7 repair, C4 (existing behaviour): exit 2 is a refusal that stores nothing.
+  const usageError = await pressed(ends(2, '', 'usage: show-first\n'), jobMarker());
+  assert.deepEqual([storedIn(usageError, HANDLED_STORE), storedIn(usageError, FAILURES_STORE)], [[], []], 'exit 2 stores nothing');
+  assert.ok(flatText(usageError.render()).includes('Approve & release failed: usage: show-first'), strings(usageError.render()).join(' | '));
+
+  // card #414, slice 7 repair, C5 (existing behaviour): a wake line is a receipt only with exit 0.
+  for (const [code, line, causes] of /** @type {const} */ ([
+    [1, `wake: answered ${ask}`, []], [1, 'wake: none waiting', []],
+    [6, `wake: answered ${ask}`, [NOT_TOLD]], [6, 'wake: none waiting', [NOT_TOLD]],
+  ])) {
+    const host = await pressed(ends(code, `${line}\n`, 'queue: no\n'), jobMarker());
+    assert.deepEqual(storedIn(host, HANDLED_STORE), [], `exit ${code} with ${line} is no receipt`);
+    assert.deepEqual(storedIn(host, FAILURES_STORE).map((found) => found.cause), causes, `exit ${code} with ${line}`);
+  }
+
+  // card #414, slice 7 repair, C3 (existing behaviour, save where an absent field is kept as null): each record the release
+  // writes, whole, written by hand, with nothing of the command's output in the store.
+  const PHRASE = 'PLOVERGRANITE';
+  const saying = (reply) => () => {
+    const { code, stdout, stderr } = reply();
+    return { code, stdout: `${PHRASE} on stdout\n${stdout}`, stderr: `${stderr}${PHRASE} on stderr\n` };
+  };
+  const written = (host, store, why) => {
+    assert.ok(!JSON.stringify([host.sharedState, host.sets]).includes(PHRASE), `${why}: the command's output is not stored`);
+    return Object.fromEntries(Object.entries(host.sharedState[store] ?? {}).map(([key, { at, ...record }]) => {
+      assert.match(at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/, `${why}: the time it was written`);
+      return [key, record];
+    }));
+  };
+  const failureRecord = (cause, fields) => ({ '/repos/a#5:release': { repository: '/repos/a', card: 5, title: 'a5', kind: 'release', cause, ...fields } });
+  for (const { why, reply, cause } of rows.filter((row) => row.cause !== undefined)) {
+    const host = await pressed(saying(reply), jobMarker());
+    assert.deepEqual(written(host, FAILURES_STORE, why), failureRecord(cause, { terminal: 't1' }), `${why}: the whole failure`);
+  }
+
+  // card #414, slice 7 repair, C6 (existing behaviour): a good release removes an earlier failure of its card.
+  let ended = ends(6, `wake: not answered: ${ask}: it is already answered\n`);
+  const retried = await pressed(() => ended(), jobMarker());
+  assert.equal(storedIn(retried, FAILURES_STORE).length, 1, 'the earlier failure is kept');
+  ended = ends(0, `wake: answered ${ask}\n`);
+  await retried.click(named(retried.render(), APPROVE));
+  assert.deepEqual(storedIn(retried, FAILURES_STORE), [], 'the good release removes it');
+  assert.equal(failureCards(retried.render()).length, 0, 'and its card');
+
+  // card #414, slice 7 repair, T2 (new behaviour): Open job tab goes to the terminal Herdr ties to the failure's card, else
+  // to the saved one unless Herdr ties that one to another card, and never anywhere else.
+  const NO_TAB = 'No open tab of this job was found';
+  const tabRows = [
+    { why: 'a saved terminal no card holds', saved: 't1', folders: {}, to: 't1' },
+    { why: 'no such agent', saved: 't9', folders: {}, to: null },
+    { why: 'a tied terminal that is not the saved one', saved: 't1', folders: { t2: '/jobs/a-5' }, to: 't2' },
+    { why: "a saved terminal another project's card holds", saved: 't1', folders: { t1: '/jobs/b-6' }, to: null },
+  ];
+  for (const { why, saved, folders, to } of tabRows) {
+    const cache = releaseCache([markedMerge()], { releases: true }, { worktree: '/jobs/a-5' });
+    cache.boards.push(boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: '/jobs/b-6' })], { moves: true, places: true }));
+    const host = await openedDecisions(cache, OK, { [FAILURES_STORE]: failureRecord(NOT_TOLD,
+      { at: new Date().toISOString(), terminal: saved }) });
+    host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)];
+    host.terminalList = ['t1', 't2'].map((address) => ({ ...jobTerminal(address), cwd: folders[address] }));
+    const card = failureCard(host.render());
+    const open = named(card, 'Open job tab');
+    assert.equal(isDisabled(open), to === null, `${why}: whether it is on`);
+    assert.equal(strings(card).includes(NO_TAB), to === null, `${why}: ${strings(card).join(' | ')}`);
+    const before = ran(host).length;
+    await host.click(open);
+    assert.deepEqual(host.runs.filter(([name]) => name === 'pane.focus'), to === null ? [] : [['pane.focus', { terminal: to }]],
+      `${why}: the pane selected`);
+    assert.deepEqual(ran(host).slice(before), [], `${why}: no command runs`);
+  }
+
+  // card #414, slice 7 repair, C3 as above: the failure with no terminal, then the receipts.
+  const alone = await pressed(saying(ends(8, '', 'card 5: show-me-first not confirmed\n')), null);
+  assert.deepEqual(written(alone, FAILURES_STORE, 'a merge alone'), failureRecord(UNFINISHED), 'a merge alone: the whole failure');
+  const fence = { head: DELIVER_VERSION.head, identity: DELIVER_VERSION.identity };
+  const released = await pressed(saying(ends(0, 'wake: none waiting\n')), null);
+  assert.deepEqual(written(released, HANDLED_STORE, 'a merge alone'), { [`${keyOf(5)}@${versionOf(5)}`]: {
+    receipt: 'Marker removed; no question of its job was waiting', local: false, confirmed: false, action: 'release', fence,
+    item: { category: 'merge', key: keyOf(5), version: versionOf(5), repository: '/repos/a', card: 5, title: 'a5', label: 'Merge awaiting your yes' },
+  } }, 'a merge alone: the whole receipt');
+  const askedAt = Date.now() - 60_000;
+  const marker = jobMarker({ askedAt });
+  const answered = await pressed(saying(ends(0, `wake: answered ${ask}\n`)), marker);
+  assert.deepEqual(written(answered, HANDLED_STORE, 'a question'), { [`${marker.key}@${menuAskId(1)}`]: {
+    receipt: 'Released at 1111111. Answer queued for the job', local: false, confirmed: false, action: 'release',
+    fence: { ...fence, asked: askedAt },
+    item: { category: 'menu', key: marker.key, askId: menuAskId(1), repository: '/repos/a', card: '5', title: 'a5', label: 'Waiting at a menu', askedAt },
+  } }, "a question: the whole receipt, under its merge's title");
+
   for (const { why, reply, cause, refusal, receipt, alone } of rows) {
     const question = alone ? undefined : jobMarker();
     const host = await openedAt(releaseCache([markedMerge(), ...(question ? [question] : [])]), question?.key ?? keyOf(5),
@@ -3734,6 +3902,21 @@ test('a release that left the marker off without telling its job stays a deliver
 // new behaviour (card #414, claim 7.3): Request changes keeps the marker, and a question asked with others offers no release.
 test("Request changes sends the note to the job's marker question, runs no show-first and refuses an empty note, and a marker question asked with others keeps its choices and one Send and offers no release", async () => {
   const question = jobMarker();
+  // card #414, slice 7 repair, C7 (existing behaviour): Enter in the note box does what Request changes does.
+  const entered = await openedAt(releaseCache([markedMerge(), question]), question.key);
+  const since = ran(entered).length;
+  const enter = () => entered.task(() => entered.emit(boxOf(entered.render(), NOTE_LABEL), 'submit'));
+  await enter();
+  assert.deepEqual(ran(entered).slice(since), [], 'Enter on an empty note runs nothing');
+  assert.ok(flatText(entered.render()).includes('Request changes needs a note'), strings(entered.render()).join(' | '));
+  entered.type(boxOf(entered.render(), NOTE_LABEL), 'Make the title shorter');
+  await enter();
+  const submitted = ran(entered).slice(since);
+  assert.deepEqual(submitted.filter(({ args }) => args[1] === 'answer-menu'), [queueCall('answer-menu', 't1', menuAskId(1), '--answer',
+    JSON.stringify({ format: 1, askId: menuAskId(1), by: 'panel', answers: { [MARKER_QUESTION.question]: { text: 'Make the title shorter' } } }))],
+  'Enter sends the typed note to the marker question');
+  assert.deepEqual(submitted.filter(({ args }) => args[1] === 'show-first'), [], 'the marker stays');
+
   const host = await openedAt(releaseCache([markedMerge(), question]), question.key);
   const tree = host.render();
   const note = boxOf(tree, NOTE_LABEL);
@@ -3781,6 +3964,35 @@ test("Request changes sends the note to the job's marker question, runs no show-
 
 // new behaviour (card #414, claim 7.4): Put aside only hides, hides the whole card, and holds when the session stops.
 test('Put aside on a Show me first card runs no command, hides both its merge and its question and offers Undo', async () => {
+  // card #414, slice 7 repair, L4 (new behaviour): a question standing for its card's merge is titled with that merge's
+  // title; with no such merge in the read it keeps its own header.
+  const HEADER = 'Marker removal';
+  const MERGE_TITLE = 'Ship the release footer';
+  const headed = jobMarker({ questions: [{ ...MARKER_QUESTION, header: HEADER }] });
+  const alone = await openedAt(releaseCache([headed]), headed.key);
+  for (const node of [railRowOf(alone.render(), headed.key), paneOf(alone.render())]) {
+    assert.ok(strings(node).includes(HEADER), `the question alone says its header: ${strings(node).join(' | ')}`);
+  }
+  const over = await openedAt(releaseCache([markedMerge({ title: MERGE_TITLE }), headed]), headed.key);
+  for (const [place, node] of [['the rail card', railRowOf(over.render(), headed.key)], ['the reading column', paneOf(over.render())]]) {
+    assert.ok(strings(node).includes(MERGE_TITLE) && !strings(node).includes(HEADER),
+      `${place} says the merge's title: ${strings(node).join(' | ')}`);
+  }
+  await over.click(named(over.render(), 'Put aside'));
+  assert.deepEqual(Object.values(over.sharedState[HANDLED_STORE] ?? {}).map((record) => record.item.title), [MERGE_TITLE],
+    "the stored receipt keeps the merge's title");
+  await openHandled(over);
+  assert.ok(flatText(over.render()).includes(MERGE_TITLE) && !flatText(over.render()).includes(HEADER),
+    `the drawn receipt says the merge's title: ${strings(over.render()).join(' | ')}`);
+
+  // card #414, slice 7 repair, C2 (existing behaviour): with no complete proof to fence, the put-aside question still hides
+  // its merge.
+  const marker = jobMarker();
+  const unproved = await openedAt(releaseCache([markedMerge({ head: undefined, identity: undefined, decisionCard: undefined,
+    missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }), marker]), marker.key);
+  await unproved.click(named(unproved.render(), 'Put aside'));
+  assertHidden(unproved, 'a marker question put aside over a merge with no complete proof');
+
   for (const question of [undefined, jobMarker()]) {
     const why = question ? 'a merge with its question' : 'a merge alone';
     const shown = question ?? markedMerge();
@@ -3817,6 +4029,7 @@ test('the reading column shows what changed, why it waited, the recommendation a
   const REASON = 'check; sign-off';
   const ADVICE = 'Release it after the screenshots.';
   const [FIRST, SECOND] = ['The opening paragraph.', 'The closing paragraph.'];
+  /** @type {{ why: string, fields: { changed?: unknown, rest?: string, reason?: string, recommendation?: string, decisionCard?: string }, order: string[], once: string[], absent: string[], question?: ReturnType<typeof jobMarker> }[]} */
   const rows = [
     { why: 'a whole card', fields: { changed: CHANGED_TEXT, rest: REST_TEXT, reason: REASON, recommendation: ADVICE },
       order: ['What changed', CHANGED_TEXT, 'Why it waited', REASON, 'Recommendation', ADVICE, 'Rest of the decision card', REST_TEXT],
@@ -3829,10 +4042,20 @@ test('the reading column shows what changed, why it waited, the recommendation a
       order: ['Decision card', FIRST, SECOND, 'Why it waited', REASON, 'Recommendation', ADVICE],
       once: [FIRST, SECOND], absent: ['What changed', 'Rest of the decision card'] },
   ];
+  // card #414, slice 7 repair, T1 (new behaviour): with no rest there is nothing to separate, so the whole decision card is
+  // drawn once, whatever `changed` holds.
+  for (const [why, changed] of /** @type {const} */ ([
+    ['an unread change and no rest', { unread: "card #5's decision card opens with no summary" }],
+    ['a text change and no rest', CHANGED_TEXT],
+  ])) {
+    rows.push({ why, fields: { changed, reason: REASON, recommendation: ADVICE, decisionCard: `${CHANGED_TEXT}\n\n${SECOND}` },
+      order: ['Decision card', CHANGED_TEXT, SECOND, 'Why it waited', REASON, 'Recommendation', ADVICE],
+      once: [CHANGED_TEXT, SECOND], absent: ['What changed', 'Rest of the decision card'] });
+  }
   // The question form of the whole card: its merge is saved, and it draws the merge's blocks.
   rows.push({ ...rows[0], why: 'a marker question over its saved merge', question: jobMarker() });
   for (const { why, fields, order, once, absent, question } of rows) {
-    const decisionCard = [fields.changed, fields.rest].filter((text) => typeof text === 'string' && text !== '').join('\n\n');
+    const decisionCard = fields.decisionCard ?? [fields.changed, fields.rest].filter((text) => typeof text === 'string' && text !== '').join('\n\n');
     const host = await selectedScene(question ? [markedMerge({ decisionCard, ...fields }), question]
       : [queueItem('merge', 5, { ...DELIVER_VERSION, decisionCard, ...fields })], question?.key ?? keyOf(5));
     const pane = paneOf(host.render());
@@ -3850,6 +4073,9 @@ test('each open or draft pull request is a link on its Decisions card and its In
   const built = { pullsFrom: 'o/r', pullsAt: 'https://github.com/o/r' };
   /** @type {{ why: string, pulls: object[], board: object, links: [number, string][], line?: string }[]} */
   const rows = [
+    // card #414, slice 7 repair, C11 (existing behaviour): an address that is not on GitHub is no link.
+    { why: 'an address that is not on GitHub', pulls: [open(412)], board: { pullsFrom: 'o/r', pullsAt: 'https://example.com/o/r' },
+      links: [], line: 'No pull request link: the saved queue holds no address for it' },
     { why: 'two on one branch, one a draft', pulls: [open(412), { number: 413, draft: true }], board: built,
       links: [[412, 'PR #412'], [413, 'PR #413, draft']] },
     { why: 'a list not read to its end', pulls: [open(412)], board: { ...built, pullsUnread: PARTIAL },
@@ -3889,6 +4115,25 @@ test("a card put aside for now returns when its job's head, write-up or question
   const first = jobMarker({ askedAt: asked });
   const later = (askedAt) => jobMarker({ askedAt }, 2);
   const changed = (fields) => markedMerge({ version: versionOf(99), ...fields });
+
+  // card #414, slice 7 repair, C9 (existing behaviour): a put-aside hides its own card and no other.
+  const beside = await openedDecisions(releaseCache([markedMerge(), queueItem('merge', 6, { ...DELIVER_VERSION, column: 'In review' })]), OK,
+    { [HANDLED_STORE]: { [`${keyOf(5)}@${versionOf(5)}`]: { at: new Date().toISOString(), receipt: 'Put aside for now', local: true,
+      confirmed: false, fence: { head: DELIVER_VERSION.head, identity: DELIVER_VERSION.identity },
+      item: { category: 'merge', key: keyOf(5), version: versionOf(5), repository: '/repos/a', card: 5, title: 'a5', label: 'Merge awaiting your yes' } } } });
+  assert.deepEqual([rowKeys(beside.render()), waitingCount(beside.render())], [[keyOf(6)], '1 waiting'], 'the other card still waits');
+
+  // card #414, slice 7 repair, C8 (existing behaviour, save where an absent field is kept as null): a question put aside
+  // whose ask time cannot be read is still the one he put aside. A read without it comes first, which confirms the mark.
+  const unclocked = jobMarker({ askedAt: Date.now() + 3_600_000 });
+  const skewed = await openedAt(releaseCache([markedMerge(), unclocked]), unclocked.key);
+  await skewed.click(named(skewed.render(), 'Put aside'));
+  for (const [why, items] of /** @type {const} */ ([['gone for one read', [markedMerge()]], ['read again', [markedMerge(), unclocked]]])) {
+    skewed.setCache(releaseCache([...items]));
+    await skewed.panel.load();
+    assertHidden(skewed, `a question whose ask time cannot be read, ${why}`);
+  }
+
   const rows = [
     { why: 'a new head', put: [markedMerge()], reads: [[[changed({ head: NEWER_VERSION.head })], keyOf(5)]] },
     { why: 'a new write-up', put: [markedMerge()], reads: [[[changed({ identity: NEWER_VERSION.identity })], keyOf(5)]] },

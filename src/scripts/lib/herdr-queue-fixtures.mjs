@@ -217,6 +217,14 @@ export function element(kind, elementId, fields) {
   return self;
 }
 
+// What Herdr keeps of a field of a shared value: an absent one comes back as null, at every depth.
+const asHerdrKeeps = (value) => {
+  if (value === undefined) return null;
+  if (Array.isArray(value)) return value.map(asHerdrKeeps);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([name, field]) => [name, asHerdrKeeps(field)]));
+};
+
 export const called = (node, name) => node.calls.filter(([found]) => found === name).map(([, args]) => args);
 export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 
@@ -225,7 +233,8 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // `props()` gives the panel `props`, as Herdr gives a mod the props it was opened with; `run` records each Herdr command
 // in `runs` and returns null, as Herdr's does, so a panel that imports it shows each command it ran; `openOverlay` records
 // each spec in `overlays` and returns `overlay-<n>`, and `closeOverlay` records each id in `closedOverlays` and returns null.
-// `shared()` reads `sharedState` and `setShared()` writes it, each write recorded in `sets`. `settings()` gives `settingsValue`,
+// `shared()` reads `sharedState` and `setShared()` writes it, keeping an absent field inside the value as null, as Herdr
+// does; each write is recorded in `sets` with the value as passed. `settings()` gives `settingsValue`,
 // live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
 // or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
@@ -354,7 +363,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     openOverlay: (spec) => { host.overlays.push(spec); return `overlay-${host.overlays.length}`; },
     closeOverlay: (id) => { host.closedOverlays.push(id); return null; },
     shared: (key) => host.sharedState[key],
-    setShared: (key, value) => { host.sets.push([key, value]); host.sharedState[key] = value; },
+    setShared: (key, value) => { host.sets.push([key, value]); host.sharedState[key] = asHerdrKeeps(value); },
     terminals: () => {
       if (host.terminalList instanceof Error) throw host.terminalList;
       return host.terminalList;
@@ -767,12 +776,15 @@ export function boxOf(tree, label) {
 export const itemNames = (tree, key) => itemButtons(tree, key).map(controlName).sort();
 // Whether the view draws card `card` as a waiting item: it has a rail row, which a receipt has not.
 export const hasCard = (tree, card) => railRowOf(tree, keyOf(card)) !== undefined;
-// The card of one item drawn whole, as the Decisions pane draws the selected one: the nearest element above its controls that holds the card.
+// The card of one item drawn whole: the nearest element above its controls that holds its proof column, as the Decisions
+// pane draws the selected one, and where none is drawn, as in the Inbox, the nearest one that clips.
 export function cardOf(tree, key) {
   const parents = new Map(walk(tree));
   let node = itemButtons(tree, key)[0];
   assert.ok(node, `a control of ${key} is drawn`);
-  while (node !== undefined && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
+  const proof = nodeWithId(tree, `fabraik-queue-proof:${key}`);
+  const holds = (held) => (proof ? [...walk(held)].some(([inner]) => inner === proof) : called(held, 'overflow_hidden').length > 0);
+  while (node && !holds(node)) node = parents.get(node);
   assert.ok(node, `the card of ${key} is drawn`);
   return node;
 }
