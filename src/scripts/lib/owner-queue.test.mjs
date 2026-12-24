@@ -3269,7 +3269,7 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
   const REMOVED = ['remove'];
   const RESTORED = ['remove', 'add'];
   // Each row: what happens, the fake's fault or the move it makes, and the exit, label writes, label reads, last line
-  // where the plan fixes one, and the marker the card holds after.
+  // where the plan fixes one, and the marker the card holds after. `off` rows start with the marker already off.
   const rows = [
     { row: 'the head moved before the queue read', before: 'head', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
     { row: 'the write-up changed before the queue read', before: 'writeUp', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
@@ -3295,11 +3295,14 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     { row: 'the removal timed out after taking effect while the head moved', during: 'head', remove: 'landed', code: 1, writes: RESTORED, reads: 1, last: PUT_BACK, labels: ON },
     { row: 'the head moved and the card left the four columns during the write', during: 'headAndColumn', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
     { row: 'an unchanged release', code: 0, writes: REMOVED, reads: 0, labels: OFF },
+    { row: 'the marker already off and the head moved before the queue read', off: true, before: 'head', code: 1, writes: [], reads: 0, last: REFUSED, labels: OFF },
+    { row: 'the marker already off at the released version', off: true, code: 0, writes: [], reads: 0, labels: OFF },
   ];
   const observed = [];
   const expected = [];
-  for (const { row, before, beforeWrite, during, remove, add, marker, ...outcome } of rows) {
+  for (const { row, off, before, beforeWrite, during, remove, add, marker, ...outcome } of rows) {
     const scene = releaseRepository(t);
+    if (off) scene.model.cards[7].labels = [];
     if (before) scene.moves[before]();
     let moved = false;
     const move = (name) => name && (() => {

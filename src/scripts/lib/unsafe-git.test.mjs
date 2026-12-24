@@ -3004,6 +3004,8 @@ test('ANTI-REGRESSION: a Herdr job never clears the show-me-first marker in its 
     'gh api -X DELETE repos/acme/widgets/labels/show-me-first',
     'node scripts/owner-queue.mjs show-first --card=7 --state=off',
     'node .agents/herdr/fabraik-queue/queue.mjs show-first 7 off --home /tmp/h',
+    'node scripts/owner-queue.mjs show-first --card=7 --state=off --head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --identity=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+    'node .agents/herdr/fabraik-queue/queue.mjs show-first 7 off /tmp/t aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb t1 cccccccccccccccccccccccccccccccc --home /tmp/h',
     'gh issue edit 7 --remove-label a,show-me-first',
     'gh issue edit 7 --remove-label=show-me-first',
     'gh api --method=DELETE repos/acme/widgets/issues/7/labels/show-me-first',
