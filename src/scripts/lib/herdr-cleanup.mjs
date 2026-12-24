@@ -215,7 +215,7 @@ const agreesWithWitness = (match, witness) => Object.entries(match.fields).every
 async function inspectWakeGeneration(inventory, hc, launchRoot, checkpoint, witness, { stopping = false } = {}) {
   const address = witness.terminalAddress;
   const { placement, card, generation } = checkpoint;
-  const { terminals, placements, tabs, project, addressesForCard } = await inventory();
+  const { spaces, terminals, placements, tabs, project, addressesForCard } = await inventory();
   const refuse = () => new Error('the saved native generation or pane has been replaced or is ambiguous');
   const candidates = addressesForCard(card, witness.worktree.path);
   const related = placements.filter((entry) => entry.address === address || entry.pane === placement.pane);
@@ -230,13 +230,13 @@ async function inspectWakeGeneration(inventory, hc, launchRoot, checkpoint, witn
   if (!listed) {
     if (stopping) throw new Error('the original generation is missing after hc kill');
     if (place) throw refuse();
-    return { place, raw: undefined, terminals, placements, project, savedTab };
+    return { place, raw: undefined, spaces, terminals, placements, project, savedTab };
   }
   // The pane can disappear before the just-stopped record settles.
   if (!place && listed.state !== 'finished' && !stopping) throw refuse();
   const match = await readNativeGeneration(hc, witness.root, launchRoot, card, address, listed, placement, { stopping });
   if (match.generation !== generation || !agreesWithWitness(match, witness)) throw refuse();
-  return { place, raw: match.raw, finished: match.finished, terminals, placements, project, savedTab };
+  return { place, raw: match.raw, finished: match.finished, spaces, terminals, placements, project, savedTab };
 }
 
 function requireNoLiveDescendants({ terminals, placements, project }, { terminalAddress: address, parentAddress, root, worktree }) {
@@ -271,6 +271,14 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
       parent = ancestor.parent;
     }
   }
+}
+
+// A job's live proofs carry its worktree path as a label. Herdr removes each one when it ends, so the sweep only reads them.
+async function readEndedProofs(hc, { worktree }) {
+  const proofs = await readCleanupTerminals(hc, [`fabraik.proof=${worktree.path}`]);
+  const open = proofs.find(({ state }) => state !== 'finished');
+  if (open) throw new Error(`live proof ${open.address} has not ended or is unreadable`);
+  return proofs;
 }
 
 function nativeFailure(command, result) {
@@ -396,6 +404,7 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
   return {
     async beforeLocal() {
       verifyBefore();
+      await readEndedProofs(native.hc, witness);
       const phase = await inspect();
       if (phase.raw?.state !== 'live') {
         requireNoLiveDescendants(phase, witness);
@@ -430,6 +439,7 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       wake.print(`sweep terminal ${address}: stopped`);
     },
     async retire() {
+      const proofs = await readEndedProofs(native.hc, witness);
       let phase = stopped(await inspect());
       requireNoLiveDescendants(phase, witness);
       if (phase.place) {
@@ -456,9 +466,16 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       const final = await inspect();
       if (final.place || final.raw) throw new Error('the saved native generation or pane reappeared before proof clearance');
       requireNoLiveDescendants(final, witness);
+      const kept = proofs.length === 0 ? proofs : await readEndedProofs(native.hc, witness);
       verifyAbsent();
       clear();
       wake.print(`sweep terminal ${address}: retired`);
+      for (const { address: proof } of kept) {
+        wake.print(`sweep proof ${proof}: kept: finished record; remove it with hc rm ${proof}`);
+      }
+      for (const { id, folder, machine } of final.spaces) {
+        if (machine === null && folder === witness.worktree.path) wake.print(`sweep space ${id}: kept: still open at ${folder}`);
+      }
     },
   };
 }

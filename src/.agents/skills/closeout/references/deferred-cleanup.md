@@ -87,6 +87,58 @@ Startup and one-card closeout can perform verified local cleanup. They save the 
 checkpoint when applicable and leave any native retirement for a
 [verified coordinator wake](../../resume/references/herdr-lead.md#a-merged-job).
 
+## Live proofs
+
+A Herdr job opens each terminal it needs for live proof so that Herdr removes it when its program ends:
+
+```sh
+hc run --bg --rm --no-notify --json --name <name> --cwd '<worktree>' --label 'fabraik.proof=<worktree>' \
+  --label herdr.space=<space> --label herdr.tab=<tab> -- <program> [argument]...
+```
+
+`<worktree>` is the physical path of the job worktree's root, which `node -p "fs.realpathSync.native('.')"` prints
+there. Use it exactly: the coordinator wake finds a leftover space only by that folder. Keep the single quotes, so the
+shell leaves the path as it is, and write a `'` inside it as `'\''`. Give every proof its own new
+space and tab: `spc` and `tb`, each followed by a fresh `node -p "crypto.randomUUID().replaceAll('-', '')"`.
+
+Start every proof from the job's own terminal with exactly the command above, adding no option or label: another form
+can leave a program running that the job cannot end, or hold a job's retirement. Do not end the name in
+`-job-<number>`, which the sweep takes for a second job of the card. Run only a program that opens no terminal and
+either ends by itself or has an exit of its own that can be typed to it. For a proof, add no label to the job's own
+terminal: one added while the job delivers stops the delivery.
+
+Write the reply's `address`, the space and tab IDs and how the program ends in the worklog. The launch is confirmed
+only when the reply is readable and its `parent` is `$HC_TERMINAL_ID`. Report an unconfirmed launch and leave its
+terminal alone.
+
+End every proof before closeout goes further, whichever way step 3 then turns. If it is not clear that a proof is safe
+to end, leave it open and report it. Take the recorded proofs one at a time:
+
+1. Read `hc ls --label 'fabraik.proof=<worktree>' --all --json`, which must show `hidden_finished` 0. Act only on a live
+   row whose address the worklog records as a confirmed launch and whose `parent` is the job. For a recorded proof with
+   no row, only `hc get <address> --json` answering `not_found` confirms that it ended.
+2. Save the output still needed. Read `hc ls --all --json`, which must show `hidden_finished` 0. Follow every other live
+   row up through its `parent` links, finished rows included. Keep the proof open if a chain reaches it or cannot be
+   followed to its end, whatever the row is for.
+3. Directly before typing the exit, read `hc get <address> --json`. It must show a live terminal with the job as its
+   `parent`, the worktree as its `cwd`, and the recorded `fabraik.proof`, `herdr.space` and `herdr.tab` labels. Then
+   type the program's own exit with `hc send <address> <exit>` as the very next command. If it has not returned in
+   60 seconds, end that command only. Then, or if it fails, do not retry: report the exit as unconfirmed and go on to
+   the next proof. Send nothing to a program that ends by itself.
+4. Run `hc wait <address> --timeout 60 --json`, at most five times for one proof. Only `ended: true` or `not_found`
+   confirms that this proof ended. On `ended: false`, deal with any message and wait again. After the fifth, report it
+   as live and go on.
+
+After the last recorded proof, check once for the whole worktree: the first read again must show `hidden_finished` 0
+and no row, and `herdr-app ls` no space whose `folder` is the worktree.
+
+Never use `hc kill` or a close command on a proof, which can end a child or an owner's pane beside it, or `hc rm`,
+which deletes the finished record the owner may still want to read. Where a check fails or a row or space remains, send
+nothing more, report it by address or space ID with the reason, and continue closeout. A pane the owner opened beside a proof
+keeps its tab and space open. The
+[coordinator wake](../../resume/references/herdr-stopped-job.md#verified-coordinator-wake-retirement) holds the job
+while a proof is live.
+
 ## Settle inherited targets
 
 Use this section for earlier pending records and targets outside the sweep's inventory. Apply the whole
