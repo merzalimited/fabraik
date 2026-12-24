@@ -702,6 +702,20 @@ test('the quality job selects Node 26.15.1', () => {
   }
 });
 
+// new behaviour: every Node.js setup step, in each workflow folder and the starter, is pinned, not only the quality lane's.
+test('every setup-node step in the repository, shared and starter workflows selects Node 26.15.1', () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  for (const source of ['.github/workflows', 'src/.github/workflows', 'starter']) {
+    const files = source === 'starter' ? [[source, STARTER_WORKFLOW]] : readdirSync(join(root, source))
+      .map((file) => [`${source}/${file}`, readFileSync(join(root, source, file), 'utf8')]);
+    const steps = files.flatMap(([file, text]) => Object.entries(load(text).jobs).flatMap(([name, lane]) => (lane.steps ?? [])
+      .filter((step) => step.uses?.startsWith('actions/setup-node@'))
+      .map((step) => ({ step, label: `${file} ${name}` }))));
+    assert.ok(steps.length > 0, `${source} has no setup-node step`);
+    for (const { step, label } of steps) assert.strictEqual(step.with['node-version'], '26.15.1', label);
+  }
+});
+
 // new behaviour: quality needs reach, so reach is never queued behind quality on the single Linux runner.
 test('quality waits for reach, so reach never queues behind it on the Linux runner', () => {
   for (const name of QUALITY_SHARDS) assert.equal(job(name).needs, 'reach', name);
