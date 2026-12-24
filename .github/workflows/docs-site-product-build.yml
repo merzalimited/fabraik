@@ -1,6 +1,6 @@
 name: product documentation build
 
-# The central build a product's own publisher calls. It takes no input and no secret, builds the product at the pushed
+# The central build a product's own publisher calls. It takes no input and no secret, builds the product at the run's
 # commit with the builder from this workflow's own pinned commit, and keeps the result as the build output docs-site;
 # whatever publishes it is the product's own.
 on:
@@ -12,8 +12,8 @@ cache-mode: none
 
 jobs:
   build:
-    # Independently reject unintended events if a caller broadens its trigger.
-    if: github.event_name == 'push'
+    # Independently reject unintended events if a caller broadens its trigger. A manual run can name any branch or tag.
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     permissions:
       contents: read
     runs-on: ubuntu-latest
