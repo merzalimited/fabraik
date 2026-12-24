@@ -4,9 +4,11 @@
 // the owner has handled collapse into one Handled today line below Running, which counts them and opens to their rows; a
 // row whose press was refused stays drawn while the line is closed. The inbox
 // reads `queue.mjs menus` with Herdr's terminal list at start-up, when ask files change and when a session enters or leaves
-// an answerable state, never on a timer; it reads the tracker only at a press of its Refresh control. A deliver menu offers its yes only where the saved queue
-// `queue.mjs refresh` wrote holds the decision card of the version its job asked about, else the control that opens
-// Decisions to read it. `queue.mjs` beside this file builds that saved queue, which the inbox and the views draw. Nothing here reads the
+// an answerable state, never on a timer; it reads the tracker (`queue.mjs refresh`) once for each answerable deliver or marker question
+// that arrives or waits as it opens, and at a press of its Refresh control or a card's Retry. Such a card says it is reading
+// until that read ends, then draws the saved queue's decision card, or names why it cannot beside Retry and the control
+// that opens Decisions to read it. A deliver menu offers its yes only where the card drawn is of the version its job asked
+// about. `queue.mjs` beside this file builds that saved queue, which the inbox and the views draw. Nothing here reads the
 // tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
@@ -126,9 +128,10 @@ const SHOW_FIRST_AT_BOARD = "Turn Show me first off on the Board to let its job 
 // asked about, or the job could not read that version.
 const MENU_OTHER_VERSION = "The decision card shown is not the version the job asked about";
 const MENU_VERSION_UNREAD = "The job could not read the version it asked about";
-// The inbox's control beside a deliver menu that offers no yes, or a marker question whose merge the saved queue does not
-// hold: Decisions reads the card's current version.
+// The inbox's control beside a deliver menu that offers no yes, or a marker question whose card is not shown or lacks
+// proof: Decisions reads the card's current version.
 const READ_IN_DECISIONS = "Read it in Decisions";
+const CARD_NOT_READ = "Decision card not read";
 // A waiting menu whose ask could not read its job's repository is grouped in the Decisions view under this heading.
 const PROJECT_UNREAD = "Project not read";
 const NEXT_READ = "; the queue confirms on its next read";
@@ -252,6 +255,8 @@ const BOARD_ID = "fabraik-queue-board-";
 const NEEDS_INCOMPLETE = "Not every card was read, so more may be waiting on you";
 const PROBLEMS_UNREADABLE = "Project problems unreadable: the queue entry is not a list";
 const NO_BOARD = "No board read for this project";
+// A saved list of problem lines: an absent list is none; a present one that is not a list is a line saying so.
+const listedProblems = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
 // The Merged column collapses to this many of the newest merges, plus any a report says does not add up.
 const MERGED_SHOWN = 3;
 const MERGED_UNCHECKED = "Not every hidden merge has been checked, so one whose record does not add up may be among them";
@@ -428,9 +433,10 @@ const localDate = () => new Date().toDateString();
 const menuForm = (item) => (item.kind === "question" ? item.questions
   : [{ question: item.kind, header: item.kind, multiSelect: false, options: MENU_LABELS[item.kind]
     .filter((label) => !(item.kind === "permission" && item.whole !== true && label === "Allow once")).map((label) => ({ label })) }]);
-// A job's question, held or not, offering `label`.
+// A job's question, held or not, offering `label`. A malformed question offers none rather than throwing, since the menus
+// read asks this of every menu, outside any card's own guard.
 const asksJob = (item, label) => item.category === "menu" && !isCoordinatorMenu(item) && item.kind === "question"
-  && item.questions.some((q) => q.options.some((option) => option.label === label));
+  && Boolean(item.questions?.some((q) => q.options?.some((option) => option.label === label)));
 // A Claude job's deliver question needs a matching delivery version before the yes is offered.
 const isDeliver = (item) => asksJob(item, DELIVER_APPROVE) && !isHeldMenu(item);
 // A job's marker question, held or not, which waits for its card's show-me-first marker to be removed, shows its merge as
@@ -1649,7 +1655,8 @@ export default class Queue extends View {
     this.refreshing = false;
     this.refreshAgain = false;
     // This copy's reads, numbered from 1 as they begin: the latest begun, the last to end, the last to succeed and the
-    // identifier its refresh printed (null where it printed none), all 0 or null for none; and its loads begun.
+    // identifier its refresh printed (null where it printed none), all 0 or null for none; the last to succeed and then
+    // finish its load; the last to end and finish its load, succeeded or not; and its loads begun, with the latest one's promise.
     /** @type {number} */
     this.reads = 0;
     /** @type {number} */
@@ -1659,7 +1666,17 @@ export default class Queue extends View {
     /** @type {string | null} */
     this.landedId = null;
     /** @type {number} */
+    this.drawn = 0;
+    /** @type {number} */
+    this.settled = 0;
+    /** @type {number} */
     this.loads = 0;
+    /** @type {Promise<void> | undefined} */
+    this.loading = undefined;
+    // By the ask of each review question the Inbox read the queue for: that read's number and when it was asked. Kept for
+    // as long as the panel is, so an ask that leaves and returns is not read for twice.
+    /** @type {Map<string, { read: number, at: number }>} */
+    this.askReads = new Map();
     this.clearing = false;
     this.refreshFailure = null;
     this.clearFailure = null;
@@ -1830,9 +1847,9 @@ export default class Queue extends View {
     // the Settings view's reaches.
     /** @type {SettingsState} */
     this.settings = /** @type {SettingsState} */ (this.view === "settings" ? this.newSettings() : null);
-    // The panel starts by loading the saved queue it finds and reads the tracker only on Refresh. A view opening draws a clean read begun under 30
-    // seconds ago, unless its props ask it to read fresh, and otherwise reads the tracker; a read a press began as it
-    // loaded, running or ended, answers the opening too.
+    // The panel starts by loading the saved queue it finds and reads the tracker only for a review question, Refresh or
+    // Retry. A view opening draws a clean read begun under 30 seconds ago, unless its props ask it to read fresh, and
+    // otherwise reads the tracker; a read a press began as it loaded, running or ended, answers the opening too.
     cx.spawn(async (cx) => {
       await this.load();
       cx.notify();
@@ -1884,6 +1901,10 @@ export default class Queue extends View {
       this.menusFailure = read.failure ?? null;
       this.menus = read.menus ?? null;
       this.syncItems(this.menus?.items ?? []);
+      if (!this.closed) {
+        const unread = (this.menus?.items ?? []).filter((item) => showsMerge(item) && item.answerable === true && !this.answeredAsk(item) && !this.askReads.has(item.askId));
+        if (unread.length > 0) this.readFor(cx, unread);
+      }
       this.menusReading = false;
       if (this.menusAgain) {
         this.menusAgain = false;
@@ -1891,6 +1912,32 @@ export default class Queue extends View {
       }
       cx.notify();
     });
+  }
+
+  // Reads the queue for these review questions, which share the one read.
+  readFor(cx, asks) {
+    const record = { read: this.refresh(cx), at: Date.now() };
+    for (const ask of asks) this.askReads.set(ask.askId, record);
+  }
+
+  // Where the read for a waiting menu's card stands: `reading` until the refresh it asked for has settled. Then `read`
+  // where the saved queue on screen is a read begun after it was asked, or this copy's own landed read, or where no saved
+  // queue could be read and its refresh succeeded; else `reading` while a refresh runs and `failed` once none does. A menu
+  // with no read of its own, as in every view, is `read`: its question and its merge come from one saved read.
+  reviewRead(item) {
+    const record = this.askReads.get(item.askId);
+    if (record === undefined) return "read";
+    if (this.settled < record.read) return "reading";
+    const cache = this.state.kind === "read" ? this.state.cache : null;
+    const began = cache === null ? null : readStart(cache);
+    if (began !== null && began > record.at) return "read";
+    if (this.drawn >= record.read && (cache === null || (cache.readId ?? null) === this.landedId)) return "read";
+    return this.refreshing ? "reading" : "failed";
+  }
+
+  // The merge a waiting menu shows, none until the read for it is drawn.
+  savedMerge(item) {
+    return this.reviewRead(item) === "read" ? mergeOf(this.cachedItems(), item) : undefined;
   }
 
   // Starts each watch, then reads, so no change is lost between them: the waiting menus at start-up and at each batch of
@@ -1964,9 +2011,15 @@ export default class Queue extends View {
     }
   }
 
-  // A load that a later one began after ends with no change, so the later one's read stays drawn.
-  async load() {
+  // A load that a later one began after changes nothing and ends when the later one does, so the later one's read stays
+  // drawn and no caller goes on before it is.
+  load() {
     const ticket = ++this.loads;
+    this.loading = this.readSaved(ticket);
+    return this.loading;
+  }
+
+  async readSaved(ticket) {
     // Herdr's agent programs, which the Floor, the Decisions cards and the side sheet show for a card's claim: `{ list }`,
     // or `{ unread }` naming why not.
     const programs = this.view === "panel" ? null : await knownAgents().then(
@@ -1974,7 +2027,7 @@ export default class Queue extends View {
       (error) => ({ unread: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) }),
     );
     const read = await readTextFile(`${this.home}/fabraik-queue/queue.json`).then((text) => ({ text }), (error) => ({ error }));
-    if (ticket !== this.loads) return;
+    if (ticket !== this.loads) return this.loading;
     const today = localDate();
     for (const [key, date] of this.handled) if (date !== today) this.handled.delete(key);
     if (programs !== null) this.programs = programs;
@@ -2129,6 +2182,8 @@ export default class Queue extends View {
       } else if (this.boardMoved !== null && !this.refreshAgain && read >= this.boardMoved.read) this.boardMoved = null;
       await this.load();
       if (this.closed) return;
+      this.settled = read;
+      if (failure === null) this.drawn = read;
       this.readMerges(cx);
       this.refreshing = false;
       if (this.refreshAgain && !this.closed) {
@@ -3239,15 +3294,38 @@ export default class Queue extends View {
   }
 
   // A waiting menu's open card: a deliver or marker question shows the decision card and screenshots of the merge item of
-  // its own repository and card, exactly as that item shows them, or why it shows none; a permission prompt its tool and command,
-  // and where the call is not shown whole a line saying so; a plan as Markdown; a single question's text with its options'
-  // descriptions (a menu with several questions draws them with its answers).
+  // its own repository and card, exactly as that item shows them, once the read for it is drawn, that it is reading while
+  // that read runs, or why it shows none; a permission prompt its tool and command, and where the call is not shown whole
+  // a line saying so; a plan as Markdown; a single question's text with its options' descriptions (a menu with several
+  // questions draws them with its answers).
   menuDetail(item, t) {
     if (showsMerge(item)) {
+      const state = this.reviewRead(item);
+      if (state === "reading") {
+        return [h_flex().items_center().gap(6).child(svg(SPINNER).size(13).flex_none().text_color(t.working).spin(900))
+          .child(mutedLine(t, "Reading the decision card"))];
+      }
+      if (state === "failed") {
+        return [problemLine(t, `${CARD_NOT_READ}: ${this.readFailure() ?? "a queue read that began before this question was saved last"}`)];
+      }
+      if (this.state.kind === "absent") return [problemLine(t, `${CARD_NOT_READ}: no saved queue was found`)];
+      if (this.state.kind === "unreadable") return [problemLine(t, `${CARD_NOT_READ}: ${this.state.error}`)];
       const none = `No decision card is shown here for card ${item.card}`;
       if (item.repository === undefined) return [mutedLine(t, `${none}: its project could not be read: ${item.repositoryUnread}`)];
-      const merge = mergeOf(this.cachedItems(), item);
-      return merge ? this.itemDetail(merge, t) : [mutedLine(t, none)];
+      const merge = this.savedMerge(item);
+      if (merge) return this.itemDetail(merge, t);
+      const cache = this.state.kind === "read" ? this.state.cache : undefined;
+      const board = Array.isArray(cache?.boards) ? cache.boards.find((found) => found?.repository === item.repository) : undefined;
+      // A raw failure line is left out, since the line before it already gives the cause.
+      const lines = (cache === undefined ? [] : this.projectProblems(cache, board, item.repository))
+        .filter((text) => typeof text === "string" && !text.includes(" raw failure: "));
+      const causes = [...new Set([
+        // An empty `boards` with no line of its own means no project was read, so the machine record's problem is the cause.
+        ...(lines.length > 0 ? lines : cache?.boards?.length === 0 ? listedProblems(cache.machineProblems) : [board?.unreadable]),
+        ...this.cachedItems().filter((found) => found.category === "problem" && found.repository === item.repository)
+          .map((found) => found.problem),
+      ].filter((text) => typeof text === "string"))];
+      return [mutedLine(t, `${none}: ${causes.join("; ") || "the saved queue holds none for it"}`)];
     }
     if (item.kind === "permission") {
       return [mutedLine(t, oneLine(`${item.toolName}: ${item.input ?? ""}`)), ...(item.whole === true ? [] : [mutedLine(t, MENU_NOT_WHOLE)])];
@@ -3284,15 +3362,21 @@ export default class Queue extends View {
     return this.state.kind === "read" ? this.state.cache.items : [];
   }
 
-  // The inbox's control that opens Decisions to read a waiting menu's card; none in any other view.
+  // The inbox's controls on a waiting menu whose card it does not show whole: Retry, which reads the queue for it again,
+  // and the control that opens Decisions to read it. None while it is reading, and none in any other view.
   readInDecisions(t, item) {
-    return this.view === "panel" ? [controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions", undefined, { fresh: true }))] : [];
+    if (this.view !== "panel" || this.reviewRead(item) === "reading") return [];
+    return [
+      controlButton(t, `fabraik-queue-retry-${item.key}`, "Retry", (_event, cx) => this.readFor(cx, [item]))
+        .accessibility_label(`Retry for ${menuRecipient(item)}`),
+      controlButton(t, `fabraik-queue-read-${item.key}`, READ_IN_DECISIONS, () => openView("decisions", undefined, { fresh: true })),
+    ];
   }
 
   // A waiting menu's controls. A deliver menu whose job did not ask about the version of the decision card it shows offers
-  // no yes: one question offers its other choices and several offer no answer control, with the line saying why and, in
-  // the inbox, the control that opens Decisions to read it; a marker question whose merge the saved queue does not hold adds
-  // that control to its own. Otherwise one single-select question: each choice is a button,
+  // no yes, as while its card is not read: one question offers its other choices and several offer no answer control, with
+  // the line saying why the version differs and `readInDecisions`'s controls; a marker question whose card is not shown, or
+  // lacks proof, adds those controls to its own. Otherwise one single-select question: each choice is a button,
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
   // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
@@ -3326,7 +3410,7 @@ export default class Queue extends View {
         this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, [{ choices: [label] }], label, cx)), label === approving, off).accessibility_label(`${label} for ${recipient}`);
     };
     if (isDeliver(item)) {
-      const merge = mergeOf(this.cachedItems(), item);
+      const merge = this.savedMerge(item);
       if (!askedAbout(merge, item)) {
         const why = item.versionUnread !== undefined ? `${MENU_VERSION_UNREAD}: ${item.versionUnread}` : merge ? MENU_OTHER_VERSION : undefined;
         return {
@@ -3338,7 +3422,8 @@ export default class Queue extends View {
         };
       }
     }
-    const reading = isMarkerQuestion(item) && mergeOf(this.cachedItems(), item) === undefined ? this.readInDecisions(t, item) : [];
+    const shown = this.savedMerge(item);
+    const reading = isMarkerQuestion(item) && (shown === undefined || shown.missing) ? this.readInDecisions(t, item) : [];
     if (!isSimple(item)) {
       const complete = this.menuEntries(item).every((entry) => Object.keys(entry).length > 0);
       const send = this.response(t, item, "send", MENU_SEND_ALL,
@@ -3816,19 +3901,21 @@ export default class Queue extends View {
     return { board, cause: boardCause(board) };
   }
 
-  // The Board's problem texts: its own board entry's lines, or with no entry its project's lines of the whole list without
-  // their folder prefix, where a project with no queue reader has its cause; then its problem items, then every
-  // machine-wide line, never another project's. An absent list is none; a present one that is not a list is a line saying so.
+  // A project's own problem lines: its board entry's, or with no entry, as where it has no queue reader, its `unboarded`
+  // entry's, each found by the repository's full path.
+  projectProblems(cache, board, repository) {
+    const entry = board ?? (Array.isArray(cache.unboarded) ? cache.unboarded.find((found) => found?.repository === repository) : undefined);
+    return listedProblems(entry?.problems);
+  }
+
+  // The Board's problem texts: its project's own lines, then its problem items, then every machine-wide line, never another
+  // project's.
   boardProblems(cache, board) {
-    const listed = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
-    const prefix = typeof this.repository === "string" ? `${folderName(this.repository)}: ` : null;
-    const unboarded = () => (prefix === null ? [] : cache.problems
-      .filter((text) => typeof text === "string" && text.startsWith(prefix)).map((text) => text.slice(prefix.length)));
     return [
-      ...(board === undefined ? unboarded() : listed(board.problems)),
+      ...this.projectProblems(cache, board, this.repository),
       ...cache.items.filter((item) => item.category === "problem" && item.repository === this.repository)
         .map((item) => `${folderName(item.repository)}: ${item.problem}`),
-      ...listed(cache.machineProblems),
+      ...listedProblems(cache.machineProblems),
     ];
   }
 
@@ -5113,16 +5200,16 @@ export default class Queue extends View {
     }
   }
 
-  // A Needs you card's title: a deliver or marker ask's merge title, where the saved queue holds that merge, a single
+  // A Needs you card's title: a deliver or marker ask's merge title, where the card shows that merge, a single
   // question's own text, and none for any other ask.
   askTitle(ask) {
-    if (showsMerge(ask)) return mergeOf(this.cachedItems(), ask)?.title;
+    if (showsMerge(ask)) return this.savedMerge(ask)?.title;
     return ask.kind === "question" && isSimple(ask) ? ask.questions[0].question : undefined;
   }
 
-  // A Needs you card's detail well: a deliver or marker ask's decision card, or why none is shown; a permission's input in the
-  // monospace face, after a muted "$ " for Bash, with the line where the call is not shown whole under the well; a plan as
-  // Markdown. A question has none, since its text is the card's title.
+  // A Needs you card's detail well: a deliver or marker ask's decision card, that it is being read, or why none is shown;
+  // a permission's input in the monospace face, after a muted "$ " for Bash, with the line where the call is not shown
+  // whole under the well; a plan as Markdown. A question has none, since its text is the card's title.
   askWell(t, ask) {
     const well = (lines) => v_flex().w_full().px(10).py(8).gap(4).rounded(6).bg(t.background).border_1().border_color(t.border)
       .text_size(12).children(lines);

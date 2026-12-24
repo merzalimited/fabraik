@@ -15,7 +15,8 @@ Running as boxes and one Handled today line that opens to the answered asks as f
   problem. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
 - `inbox.retro`: an open weekly retro's card, with "Open in Decisions".
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
-- `inbox.marker`: a Show me first marker question's Needs you card, before and after a read draws its card's merge.
+- `inbox.marker`: a Show me first marker question's Needs you card: while the Inbox reads for its decision card, where
+  it finds none or fails, and once it shows the card.
 - `inbox.handled`: the Handled today line. Answer a card, see it leave Needs you and be counted on the line, open the
   line to its row with its receipt and the time it was asked, and press its Undo where one is offered.
 - `inbox.running`: the Running section. A job's row shows its space and card number, its card's title, a bar of four steps,
@@ -69,13 +70,22 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   the drawn-off tile: nothing happens, and the folder holds no `answer.json`. Capture the card as
   `<slice>-inbox-unrecordable`. The card of the question that ends with a newline is checked the same way, without a
   capture.
-- Marker question (`inbox.marker`), on the Show me first scene of [decisions.md](decisions.md) with its phase file at
-  before: the card shows the Question pill, card 951 with no title, the well "No decision card is shown here for card
-  951", the tiles `I removed the marker` and `Park the card`, and "Read it in Decisions". Capture as
-  `<slice>-inbox-marker-before`. Set the phase to after and press "Read it in Decisions": Decisions opens and reads, as
-  [decisions.md](decisions.md) checks. Close it: the card now shows the title, the `show-me-first` reason, the decision
-  card and the screenshot in its well, and no "Read it in Decisions". Capture as `<slice>-inbox-marker-after`. A merge
-  drawn before the read, or "Read it in Decisions" still drawn after it, fails the proof.
+- Marker question (`inbox.marker`), on the Show me first scene of [decisions.md](decisions.md). The Inbox reads the
+  queue by itself as the ask arrives, so set the phase file to before and make the hold file first, then save the ask.
+  - Loading: the card shows the Question pill, card 951 with no title, a spinner and "Reading the decision card" in its
+    well and the tiles `I removed the marker` and `Park the card`, with no "Retry" and no "Read it in Decisions".
+    Capture as `<slice>-inbox-marker-loading`, then remove the hold file at once.
+  - No card: once the read ends, the well reads "No decision card is shown here for card 951: the saved queue holds none
+    for it", and "Retry" and "Read it in Decisions" show beside the tiles. Capture as `<slice>-inbox-marker-before`.
+  - Failed: move `$P/home/fabraik-queue/reports` aside where it exists, make a plain file at that path and press
+    "Retry". The well reads "Decision card not read: " and a cause saying the `reports` path is not a real folder,
+    "Retry" and "Read it in Decisions" stay, and a "Refresh failed: ..." line tops the list. That line is what this
+    capture observes. Capture as `<slice>-inbox-marker-failed`. Remove the plain file and move the folder back.
+  - Shown: set the phase to after and press "Retry". Once the read ends, the card shows the title, the `show-me-first`
+    reason, the decision card and the screenshot in its well, with no "Retry" and no "Read it in Decisions". Capture as
+    `<slice>-inbox-marker-after`.
+  - A merge drawn while the phase is before, a control drawn while the read runs, or "Retry" or "Read it in Decisions"
+    still drawn once the card shows, fails the proof.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
   longer counts it, and the closed Handled today line counts it. Press the line: its Handled row shows the receipt and
   "Asked" with a time, with no Undo, since a sent answer cannot be taken back. Press the line again and the row goes.

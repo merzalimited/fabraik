@@ -12,7 +12,8 @@ import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collectorDocument, terminal, terminalList, ENROLLED, textOf, labelOf, OK,
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
-  panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX } from './herdr-queue-fixtures.mjs';
+  panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
+  controlName, sendName } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1568,7 +1569,7 @@ test('1126 the queue answers a cardless Claude Coordinator question without deli
 // new behaviour: the marker question asks the owner to release a card he has not yet seen, so its Needs you card shows
 // what a deliver ask shows (the existing deliver-ask rendering): the merge title, decision card and screenshots the saved
 // queue holds for its repository and card, or, where that queue was read before the merge, the line saying none is shown
-// here and the control that opens Decisions to read it.
+// here with its cause, Retry and the control that opens Decisions to read it.
 test('a Needs you marker question draws its card\'s merge title, decision card and screenshot from the saved queue, and Read it in Decisions where that queue predates it', async () => {
   const MARKER = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
     options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
@@ -1586,8 +1587,11 @@ test('a Needs you marker question draws its card\'s merge title, decision card a
 
   const older = await inboxScene({ agents, printed, cache: panelCache([queueItem('merge', 6, { title: 'Another card' })]) });
   const before = cardOf(older.render(), ask.key);
-  assert.ok(strings(before).includes('No decision card is shown here for card 5'), `the card says no decision card is shown: ${strings(before).join(' | ')}`);
+  assert.ok(strings(before).includes('No decision card is shown here for card 5: the saved queue holds none for it'),
+    `the card says no decision card is shown, and why: ${strings(before).join(' | ')}`);
   assert.deepEqual(decisionCards(before), [], "no other card's decision card is drawn");
+  assert.deepEqual(itemButtons(before, ask.key).map(controlName).sort(),
+    ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)], 'Retry joins the choices and Read it in Decisions');
   await older.click(buttonOf(older.render(), ask.key, READ_IN_DECISIONS));
   assert.deepEqual(older.overlays, [viewSpec('decisions', undefined, { fresh: true })], 'Read it in Decisions opens Decisions over the window');
 });

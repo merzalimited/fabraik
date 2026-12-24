@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "1c5dc80ad96f5943b9f349c08d5cb0e48a935b37b1cad2c1e82260790cc0f263"
+      "sha256": "017aa26e7b56ee1abd29f1241bbf40c2be5bf4767d35104368d7ac23f255d4a3"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "ea82667e1842759fc32227b90af8d906e1ef42067e8c115e13b75e6eb0b94e04"
+      "sha256": "14309cbee1009c670e8c85bfb1f9845afb79abfbf756268a9ae7d4094ac18091"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1453,7 +1453,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-board.test.mjs",
-      "sha256": "460151a9dfcfd42961b8d3b75e4223cab583205eb08a92c65df8b61f3cbb45db"
+      "sha256": "a414bbf15961143c2f6581ecda05cddca1d67cdef8fd79c6c36c2cbf25ef66a1"
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
@@ -1461,7 +1461,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "1cc23899f98d9416af673c76204f19d90884a86d9320a3d8aae8d483e517dd7f"
+      "sha256": "c87b136d65ecbe6e4a56ae079bad7bc22a81d332a67adbf53406346deee43c8b"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
@@ -1473,7 +1473,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "8cfd9e857d1bd3da752ea7db1d42f085869104b0e17abafb88560793171ba42e"
+      "sha256": "2e80d5a6ba745581f49b6dcc978c8e457e9f7f4e174d3fc5914bbd3c97103416"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
@@ -1485,7 +1485,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "f625e763929df1388d230d3146c8d2a8edc15d700a7c29692eadbdf7c1675d69"
+      "sha256": "43b6ebd4d0fd1ee341e0914ad3e2fc3e36016e6f7e649f4d9c6aa6ea3e37e4e8"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",

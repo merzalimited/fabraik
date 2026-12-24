@@ -66,7 +66,7 @@
 // machine lines first (record, release, panel files, Clear marks), then each repository's lines in record order, each
 // `<folder name>: <text>`. A failing repository adds no items and never stops the others; an absent or unreadable
 // machine record reads no repository; a cache over the panel's 1 MiB read limit keeps only its problems,
-// `digestUnread`, `machineProblems` and `boards`. `machineProblems` holds the lines that belong to no one repository, the
+// `digestUnread`, `machineProblems`, `boards` and `unboarded`. `machineProblems` holds the lines that belong to no one repository, the
 // machine record's and the waiting menus', unprefixed, so a project's Board can draw them beside its own.
 //
 // The cache's `boards` has one entry per repository the record lists, in record order, except one with no queue reader:
@@ -81,6 +81,9 @@
 // draws a Board move against, and a board its `moves` and `places`, true only on a GitHub board, the one that takes moves. A cache
 // over the limit first makes every board `unreadable: 'too large to show'`, keeping its `problems` and dropping those fields,
 // then drops the items as above.
+//
+// The cache's `unboarded` has `{ repository, problems }` for each repository with no board entry, in record order, its own
+// lines of the cache's `problems` without their folder prefix, so the panel finds them by the full path.
 //
 // `act` writes nothing local and takes no write lock. Its action is `park`, `answer`, `keep`, `drop` or `pick` and its
 // version 64 lowercase hex; a `pick` takes the number of the weekly retro proposal to make a card, in place of a reply.
@@ -1375,15 +1378,15 @@ function oldestFetch(times) {
 }
 
 // Writes the cache, or where it would leave no room within the panel's read limit for the largest `failedRead` the
-// recorder can add, first with every board unreadable, keeping its problem lines, then with only its problems and the too-large line (it keeps `digestUnread` and `machineProblems` either way), then prunes the kept reports over a day old and the
+// recorder can add, first with every board unreadable, keeping its problem lines, then with only its problems and the too-large line (it keeps `digestUnread`, `machineProblems` and `unboarded` either way), then prunes the kept reports over a day old and the
 // shots neither it nor a remaining kept report names.
-function writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, fetchedAt, boards) {
+function writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, fetchedAt, boards, unboarded) {
   const now = new Date();
   const cache = (shown) => jsonText({
     format: CACHE_FORMAT, readStartedAt, readId, refreshedAt: now.toISOString(), fetchedAt, digestUnread, machineProblems, ...shown,
   });
   const tooLarge = (shown) => Buffer.byteLength(cache(shown)) > CACHE_MAX_BYTES - FAILED_READ_BYTES;
-  let shown = { problems, items, boards };
+  let shown = { problems, items, boards, unboarded };
   if (tooLarge(shown)) {
     shown = {
       ...shown,
@@ -1473,13 +1476,15 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
     requireRealFolder(paths.reports);
     const record = readRecord(paths, home);
     if (record.repositories.length === 0) {
-      withWriteLock(paths.lock, () => writeCache(paths, readStartedAt, readId, record.problems, record.problems, [], [], null, []));
+      withWriteLock(paths.lock, () => writeCache(paths, readStartedAt, readId, record.problems, record.problems, [], [], null, [], []));
       return readId;
     }
     const sources = await selectSources(record.repositories, runRoster);
     const repositories = sources.map(({ repository }) => repository);
     const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
     const boards = boardsOf(repositories, read);
+    const unboarded = repositories.flatMap((repository, index) => (read[index].board === null
+      ? [{ repository, problems: read[index].problems }] : []));
     const menus = readMenus(home, terminals);
     withWriteLock(paths.lock, () => {
       const collected = repositories.map((repository, index) => ({
@@ -1504,7 +1509,7 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
       const items = after === -1 ? [...ranked, ...menus.items] : [...ranked.slice(0, after), ...menus.items, ...ranked.slice(after)];
       const digestUnread = repositories.filter((repository, index) => read[index].digest === null);
       const accepted = read.filter((entry) => entry.fetchedAt !== undefined);
-      writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, oldestFetch(accepted.map((entry) => entry.fetchedAt)), boards);
+      writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, oldestFetch(accepted.map((entry) => entry.fetchedAt)), boards, unboarded);
     });
     return readId;
   } catch (error) {

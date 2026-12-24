@@ -121,7 +121,7 @@ tint of one or a text shade of one.
 | `accent` | The chip tint of a suggested card's chip; the Merging step of a Running row's bar; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
 | `blocked` | The hero's dot while something waits; the header's Refresh icon, in its text shade, after a failed read; the bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
-| `working` | The header's Refresh icon, in its text shade, while a read runs; a Running row's spinner and the current step of its bar before Merging; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
+| `working` | The header's Refresh icon, in its text shade, while a read runs; a Running row's spinner and the current step of its bar before Merging; the spinner in a detail well while its decision card is read; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
 | `hover` | Background of an outlined, ghost or send control, of an option tile, of a digest line and of the Handled today line, under the pointer |
@@ -171,8 +171,11 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   lists and is off, in `dim`, while it lists none. Then come the views' Refresh, whose tooltip gives the time of the last
   read, or "Refresh" where none is loaded, and the views' close control in its compact size, labelled "Close Side Panel"
   with the tooltip "Close (Esc)". It hides the panel, as Esc does, from an answer box too, and a draft is kept.
-- The Inbox reads Herdr's live agent list and the saved queue. It reads the tracker only when Refresh is pressed, and a
-  failed read is a "Refresh failed:" line at the top of the list.
+- The Inbox reads Herdr's live agent list and the saved queue. It reads the tracker once by itself for each deliver or
+  Show me first marker question that arrives or waits as it starts, several found together sharing one read and those
+  that arrive during a read getting one queued follow-up; never by itself twice for the same question, only at its card's
+  Retry. It also reads at a press of Refresh, never on a timer, and an ordinary question starts no read. A failed read is
+  a "Refresh failed:" line at the top of the list.
 - Needs you has no heading. It draws each blocked session, each working Codex session or Antigravity Coordinator with a
   verified pending question, one that was not delivered included, and then each weekly retro in the saved queue with no
   handled mark. Running, under its heading, follows Needs you, and the Handled today line follows Running. The hero counts each session and
@@ -189,10 +192,12 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
   role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line and
   the detail well. The head row holds the kind's pill, then the anchors, then a ghost "Open" named "Open <program> in
-  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's or a marker question's merge title where the saved queue holds that merge, or a
+  <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's or a marker question's merge title where the card shows that merge, or a
   single question's own text, and none for any other ask. The meta line is "<space>, <tab>" in `muted`, the
   recipient replacing it for a Coordinator question, then the program's icon in `muted` with its name as label and tooltip, or ", <program>" where Herdr gives no icon. The well sits on `background` in a `border`
-  outline: a deliver ask's or a marker question's decision card, a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
+  outline: a deliver ask's or a marker question's decision card and screenshots, or in their place, while the card is
+  read, a 13 spinner in `working` beside the muted line "Reading the decision card", or a muted or problem line saying why
+  none is shown, as [the states](#states) give them; a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
   or a plan as Markdown; a question has none, since its text is the title. Under the body a footer band on `popover`
   under a `border` top edge holds the ask's answers as the patterns below draw them, and a card with no answers has
   no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,
@@ -344,10 +349,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     other menu offers no control to answer, under the muted line "The job could not read the version it asked
     about:
     <cause>" where the job could not read it, or "The decision card shown is not the version the job asked about" where
-    a decision card is shown. In the Inbox that case also offers the outlined control "Read it in Decisions", which
-    opens the Decisions view, whose read gives the card. In the Inbox, a single-question menu keeps the choices and
-    that control in the row with the muted line under it, while a menu of several questions has the muted line above
-    its control alone. A choice sends at once; typed words send as the answer.
+    a decision card is shown. In the Inbox that case also offers, once no read of the queue for it runs, the outlined
+    control "Retry", named "Retry for <reference>", which reads the queue for it again, then the outlined control "Read
+    it in Decisions", which opens the Decisions view, whose read gives the card. A Show me first marker question keeps
+    its own choices in every state, and the Inbox adds the same two controls where its card is not shown or lacks proof,
+    once no read runs. In the Inbox, a single-question deliver menu keeps the choices and those controls in the row with
+    the muted line under it, while a menu of several questions has the muted line above its controls alone. A choice
+    sends at once; typed words send as the answer.
   - A menu of several questions, or of a multi-select question, draws for each question its text, its options'
     descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping
     row of Toggles (each 24 high and rounded 6, outlined in `accent` on `accent26` when on and in `muted` when off,
@@ -391,8 +399,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   open every control beneath it, an answer box included, takes no press and no Tab, and no key reaches the panel. Where
   a repository's digest was not read, the digest shows it as a problem line naming the repository folders: "Merges not
   read for <folders>" in place of the empty-digest line, or "Not read: <folders>" after the digest lines.
-- Motion is the merge sheet's slide, as on the Floor, and a spinner, which turns once every 900 ms on each Running row
-  and while an answer is sent.
+- Motion is the merge sheet's slide, as on the Floor, and a spinner, which turns once every 900 ms on each Running row,
+  in a detail well while its decision card is read and while an answer is sent.
 - The Inbox redraws once a minute while Herdr's window shows, so a Running row's duration stays true. That redraw reads
   nothing.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. The one exception is the `dim` middle dot
@@ -423,7 +431,11 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | A running job whose delivery label cannot be read | Its card, title and duration, with the step its run last reached, else "Step not read" and no bar |
 | A running job whose card is on no board the saved queue could read | "Card title not read" in place of the title, with the step its delivery label gives, else "Step not read" and no bar |
 | A terminal list that could not be read | "Job steps not read: <cause>" as a problem line, and each Running row with its space, tab, program and Open alone |
-| A deliver menu whose asked version is not the saved card's | A single-question menu: each choice but "Yes, deliver" and the control "Read it in Decisions" in the row, with the muted line under the row. A menu of several questions: no choice, the control "Read it in Decisions" alone, with the muted line above it. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
+| A deliver or marker question while the Inbox reads the queue for it | In the well, the spinner and "Reading the decision card", with no earlier decision card, title, screenshot, "Retry" or "Read it in Decisions". A deliver menu offers no "Yes, deliver" and no answer box, its other choices staying; a marker question keeps its own choices |
+| A deliver or marker question whose read failed | "Decision card not read: <cause>" as a problem line in the well, the same where a queue read that began before the question was saved last, the cause being "a queue read that began before this question was saved last"; with "Retry" and "Read it in Decisions"; no "Yes, deliver" on a deliver menu, and a marker question keeps its own choices |
+| A deliver or marker question whose read ended with no card to show | "Decision card not read: no saved queue was found" or "Decision card not read: <cause>" as a problem line where the saved queue is absent or unreadable, else the muted "No decision card is shown here for card <n>: <cause>", the cause being that project's own read problems and problem items in the saved queue, without the raw failure lines, joined by "; ", the machine record's own problem where no project was read, that its project could not be read, or "the saved queue holds none for it"; with "Retry" and "Read it in Decisions" |
+| A marker question whose decision card lacks proof | "Proof missing: <fact>. <next>" as a problem line in the well, with its own choices, "Retry" and "Read it in Decisions" |
+| A deliver menu whose asked version is not the saved card's, once no read runs | A single-question menu: each choice but "Yes, deliver", then "Retry" and "Read it in Decisions" in the row, with any muted line under the row. A menu of several questions: no choice, "Retry" and "Read it in Decisions" alone, with any muted line above them. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
 | An approval the queue cannot record | Its choice drawn off in `dim`, never solid or preferred, and the muted line "This approval cannot be recorded: <cause>" first in its footer |
 | Waiting menus that could not be read | "Waiting menus unread: <cause>" as a problem line (its label leads it), above the sessions, which are still shown |
 | A saved queue it cannot read | "Queue cache unreadable: <cause>" as a problem line, with the sessions still shown |

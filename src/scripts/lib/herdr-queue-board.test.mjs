@@ -599,22 +599,26 @@ test('a Board with no board entry for its project because the machine record was
 
 test('a Board with no board entry for its project because it has no queue reader says so, then its own cause and no other project\'s', async () => {
   const NO_READER = 'no queue reader: the Herdr add-on is off there or its release predates the panel';
-  // As a refresh writes them: a readerless project has no board entry, and its cause is only in the whole list.
+  // Two projects of one folder name, so only the full path tells their lines apart.
+  const OTHER_CAUSE = 'no queue reader: the other project of this folder name has its own cause';
+  // As a refresh writes them: a readerless project has no board entry, its lines unprefixed in `unboarded` and under its
+  // folder's name in the whole list.
   const cache = {
     ...panelCache([]),
-    problems: [RECORD_LINE, `a: ${NO_READER}`, `b: ${B_LINE}`, `c: ${NO_READER}`],
+    problems: [RECORD_LINE, `a: ${NO_READER}`, `b: ${B_LINE}`, `a: ${OTHER_CAUSE}`],
     machineProblems: [RECORD_LINE],
     boards: [boardOf('b', [], { problems: [B_LINE] })],
+    unboarded: [{ repository: '/repos/a', problems: [NO_READER] }, { repository: '/other/a', problems: [OTHER_CAUSE] }],
   };
-  for (const [project, other] of [['a', 'c'], ['c', 'a']]) {
-    const tree = (await boardScene(`/repos/${project}`, cache)).render();
+  for (const [project, own, other] of [['/repos/a', NO_READER, OTHER_CAUSE], ['/other/a', OTHER_CAUSE, NO_READER]]) {
+    const tree = (await boardScene(project, cache)).render();
     const text = textOf(tree);
     const shown = strings(tree).join(' | ');
     const missing = text.indexOf('No board read for this project');
     assert.ok(missing >= 0, `Board ${project} says no board was read for its project: ${shown}`);
-    assert.ok(text.indexOf(NO_READER, missing) > missing, `Board ${project}'s own cause follows it: ${shown}`);
-    assert.equal(text.split(NO_READER).length - 1, 1, `Board ${project} draws one no-reader cause, its own: ${shown}`);
-    assert.ok(!text.includes(`${other}: ${NO_READER}`) && !text.includes(B_LINE), `Board ${project} draws no other project's cause: ${shown}`);
+    assert.ok(text.indexOf(own, missing) > missing, `Board ${project}'s own cause follows it: ${shown}`);
+    assert.equal(text.split(own).length - 1, 1, `Board ${project} draws its own cause once: ${shown}`);
+    assert.ok(!text.includes(other) && !text.includes(B_LINE), `Board ${project} draws no other project's cause: ${shown}`);
   }
 });
 
