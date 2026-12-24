@@ -1461,7 +1461,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "c4081759070d7e02bfff5a8772a9d62b80b0b1999bbcca3b14f8bb7d15f89511"
+      "sha256": "924ccafa90f350516f81b0c650bd94b009b9a4bbdad174a0565f9ae19e14927e"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
@@ -1473,7 +1473,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "fba6892f17e15f0638b69d57db4625ad1062c1a0fd3f2b070951894faab91a75"
+      "sha256": "86eae3ee7fc47d622a18090052ccd4179a63895037db26efdb27f754cb20aadf"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
@@ -1485,7 +1485,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "aeb2eb5974516981bed592a44e8fd28629edfe06b81645a0396f44261d5bbadc"
+      "sha256": "0aeea6883c7a1d71b49c33e780206e0e3bbca86e66e78ce27c5586eb00c5005b"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-command.test.mjs",
-      "sha256": "152841dbbc54716bcd0f9f56cd91d12625a80decae4fba4e8826da175efde760"
+      "sha256": "97fbfc15ec625d094fd0e936916b7a3691053d2a41bf9a94271de6c5f42b3516"
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",

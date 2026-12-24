@@ -1635,4 +1635,21 @@ test("an answered menu carries when its end was recorded, and today's stays list
     [askIdOf(1), 'delivered', false, today],
     [askIdOf(3), undefined, true, undefined],
   ], "today's answered ask stays listed beside the waiting one, and yesterday's does not");
+
+  // card #414, slice 6 repair R3: an answered question kept for today holds none of his words; an undelivered one keeps them.
+  const later = releasedHome(t, [repository]);
+  writeAsk(later.home, 't1', 1, { fields: { pid: GONE_PID }, files: { answer: colourAnswer(askIdOf(1), 'QUOKKAVELVET'), taken: TAKEN, end: DELIVERED } });
+  writeAsk(later.home, 't1', 2);
+  writeAsk(later.home, 't2', 1, { fields: { pid: GONE_PID }, files: { answer: colourAnswer(askIdOf(1), 'AXOLOTLPRISM') } });
+  writeAsk(later.home, 't2', 2);
+
+  await refresh({ home: later.home, runCollector: () => collectorDocument(), terminals: blockedAt('t1', 't2') });
+
+  const superseded = (name) => later.cache().items.find((item) => item.category === 'menu' && item.terminal === name && item.askId === askIdOf(1));
+  const undelivered = superseded('t2');
+  assert.deepEqual([undelivered?.delivery, undelivered?.words], ['undelivered', 'AXOLOTLPRISM'], 'an undelivered answer keeps its words');
+  const answered = superseded('t1');
+  assert.equal(answered?.delivery, 'delivered', "today's answered ask stays listed");
+  assert.equal(answered.words, undefined, 'and carries no words');
+  assert.ok(!JSON.stringify(answered).includes('QUOKKAVELVET'), 'the reply is nowhere in it');
 });

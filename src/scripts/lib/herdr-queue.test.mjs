@@ -592,6 +592,32 @@ test('a cache too large with boards drops the boards first and keeps the queue',
   ]);
   assert.deepEqual(cache().items.map((item) => item.key), [`${join(root, 'big')}#1`, `${join(root, 'small')}#2`]);
   assert.deepEqual(cache().problems, []);
+
+  // card #414, slice 6 repair R1: a cut entry keeps its Home, and a withheld one why it has none.
+  const route = homeRoute(t);
+  const shared = join(route.homeRepository, 'projects', 'shared');
+  mkdirSync(shared);
+  const hub = join(route.base, 'hub');
+  mkdirSync(join(hub, '.agents'), { recursive: true });
+  writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  const homes = releasedHome(t, [route.homeRepository, hub, route.other]);
+  const big = { cards: [{ card: 1, title: 'x'.repeat(1024 * 1024), column: null, blockers: [], claim: null, waitsOn: null }] };
+
+  await refresh({
+    home: homes.home,
+    runCollector: (repository) => collectorDocument(repository === route.other ? { board: big } : {}),
+    runRoster: (repository) => ({ format: 1,
+      projects: repository === hub ? [{ name: 'shared', path: shared }] : [...route.roster.projects, { name: 'shared', path: shared }] }),
+  });
+
+  const unreadable = 'too large to show';
+  assert.deepEqual(withoutProblems(homes.cache().boards), [
+    { repository: route.homeRepository, unreadable },
+    { repository: route.clone, unreadable, home: route.homeRepository },
+    { repository: shared, unreadable, homeUnread: `not read, as more than one Home enrolls it: ${route.homeRepository}, ${hub}` },
+    { repository: hub, unreadable },
+    { repository: route.other, unreadable },
+  ]);
 });
 
 // The panel reads herdr-core's terminal list as a refresh begins and runs `queue.mjs refresh` with that list as its one
@@ -4314,4 +4340,31 @@ test("an enrolled project's board entry names the Home that runs its Coordinator
     [route.clone, route.homeRepository],
     [route.other, undefined],
   ]);
+
+  // card #414, slice 6 repair R1: a withheld clone says why it has no Home, and only the queue can say so.
+  const hub = join(route.base, 'hub');
+  mkdirSync(join(hub, '.agents'), { recursive: true });
+  writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  const entryOf = (saved, repository) => saved().boards.find((board) => board.repository === repository);
+
+  const twice = releasedHome(t, [route.homeRepository, hub, route.clone]);
+  await refresh({
+    home: twice.home,
+    runCollector: (repository, via) => (repository === hub ? collectorDocument() : route.runCollector(repository, via)),
+    runRoster: (repository) => (repository === hub ? { format: 1, projects: [{ name: 'shared', path: route.clone }] } : runRoster()),
+  });
+  const enrolledTwice = entryOf(twice.cache, route.clone);
+  assert.deepEqual([enrolledTwice.homeUnread, enrolledTwice.home],
+    [`not read, as more than one Home enrolls it: ${route.homeRepository}, ${hub}`, undefined], 'two Homes enroll the clone');
+
+  const unread = releasedHome(t, [route.homeRepository, route.clone]);
+  await refresh({ home: unread.home, runCollector: route.runCollector, runRoster: () => { throw new Error('roster stub failure 5813'); } });
+  const underUnread = entryOf(unread.cache, route.clone);
+  assert.ok(underUnread.homeUnread?.startsWith("not read, as its Home's project roster could not be read: "), `the Home's roster cannot be read: ${underUnread.homeUnread}`);
+  assert.ok(underUnread.homeUnread.includes('roster stub failure 5813'), underUnread.homeUnread);
+  assert.deepEqual([underUnread.homeUnread, underUnread.home], [underUnread.unreadable, undefined], 'the cause is the one the clone was withheld for');
+
+  const claimed = releasedHome(t, [route.other]);
+  await refresh({ home: claimed.home, runCollector: () => collectorDocument({ board: { cards: [], homeUnread: 'the reader says so' } }), runRoster });
+  assert.equal(entryOf(claimed.cache, route.other).homeUnread, undefined, "a standalone reader's own homeUnread does not stand");
 });

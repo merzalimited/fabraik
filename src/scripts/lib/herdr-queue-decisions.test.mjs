@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
-  PERMISSION, switchHalves, switchNames, openHandled, openWaiting, handlerOf } from './herdr-queue-fixtures.mjs';
+  PERMISSION, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -776,6 +776,14 @@ test('a Decisions card shows when its agent asked it, as a clock time, with the 
   assert.ok(!todays.includes('Waiting since 18 Nov, 14:02'), `a menu asked today shows no date: ${todays}`);
   assert.ok(earliers.includes('Waiting since 18 Nov, 14:02'), `a menu asked on another day shows its date and time: ${earliers}`);
   assert.ok(!earliers.includes('Waiting since 14:02'), `a menu asked on another day shows its date: ${earliers}`);
+
+  // card #414, slice 6 repair, T6 (existing behaviour): the open card's heading gives the date too.
+  const open = await decisionsScene(panelCache([today, earlier]));
+  for (const [menu, line] of /** @type {[typeof today, string][]} */ ([[today, ', waiting since 14:02'], [earlier, ', waiting since 18 Nov, 14:02']])) {
+    await selectCard(open, menu.key);
+    const heading = strings(paneOf(open.render()));
+    assert.ok(heading.includes(line), `the open card's heading reads ${line}: ${heading.join(' | ')}`);
+  }
 });
 
 test('a Decisions card that no agent ask times says its wait time is not recorded', async () => {
@@ -3049,6 +3057,23 @@ test('a waiting merge and the open question asking about it are one card and one
   const board = await boardScene('/repos/a', { ...panelCache([merge, ask(DELIVER_QUESTION)]), boards });
   const entries = buttonsIn(board.render()).filter((button) => button.elementId?.startsWith(`${BOARD_ID}needs-`)).map(labelOf);
   assert.ok(entries.includes('Merge awaiting your yes, card 5, a5'), `the Board keeps its merge row: ${entries.join(' | ')}`);
+
+  // card #414, slice 6 repair, T1 (existing behaviour): the Board sheet leaves a merge whose question waits to that question.
+  await board.click(nodeWithId(board.render(), `${BOARD_ID}needs-${keyOf(5)}`));
+  const sheet = nodeWithId(board.render(), SHEET_ID);
+  assert.ok(sheet, 'the Board sheet of the card is open');
+  assert.ok(strings(sheet).includes('Answer this card at its waiting menu, where the job waits for your answer'),
+    `the sheet says to answer at the waiting menu: ${strings(sheet).join(' | ')}`);
+  assert.deepEqual(itemNames(sheet, merge.key), [], 'and offers the merge no control of its own');
+
+  // card #414, slice 6 repair R2: only a menu is answered by a delivery state, so a merge or a question carrying one waits.
+  const stated = [];
+  const states = ['sent', 'queued', 'delivered'];
+  for (const delivery of states) {
+    const tree = (await decisionsScene(panelCache([queueItem('merge', 5, { delivery }), queueItem('question', 6, { answerable: true, delivery })]))).render();
+    stated.push({ delivery, rows: rowKeys(tree).sort(), count: waitingCount(tree) });
+  }
+  assert.deepEqual(stated, states.map((delivery) => ({ delivery, rows: [keyOf(5), keyOf(6)], count: '2 waiting' })));
 });
 
 // new behaviour (card #414, claim 6.2): the project select filters the rail alone.
@@ -3125,6 +3150,22 @@ test('the project select counts each project, filters only the rail, moves by ar
   failureCard(tree);
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-1'], 'Esc then closes Decisions');
+
+  // card #414, slice 6 repair R5: a count read only in part is said to be not read, in the switch and in the select.
+  const line = 'alpha: a source could not be read';
+  const partial = await openedDecisions({ ...panelCache([inRepository('alpha', 'question', 6, { answerable: true })]), problems: [line],
+    boards: [boardOf('alpha', [], { problems: [line] }), boardOf('delta', [])] });
+  assert.ok(waitingCount(partial.render()).includes('not read'), 'the header says the waiting count is not read');
+  assert.equal(switchNames(partial.render())[0], 'Waiting (not read), current list');
+  const partialSelect = () => nodesOf(partial.render(), 'select')[0];
+  const partialTrigger = () => nodesOf(partialSelect(), 'popup')[0].kids[0];
+  assert.equal(flatText(partialTrigger()), 'All projects (not read)');
+  await partial.click(partialTrigger());
+  const listed = [...walk(partialSelect())].map(([node]) => node).filter((node) => called(node, 'role').at(-1)?.[0] === 'list_box_option').map(flatText);
+  assert.equal(listed.length, 3, `all projects and both read ones are listed: ${listed.join(' | ')}`);
+  for (const row of [/^All projects\W*not read\W*$/, /^alpha\W*not read\W*$/, /^delta\W*0\W*$/]) {
+    assert.equal(listed.filter((name) => row.test(name)).length, 1, `one row reads ${row}: ${listed.join(' | ')}`);
+  }
 });
 
 // new behaviour (card #414, claim 6.10): the filter by keyboard, a press outside it and its highlighted row.
@@ -3221,6 +3262,18 @@ test('the project filter is a Tab stop from the start, gives the view the keyboa
 
   const title = pathTo(railRowOf(host.render(), items[0].key), 'alpha6');
   assert.equal(title.flatMap((node) => called(node, 'line_height')).at(-1)?.[0], 1.35, "a rail card's title has the line height 1.35");
+
+  // card #414, slice 6 repair, T9 and T8 (existing behaviour): opened with another project selected, the list takes the
+  // keyboard and highlights that project.
+  await host.click(trigger());
+  await host.click(trigger());
+  await host.click(options()[2]);
+  host.runDue();
+  assert.equal(flatText(trigger()), 'beta (1)');
+  dropKeyboard();
+  await host.click(trigger());
+  assert.equal(lastCall(list(), 'track_focus').is_focused(), true, 'opening the list gives it the keyboard');
+  assert.deepEqual(highlighted(), [2], 'the list highlights the selected project');
 });
 
 // new behaviour (card #414, claim 6.3): the rail's groups, titles, chips and waiting time.
@@ -3265,6 +3318,16 @@ test('the rail groups cards by repository, wraps a whole title and shows its chi
   assert.ok(flatText(row(today)).includes('Waiting since 14:05'), flatText(row(today)));
   assert.ok(flatText(row(earlier)).includes('Waiting since 18 Nov, 14:05'), flatText(row(earlier)));
   assert.ok(flatText(row(merge)).includes('Wait time not recorded'), flatText(row(merge)));
+
+  // card #414, slice 6 repair, T5 (existing behaviour): repositories that interleave in the queue are stepped through grouped.
+  const walked = await decisionsScene(panelCache([merge, other, question, today, earlier, retro, failure]));
+  const stepped = [];
+  for (let step = 0; step < 7; step += 1) {
+    stepped.push(...railNodes(walked.render()).filter((node) => node.elementId?.startsWith('fabraik-queue-row:') && lastCall(node, 'bg') === 'selected')
+      .map((node) => node.elementId.slice('fabraik-queue-row:'.length)));
+    await pressWith(walked, 'j');
+  }
+  assert.deepEqual(stepped, [merge, question, today, earlier, other, retro, failure].map((item) => item.key), 'j follows the drawn order');
 });
 
 // new behaviour (card #414, claim 6.4): Handled today survives reopening and is dated by when an item was handled.
@@ -3303,6 +3366,25 @@ test('Handled today keeps a receipt and its Undo when Decisions is opened again,
 
   await host.click(undoOf(host.render(), 10));
   assert.deepEqual(switchNames(host.render()), ['Waiting (2)', 'Handled today (3), current list'], "Undo returns the earlier put-aside to Waiting");
+
+  // card #414, slice 6 repair, T7 (existing behaviour): a read that began before an item was handled does not confirm it.
+  const raced = await openedDecisions(panelCache([earlierFailure]), (_program, args) => (args[1] === 'act' ? { code: 0, stdout: '{"r":5}\n', stderr: '' } : OK));
+  await raced.click(buttonOf(raced.render(), keyOf(10), 'Dismiss'));
+  raced.setCache({ ...panelCache([]), readStartedAt: new Date(at(12, 0, 39)).toISOString() });
+  await raced.panel.load();
+  await reload(raced, [earlierFailure]);
+  assert.deepEqual(switchNames(raced.render()), ['Waiting (0), current list', 'Handled today (1)'], 'the same version read again stays handled');
+
+  // card #414, slice 6 repair R4: a menu whose version is no text is kept by its ask id, so his dismissal survives reopening.
+  const gone = waitingMenu(3, { card: '23', version: DELIVER_VERSION, delivery: 'undelivered', answerable: false, cause: "the job's session is gone" });
+  const kept = await openedDecisions(panelCache([gone]));
+  await kept.click(buttonOf(kept.render(), gone.key, 'Dismiss'));
+  await kept.reopen();
+  assert.deepEqual(switchNames(kept.render()), ['Waiting (0), current list', 'Handled today (1)'], 'the dismissed menu stays handled when opened again');
+  await openHandled(kept);
+  assert.deepEqual(itemNames(kept.render(), gone.key), ['Undo'], 'its receipt offers Undo');
+  await kept.click(buttonOf(kept.render(), gone.key, 'Undo'));
+  assert.deepEqual(switchNames(kept.render()), ['Waiting (1)', 'Handled today (0), current list'], 'and Undo brings it back');
 });
 
 // new behaviour (card #414, claim 6.6): only a card another machine is known to hold sits apart.
@@ -3335,6 +3417,13 @@ test("a card held by another machine is parked under that machine's name, outsid
 
   await host.click(cardOfTitle(titles[1]));
   assert.equal(selectedTitle(host.render(), titles), titles[1], 'a press selects a parked card');
+
+  // card #414, slice 6 repair, T2 (existing behaviour): only a merge or a question is ever parked.
+  const broke = titled('a', 'failure', 10, 'Build broke', away);
+  const elsewhere = (await decisionsScene(panelCache([broke]))).render();
+  assert.equal(waitingCount(elsewhere), '1 waiting', 'a failure carrying a machine is counted');
+  assert.deepEqual(rowKeys(elsewhere), [broke.key], 'and waits in the rail');
+  assert.ok(!strings(elsewhere).some((line) => line.startsWith('Parked')), `nothing is parked: ${strings(elsewhere).join(' | ')}`);
 });
 
 // new behaviour (card #414, claim 6.7): a failed handoff stays until resolved and repeats no word of the owner's.
@@ -3411,9 +3500,36 @@ test('a failed Coordinator handoff stays a delivery failure until it is sent or 
   };
   const usual = strings(failureCard((await failed('/repos/home', [homeBoard])).render()));
   const missing = await failed('/repos/gone', []);
+  // card #414, slice 6 repair, T10 (existing behaviour): the missing Home's words, whole.
+  const said = strings(failureCard(missing.render()));
+  assert.ok(said.includes("This project's Home is not in this read"), `the card says the Home is not in the read: ${said.join(' | ')}`);
   await missing.click(named(failureCard(missing.render()), 'Open Coordinator'));
   assert.deepEqual(ran(missing).filter(({ args }) => args[1] === 'open-coordinator'), [], 'no command runs for a Home the read lacks');
   assert.ok(strings(failureCard(missing.render())).some((line) => !usual.includes(line)), 'and the card says so beside the button');
+
+  // card #414, slice 6 repair R1: a project whose Home could not be read has no Coordinator to open.
+  const failedOn = async (fields) => {
+    const scene = await openedDecisions({ ...panelCache(items), boards: [boardOf('a', [], { moves: true, places: true, ...fields })] },
+      (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK));
+    await sendWords(scene, keyOf(5), 5, 'yes');
+    return scene;
+  };
+  const opens = (scene) => ran(scene).filter(({ args }) => args[1] === 'open-coordinator');
+  const withheld = 'not read, as more than one Home enrolls it: /repos/home, /repos/hub';
+  for (const [why, fields] of /** @type {[string, object][]} */ ([
+    ['a withheld board with its cause', { unreadable: withheld, homeUnread: withheld }],
+    ['a board with no cause of its own', { homeUnread: withheld }],
+  ])) {
+    const scene = await failedOn(fields);
+    const card = () => failureCard(scene.render());
+    assert.equal(isDisabled(named(card(), 'Open Coordinator')), true, `${why}: Open Coordinator is off`);
+    assert.ok(strings(card()).includes("This project's Home could not be read"), `${why}: ${strings(card()).join(' | ')}`);
+    await scene.click(named(card(), 'Open Coordinator'));
+    assert.deepEqual(opens(scene), [], `${why}: no command runs`);
+  }
+  const alone = await failedOn({ unreadable: 'its remote refused' });
+  await alone.click(named(failureCard(alone.render()), 'Open Coordinator'));
+  assert.deepEqual(opens(alone), [queueCall('open-coordinator', '/repos/a')], "a standalone project's unreadable board still opens");
 });
 
 // new behaviour (card #414, claim 6.8): a hostile shared store.
@@ -3462,4 +3578,12 @@ test('a malformed handled or failure record draws nothing, names the cause and i
   }
   assert.ok(lines.includes('a card 10, a10'), 'a new mark stays in this copy under the notice');
   assert.deepEqual(unreadable.sharedState, { [HANDLED_STORE]: 'not a record', [FAILURES_STORE]: ['not a record'] }, 'neither store is written over');
+
+  // card #414, slice 6 repair, T3 (existing behaviour): a new mark never writes over a malformed record of its own key.
+  const own = `${keyOf(11)}@${versionOf(11)}`;
+  const marked = await openedDecisions(panelCache(items), refuse, { [HANDLED_STORE]: { [own]: 'nonsense' } });
+  await dismiss(marked, 11);
+  assert.deepEqual(marked.sharedState[HANDLED_STORE], { [own]: 'nonsense' }, 'the malformed record is left in place');
+  await openHandled(marked);
+  assert.ok(strings(marked.render()).includes('a card 11, a11'), 'and the new mark stays in this copy');
 });
