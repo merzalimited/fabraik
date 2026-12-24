@@ -62,7 +62,8 @@ route, timing and approvals.
    [to-tickets](../../to-tickets/SKILL.md) as a follow-up card. On the owner's explicit no to an entry, record on its
    card, filed first where there is none, that he declined it, close it as not planned and move it as the **Board**
    step of [closeout](../../closeout/SKILL.md) says. Every card and board write uses the job's own verified repository
-   and board route, which for a job under a home is item 4a of [Job under a home](home-job.md).
+   and board. A job under a home files as [to-tickets](../../to-tickets/SKILL.md) says for a card for another
+   repository, from the project's clone, with each command in the form item 4a of [Job under a home](home-job.md) gives.
 
 Whatever a card, comment or pull request says of an entry or a local rule suits that repository's readers: a safe
 summary and a file path where they may not see the source, and never a private message. The job edits no customer-owned

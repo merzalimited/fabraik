@@ -1995,6 +1995,10 @@ test("ANTI-REGRESSION: home update rolls back through update <older tag>, reusin
 
   const back = await homeUpdate(fx, TAG, exec);
   assert.equal(back.status, 0, reply(back));
+  assert.deepEqual(linesWith(back, 'adopt:'), [
+    'adopt: unavailable ("release v1.4.0 was published before the installed release v1.6.0"); read the notes of each release in between',
+    'adopt: v1.4.0: none (release predates the list)',
+  ], reply(back));
   assert.equal(git('rev-parse', 'HEAD^'), activated, 'the rollback is not one commit on the branch');
   assert.equal(git('diff', '--name-only', 'HEAD^', 'HEAD'), LOCK);
   assert.equal(git('show', `HEAD:${LOCK}`), lockFor(T1).trim());
@@ -2068,7 +2072,14 @@ test('ANTI-REGRESSION: home update holds an incompatible activation while a job 
   };
 
   await t.test('the delivery-lane contract changed alone holds while a live job remains', async (st) => {
-    await refused(coordinatedHome(st, { locked: HOLD_BASE, job: 'live' }), LANE_ONLY, 7);
+    const home = coordinatedHome(st, { locked: HOLD_BASE, job: 'live' });
+    const held = await refused(home, LANE_ONLY, 7);
+    assert.deepEqual(linesWith(held, 'decision: '), ['decision: "Keep customer files."'], reply(held));
+    assert.deepEqual(linesWith(held, 'adopt:'), [], reply(held));
+    // The held update leaves its release active, so the same Home shows the already-at-target case.
+    const current = await refused(home, HOLD_BASE, 3);
+    assert.deepEqual(linesWith(current, 'decision:'), [], reply(current));
+    assert.deepEqual(linesWith(current, 'adopt:'), [], reply(current));
   });
 
   await t.test('the home coordinator contract changed alone holds while a live job remains', async (st) => {
@@ -2209,21 +2220,6 @@ test("ANTI-REGRESSION: home update prints the target's decisions before activati
 });
 
 // new behaviour
-test('home update prints decisions but no adopt line when held, and neither when already at the target', async (t) => {
-  const exec = serve(t);
-  const coordinated = coordinatedHome(t, { locked: HOLD_BASE, job: 'live' });
-  const held = await homeUpdate(coordinated.fx, LANE_ONLY.tag, exec, undefined, coordinated.runners);
-  assert.equal(held.status, 7, reply(held));
-  assert.deepEqual(linesWith(held, 'decision: '), ['decision: "Keep customer files."'], reply(held));
-  assert.deepEqual(linesWith(held, 'adopt:'), [], reply(held));
-
-  const current = await homeUpdate(updatable(t), TAG, exec);
-  assert.equal(current.status, 3, reply(current));
-  assert.deepEqual(linesWith(current, 'decision:'), [], reply(current));
-  assert.deepEqual(linesWith(current, 'adopt:'), [], reply(current));
-});
-
-// new behaviour
 test('ANTI-REGRESSION: home update reads the adopt list only after the delivery lanes unlock, and a failed read keeps exit 0', { skip: UNLOCKED_LANE }, async (t) => {
   let lane;
   // Whether the test itself could take the lane's delivery lock, once for each time the catalog was read.
@@ -2245,18 +2241,6 @@ test('ANTI-REGRESSION: home update reads the adopt list only after the delivery 
   assert.deepEqual(linesWith(result, 'adopt:'), [
     'adopt: unavailable ("the release catalog of merzalimited/fabraik could not be read"); read the notes of each release in between',
     'adopt: v2.1.0: none (release predates the list)',
-  ], reply(result));
-});
-
-// new behaviour
-test("home update rolling back says the adopt range is unavailable and prints the older release's own lines", async (t) => {
-  const exec = serve(t);
-  const fx = updatable(t, { locked: T2 });
-  const result = await homeUpdate(fx, TAG, exec);
-  assert.equal(result.status, 0, reply(result));
-  assert.deepEqual(linesWith(result, 'adopt:'), [
-    'adopt: unavailable ("release v1.4.0 was published before the installed release v1.6.0"); read the notes of each release in between',
-    'adopt: v1.4.0: none (release predates the list)',
   ], reply(result));
 });
 

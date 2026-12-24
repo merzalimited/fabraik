@@ -1899,9 +1899,10 @@ test('the release notes template lists exactly the six adoptable kinds', () => {
   });
 
   assert.equal(tables.length, 1, 'the template has one table of adoptable kinds, headed `Kind`');
-  const kinds = tables[0].children.slice(1).flatMap((row) => row.children[0].children.flatMap((node) => (node.type === 'inlineCode' ? [node.value] : [])));
+  // Each row's whole first cell: a kind is one code span, and any other content shows as its node type.
+  const kinds = tables[0].children.slice(1).map((row) => row.children[0].children.map((node) => (node.type === 'inlineCode' ? node.value : node.type)));
 
-  assert.deepEqual(kinds, ['Pack', 'Setting', 'Standards rule', 'Superseded policy', 'Retired check', 'Starter file']);
+  assert.deepEqual(kinds, [['Pack'], ['Setting'], ['Standards rule'], ['Superseded policy'], ['Retired check'], ['Starter file']]);
 });
 
 test('every Operations manual and the edited records end with a list of links', async () => {
