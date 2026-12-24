@@ -16,6 +16,7 @@ import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mk
 import { devNull, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, win32 } from 'node:path';
 import { parseReviewVerdict } from '../../src/scripts/lib/review-result.mjs';
+import { JOB_IDENTITY_ENV } from '../../src/scripts/lib/runtimes.mjs';
 
 export const DEFAULT_CONFIGURATION_PATHS = [
   'AGENTS.md',
@@ -467,7 +468,8 @@ const HANDOFF_COMMAND = 'node "$(dirname "$(git rev-parse --path-format=absolute
 
 const patchDigest = (patch) => (patch ? createHash('sha256').update(readFileSync(patch)).digest('hex') : null);
 
-const isHerdrVariable = (name) => name === 'HC_TERMINAL_ID' || name === 'CODEX_THREAD_ID' || name.startsWith('HERDR_');
+// A sealed case is a hand-started session, whatever job the benchmark runs in.
+const isHerdrVariable = (name) => JOB_IDENTITY_ENV.includes(name) || name.startsWith('HERDR_');
 
 // Reserves the result folder by an exclusive create, so a concurrent or repeated run is refused, never overwritten.
 function reserveResultFolder(corpus, configuration, caseId, pass) {

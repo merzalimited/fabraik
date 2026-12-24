@@ -1921,7 +1921,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "34e8570bcd1dea890d7f1f8cffb693b58bfab962f02a9a41e01817f0ad0fa9eb"
+      "sha256": "03c4e86ca0fb8b134af70ff2c865c61f2f6dc428da897a6d0d1318ae9651bc82"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "3f745422e42cb4e30df28ad965862ef6d5ba6f54a6c47c254041c3befe0824f7"
+      "sha256": "2e14b9a99f5df08a938edf0d9a377a39d85bd3fa1d85fab1654abe9d7c92e855"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",

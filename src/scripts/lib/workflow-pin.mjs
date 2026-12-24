@@ -661,6 +661,24 @@ export function terminalJobRuntime({ env, cwd }) {
 }
 
 /**
+ * What Herdr's live record of this terminal says of its launch, for either runtime: whether its launch words or labels
+ * mark a coordinated job, and the workflow root it names, undefined unless exactly one word names one. Returns undefined
+ * where the record cannot be read or holds no launch words.
+ * @param {{ env: NodeJS.ProcessEnv, cwd: string }} options
+ * @returns {{ coordinated: boolean, root: string | undefined } | undefined}
+ */
+export function launchedWorkflow({ env, cwd }) {
+  const record = liveTerminal(env.HC_TERMINAL_ID, cwd, env);
+  if (!Array.isArray(record?.argv)) return undefined;
+  const mark = 'FABRAIK_WORKFLOW_ROOT=';
+  const roots = record.argv.filter((word) => typeof word === 'string' && word.startsWith(mark)).map((word) => word.slice(mark.length));
+  return {
+    coordinated: record.argv.includes('FABRAIK_COORDINATED_JOB=1') || record.labels?.['fabraik.role'] === 'job',
+    root: roots.length === 1 && roots[0] !== '' ? roots[0] : undefined,
+  };
+}
+
+/**
  * Returns the path of the calling Codex hook's copy in its job's verified workflow snapshot, for the hook to run in its
  * own place, or undefined where the hook runs its own code: off Linux, from the snapshot itself, in a read-only seat, in
  * a session that is no pinned Codex job, and for a version that cannot dispatch or never had the hook. Only Herdr's live
