@@ -1,6 +1,6 @@
 name: product documentation build
 
-# The central build a product's own publisher calls. It takes no input and no secret, builds the product at the pushed
+# The central build a product's own publisher calls. It takes no input and no secret, builds the product at the run's
 # commit with the builder from this workflow's own pinned commit, and keeps the result as the build output docs-site;
 # whatever publishes it is the product's own.
 on:
@@ -12,13 +12,21 @@ cache-mode: none
 
 jobs:
   build:
-    # Independently reject unintended events if a caller broadens its trigger.
-    if: github.event_name == 'push'
+    # Independently reject unintended events if a caller broadens its trigger. A manual run can name any branch or tag.
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     permissions:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # GitHub's == ignores letter case, so the condition above also admits a branch named Main.
+      - name: Confirm a manual run is on the branch main
+        shell: bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "A manual run builds only the branch main, so nothing was built." >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}

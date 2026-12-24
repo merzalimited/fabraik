@@ -305,17 +305,20 @@ function searchedBytes(out, outputFiles, fragments) {
 
 const namesIn = (searched, names) => searched.flatMap(([file, bytes]) => names.filter((name) => bytes.includes(name)).map((name) => `${file}: ${name}`));
 
-function startingProfile() {
+// The one code block of the owner page that carries this language and file title.
+function ownerPageExample(lang, file) {
   const page = fromMarkdown(readFileSync(path.join(root, 'docs/INSTALL-DOCS-SITE.md'), 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   const examples = [];
   const collect = (node) => {
-    if (node.type === 'code' && node.lang === 'json' && node.meta === 'title=".agents/docs-site.json"') examples.push(node.value);
+    if (node.type === 'code' && node.lang === lang && node.meta === `title="${file}"`) examples.push(node.value);
     for (const child of node.children ?? []) collect(child);
   };
   collect(page);
-  assert.equal(examples.length, 1, 'the owner page holds one .agents/docs-site.json example');
-  return parseSiteProfile(examples[0]);
+  assert.equal(examples.length, 1, `the owner page holds one ${file} example`);
+  return examples[0];
 }
+
+const startingProfile = () => parseSiteProfile(ownerPageExample('json', '.agents/docs-site.json'));
 
 const WORKFLOW_FIELDS = ['sharedPaths', 'vendoredSkills', 'runtimes', 'sharedFrom'];
 
@@ -722,7 +725,7 @@ test("ANTI-REGRESSION: a product-root build refuses a product root that is not a
 const WORKFLOW_PATH = path.join(root, '.github/workflows/docs-site-product-build.yml');
 const occurrences = (value, expression) => value.split(expression).length - 1;
 
-test('ANTI-REGRESSION: the central product docs workflow builds only on push, with a read-only token, no secret, no cache, no persisted credentials and the builder from its own pinned commit', () => {
+test('ANTI-REGRESSION: the central product docs workflow builds only on a push or a manual run of main, with a read-only token, no secret, no cache, no persisted credentials and the builder from its own pinned commit', () => {
   assert.ok(existsSync(WORKFLOW_PATH), 'the central workflow .github/workflows/docs-site-product-build.yml exists');
   const source = readFileSync(WORKFLOW_PATH, 'utf8');
   const workflow = load(source);
@@ -740,7 +743,7 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   assert.deepEqual(build.permissions, { contents: 'read' }, 'the job holds its own read-only token');
   assert.equal(build.environment, undefined, 'the job names no environment');
   assert.equal(build['cache-mode'], undefined, 'the job must not set its own cache-mode');
-  assert.equal(build.if, "github.event_name == 'push'", 'the job builds only on push');
+  assert.equal(build.if, "github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')", 'the job builds only on a push or a manual run of main');
   for (const step of build.steps) {
     const where = step.name ?? step.uses ?? step.run;
     assert.equal(step.with?.cache, undefined, `${where} must not pass a cache input`);
@@ -752,7 +755,7 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   assert.equal(checkouts.length, 2, 'the product and the builder are the only checkouts');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
   const product = checkouts.find((checkout) => checkout.with.repository === undefined);
-  assert.equal(product?.with.ref, '${{ github.sha }}', 'the product is built at the pushed commit');
+  assert.equal(product?.with.ref, '${{ github.sha }}', "the product is built at the run's commit");
   const builder = checkouts.find((checkout) => checkout.with.repository !== undefined);
   assert.equal(builder?.with.repository, '${{ job.workflow_repository }}');
   assert.equal(builder?.with.ref, '${{ job.workflow_sha }}', 'the builder comes from the commit its caller pinned');
@@ -769,6 +772,20 @@ test('ANTI-REGRESSION: the central product docs workflow builds only on push, wi
   const upload = build.steps.find((step) => step.uses?.startsWith('actions/upload-artifact@'));
   assert.equal(upload?.with.name, 'docs-site', 'the publisher downloads the artifact docs-site');
   assert.equal(upload?.with.path, 'fabraik/docs-site/build');
+});
+
+// new behaviour. Recurring cost: two reads of the owner page and one YAML parse.
+test("the owner page's central calling workflow builds on a push to main that changes a file its example site reads, or on a manual run, and on nothing else", () => {
+  const { documents, brand } = JSON.parse(ownerPageExample('json', 'docs-site.json'));
+  assert.deepEqual({ documents, brand: brand.folder }, { documents: ['README.md', 'handbook/**/*.md'], brand: 'handbook/brand' }, 'the example profile the paths below cover');
+  assert.deepEqual(load(ownerPageExample('yaml', '.github/workflows/docs-build.yml')).on, {
+    push: {
+      branches: ['main'],
+      // The profile, its documents and brand folder, the manifest the build reads to refuse workflow files, and the caller.
+      paths: ['docs-site.json', 'README.md', 'handbook/**', '.agents/factory-manifest.json', '.github/workflows/docs-build.yml'],
+    },
+    workflow_dispatch: null,
+  });
 });
 
 test("the owner page's starting profile is valid and keeps only values the sample repository builds", () => {

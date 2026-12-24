@@ -1,14 +1,14 @@
 ---
-description: Open your docs site on your computer, or build it on each push to main and publish it on a host you choose, with Cloudflare Pages as a worked example.
+description: Open your docs site on your computer, or build it on pushes to main and publish it on a host you choose, with Cloudflare Pages as a worked example.
 ---
 
 # Open or publish your docs site
 
-Open your repository's docs site on your computer, or build it on each push to `main` and publish it on a host you
+Open your repository's docs site on your computer, or build it on pushes to `main` and publish it on a host you
 choose. The site builds and publishes only your own product documentation: Fabraik’s guides and reference pages
 appear only on Fabraik’s own site, and a build refuses to publish the skills, charters and other files the Fabraik
 workflow installs in your repository. For a standalone product site, follow [Set up a standalone site](#set-up-a-standalone-site).
-To build on each push without committing a builder, follow
+To build on pushes without committing a builder, follow
 [Build on push with the central workflow](#build-on-push-with-the-central-workflow). With the Fabraik workflow, your
 settings file's `docsSite` key chooses the mode. `local` installs the site.
 `online` also installs its build workflow, which keeps the finished site as a build output.
@@ -94,10 +94,10 @@ own pin, and earlier version folders remain in place.
 
 ## Build on push with the central workflow
 
-Use this route to build a product site on each push to `main` while committing no builder files. The build is a
-reusable workflow in the Fabraik repository, which a small workflow of your own calls. It builds your commit with the
-builder from the Fabraik commit you pin, and keeps the result as the build output `docs-site`, as
-[Publish it online](#publish-it-online) describes. It takes no input and no secret.
+Use this route to build a product site when a push to `main` changes a file the site is built from, while committing no
+builder files. The build is a reusable workflow in the Fabraik repository, which a small workflow of your own calls. It
+builds your commit with the builder from the Fabraik commit you pin, and keeps the result as the build output
+`docs-site`, as [Publish it online](#publish-it-online) describes. It takes no input and no secret.
 
 1. **Write your profile and pages.** Do step 1 of [Set up a standalone site](#set-up-a-standalone-site). Do not extract
    or commit a builder: steps 2 and 3 there are not part of this route.
@@ -110,6 +110,13 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
    on:
      push:
        branches: [main]
+       paths:
+         - docs-site.json
+         - README.md
+         - 'handbook/**'
+         - .agents/factory-manifest.json
+         - .github/workflows/docs-build.yml
+     workflow_dispatch:
 
    permissions: {}
 
@@ -128,9 +135,24 @@ builder from the Fabraik commit you pin, and keeps the result as the build outpu
    `{{FABRAIK_COMMIT}}` is a full 40-character commit on Fabraik's `main` branch, never a tag or a branch name. The
    build takes its builder from exactly that commit, so advance it only through your own reviewed commit that changes
    the line. Never add `secrets:` to the call: the build needs none and is given none.
+
+   `paths` decides which pushes start a build. Keep it in step with your profile. List the profile itself, every
+   `documents` entry, the brand folder as `<folder>/**`, any other repository file your pages link to or import, and
+   this workflow. Where one of these is a symbolic link, also list the file or folder it points to, since a push that
+   changes only the target does not match the link's own path. The list above fits the example profile, whose brand
+   folder is inside `handbook`. Keep `.agents/factory-manifest.json` too: where the Fabraik workflow is installed, the
+   build reads it to refuse publishing the workflow's own files, and elsewhere the line does nothing. A push that
+   changes only unlisted files starts no build, so a missing entry leaves the site out of date.
+
+   To build without a push, open `documentation build` in the Actions tab, select Run workflow and keep the branch
+   `main`; a run on any other branch or tag builds nothing. A manual run keeps its output for download, but the
+   publishing workflow in step 3 publishes only a build started by a push. If a manual run on `main` is skipped, the
+   Fabraik commit you pinned does not support manual runs: pin a newer one.
 3. **Publish the output.** The build publishes nothing itself. Publishing is the workflow in
    [Phase 2, step 5](#phase-2-hand-the-workflow-its-token) of the Cloudflare example, unchanged: it follows the run
-   named `documentation build`, which is why the calling workflow carries that name.
+   named `documentation build`, which is why the calling workflow carries that name. If you added that publishing workflow
+   before your build had a manual trigger, first copy its current `concurrency` block, so a manual build cannot replace an
+   upload that is waiting.
 
 ## Open the site on your computer
 
@@ -340,8 +362,9 @@ The token lives only in an environment that admits `main` alone, and the workflo
    permissions: {}
 
    # One upload at a time; a newer finished build replaces one still waiting, so the newest site is uploaded last.
+   # Builds that are never published wait in a group of their own, so they cannot replace a waiting upload.
    concurrency:
-     group: docs-site-publish
+     group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'docs-site-publish' || 'docs-site-publish-unpublished' }}
      cancel-in-progress: false
 
    jobs:
@@ -410,19 +433,20 @@ The token lives only in an environment that admits `main` alone, and the workflo
    workflow on the central route, and the installed build workflow otherwise. Wrangler is
    installed in a step without the token, and the upload step runs it offline. It refuses an output that holds a `_worker.js`
    file, which Cloudflare would run as code rather than serve as a page, and otherwise uploads the output as the
-   project's production site. Only that upload step reads the token. From the next push to `main`, each build
-   publishes the real site.
+   project's production site. Only that upload step reads the token. From then on, each successful
+   build started by a push to `main` publishes the real site.
 
 ## Check every address after an upload
 
 After the first publication, and after any `documentation publish` run that failed once its upload step had started,
 check every address. Such a run may have changed what the project serves, so check before any rerun.
 
-To start the first publication, push a change to `main`. Or open the newest `documentation build` run in the Actions
-tab and select Re-run all jobs. When the `documentation publish` run it starts ends, open Workers & Pages >
-`{{PROJECT_NAME}}` > Deployments and list every address the project serves. These are the production address, each
-deployment's own address and each custom domain. Check every one as phase 1, step 5 says. A run cannot see the
-sign-in, so only this check confirms it.
+To start the first publication, push a change to `main` that starts a build: on the central route, one that changes a
+file [its `paths` list](#build-on-push-with-the-central-workflow) covers. Or open the newest `documentation build` run
+started by a push to `main` in the Actions tab and select Re-run all jobs. When the `documentation publish` run it
+starts ends, open Workers & Pages > `{{PROJECT_NAME}}` > Deployments and list every address the project serves. These
+are the production address, each deployment's own address and each custom domain. Check every one as phase 1, step 5
+says. A run cannot see the sign-in, so only this check confirms it.
 
 If an address shows a page without the sign-in, first block it at Cloudflare. In Zero Trust > Access controls >
 Applications, make an application cover that exact address with an empty Path and the same Allow policy. Then check
@@ -443,7 +467,8 @@ gh run cancel <id> --repo {{OWNER}}/{{REPOSITORY}}
 ```
 
 A build that finishes while the workflow is off starts no upload. Only once every address passes, turn the workflow
-back on, then push a change to `main` or re-run the newest `documentation build` run:
+back on, then push a change to `main` that starts a build, or re-run the newest `documentation build` run started by a
+push:
 
 ```sh title="Terminal"
 gh workflow enable docs-site-publish.yml --repo {{OWNER}}/{{REPOSITORY}}
@@ -453,15 +478,15 @@ gh workflow enable docs-site-publish.yml --repo {{OWNER}}/{{REPOSITORY}}
 
 If a `documentation publish` run failed once its upload step had started, first check every address, as
 [Check every address after an upload](#check-every-address-after-an-upload) says. After each fix, re-run the newest
-`documentation build` run for a push to the `main` branch in the Actions tab, selecting Re-run all jobs (its branch column shows `main` and its event is `push`, not a tag), or push a change to `main`. Never re-run an
+`documentation build` run for a push to the `main` branch in the Actions tab, selecting Re-run all jobs (its branch column shows `main` and its event is `push`, not a tag), or push a change to `main` that starts a build. Never re-run an
 older `documentation publish` run: it downloads the build it followed by run ID, so it would upload that older build
 over a newer site.
 
 | The run shows | Do this |
 |---|---|
-| The `documentation publish` job was skipped | The build it followed failed or was not a push to `main`. Open that `documentation build` run and fix what stopped it. |
-| The download step fails | The build output expired after seven days, or the build no longer names its output `docs-site`. Re-run the newest `documentation build` run, which keeps a fresh output. |
-| `The build's commit is not on main, so nothing was published.` | The build ran for a commit that is not on `main`: a tag named `main`, or a branch build whose commit a rewritten `main` no longer holds. Nothing was uploaded. Delete any tag named `main` and push a change to `main`. |
+| The `documentation publish` job was skipped | The build it followed failed or was not started by a push to `main`; a manual run is never published. If the build failed, open that `documentation build` run and fix what stopped it. |
+| The download step fails | The build output expired after seven days, or the build no longer names its output `docs-site`. Re-run the newest `documentation build` run started by a push, which keeps a fresh output. |
+| `The build's commit is not on main, so nothing was published.` | The build ran for a commit that is not on `main`: a tag named `main`, or a branch build whose commit a rewritten `main` no longer holds. Nothing was uploaded. Delete any tag named `main` and push a change to `main` that starts a build. |
 | `site/_worker.js is not part of the static site, so nothing was published.` | The build output holds that file. Find what in your repository writes it into the site, and push a fix to `main`. |
 | Wrangler reports no API token, or an authentication error | Create the token and keep it in the environment, as phase 2, steps 1 and 2 say. |
 | The job says `main` may not deploy to the environment | Give the environment its one Branch `main` rule, as phase 2, step 2 says. |

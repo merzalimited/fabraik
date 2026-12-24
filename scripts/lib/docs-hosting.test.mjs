@@ -421,6 +421,33 @@ test('ANTI-REGRESSION: the install guide\'s Cloudflare example installs Wrangler
   assert.equal(occurrences(steps[install], 'CLOUDFLARE_API_TOKEN'), 0);
 });
 
+// new behaviour. Recurring cost: one YAML parse and six runs of one short shell step.
+test('ANTI-REGRESSION: the central product docs workflow refuses a manual run of anything but the branch main, letter case included, before it checks anything out', () => {
+  const file = new URL('../../.github/workflows/docs-site-product-build.yml', import.meta.url);
+  const [step] = load(readFileSync(file, 'utf8')).jobs.build.steps;
+  assert.equal(step.uses, undefined, 'the ref is checked before anything is checked out');
+  assert.equal('if' in step || 'continue-on-error' in step, false);
+  const refusal = 'A manual run builds only the branch main, so nothing was built.';
+  for (const [event, ref, status] of /** @type {[string, string, number][]} */ ([
+    ['push', 'refs/heads/main', 0], ['workflow_dispatch', 'refs/heads/main', 0],
+    ['workflow_dispatch', 'refs/heads/Main', 1], ['workflow_dispatch', 'refs/heads/MAIN', 1],
+    ['workflow_dispatch', 'refs/tags/main', 1], ['workflow_dispatch', 'refs/heads/feature', 1],
+  ])) {
+    const result = runStep(step, { GITHUB_EVENT_NAME: event, GITHUB_REF: ref });
+    assert.equal(result.status, status, `${event} ${ref}: ${result.output}`);
+    assert.equal(result.output.includes(refusal), status === 1, `${event} ${ref}: ${result.output}`);
+  }
+});
+
+// new behaviour. Recurring cost: one read of the install guide and one YAML parse.
+test("the install guide's Cloudflare example queues the builds it publishes apart from every other build, so a manual or failed build cannot replace a waiting upload", () => {
+  assert.deepEqual(installGuidePublishWorkflow().concurrency, {
+    // The upload group keeps the name existing publishers use, so an old and a new upload never overlap.
+    group: "${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'docs-site-publish' || 'docs-site-publish-unpublished' }}",
+    'cancel-in-progress': false,
+  });
+});
+
 test('the publishing credential page says what a publishing run checks and what only the read-back checks', () => {
   const reference = readFileSync(new URL('../../docs/DOCS-CREDENTIAL.md', import.meta.url), 'utf8')
     .replace(/\s+/g, ' ');

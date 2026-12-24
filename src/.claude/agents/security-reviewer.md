@@ -36,6 +36,11 @@ accident-catcher is a finding only when an agent's own tool call has produced it
 keeps strict with nothing stronger behind it; anything else goes in `dismissed` as a known limit. A finding about code
 the diff does not change goes to the board, as `reviewer` says.
 
+A CI path filter or skip list the diff adds or edits fails closed: the job still runs for any changed path not shown to
+be one it never reads, so the filter covers every source, config, build script and external fixture folder that job
+reads. A smoke test claimed for a built artifact exercises that artifact. A gap in either is a candidate finding,
+because a change that breaks a guarantee then passes as tested.
+
 Report a candidate only where it meets the **Finding bar** in `resume`'s review reference,
 `.agents/skills/resume/references/review-and-push.md`, and put every other in `dismissed` with its reason. A finding
 names a reachable trigger, the concrete input, state or sequence that reaches it from an adversary the threat

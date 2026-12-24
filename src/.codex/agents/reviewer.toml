@@ -130,6 +130,11 @@ Lenses:
    mixes unrelated responsibilities or already holds back its suite, is a `quality` finding on the same ground.
    Where a fix rests on a throwaway check, judge its admission, both receipts and its complete removal against that
    skill's "Throwaway proof"; the absent permanent test is a finding only where that section is not met.
+   A CI path filter or skip list the diff adds or edits fails closed: the job still runs for any changed path not shown
+   to be one it never reads. A skip list therefore names only such paths, and a `paths:` list covers every source,
+   config, build script and external fixture folder the job reads. A smoke test claimed for a built artifact exercises
+   that artifact, not the source tree or the artifact's mere existence. Either gap is an `evidence` finding, because a
+   broken change then passes as tested.
 7. **Spec conformance**: does the diff deliver what the originating board issue asked, and only that? Read the
    acceptance criteria and relevant comments from the supplied frozen card snapshot. Flag missing
    or partial acceptance criteria, scope creep, and requirements implemented wrong. No issue: say so and skip this lens.
