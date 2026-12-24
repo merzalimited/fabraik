@@ -19,7 +19,7 @@ Running, where a job shows its card, how far it has got and how long it has run.
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
 `queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker when you press Refresh, and once by
-itself for each review question: a deliver question or a Show me first marker question. It does so for one that arrives,
+itself for each answerable review question: a deliver question or a Show me first marker question. It does so for one that arrives,
 or is already waiting as the Inbox starts. Questions found together share one read, and those that arrive during a read
 get one queued follow-up. It does not read by itself twice for the same question; only Retry on its card reads again. An
 ordinary question starts no read, and nothing reads on a timer. Once a minute, while the window shows, it redraws, so the
@@ -59,9 +59,10 @@ A deliver menu offers its Yes only where the saved queue holds the decision card
 While the Inbox reads the queue for it, its card says "Reading the decision card", hides any earlier decision card and
 offers no Yes; "No, put aside" stays. The Inbox and Decisions both draw the card and screenshots from the one saved queue.
 
-Where the read fails or finds no card, the Inbox card names the cause. There, and where the saved card is of another
-version, the menu offers "No, put aside", "Retry" and "Read it in Decisions". Retry reads the queue again. The other
-control opens Decisions to make the read.
+Where the read fails or finds no card, the Inbox card names the cause. Evidence saved by a read begun before the
+question is not shown, and the card says so. There, and where the saved card is of another version, the menu offers
+"No, put aside", "Retry" and "Read it in Decisions". Retry reads the queue again. The other control opens Decisions to
+make the read.
 
 A job whose card carries `show-me-first` waits on its question `I removed the marker`, with its draft pull request in
 In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, as a deliver

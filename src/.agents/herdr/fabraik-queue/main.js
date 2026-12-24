@@ -4,7 +4,7 @@
 // the owner has handled collapse into one Handled today line below Running, which counts them and opens to their rows; a
 // row whose press was refused stays drawn while the line is closed. The inbox
 // reads `queue.mjs menus` with Herdr's terminal list at start-up, when ask files change and when a session enters or leaves
-// an answerable state, never on a timer; it reads the tracker (`queue.mjs refresh`) once for each deliver or marker question
+// an answerable state, never on a timer; it reads the tracker (`queue.mjs refresh`) once for each answerable deliver or marker question
 // that arrives or waits as it opens, and at a press of its Refresh control or a card's Retry. Such a card says it is reading
 // until that read ends, then draws the saved queue's decision card, or names why it cannot beside Retry and the control
 // that opens Decisions to read it. A deliver menu offers its yes only where the card drawn is of the version its job asked
@@ -1656,7 +1656,7 @@ export default class Queue extends View {
     this.refreshAgain = false;
     // This copy's reads, numbered from 1 as they begin: the latest begun, the last to end, the last to succeed and the
     // identifier its refresh printed (null where it printed none), all 0 or null for none; the last to succeed and then
-    // finish its load; and its loads begun, with the latest one's promise.
+    // finish its load; the last to end and finish its load, succeeded or not; and its loads begun, with the latest one's promise.
     /** @type {number} */
     this.reads = 0;
     /** @type {number} */
@@ -1667,6 +1667,8 @@ export default class Queue extends View {
     this.landedId = null;
     /** @type {number} */
     this.drawn = 0;
+    /** @type {number} */
+    this.settled = 0;
     /** @type {number} */
     this.loads = 0;
     /** @type {Promise<void> | undefined} */
@@ -1900,7 +1902,7 @@ export default class Queue extends View {
       this.menus = read.menus ?? null;
       this.syncItems(this.menus?.items ?? []);
       if (!this.closed) {
-        const unread = (this.menus?.items ?? []).filter((item) => showsMerge(item) && !this.answeredAsk(item) && !this.askReads.has(item.askId));
+        const unread = (this.menus?.items ?? []).filter((item) => showsMerge(item) && item.answerable === true && !this.answeredAsk(item) && !this.askReads.has(item.askId));
         if (unread.length > 0) this.readFor(cx, unread);
       }
       this.menusReading = false;
@@ -1918,14 +1920,18 @@ export default class Queue extends View {
     for (const ask of asks) this.askReads.set(ask.askId, record);
   }
 
-  // Where the read for a waiting menu's card stands: `read` once it is drawn, or a saved read begun after it was asked,
-  // else `reading` while a refresh runs and `failed` once none does. A menu with no read of its own, as in every view,
-  // is `read`: its question and its merge come from one saved read.
+  // Where the read for a waiting menu's card stands: `reading` until the refresh it asked for has settled. Then `read`
+  // where the saved queue on screen is a read begun after it was asked, or this copy's own landed read, or where no saved
+  // queue could be read and its refresh succeeded; else `reading` while a refresh runs and `failed` once none does. A menu
+  // with no read of its own, as in every view, is `read`: its question and its merge come from one saved read.
   reviewRead(item) {
     const record = this.askReads.get(item.askId);
-    if (record === undefined || this.drawn >= record.read) return "read";
-    const began = this.state.kind === "read" ? readStart(this.state.cache) : null;
+    if (record === undefined) return "read";
+    if (this.settled < record.read) return "reading";
+    const cache = this.state.kind === "read" ? this.state.cache : null;
+    const began = cache === null ? null : readStart(cache);
     if (began !== null && began > record.at) return "read";
+    if (this.drawn >= record.read && (cache === null || (cache.readId ?? null) === this.landedId)) return "read";
     return this.refreshing ? "reading" : "failed";
   }
 
@@ -2176,6 +2182,7 @@ export default class Queue extends View {
       } else if (this.boardMoved !== null && !this.refreshAgain && read >= this.boardMoved.read) this.boardMoved = null;
       await this.load();
       if (this.closed) return;
+      this.settled = read;
       if (failure === null) this.drawn = read;
       this.readMerges(cx);
       this.refreshing = false;
@@ -3298,7 +3305,9 @@ export default class Queue extends View {
         return [h_flex().items_center().gap(6).child(svg(SPINNER).size(13).flex_none().text_color(t.working).spin(900))
           .child(mutedLine(t, "Reading the decision card"))];
       }
-      if (state === "failed") return [problemLine(t, `${CARD_NOT_READ}: ${this.readFailure()}`)];
+      if (state === "failed") {
+        return [problemLine(t, `${CARD_NOT_READ}: ${this.readFailure() ?? "a queue read that began before this question was saved last"}`)];
+      }
       if (this.state.kind === "absent") return [problemLine(t, `${CARD_NOT_READ}: no saved queue was found`)];
       if (this.state.kind === "unreadable") return [problemLine(t, `${CARD_NOT_READ}: ${this.state.error}`)];
       const none = `No decision card is shown here for card ${item.card}`;
@@ -3311,7 +3320,8 @@ export default class Queue extends View {
       const lines = (cache === undefined ? [] : this.projectProblems(cache, board, item.repository))
         .filter((text) => typeof text === "string" && !text.includes(" raw failure: "));
       const causes = [...new Set([
-        ...(lines.length > 0 ? lines : [board?.unreadable]),
+        // An empty `boards` with no line of its own means no project was read, so the machine record's problem is the cause.
+        ...(lines.length > 0 ? lines : cache?.boards?.length === 0 ? listedProblems(cache.machineProblems) : [board?.unreadable]),
         ...this.cachedItems().filter((found) => found.category === "problem" && found.repository === item.repository)
           .map((found) => found.problem),
       ].filter((text) => typeof text === "string"))];
@@ -3891,13 +3901,11 @@ export default class Queue extends View {
     return { board, cause: boardCause(board) };
   }
 
-  // A project's own problem lines: its board entry's, or with no entry, as where it has no queue reader, its lines of the
-  // whole list without their folder prefix.
+  // A project's own problem lines: its board entry's, or with no entry, as where it has no queue reader, its `unboarded`
+  // entry's, each found by the repository's full path.
   projectProblems(cache, board, repository) {
-    if (board !== undefined) return listedProblems(board.problems);
-    if (typeof repository !== "string") return [];
-    const prefix = `${folderName(repository)}: `;
-    return cache.problems.filter((text) => typeof text === "string" && text.startsWith(prefix)).map((text) => text.slice(prefix.length));
+    const entry = board ?? (Array.isArray(cache.unboarded) ? cache.unboarded.find((found) => found?.repository === repository) : undefined);
+    return listedProblems(entry?.problems);
   }
 
   // The Board's problem texts: its project's own lines, then its problem items, then every machine-wide line, never another
