@@ -565,11 +565,27 @@ test('ANTI-REGRESSION: the cloud build discloses that its session acts on GitHub
 });
 
 // A council member on another service receives this repository's content, so the owner must be told all of it before any launch.
-// Mutation: delete or reword the disclosure sentence in the council skill source and this goes red.
+// Mutation: delete or reword the sentence, wrap the step in an HTML comment or fold it in a `<details>` block, and this goes red.
 test('ANTI-REGRESSION: the council discloses what a model on another service receives in every round', () => {
-  const text = readFileSync('src/.agents/skills/council/SKILL.md', 'utf8').replace(/\s+/g, ' ');
+  const tree = fromMarkdown(readFileSync('src/.agents/skills/council/SKILL.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  // These two walkers repeat the trust guide test's, kept local because only these two tests use them.
+  const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
+  const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
+  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === '1. Set up');
+  assert.notEqual(start, -1, 'the council skill must keep the section "1. Set up"');
+  const end = tree.children.findIndex((node, index) => index > start && ((node.type === 'heading' && node.depth === 2) || (node.type === 'list' && node.ordered)));
+  const steps = tree.children[end];
+  assert.equal(steps?.type, 'list', 'the council skill must keep the numbered setup steps in "1. Set up"');
+  // Raw HTML can fold or hide a step.
+  assert.ok(!tree.children.slice(start + 1, end + 1).some(holdsHtml), 'the council skill must keep its setup steps free of HTML');
   assert.ok(
-    text.includes("A model on a service other than the convening session's own receives the frozen question, reads this checkout, receives every proposal in Round 2 and receives the candidate fusion with its settlement table in Round 3. Before any launch, ask the owner one question naming each such model and that content."),
+    steps.children.some((step) =>
+      step.children
+        .filter((node) => node.type === 'paragraph')
+        .map(inline)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .includes("A model on a service other than the convening session's own receives the frozen question, reads this checkout, receives every proposal in Round 2 and receives the candidate fusion with its settlement table in Round 3. Before any launch, ask the owner one question naming each such model and that content.")),
     'the council skill must keep disclosing what a model on another service receives in every round, before any launch',
   );
 });
