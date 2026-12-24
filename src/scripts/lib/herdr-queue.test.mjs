@@ -239,6 +239,9 @@ test('an unreadable, readerless or incompatible repository is reported, adds no 
   assert.deepEqual(cache().items, []);
   // A repository without a queue reader has no board entry, and nothing ran or was written in it.
   assert.deepEqual(cache().boards, []);
+  assert.deepEqual(cache().unboarded, [
+    { repository: readerless, problems: ['no queue reader: the Herdr add-on is off there or its release predates the panel'] },
+  ]);
   assert.deepEqual(readdirSync(readerless), readerlessBefore);
 
   // One refresh over every way a repository can fail, beside a good repository and one whose details read only in

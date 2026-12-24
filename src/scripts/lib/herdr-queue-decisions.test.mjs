@@ -13,7 +13,8 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, declared, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   settingsScene, seatRead, control, press, collapsesIn, showRuntime, openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
-  headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled } from './herdr-queue-fixtures.mjs';
+  headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
+  PERMISSION } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -2879,4 +2880,372 @@ test('the dock heading and each dock row are targets at least 24 high', async ()
   await host.click(dockHeadings(tree)[0]);
   tree = host.render();
   assert.equal(called(dockHeadings(tree)[0], 'min_h').at(-1)?.[0], 24, 'the closed heading is 24 high at least');
+});
+
+// Card #605: the Inbox reads the queue once for a review question, a deliver ask or a marker question. The expected lines,
+// controls and commands are written by hand from the card's acceptance criteria and the approved plan's Behaviour section.
+const MARKER_QUESTION = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+  options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+const READING_LINE = 'Reading the decision card';
+const deliverAsk = (n = 1, fields = {}) => waitingMenu(n, { version: DELIVER_VERSION, ...fields });
+const markerAsk = (n = 1) => waitingMenu(n, { questions: [MARKER_QUESTION] });
+const reviewMerge = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, title: 'Release the marker panel', decisionCard: 'Ship the marker panel.',
+  visual: undefined, screenshots: ['/shots/z-after.png', '/shots/a-before.png'], ...fields });
+const earlierMerge = () => reviewMerge({ title: 'The earlier read', decisionCard: 'The earlier card.', screenshots: ['/shots/earlier.png'] });
+const blockedAgents = (count) => Array.from({ length: count }, (_, n) => herdrAgent(`t${n + 1}`, 'blocked', n + 1));
+const namesOf = (host, ask) => itemButtons(cardOf(host.render(), ask.key), ask.key).map(controlName).sort();
+const imagePaths = (card) => nodesOf(card, 'image').map((node) => node.path);
+const arriveBatch = (host) => host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1`]);
+
+// An inbox opened with no waiting ask, whose refreshes the test holds. `arrive` puts `asks` in the waiting menus and gives the
+// ask folder's batch, which settles only once every refresh it started is ended.
+async function heldInbox(cache = panelCache([])) {
+  let items = [];
+  /** @type {PanelHost} */
+  let host;
+  const reads = heldReads((saved) => host.setCache(saved));
+  const menus = menusPrint(() => ({ items, problems: [] }));
+  host = await inboxScene({ agents: blockedAgents(3), cache,
+    execResult: (program, args) => (args[1] === 'refresh' ? reads.exec(program, args) : menus(program, args)) });
+  const arrive = (...asks) => {
+    items = [...items, ...asks];
+    return arriveBatch(host);
+  };
+  return { host, reads, arrive };
+}
+
+test('a review question arriving in the Inbox, or waiting as it opens, runs one refresh, and no other question runs any', async () => {
+  for (const [name, ask] of [['deliver', deliverAsk()], ['marker', markerAsk()]]) {
+    const host = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }) });
+    assert.deepEqual(commandsRun(host), ['menus', 'refresh'], `a ${name} question waiting as the Inbox opens runs one refresh`);
+  }
+
+  const colour = waitingMenu(3, { card: '6', questions: [COLOUR_QUESTION] });
+  let items = [colour];
+  let failing = false;
+  const menus = menusPrint(() => ({ items, problems: [] }));
+  const host = await inboxScene({ agents: blockedAgents(3), execResult: (program, args) => (failing && args[1] === 'menus'
+    ? { code: 1, stdout: '', stderr: 'menus unread\n' } : menus(program, args)) });
+  assert.deepEqual(commandsRun(host), ['menus'], 'a colour question runs no refresh');
+  items = [colour, deliverAsk(1), markerAsk(2)];
+  await arriveBatch(host);
+  assert.equal(refreshesOf(host).length, 1, 'two review questions arriving together share one refresh');
+  await arriveBatch(host);
+  assert.equal(refreshesOf(host).length, 1, 'a later batch of the same questions runs none');
+  failing = true;
+  await arriveBatch(host);
+  failing = false;
+  await arriveBatch(host);
+  assert.equal(refreshesOf(host).length, 1, 'a failed menus read followed by a good one runs none');
+  const reread = commandsRun(host).length;
+  host.agentList = blockedAgents(4);
+  await host.task(() => host.render());
+  assert.deepEqual(commandsRun(host).slice(reread), ['menus'], 'a changed set of blocked sessions reads the menus and runs no refresh');
+
+  const held = await heldInbox();
+  const first = held.arrive(deliverAsk(1));
+  await held.reads.reached(1);
+  await held.arrive(markerAsk(2));
+  await held.arrive(deliverAsk(3));
+  assert.equal(refreshesOf(held.host).length, 1, 'no refresh begins beside the running one');
+  held.reads.release(1, panelCache([]));
+  await held.reads.reached(2);
+  held.reads.release(2, panelCache([]));
+  await first;
+  assert.equal(refreshesOf(held.host).length, 2, 'two arriving while a refresh runs queue exactly one more');
+
+  const others = [
+    waitingMenu(1, { questions: [COLOUR_QUESTION] }),
+    waitingMenu(2, PERMISSION),
+    waitingMenu(3, { kind: 'plan', toolName: 'ExitPlanMode', questions: undefined, plan: 'Ship it.' }),
+    waitingMenu(4, { role: 'coordinator', card: undefined }),
+    deliverAsk(5, { delivery: 'sent' }),
+    deliverAsk(6, { delivery: 'undelivered', answerable: false, cause: "the job's session is gone" }),
+  ];
+  const quiet = await inboxScene({ agents: blockedAgents(6), printed: () => ({ items: others, problems: [] }) });
+  assert.deepEqual(commandsRun(quiet), ['menus'], 'a colour question, a permission, a plan, a Coordinator question, a sent deliver ask and an unanswerable one run no refresh');
+});
+
+test("while a review question's refresh runs, the Inbox says it is reading and hides the earlier decision card and its approval", async () => {
+  const colour = waitingMenu(2, { card: '6', questions: [COLOUR_QUESTION] });
+  const cases = [
+    { name: 'deliver', ask: deliverAsk(), controls: ['No, put aside'], after: ['No, put aside', sendName(5), 'Yes, deliver'] },
+    { name: 'marker', ask: markerAsk(), controls: ['I removed the marker', 'Park the card', sendName(5)],
+      after: ['I removed the marker', 'Park the card', sendName(5)] },
+  ];
+  for (const { name, ask, controls, after } of cases) {
+    const { host, reads, arrive } = await heldInbox(panelCache([earlierMerge()]));
+    const arrival = arrive(ask, colour);
+    await reads.reached(1);
+    const assertReading = (when) => {
+      const card = cardOf(host.render(), ask.key);
+      assert.ok(strings(card).includes(READING_LINE), `${name}, ${when}: the card says it is reading: ${strings(card).join(' | ')}`);
+      const spinner = nodesOf(card, 'svg').filter((node) => node.path === SPINNER_ICON);
+      assert.equal(spinner.length, 1, `${name}, ${when}: one spinner`);
+      assert.deepEqual([called(spinner[0], 'size'), called(spinner[0], 'spin')], [[[13]], [[900]]], `${name}, ${when}: 13 wide, turning every 900 ms`);
+      assert.ok(!strings(card).includes('The earlier read'), `${name}, ${when}: no earlier merge title`);
+      assert.deepEqual(decisionCards(card), [], `${name}, ${when}: no earlier decision card`);
+      assert.deepEqual(imagePaths(card), [], `${name}, ${when}: no earlier screenshot`);
+      assert.deepEqual(namesOf(host, ask), controls, `${name}, ${when}: no approval, Retry or Read it in Decisions`);
+      if (name === 'deliver') assert.deepEqual(nodesOf(card, 'input'), [], `${name}, ${when}: no chat box`);
+    };
+    assertReading('as the refresh begins');
+
+    await host.click(buttonOf(host.render(), colour.key, 'Red'));
+    assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'answer-menu'), [queueCall('answer-menu', 't2', colour.askId, '--answer',
+      JSON.stringify({ format: 1, askId: colour.askId, by: 'panel', answers: { [COLOUR_QUESTION.question]: { choices: ['Red'] } } }))],
+    `${name}: the colour question beside it still sends`);
+
+    host.setCache(panelCache([earlierMerge()]));
+    await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+    assertReading('after a write of the saved queue');
+
+    let open;
+    host.cacheGate = new Promise((resolve) => { open = resolve; });
+    reads.release(1, panelCache([reviewMerge()]));
+    await nextTurn();
+    assertReading('while the refresh loads its result');
+    // Each load waits on the gate set as it reads, so a write of the saved queue starts a later load held apart from it.
+    let openLater;
+    host.cacheGate = new Promise((resolve) => { openLater = resolve; });
+    const written = host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+    await nextTurn();
+    open();
+    await nextTurn();
+    assertReading('once a later load overtook the one the refresh began');
+    host.cacheGate = null;
+    openLater();
+    await written;
+    await arrival;
+    const card = cardOf(host.render(), ask.key);
+    assert.ok(!strings(card).includes(READING_LINE), `${name}: the reading line goes once the read is loaded`);
+    assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], `${name}: then the card read is drawn`);
+    assert.deepEqual(namesOf(host, ask), after, `${name}: with its controls`);
+  }
+});
+
+test("once a review question's refresh ends, the Inbox and Decisions draw the same decision card and ordered screenshots from the one saved queue", async () => {
+  const ask = deliverAsk();
+  const saved = panelCache([reviewMerge()]);
+  const { host, reads, arrive } = await heldInbox();
+  const arrival = arrive(ask);
+  await reads.reached(1);
+  reads.release(1, saved);
+  await arrival;
+  const inbox = cardOf(host.render(), ask.key);
+  assert.ok(strings(inbox).includes('Release the marker panel'), `the Inbox card is titled with its merge's title: ${strings(inbox).join(' | ')}`);
+  assert.deepEqual(decisionCards(inbox), ['Ship the marker panel.']);
+  assert.deepEqual(imagePaths(inbox), ['/shots/z-after.png', '/shots/a-before.png'], 'the screenshots keep the saved order');
+
+  const view = await decisionsScene(saved);
+  await selectCard(view, saved.items[0].key);
+  const decisions = cardOf(view.render(), saved.items[0].key);
+  assert.deepEqual(decisionCards(decisions), ['Ship the marker panel.']);
+  assert.deepEqual(imagePaths(decisions), ['/shots/z-after.png', '/shots/a-before.png']);
+  assert.deepEqual(commandsRun(host), ['menus', 'menus', 'refresh'], 'the Inbox runs only menus and the one refresh');
+});
+
+test('a review question whose refresh fails or finds no card names the cause with Retry and Read it in Decisions, and other questions stay answerable', async () => {
+  const ask = deliverAsk();
+  const colour = waitingMenu(2, { card: '6', questions: [COLOUR_QUESTION] });
+  const assertNotRead = (host, line, why) => {
+    const card = cardOf(host.render(), ask.key);
+    assert.ok(strings(card).includes(line), `${why}: the card names the cause: ${strings(card).join(' | ')}`);
+    assert.ok(!strings(card).includes('The earlier read'), `${why}: no earlier merge title`);
+    assert.deepEqual(decisionCards(card), [], `${why}: no earlier decision card`);
+    assert.deepEqual(imagePaths(card), [], `${why}: no earlier screenshot`);
+    assert.deepEqual(nodesOf(card, 'input'), [], `${why}: no chat box`);
+    assert.deepEqual(namesOf(host, ask), ['No, put aside', READ_IN_DECISIONS, 'Retry'], `${why}: no approval`);
+  };
+  const failedInbox = async () => {
+    const scene = await heldInbox(panelCache([earlierMerge()]));
+    const arrival = scene.arrive(ask, colour);
+    await scene.reads.reached(1);
+    scene.reads.fail(1, 'no network');
+    await arrival;
+    assertNotRead(scene.host, 'Decision card not read: no network', 'a failed refresh');
+    return scene;
+  };
+
+  const { host, reads } = await failedInbox();
+  await host.click(buttonOf(host.render(), colour.key, 'Red'));
+  assert.equal(ran(host).filter(({ args }) => args[1] === 'answer-menu').length, 1, 'the colour question beside it still sends');
+  const controls = itemButtons(cardOf(host.render(), ask.key), ask.key).map(controlName);
+  assert.deepEqual(controls.filter((name) => name === 'Retry' || name === READ_IN_DECISIONS), ['Retry', READ_IN_DECISIONS], 'Retry comes first');
+  await host.click(buttonOf(host.render(), ask.key, READ_IN_DECISIONS));
+  assert.deepEqual(host.overlays, [viewSpec('decisions', undefined, { fresh: true })], 'Read it in Decisions opens Decisions over the window');
+  const retry = buttonOf(host.render(), ask.key, 'Retry');
+  assert.equal(retry.elementId, `fabraik-queue-retry-${ask.key}`);
+  assert.equal(labelOf(retry), 'Retry for card 5');
+  const retried = host.click(retry);
+  await reads.reached(2);
+  assert.ok(strings(cardOf(host.render(), ask.key)).includes(READING_LINE), 'Retry reads again');
+  assert.deepEqual(namesOf(host, ask), ['No, put aside'], 'with no Retry while it reads');
+  reads.release(2, panelCache([reviewMerge()]));
+  await retried;
+  assert.deepEqual(decisionCards(cardOf(host.render(), ask.key)), ['Ship the marker panel.'], 'the retried read draws the card');
+  assert.deepEqual(namesOf(host, ask), ['No, put aside', sendName(5), 'Yes, deliver']);
+
+  const later = await failedInbox();
+  const asked = Date.now();
+  const writeSaved = async (startedAt) => {
+    later.host.setCache({ ...panelCache([reviewMerge()]), readStartedAt: new Date(startedAt).toISOString() });
+    await later.host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  };
+  await writeSaved(Date.now() - 60_000);
+  assertNotRead(later.host, 'Decision card not read: no network', 'a saved read begun before the ask arrived');
+  // The panel takes no start later than now, so the later read begins once the clock has passed the ask.
+  while (Date.now() <= asked) await nextTurn();
+  await writeSaved(Date.now());
+  assert.deepEqual(decisionCards(cardOf(later.host.render(), ask.key)), ['Ship the marker panel.'], 'a saved read begun later elsewhere draws its card');
+
+  const problem = (repository, text) => ({ category: 'problem', repository, problem: text });
+  const none = 'No decision card is shown here for card 5';
+  const recordLine = 'Machine record unreadable: its repositories are not a non-empty list of folders';
+  const cases = [
+    { why: 'a read without the merge', cache: panelCache([]), line: `${none}: the saved queue holds none for it` },
+    { why: "a read with its repository's problems", cache: panelCache([problem('/repos/a', 'corrupt record'), problem('/repos/b', 'other project'),
+      problem('/repos/a', 'no board')]), line: `${none}: corrupt record; no board` },
+    { why: 'no saved queue', cache: null, line: 'Decision card not read: no saved queue was found' },
+    { why: 'an unreadable saved queue', cache: { format: 1 }, line: 'Decision card not read: it is not a format 2 queue cache' },
+    { why: 'an unreadable machine record', cache: { ...panelCache([]), boards: [], items: [], problems: [recordLine], machineProblems: [recordLine] },
+      line: `${none}: ${recordLine}` },
+  ];
+  for (const { why, cache, line } of cases) {
+    const scene = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }), cache });
+    assertNotRead(scene, line, why);
+  }
+
+  const marker = markerAsk();
+  const missing = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [marker], problems: [] }),
+    cache: panelCache([reviewMerge({ missing: { fact: 'No screenshot', next: 'Add one.' } })]) });
+  assert.ok(strings(cardOf(missing.render(), marker.key)).includes('Proof missing: No screenshot. Add one.'));
+  assert.deepEqual(namesOf(missing, marker), ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)],
+    'a card with proof missing keeps its choices and offers Retry and Read it in Decisions');
+});
+
+// The boards and problem lines are written as queue.mjs saves them: a project's own lines unprefixed in its board entry and
+// under its folder's name in `problems`, a project with no queue reader having no board entry and its own lines, unprefixed,
+// in `unboarded`.
+test("a review question whose project could not be read names that project's own cause where its card would stand", async () => {
+  const none = 'No decision card is shown here for card 5';
+  const failure = 'the queue reader failed: owner-queue: the board did not answer';
+  const failureLines = [failure, 'queue reader raw failure: Command failed: node scripts/owner-queue.mjs owner-queue: the board did not answer'];
+  const sourceLines = ['pull requests could not be read: no network', 'pull requests raw failure: gh exited 1'];
+  const noReader = 'no queue reader: the Herdr add-on is off there or its release predates the panel';
+  const prefixed = (folder, lines) => lines.map((text) => `${folder}: ${text}`);
+  const readableBoard = (problems) => ({ repository: '/repos/a', folder: '/repos/a', merged: [], problems, cards: [] });
+  const unreadBoard = (folder, unreadable, problems) => ({ repository: `/repos/${folder}`, folder: `/repos/${folder}`, merged: null, problems, unreadable });
+  const saved = (boards, problems, items = []) => ({ ...panelCache(items), boards, problems });
+  const cases = [
+    { why: 'its reader failed', cache: saved([unreadBoard('a', failure, failureLines)], prefixed('a', failureLines)),
+      line: `${none}: ${failure}` },
+    { why: 'one source failed on a readable board', cache: saved([readableBoard(sourceLines)], prefixed('a', sourceLines)),
+      line: `${none}: pull requests could not be read: no network` },
+    { why: 'its project has no queue reader',
+      cache: { ...saved([], [`a: ${noReader}`, 'b: other project']), unboarded: [{ repository: '/repos/a', problems: [noReader] }] },
+      line: `${none}: ${noReader}` },
+    { why: 'its board is unreadable with no problem line', cache: saved([unreadBoard('a', 'too large to show', [])], []),
+      line: `${none}: too large to show` },
+    { why: 'only another project failed', cache: saved([readableBoard([]), unreadBoard('b', failure, failureLines)], prefixed('b', failureLines)),
+      line: `${none}: the saved queue holds none for it` },
+    { why: 'both a board problem and a problem item', cache: saved([readableBoard(sourceLines)], prefixed('a', sourceLines),
+      [{ category: 'problem', repository: '/repos/a', problem: 'corrupt record' }]),
+    line: `${none}: pull requests could not be read: no network; corrupt record` },
+  ];
+  const deliver = { ask: deliverAsk(), controls: ['No, put aside', READ_IN_DECISIONS, 'Retry'] };
+  const marker = { ask: markerAsk(), controls: ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)] };
+  const offline = 'pull requests could not be read: offline';
+  const sharedFolderName = { why: 'another project of the same folder name failed', line: `${none}: ${noReader}`,
+    cache: { ...saved([{ repository: '/org-b/app', folder: '/org-b/app', merged: [], problems: [offline], cards: [] }], prefixed('app', [noReader, offline])),
+      unboarded: [{ repository: '/org-a/app', problems: [noReader] }] },
+    ...deliver, ask: deliverAsk(1, { repository: '/org-a/app' }) };
+  for (const { why, cache, line, ask, controls } of [sharedFolderName, { ...cases[0], ...marker }, ...cases.map((entry) => ({ ...entry, ...deliver }))]) {
+    const host = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }), cache });
+    const card = cardOf(host.render(), ask.key);
+    assert.ok(strings(card).includes(line), `${why}: the card names the cause: ${strings(card).join(' | ')}`);
+    assert.deepEqual(decisionCards(card), [], `${why}: no decision card`);
+    assert.deepEqual(namesOf(host, ask), controls, `${why}: Retry and Read it in Decisions`);
+  }
+});
+
+test('Retry on a review question whose read found no card says it is reading and hides what the last read gave until the new read ends', async () => {
+  const cases = [
+    { name: 'deliver', ask: deliverAsk(), first: panelCache([]), gave: 'No decision card is shown here for card 5: the saved queue holds none for it' },
+    { name: 'marker', ask: markerAsk(), first: panelCache([reviewMerge({ missing: { fact: 'No screenshot', next: 'Add one.' } })]),
+      gave: 'Proof missing: No screenshot. Add one.' },
+  ];
+  for (const { name, ask, first, gave } of cases) {
+    const { host, reads, arrive } = await heldInbox();
+    const arrival = arrive(ask);
+    await reads.reached(1);
+    reads.release(1, first);
+    await arrival;
+    const before = cardOf(host.render(), ask.key);
+    assert.ok(strings(before).includes(gave), `${name}: the first read's line is drawn: ${strings(before).join(' | ')}`);
+    const retried = host.click(buttonOf(host.render(), ask.key, 'Retry'));
+    await reads.reached(2);
+    const card = cardOf(host.render(), ask.key);
+    assert.ok(strings(card).includes(READING_LINE), `${name}: the card says it is reading: ${strings(card).join(' | ')}`);
+    assert.ok(!strings(card).includes(gave), `${name}: what the last read gave is hidden`);
+    assert.ok(!namesOf(host, ask).includes('Retry'), `${name}: no Retry while it reads`);
+    reads.release(2, panelCache([reviewMerge()]));
+    await retried;
+    assert.deepEqual(decisionCards(cardOf(host.render(), ask.key)), ['Ship the marker panel.'], `${name}: the new read's card is drawn`);
+  }
+});
+
+test('a saved read that began before a review question never draws its card however late it lands, and the question says why with Retry', async () => {
+  const line = 'Decision card not read: a queue read that began before this question was saved last';
+  const older = () => ({ ...panelCache([earlierMerge()]), readStartedAt: new Date(Date.now() - 60_000).toISOString(), readId: 'decisions' });
+  const write = async (host, saved) => {
+    host.setCache(saved);
+    await host.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  };
+  const cases = [
+    { name: 'deliver', ask: deliverAsk(), controls: ['No, put aside', READ_IN_DECISIONS, 'Retry'] },
+    { name: 'marker', ask: markerAsk(), controls: ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)] },
+  ];
+  for (const { name, ask, controls } of cases) {
+    const assertNotRead = (host, why) => {
+      const card = cardOf(host.render(), ask.key);
+      assert.ok(strings(card).includes(line), `${name}, ${why}: the card says why: ${strings(card).join(' | ')}`);
+      assert.ok(!strings(card).includes('The earlier read') && !strings(card).includes('Release the marker panel'), `${name}, ${why}: no merge title of either read`);
+      assert.deepEqual(decisionCards(card), [], `${name}, ${why}: no decision card`);
+      assert.deepEqual(imagePaths(card), [], `${name}, ${why}: no screenshot`);
+      assert.deepEqual(namesOf(host, ask), controls, `${name}, ${why}: Retry and Read it in Decisions, and no approval`);
+    };
+
+    const { host, reads, arrive } = await heldInbox(panelCache([earlierMerge()]));
+    const arrival = arrive(ask);
+    await reads.reached(1);
+    const asked = Date.now();
+    // The panel takes no start later than now, so the later read begins once the clock has passed the ask.
+    while (Date.now() <= asked) await nextTurn();
+    await write(host, { ...panelCache([reviewMerge()]), readStartedAt: new Date().toISOString() });
+    const during = cardOf(host.render(), ask.key);
+    assert.ok(strings(during).includes(READING_LINE), `${name}: a later saved read leaves the card reading: ${strings(during).join(' | ')}`);
+    assert.deepEqual(decisionCards(during), [], `${name}: and draws no decision card while its own refresh runs`);
+
+    reads.release(1, panelCache([reviewMerge()]));
+    await arrival;
+    assert.deepEqual(decisionCards(cardOf(host.render(), ask.key)), ['Ship the marker panel.'], `${name}: its own read draws the card`);
+
+    await write(host, older());
+    assertNotRead(host, 'an older read saved last');
+    assert.equal(refreshesOf(host).length, 1, `${name}: no second refresh runs by itself`);
+
+    const retried = host.click(buttonOf(host.render(), ask.key, 'Retry'));
+    await reads.reached(2);
+    reads.release(2, panelCache([reviewMerge()]));
+    await retried;
+    assert.deepEqual(decisionCards(cardOf(host.render(), ask.key)), ['Ship the marker panel.'], `${name}: Retry draws the card again`);
+
+    const fresh = await heldInbox();
+    const freshArrival = fresh.arrive(ask);
+    await fresh.reads.reached(1);
+    fresh.reads.release(1, older());
+    await freshArrival;
+    assertNotRead(fresh.host, 'its own refresh ended on an older saved read');
+  }
 });
