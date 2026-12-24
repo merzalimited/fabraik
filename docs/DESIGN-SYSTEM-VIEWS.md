@@ -62,7 +62,7 @@ and keycap are `muted` at rest and `foreground` under the pointer, where the con
 outline turns `foreground`. Monospace, Herdr's terminal font, sets only digits,
 clock times, card references and the close control's "Esc" keycap at 10: the view buttons' count pills and the header's
 read time at 11, the three counts at 12, [receipts and diffs](DESIGN-SYSTEM-HERDR.md#monospace-evidence) at 11.5, a side sheet's read time, a Decisions rail row's reference and the digits of its wait time, a section heading's count, the reading column's
-reference and wait time, a commit in a Show me first card's footer and a digest line's time, each at 11 except a digest line's time at 13. On Settings, it sets a count and the cap and turns boxes, as that view's section names. On the
+reference and wait time, a commit in a Show me first card's footer and the digits of the Merged today bar's read time, each at 11, and that bar's references and row times at 11.5. On Settings, it sets a count and the cap and turns boxes, as that view's section names. On the
 Board, monospace also sets a column's count chip at 10.5, the strip's count chip at 10.5, a strip pill's card number at
 11.5, a card's and a Needs you entry's reference, a merged entry's time and a Ready card's rank digit at 11, and a
 blocker link's number at 11.5.
@@ -81,16 +81,16 @@ too where the saved queue recorded it. The header adds no motion.
 
 | Role | Use |
 |---|---|
-| `surface` | View background; the rail's, the response footer's, the digest strip's and the close control's background; an outlined Show me first control's fill at rest; the count pill's ground; the Proof Viewer's tab bar, its tabs at rest and the bar over its screenshot |
+| `surface` | View background; the rail's, the response footer's, the Merged today bar's and the close control's background; an outlined Show me first control's fill at rest; the count pill's ground; the Proof Viewer's tab bar, its tabs at rest and the bar over its screenshot |
 | `canvas` | The ground of the reading and proof columns and of the empty block; the note box's, the close control's keycap's and a parked row's background |
 | `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, the current proof tab, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the label of a Show me first card's Put aside; the outline of a focused control, link or rail row and of the project select's highlighted row, a check in the project select |
-| `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, the fetch age, a proof tab at rest, a proof line saying what is not recorded, being read or cut short, the names over a pair, a thumbnail's caption, an unchanged line of a diff, the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons and of the current view button; the outline of an outlined Show me first control, of a pull request link, of a proof tab, of a screenshot, of Enlarge and of the proof's Try again; an answer box's outline at rest; the reading column's reference, wait time, block labels and lines saying what is not recorded or not linked; a Show me first card's footer lines; a digest line's time |
-| `dim` | A disabled control, Send and the Board button included; the read time, and the middle dots between the three counts |
-| `raised` | Background of a reading block, a rail row at rest, the rail's switch, the project select and the empty block |
+| `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, a proof tab at rest, a proof line saying what is not recorded, being read or cut short, the names over a pair, a thumbnail's caption, an unchanged line of a diff, the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons and of the current view button; the outline of an outlined Show me first control, of a pull request link, of a proof tab, of a screenshot, of Enlarge and of the proof's Try again; an answer box's outline at rest; the reading column's reference, wait time, block labels and lines saying what is not recorded or not linked; a Show me first card's footer lines; the Merged today bar's references, row times, read time and "+<n>", its name where no merge is listed, and the outline of its name, chips and rows |
+| `dim` | A disabled control, Send and the Board button included, the Merged today bar's name apart; the read time, and the middle dots between the three counts |
+| `raised` | Background of a reading block, a rail row at rest, the rail's switch, the project select, the empty block and a Merged today chip |
 | `popover` | Background of the project select's list |
 | `selected` | The background of the selected rail row, of the current half of the rail's switch, of the current proof tab and of the current view button |
-| `border` | The header's lower edge, the rail's and the reading column's right edges, the line between two repositories, the dashed line above the parked rows, the digest strip's upper edge; the tab bar's lower edge; the outline of a reading block, the screenshot's stage, a rail row at rest, a receipt, the view buttons, the close control and its keycap; the footer's top edge; the outlined controls |
-| `done` | The chip tint of a merge's chip and of the New chip; the 2 wide rule of the digest's lines; the merged today dot; an added line of a diff, in its text shade |
+| `border` | The header's lower edge, the rail's and the reading column's right edges, the line between two repositories, the dashed line above the parked rows, the Merged today bar's upper edge; the tab bar's lower edge; the outline of a reading block, the screenshot's stage, a rail row at rest, a receipt, the view buttons, the close control and its keycap; the footer's top edge; the outlined controls |
+| `done` | The chip tint of a merge's chip; the merged today dot; the Merged today bar's dot on an unseen merge and, in its text shade, the bar's name; an added line of a diff, in its text shade |
 | `ansi5` | The chip tint of a question's chip |
 | `working` | The chip tint of a usage-limit stop's chip and of the Floor button's count pill; the running dot |
 | `accent` | The chip tint of a suggested card's and a weekly retro's chip; the outline of the selected rail row and of the current thumbnail; an "@@" line of a diff, in its text shade; the recommendation's tint and rule; the main Show me first control's background and outline; a pull request link's label, in its text shade |
@@ -98,7 +98,7 @@ too where the saved queue recorded it. The header adds no motion.
 | `idle` | The dot of a zero waiting or running count and of a count not read |
 | `blocked` | The chip tint of a failed run's and a waiting menu's chip and of the Decisions button's count pill, and of an In review merge's chip; Request changes' label and a removed line of a diff, each in its text shade; a delivery failure's tint, outline and label; the waiting dot |
 | `solid`, `solid_foreground` | The main answer's and Send's background and outline at rest, and their text; focused, they take `accent` and `accent_foreground`, as in the panel |
-| `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and a digest line under the pointer, as in the panel; `hover` is also the fill of the project select's highlighted row |
+| `background`, `hover` | An answer box's background, and an outlined or ghost control, a rail row and the Merged today bar's name, chips and rows under the pointer, as in the panel; `hover` is also the fill of the project select's highlighted row |
 
 These are the panel's chip roles for the same kinds, so a kind reads the same in the Inbox and here.
 
@@ -119,10 +119,12 @@ The tolerated literals are the spacing, the sizes and the widths.
   - 12 around the screenshot shown, a thumbnail's 6 padding and 4 over its caption, and 8 between thumbnails and between
     the two sides of a pair;
   - the empty block's 24 at the sides of its pane and 20 above;
-  - the digest strip's 24 at the sides and 10 above and below;
+  - the Merged today bar's 14 at its sides and 8 between its parts, 6 at the sides of its name and between its chips, 8 at
+    the sides of a chip, 14 at the sides of its open rows, 8 below them and 4 between them, a row's 6 at its sides, and 6
+    between the parts of a chip or row;
   - the empty block's 18 by 16 padding and 8 between its lines.
 
-  A receipt and the digest's parts and lines take the
+  A receipt takes the
   [queue panel's spacing](DESIGN-SYSTEM-HERDR.md#queue-panel). The reading column's meta row has 6 between its parts, and its title
   row puts its agent mark 8 before the title: an 18 icon, or the 11 word. A rail row's first line puts a 13 agent icon
   6 before its reference.
@@ -130,7 +132,9 @@ The tolerated literals are the spacing, the sizes and the widths.
   - a rail 310 wide that shrinks to no less than 240;
   - a switch 32 high and a project select 30 high, each with a 6 radius, list rows 28 high and a list at most 400 high;
   - a delivery failure's buttons 28 high;
-  - digest lines that scroll within 112;
+  - a Merged today bar whose line is 37 high, with a name 24 high and a 6 radius, chips 200 by 24 with a 5 radius and 32
+    kept for their "+<n>", and rows at least 24 high with a 6 radius in an area at most 40 percent of the view's height,
+    which then scrolls;
   - a reading and a proof column that share the width beside the rail 42 to 58, the first at least 300 wide and the
     second at least 360, scrolling sideways with the rail where the window is narrower;
   - a footer at most 60 percent of the column's height, which then scrolls within itself;
@@ -143,7 +147,7 @@ The tolerated literals are the spacing, the sizes and the widths.
   - a 6 dot.
 - Sizes:
   - 11 for the monospace parts the shared header names;
-  - 12 for the read age;
+  - 11.5 for the Merged today bar's chips and rows, 12 semibold for its name and 11 for its read time;
   - 10.5 bold for a rail section's name and 11.5 semibold for a repository's;
   - 12 semibold for the switch and 12 medium for the project select;
   - 12 semibold for a proof tab and the "Screenshot 1 of 3" line, and 11 for a thumbnail's caption and the names over a pair;
@@ -159,7 +163,7 @@ The pane's line height is 1.45, the reading column's title uses 1.3 and a rail r
 #### Component patterns
 
 - The [shared header](#the-shared-header). Under it come any problem line, then the rail at the left and the detail
-  pane filling the rest: the reading column, then the proof column, above the digest strip.
+  pane filling the rest: the reading column, then the proof column. The Merged today bar stands under all three.
 - The rail opens with a switch of two equal halves, "Waiting (3)" and "Handled today (2)", which choose what it lists.
   The current half is on `selected`, and its accessible name ends ", current list". Under the switch, while the waiting
   cards show, the project select reads "All projects (3)" or "fabraik (2)" and filters the waiting and parked cards
@@ -253,14 +257,25 @@ The pane's line height is 1.45, the reading column's title uses 1.3 and a rail r
   needs you" in semibold and, once the owner has handled a card today, "You handled <n> cards today.", with "card" in the
   singular for one. Under one project it reads "Nothing in <folder> needs you", and for a project not read the cause as a problem
   line in its place.
-- The digest is a strip docked at the bottom of the detail pane on a `border` upper edge. It holds the "Merged in
-  the last day" heading, the fetch age, the "Clear (c)" control, the marker bar and the problem lines. Its lines
-  scroll within 112. Each line reads "<folder>: <subject>, <hh:mm>", the folder in `muted` and the time in monospace `muted`. Each is a button that
-  opens its merge's sheet and carries the New chip while its merge is unseen, as in the panel.
+- The Merged today bar is docked under the three columns, across the whole view, on a `border` upper edge. Its one line
+  holds its name "Merged today (<n>)" with a chevron, a chip for each of today's merges, the header's read time and, while
+  the digest holds a merge, "Clear (c)". The count is the header's, and its merges stand project by project in the read's
+  order, each project's newest first. The name is one button that opens and closes the rows and says in its accessible
+  name whether they are open; with no merge today it is off. The bar starts closed at each opening of the view.
+- A chip is a button 200 wide holding the reference in monospace `muted`, "<folder> #<n>" where the subject ends
+  "(#<n>)" and otherwise "<folder> <first seven of the commit>", then the title, cut; its tooltip is the time and the whole
+  subject. The line draws as many whole chips as fit, at the person's zoom, and counts the rest as "+<n>". Before its
+  first measure it draws them all, clipped.
+- Open, the rows take the chips' place below the line, one for each merge: the reference, the whole title, wrapped, and
+  the time. The rows are no taller than their content up to 40 percent of the view's height, then scroll.
+- A chip or row opens its merge's sheet. Its accessible name is "<folder>, <subject>, <hh:mm>", led by "Not seen, " where
+  it has a 6 dot in `done`: while its merge is unseen and in the digest. Clear empties the digest, which removes the dots
+  and changes no count, chip or row. While a sheet is open the bar's controls take no press and no Tab.
 - A problem line starts with its label: "Problem:" for the queue's own problems, and the panel's labels for a failed
   Refresh or Clear press. Each sits above the rail and the pane.
 - Tab moves through the header, the switch, the project select, the delivery failures, the rail's cards, the pull request
-  links, the footer's buttons, the note box, the proof tabs, the current tab's controls and the digest, in that order, and wraps.
+  links, the footer's buttons, the note box, the proof tabs, the current tab's controls and the Merged today bar, in that
+  order, and wraps.
 - Motion is the merge sheet's slide, as on the Floor.
 - No all-caps labels, eyebrows or arrow suffixes, no middle dots but the shared header's two, and no monospace beyond what the shared
   header names.
@@ -324,7 +339,8 @@ The pane's line height is 1.45, the reading column's title uses 1.3 and a rail r
 | A reply refused, typed or chosen | The card stays with "<button> failed: the queue refused it", or "<button> failed: the queue command could not run", in its footer |
 | Any other press refused | The card stays with "<button> failed: <reason>" in its footer |
 | A board entry the view cannot read | The rest of the view drawn |
-| No digest line, or a digest not read | As in the panel |
+| No merge today | "Merged today (0)", its button off, and no chip |
+| Today's merges not countable | "Merged today not read: <cause>" as a problem line in the bar, with no name button, chip or row |
 | A read running, or one queued behind it | "Reading" or "Reading, one more queued" before the read time, the Refresh icon in the text shade of `working`, and Refresh still on, a retry after a failure included |
 | A failed Refresh or Clear press | Its problem line above the queue last read, whose time the header keeps showing; after a failed read the line stays until a read succeeds, and while no read runs the Refresh icon takes the text shade of `blocked` |
 
@@ -457,7 +473,7 @@ Reopening during exit reverses the transition; an earlier transition or report c
   - An agent waiting on the owner lights its card in `blocked`, and the card counts once however many things light it.
 - A Merged today cell holds the merges the read lists that fall on today's local date. An unseen merge has a 3 px
   `done` rule; a seen merge has a 2 px `border` rule. Its time is in `muted` while unseen and `dim` once seen, and
-  an unseen merge has the New chip before its time, 6 apart, as in the panel's digest.
+  an unseen merge has the New chip before its time, 6 apart.
 - A card's tile and a merged tile are buttons. A click, Enter or Space opens the side sheet of its card or merge, Tab
   reaches each tile in the order the grid draws them, and each is named by its kind line, where it is lit, and its
   tooltip. A focused tile's outline turns `foreground`, and under the pointer its face lifts with a `muted` outline.
@@ -502,7 +518,7 @@ Reopening during exit reverses the transition; an earlier transition or report c
   - Mark as seen, or the word "Seen" in `muted` once the merge is seen, and "Open pull request #<n>", which opens the pull
     request in the system's browser, in the fixed footer. A report that loads into the open sheet is seen at
     once, and one that lands after the sheet closed is not; Mark as seen is offered where it is not seen, and pressing
-    it clears the merge's New chip in every view.
+    it clears the merge's New chip, and its dot in Decisions, in every view.
 
   A field the reader could not read is a problem line, "<group> not read: <cause>", in the place of its group, and
   never an empty group; so is a screenshot that could not be fetched, "Screenshot <k> not read: <cause>", and one whose path
@@ -551,7 +567,7 @@ Reopening during exit reverses the transition; an earlier transition or report c
 | A merge sheet whose report is not one the panel can read | "Report not read: the queue printed a report this panel cannot read", with Try again and Mark as seen |
 | A merge sheet's report | Its groups in order, a field not read named in its group's place, and "Seen" with the pull request link |
 | A merge sheet of a change with no pull request | "No report: this change went to main without a pull request." with "Seen" |
-| A merge the owner has not seen | The New chip on its tile, line or entry, until its report loads or Mark as seen is pressed |
+| A merge the owner has not seen | The New chip on its tile or entry, and in Decisions a dot on its chip or row while the digest holds it, until its report loads or Mark as seen is pressed |
 | The stored seen marks not readable | "Seen merges not read: <cause>" as a problem line above the grid, and every merge with the New chip |
 | A side sheet's outcome not read or absent | "Outcome not read: <cause>" or "No What to build section in the card text" |
 | A side sheet's agent not matched | "Agent not matched: <cause>" or "Agent state not read: <cause>", and no "Nothing here waits on you" |
@@ -1134,8 +1150,8 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   to its seat's Collapse and Collapse gives it back to that seat's Edit. Tab and Shift-Tab scroll the column to the
   part that holds the focused control, each seat, each choice setting, each pull line and each other part of a group
   footer being a separate part of the column, so the focused control is in view. In Decisions, Tab and
-  Shift-Tab wrap inside the view. One limit remains: a merged line below the digest's visible part holds the
-  keyboard out of view.
+  Shift-Tab wrap inside the view. One limit remains: a row of the open Merged today bar below its visible part
+  holds the keyboard out of view.
 - No all-caps labels, eyebrows or arrow suffixes, no middle dots but the shared header's two, and no monospace beyond what this section
   names.
 

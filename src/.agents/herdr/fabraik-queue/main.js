@@ -26,7 +26,8 @@
 // only, for the version drawn. The rail lists the waiting cards, all
 // or one project's, in two sections by repository, Holding up work and When you can, then the cards another computer holds,
 // or, under Handled today, the receipts of the day; above both stand the answers that did not reach a Coordinator, whose Open
-// Coordinator runs `queue.mjs open-coordinator` with the project alone, and the releases that did not finish. A Show me first
+// Coordinator runs `queue.mjs open-coordinator` with the project alone, and the releases that did not finish. Under the
+// columns stands the Merged today bar: today's merges as the header counts them, or why they cannot be counted. A Show me first
 // card's release runs `queue.mjs show-first` off with the head, the write-up and the question drawn; its Request changes
 // answers its job's marker question and its Put aside runs nothing. Its card and an Inbox card link their open pull requests. j and k move the selection. A merge whose job asks an
 // open question about it is that question's one card, and is put aside with it. The handled cards and those failures are kept in Herdr's shared state.
@@ -227,6 +228,12 @@ const SHEET_SEEN_ID = `${FLOOR_ID}sheet-seen`;
 const SHEET_PULL_ID = `${FLOOR_ID}sheet-pull`;
 const SHEET_SHOW_FIRST_ID = `${FLOOR_ID}sheet-show-first`;
 const DIGEST_ID = "fabraik-queue-digest-";
+// The Merged today bar: a chip's width, the gap between chips, the room kept for the count of those that do not fit, and
+// the pull request number ending a merge's subject.
+const MERGE_CHIP_WIDTH = 200;
+const MERGE_CHIP_GAP = 6;
+const MERGE_COUNT_WIDTH = 32;
+const MERGE_NUMBER = /\s*\(#(\d+)\)$/;
 const SHEET_CONTEXT = "FabraikQueueSheet";
 const SHEET_NEXT = "fabraik-queue-sheet-next";
 const SHEET_PREV = "fabraik-queue-sheet-prev";
@@ -792,7 +799,7 @@ const countChip = (t, role, text, compact = false) => div().flex_none().h(16).px
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
-// no marks, with the cause: every merge then shows New, and the next write replaces the store.
+// no marks, with the cause: every merge then shows as unseen, and the next write replaces the store.
 const SEEN_KEY = "fabraik-queue.seen";
 const SEEN_KEEP_MS = 48 * 3600000;
 const isTime = (at) => typeof at === "string" && Number.isFinite(Date.parse(at));
@@ -854,7 +861,7 @@ function storeRead({ key }) {
   return isRecord(held) ? { records: held, cause: null } : { records: {}, cause: "the store is not a record of cards" };
 }
 
-// The chip leading a merge the owner has not seen: "New" in done's text shade on a tint of done, outlined in it.
+// The chip leading a Floor or Board merge the owner has not seen: "New" in done's text shade on a tint of done, outlined in it.
 const newChip = (t) => roleChip(t, t.done, "New");
 
 // A merged opener's first row: its first line, led by the New chip while the merge is unseen.
@@ -1986,8 +1993,12 @@ export default class Queue extends View {
     this.sheetEntering = false;
     /** @type {string | null} */
     this.floorHovered = null;
-    // The width of a merge report's screenshots and of the Proof Viewer's content, as the last layout of each measured it;
-    // null until then.
+    // Whether the Merged today bar is open on its rows, which lasts only for this opening.
+    this.mergedOpen = false;
+    // The width of the Merged today bar's chip area, of a merge report's screenshots and of the Proof Viewer's content, as
+    // the last layout of each measured it; null until then.
+    /** @type {number | null} */
+    this.mergedWidth = null;
     /** @type {number | null} */
     this.shotWidth = null;
     /** @type {number | null} */
@@ -4325,6 +4336,9 @@ export default class Queue extends View {
       : mark.action !== "answer" ? `No Undo: ${folderName(item.repository)}'s queue reader predates it`
       : NO_UNDO_COORDINATOR;
     const panel = this.view === "panel";
+    // A question names its project as a merge does, so that receipts of several projects are not ambiguous.
+    const reference = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository)
+      ? `${folderName(item.repository)} ${cardRef(item)}` : cardRef(item);
     const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => (mark.local
       ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx))),
     false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${menuRecipient(item)}`);
@@ -4332,7 +4346,7 @@ export default class Queue extends View {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
         .child(h_flex().w_full().items_center().gap(6)
           .child(svg(CHECK).size(14).flex_none().text_color(t.done))
-          .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(cardRef(item)))
+          .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(reference))
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(item.title))
           .when(undoable, (el) => el.child(undo())))
         .child(v_flex().w_full().min_w(0).pl(20).gap(3)
@@ -4346,7 +4360,7 @@ export default class Queue extends View {
       .child(h_flex().w_full().justify_between().items_center().gap(8)
         .child(handledChip(t, item.label))
         .when(undoable, (el) => el.child(undo())))
-      .child(div().w_full().min_w(0).text_color(t.muted).child(`${cardRef(item)}, ${item.title}`))
+      .child(div().w_full().min_w(0).text_color(t.muted).child(`${reference}, ${item.title}`))
       .child(div().w_full().min_w(0).child(mark.receipt))
       .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
       .when(!undoable, (el) => el.child(mutedLine(t, why).w_full().min_w(0).text_size(12)));
@@ -4383,28 +4397,66 @@ export default class Queue extends View {
     return this.handledMark(ask) ?? { receipt: sentReceipt(ask), local: false };
   }
 
-  // The digest strip at the foot of the detail pane; its lines scroll, and each is a button that opens its merge's sheet.
-  digestSection(digest, digestUnread, fetchedAt, t) {
-    const unread = digestUnread.map(folderName).join(", ");
-    const fetched = fetchedAt === null ? "last fetch unknown" : stamp("Fetched", fetchedAt);
-    const line = ({ repository, sha, at, subject }) => this.sheetOpener(`${DIGEST_ID}${repository}@${sha}`, { repository, sha, at })
-      .w_full().min_h(24).px(6).flex().justify_start().items_center().gap(6).rounded(6).border_1().border_color(t.surface)
-      .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover))
-      .when(isUnseen(repository, sha), (el) => el.child(newChip(t)))
-      .child(h_flex().child(div().text_color(t.muted).child(`${folderName(repository)}:`)).child(` ${subject}, `))
-      .child(monoSpan(clock(at)).text_color(t.muted));
-    return [v_flex().flex_none().px(24).py(10).gap(8).bg(t.surface).border_t(1).border_color(t.border)
-      .child(h_flex().justify_between().items_center()
-        .child(h_flex().gap(8).items_center()
-          .child(div().font_semibold().child("Merged in the last day"))
-          .child(div().text_size(12).text_color(t.muted).child(fetched)))
-        .when(digest.length > 0, (el) => el.child(controlButton(t, "fabraik-queue-clear", "Clear (c)",
-          this.beneathSheet() ? null : (_event, cx) => this.clear(cx)))))
-      .child(digest.length === 0
-        ? (unread ? problemLine(t, `Merges not read for ${unread}`) : mutedLine(t, "Nothing new merged in the last day"))
-        : v_flex().id("fabraik-queue-merged-lines").max_h(112).overflow_y_scrollbar().border_l(2).border_color(t.done).pl(8).gap(4)
-          .children(digest.map(line)))
-      .when(digest.length > 0 && Boolean(unread), (el) => el.child(problemLine(t, `Not read: ${unread}`)))];
+  // The Merged today bar under the Decisions columns: one line, then, while open, a row for each of today's merges in an
+  // area no taller than its rows that scrolls past 40%. Both are children of the view's column, whose height the 40% is of.
+  // A chip, or its row, opens its merge's sheet and is dotted while the merge is unseen and in the digest, which Clear
+  // empties.
+  mergedBar(t, cache) {
+    const { cause, merges } = this.mergedToday(cache);
+    const digest = digestOf(cache);
+    const uncleared = new Set(digest.map(({ repository, sha }) => `${repository}@${sha}`));
+    const inert = this.beneathSheet();
+    const open = this.mergedOpen && merges.length > 0;
+    const opener = ({ repository, merge: { sha, at, subject } }, row) => {
+      const folder = folderName(repository);
+      const numbered = MERGE_NUMBER.exec(subject);
+      const reference = `${folder} ${numbered ? `#${numbered[1]}` : sha.slice(0, 7)}`;
+      const title = numbered ? subject.slice(0, numbered.index) : subject;
+      const time = clock(at);
+      const unseen = uncleared.has(`${repository}@${sha}`) && isUnseen(repository, sha);
+      return this.sheetOpener(`${DIGEST_ID}${repository}@${sha}`, { repository, sha, at })
+        .flex().justify_start().items_center().gap(6).border_1().border_color(t.muted)
+        .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover)).text_size(11.5)
+        .accessibility_label(`${unseen ? "Not seen, " : ""}${folder}, ${subject}, ${time}`)
+        // A row without a dot keeps its place, so that the rows' references stand in one column.
+        .when(unseen || row, (el) => el.child(div().flex_none().size(6).rounded(3).when(unseen, (dot) => dot.bg(t.done))))
+        .child(monoSpan(reference).flex_none().text_color(t.muted))
+        .child(div().min_w(0).when(row, (el) => el.flex_1()).when(!row, (el) => el.truncate()).child(title))
+        .when(row, (el) => el.child(monoSpan(time).flex_none().text_color(t.muted)).w_full().min_h(24).px(6).rounded(6))
+        .when(!row, (el) => el.tooltip(`${time} ${subject}`).flex_none().w(MERGE_CHIP_WIDTH).h(24).px(8).overflow_hidden()
+          .rounded(5).bg(t.raised));
+    };
+    const chips = () => {
+      // Herdr draws each chip at the person's zoom. Before the area is measured every chip is drawn, clipped.
+      const width = this.mergedWidth === null ? null : this.mergedWidth / zoomOf();
+      const step = MERGE_CHIP_WIDTH + MERGE_CHIP_GAP;
+      const fit = width === null || merges.length * step - MERGE_CHIP_GAP <= width ? merges.length
+        : Math.max(0, Math.floor((width - MERGE_COUNT_WIDTH) / step));
+      return [...merges.slice(0, fit).map((entry) => opener(entry, false)),
+        ...(fit < merges.length ? [div().flex_none().w(MERGE_COUNT_WIDTH).text_color(t.muted).child(`+${merges.length - fit}`)] : [])];
+    };
+    const unread = `Merged today not read: ${cause}`;
+    const name = `Merged today (${merges.length})`;
+    const toggle = () => pressedBy(Button.new("fabraik-queue-merged-toggle").flex_none().h(24).px(6).flex().items_center()
+      .gap(5).rounded(6).border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground)).font_semibold()
+      .text_color(merges.length === 0 ? t.muted : ink(t, t.done)).disabled(merges.length === 0)
+      .accessibility_label(`${name}, ${open ? "open" : "closed"}`),
+    inert || merges.length === 0 ? null : (_event, cx) => { this.mergedOpen = !this.mergedOpen; cx.notify(); })
+      .when(!inert && merges.length > 0, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .child(svg(open ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none())
+      .child(name);
+    // The chip area takes what the line leaves, whatever it holds, so measuring it changes nothing it measures.
+    const line = h_flex().flex_none().h(37).px(14).gap(8).items_center().bg(t.surface).border_t(1).border_color(t.border)
+      .text_size(12)
+      .children(cause !== null ? [problemLine(t, unread).flex_1().min_w(0).truncate().tooltip(unread)]
+        : [toggle(), h_flex().flex_1().min_w(0).overflow_hidden().items_center().gap(MERGE_CHIP_GAP)
+          .on_size_change(({ width }, cx) => { if (width !== this.mergedWidth) { this.mergedWidth = width; cx.notify(); } })
+          .children(open ? [] : chips())])
+      .child(stampLine("Read", cache.refreshedAt).flex_none().text_size(11).text_color(t.muted))
+      .when(digest.length > 0, (el) => el.child(controlButton(t, "fabraik-queue-clear", "Clear (c)",
+        inert ? null : (_event, cx) => this.clear(cx)).flex_none()));
+    return [line, ...(open ? [v_flex().id("fabraik-queue-merged-lines").flex_none().max_h("40%").overflow_y_scroll()
+      .px(14).pb(8).gap(4).bg(t.surface).children(merges.map((entry) => opener(entry, true)))] : [])];
   }
 
   body(t) {
@@ -4473,9 +4525,9 @@ export default class Queue extends View {
   // where the window cannot hold their least widths. The rail holds its switch, the project select
   // and one scrolling list: the delivery failures, whatever the filter, then the waiting cards in two sections by repository
   // with the parked ones below, or, under Handled today, the receipts. The two columns draw the
-  // selected card whole, or the empty block where nothing waits, above the digest strip.
+  // selected card whole, or the empty block where nothing waits. The Merged today bar stands under all three.
   decisionLines(cache, t) {
-    const { items, digestUnread, fetchedAt } = cache;
+    const { items } = cache;
     const handled = this.handledLists(items, t);
     const selected = this.selectedItem(items);
     const notes = [...problemTexts(cache).map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t), ...this.storeNotices(t, HANDLED, FAILURES)];
@@ -4489,11 +4541,11 @@ export default class Queue extends View {
     const pane = v_flex().flex_1().min_w(660).min_h(0)
       .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).bg(t.canvas)
         .child(selected === undefined ? v_flex().w_full().max_w(760).mx_auto().px(24).py(20).children(this.nothingWaits(t, cache, handled.today.length))
-          : this.fullCard(selected, t)))
-      .children(this.digestSection(digestOf(cache), digestUnread, fetchedAt, t));
+          : this.fullCard(selected, t)));
     return [v_flex().flex_1().min_h(0)
       .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
-      .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scrollbar().child(rail).child(pane))];
+      .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scrollbar().child(rail).child(pane))
+      .children(this.mergedBar(t, cache))];
   }
 
   // A rail card or receipt; one that cannot be drawn is one problem line in its place, so it fails neither the cards beside
@@ -5353,10 +5405,11 @@ export default class Queue extends View {
   // Every view's top bar: the view buttons, the three counts, then the read time, Refresh and Close. The counts keep their
   // own size between a left and a right part that grow from the same basis, so they sit centred.
   viewHeader(t, cache, readAt = cache === null ? null : cache.refreshedAt) {
+    const { cause, merges } = this.mergedToday(cache);
     const counts = {
       waiting: cache === null ? null : this.waitingCount(cache),
       running: this.runningCount(),
-      merged: this.mergedTodayCount(cache),
+      merged: cause === null ? merges.length : null,
     };
     return h_flex().flex_none().h(48).px(12).gap(12).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache, counts)))
@@ -5374,20 +5427,23 @@ export default class Queue extends View {
     }
   }
 
-  // The count of today's merges over every board of the read, or null where any project of it may be missing, repeated or
-  // not read whole.
-  mergedTodayCount(cache) {
-    if (!Array.isArray(cache?.boards) || !isToday(cache.refreshedAt)) return null;
-    if (cache.boards.length === 0 && problemTexts(cache).length > 0) return null;
-    if (!noneListed(cache.digestUnread) || repeatsRepository(cache.boards)) return null;
-    let count = 0;
+  // Today's merges over every board of the read, project by project in its order, or, with no merge, the cause they cannot
+  // be counted: any project of the read may be missing, repeated or not read whole. Only a project not read is named.
+  mergedToday(cache) {
+    const refused = (cause) => ({ cause, merges: [] });
+    const incomplete = "This read is incomplete";
+    if (!Array.isArray(cache?.boards)) return refused(incomplete);
+    if (!isToday(cache.refreshedAt)) return refused("Not read today");
+    if (cache.boards.length === 0 && problemTexts(cache).length > 0) return refused("No projects in this read");
+    if (repeatsRepository(cache.boards) || !cache.boards.every(isProject)) return refused(incomplete);
+    const unread = new Set(cache.digestUnread);
+    const merges = [];
     for (const board of cache.boards) {
-      if (!isProject(board) || boardCause(board) !== null || !noneListed(board.problems)) return null;
-      const { cause, entries } = mergesToday(board, true);
-      if (cause !== null) return null;
-      count += entries.length;
+      const found = boardCause(board) === null && noneListed(board.problems) ? mergesToday(board, true) : null;
+      if (found === null || found.cause !== null) unread.add(board.repository);
+      else merges.push(...found.entries.map((merge) => ({ repository: board.repository, merge })));
     }
-    return count;
+    return unread.size > 0 ? refused(`Merges not read for ${[...unread].map(folderName).join(", ")}`) : { cause: null, merges };
   }
 
   // The middle of the top bar: a dot, a number and a word for each count, or its word and "not read" where it is null.

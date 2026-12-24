@@ -191,8 +191,8 @@ Steps, each capture through `node scripts/run-log.mjs`:
      sheet with actions and check that its footer stays visible. Dismiss each and check that focus returns to its opener.
      Exercise Escape, Close and a press outside across the openings; dismissal slides out with inert controls. Reopen
      during exit and check the transition reverses without losing the new content or focus.
-   - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the green digest rule and
-     New chips.
+   - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the Merged today bar with its
+     green dots.
 2. In Graphite only:
    - Press "Full scope" on 905: the sheet shows the whole scope. Press Esc.
    - Press Review merge on 901, then Esc.

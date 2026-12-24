@@ -57,12 +57,12 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   problem line shows, the header's middle reads "waiting not read" and the Decisions button has no pill.
 - Failed read: a fresh "Read at" with any other `Problem:` line. That fails the proof even with the rail drawn.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
-  rows outlined in `border`, each row's left rule in its kind's role, and the digest's lines carry a green `done` rule
-  and the New chip while their merge is unseen.
-- Digest: open a merged line and compare its real facts and evidence with the
+  rows outlined in `border`, each row's left rule in its kind's role, and the Merged today bar's chips carry a green `done`
+  dot while their merge is unseen.
+- Merged today bar: open a merge chip and compare its real facts and evidence with the
   [shared sheet design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet). Scroll the report and check that
   its action footer stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out,
-  makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
+  makes controls inert immediately and returns focus to the chip. Reopen during exit and check that the transition
   reverses without losing the new content or focus.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
 - Project select (`decisions.projects`), on the stand-in scene in [board.md](board.md): press the select, move with
@@ -81,9 +81,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   project, with "the queue refused it" and none of the words sent. Capture as `<slice>-decisions-delivery-failure`, then press
   Dismiss and see it go.
 - Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. One limit holds the
-  keyboard out of view and is not a failure: a merged line below the digest's visible part.
-  Where the merged list holds more lines than it shows, press Clear (c) before the first Tab, while no merged line holds
-  the keyboard, then reopen Decisions, so the walk reaches its end.
+  keyboard out of view and is not a failure: a row of the open Merged today bar below its visible part.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
   card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
   `Ship it` and the Send control turns on. Capture with
@@ -225,4 +223,3 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   stand-in scene they are unverified here: the run cannot safely write to live data.
 - The "Agent unknown" and wait-time lines depend on live claims and asks, so they are not part of the frozen
   observation.
-- "last fetch unknown" beside "Merged in the last day" is a muted note, not a problem line.

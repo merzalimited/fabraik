@@ -63,7 +63,7 @@
 // thing a refresh keeps, read from disk each time: a repository's digest shows only the merges newer than its mark.
 //
 // The cache's `fetchedAt` is the oldest time the repositories' own remotes were last fetched, among those whose queue
-// document was read and accepted, so the panel can say how stale the merge digest may be; null where any of them reports
+// document was read and accepted, so a reader of the cache can tell how stale its merges may be; null where any of them reports
 // none or none was read. `digestUnread` lists, in record order, the repositories whose digest was not read (their
 // collector failed or gave no digest), so the panel never reads a missing digest as a quiet day. `clear-digest` keeps both.
 //
