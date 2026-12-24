@@ -1485,7 +1485,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "43b6ebd4d0fd1ee341e0914ad3e2fc3e36016e6f7e649f4d9c6aa6ea3e37e4e8"
+      "sha256": "f36bb10d58d94d394e9c5f2f7e674e9780470d1eb0c704aa4a48e86eb6732f40"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1525,7 +1525,7 @@
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
-      "sha256": "89a4dc568636a8aa5a414bacb63f33f03290a510e4515ad1cd3ae986eb29b184"
+      "sha256": "4d33b0cff8ab62a2d1cc164fd9e5e0a8814882731097808d55ae42f70cfff480"
     },
     {
       "path": "scripts/lib/board-move.mjs",
@@ -1869,7 +1869,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "e17763dc9250644a9df6f74d9d72e151285fd1ebefadadc0fec85084cc44d492"
+      "sha256": "78ecaee2d71bd0a2a5181dac25698045ef8fc95e47337f77cbd1dc376eafc871"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

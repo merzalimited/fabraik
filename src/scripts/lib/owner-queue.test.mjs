@@ -41,7 +41,7 @@ after(() => toolkit.cleanup());
 const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
-  boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, walkedIssue,
+  boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, pullsPage, walkedIssue,
 } = await toolkit.load('lib/board-fixtures.mjs');
 const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
 const { DETAIL_BATCH_SIZE } = await toolkit.load('lib/board.mjs');
@@ -153,12 +153,12 @@ const notFound = () => {
   throw Object.assign(new Error('ENOENT: FETCH_HEAD'), { code: 'ENOENT' });
 };
 
-/** @param {{ page: unknown, details?: unknown, jobs: Record<string, string>, files?: Record<string, string>, dirty?: number[], digest?: string, fileTime?: (path: string) => string, issues?: unknown, items?: unknown, other?: unknown, run?: (args: string[]) => string }} options */
+/** @param {{ page: unknown, details?: unknown, jobs: Record<string, string>, files?: Record<string, string>, dirty?: number[], digest?: string, fileTime?: (path: string) => string, issues?: unknown, items?: unknown, pulls?: unknown, other?: unknown, run?: (args: string[]) => string }} options */
 const read = async ({
-  page, details, jobs, files = {}, dirty, digest, fileTime = notFound, issues, items,
+  page, details, jobs, files = {}, dirty, digest, fileTime = notFound, issues, items, pulls,
   other = { data: { repository: details } }, run = withUnchangedSettings(scriptedGit(jobs, dirty, digest)),
 }) => {
-  const { exec, calls } = boardReadExec({ board: [page], other, issues, items });
+  const { exec, calls } = boardReadExec({ board: [page], other, issues, items, pulls });
   const document = await collect({
     root: ROOT, executor: exec, run, hostname: HOST, login: 'owner', fileTime, ...folder(files),
   });
@@ -378,14 +378,14 @@ test('an awaiting card names the first batch-review fact that fails', async () =
   const notHere = ['its newest claim does not name this machine', 'Review it on the machine that built it.'];
   assert.deepEqual(shown(document.items), [
     missing(31, 'it is claimed for a cloud build', 'Open its pull request.'),
-    missing(32, ...notHere),
+    { ...missing(32, ...notHere), elsewhere: 'machine-b' },
     missing(33, ...notHere),
     missing(34, 'no job worktree for it on this machine', reopen),
     missing(35, 'its job worktree has uncommitted changes', reopen),
     missing(36, 'no saved write-up for its worktree\'s head', reopen),
     missing(37, 'its saved write-up has no decision card', reopen),
     missing(38, 'its write-up has no screenshot and does not say no visual change', reopen),
-    missing(39, ...notHere),
+    { ...missing(39, ...notHere), elsewhere: 'machine-b' },
   ]);
 });
 
@@ -872,6 +872,7 @@ test('every open card of a fixed board carries its column, place, open blockers,
   assert.deepEqual(unversioned(document.board), {
     moves: true,
     places: true,
+    pullsFrom: BOARD_SLUG,
     cards: [
       { card: 10, title: 'A plain ready card', column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, outcome: { text: 'Show the sheet from the right.', more: true }, showFirst: false, worktree: null },
       { card: 11, title: 'A claimed job', column: 'In progress', order: 1, blockers: [3], claim: { machine: 'machine-b', runtime: 'Codex' }, waitsOn: null, outcome: { text: 'One paragraph only.', more: false }, showFirst: false, worktree: worktreeOf(11) },
@@ -969,7 +970,7 @@ const IDENTITY_READ = 'api user --jq .login';
 const requestKind = (args) => (args.join(' ') === IDENTITY_READ ? 'identity' : boardRequestKind(args));
 
 // new behaviour: the queue's opening reads need no reply of one another, so they are in flight together: the gh
-// login, the project listing without its Done cards and the open issue walk. The recently updated walk is read after
+// login, the project listing without its Done cards, the open issue walk and the open pull request walk. The recently updated walk is read after
 // the open walk answered, as fetchBoard reads it, and the login the queue reports is the one the identity read printed.
 test('collect starts the identity, the Done-filtered listing and the open issue walk together, and the recently updated walk only after', async () => {
   const replies = {
@@ -986,7 +987,7 @@ test('collect starts the identity, the Done-filtered listing and the open issue 
   });
   await turn();
 
-  assert.deepEqual(reads.started.map(requestKind).sort(), ['board', 'identity', 'issues']);
+  assert.deepEqual(reads.started.map(requestKind).sort(), ['board', 'identity', 'issues', 'pulls']);
   const listing = reads.started.find((args) => boardRequestKind(args) === 'board');
   assert.match(/** @type {string[]} */ (listing).join(' '), /-status:Done/);
   assert.deepEqual(reads.started.find((args) => requestKind(args) === 'identity'), ['api', 'user', '--jq', '.login']);
@@ -1126,6 +1127,7 @@ test('a board read that recovered omitted cards carries no order and says why', 
   assert.deepEqual(unversioned(recovered.document.board), {
     moves: true,
     places: true,
+    pullsFrom: BOARD_SLUG,
     cards: [
       { card: 10, title: 'A listed card', column: 'Ready', blockers: [], claim: null, waitsOn: null, outcome: null, showFirst: false, worktree: null },
       { card: 12, title: 'An omitted card', column: 'Ready', blockers: [], claim: null, waitsOn: null, outcome: null, showFirst: false, worktree: null },
@@ -1148,6 +1150,7 @@ test('a board whose worktrees could not be read explains why its waits are unrea
   assert.deepEqual(unversioned(document.board), {
     moves: true,
     places: true,
+    pullsFrom: BOARD_SLUG,
     cards: [{ card: 8, title: 'A ready card', column: 'Ready', order: 1, blockers: [], claim: null, waitsOn: null, outcome: null, showFirst: false }],
     waitsOnUnread: ['worktrees'],
   });
@@ -1155,6 +1158,155 @@ test('a board whose worktrees could not be read explains why its waits are unrea
 
 // A GitHub board card carries whether the tracker holds the show-me-first marker on it, read with the board and so
 // present on a card whose details were not read; labels that are not text give the cause, never an absent marker.
+// The queue reader's walk of a repository with no open pull request, as the private fakes below answer it.
+const NO_PULLS = JSON.stringify([pullsPage([])]);
+
+// One open pull request as the queue reader's walk answers it: ready, and from the repository itself, unless `over` says.
+const openPull = (number, branch, over = {}) => ({ number, isDraft: false, headRefName: branch, isCrossRepository: false, ...over });
+
+// The walk's pages in order, each but the last saying another follows.
+const pullWalk = (...pages) => pages.map(([nodes, totalCount], at) => pullsPage(nodes, {
+  totalCount, pageInfo: at + 1 < pages.length ? { hasNextPage: true, endCursor: `p${at + 1}` } : { hasNextPage: false, endCursor: null },
+}));
+
+// Each board card with its pull requests, a card holding none carrying no field.
+const cardPulls = (board) => board.cards.map(({ card: number, pulls }) => (pulls === undefined ? { card: number } : { card: number, pulls }));
+
+// new behaviour: card #414, claim 2.1. Oracle: the card's criterion, a link whenever an open or draft pull request
+// exists, and the plan's `pulls: [{ number, draft }]`, lowest number first, for the card's own `job/<card>` branch.
+test('a board card carries each open pull request of its job branch, and none from a fork or another branch', async () => {
+  const page = leanBoardPage([10, 11, 12, 13].map((number) => card(number, `Card ${number}`, number === 13 ? 'Ready' : 'In progress')));
+  const details = Object.fromEntries([10, 11, 12, 13].map((number) => [`i${number}`, detail(number, '', [])]));
+  // Card 10 holds two, listed highest first; card 11's branch name is used by a fork, and two other branches carry it
+  // inside theirs; card 13 has none.
+  const pulls = pullWalk([[
+    openPull(31, 'job/10', { isDraft: true }),
+    openPull(12, 'job/10'),
+    openPull(40, 'job/11', { isCrossRepository: true }),
+    openPull(41, 'job/11-followup'),
+    openPull(42, 'feature/job/11'),
+    openPull(50, 'job/12', { isDraft: true }),
+    openPull(51, 'main'),
+  ], 7]);
+
+  const { document, calls } = await read({ page, details, jobs: {}, pulls });
+
+  assert.deepEqual(cardPulls(document.board), [
+    { card: 10, pulls: [{ number: 12, draft: false }, { number: 31, draft: true }] },
+    { card: 11 },
+    { card: 12, pulls: [{ number: 50, draft: true }] },
+    { card: 13 },
+  ]);
+  assert.equal(document.board.pullsFrom, BOARD_SLUG);
+  assert.equal(document.board.pullsUnread, undefined);
+  const walks = calls.filter((args) => boardRequestKind(args) === 'pulls');
+  assert.equal(walks.length, 1, 'one walk for the repository, none per card or branch');
+  assert.deepEqual(walks[0].slice(0, 4), ['api', 'graphql', '--paginate', '--slurp']);
+  assert.deepEqual(readSources(walks).repositories, [BOARD_SLUG]);
+  const query = /** @type {string} */ (walks[0].find((arg) => arg.startsWith('query=')));
+  assert.match(query, /states:\s*\[?\s*OPEN\b/);
+  assert.doesNotMatch(query, /\burl\b/, 'no address is asked for');
+
+  // An enrolled project: its own board, and the walk and `pullsFrom` name the repository the Home lists.
+  const enrolled = boardReadExec({
+    board: [enrolledPage([leanNode({ id: 'PVTI_27', status: 'In progress', routing: 'Platform',
+      content: { __typename: 'Issue', number: 27, title: 'An enrolled card', repository: { nameWithOwner: ENROLLED_REPOSITORY } } })])],
+    other: { data: { repository: { i27: detail(27, '', []) } } },
+    pulls: pullWalk([[openPull(9, 'job/27', { isDraft: true })], 1]),
+  });
+  const home = await collect({
+    root: ROOT, executor: enrolled.exec, run: scriptedGit({}), hostname: HOST, login: 'owner', fileTime: notFound, ...folder({}),
+    board: { owner: ENROLLED_OWNER, ownerType: 'organization', project: ENROLLED_PROJECT, repository: 'enrolled' },
+    repositoryName: ENROLLED_REPOSITORY,
+  });
+
+  assert.deepEqual(cardPulls(home.board), [{ card: 27, pulls: [{ number: 9, draft: true }] }]);
+  assert.equal(home.board.pullsFrom, ENROLLED_REPOSITORY);
+  assert.deepEqual(readSources(enrolled.calls.filter((args) => boardRequestKind(args) === 'pulls')).repositories, [ENROLLED_REPOSITORY]);
+});
+
+// new behaviour: card #414, claim 2.2. Oracle: the card's criterion, the specific holding machine named and never a
+// generic one, so only another machine, under a name that is a host name, gives the field.
+test('a merge or question another machine holds carries that machine\'s name, and one held here or by no known machine carries none', async () => {
+  const claimBy = (machine) => `Claim: ${machine}, Claude Code, 2026-11-02T09:00Z`;
+  const held = (number, machine) => `Needs owner: Which colour? Job: job/${number} on ${machine}.`;
+  // Each card as [number, column, comments, the machine it must name].
+  const rows = /** @type {[number, string, string[], string | undefined][]} */ ([
+    [40, 'Awaiting push', [claimBy('machine-b')], 'machine-b'],
+    [41, 'Awaiting push', [claimBy('machine-a')], undefined],
+    [42, 'Awaiting push', [claimBy('machine-b'), claimBy('machine-a')], undefined],
+    [43, 'Awaiting push', [claimBy('machine-a'), claimBy('build-01.example.com')], 'build-01.example.com'],
+    [44, 'Awaiting push', [], undefined],
+    [45, 'Awaiting push', [claimBy('machine b')], undefined],
+    [46, 'Awaiting push', [claimBy('<b>machine-b</b>')], undefined],
+    [50, 'Backlog', [held(50, 'machine-b')], 'machine-b'],
+    [51, 'Backlog', [claimBy('machine-b'), held(51, 'machine-a')], undefined],
+    [52, 'Backlog', ['Needs owner: Which colour?'], undefined],
+    [53, 'Backlog', [claimBy('machine-b'), 'Needs owner: Which colour?'], undefined],
+    [54, 'Backlog', [held(54, 'machine b')], undefined],
+  ]);
+  const page = leanBoardPage(rows.map(([number, column]) => card(number, `Card ${number}`, column)));
+  const details = Object.fromEntries(rows.map(([number, , comments]) => [`i${number}`, detail(number, '', comments)]));
+
+  const { document } = await read({ page, details, jobs: {} });
+
+  assert.deepEqual(document.items.map((item) => [item.card, Object.hasOwn(item, 'elsewhere') ? item.elsewhere : 'none']),
+    rows.map(([number, , , machine]) => [number, machine ?? 'none']));
+  assert.equal(document.items.find((item) => item.card === 50).heldOn, 'machine-b');
+  assert.equal(document.items.find((item) => item.card === 51).heldOn, 'machine-a');
+});
+
+// new behaviour: card #414, claim 2.3. Oracle: the plan's three fixed texts, the first that applies, the links of the
+// well-formed entries kept beside them, and the list never a source, so every count stays readable.
+test('an unread pull request list is named on the board and leaves every count readable, and a list of several pages is read to its end', async () => {
+  const page = leanBoardPage([card(10, 'Card 10', 'In progress'), card(11, 'Card 11', 'Ready')]);
+  const details = { i10: detail(10, '', []), i11: detail(11, '', []) };
+  const listed = async (pulls) => {
+    const { document } = await read({ page, details, jobs: {}, pulls });
+    return {
+      pullsFrom: document.board.pullsFrom,
+      pullsUnread: document.board.pullsUnread,
+      cards: cardPulls(document.board),
+      failed: failedSources(document),
+      unreadCards: document.board.cards.filter((entry) => entry.unread !== undefined),
+    };
+  };
+  const expected = (pullsUnread, ...numbers) => ({
+    pullsFrom: BOARD_SLUG,
+    pullsUnread,
+    cards: [numbers.length === 0 ? { card: 10 } : { card: 10, pulls: numbers.map((number) => ({ number, draft: false })) }, { card: 11 }],
+    failed: [],
+    unreadCards: [],
+  });
+  const failed = 'the read failed';
+  const malformed = 'GitHub reported an error, or a page or entry could not be read';
+  const changed = 'GitHub\'s list changed or ended early while it was read';
+  const one = openPull(12, 'job/10');
+  const two = openPull(31, 'job/10');
+  const more = { hasNextPage: true, endCursor: 'p9' };
+
+  // Two pull requests of one branch on either side of a page boundary are both on the card.
+  assert.deepEqual(await listed(pullWalk([[one], 2], [[two], 2])), expected(undefined, 12, 31), 'two pages');
+
+  for (const [why, pulls, cause, ...numbers] of /** @type {[string, unknown, string, ...number[]][]} */ ([
+    ['the command fails', () => { throw new Error('gh: HTTP 502'); }, failed],
+    ['the reply is not JSON', 'gh said no', failed],
+    ['the reply is no list of pages', pullsPage([one]), failed],
+    ['the last page says more follow', [pullsPage([one], { pageInfo: more })], changed, 12],
+    ['the total differs from the entries read', [pullsPage([one], { totalCount: 5 })], changed, 12],
+    ['the total differs between pages', pullWalk([[one], 3], [[two], 2]), changed, 12, 31],
+    ['a number repeats', [pullsPage([one, one])], changed, 12],
+    ['the total changes and a number repeats across pages', pullWalk([[one], 2], [[one], 3]), changed, 12],
+    ['a page with errors', [{ ...pullsPage([one]), errors: [{ message: 'timeout' }] }], malformed, 12],
+    ['a page without that shape', [...pullWalk([[one], 1], [[], 1]).slice(0, 1), { data: { repository: null } }], malformed, 12],
+    ['a null entry', [pullsPage([null, one])], malformed, 12],
+    ['an entry whose number is text', [pullsPage([one, openPull('31', 'job/10')])], malformed, 12],
+    ['an entry that does not say whether it is a draft', [pullsPage([one, openPull(31, 'job/10', { isDraft: undefined })])], malformed, 12],
+    ['an entry that does not say whether it is a fork\'s', [pullsPage([one, openPull(31, 'job/10', { isCrossRepository: undefined })])], malformed, 12],
+    ['an error and a list that ends early', [{ ...pullsPage([one], { pageInfo: more }), errors: [{ message: 'timeout' }] }], malformed, 12],
+  ])) assert.deepEqual(await listed(pulls), expected(cause, ...numbers), why);
+});
+
 test('ANTI-REGRESSION: each GitHub board card carries its show-me-first marker as the tracker holds it, and a card whose labels are not text as unread, never off', async () => {
   const page = leanBoardPage([
     card(10, 'A card marked in lower case', 'Ready', ['bug', 'show-me-first']),
@@ -1779,6 +1931,7 @@ const inReviewModel = ({ reviewed = H7, comments = /** @type {ModelComment[]} */
 const inReviewExec = (model, pulls) => {
   const { exec, writes } = actExec(model);
   const executor = (args) => {
+    if (boardRequestKind(args) === 'pulls') return NO_PULLS;
     if (args[0] === 'api' && args[1] === 'graphql' && args.some((arg) => arg.startsWith('query=') && /\bpullRequests\(/.test(arg))) {
       const nodes = pulls[args.find((arg) => arg.startsWith('branch='))?.slice('branch='.length)] ?? [];
       return JSON.stringify({ data: { repository: { id: 'R_act', pullRequests: { totalCount: nodes.length, nodes } } } });
@@ -2992,7 +3145,8 @@ const { slug, repositoryId, card, head, pulls, totalCount, status } = JSON.parse
 const query = args.find((arg) => arg.startsWith('query=')) || '';
 const field = (name) => (args.find((arg) => arg.startsWith(name + '=')) || '').slice(name.length + 1);
 let reply;
-if (args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+if (/\bpullRequests\(/.test(query) && query.includes('$endCursor')) reply = '${NO_PULLS}';
+else if (args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
   && field('owner') + '/' + field('name') === slug && field('branch') === 'job/' + card) {
   reply = JSON.stringify({ data: { repository: { id: repositoryId, pullRequests: { totalCount, nodes: pulls } } } });
 } else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') reply = JSON.stringify(status);
@@ -3813,6 +3967,7 @@ const query = args.find((arg) => arg.startsWith('query=')) || '';
 const file = args.includes('--body-file') ? args[args.indexOf('--body-file') + 1] : (args.find((arg) => arg.startsWith('body=@')) || '').slice('body=@'.length);
 let reply;
 if (call === 'api user --jq .login') reply = 'owner\n';
+else if (/\bpullRequests\(/.test(query) && query.includes('$endCursor')) reply = '${NO_PULLS}';
 else if (query.includes('associatedPullRequests')) reply = JSON.stringify(replies.pulls);
 else if (/\bprojectV2\(number:/.test(query) && /\bitems\(first:/.test(query)) reply = JSON.stringify(replies.board);
 else if (/\bissues\(/.test(query)) reply = JSON.stringify(replies.issues);
@@ -5510,7 +5665,8 @@ const repository = /repository\(owner:"([^"]+)",? name:"([^"]+)"\)/.exec(query);
 const issue = /issue\(number:(\d+)\)/.exec(query);
 const deferral = replies.deferral;
 let reply;
-if (deferral && args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
+if (/\bpullRequests\(/.test(query) && query.includes('$endCursor')) reply = '${NO_PULLS}';
+else if (deferral && args[0] === 'api' && args[1] === 'graphql' && /\bpullRequests\(/.test(query) && query.includes('totalCount')
   && field('owner') + '/' + field('name') === deferral.repository && field('branch') === 'job/27') {
   reply = { data: { repository: { id: deferral.repositoryId, pullRequests: { totalCount: deferral.pulls.length, nodes: deferral.pulls } } } };
 } else if (deferral && args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + deferral.repository + '/commits/' + deferral.head + '/status?per_page=100') reply = deferral.status;
@@ -6262,6 +6418,7 @@ if (markers && opening) {
 }
 let reply;
 if (opening === 'identity') reply = 'owner\n';
+else if (/\bpullRequests\(/.test(query) && query.includes('$endCursor')) reply = '${NO_PULLS}';
 else if (listing) reply = JSON.stringify(replies.board);
 else if (walk) reply = JSON.stringify(replies.issues);
 else if (query.includes('CardDetails')) reply = JSON.stringify(replies.details);

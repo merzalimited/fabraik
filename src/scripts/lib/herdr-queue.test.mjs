@@ -17,6 +17,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh } from '../../.agents/herdr/fabraik-queue/queue.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
 import { FORMAT } from './owner-queue.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, RELEASE, sha256, releaseReceipt, writePanelFiles, temporaryFolder, temporaryHome, releasedHome, collectorDocument,
   terminal, terminalList, NO_TERMINALS, PULLS_REPOSITORY, pullUrl, pullDoc, MERGE_SHA, reportDocument, fnv1a32, keptNameOf, ENROLLED, ENROLLED_CARD,
@@ -3822,6 +3823,83 @@ test('a board whose card version, answered marker, moves or places flag or show-
     cache().items.map((item) => item.key).sort(),
     names.map((name) => `${join(root, name)}#${boards[name].cards[0].card}`).sort(),
   );
+});
+
+// new behaviour: card #414, claim 2.4, a wire proof with real git and the real command. Oracle: the plan's table of what
+// the panel writes after the reader's fields and its three fixed causes. The token is an obviously fake one.
+test('a pull request link goes only to the github.com repository its own clone names, and a malformed field is dropped alone', (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  // No configuration of this machine's own rewrites an origin's address.
+  const env = { ...gitEnvironment(), HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root };
+  const git = (...args) => {
+    const done = spawnSync('git', args, { encoding: 'utf8', env });
+    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  };
+  const TOKEN = 'ghp_NOTAREALTOKEN0000';
+  const notGitHub = 'its clone\'s origin is not a github.com repository';
+  const another = 'its clone\'s origin is another repository';
+  const unnamed = 'the queue reader did not name its repository';
+  const card = (number, fields) => ({ card: number, title: `t${number}`, column: 'In progress', blockers: [], claim: null, waitsOn: null, ...fields });
+  const pulls = [{ number: 12, draft: false }, { number: 31, draft: true }];
+  const linked = [card(1, { pulls })];
+  const board = (name, fields) => ({ pullsFrom: `example-owner/${name}`, cards: linked, ...fields });
+  const address = (name) => `https://github.com/example-owner/${name}`;
+  const eleven = Array.from({ length: 11 }, (_, at) => ({ number: at + 1, draft: at % 2 === 0 }));
+  // Each project as [name, origin or null, the board its reader prints, what the panel's entry holds of it].
+  const rows = /** @type {[string, string | null, Record<string, unknown>, Record<string, unknown>][]} */ ([
+    ['https', `${address('https')}.git`, board('https'), { pullsAt: address('https') }],
+    ['bare', address('bare'), board('bare'), { pullsAt: address('bare') }],
+    ['ssh', 'ssh://git@github.com/example-owner/ssh.git', board('ssh'), { pullsAt: address('ssh') }],
+    ['scp', 'git@github.com:example-owner/scp.git', board('scp'), { pullsAt: address('scp') }],
+    ['cased', 'https://github.com/Example-Owner/Cased.git', board('cased'), { pullsAt: 'https://github.com/Example-Owner/Cased' }],
+    ['otherhost', 'https://gitlab.example/example-owner/otherhost.git', board('otherhost'), { pullsAtUnread: notGitHub }],
+    ['lookalike', 'https://github.com.example/example-owner/lookalike.git', board('lookalike'), { pullsAtUnread: notGitHub }],
+    ['elsewhere', 'https://github.com/example-owner/somewhere-else.git', board('elsewhere'), { pullsAtUnread: another }],
+    ['password', `https://x-access-token:${TOKEN}@github.com/example-owner/password.git`, board('password'), { pullsAtUnread: notGitHub }],
+    ['tokenuser', `https://${TOKEN}@github.com/example-owner/tokenuser.git`, board('tokenuser'), { pullsAtUnread: notGitHub }],
+    ['noorigin', null, board('noorigin'), { pullsAtUnread: notGitHub }],
+    ['hostile', address('hostile'), board('hostile', {
+      pullsAt: 'https://evil.example/pulls', pullsAtUnread: 'a reader cause', repository: join(root, 'https'), folder: join(root, 'https'),
+    }), { pullsAt: address('hostile') }],
+    ['nopulls', address('nopulls'), board('nopulls', { cards: [card(1)], pullsAt: 'https://evil.example/pulls', pullsAtUnread: 'a reader cause',
+      pullsUnread: 'the read failed' }), { cards: [card(1)], pullsUnread: 'the read failed' }],
+    ['unnamed', address('unnamed'), { cards: linked }, { pullsFrom: undefined, pullsAtUnread: unnamed }],
+    ['badfrom', address('badfrom'), board('badfrom', { pullsFrom: 'https://evil.example/x' }), { pullsFrom: undefined, pullsAtUnread: unnamed }],
+    ['badcause', address('badcause'), board('badcause', { pullsUnread: 'two\nlines' }), { pullsUnread: undefined, pullsAt: address('badcause') }],
+    ['numbercause', address('numbercause'), board('numbercause', { pullsUnread: 3 }), { pullsUnread: undefined, pullsAt: address('numbercause') }],
+    ['badentry', address('badentry'), board('badentry', { cards: [card(1, { pulls: [...eleven.slice(0, 5), { number: 0, draft: false }, ...eleven.slice(5)] })] }),
+      { pullsAt: address('badentry'), cards: [card(1, { pulls: eleven })] }],
+    ['badentries', address('badentries'), board('badentries', { cards: [
+      card(1, { pulls: [{ number: '5', draft: false }, { number: 1.5, draft: false }, { number: 7, draft: 'yes' }, null, { number: 8, draft: true }] }),
+      card(2, { pulls: 'none' }),
+      card(3, { pulls: [{ number: -1, draft: false }] }),
+    ] }), { pullsAt: address('badentries'), cards: [card(1, { pulls: [{ number: 8, draft: true }] }), card(2), card(3)] }],
+  ]);
+  for (const [name, origin, printed] of rows) {
+    const repository = join(root, name);
+    git('init', '-q', repository);
+    if (origin !== null) git('-C', repository, 'remote', 'add', 'origin', origin);
+    mkdirSync(join(repository, 'scripts'));
+    writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'),
+      `process.stdout.write(${JSON.stringify(JSON.stringify(collectorDocument({ board: printed })))});\n`);
+  }
+  const { home, cache } = releasedHome(t, rows.map(([name]) => join(root, name)));
+
+  const done = spawnSync(process.execPath, [QUEUE, 'refresh', '--home', home], { encoding: 'utf8', env, timeout: 30_000 });
+
+  assert.equal(done.status, 0, done.stderr);
+  const document = cache();
+  assert.equal(done.stdout.trim(), document.readId, 'the document is the one this read printed');
+  assert.deepEqual(document.boards, rows.map(([name, , printed, held]) => JSON.parse(JSON.stringify({
+    repository: join(root, name),
+    folder: realpathSync(join(root, name)),
+    pullsFrom: printed.pullsFrom,
+    cards: printed.cards,
+    ...held,
+    merged: [],
+    problems: [],
+  }))));
+  assert.ok(!`${done.stdout}${done.stderr}${JSON.stringify(document)}`.includes(TOKEN), 'no part of the read holds the token');
 });
 
 // The Open log controls a tree draws.

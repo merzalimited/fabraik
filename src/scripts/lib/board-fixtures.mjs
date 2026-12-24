@@ -180,6 +180,12 @@ export function membershipsPage(number, memberships, { totalCount = memberships.
   return { data: { repository: { issue: { number, projectItems: { totalCount, pageInfo, nodes: memberships } } } } };
 }
 
+// One page of the queue reader's open pull request walk; `--slurp` hands a list of these.
+/** @type {(nodes: unknown[], options?: { totalCount?: number, pageInfo?: PageInfo }) => { data: { repository: { pullRequests: { totalCount: number, pageInfo: PageInfo, nodes: unknown[] } } } }} */
+export function pullsPage(nodes, { totalCount = nodes.length, pageInfo = LAST_PAGE } = {}) {
+  return { data: { repository: { pullRequests: { totalCount, pageInfo, nodes } } } };
+}
+
 // A board item as the hydration by id answers it: leanNode's card fields plus the item's own
 // project identity and archive flag.
 /** @type {(card: IssueCard, options?: { isArchived?: boolean, project?: number, owner?: string }) => HydratedItem} */
@@ -194,11 +200,13 @@ export function hydratedItem(card, { isArchived = false, project = BOARD_PROJECT
 // Which board-read request an argv is, by the connection its query asks for: the project walk
 // (`board`), the repository issue walk (`issues`), its second, recently updated walk (`closedIssues`, the one carrying a `filterBy`), an overflowing issue's membership walk
 // (`memberships`, an `issue(number:` query that includes archived items) and the hydration of
-// item ids (`items`). Every other request, the card-detail and issue-side probe reads among
+// item ids (`items`). The queue reader's walk of the repository's open pull requests (`pulls`) is the `pullRequests(`
+// query that pages on `$endCursor`, so the approval read of one branch is not it. Every other request, the card-detail and issue-side probe reads among
 // them, is `other`.
 export function boardRequestKind(args) {
   const query = args.find((arg) => arg.startsWith('query=')) ?? '';
   if (/\bnodes\(ids:/.test(query)) return 'items';
+  if (/\bpullRequests\(/.test(query) && /\$endCursor/.test(query)) return 'pulls';
   if (/\bissues\(/.test(query) && /filterBy:/.test(query)) return 'closedIssues';
   if (/\bissues\(/.test(query)) return 'issues';
   if (/\bissue\(number:/.test(query) && /includeArchived:\s*true/.test(query)) return 'memberships';
@@ -224,11 +232,12 @@ function hydrationReply(items, args) {
 
 // An executor for the GitHub board read that answers each request kind from its own reply and
 // records every argv. `board` is the slurped project walk; `issues` the slurped repository issue
-// walk, by default one empty page; `closedIssues` the slurped recently updated issue walk, open and closed, likewise; `items` the hydratable board items, or a reply; `memberships`
+// walk, by default one empty page; `closedIssues` the slurped recently updated issue walk, open and closed, likewise;
+// `pulls` the slurped open pull request walk, likewise; `items` the hydratable board items, or a reply; `memberships`
 // each overflowing issue's slurped walk by number; `other` answers every other request. A request
 // with no reply throws, so an unanticipated read fails loud instead of being guessed at.
-/** @type {(options?: { board?: unknown, issues?: unknown, closedIssues?: unknown, items?: unknown, memberships?: Record<string, unknown>, other?: unknown }) => { exec: (args: string[]) => string, calls: string[][] }} */
-export function boardReadExec({ board, issues = [issuesPage([])], closedIssues = [issuesPage([])], items = [], memberships = {}, other } = {}) {
+/** @type {(options?: { board?: unknown, issues?: unknown, closedIssues?: unknown, pulls?: unknown, items?: unknown, memberships?: Record<string, unknown>, other?: unknown }) => { exec: (args: string[]) => string, calls: string[][] }} */
+export function boardReadExec({ board, issues = [issuesPage([])], closedIssues = [issuesPage([])], pulls = [pullsPage([])], items = [], memberships = {}, other } = {}) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
@@ -236,6 +245,7 @@ export function boardReadExec({ board, issues = [issuesPage([])], closedIssues =
     if (kind === 'board' && board !== undefined) return replyText(board, args);
     if (kind === 'issues') return replyText(issues, args);
     if (kind === 'closedIssues') return replyText(closedIssues, args);
+    if (kind === 'pulls') return replyText(pulls, args);
     if (kind === 'items') return replyText(Array.isArray(items) ? hydrationReply(items, args) : items, args);
     if (kind === 'memberships') {
       const number = args.join(' ').match(/issue\(number:(\d+)\)|\bnumber=(\d+)/);
@@ -262,10 +272,10 @@ function pageInfoOf(node) {
 // An executor that serves a marked one-page-per-request reader from `exec`, which answers the slurped walk as today:
 // a graphql call without a cursor is sent to `exec` as its `--paginate --slurp` form and answered with the first page,
 // and one carrying `-f endCursor=C` with the page after the one whose `pageInfo.endCursor` is C. Any other call passes
-// through unchanged: the walks are the four kinds `boardRequestKind` names `board`, `issues`, `closedIssues` and `memberships`.
+// through unchanged: the walks are the five kinds `boardRequestKind` names `board`, `issues`, `closedIssues`, `memberships` and `pulls`.
 export function onePageAtATime(exec) {
   const paged = (args) => {
-    if (args[0] !== 'api' || args[1] !== 'graphql' || !['board', 'issues', 'closedIssues', 'memberships'].includes(boardRequestKind(args))) return exec(args);
+    if (args[0] !== 'api' || args[1] !== 'graphql' || !['board', 'issues', 'closedIssues', 'memberships', 'pulls'].includes(boardRequestKind(args))) return exec(args);
     const cursorAt = args.findIndex((arg) => arg.startsWith('endCursor='));
     const cursor = cursorAt < 0 ? undefined : args[cursorAt].slice('endCursor='.length);
     const rest = cursorAt < 0 ? args.slice(2) : args.filter((_, i) => i !== cursorAt && i !== cursorAt - 1).slice(2);
