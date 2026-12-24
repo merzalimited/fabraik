@@ -40,7 +40,44 @@ const REUSE_BRIDGE_SOURCE = "\n  import { pathToFileURL } from \"node:url\";\n  
 const NO_SHELL = 'a POSIX shell is required: install Git for Windows';
 
 const SHELL = fixtureShell();
-const HAS_GIT_LFS = Boolean(SHELL) && spawnSync(/** @type {string} */ (SHELL), ['-c', 'command -v git-lfs']).status === 0;
+const COMMAND_LIMIT_MS = 60_000;
+
+// A stalled command would otherwise block until the suite's limit ends the file and names no test. Off Windows
+// it leads its own process group, so the program stalled beneath its shell can be listed and ended with it.
+/**
+ * Only a caller that passes `encoding` reads the output, so it is typed as text.
+ *
+ * @param {string} file
+ * @param {readonly string[]} args
+ * @param {import('node:child_process').SpawnSyncOptions} [options]
+ * @returns {import('node:child_process').SpawnSyncReturns<string>}
+ */
+function fixtureCommand(file, args, { timeout = COMMAND_LIMIT_MS, ...options } = {}) {
+  const grouped = process.platform !== 'win32';
+  // Node's types leave `detached` out of the synchronous options, so they are built apart from the call.
+  const settings = { ...options, timeout, killSignal: /** @type {const} */ ('SIGKILL'), detached: grouped };
+  const result = /** @type {import('node:child_process').SpawnSyncReturns<string>} */ (spawnSync(file, args, settings));
+  if (/** @type {NodeJS.ErrnoException | undefined} */ (result.error)?.code !== 'ETIMEDOUT') return result;
+  let running = 'its processes are not listed on Windows';
+  if (grouped && result.pid) {
+    const ps = spawnSync('ps', ['-A', '-o', 'pgid=,pid=,etime=,args='], { encoding: 'utf8', timeout: 5000, killSignal: 'SIGKILL' });
+    const listed = ps.status === 0 && !ps.error;
+    const members = listed ? ps.stdout.split('\n').filter((line) => Number(line.trim().split(/\s+/)[0]) === result.pid) : [];
+    if (!listed) running = `ps could not list its processes: ${ps.error?.message ?? ps.stderr}`;
+    else running = members.length ? `still running in it (pgid pid etime args):\n${members.join('\n')}` : 'no process was still running in it';
+    if (!listed || members.length) {
+      try {
+        process.kill(-result.pid, 'SIGKILL');
+      } catch (error) {
+        running += `\nending its process group failed: ${/** @type {Error} */ (error).message}`;
+      }
+    }
+  }
+  throw new Error(`fixture command stalled past ${timeout}ms: ${file} ${args.join(' ')}\n${running}\nstdout:\n${result.stdout ?? ''}\nstderr:\n${result.stderr ?? ''}`);
+}
+
+const NO_PROCESS_LIST = process.platform === 'win32' ? 'Windows has no process groups or ps to name the stalled program' : false;
+const HAS_GIT_LFS = Boolean(SHELL) && fixtureCommand(/** @type {string} */ (SHELL), ['-c', 'command -v git-lfs']).status === 0;
 
 function executable(path, source) {
   writeFileSync(path, source);
@@ -49,7 +86,7 @@ function executable(path, source) {
 
 function commandPath(name) {
   assert.ok(SHELL, NO_SHELL);
-  const result = spawnSync(SHELL, ['-c', `command -v ${name}`], { encoding: 'utf8' });
+  const result = fixtureCommand(SHELL, ['-c', `command -v ${name}`], { encoding: 'utf8' });
   assert.equal(result.status, 0, `fixture requires ${name}`);
   return result.stdout.trim();
 }
@@ -103,7 +140,7 @@ function realRepository(repo, isolation, options, scratch) {
     GIT_COMMITTER_EMAIL: 'test@test.dev',
   });
   const git = (args, input) => {
-    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env, input });
+    const result = fixtureCommand('git', args, { cwd: repo, encoding: 'utf8', env, input });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   };
@@ -213,9 +250,12 @@ exec "${commandPath('grep')}" "$@"
  * Naming `options.main` swaps the fake git for the real one over a real repository, and `options.tar === false`
  * leaves `tar` off the hook's PATH. `options.lfs` says what the hook finds of
  * Git LFS: `'installed'` or `'absent'` through the `git` of `lfsWrappers`, `'real'` the installed `git-lfs`.
+ * `options.timeout` limits each hook run and each git command `record` starts in milliseconds, in place of
+ * `COMMAND_LIMIT_MS`.
  */
 function withFixture(options, fn) {
   const scratch = mkdtempSync(join(tmpdir(), 'workflow-prepush-'));
+  const remove = () => rmSync(scratch, { recursive: true, force: true });
   try {
     const repo = join(scratch, 'repo lane');
     const cwd = join(repo, 'nested');
@@ -256,7 +296,7 @@ esac
     if (options.main) {
       // The first `rm` may be a guard that looks up the next `rm` on PATH, and on the stub folder alone that is this stub again.
       // A relative entry is dropped because it would resolve from the hook's working directory, where `../bin` is the stub folder.
-      const hostPath = spawnSync(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
+      const hostPath = fixtureCommand(/** @type {string} */ (SHELL), ['-c', 'printf %s "$PATH"'], { encoding: 'utf8' }).stdout
         .split(':').filter((entry) => entry.startsWith('/')).join(':');
       const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
       executable(join(bin, 'rm'), `#!/bin/sh\nPATH=${quoted(hostPath)} exec ${quoted(commandPath('rm'))} "$@"\n`);
@@ -291,10 +331,11 @@ esac
 
     // `input` is the ref lines Git writes to the hook's stdin, one per pushed ref, and `args` the remote's
     // name and URL Git passes as the hook's arguments.
-    const run = (extra = {}, input = '', args = []) => spawnSync(/** @type {string} */ (SHELL), [HOOK, ...args], {
+    const run = (extra = {}, input = '', args = []) => fixtureCommand(/** @type {string} */ (SHELL), [HOOK, ...args], {
       cwd,
       encoding: 'utf8',
       input,
+      timeout: options.timeout,
       env: {
         PATH: bin,
         REPO_ROOT: repository.toplevel ?? repo,
@@ -315,17 +356,34 @@ esac
     // What the hook left behind in its temporary directory.
     const leftovers = () => readdirSync(temporary);
     const record = (command, status = 0) => {
+      // run-log catches a throw from `spawnSync` and reports only an exit code or an unknown fingerprint.
+      let failure;
       const result = runLog(['synthetic command outcome', '--', ...command], {
         cwd: repo, env: { ...withoutHostNpm(process.env), ...isolation }, output: { log() {}, error() {} },
-        spawnSync: (file, args, options) => file === 'git' ? spawnSync(file, args, options) : { status },
+        spawnSync: (file, args, spawnOptions) => {
+          if (file !== 'git') return { status };
+          try {
+            return fixtureCommand(file, args, { ...spawnOptions, timeout: options.timeout });
+          } catch (error) {
+            failure ??= error;
+            throw error;
+          }
+        },
       });
+      if (failure) throw failure;
       assert.equal(result.exitCode, status);
       writeFileSync(calls, '');
     };
     fn({ ...repository, record, leftovers, recorded, nativeRoot: repo, run });
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+  } catch (error) {
+    try {
+      remove();
+    } catch (cause) {
+      /** @type {Error} */ (error).cause = cause;
+    }
+    throw error;
   }
+  remove();
 }
 
 function output(result) {
@@ -367,6 +425,67 @@ test('pre-push refuses missing npm without applicable lint evidence', () => {
     assert.match(result.stderr, /npm (?:not found|is not on PATH|is unavailable)/);
     assert.deepEqual(recorded(), [], 'an unavailable required lint check refuses before any dispatch');
   });
+});
+
+test('a fixture command that stalls fails at its limit and names itself and what it was running', { skip: NO_PROCESS_LIST }, () => {
+  withFixture({ timeout: 2000 }, ({ nativeRoot, run }) => {
+    // The odd duration identifies this sleep in the process list.
+    executable(join(dirname(nativeRoot), 'bin', 'npm'), `#!/bin/sh\nexec "${commandPath('sleep')}" 20.614\n`);
+    assert.throws(() => run(), (error) => {
+      const { message } = /** @type {Error} */ (error);
+      assert.ok(message.includes(HOOK) && message.includes('sleep 20.614'), message);
+      const pid = message.split('\n').find((line) => line.endsWith('sleep 20.614'))?.trim().split(/\s+/)[1];
+      assert.ok(pid, message);
+      // A killed process can stay listed as a zombie until it is reaped.
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const state = fixtureCommand('ps', ['-o', 'stat=', '-p', pid], { encoding: 'utf8' });
+        // `ps` also prints nothing when it fails, which its error output tells apart from a process that is gone.
+        assert.equal(state.stderr, '');
+        if (/^(?:$|Z)/.test(state.stdout.trim())) break;
+        assert.ok(Date.now() < deadline, `process ${pid} is still running`);
+      }
+      return true;
+    });
+  });
+});
+
+test('a git command that stalls while a receipt is recorded fails by name, though run-log catches the error', { skip: NO_PROCESS_LIST }, () => {
+  withFixture({ main: 'admit', pushed: 'admit', receipts: true, timeout: 2000 }, ({ git, nativeRoot, record }) => {
+    // The odd duration identifies this sleep in the process list.
+    git(['config', 'filter.stall.clean', `"${commandPath('sleep')}" 5.714`]);
+    writeFileSync(join(nativeRoot, '.git', 'info', 'attributes'), `${DEFINITION_PATH} filter=stall\n`);
+    // A different length makes git read the file through the filter, not judge it unchanged by its status.
+    writeFileSync(join(nativeRoot, DEFINITION_PATH), 'changed content\n');
+    assert.throws(() => record(['npm', 'run', 'lint']), (error) => {
+      const { message } = /** @type {Error} */ (error);
+      assert.ok(message.includes('fixture command stalled past 2000ms: git') && message.includes('sleep 5.714'), message);
+      return true;
+    });
+  });
+});
+
+test('a fixture folder that cannot be removed does not hide the failure that came first', { skip: process.platform === 'win32' ? 'a folder mode does not stop removal on Windows' : false }, () => {
+  const failure = new Error('the body failed first');
+  let repository;
+  try {
+    assert.throws(() => withFixture({}, ({ nativeRoot }) => {
+      repository = nativeRoot;
+      chmodSync(repository, 0o500);
+      throw failure;
+    }), (error) => {
+      assert.equal(error, failure);
+      assert.ok(failure.cause instanceof Error, 'the removal error is the cause');
+      // macOS reports the blocked removal as ENOTEMPTY.
+      assert.match(String(/** @type {NodeJS.ErrnoException} */ (failure.cause).code), /^(?:EACCES|EPERM|ENOTEMPTY)$/);
+      return true;
+    });
+  } finally {
+    if (repository) {
+      chmodSync(repository, 0o755);
+      rmSync(dirname(repository), { recursive: true, force: true });
+    }
+  }
 });
 
 test('ANTI-REGRESSION: pre-push names a missing install before lint', async (t) => {
@@ -583,7 +702,7 @@ function replaceCommit(root, sha, tree) {
     GIT_COMMITTER_EMAIL: 'test@test.dev',
   });
   const git = (args, input) => {
-    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', env, input });
+    const result = fixtureCommand('git', args, { cwd: root, encoding: 'utf8', env, input });
     assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`);
     return result.stdout.trim();
   };
