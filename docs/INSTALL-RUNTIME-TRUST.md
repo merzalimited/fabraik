@@ -85,6 +85,16 @@ When the version cannot be verified, for example while Herdr does not answer, th
 guard and the Stop gate block the job. If an update changes the definitions, review them in `/hooks` before you resume
 a stopped Codex job.
 
+The automatic update of the root checkout passes a running Linux Codex Herdr job only once the job is proven settled. Its
+stored workflow version, its Herdr record, its live process and the record its `HEAD` check saved of its worktree must
+all match, and every process it runs must work in that worktree. Codex itself may stay in the folder it started in. So
+may its two helpers, `codex-code-mode-host` and `node_repl`, while each is a direct child of Codex with no child of its
+own, runs a program file that root owns and no one else can write, and has no file open in that folder or in the
+checkout being updated. Anything else holds the update and names the reason. A `node` program that `node_repl` leaves
+running holds it until that program or the job ends. A file that Codex or a helper opens and closes between the two
+readings is not seen. When the job's `HEAD` check cannot save the record of its worktree, the Bash guard refuses that
+command and names the cause.
+
 In a job the coordinator started, standalone or Home, direct Codex reviews verify and run from the job's verified
 workflow snapshot. The snapshot must be the one the job's Herdr launch names. No reviewer starts when it is missing,
 changed or not on reviewed `main`, or when a file it shares with the root checkout differs: resume the job through the

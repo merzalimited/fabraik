@@ -30,22 +30,27 @@ independent cleanup or work selection.
    pinned job's own version, for its own runtime's contracts, with the fetched `main` of the repository that owns that
    version: the home's for a home's job, and otherwise this repository's. Compare this repository's local `main` with
    its own fetched `main`, for either runtime's, where there is a job record with no pin, a job of a project the home
-   coordinates, a `ready.json` reservation or a watcher record. Where a compared contract changes, defer and report the
+   coordinates, a `ready.json` reservation or a watcher record. Compare them for Codex's too where a Codex job of this
+   repository is pinned to a home's version. Where a compared contract changes, defer and report the
    holder's own reason; a change to the delivery-lane contract also defers on a retained receipt and goes to the owner.
    A job record whose workflow claim is damaged, or a comparison that cannot be read, leaves the root untouched and
    reports why. A pinned Claude job on Linux or Windows whose live processes
    are all inside its own registered worktree, with its recorded launch bound to its canonical workflow copy and a
    version that declares settled root advance, is settled and holds nothing; on Windows its own `launch-job`
    launcher, proven to be waiting on that job's Claude, may instead stay in the project root. On Linux its own
-   `-wait` timer holds nothing either. On a home's own update while the home has no registered job worktree, a
-   settled enrolled-project job on Linux also settles past a process other than its terminal whose working-folder
-   link fails with `EACCES`, or reads `/proc/<number>/fdinfo` and fails to resolve with `ENOENT`, as Chromium's
-   sandbox leaves it, when every parent from that process up to and including the job terminal either works inside
+   `-wait` timer holds nothing either. On Linux a pinned Codex job is settled the same way, its `-wait` timer included,
+   when its version also declares Codex hook dispatch, its stored copy verifies, its binding, tab and live process are
+   proven and its checkout witness matches its worktree. Codex may stay at the root it was launched at, and so may a
+   childless direct child of it that is exactly `codex-code-mode-host` or `node_repl`, runs a root-owned image no one
+   else can write and has no file open at or below that root or the root being updated. On a home's own update while the
+   home has no registered job worktree, a settled enrolled-project job on Linux also settles past a process other than
+   its terminal whose working-folder link fails with `EACCES`, or reads `/proc/<number>/fdinfo` and fails to resolve
+   with `ENOENT`, as Chromium's sandbox leaves it, when every parent from that process up to and including the job terminal either works inside
    the job's worktree or is itself such a process of that job, as Chromium's renderers under its sandboxed zygote
    are. Such a process with that verified chain in any other settled job holds the root and names its
    process, stage and error code; one without that chain, or outside a settling job, leaves the root untouched and
-   reports its terminal, process, stage and error code. Any other live pinned job, a live Codex job and every live job
-   on macOS holds, and the reason names what is missing. The pinned jobs this protects are described under
+   reports its terminal, process, stage and error code. Any other live pinned job, a live Codex job on Windows and every
+   live job on macOS holds, and the reason names what is missing. The pinned jobs this protects are described under
    [the guard and capability activation procedure](../../shared-files/SKILL.md#guard-and-capability-activation).
    For the Coordinator, go to step 5 if `main` is checked out elsewhere or has no checkout.
 3. When `main` is checked out, corroborate a passive folder reference with native working-directory, open-file
