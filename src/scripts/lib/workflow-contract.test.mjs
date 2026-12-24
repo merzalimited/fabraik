@@ -1465,6 +1465,33 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
     'Codex accepted the startup HEAD check but did not record the authenticated checkout witness');
 });
 
+// new behaviour: a witness a Codex job's HEAD check cannot record refuses that one command with a fixed cause, never
+// the record's content, while other commands and the launch checkout's HEAD check stay admitted. Oracle: card #607's
+// criterion 3 and card #85's words that witness capture is verified "rather than silently logged on failure".
+// Recurring cost: one offline worktree startup and five installed hook starts, no network.
+test("ANTI-REGRESSION: 607 a Codex job's HEAD check is refused with a fixed cause when its checkout witness cannot be recorded, and nothing else is", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const { hook, record, witness } = witnessHookFixture(t, 'codex', { automatedStartup: true });
+  const bytes = JSON.stringify(record) + '\n';
+  const sentinel = 'sentinel-607-record-content';
+  hook();
+  assertPrivateWitness(witness, bytes, 'the HEAD check in the worktree records the witness');
+  rmSync(witness);
+  writeFileSync(witness, `{${sentinel}`, { mode: 0o600 });
+  const refused = hook({ judge: true });
+  // Judged after the admitted calls below, so a failing refusal still shows that each of them passed.
+  hook({ toolInput: { command: 'git status --short', workdir: record.worktree.path } });
+  hook({ toolInput: { command: 'git rev-parse HEAD' } });
+  rmSync(witness);
+  hook();
+  assertPrivateWitness(witness, bytes, 'the HEAD check records the witness once the bad record is removed');
+
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /^Blocked: .*an existing witness is unreadable or conflicts/);
+  assert.ok(!refused.stderr.includes(sentinel), refused.stderr);
+});
+
 // new behaviour: card #89's guard and witness for an enrolled Codex job launched at its Home. Without the live binding
 // and roster placement it meets card #460's restricted floor, where a read runs and its commit, push, claim and startup
 // are refused; a terminal or launch that cannot be read under its job label or marks refuses the read too. Branch work

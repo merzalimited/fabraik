@@ -322,6 +322,59 @@ test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope
   }, reports);
 });
 
+// new behaviour: a project-only change of a Codex shared contract holds that project's root, and pauses its fresh starts,
+// while a Codex job pinned to the unchanged home is retained in its space; a Claude-only change there advances. Oracle:
+// card #607's criterion 3, a hold "when a merge touches `CODEX_SHARED_CONTRACTS`". Recurring cost: two settled
+// follow-main fixtures in process and one wire start, no network.
+test("ANTI-REGRESSION: 607 coordinator home: a project-only Codex contract change holds that project's root and pauses its fresh starts while a Home-pinned Codex job is retained", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const from = '{"hooks":{}}\n';
+  const to = '{"hooks":{"Stop":[]}}\n';
+  const follow = async (path) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, followProject: true, runtime: 'codex', retained: { path, from, to } });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const start = () => {
+    const listed = JSON.stringify({ terminals: [{ address: 't9', state: 'finished', cwd: '/enrolled' }] });
+    const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spenrolled:--all:--json': listed };
+    // The listing is the first to see the home, and is read before the fake hc takes its replies: card 9's finished Codex
+    // job, launched on the home's own workflow version.
+    const listing = (name, home, enrolled) => {
+      const pin = pinGit(home, 'rev-parse', 'refs/heads/main');
+      hc['get:t9:--json'] = JSON.stringify({ ...liveRecord({ state: 'finished', status: null }), address: 't9', cwd: '/enrolled', foreground: null,
+        argv: ['/usr/bin/env', 'PRE_APPROVED_RUN_CARD=9', 'FABRAIK_COORDINATED_JOB=1', pinMark(home, pin), 'codex', '--no-daemon'],
+        labels: { 'fabraik.role': 'job', 'fabraik.space': 'spenrolled', 'fabraik.card': '9', 'fabraik.runtime': 'codex', 'fabraik.workflow': pin } });
+      return { spaces: [withCoordinator(space('sphome', name, [], null, home)),
+        space('spenrolled', 'enrolled', [['tbjob5', 'job 5'], ['tbjob9', 'job 9']], null, projectFolder(home, 'enrolled', enrolled))] };
+    };
+    const { root, calls, run } = wireFixture(t, { listing, projects: ['enrolled'], enrolled: true, useRealGit: true, hc,
+      tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
+    writeCoordinatedList(root, ['enrolled'], true);
+    const clone = projectFolder(root, 'enrolled', true);
+    mkdirSync(join(clone, '.codex'));
+    const commit = (text) => {
+      writeFileSync(join(clone, '.codex', 'hooks.json'), text);
+      pinGit(clone, 'add', '.codex/hooks.json');
+      pinGit(clone, 'commit', '-m', 'Codex hooks');
+      return pinGit(clone, 'rev-parse', 'refs/heads/main');
+    };
+    const localOid = commit(from);
+    pinGit(clone, 'update-ref', 'refs/remotes/origin/main', commit(to));
+    pinGit(clone, 'reset', '--hard', localOid);
+    const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0', GIT_ALLOW_PROTOCOL: 'file' });
+    const said = `${ran.stdout}${ran.stderr}`;
+    return { code: ran.status, launches: calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').length,
+      paused: said.includes(FRESH_STARTS_PAUSE), said };
+  };
+  const observed = { codexFollow: await follow('.codex/hooks.json'), claudeFollow: await follow('.claude/settings.json'), codexStart: start() };
+  const reports = Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    codexFollow: { code: 7, tip: 'local', line: 'Root update held: retained job record t5 must drain before the workflow pin contract changes.' },
+    claudeFollow: { code: 0, tip: 'fetched' },
+    codexStart: { code: 1, launches: 0, paused: true },
+  }, reports);
+});
+
 // new behaviour: a settled job of an enrolled project no longer holds the home's root on a non-contract change
 test('coordinator home: follow-main advances past a settled enrolled-project job on a non-contract change', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);

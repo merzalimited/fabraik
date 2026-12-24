@@ -1629,7 +1629,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "e482cb97e19db2396e92377010daeb2e6a3d80b64387dd7c2d4f2ae538bd2c69"
+      "sha256": "9a4950f4c31fa1181ad93002c3ea21dd9f3353a5411361ab07b41b0d75a37e45"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
@@ -1641,7 +1641,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
-      "sha256": "2953ee92f89db579ec055d2c08cf8c8cbf2c65a264a84a67c3243c434ae74b75"
+      "sha256": "ae7cb18ed471dddc00002c219da08b6bbb98061f97874ceb8e9401e2de06dc34"
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
@@ -2021,7 +2021,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "43358650e9255d0b5a1e637c317e3d7d874bda74c690f03fc5b6d76a842aaf32"
+      "sha256": "36e5a4fa2cc6f1e902aba5252cb1acd7094eb3da513a3b5b8179f6172388d7ef"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

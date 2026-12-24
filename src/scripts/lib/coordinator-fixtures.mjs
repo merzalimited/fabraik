@@ -1951,7 +1951,7 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * `native` gives t5 a captured Herdr record in place of the built one: its `detail` keeps its own keys, status and omitted
  * foreground, and its `row` replaces t5's listing entry, each taking t5's address, name, parent and folder, the detail also its
  * creation time, keep, pid, launch argv and labels.
- * `retained`, with `runtime` 'codex' and no `home`, makes t5 a finished Codex record with no process left, which keeps its workflow
+ * `retained`, with `runtime` 'codex' and no `home` unless with `followProject`, makes t5 a finished Codex record with no process left, which keeps its workflow
  * label and the mark in its launch-form argv; fetched main then also changes the file `path`, committed at the pin as `from`, to
  * `to`, and the delivery lane follow-main reads for a contract change is an empty one in a scratch folder.
  * `terminalCwdErrorAfter` has the terminal's process 4100 read its folder once and then fail with that code. The job's
@@ -1961,6 +1961,9 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * is then the workflow owner: its committed main holds the marker file and is the pinned commit, and the mark names the
  * home's store. `homeWorktree` then registers the home's own job worktree for card 3, where nothing works, and `launchAt`
  * 'home' lists t5, its foreground and every Linux process of the job at the home root, where a Home job's Claude stays.
+ * With `home` and `followProject`, follow-main runs for the project instead, as `follow-main --project` calls it: the
+ * project's git and commits, the home as `coordinatorRoot` and no `enrolledProjects`; the tip is then the project's, and
+ * `retained.from` is committed in the project before its local main is read.
  *
  * On `platform` 'win32' t5 is a Windows tab instead: its terminal process is the job's `launch-job` launcher, which the
  * configured Node runs from the pin's script with the record's argv at the project root, and its sole child claude.exe,
@@ -1971,10 +1974,10 @@ const NETWORK_NODE = '\\\\server\\share\\node.exe';
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, to: string }, windows?: WindowsSettledJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, to: string }, windows?: WindowsSettledJob }} [options]
  */
 export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platform = 'linux', runtime = 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, windows = {} } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -1987,6 +1990,12 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
   if (retained) {
     mkdirSync(dirname(join(root, retained.path)), { recursive: true });
     writeFileSync(join(root, retained.path), retained.from);
+    // Without `followProject` a home run never updates the project, and without `home` the owner's commit below takes it.
+    if (followProject) {
+      pinGit(root, 'add', retained.path);
+      pinGit(root, 'commit', '--allow-empty', '-m', 'Retained contract');
+      pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    }
   }
   if (marker !== null) {
     mkdirSync(join(owner, 'scripts', 'lib'), { recursive: true });
@@ -2211,7 +2220,9 @@ export async function settledJobFollow(t, { marker = SETTLED_CAPABILITIES, platf
       deliveryState: { platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } });
   }
   let tipRoot = root;
-  if (homeRoot) {
+  if (homeRoot && followProject) {
+    Object.assign(follow, { coordinatorRoot: facing(homeRoot) });
+  } else if (homeRoot) {
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
       enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
     tipRoot = homeRoot;
