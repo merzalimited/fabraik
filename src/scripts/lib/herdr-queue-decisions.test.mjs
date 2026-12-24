@@ -5070,7 +5070,8 @@ const dismissedStore = (/** @type {Record<number, string>} */ cards) => ({ [HAND
 const KEYBOARD_BOARD = { releases: true, pullsFrom: 'o/r', pullsAt: 'https://github.com/o/r', merged: MERGES.map(({ sha, at, subject }) => ({ sha, at, subject })) };
 const markerCache = (board = KEYBOARD_BOARD) => releaseCache([markedMerge({ visual: undefined, ...shownProof }), jobMarker()], board,
   { pulls: [{ number: 412, draft: false }, { number: 413, draft: true }] });
-const unreadProof = proofExec({ code: 1, stdout: '', stderr: 'queue: the write-up moved\n' });
+const unreadReply = { code: 1, stdout: '', stderr: 'queue: the write-up moved\n' };
+const unreadProof = proofExec(unreadReply);
 
 // new behaviour (card #414, claim N2)
 test("Tab in Decisions asks the focused control's own scroll area for the child holding it, and every child of the five areas scrolls itself into view", async (t) => {
@@ -5310,6 +5311,9 @@ test('the view takes the keyboard as a press takes its own control away and when
   // A saved queue of a format this view does not read.
   const unreadable = { ...panelCache([alpha, bravo]), format: 1 };
   const titles = ['Alpha', 'Bravo', 'Broke', 'Colour', 'a60', 'a5'];
+  // The first proof read is refused, which draws Try again, and the next never answers.
+  let proofReads = 0;
+  const answeredOnce = proofExec(() => (proofReads++ === 0 ? unreadReply : new Promise(() => {})));
   const pressOn = (key, name) => (host) => host.click(buttonOf(host.render(), key, name));
   const pressNamed = (name) => (host) => host.click(named(host.render(), name));
   const readOf = (cache) => async (host) => { host.setCache(cache); await host.panel.load(); };
@@ -5331,6 +5335,12 @@ test('the view takes the keyboard as a press takes its own control away and when
     { why: 'Undo', items: [broke], before: async (host) => { await pressOn(broke.key, 'Dismiss')(host); await openHandled(host); },
       act: pressOn(broke.key, 'Undo'), starts: VIEW, ends: VIEW, shown: 'Broke' },
     { why: 'Dismiss of an undelivered line', items: [undelivered, alpha], act: pressOn(undelivered.key, 'Dismiss'), starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    // existing behaviour (card #414, claim N7): each press removes its own control while the shown card stays.
+    { why: 'Dismiss of a delivery failure card', items: [alpha, bravo], exec: (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK),
+      before: (host) => sendWords(host, alpha.key, 1, 'yes'), act: (host) => host.click(named(failureCard(host.render()), 'Dismiss')),
+      starts: VIEW, ends: VIEW, shown: 'Alpha' },
+    { why: 'Try again on an unread proof part whose read does not answer', items: [pictured, bravo], exec: answeredOnce,
+      before: (host) => pressTab(host, pictured.key, 'Test log'), act: pressNamed('Try again'), holds: 'proof', starts: VIEW, ends: VIEW, shown: 'Alpha' },
     { why: 'a release still running', cache: released, before: (host) => selectCard(host, marker.key), act: pressNamed(APPROVE),
       holds: 'show-first', starts: VIEW, ends: VIEW, shown: 'a5' },
     { why: 'Request changes still running', cache: released, before: withNote, act: pressNamed(REQUEST_CHANGES), holds: 'answer-menu', starts: VIEW, ends: VIEW, shown: 'a5' },
@@ -5620,6 +5630,19 @@ test('an area that shows another thing starts at its top', async () => {
   await row('Card text, a new version of a card with no proof', retro, 'Card text', top, readOf(panelCache([retroItem({ version: versionOf(99) })])));
   const asked = await openedAt(releaseCache([pictured(), question]), question.key);
   await row('Card text, a new version of the merge a question shows', asked, 'Card text', top, readOf(releaseCache([pictured(newer), question])));
+  // existing behaviour (card #414, claim N7): Screenshots stands in no frame, so only what its handle is asked for is read.
+  const { host: shots, cards: shown } = await textScene();
+  const shotsScroll = () => scrollOf(nodeWithId(shots.render(), `fabraik-queue-proof-shots:${shown[0].key}:scroll`));
+  /** @type {[string, object[], number[]][]} */
+  const reads = [['a read that keeps the card', shown, []], ['a new version', [{ ...shown[0], ...newer }, shown[1]], [0]]];
+  for (const [why, cards, asks] of reads) {
+    shotsScroll().at = { x: 0, y: 610 };
+    clearRequests(shots);
+    await reload(shots, cards);
+    shots.render();
+    found[`Screenshots, ${why}`] = [...shotsScroll().requests];
+    wanted[`Screenshots, ${why}`] = asks;
+  }
   assert.deepEqual(found, wanted);
 });
 
@@ -5676,4 +5699,6 @@ test('only what scrolls is such a stop', async () => {
   const inset = { px: 0, py: 0 };
   for (let node = textIn(frame); node; node = parents.get(node)) for (const side of ['px', 'py']) inset[side] += lastCall(node, side) ?? lastCall(node, 'p') ?? 0;
   assert.deepEqual(inset, { px: 4, py: 4 });
+  // new behaviour (card #414, claim N7): the kit adds a scrolling area's own padding past the marker, so the 4 is the frame's.
+  assert.deepEqual(textIn(frame).calls.map(([call]) => call).filter((call) => /^p[xytblr]?(_|$)/.test(call)), [], 'the text that scrolls has no padding of its own');
 });
