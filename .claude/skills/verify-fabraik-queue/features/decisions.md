@@ -41,9 +41,8 @@ name is written in its place.
 - "Read it in Decisions" on a deliver menu or a Show me first marker question whose decision card the Inbox cannot show,
   once no read runs. The marker question's is driven on the Show me first scene below; a deliver menu's is unverified
   here, since the private core runs no agent.
-- "<n> more →" at the end of the Board's "Also waiting on you" strip, shown when more than three items from other
-  projects wait on the owner and are not yet handled, waiting menus left out. The stand-in boards in
-  [board.md](board.md) show the strip and reach Decisions through it.
+- "Open full proof in Decisions" on the side sheet of a merge that waits on the owner, which opens Decisions with that
+  card selected. The stand-in boards in [board.md](board.md) reach Decisions through it.
 
 ## Driving it with the private sway seat
 

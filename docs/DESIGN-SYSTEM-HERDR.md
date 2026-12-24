@@ -225,8 +225,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   menu in `blocked`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
   keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo and the header's controls
-  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the footer and in the views keep their `border` outline, except in Decisions, where they rest in `muted`; the views' header controls are
-  ghost controls, the view buttons outlined in `border` and the close control outlined in `border` on `surface`, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
+  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the Inbox's footer and in Settings keep their `border` outline.
+  Those on the Floor, the Board, in Decisions and in a side sheet rest in `muted`, since `border` cannot reach 3:1 against their surface. The views' header controls are
+  ghost controls, the view buttons and the close control outlined in `muted`, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for
   <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
@@ -260,8 +261,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   - A Running row offers nothing but Open: a working session whose question can be answered or was not delivered is in
     Needs you instead. A Running section with no session is not drawn.
 - Decisions, Floor, Board and Settings open over the window in Herdr's one window overlay, 0.94 of the window wide and 0.9 high,
-  and a view opened while another shows takes its place. The Inbox's Decisions, Floor, Board and Settings controls, its Open in Decisions and Read it in Decisions, the Board strip's
-  "<n> more" control and a project's Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its view buttons switch between the
+  and a view opened while another shows takes its place. The Inbox's Decisions, Floor, Board and Settings controls, its Open in Decisions and Read it in Decisions, the Board's project dropdown,
+  a card sheet's Open full proof in Decisions and a project's
+  Open board control open one. Each view's header is [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header): its view buttons switch between the
   views, it counts what waits, what runs and what merged today, and it ends with the time of its read, "Read at 14:02", or "Read 18 Nov, 14:02" for a read from another
   day, then the Refresh icon, which stays on while a read runs, and the close control, an x icon with an "Esc" keycap. Esc ends a drag, else closes the open sheet, else closes the overlay, as the close control
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
@@ -398,7 +400,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - A merge the owner has not seen carries the New chip, the chip pattern in `done`, first on a Floor merged tile's first
   row and on a Board merged entry's first line, and a dot in the Merged today bar while the digest holds it. The mark
   clears once the merge's report has loaded in its open sheet, or on Mark as seen, which a report that failed to load
-  still offers, or on a Board merged entry's Mark as seen or the Merged column's Mark all seen; the sheet's footer then
+  still offers, or on a Board merged entry's Mark seen or the Merged column's Mark all seen; the sheet's footer then
   shows the word "Seen" in `muted` in place of Mark as seen. The marks are kept by Herdr, not by the panel, so every
   view and a restarted copy share them, and a mark is dropped after 48 hours. Where the stored marks cannot be read,
   each view shows "Seen merges not read: <cause>" as a problem line and every merge shows as unseen. While the sheet is

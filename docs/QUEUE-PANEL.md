@@ -22,8 +22,8 @@ reads "Answer in its tab". A native fallback opens the question in the original 
 itself for each answerable review question: a deliver question or a Show me first marker question. It does so for one that arrives,
 or is already waiting as the Inbox starts. Questions found together share one read, and those that arrive during a read
 get one queued follow-up. It does not read by itself twice for the same question; only Retry on its card reads again. An
-ordinary question starts no read, and nothing reads on a timer. Once a minute, while the window shows, it redraws, so the
-running times stay true, and reads nothing.
+ordinary question starts no read, and nothing reads on a timer. Once a minute, while the window shows, the Inbox, the
+Floor and the Board redraw, so the running times stay true, and read nothing.
 
 A running job's bar has four steps: Started, Building, Proof ready and Merging. It shows the furthest one that the card's
 column or the job's own delivery report gives, and never moves back during a run, so a job whose delivery was withdrawn
@@ -98,8 +98,11 @@ Decisions, Floor, Board and Settings open over the window and close with Esc or 
 as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
 merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
 waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
-header, the Board names its project and its Coordinator's state, with a button that opens the Coordinator controls, and
-Settings says what is not saved. Decisions lists the waiting cards in a rail, split into "Holding up work"
+header, the Board has a project list with each project's waiting count, its Coordinator's state, a search box that
+filters its cards, "Open coordinator" while the Coordinator runs and a button that opens the Coordinator controls, and
+Settings says what is not saved. A card being built on the Floor or the Board shows its step, how long its job has run
+and, where the job has an open tab, "Open tab". The side sheet of a merge awaiting you shows the job's test receipts and
+opens its full proof in Decisions. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can" and grouped by project, with the selected card beside it: its text, which scrolls above its answers, and its saved proof in a column of its own.
 
 The proof has four tabs, and each says so where something was not recorded or could not be read:
@@ -129,7 +132,7 @@ still checks the card's live state before it writes. In those views Refresh stay
 "Reading" before the read time. A press then queues one more read in that view, however often it is pressed, which
 starts once the running read ends, and the view says "Reading, one more queued". Closing a view drops the read it
 queued, and a read it began still finishes and saves its result. A press of Refresh, Retry, Read it in Decisions, a card's
-sheet as it opens, a move or Show me first press on the Board, a waiting menu answer sent in a view and a picked
+sheet as it opens, a move or Show me first press on the Board or in its side sheet, a waiting menu answer sent in a view and a picked
 retro proposal each take a read that begins after them. Other answers keep their receipt until the next read confirms
 it. After a failed read, the Refresh icon is drawn in the blocked colour beside its "Refresh failed:" line. The saved
 queue records the failure, so a view opened later shows the line too. A retry shows "Reading" like any read, and the

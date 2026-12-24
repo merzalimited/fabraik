@@ -2164,8 +2164,8 @@ export default class Queue extends View {
     /** @type {number} */
     this.sheetRead = 0;
     this.opener = null;
-    // The proof read of the waiting merge whose card's sheet is open and the version it reads, or null where none began.
-    // Each opening and Try again takes a new one, so a late reply lands in the old one and is dropped.
+    // The last proof read a card's sheet began for a waiting merge and the version it reads, or null before the first.
+    // Each read takes a new object, so a late reply lands in the old one and is dropped.
     /** @type {{ version: string, read: ProofRead | null } | null} */
     this.sheetProof = null;
     this.sheetFocus = null;
@@ -3452,7 +3452,6 @@ export default class Queue extends View {
     this.sheetClosing = false;
     this.floorHovered = null;
     this.sheetOpenedAt = Date.now();
-    this.sheetProof = null;
     if (opener.sha !== undefined) this.readReport(cx);
     else {
       const item = this.sheetItem();
