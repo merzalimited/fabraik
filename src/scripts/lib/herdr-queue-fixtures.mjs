@@ -229,6 +229,8 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
 // or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
+// `oneShots` records each `cx.timer.after` still waiting as `{ ms, handler }`, apart from `timers`; none runs by itself,
+// and `runDue()` runs those waiting once, in the order they were made.
 // `window()` gives `windowValue`, live, a window that shows unless a test sets it.
 // `terminals()` gives `terminalList` and `knownAgents()` resolves `agentPrograms`, each an empty list unless a test sets it,
 // and each throws or rejects with it when it is an Error, as Herdr's do; `agents()` gives `agentList`, live, as Herdr's
@@ -267,6 +269,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   const calls = [];
   const runs = [];
   const timers = [];
+  const oneShots = [];
   const handles = [];
   const scrolls = [];
   const bindings = [];
@@ -414,7 +417,10 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     },
     notify() { host.notified += 1; },
     sleep: async () => {},
-    timer: { every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; } },
+    timer: {
+      every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; },
+      after: (ms, handler) => { oneShots.push({ ms, handler }); },
+    },
     focus_handle: () => {
       const handle = { focused: false, focus() { refuseFocusWhileRendering(); for (const other of handles) other.focused = false; this.focused = true; }, is_focused() { return this.focused; }, release: () => true };
       handles.push(handle);
@@ -459,6 +465,8 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     runs,
     cx,
     timers,
+    oneShots,
+    runDue: () => { for (const { handler } of oneShots.splice(0)) handler(cx); },
     overlays: [],
     closedOverlays: [],
     sharedState: {},

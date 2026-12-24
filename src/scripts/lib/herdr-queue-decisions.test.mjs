@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
-  PERMISSION, switchHalves, switchNames, openHandled, openWaiting } from './herdr-queue-fixtures.mjs';
+  PERMISSION, switchHalves, switchNames, openHandled, openWaiting, handlerOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -214,7 +214,7 @@ test('one key clears the digest', async () => {
   const host = await itemScene([queueItem('merge', 5), digestEntry]);
   const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
   assert.ok(root, 'the panel root handles key presses');
-  assert.equal(host.handles.length, 3, "init makes the view's handle and its Tab trap's two, and render makes none");
+  assert.equal(host.handles.length, 5, "init makes the view's handle, its Tab trap's two and the project filter's two, and render makes none");
   assert.deepEqual(called(root, 'track_focus'), [[host.handles[0]]], 'the root that takes the key tracks that handle');
 
   await host.press('x');
@@ -3108,6 +3108,7 @@ test('the project select counts each project, filters only the rail, moves by ar
   await sendWords(host, '/repos/beta#5', 5, 'yes');
   failureCard(host.render());
   await pick(/^alpha/);
+  host.runDue();
   let tree = host.render();
   assert.equal(flatText(trigger()), 'alpha (2)');
   assert.deepEqual(rowKeys(tree).sort(), ['/repos/alpha#10', '/repos/alpha#6'], 'the rail holds the picked project alone');
@@ -3124,6 +3125,102 @@ test('the project select counts each project, filters only the rail, moves by ar
   failureCard(tree);
   await host.press('escape');
   assert.deepEqual(host.closedOverlays, ['overlay-1'], 'Esc then closes Decisions');
+});
+
+// new behaviour (card #414, claim 6.10): the filter by keyboard, a press outside it and its highlighted row.
+test('the project filter is a Tab stop from the start, gives the view the keyboard after the kit is done with a pick, closes on a press outside and shows its highlighted row', async () => {
+  const items = [inRepository('alpha', 'question', 6, { answerable: true }), inRepository('beta', 'merge', 5)];
+  const opened = (cache, folders) => openedDecisions({ ...cache, boards: folders.map((folder) => boardOf(folder, [])) }, OK, {},
+    { ...DECISIONS, overlay: 'overlay-1' });
+  const host = await opened(panelCache(items), ['alpha', 'beta', 'delta']);
+  const select = (scene = host) => nodesOf(scene.render(), 'select')[0];
+  const trigger = (scene = host) => nodesOf(select(scene), 'popup')[0].kids[0];
+  const list = (scene = host) => nodeWithId(select(scene), 'fabraik-queue-projects');
+  const options = () => [...walk(select())].map(([node]) => node).filter((node) => called(node, 'role').at(-1)?.[0] === 'list_box_option');
+  const viewHolds = () => {
+    const root = [...walk(host.render())].map(([node]) => node).find((node) => node.keyDown);
+    return lastCall(root, 'track_focus').is_focused();
+  };
+  // What the kit leaves behind a pick or a press: the keyboard somewhere outside the panel.
+  const dropKeyboard = () => { for (const handle of host.handles) handle.focused = false; };
+
+  const control = lastCall(trigger(), 'track_focus');
+  assert.ok(host.handles.includes(control), 'before any press the control tracks a focus handle');
+  assert.equal(lastCall(trigger(), 'tab_stop'), true, 'and is a Tab stop');
+  assert.equal(lastCall(select(), 'track_focus'), control, 'the select tracks the same handle');
+
+  const ways = [
+    { why: 'Enter', pick: () => host.task((cx) => lastCall(select(), 'on_confirm')(null, cx)) },
+    { why: 'a press on a row', pick: () => host.click(options()[1]) },
+  ];
+  for (const { why, pick } of ways) {
+    await host.click(trigger());
+    await pick();
+    assert.deepEqual(options(), [], `${why} closes the list`);
+    dropKeyboard();
+    assert.deepEqual(host.oneShots.map(({ ms }) => ms), [0], `${why} asks for the keyboard once the kit is done`);
+    host.runDue();
+    assert.equal(viewHolds(), true, `${why}: the view then holds the keyboard`);
+  }
+
+  // The list's box in the window; its control is the 30 high strip directly above it.
+  const bounds = { x: 20, y: 200, width: 290, height: 122 };
+  const press = (position, box) => host.task((cx) => handlerOf(list(), 'on_mouse_down_out')(
+    { button: 'left', click_count: 1, position, ...(box === null ? {} : { bounds: box }) }, cx));
+  const outside = [
+    { why: 'right of the list', position: { x: 400, y: 250 } },
+    { why: 'left of the list', position: { x: 5, y: 250 } },
+    { why: 'below the list', position: { x: 165, y: 400 } },
+    { why: 'above the control', position: { x: 165, y: 169 } },
+    { why: 'right of the control', position: { x: 311, y: 185 } },
+    { why: 'left of the control', position: { x: 19, y: 185 } },
+    { why: 'with the control last reported as hovered', position: { x: 400, y: 250 }, hovered: true },
+    { why: 'with no bounds', position: { x: 165, y: 185 }, box: null },
+  ];
+  for (const { why, position, hovered = false, box = bounds } of outside) {
+    await host.click(trigger());
+    if (hovered) await host.task((cx) => handlerOf(trigger(), 'on_hover')?.(true, cx));
+    dropKeyboard();
+    await press(position, box);
+    assert.deepEqual(options(), [], `${why}: a press there closes the list`);
+    assert.equal(viewHolds(), true, `${why}: and gives the view the keyboard at once`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: Decisions stays open`);
+  }
+  for (const position of [{ x: 165, y: 171 }, { x: 21, y: 199 }, { x: 309, y: 199 }]) {
+    await host.click(trigger());
+    await press(position, bounds);
+    assert.equal(options().length, 4, `a press on the control at ${position.x}, ${position.y} leaves the list open`);
+    await host.click(trigger());
+    assert.deepEqual(options(), [], 'and the click of the control then closes it');
+  }
+
+  const highlighted = () => options().flatMap((option, index) => (called(option, 'aria_active_descendant').length > 0 ? [index] : []));
+  const outlined = () => options().flatMap((option, index) => (lastCall(option, 'border_color') === 'foreground' ? [index] : []));
+  const key = (name) => host.task((cx) => list().keyDown({ key: name, keystroke: name, key_char: name,
+    modifiers: { shift: false, control: false, alt: false, platform: false, function: false } }, cx));
+  await host.click(trigger());
+  // Four rows of 28 and 10 around them.
+  assert.equal(lastCall(list(), 'h'), 122, 'the list has a definite height');
+  const scroll = lastCall(list(), 'track_scroll');
+  assert.ok(host.scrolls.includes(scroll), 'and tracks its scroll handle');
+  const [first] = highlighted();
+  for (const [name, at] of /** @type {[string | null, number][]} */ ([[null, first], ['down', first + 1], ['up', first]])) {
+    if (name !== null) {
+      await key(name);
+      assert.equal(scroll.requests.at(-1), at, `${name} scrolls the list to the highlighted row`);
+    }
+    assert.deepEqual(highlighted(), [at], 'one row is highlighted');
+    assert.deepEqual(outlined(), [at], 'and it alone is outlined in foreground');
+    const widths = new Set(options().map((option) => JSON.stringify(option.calls.filter(([call]) => /^border(_\d+)?$/.test(call)))));
+    assert.ok(widths.size === 1 && !widths.has('[]'), `every row has the same border width: ${[...widths].join(' | ')}`);
+  }
+
+  const many = await opened(panelCache([]), Array.from({ length: 18 }, (_, index) => `p${index}`));
+  await many.click(trigger(many));
+  assert.equal(lastCall(list(many), 'h'), 400, 'a long list is 400 high');
+
+  const title = pathTo(railRowOf(host.render(), items[0].key), 'alpha6');
+  assert.equal(title.flatMap((node) => called(node, 'line_height')).at(-1)?.[0], 1.35, "a rail card's title has the line height 1.35");
 });
 
 // new behaviour (card #414, claim 6.3): the rail's groups, titles, chips and waiting time.
