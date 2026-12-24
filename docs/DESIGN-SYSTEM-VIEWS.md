@@ -696,7 +696,7 @@ percent on a dragged card while a column would take it, as on a disabled button.
   and a merge's as on the Floor. Esc, Close or a press outside gives focus back to the element that opened it
   while that element, and for a card its card, are still drawn, and to the Board otherwise, as where a Needs you entry
   has become a receipt. While the sheet is open, every control that opens a sheet, and every Merged column control,
-  takes no press and no Tab, as do the Coordinator controls button and "Project settings".
+  takes no press and no Tab, as do the Coordinator controls button, its "Open … once" runtime controls and "Project settings".
 - Colour never carries meaning alone: a problem line starts with its label, and the badge, the kind chip, the state
   chips and the "Blocked" chip each say it in words. Herdr gives a mod no focus ring, so focus changes an outline's colour.
 - No eyebrows, and no middle dots but the shared header's two. Arrow suffixes appear only on Move to Ready and the strip's more control, as the owner's mockup sets them. The Board alone sets a column's title in capitals and sets
