@@ -728,9 +728,11 @@ test('25 Codex drift and the drain follow CODEX_SHARED_CONTRACTS and leave the C
     '.codex/hooks/check-builder-handoff.mjs',
     '.codex/hooks/owner-menu.mjs',
     '.codex/hooks/record-factory-dispatch.mjs',
+    '.codex/hooks/verify-green.mjs',
     '.codex/hooks/verify-green.sh',
     'scripts/lib/workflow-pin.mjs',
     'scripts/lib/process-inspection.mjs',
+    'scripts/lib/posix-shell.mjs',
     'scripts/lib/delivery-lane-contract.test.mjs',
   ];
   const claude = ['.claude/settings.json', 'scripts/lib/workflow-pin.mjs', 'scripts/lib/delivery-lane-contract.test.mjs'];
@@ -1083,6 +1085,47 @@ test("ANTI-REGRESSION: 606 a direct reviewer's Codex hook takes its version only
   } finally {
     writable(store);
   }
+});
+
+// Oracle: the launch record decision table of card #606, one row per line, observed on launchedWorkflow. A record with no
+// readable launch words is one that cannot be read. Cost: one scratch folder and one in-process call per row, each reading
+// Herdr's record through a stand-in, no network.
+test('ANTI-REGRESSION: 606 a launch record is readable only with launch words, and names at most one workflow root', { skip: OFF_LINUX }, (t) => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-pin-launch-')));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const reply = join(cwd, 'hc-reply');
+  writeFileSync(join(cwd, 'hc'), `#!/bin/sh\ncat '${reply}'\n`, { mode: 0o755 });
+  // Built from nothing, so none of the runner's own Herdr or job marks reach the call.
+  const callEnv = { PATH: `${cwd}${delimiter}${process.env.PATH}`, HC_TERMINAL_ID: 't14g' };
+  const outcome = (fields) => {
+    writeFileSync(reply, JSON.stringify({ address: 't14g', state: 'live', cwd, labels: {}, ...fields }));
+    return pin.launchedWorkflow({ env: callEnv, cwd });
+  };
+  const launch = (...roots) => ({ argv: ['/usr/bin/env', 'FABRAIK_COORDINATED_JOB=1',
+    ...roots.map((root) => `FABRAIK_WORKFLOW_ROOT=${root}`), 'codex'] });
+  assert.deepStrictEqual({
+    'no launch words': outcome({}),
+    // new behaviour
+    'an empty list': outcome({ argv: [] }),
+    'a null word': outcome({ argv: [null] }),
+    'a number word': outcome({ argv: ['codex', 7] }),
+    // existing behaviour
+    'a hand-started launch': outcome({ argv: ['codex'] }),
+    'only the job label': outcome({ argv: ['codex'], labels: { 'fabraik.role': 'job' } }),
+    'one root': outcome(launch('/pins/one')),
+    'two roots': outcome(launch('/pins/one', '/pins/two')),
+    'an empty root': outcome(launch('')),
+  }, {
+    'no launch words': undefined,
+    'an empty list': undefined,
+    'a null word': undefined,
+    'a number word': undefined,
+    'a hand-started launch': { coordinated: false, root: undefined },
+    'only the job label': { coordinated: true, root: undefined },
+    'one root': { coordinated: true, root: '/pins/one' },
+    'two roots': { coordinated: true, root: undefined },
+    'an empty root': { coordinated: true, root: undefined },
+  });
 });
 
 test('workflow pin: verifies from a subfolder of the checkout', { skip: OFF_LINUX }, (t) => {

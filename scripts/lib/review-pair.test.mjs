@@ -4021,15 +4021,16 @@ console.log(JSON.stringify({ cause, admitted: context !== null, ...counts, index
 const coordinatedLaunch = (root) => ['/usr/bin/env', 'PRE_APPROVED_RUN_SESSION=2026-11-04T12:00:00Z', 'PRE_APPROVED_RUN_CARD=1190',
   'FABRAIK_COORDINATED_JOB=1', ...(root ? [`FABRAIK_WORKFLOW_ROOT=${root}`] : []), 'codex', '--no-daemon', '--enable',
   'default_mode_request_user_input', '--', 'fixture job'];
-const launchRecord = ({ argv = ['codex'], labels = {} } = {}) => JSON.stringify({ address: 't1', state: 'live', created_ms: 2000, argv, labels });
+const launchRecord = ({ argv = ['codex'] } = {}) => JSON.stringify({ address: 't1', state: 'live', created_ms: 2000, argv, labels: {} });
 
 /**
  * Runs the pair command with both real preflights over the direct preflight doubles. FAKE_HOOK_TRUST replaces the trust
  * status Codex reports for the handoff hook.
+ * Both preflights' hook probes pass only where their environment names the snapshot `workflowRoot`, or none where null.
  * @param {ReturnType<typeof directPreflightFixture>} prepared
- * @param {{ attempt: string, env: NodeJS.ProcessEnv, cwd?: string, project?: string }} options
+ * @param {{ attempt: string, env: NodeJS.ProcessEnv, cwd?: string, project?: string, workflowRoot?: string | null }} options
  */
-function pinnedPairRun({ fixture, root, cwd: job, hookPath, command }, { attempt, env, cwd = job, project }) {
+function pinnedPairRun({ fixture, root, cwd: job, hookPath, command }, { attempt, env, cwd = job, project, workflowRoot = null }) {
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   const evaluate = `
 import { createRequire } from 'node:module';
@@ -4041,12 +4042,14 @@ ${DIRECT_PREFLIGHT_DOUBLES}
 const [cwd, sourcePath, command, ...args] = process.argv.slice(1);
 const hook = { ...trustedHook(sourcePath, command), trustStatus: process.env.FAKE_HOOK_TRUST ?? 'trusted' };
 const listMcp = () => new Map();
+const namesSnapshot = (env) => (env.FABRAIK_REVIEW_WORKFLOW_ROOT ?? null) === ${JSON.stringify(workflowRoot)};
 process.exitCode = await main(args, { cwd, output: console,
   prepareDirectExec: (input) => prepareDirectExec(input, { listHooks: execHookList({ cwd, hook }), listMcp,
-    runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
-      : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' } }),
+    runSync: (_file, args, options) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+      : namesSnapshot(options.env) ? { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' }
+        : { status: 0, stdout: '', stderr: '' } }),
   prepareDirectReviewer: (input) => prepareDirectReviewer(input, { readBinding: async () => binding,
-    listHooks: effectiveHookList({ cwd, hook }), listMcp, probeHook: () => true }),
+    listHooks: effectiveHookList({ cwd, hook }), listMcp, probeHook: ({ env }) => namesSnapshot(env) }),
 });
 `;
   const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
@@ -4104,7 +4107,7 @@ test("ANTI-REGRESSION: 606 review pair command: a coordinated job's direct-exec 
     installFakeAgy(fixture);
     const state = join(dirname(prepared.root), 'state');
     mkdirSync(state);
-    const run = pinnedPairRun(prepared, { attempt: 'a1', ...options,
+    const run = pinnedPairRun(prepared, { attempt: 'a1', ...options, workflowRoot: pinned.root,
       env: { ...SEEDED_JOB_IDENTITY, ...pinned.env, FAKE_MARKS: fixture.marks, FAKE_SOLO: '1', XDG_STATE_HOME: state } });
     assert.deepEqual({ status: run.status, launches: launchFacts(codexLog), antigravity: marked(fixture, 'supplemental.call.json') },
       { status: 0, launches: committedSeatLaunches(pinned.root), antigravity: false }, run.output);
@@ -4150,16 +4153,9 @@ test("ANTI-REGRESSION: 606 review pair command: a job whose snapshot is missing,
   /** @type {{ name: string, session: NodeJS.ProcessEnv, record: string, named: string[], retried?: boolean, change?: () => () => void }[]} */
   const rows = [
     { name: 'a mark with no root', session: mark, record: launchRecord({ argv: coordinatedLaunch() }), named: [noRoot] },
-    { name: 'a record naming two roots', session: marks, named: [noRoot],
-      record: launchRecord({ argv: coordinatedLaunch(pinned.root).flatMap((word) =>
-        (word === 'codex' ? [`FABRAIK_WORKFLOW_ROOT=${pinned.otherRoot}`, word] : [word])) }) },
     { name: 'both marks and an unreadable record', session: marks, record: '', named: ["Herdr's record of this terminal could not be read"] },
     { name: 'no mark and an unreadable record', session: {}, record: '', named: [retry], retried: true },
-    { name: 'no mark and a record with no launch words', session: {}, named: [retry], retried: true,
-      record: JSON.stringify({ address: 't1', state: 'live', created_ms: 2000, labels: {} }) },
     { name: "no mark and a coordinated job's record", session: {}, record: pinnedRecord, named: [pinned.root] },
-    { name: 'no mark and only the job label', session: {}, record: launchRecord({ labels: { 'fabraik.role': 'job' } }), named: [noRoot] },
-    { name: 'a record naming a root the environment lost', session: mark, record: pinnedRecord, named: [pinned.root] },
     { name: 'an environment naming a second valid snapshot', session: { ...mark, FABRAIK_WORKFLOW_ROOT: pinned.otherRoot },
       record: pinnedRecord, named: [pinned.root, pinned.otherRoot] },
     { name: 'a changed snapshot file that is no shared contract', session: marks, record: pinnedRecord,
@@ -4206,7 +4202,8 @@ test("ANTI-REGRESSION: 606 review pair command: a coordinated job's refused seat
   const codexLog = useDirectExecCodex(prepared);
 
   await t.test('a pinned job with an untrusted hook leaves both seats owed', () => {
-    const run = pinnedPairRun(prepared, { attempt: 'untrusted', env: { ...pinned.env, FAKE_HOOK_TRUST: 'untrusted' } });
+    const run = pinnedPairRun(prepared, { attempt: 'untrusted', env: { ...pinned.env, FAKE_HOOK_TRUST: 'untrusted' },
+      workflowRoot: pinned.root });
     assert.deepEqual({ status: run.status, launches: jsonLines(codexLog).length, fallback: /fallback to named/.test(run.output) },
       { status: 1, launches: 0, fallback: false }, run.output);
     const owed = { transport: 'direct-exec', valid: false, nativeVerification: 'not-run',
@@ -4236,17 +4233,17 @@ const { CODEX_HOME, CODEX_SQLITE_HOME, FABRAIK_REVIEW_WORKFLOW_ROOT = null } = p
 require('node:fs').appendFileSync(${JSON.stringify(recorderLog)}, JSON.stringify({ workflowRoot: FABRAIK_REVIEW_WORKFLOW_ROOT,
   codexHome: CODEX_HOME, sqliteHome: CODEX_SQLITE_HOME, first: process.argv[2], last: process.argv.at(-1) }) + '\\n');
 `, { mode: 0o755 });
-  const review = (attempt, session) => {
+  const review = (attempt, session, /** @type {string | null} */ workflowRoot = null) => {
     rmSync(recorderLog, { force: true });
     rmSync(terminals, { recursive: true });
     mkdirSync(terminals);
-    const run = pinnedPairRun(prepared, { attempt, env: { ...session, FAKE_HERDR_RECORDER: recorder } });
+    const run = pinnedPairRun(prepared, { attempt, env: { ...session, FAKE_HERDR_RECORDER: recorder }, workflowRoot });
     return { ...run, recorded: jsonLines(recorderLog) };
   };
   const launch = (workflowRoot) => ({ workflowRoot, codexHome, sqliteHome, first: '--ask-for-approval', last: '-' });
 
   await t.test('a pinned job', () => {
-    const { recorded, output } = review('pinned', pinned.env);
+    const { recorded, output } = review('pinned', pinned.env, pinned.root);
     assert.deepEqual(recorded, [launch(pinned.root), launch(pinned.root)], output);
   });
   await t.test('a hand-started session with an inherited snapshot name', () => {
@@ -4255,7 +4252,7 @@ require('node:fs').appendFileSync(${JSON.stringify(recorderLog)}, JSON.stringify
   });
   await t.test("a pinned job whose parent's later record names the second snapshot", () => {
     const run = review('later-record', { ...pinned.env, FAKE_HERDR_LAUNCH: launchRecord({ argv: coordinatedLaunch(pinned.root) }),
-      FAKE_LAUNCH_ARGV: JSON.stringify(coordinatedLaunch(pinned.otherRoot)) });
+      FAKE_LAUNCH_ARGV: JSON.stringify(coordinatedLaunch(pinned.otherRoot)) }, pinned.root);
     assert.deepEqual({ status: run.status, recorded: run.recorded, launches: launches(), codex: codexInvocations() },
       { status: 1, recorded: [], launches: [], codex: [] }, run.output);
     const owed = { transport: 'herdr-direct', valid: false, nativeVerification: 'not-run',
@@ -4286,8 +4283,9 @@ const { cause, context } = await prepareDirectExec({ cwd, issue: '1190', seat: '
   requested: { model: 'gpt-6.2-sol', effort: 'high' }, workflow: JSON.parse(workflow) }, {
   listHooks: execHookList({ cwd, hook: trustedHook(sourcePath, command) }),
   listMcp: () => new Map(),
-  runSync: (_file, args) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
-    : { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' },
+  runSync: (_file, args, options) => args.at(-1) === '--version' ? { status: 0, stdout: 'codex-cli 0.174.0\\n', stderr: '' }
+    : (options.env.FABRAIK_REVIEW_WORKFLOW_ROOT ?? null) === JSON.parse(workflow).root
+      ? { status: 2, stdout: '', stderr: 'Blocked: reviewer may start only explorer helpers.\\n' } : { status: 0, stdout: '', stderr: '' },
 });
 console.log(JSON.stringify({ cause, charter: context && context.flags.filter((flag) => flag.startsWith('developer_instructions=')) }));
 `;
@@ -4353,6 +4351,11 @@ console.log(JSON.stringify({ cause, charter: context && context.flags.filter((fl
   await t.test("refuses a snapshot seat file that holds another seat's name", () => {
     const refused = prepareWith([join(pinned.root, reviewerPath)], (text) => text.replace('name = "reviewer"', 'name = "reviewer-supplemental"'));
     assert.deepEqual(refused, { cause: reviewerCause, charter: null });
+  });
+  // Last, so the written file needs no restore.
+  await t.test('refuses a stale root Windows Stop launcher', () => {
+    writeFileSync(join(root, '.codex', 'hooks', 'verify-green.mjs'), '// stale synthetic launcher\n');
+    assert.deepEqual(prepare(), { cause: entrypointCause, charter: null });
   });
 });
 
