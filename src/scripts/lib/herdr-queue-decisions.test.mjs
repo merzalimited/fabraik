@@ -4217,10 +4217,16 @@ test('a release that left the marker off without telling its job stays a deliver
     // card #414, claim K4 (new behaviour): project b's card names the failure's own worktree.
     { why: 'a saved terminal in a worktree two cards name', saved: 't1', folders: { t1: '/jobs/a-5' }, other: '/jobs/a-5', to: null },
     { why: 'another terminal in a worktree two cards name', saved: 't1', folders: { t2: '/jobs/a-5' }, other: '/jobs/a-5', to: null },
+    // card #414, claim K4 (existing behaviour): the terminal ties to the card listed first, so the failure's own card has no
+    // tied terminal.
+    { why: "another terminal in a worktree two cards name, the other project's board listed first", saved: 't1',
+      folders: { t2: '/jobs/a-5' }, other: '/jobs/a-5', otherFirst: true, to: null },
   ];
-  for (const { why, saved, folders, other = '/jobs/b-6', to } of tabRows) {
+  for (const { why, saved, folders, other = '/jobs/b-6', otherFirst = false, to } of tabRows) {
     const cache = releaseCache([markedMerge()], { releases: true }, { worktree: '/jobs/a-5' });
-    cache.boards.push(boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: other })], { moves: true, places: true }));
+    const otherBoard = boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: other })], { moves: true, places: true });
+    if (otherFirst) cache.boards.unshift(otherBoard);
+    else cache.boards.push(otherBoard);
     const host = await openedDecisions(cache, OK, { [FAILURES_STORE]: failureRecord(NOT_TOLD,
       { at: new Date().toISOString(), terminal: saved }) });
     host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)];

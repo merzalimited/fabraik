@@ -3350,6 +3350,19 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     }
     return next();
   };
+  // Card #414, claim K1: the write-up is another from the first git call after the removal, and the released one is saved
+  // back once the check has its head read, so only an identity read before the head read sees the other.
+  const writeUpAnotherUntilHeadRead = ({ args, writes, next }, { moves }, note) => {
+    if (!writes.includes('remove')) return next();
+    if (!note.noted) {
+      moves.writeUp();
+      note.noted = 'changed at the first git call after the removal';
+    }
+    const answered = next();
+    const words = args[0] === '-C' ? args.slice(2) : args;
+    if (words[0] === 'rev-parse' && words[1] === 'HEAD') moves.back();
+    return answered;
+  };
   // The released write-up is saved again at the queue read's last git call, after it has judged the card.
   const restoredAfterQueueRead = ({ args, next }, { moves, released }, note) => {
     if (args.includes('--git-path')) {
@@ -3394,6 +3407,8 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     { row: 'the head read after the removal never answered', git: stalls('rev-parse', 'HEAD'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
     // new behaviour: card #414 claim K1
     { row: 'the write-up changed after the check hashed it, before its head read', git: writeUpChangedBeforeHead, noted: 'changed before the head read after the removal', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    // existing behaviour: card #414 claim K1
+    { row: 'the write-up was another when the check after the removal hashed it, and was saved back after its head read', git: writeUpAnotherUntilHeadRead, noted: 'changed at the first git call after the removal', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
     // existing behaviour: card #414 claim 4.5
     { row: 'the queue read found no write-up and the worktree is at the released version by the check', before: 'gone', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
     { row: 'the queue read found another write-up and the worktree is at the released version by the check', before: 'writeUp', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
