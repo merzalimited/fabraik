@@ -3827,6 +3827,7 @@ test('a release that left the marker off without telling its job stays a deliver
     { why: 'no such agent', saved: 't9', folders: {}, to: null },
     { why: 'a tied terminal that is not the saved one', saved: 't1', folders: { t2: '/jobs/a-5' }, to: 't2' },
     { why: "a saved terminal another project's card holds", saved: 't1', folders: { t1: '/jobs/b-6' }, to: null },
+    { why: "a saved terminal that is another card's second agent", saved: 't2', folders: { t1: '/jobs/b-6', t2: '/jobs/b-6' }, to: null },
   ];
   for (const { why, saved, folders, to } of tabRows) {
     const cache = releaseCache([markedMerge()], { releases: true }, { worktree: '/jobs/a-5' });
