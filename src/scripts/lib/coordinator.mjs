@@ -2479,9 +2479,10 @@ async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, spa
 /** @typedef {{ readFile: (field: string, limit: number) => Buffer, readLink: (field: string) => string, imageStat?: () => { uid: number, mode: number, file: boolean }, openFiles?: () => string[], close: () => void }} ProcessHandle */
 /** @typedef {{ run: (tool: string, argv: string[], input?: string) => { status: number | null, stdout: string, stderr: string }, openProcess?: (pid: number) => ProcessHandle, socket?: string, callerPid?: number, accountHome?: () => string, resolveWindowsPath?: (path: string, kind: 'file' | 'directory') => string, longPath?: (path: string) => string }} ManualProcessOps */
 /** @typedef {{ address: string, cwd: string, pid: number }} ManualTerminal */
-// A Codex job whose stored version, binding, process and checkout witness were proven: the root it was launched at, its
-// proven program, and `recheck`, which throws once its process proof, binding or witness has changed.
-/** @typedef {{ launchRoot: string, program: string, recheck: () => void }} SettlingCodex */
+// A Codex job whose stored version, binding, process and checkout witness were proven: the root it was launched at, the
+// `root` being judged, its proven program, and `recheck`, which throws once its process proof, binding or witness has
+// changed.
+/** @typedef {{ launchRoot: string, root: string, program: string, recheck: () => void }} SettlingCodex */
 /** @typedef {Record<string, unknown> & { labels: Record<string, string> }} CodexJobRecord */
 // A job the observation must still prove settled; on Windows also its recorded `launch` argv and its project `root`, and
 // for a Codex job its `codex` proof.
@@ -3281,9 +3282,9 @@ function linuxScopeGenerations(scope, handles, addressOf) {
 }
 
 // Whether `process`, a childless direct child of the proven Codex `program` at its `launchRoot`, is one of Codex's two
-// helpers, unaltered and with no file open at or below that root. Reads only until one fact fails.
+// helpers, unaltered and with no file open at or below that root or the judged `root`. Reads only until one fact fails.
 /** @param {ProcessHandle} process @param {SettlingCodex} codex */
-function passiveCodexHelper(process, { launchRoot, program }) {
+function passiveCodexHelper(process, { launchRoot, root, program }) {
   const { imageStat, openFiles } = process;
   if (!imageStat || !openFiles) throw new Error();
   const exe = process.readLink('exe');
@@ -3294,7 +3295,7 @@ function passiveCodexHelper(process, { launchRoot, program }) {
   const argv = linuxProcessFields(process, 'cmdline');
   if (!forms.some((form) => isDeepStrictEqual(argv, form))) return false;
   const { uid, mode, file } = imageStat();
-  return file && uid === 0 && (mode & 0o022) === 0 && !openFiles().some((path) => beneath(path, launchRoot));
+  return file && uid === 0 && (mode & 0o022) === 0 && !openFiles().some((path) => beneath(path, launchRoot) || beneath(path, root));
 }
 
 // The terminal holding the root as `{ address, reason? }`, or undefined. A `settling` job is settled, and holds nothing,
@@ -3596,7 +3597,7 @@ async function provenCodexJob({ native, address, card, worktree, mark, space, ro
   } catch {
     return { reason: WITNESS_UNPROVEN };
   }
-  return { codex: { launchRoot, program, recheck() {
+  return { codex: { launchRoot, root, program, recheck() {
     reverify();
     if (!isDeepStrictEqual(readBinding(), binding)) throw new Error();
     verifyWitness();
