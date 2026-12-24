@@ -1165,7 +1165,8 @@ const isBoard = (board) => isObject(board) && listOf(board.cards, isBoardCard)
 
 const isPull = (pull) => isObject(pull) && isCount(pull.number) && typeof pull.draft === 'boolean';
 
-// `board` with each malformed pull request field or entry dropped alone, never its card or the board.
+// `board` with each malformed pull request field or entry dropped alone, never its card or the board, and each kept entry
+// holding its `number` and `draft` alone.
 function withPullFields(board) {
   const { pullsFrom, pullsUnread, cards, ...rest } = board;
   return {
@@ -1173,7 +1174,7 @@ function withPullFields(board) {
     ...(isString(pullsFrom) && /^[\w.-]+\/[\w.-]+$/.test(pullsFrom) && { pullsFrom }),
     ...(isString(pullsUnread) && /^.+$/.test(pullsUnread) && { pullsUnread }),
     cards: cards.map(({ pulls, ...card }) => {
-      const good = Array.isArray(pulls) ? pulls.filter(isPull) : [];
+      const good = Array.isArray(pulls) ? pulls.filter(isPull).map(({ number, draft }) => ({ number, draft })) : [];
       return good.length > 0 ? { ...card, pulls: good } : card;
     }),
   };
@@ -1216,34 +1217,38 @@ function realFolder(folder) {
   }
 }
 
-// A github.com origin in its `https`, `ssh` or `git@` form, holding no user name but `git` over SSH and no password.
+// A github.com origin in its `https`, `ssh` or `git@` form, holding no user name but `git` over SSH and no password, once
+// its scheme and host are in lower case.
 const GITHUB_ORIGIN = /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/;
 
 // Where a board's pull request links go, never an address the reader gives: the registered clone's own origin, only where
-// it is the repository the reader says it read. The origin's text is never repeated, as it can hold a token.
-function pullsAddress(repository, { cards, pullsFrom }) {
+// it is the repository the reader says it read. The origin's text is never repeated, as it can hold a token. Git is given
+// the clone's Git folder and `home` to run in: a program in the clone must not run, and Git must not search upward.
+function pullsAddress(home, repository, { cards, pullsFrom }) {
   if (!cards?.some((card) => card.pulls !== undefined)) return {};
   if (pullsFrom === undefined) return { pullsAtUnread: 'the queue reader did not name its repository' };
   let origin = '';
   try {
-    origin = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: repository, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: childEnvironment(), windowsHide: true }).trim();
+    origin = execFileSync('git', [`--git-dir=${join(repository, '.git')}`, 'remote', 'get-url', 'origin'], { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: childEnvironment(), windowsHide: true }).trim();
   } catch {
     // A clone whose origin cannot be read has no address, the cause given below.
   }
-  const named = GITHUB_ORIGIN.exec(origin)?.[1];
-  if (named === undefined) return { pullsAtUnread: 'its clone\'s origin is not a github.com repository' };
+  const lowered = origin.replace(/^[a-z]+:\/\//i, (scheme) => scheme.toLowerCase()).replace(/github\.com/i, 'github.com');
+  const named = GITHUB_ORIGIN.exec(lowered)?.[1];
+  // A `.` or `..` segment would lead the address to another page.
+  if (named === undefined || named.split('/').some((part) => part === '.' || part === '..')) return { pullsAtUnread: 'its clone\'s origin is not a github.com repository' };
   if (named.toLowerCase() !== pullsFrom.toLowerCase()) return { pullsAtUnread: 'its clone\'s origin is another repository' };
   return { pullsAt: `https://github.com/${named}` };
 }
 
 // Every repository's board entry that has one, in record order, each with its own problem lines. The fields the panel
 // routes or links by are written after the reader's, each even where undefined, so a reader sets none of them.
-function boardsOf(sources, read) {
+function boardsOf(home, sources, read) {
   const withRealWorktree = (card) => (card.worktree === undefined ? card : { ...card, worktree: realFolder(card.worktree) });
   return sources.flatMap(({ repository }, index) => {
     const { board, digest, problems } = read[index];
     if (board === null) return [];
-    const { pullsAt, pullsAtUnread } = pullsAddress(repository, board);
+    const { pullsAt, pullsAtUnread } = pullsAddress(home, repository, board);
     return [{
       ...board,
       repository,
@@ -1529,7 +1534,7 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
     const sources = await selectSources(record.repositories, runRoster);
     const repositories = sources.map(({ repository }) => repository);
     const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
-    const boards = boardsOf(sources, read);
+    const boards = boardsOf(home, sources, read);
     const unboarded = repositories.flatMap((repository, index) => (read[index].board === null
       ? [{ repository, problems: read[index].problems }] : []));
     const menus = readMenus(home, terminals);
