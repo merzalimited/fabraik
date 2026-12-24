@@ -731,7 +731,7 @@ export const tabsOf = (tree) => VIEW_TABS.map((name) => {
 // are written by hand from the plan's Decisions view rules, `owner-queue.mjs` ROUTES (the only actions `act` writes:
 // park, answer, keep, drop and pick) and each fixture's own order, never read off the panel.
 export const DECISIONS = { view: 'decisions' };
-export const QUEUE_COMMANDS = ['refresh', 'act', 'clear-digest', 'report'];
+export const QUEUE_COMMANDS = ['refresh', 'act', 'clear-digest', 'report', 'show-first'];
 
 // The Herdr commands that make, show or close a space or tab, none of which a view control runs (card #858, criteria 1 and 5).
 export const SPACE_COMMANDS = ['space.new', 'space.select', 'tab.new', 'tab.select', 'tab.close'];

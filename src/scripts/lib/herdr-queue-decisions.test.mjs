@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
-  PERMISSION, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID } from './herdr-queue-fixtures.mjs';
+  PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -588,27 +588,30 @@ test('no control approves, pushes, merges or marks ready: every press runs a pan
     { why: 'a weekly retro', item: retroItem(), controls: ['Close retro', 'Make proposal 1 a card'] },
     { why: 'a failure without a log', item: queueItem('failure', 13), controls: ['Dismiss'] },
     { why: 'a usage-limit stop', item: queueItem('usage-limit', 11), controls: [] },
+    { why: 'a marked In review merge', item: queueItem('merge', 5, { ...DELIVER_VERSION, column: 'In review' }), boards: releaseCache([]).boards,
+      controls: ['Approve & release Show me first', 'Put aside', 'Request changes'] },
   ];
   // The owner's words, typed into each box so a send has words to carry; they stay free of the names scanned below.
   const TYPED = 'Make the title shorter';
   const hosts = [];
   // A fresh scene of the item and a digest line, as the owner meets its controls: the Decisions card as drawn, each box
   // typed into.
-  const reach = async (props, item) => {
+  const reach = async (props, item, boards) => {
     const host = await loadPanel(OK, props);
     hosts.push(host);
-    await reload(host, [item, digestEntry]);
+    host.setCache({ ...panelCache([item, digestEntry]), ...(boards && { boards }) });
+    await host.panel.load();
     for (const box of nodesOf(host.render(), 'input')) host.type(box, TYPED);
     return host;
   };
   for (const [view, props] of [['the Decisions view', DECISIONS]]) {
     const before = hosts.length;
-    for (const { why, item, controls } of kinds) {
-      const tree = (await reach(props, item)).render();
+    for (const { why, item, controls, boards } of kinds) {
+      const tree = (await reach(props, item, boards)).render();
       assert.deepEqual(itemButtons(tree, item.key).map(controlName).sort(), controls, `${why}: ${view} draws the panel's controls`);
       // Every drawn button is pressed, each in a fresh scene, then the Undo the press left, if any.
       for (const { elementId } of buttonsIn(tree)) {
-        const host = await reach(props, item);
+        const host = await reach(props, item, boards);
         const button = buttonsIn(host.render()).find((found) => found.elementId === elementId);
         assert.ok(button, `${why}: ${view} draws ${elementId} again`);
         await host.click(button);
@@ -617,7 +620,7 @@ test('no control approves, pushes, merges or marks ready: every press runs a pan
       }
       // Enter in every drawn box is a press too, each in a fresh scene.
       for (const index of nodesOf(tree, 'input').keys()) {
-        const host = await reach(props, item);
+        const host = await reach(props, item, boards);
         await host.task(() => host.emit(nodesOf(host.render(), 'input')[index], 'submit'));
       }
     }
@@ -626,6 +629,8 @@ test('no control approves, pushes, merges or marks ready: every press runs a pan
     assert.deepEqual([...new Set(executed.filter((args) => args[1] === 'act').map((args) => args[3]))].sort(), ROUTE_ACTIONS, `${view}: its presses reached each answer`);
     assert.ok(executed.some((args) => args[1] === 'clear-digest'), `${view}: its presses reached Clear`);
     assert.ok(executed.some((args) => args[3] === 'answer' && args[5] === TYPED), `${view}: an answer carried the typed words`);
+    assert.deepEqual(executed.filter((args) => args[1] === 'show-first'),
+      [queueCall('show-first', keyOf(5), 'off', NO_TERMINALS, DELIVER_VERSION.head, DELIVER_VERSION.identity).args], `${view}: its one release names the drawn version`);
   }
 
   for (const host of hosts) {
@@ -666,8 +671,7 @@ test('every waiting merge offers one answer box with a send control and no Yes b
       assert.ok(noYesButton(tree), `${why}, ${view}: no Yes button`);
       assert.ok(!strings(tree).some((line) => line.startsWith('Yes approves') || line.startsWith('Your yes and any change')), `${why}, ${view}: no line promises a press approves`);
       if (held !== undefined) {
-        const text = textOf(tree);
-        assert.ok(strings(tree).includes(held) && text.indexOf(held) < text.indexOf('Ship it.'), `${why}, ${view}: the reasons open the detail, above the decision card`);
+        assert.ok(strings(tree).includes(held), `${why}, ${view}: the reasons are drawn`);
       }
       if (nothing !== undefined) {
         assert.deepEqual(names(tree), ['Put aside'], `${why}, ${view}: only Put aside`);
@@ -779,10 +783,11 @@ test('a Decisions card shows when its agent asked it, as a clock time, with the 
 
   // card #414, slice 6 repair, T6 (existing behaviour): the open card's heading gives the date too.
   const open = await decisionsScene(panelCache([today, earlier]));
-  for (const [menu, line] of /** @type {[typeof today, string][]} */ ([[today, ', waiting since 14:02'], [earlier, ', waiting since 18 Nov, 14:02']])) {
+  for (const [menu, line] of /** @type {[typeof today, string][]} */ ([[today, 'Waiting since 14:02'], [earlier, 'Waiting since 18 Nov, 14:02']])) {
     await selectCard(open, menu.key);
-    const heading = strings(paneOf(open.render()));
-    assert.ok(heading.includes(line), `the open card's heading reads ${line}: ${heading.join(' | ')}`);
+    // Card #414, slice 7: the rail's words, the clock time a monospace span of its own.
+    const heading = flatText(paneOf(open.render()));
+    assert.ok(heading.includes(line), `the open card's heading reads ${line}: ${heading}`);
   }
 });
 
@@ -795,8 +800,8 @@ test('a Decisions card that no agent ask times says its wait time is not recorde
     await selectCard(host, item.key);
     drawn.push(...strings(paneOf(host.render())));
   }
-  assert.equal(drawn.filter((line) => line === ', wait time not recorded').length, 5, `each of the five cards says so: ${drawn.join(' | ')}`);
-  assert.ok(!drawn.some((line) => line.startsWith(', waiting since')), 'no card claims a time it does not have');
+  assert.equal(drawn.filter((line) => line === 'Wait time not recorded').length, 5, `each of the five cards says so: ${drawn.join(' | ')}`);
+  assert.ok(!drawn.some((line) => /waiting since/i.test(line)), 'no card claims a time it does not have');
 });
 
 test('a waiting menu whose ask time is not a past time says its wait time is unreadable and still draws its card', async (t) => {
@@ -810,7 +815,7 @@ test('a waiting menu whose ask time is not a past time says its wait time is unr
     await selectCard(host, menu.key);
     drawn.push(...strings(paneOf(host.render())));
   }
-  assert.equal(drawn.filter((line) => line === ', wait time unreadable').length, 5, `each menu says its wait time is unreadable: ${drawn.join(' | ')}`);
+  assert.equal(drawn.filter((line) => line === 'Wait time unreadable').length, 5, `each menu says its wait time is unreadable: ${drawn.join(' | ')}`);
   assert.equal(drawn.filter((line) => line === 'Deliver').length, 5, `each menu still draws its title: ${drawn.join(' | ')}`);
   assert.ok(!drawn.some((line) => line.includes('cannot be read')), 'nothing is drawn as a problem line');
 });
@@ -848,29 +853,33 @@ test('a merge whose repository and card have a waiting menu draws no answer box 
   assert.deepEqual(itemButtons(decisions, mergeA.key).map(controlName).sort(), ['Put aside', 'Send'], 'the other merge keeps its controls there');
 });
 
-// new behaviour (card #515, review repair 1): an In review merge waits on Show me first, which only the Board turns off,
-// so the panel offers it no answer box and no Put aside: it says where to turn it off, or, where the job's Codex marker
-// question waits, sends the owner to that question.
-test('an In review merge with no waiting menu draws no answer box and no Put aside and says to turn Show me first off on the Board, and one whose Codex marker question waits draws that question in its place', async () => {
+// new behaviour (card #414, claim 7.1): an In review merge waits on Show me first, so with no waiting menu it offers its
+// release and Put aside and no answer box; where the job's Codex marker question waits, that question stands in its place.
+test('an In review merge with no waiting menu offers its release and Put aside and draws no answer box, and one whose Codex marker question waits draws that question in its place', async () => {
   const SHOW_FIRST_AT_BOARD = 'Turn Show me first off on the Board to let its job finish its merge.';
   const MERGE_AT_MENU = 'Answer this card at its waiting menu, where the job waits for your answer';
   const MARKER = { id: 'marker', question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
     options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
-  const inReview = (fields) => queueItem('merge', 5, { column: 'In review', ...fields });
+  const NO_PROOF = 'Release needs the saved proof of this version: screenshot unreadable';
+  const inReview = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, column: 'In review', ...fields });
   const rows = [
-    { why: 'a complete In review merge, no menu', merge: inReview(), beside: [], lines: [SHOW_FIRST_AT_BOARD], mergeRow: true, question: false },
-    { why: 'a missing In review merge, no menu', merge: inReview({ decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }),
-      beside: [], lines: [UNREAD_VERSION_LINE], mergeRow: true, question: false },
+    { why: 'a complete In review merge, no menu', merge: inReview(), beside: [], lines: [], mergeRow: true, question: false,
+      controls: ['Approve & release Show me first', 'Put aside'] },
+    { why: 'a missing In review merge, no menu', merge: inReview({ head: undefined, identity: undefined, decisionCard: undefined,
+      missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }),
+      beside: [], lines: [NO_PROOF], mergeRow: true, question: false, controls: ['Put aside'] },
     { why: 'a complete In review merge whose Codex marker question waits', merge: inReview(),
-      beside: [waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [MARKER] })], lines: [], mergeRow: false, question: true },
+      beside: [waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [MARKER] })], lines: [], mergeRow: false, question: true, controls: [] },
   ];
   const observed = [];
   for (const { why, merge, beside } of rows) {
-    const tree = (await decisionsScene(panelCache([merge, ...beside]))).render();
-    observed.push({ why, mergeRow: railRowOf(tree, merge.key) !== undefined, question: strings(tree).includes(MARKER.question), controls: itemNames(tree, merge.key), answerBoxes: nodesOf(tree, 'input').filter((box) => labelOf(box) === 'Answer to card 5').length,
-      lines: [SHOW_FIRST_AT_BOARD, UNREAD_VERSION_LINE, MERGE_AT_MENU].filter((line) => strings(tree).includes(line)) });
+    const tree = (await decisionsScene(releaseCache([merge, ...beside]))).render();
+    // The controls he can press: Request changes is drawn off while no question waits.
+    const controls = itemButtons(tree, merge.key).filter((button) => !isDisabled(button)).map(controlName).sort();
+    observed.push({ why, mergeRow: railRowOf(tree, merge.key) !== undefined, question: strings(tree).includes(MARKER.question), controls, answerBoxes: nodesOf(tree, 'input').filter((box) => labelOf(box) === 'Answer to card 5').length,
+      lines: [SHOW_FIRST_AT_BOARD, MERGE_AT_MENU, NO_PROOF].filter((line) => flatText(tree).includes(line)) });
   }
-  assert.deepEqual(observed, rows.map(({ why, lines, mergeRow, question }) => ({ why, mergeRow, question, controls: [], answerBoxes: 0, lines })));
+  assert.deepEqual(observed, rows.map(({ why, lines, mergeRow, question, controls }) => ({ why, mergeRow, question, controls, answerBoxes: 0, lines })));
 });
 
 test('the Decisions view counts and lists waiting menus', async () => {
@@ -2434,7 +2443,7 @@ test('j and k move the Decisions selection and stop at each end, and do nothing 
 });
 
 // new behaviour
-test('the Decisions detail pane draws the selected card with its title at 18 and a solid Send in its answer box', async () => {
+test('the Decisions detail pane draws the selected card with its title at 17 and a solid Send in its answer box', async () => {
   // The Inbox's send control stays the square arrow: a 28 wide button drawing the chevron, with no word.
   const ask = waitingMenu(1, { card: '7', kind: 'permission', questions: undefined, toolName: 'Bash', input: 'npm test', whole: false });
   const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }) });
@@ -2443,11 +2452,11 @@ test('the Decisions detail pane draws the selected card with its title at 18 and
 
   const titles = ['Ship alpha', 'Ask beta'];
   const host = await decisionsScene(panelCache([titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true })]));
-  for (const [title, card] of [[titles[0], 5], [titles[1], 6]]) {
+  for (const [title, card, kind, role] of [[titles[0], 5, 'Merge awaiting your yes', 'ansi2'], [titles[1], 6, 'Blocking question', 'ansi5']]) {
     const tree = host.render();
-    assert.deepEqual(paneTitles(tree, titles), [{ title, size: 18, semibold: true }], `the pane draws only the selected card, its title at 18 in semibold`);
+    assert.deepEqual(paneTitles(tree, titles), [{ title, size: 17, semibold: true }], `the pane draws only the selected card, its title at 17 in semibold`);
     assertDetailReferenceMonospace(tree, title, `a card ${card}`);
-    assert.equal(detailBarOf(tree, title)?.role, card === 5 ? 'ansi2' : 'ansi5', `card ${card}: the card leads with a 3 wide bar in its kind role`);
+    assertDetailChip(tree, title, kind, role);
     const send = named(tree, sendName(card));
     assert.deepEqual([nameOf(send), iconPaths(send), labelOf(send)], ['Send', [], sendName(card)], `card ${card}: Send is a word, labelled with its card`);
     assert.deepEqual([called(send, 'bg').at(-1)?.[0], called(send, 'text_color').at(-1)?.[0]], ['solid', 'solid_foreground'], `card ${card}: Send is solid`);
@@ -2457,9 +2466,9 @@ test('the Decisions detail pane draws the selected card with its title at 18 and
     await pressWith(host, 'j');
   }
 
-  // A failure's bar takes its own kind role, not the merge's.
+  // A failure's chip takes its own kind role, not the merge's.
   const failure = await decisionsScene(panelCache([titled('a', 'failure', 10, 'Broke gamma')]));
-  assert.equal(detailBarOf(failure.render(), 'Broke gamma')?.role, 'blocked', 'a failure card leads with a 3 wide bar in blocked');
+  assertDetailChip(failure.render(), 'Broke gamma', 'Run failed', 'blocked');
 });
 
 // The nodes from the pane's drawn title up to the root, not counting the rail's copy of the title inside a button.
@@ -2472,10 +2481,13 @@ function detailChainOf(tree, title) {
   for (let up = holder; up; up = parents.get(up)) chain.push(up);
   return chain;
 }
-// The card's 3 wide bar, its first child, and the role it takes: the card is the nearest ancestor of the title that leads with one.
-function detailBarOf(tree, title) {
-  const card = detailChainOf(tree, title).find((node) => typeof node.kids[0] !== 'string' && node.kids[0] && called(node.kids[0], 'w').some(([width]) => width === 3));
-  return card && { role: called(card.kids[0], 'bg').at(-1)?.[0] };
+// The pane draws the card's kind chip, tinted in its kind's role, and no 3 wide bar leads the card.
+function assertDetailChip(tree, title, label, role) {
+  const chip = [...walk(paneOf(tree))].map(([node]) => node).find((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+  assert.ok(chip, `the pane draws the ${label} chip`);
+  assert.equal(called(chip, 'bg').at(-1)?.[0], `${role}26`, `the ${label} chip is tinted in ${role}`);
+  const bar = detailChainOf(tree, title).find((node) => typeof node.kids[0] !== 'string' && node.kids[0] && called(node.kids[0], 'w').some(([width]) => width === 3));
+  assert.equal(bar, undefined, `${title}: no 3 wide bar leads the card`);
 }
 // The card's reference text, outside any button, is set in the monospace face: on its own element or the one around it.
 function assertDetailReferenceMonospace(tree, title, reference) {
@@ -3586,4 +3598,324 @@ test('a malformed handled or failure record draws nothing, names the cause and i
   assert.deepEqual(marked.sharedState[HANDLED_STORE], { [own]: 'nonsense' }, 'the malformed record is left in place');
   await openHandled(marked);
   assert.ok(strings(marked.render()).includes('a card 11, a11'), 'and the new mark stays in this copy');
+});
+
+// Card #414, slice 7: the reading column, its pinned footer and the pull request links. The expected words, commands, store
+// records and addresses are written by hand from the card's criteria, the plan's claims 7.1 to 7.7, its release table and its
+// Visual direction.
+const APPROVE = 'Approve & release Show me first';
+const REQUEST_CHANGES = 'Request changes';
+const NOTE_LABEL = 'Note for the job';
+const OLD_READER_LINE = "This project's queue reader predates releasing from Decisions. Use Show me first on the Board.";
+const JOB_TERMINALS = [{ address: 't1', report: { state: 'blocked' } }];
+const NEWER_VERSION = { head: '3'.repeat(40), identity: '4'.repeat(40) };
+const markedMerge = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, column: 'In review', ...fields });
+const jobMarker = (fields, n = 1) => waitingMenu(n, { version: DELIVER_VERSION, questions: [MARKER_QUESTION], ...fields });
+const releaseCache = (items, /** @type {Record<string, unknown>} */ board = { releases: true }, card = {}) => ({ ...panelCache(items),
+  boards: [boardOf('a', [boardCard(5, 'a5', 'In review', 1, card)], { moves: true, places: true, ...board })] });
+const drawnNamed = (tree, name) => buttonsIn(tree).filter((button) => controlName(button) === name);
+const pressableNamed = (tree, name) => drawnNamed(tree, name).filter((button) => !isDisabled(button));
+// A Decisions view over `cache` with the card of `key` selected.
+async function openedAt(cache, key, /** @type {import('./herdr-queue-fixtures.mjs').Exec} */ execResult = OK) {
+  const host = await openedDecisions(cache, execResult);
+  host.terminalList = JOB_TERMINALS;
+  await selectCard(host, key);
+  return host;
+}
+// Neither form of the card is drawn: no rail row, no release and no count.
+function assertHidden(host, why) {
+  const tree = host.render();
+  assert.deepEqual(rowKeys(tree), [], `${why}: no card of it waits`);
+  assert.deepEqual(drawnNamed(tree, APPROVE), [], `${why}: no release is drawn`);
+  assert.equal(waitingCount(tree), '0 waiting', why);
+}
+
+// new behaviour (card #414, claim 7.1): a release sends exactly the drawn version and question, and is off without one.
+test('ANTI-REGRESSION: Approve and release sends the head, write-up and question drawn, and is off where the proof is missing, of another or unread version or from an older reader', async () => {
+  for (const question of [undefined, jobMarker()]) {
+    const why = question ? 'with its question' : 'a merge alone';
+    const host = await openedAt(releaseCache([markedMerge(), ...(question ? [question] : [])]), question?.key ?? keyOf(5));
+    const tree = host.render();
+    const release = named(tree, APPROVE);
+    assert.ok(!isDisabled(release), `${why}: the release is on`);
+    assert.ok(flatText(paneOf(tree)).includes('Releases only if the job is still at 1111111. Later repairs merge without asking again.'),
+      `${why}: ${flatText(paneOf(tree))}`);
+    // A newer version is saved and drawn after the control he presses was drawn.
+    host.setCache(releaseCache([markedMerge({ ...NEWER_VERSION, version: versionOf(99) }), ...(question ? [jobMarker({ version: NEWER_VERSION })] : [])]));
+    await host.panel.load();
+    const before = ran(host).length;
+    await host.click(release);
+    assert.deepEqual(ran(host).slice(before).filter(({ args }) => args[1] === 'show-first'),
+      [queueCall('show-first', keyOf(5), 'off', terminalList(JOB_TERMINALS), DELIVER_VERSION.head, DELIVER_VERSION.identity,
+        ...(question ? ['t1', menuAskId(1)] : []))], `${why}: the drawn version and question are sent`);
+  }
+
+  const missing = () => markedMerge({ head: undefined, identity: undefined, decisionCard: undefined,
+    missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } });
+  const otherVersion = jobMarker({ version: { head: '7'.repeat(40), identity: DELIVER_VERSION.identity } });
+  const unreadVersion = jobMarker({ version: undefined, versionUnread: 'the job mark is unreadable' });
+  const rows = [
+    { why: 'a merge missing its proof', merge: missing(), words: 'Release needs the saved proof of this version: screenshot unreadable' },
+    { why: 'a question beside a merge missing its proof', merge: missing(), question: jobMarker(),
+      words: 'Release needs the saved proof of this version: screenshot unreadable' },
+    { why: 'a question of another version', merge: markedMerge(), question: otherVersion,
+      words: 'The proof shown is commit 1111111. The job asked about 7777777.' },
+    { why: 'a question whose version was not read', merge: markedMerge(), question: unreadVersion,
+      words: 'The version this question asks about was not read: the job mark is unreadable' },
+    { why: 'a merge from an older reader', merge: markedMerge(), board: {}, words: OLD_READER_LINE },
+    { why: 'a question from an older reader', merge: markedMerge(), question: jobMarker(), board: {}, words: OLD_READER_LINE },
+  ];
+  for (const { why, merge, question, board, words } of rows) {
+    const host = await openedAt(releaseCache([merge, ...(question ? [question] : [])], board), question?.key ?? merge.key);
+    const tree = host.render();
+    assert.deepEqual(pressableNamed(tree, APPROVE), [], `${why}: no release can be pressed`);
+    if (words !== undefined) assert.ok(flatText(paneOf(tree)).includes(words), `${why}: it says ${words}: ${flatText(paneOf(tree))}`);
+    const before = ran(host).length;
+    for (const button of drawnNamed(tree, APPROVE)) await host.click(button);
+    assert.deepEqual(ran(host).slice(before), [], `${why}: nothing runs`);
+  }
+});
+
+// new behaviour (card #414, claim 7.2): each unfinished release says what is known of the marker and the job.
+test('a release that left the marker off without telling its job stays a delivery failure with its cause, and one that put the marker back is a refusal', async () => {
+  const NOT_TOLD = 'the marker is off, but the job was not told';
+  const LEFT_OFF = 'the marker is off: the job changed and GitHub did not put it back';
+  const UNFINISHED = 'the release did not finish; check Show me first on the Board';
+  const PUT_BACK = 'card 5 changed while Show me first was being turned off, so it was put back on: refresh the queue';
+  const ask = `t1/${menuAskId(1)}`;
+  const ends = (code, stdout = '', stderr = '') => () => ({ code, stdout, stderr });
+  const noStatus = () => { throw new Error('the command timed out'); };
+  const rows = [
+    { why: 'exit 6', reply: ends(6, `wake: not answered: ${ask}: it is already answered\n`), cause: NOT_TOLD },
+    { why: 'exit 7', reply: ends(7, '', 'card 5: show-me-first left off\n'), cause: LEFT_OFF },
+    { why: 'exit 8', reply: ends(8, '', 'card 5: show-me-first not confirmed\n'), cause: UNFINISHED },
+    { why: 'no exit status', reply: noStatus, cause: UNFINISHED },
+    { why: 'an unlisted exit', reply: ends(3, '', 'something else\n'), cause: UNFINISHED },
+    { why: 'exit 0 with no wake line', reply: ends(0, 'card 5: show-me-first off\n'), cause: UNFINISHED },
+    { why: 'a marker put back', reply: ends(1, '', `${PUT_BACK}\n`), refusal: `${APPROVE.replace(' Show me first', '')} failed: ${PUT_BACK}` },
+    { why: 'the answer queued', reply: ends(0, `wake: answered ${ask}\n`), receipt: 'Released at 1111111. Answer queued for the job' },
+    { why: 'no question waiting', reply: ends(0, 'wake: none waiting\n'), alone: true, receipt: 'Marker removed; no question of its job was waiting' },
+  ];
+  for (const { why, reply, cause, refusal, receipt, alone } of rows) {
+    const question = alone ? undefined : jobMarker();
+    const host = await openedAt(releaseCache([markedMerge(), ...(question ? [question] : [])]), question?.key ?? keyOf(5),
+      (_program, args) => (args[1] === 'show-first' ? reply() : OK));
+    const release = named(host.render(), APPROVE);
+    const before = ran(host).length;
+    await host.click(release);
+    const after = ran(host).slice(before);
+    assert.deepEqual(after.map(({ args }) => args[1]), ['show-first', 'refresh'], `${why}: the queue is read again after it`);
+    assert.deepEqual(after[1], queueCall('refresh', terminalList(JOB_TERMINALS)), why);
+    const handled = Object.values(host.sharedState[HANDLED_STORE] ?? {});
+    const failures = Object.values(host.sharedState[FAILURES_STORE] ?? {});
+    const tree = host.render();
+    if (cause !== undefined) {
+      assert.deepEqual(failures.map((found) => [found.kind, found.cause, found.repository, Number(found.card), found.terminal]),
+        [['release', cause, '/repos/a', 5, 't1']], `${why}: one failure is kept`);
+      assert.deepEqual(handled, [], `${why}: nothing is handled`);
+      const card = failureCard(tree);
+      assert.ok(flatText(card).includes(cause), `${why}: the failure card says ${cause}: ${flatText(card)}`);
+      assert.deepEqual(buttonsIn(card).map(nameOf).sort(), ['Dismiss', 'Open job tab'], why);
+      continue;
+    }
+    assert.deepEqual(failures, [], `${why}: no failure is kept`);
+    assert.equal(failureCards(tree).length, 0, `${why}: no failure card is drawn`);
+    if (refusal !== undefined) {
+      assert.deepEqual(handled, [], `${why}: nothing is stored`);
+      assert.ok(flatText(tree).includes(refusal), `${why}: it says ${refusal}: ${strings(tree).join(' | ')}`);
+      continue;
+    }
+    assert.deepEqual(handled.map((found) => found.receipt), [receipt], `${why}: the receipt is stored`);
+    await openHandled(host);
+    assert.ok(flatText(host.render()).includes(receipt), `${why}: the receipt is drawn: ${strings(host.render()).join(' | ')}`);
+  }
+});
+
+// new behaviour (card #414, claim 7.3): Request changes keeps the marker, and a question asked with others offers no release.
+test("Request changes sends the note to the job's marker question, runs no show-first and refuses an empty note, and a marker question asked with others keeps its choices and one Send and offers no release", async () => {
+  const question = jobMarker();
+  const host = await openedAt(releaseCache([markedMerge(), question]), question.key);
+  const tree = host.render();
+  const note = boxOf(tree, NOTE_LABEL);
+  assert.ok(strings(tree).includes(NOTE_LABEL), 'the note field shows its name');
+  assert.equal(note.state.placeholder, 'Say what should change');
+  for (const { label } of MARKER_QUESTION.options) assert.deepEqual(drawnNamed(tree, label), [], `${label} is not drawn beside Request changes`);
+  const before = ran(host).length;
+  await host.click(named(tree, REQUEST_CHANGES));
+  assert.deepEqual(ran(host).slice(before), [], 'an empty note runs nothing');
+  assert.ok(flatText(host.render()).includes('Request changes needs a note'), strings(host.render()).join(' | '));
+  host.type(boxOf(host.render(), NOTE_LABEL), 'Make the title shorter');
+  await host.click(named(host.render(), REQUEST_CHANGES));
+  const sent = ran(host).slice(before);
+  assert.deepEqual(sent.filter(({ args }) => args[1] === 'answer-menu'), [queueCall('answer-menu', 't1', menuAskId(1), '--answer', JSON.stringify(
+    { format: 1, askId: menuAskId(1), by: 'panel', answers: { [MARKER_QUESTION.question]: { text: 'Make the title shorter' } } }))],
+  'the note is the typed answer to the marker question');
+  assert.deepEqual(sent.filter(({ args }) => args[1] === 'show-first'), [], 'the marker stays');
+
+  const grouped = jobMarker({ questions: [MARKER_QUESTION, SINGLE_QUESTION] });
+  const several = await openedAt(releaseCache([markedMerge(), grouped]), grouped.key);
+  const shown = several.render();
+  assert.deepEqual(drawnNamed(shown, APPROVE), [], 'a marker question asked with others offers no release');
+  assert.ok(flatText(paneOf(shown)).includes('Release Show me first on the Board'), strings(paneOf(shown)).join(' | '));
+  const choices = ['I removed the marker', 'Park the card', 'Red', 'Blue'].map((label) => `${label} for card 5`);
+  assert.deepEqual(nodesOf(shown, 'toggle').map(labelOf), choices, 'it keeps its choices');
+  assert.equal(drawnNamed(shown, 'Send answers').length, 1, 'and one Send');
+  for (const label of [choices[0], choices[2]]) {
+    const toggle = nodesOf(several.render(), 'toggle').find((found) => labelOf(found) === label);
+    await several.task((cx) => called(toggle, 'on_change').at(-1)[0](true, cx));
+  }
+  const start = ran(several).length;
+  await several.click(named(several.render(), 'Send answers'));
+  const answered = ran(several).slice(start);
+  assert.deepEqual(answered.filter(({ args }) => args[1] === 'answer-menu').map(({ args }) => JSON.parse(args[5]).answers),
+    [{ [MARKER_QUESTION.question]: { choices: ['I removed the marker'] }, [SINGLE_QUESTION.question]: { choices: ['Red'] } }],
+    'every part is answerable');
+  assert.deepEqual(answered.filter(({ args }) => args[1] === 'show-first'), []);
+
+  const aside = await openedAt(releaseCache([markedMerge(), grouped]), grouped.key);
+  const from = ran(aside).length;
+  await aside.click(named(aside.render(), 'Put aside'));
+  assert.deepEqual(ran(aside).slice(from), [], 'putting it aside runs nothing');
+  assertHidden(aside, 'that question put aside');
+});
+
+// new behaviour (card #414, claim 7.4): Put aside only hides, hides the whole card, and holds when the session stops.
+test('Put aside on a Show me first card runs no command, hides both its merge and its question and offers Undo', async () => {
+  for (const question of [undefined, jobMarker()]) {
+    const why = question ? 'a merge with its question' : 'a merge alone';
+    const shown = question ?? markedMerge();
+    const host = await openedAt(releaseCache([markedMerge(), ...(question ? [question] : [])]), shown.key);
+    const before = ran(host).length;
+    await host.click(named(host.render(), 'Put aside'));
+    assertHidden(host, why);
+    await openHandled(host);
+    const receipts = host.render();
+    assert.ok(strings(receipts).includes('Put aside for now'), `${why}: ${strings(receipts).join(' | ')}`);
+    const undo = drawnNamed(receipts, 'Undo');
+    assert.equal(undo.length, 1, `${why}: one Undo is offered`);
+    await host.click(undo[0]);
+    await openWaiting(host);
+    assert.deepEqual(rowKeys(host.render()), [shown.key], `${why}: Undo brings the card back`);
+    assert.deepEqual(ran(host).slice(before), [], `${why}: no command runs`);
+  }
+
+  const question = jobMarker();
+  const host = await openedAt(releaseCache([markedMerge(), question]), question.key);
+  const before = ran(host).length;
+  await host.click(named(host.render(), 'Put aside'));
+  // The question has gone with its terminal, and the merge is unchanged.
+  host.setCache(releaseCache([markedMerge()]));
+  await host.panel.load();
+  assertHidden(host, 'the merge read again without its question');
+  assert.deepEqual(ran(host).slice(before), [], 'no command runs');
+});
+
+// new behaviour (card #414, claim 7.5): the column holds every paragraph of the card in order and says what is not recorded.
+test('the reading column shows what changed, why it waited, the recommendation and the rest of the card, or says which was not recorded', async () => {
+  const CHANGED_TEXT = 'The panel gains a release.';
+  const REST_TEXT = 'The second paragraph explains the risk.';
+  const REASON = 'check; sign-off';
+  const ADVICE = 'Release it after the screenshots.';
+  const [FIRST, SECOND] = ['The opening paragraph.', 'The closing paragraph.'];
+  const rows = [
+    { why: 'a whole card', fields: { changed: CHANGED_TEXT, rest: REST_TEXT, reason: REASON, recommendation: ADVICE },
+      order: ['What changed', CHANGED_TEXT, 'Why it waited', REASON, 'Recommendation', ADVICE, 'Rest of the decision card', REST_TEXT],
+      once: [CHANGED_TEXT, REST_TEXT, REASON, ADVICE], absent: ['Reason not recorded', 'Recommendation not recorded'] },
+    { why: 'a card with no reason and no recommendation', fields: { changed: CHANGED_TEXT, rest: '' },
+      order: ['What changed', CHANGED_TEXT, 'Why it waited', 'Reason not recorded', 'Recommendation', 'Recommendation not recorded'],
+      once: [CHANGED_TEXT], absent: [] },
+    { why: 'a card whose change cannot be separated',
+      fields: { changed: { unread: "card #5's decision card opens with no summary" }, rest: `${FIRST}\n\n${SECOND}`, reason: REASON, recommendation: ADVICE },
+      order: ['Decision card', FIRST, SECOND, 'Why it waited', REASON, 'Recommendation', ADVICE],
+      once: [FIRST, SECOND], absent: ['What changed', 'Rest of the decision card'] },
+  ];
+  // The question form of the whole card: its merge is saved, and it draws the merge's blocks.
+  rows.push({ ...rows[0], why: 'a marker question over its saved merge', question: jobMarker() });
+  for (const { why, fields, order, once, absent, question } of rows) {
+    const decisionCard = [fields.changed, fields.rest].filter((text) => typeof text === 'string' && text !== '').join('\n\n');
+    const host = await selectedScene(question ? [markedMerge({ decisionCard, ...fields }), question]
+      : [queueItem('merge', 5, { ...DELIVER_VERSION, decisionCard, ...fields })], question?.key ?? keyOf(5));
+    const pane = paneOf(host.render());
+    assertInOrder(flowOf(pane), order, why);
+    for (const text of once) assert.equal(flatText(pane).split(text).length - 1, 1, `${why}: ${text} is drawn once`);
+    for (const text of absent) assert.ok(!strings(pane).includes(text), `${why}: ${text} is not drawn`);
+  }
+});
+
+// new behaviour (card #414, claim 7.6): the links show in Decisions and the Inbox only at the address the queue built.
+test('each open or draft pull request is a link on its Decisions card and its Inbox card, and one with no safe address is not', async () => {
+  const PARTIAL = "GitHub's list changed or ended early while it was read";
+  const OTHER_ORIGIN = "its clone's origin is another repository";
+  const open = (number) => ({ number, draft: false });
+  const built = { pullsFrom: 'o/r', pullsAt: 'https://github.com/o/r' };
+  /** @type {{ why: string, pulls: object[], board: object, links: [number, string][], line?: string }[]} */
+  const rows = [
+    { why: 'two on one branch, one a draft', pulls: [open(412), { number: 413, draft: true }], board: built,
+      links: [[412, 'PR #412'], [413, 'PR #413, draft']] },
+    { why: 'a list not read to its end', pulls: [open(412)], board: { ...built, pullsUnread: PARTIAL },
+      links: [[412, 'PR #412']], line: `Pull requests not read: ${PARTIAL}` },
+    { why: 'no safe address', pulls: [open(412)], board: { pullsFrom: 'o/r', pullsAtUnread: OTHER_ORIGIN },
+      links: [], line: `No pull request link: ${OTHER_ORIGIN}` },
+  ];
+  for (const { why, pulls, board, links, line } of rows) {
+    const cache = (items) => releaseCache(items, { releases: true, ...board }, { pulls });
+    const decisions = await openedAt(cache([markedMerge()]), keyOf(5));
+    const ask = jobMarker();
+    const inbox = await inboxScene({ agents: blockedAgents(1), cache: cache([markedMerge()]), printed: () => ({ items: [ask], problems: [] }) });
+    for (const [view, host, cardIn] of /** @type {const} */ ([['Decisions', decisions, paneOf], ['the Inbox', inbox, (tree) => needsCardAt(tree, 't1')]])) {
+      const tree = host.render();
+      const card = cardIn(tree);
+      const found = buttonsIn(card).filter((button) => nameOf(button).startsWith('PR #'));
+      assert.deepEqual(found.map(nameOf), links.map(([, name]) => name), `${why}, ${view}: the links`);
+      if (line !== undefined) {
+        assert.ok(flatText(card).includes(line), `${why}, ${view}: it says ${line}: ${strings(card).join(' | ')}`);
+        if (links.length > 0) assertInOrder(flowOf(card), [links[links.length - 1][1], line], `${why}, ${view}: the cause follows the links`);
+      }
+      const before = ran(host).length;
+      for (const [index, [number]] of links.entries()) {
+        assert.equal(tooltipOf(found[index]), `Open pull request ${number} in the browser`, `${why}, ${view}`);
+        await host.click(found[index]);
+      }
+      assert.deepEqual(host.opened, links.map(([number]) => `https://github.com/o/r/pull/${number}`), `${why}, ${view}: the addresses opened`);
+      assert.deepEqual(ran(host).slice(before), [], `${why}, ${view}: a link runs no command`);
+    }
+  }
+});
+
+// new behaviour (card #414, claim 7.7): a put-aside comes back at a new version or a fresh question, and only then.
+test("a card put aside for now returns when its job's head, write-up or question changes", async () => {
+  const asked = Date.now() - 120_000;
+  const readBegan = Date.now() - 60_000;
+  const first = jobMarker({ askedAt: asked });
+  const later = (askedAt) => jobMarker({ askedAt }, 2);
+  const changed = (fields) => markedMerge({ version: versionOf(99), ...fields });
+  const rows = [
+    { why: 'a new head', put: [markedMerge()], reads: [[[changed({ head: NEWER_VERSION.head })], keyOf(5)]] },
+    { why: 'a new write-up', put: [markedMerge()], reads: [[[changed({ identity: NEWER_VERSION.identity })], keyOf(5)]] },
+    { why: 'a question asked later', put: [markedMerge(), first], reads: [[[markedMerge(), later(asked + 30_000)], later(0).key]] },
+    { why: 'a question asked after the read of a merge put aside alone', put: [markedMerge()], readStartedAt: readBegan,
+      reads: [[[markedMerge(), later(readBegan + 1_000)], later(0).key]] },
+    { why: 'another question with no readable time', put: [markedMerge(), first], reads: [[[markedMerge(), later('abc')], later(0).key]] },
+    { why: 'a merge put aside alone from a saved queue with no readStartedAt', put: [markedMerge()],
+      reads: [[[markedMerge()], null], [[markedMerge(), later(asked)], later(0).key]] },
+    { why: 'the same version and question read again', put: [markedMerge(), first], reads: [[[markedMerge(), first], null]] },
+  ];
+  for (const { why, put, readStartedAt, reads } of rows) {
+    const began = readStartedAt === undefined ? {} : { readStartedAt: new Date(readStartedAt).toISOString() };
+    const shown = put.at(-1);
+    const host = await openedAt({ ...releaseCache(put), ...began }, shown.key);
+    const before = ran(host).length;
+    await host.click(named(host.render(), 'Put aside'));
+    assertHidden(host, `${why}, as put aside`);
+    for (const [items, returned] of reads) {
+      host.setCache(releaseCache(items));
+      await host.panel.load();
+      if (returned === null) assertHidden(host, why);
+      else {
+        assert.deepEqual(rowKeys(host.render()), [returned], `${why}: the card waits again`);
+        assert.equal(waitingCount(host.render()), '1 waiting', why);
+      }
+    }
+    assert.deepEqual(ran(host).slice(before), [], `${why}: no command runs`);
+  }
 });
