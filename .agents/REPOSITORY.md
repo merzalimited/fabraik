@@ -59,8 +59,8 @@ location `docs/releases/`, take the pull request route, as
 route `release-notes`: one primary pass. There is no turn-end gate. The local commit gate records canonical
 fingerprints. Here installed copies are not tracked, except the ten files `scripts/gates/pointers.test.mjs` names:
 stage the authored sources under `src/`, with the root copy of any of the ten whose source changes, and no other
-installed copy. Where [shared-files](../src/.agents/skills/shared-files/SKILL.md#canonical-recording) says to stage installed
-copies, this rule takes their place; its commit order and recovery still apply.
+installed copy. [shared-files](../src/.agents/skills/shared-files/SKILL.md#canonical-recording) owns the commit order
+and recovery.
 
 At install an existing shared file must be identical, including when a stopped install is finished. Release updates
 verify the trusted previous release before replacing or removing shared files. Customer-owned files stay intact except for the bounded Codex configuration merge, exact stock index-row retirement and writing an absent lane policy in [the ownership table](../docs/INSTALL-INIT-REFERENCE.md#what-it-writes).

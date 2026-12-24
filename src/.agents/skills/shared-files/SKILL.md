@@ -9,25 +9,25 @@ This skill owns what is shared, where it is authored and how it reaches another 
 [Shared workflow adoption](#shared-workflow-adoption); how shared files are fingerprinted, pinned and kept; and what a
 repository needs before it runs the workflow.
 
-**How shared files are kept.** The manifest's `canonical` repository authors each shared file under `src/` and keeps an
-installed copy at its root with its fingerprint in the same commit; a test in its suite refuses a difference. That root
-is also the copy every install reads, so in a tree whose `src/` holds the source of every shared file the contract test
-requires every manifest entry at the root, whatever its settings file leaves out. [Canonical
-recording](#canonical-recording) below owns how that fingerprint is recorded. Each adopter holds a copy pinned at the
-named release it installed or last updated to, and a release update records that release in the adopter's manifest. A
-shared file edited without its manifest hash following fails the contract test. Shared files are real files, never
-symlinks, since a symlink reaches a Windows checkout as plain text: a skill lives in `.agents/skills/` and is copied
-whole to `.claude/skills/`, and each hook directory carries its own `.gitattributes` so hooks keep LF endings wherever
-line endings are converted; the contract test fails on a symlink, a copy that differs from its source, or a missing
-rule. A git hook's run permission is its committed file mode. For upstream pins and licences, see
-[Vendored skills and libraries](#vendored-skills-and-libraries).
+**How shared files are kept.** The manifest's `canonical` repository authors and tracks each shared file under `src/`,
+with its fingerprint in the same commit, and every install and release reads it there. Its root keeps an installed copy
+of only the ten files its own `.agents/REPOSITORY.md` points to, and a test in its suite refuses any other. The contract
+test runs there in a complete installed layout composed from `src/` and requires every manifest entry in it, whatever
+the settings file leaves out. [Canonical recording](#canonical-recording) below owns how that fingerprint is recorded.
+Each adopter holds a copy pinned at the named release it installed or last updated to, and a release update records that
+release in the adopter's manifest. A shared file edited without its manifest hash following fails the contract test.
+Shared files are real files, never symlinks, since a symlink reaches a Windows checkout as plain text: a skill lives in
+`.agents/skills/` and is copied whole to `.claude/skills/`, and each hook directory carries its own `.gitattributes` so
+hooks keep LF endings wherever line endings are converted; the contract test fails on a symlink, a copy that differs
+from its source, or a missing rule. A git hook's run permission is its committed file mode. For upstream pins and
+licences, see [Vendored skills and libraries](#vendored-skills-and-libraries).
 
 ## Vendored skills and libraries
 
-Some skills come whole from other repositories. Each upstream repository has its own folder under `.agents/upstream/`,
-a verbatim copy kept with its licence. The canonical repository copies each installed skill whole from that folder. So
-you invoke a vendored skill by the same name, and reach it by the same path, as a first-party one. Fifteen skills
-come from upstream this way.
+Some skills come whole from other repositories. Each upstream repository has its own folder under `.agents/upstream/`, a
+verbatim copy kept with its licence. The canonical repository keeps that folder under `src/` and copies each such skill
+whole from it to the skill's source there, never to an installed path. So you invoke a vendored skill by the same name,
+and reach it by the same path, as a first-party one. Fifteen skills come from upstream this way.
 
 | Upstream repository | Commit | What it supplies | Kept in |
 |---|---|---|---|
@@ -36,7 +36,8 @@ come from upstream this way.
 | anthropics/knowledge-work-plugins | 2d6f7e22dd25593f0f748010430ef86f19659735 | `accessibility-review`, from its `design/skills/accessibility-review/` folder, with the licence from that repository's root `LICENSE` | `.agents/upstream/anthropics-knowledge-work-plugins/` |
 | squirrelchat/smol-toml, version 1.9.1 from its npm package | None: taken from the package | The TOML parser's CommonJS build, `dist/index.cjs`, with its BSD-3-Clause `LICENSE`. The closeout cleanup helper loads it to read Codex's settings | `.agents/upstream/squirrelchat-smol-toml/` |
 
-Nobody edits a vendored copy. An upgrade replaces the upstream folder and every copy of it whole.
+Nobody edits a vendored copy. An upgrade replaces the upstream folder and each source copied from it whole, all under
+`src/`.
 
 `create-verification-skill` is not vendored: it is first-party text adapted from pstack at the commit its credit line names, and it keeps that upstream's MIT licence in its own `LICENSE`.
 
@@ -63,34 +64,40 @@ and applied on the owner's decision.
 
 ## Canonical recording
 
-Where the canonical repository's local profile names an automatic recording gate, stage the authored sources and
-all corresponding installed copies, including both skill paths, together. The coordinating session then commits
-the green slice before fingerprint-dependent convergence checks. The gate reads the active commit index, validates
-source/copy bytes and modes for whole files and shared-region contents for region entries, and records their
-fingerprints in the manifest in that same index and in the working tree. It stages only the manifest; copying and staging sources and installed
-files remain the session's work. An unchanged manifest is left byte for byte as it is. This gate is a canonical-local
-seam, not a shared file supplied to adopters; another canonical repository follows its own local profile.
+Where the canonical repository's local profile, `.agents/REPOSITORY.md`, names an automatic recording gate, stage the
+authored sources and only the retained root copies that profile says to stage with them. One source serves both
+installed skill paths. The coordinating session then commits the green slice before fingerprint-dependent convergence
+checks. The gate reads the active commit index, requires the source of every manifest entry there, refuses a retained
+root copy that differs from its source in bytes or mode, comparing only the shared region for a region entry, and
+records the sources' fingerprints in the manifest in that same index and in the working tree. It stages only the
+manifest; staging the sources and any retained root copy remains the session's work. An unchanged manifest is left byte
+for byte as it is. This gate is a canonical-local seam, not a shared file supplied to adopters; another canonical
+repository follows its own local profile.
 
 Ordinary commits, `git commit -a`, path-only commits and a caller-selected `GIT_INDEX_FILE` use the index Git will
 commit. An alternate index leaves the other index untouched. After a path-only or caller-selected-index commit,
 inspect the retained manifest staging in the normal index before continuing: Git may retain different manifest
 staging there. A later normal commit revalidates and recomputes its own fingerprints.
 
-A refusal names its cause. Repair mismatched source/copy staging, missing membership, hidden index flags or existing
-integrity failures before retrying; preserve unstaged manifest edits and stage or restore that manifest deliberately.
-The destination must be a single-link regular manifest under unlinked directories. A write failure reports which
-effects completed, so inspect the active index and working manifest and preserve user edits before staging or
-restoring and retrying; a refusal after a write is not a rollback promise.
+A refusal names its cause. Repair a retained root copy that differs from its source, a missing source or membership,
+hidden index flags or existing integrity failures before retrying; preserve unstaged manifest edits and stage or restore
+that manifest deliberately. The destination must be a single-link regular manifest under unlinked directories. A write
+failure reports which effects completed, so inspect the active index and working manifest and preserve user edits before
+staging or restoring and retrying; a refusal after a write is not a rollback promise.
 
-After history replay (rebase or cherry-pick) or resolving a manifest conflict, verify the intended source/copy
-bytes and modes and fingerprint integrity; if recording did not run and fingerprints are stale, use the explicit
-recovery below and stage the resulting manifest with the intended copies before continuing or committing.
+After history replay (rebase or cherry-pick) or resolving a manifest conflict, verify the intended source bytes and
+modes, any retained root copy and fingerprint integrity; if recording did not run and fingerprints are stale, use the
+explicit recovery below and stage the resulting manifest with the sources and any retained root copy before continuing
+or committing. A replay that already committed a stale fingerprint is done again from the commit before it, recording
+the fingerprint while the source change is staged; [the pull request
+route](../resume/references/deliver.md#the-pull-request-route) gives the steps for a rebase.
 
-In the canonical repository, the recording command its Conventions table's `generated artifacts` row names remains explicit canonical recovery after the cause has been diagnosed and
-repaired, and the recording route for a canonical repository whose local profile supplies no automatic gate. Verify
-the intended source/copy bytes and modes first, then stage the resulting manifest with them. Its canonical-origin check remains in force. In an adopter, restore local shared drift and apply the release
-that carries the change with a release update; use `--render` for named seat settings as below. Neither route blesses
-a local shared edit by refreshing canonical fingerprints.
+In the canonical repository, the recording command its Conventions table's `generated artifacts` row names remains
+explicit canonical recovery after the cause has been diagnosed and repaired, and the recording route for a canonical
+repository whose local profile supplies no automatic gate. Verify the intended source bytes and modes and any retained
+root copy first, then stage the resulting manifest with them. Its canonical-origin check remains in force. In an
+adopter, restore local shared drift and apply the release that carries the change with a release update; use `--render`
+for named seat settings as below. Neither route blesses a local shared edit by refreshing canonical fingerprints.
 
 ## Repository settings and requirements
 
@@ -129,17 +136,16 @@ answers.
 **How a repository names its runtimes.** The same settings file may carry `runtimes`, a list naming `claude`, `codex` or
 both; without it the repository runs both. Everything shared under `.claude/`, and `CLAUDE.md`, belongs to Claude Code;
 everything under `.codex/` to Codex; `scripts/lib/runtimes.mjs` names the few scripts tied to each; every other shared
-file belongs to every install. An install and a release update write only the named runtimes' files and keep every
-entry in the manifest. The contract test requires each path of a runtime the file leaves out to hold
-nothing and refuses anything found there, and the agent check reads only the named runtimes' seats, comparing the
-first-party charter bodies only where both run, with backticked `/name` versus `$name` skill invocations the only
-allowed body differences and runtime metadata validated separately. The commit guard reads staged installed seats and their
-matching staged validator using staged runtime settings; canonical `src/` seat checks use the matching staged source
-validator and always require both runtimes. Repair a charter mismatch by editing both canonical source charters
-together and regenerating their installed copies before staging; a consumer receives that repair through a release
-update. The runtimes are chosen at install and changed later by a release update, to the installed release or a newer one,
-run with the changed value left uncommitted: it writes the files of a runtime the value adds and removes those of one it
-drops, under the same proof as any other write or removal.
+file belongs to every install. An install and a release update write only the named runtimes' files and keep every entry
+in the manifest. The contract test requires each path of a runtime the file leaves out to hold nothing and refuses
+anything found there, and the agent check reads only the named runtimes' seats, comparing the first-party charter bodies
+only where both run, with backticked `/name` versus `$name` skill invocations the only allowed body differences and
+runtime metadata validated separately. The commit guard reads staged installed seats and their matching staged validator
+using staged runtime settings; canonical `src/` seat checks use the matching staged source validator and always require
+both runtimes. Repair a charter mismatch by editing both canonical source charters and staging them together; a consumer
+receives that repair through a release update. The runtimes are chosen at install and changed later by a release update,
+to the installed release or a newer one, run with the changed value left uncommitted: it writes the files of a runtime
+the value adds and removes those of one it drops, under the same proof as any other write or removal.
 
 **How a repository turns the external review add-on on or off.** The same settings file may carry `greptile`, `true` or
 `false`; without it, as with `false`, the add-on is off. The add-on is an outside review of a `sign-off` tier change,
