@@ -695,10 +695,10 @@ test('ANTI-REGRESSION: no suite job or suite step masks a failure with continue-
   }
 });
 
-test('the quality job selects Node 26.13.1', () => {
+test('the quality job selects Node 26.15.1', () => {
   for (const name of QUALITY_SHARDS) {
     const node = job(name).steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
-    assert.equal(node.with['node-version'], '26.13.1', name);
+    assert.equal(node.with['node-version'], '26.15.1', name);
   }
 });
 
@@ -779,7 +779,7 @@ test('quality runs package.json test:scripts in exactly two native shards with p
     assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
     assert.deepEqual(lane.steps.slice(0, 5), [
       { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-tags': true, 'persist-credentials': false } },
-      { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+      { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.15.1' } },
       { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs' },
       { run: 'node scripts/gates/candidate.mjs here' },
       { run: 'npm ci' },
@@ -1240,7 +1240,7 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   // The trial step's script is executed by the docs_check trial test, so only its type is pinned here.
   assert.deepEqual(docsCheck.steps.map((step) => (step.name === TRIAL_STEP ? { ...step, run: typeof step.run } : step)), [
     { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-depth': 0, 'persist-credentials': false } },
-    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.13.1' } },
+    { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.15.1' } },
     { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
     { run: 'npm run tree:lint:docs' },
@@ -2243,7 +2243,7 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
     assert.equal(checkout.uses, 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1');
     assert.equal(checkout.with['persist-credentials'], false);
     assert.equal(node.uses, 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38');
-    assert.equal(node.with['node-version'], '26.13.1');
+    assert.equal(node.with['node-version'], '26.15.1');
     assert.deepEqual(compose, { run: 'node scripts/gates/candidate.mjs here' }, name);
     // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
     assert.deepEqual(installedSuite, INSTALLED_SUITE, name);

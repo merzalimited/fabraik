@@ -1024,7 +1024,7 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
   const LOGIN = 'gh api user --jq .login --hostname github.com';
   // A JSON parse error quotes only the first ten characters, so they hold the control character and a word no credential redaction removes.
   const HOSTILE = '\u001bwire-leak ghp_fixture';
-  const NODE = 'v26.13.1\n';
+  const NODE = 'v26.15.1\n';
   const listed = { name: 'enrolled', path: CLONE, repository: `${ENROLLED_OWNER}/enrolled`, repositoryId: 'R_enrolled',
     board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true };
   const { repositoryId: _id, ...unidentified } = listed;
@@ -1090,8 +1090,8 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     ['a machine that is not connected', 'machine', { machines: [{ ...WORKER_MACHINE, state: 'needs_login' }] }],
     ['no Claude Code', 'claude', { replies: { 'claude --version': hcRun('', 1, HOSTILE) } }],
     ['Git 2.44', 'git', { replies: { 'git --version': workerReply('git version 2.44.4\n') } }],
-    ['Node.js 26.13.0', 'node', { replies: { 'node --version': workerReply('v26.13.0\n') } }],
-    ['a prerelease of the lowest Node.js', 'node', { replies: { 'node --version': workerReply('v26.13.1-pre\n') } }],
+    ['Node.js 26.15.0', 'node', { replies: { 'node --version': workerReply('v26.15.0\n') } }],
+    ['a prerelease of the lowest Node.js', 'node', { replies: { 'node --version': workerReply('v26.15.1-pre\n') } }],
     ['a release candidate of the lowest Git', 'git', { replies: { 'git --version': workerReply('git version 2.45.0.rc1\n') } }],
     ['a version reply that names no version', 'node', { replies: { 'node --version': workerReply(HOSTILE) } }],
     // Each of these replies carries an acceptable version, so only the named field can refuse it.
