@@ -794,6 +794,18 @@ test('a Decisions card shows when its agent asked it, as a clock time, with the 
   }
 });
 
+// existing behaviour (card #414): the Inbox's card gives the same clock time, with the date when the ask was not today.
+test('the Inbox shows when an agent asked, as a clock time, with the date when that was not today', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  const today = waitingMenu(1, { askedAt: new Date(2026, 10, 19, 14, 2).getTime() });
+  const earlier = waitingMenu(2, { askedAt: new Date(2026, 10, 18, 14, 2).getTime() });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2)], printed: () => ({ items: [today, earlier], problems: [] }) });
+  const tree = host.render();
+  const waitedOf = (ask) => strings(cardOf(tree, ask.key)).find((line) => line.startsWith('waiting since'));
+  assert.equal(waitedOf(today), 'waiting since 14:02', 'a menu asked today shows its clock time');
+  assert.equal(waitedOf(earlier), 'waiting since 18 Nov, 14:02', 'a menu asked on another day shows its date and time');
+});
+
 test('a Decisions card that no agent ask times says its wait time is not recorded', async () => {
   const items = [queueItem('merge', 5), queueItem('question', 6), queueItem('usage-limit', 11), queueItem('suggested', 8), queueItem('failure', 10)];
   // Each card in turn, as the detail pane draws it once selected.
