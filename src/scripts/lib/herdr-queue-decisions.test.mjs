@@ -825,7 +825,7 @@ test('a waiting menu whose ask time is not a past time says its wait time is unr
 
 test("a deliver menu shows the decision card of the merge of its own repository and numeric card, or says why it shows none", async () => {
   const mergeA = queueItem('merge', 5, { decisionCard: 'Ship card 5 of a.' });
-  const mergeB = inRepository('b', 'merge', 5, { decisionCard: 'Ship card 5 of b.' });
+  const mergeB = inRepository('b', 'merge', 5, { decisionCard: 'Ship card 5 of b.', changed: 'Ship card 5 of b.', rest: '' });
   const menuB = waitingMenu(1, { repository: '/repos/b' });
 
   // The merge of the menu's own repository and numeric card, never one of another repository with the same number.
@@ -2845,6 +2845,11 @@ test('the Decisions detail pane draws the selected card with its title at 17 and
     const column = around.get(nodeWithId(drawn, `fabraik-queue-${name}:${keyOf(5)}`));
     assert.ok(called(column, 'overflow_hidden').length > 0, `the ${name} column clips`);
   }
+  // card #414, security recheck 8, N1 (new behaviour): the row scrolls at the window's width, so the rail shrinks first.
+  // The kit's `overflow_x_scrollbar()` lays its content at its own width, where nothing shrinks.
+  const columns = nodeWithId(drawn, 'fabraik-queue-columns');
+  assert.deepEqual([called(columns, 'overflow_x_scroll').length, called(columns, 'overflow_x_scrollbar').length], [1, 0],
+    'the rail shrinks before the three columns scroll sideways');
 
   for (const [title, card, kind, role] of [[titles[0], 5, 'Merge awaiting your yes', 'ansi2'], [titles[1], 6, 'Blocking question', 'ansi5']]) {
     const tree = host.render();
@@ -3157,7 +3162,7 @@ test("while a review question's refresh runs, the Inbox says it is reading and h
 
 test("once a review question's refresh ends, the Inbox and Decisions draw the same decision card and ordered screenshots from the one saved queue", async () => {
   const ask = deliverAsk();
-  const saved = panelCache([reviewMerge()]);
+  const saved = panelCache([reviewMerge({ changed: 'Ship the marker panel.', rest: '' })]);
   const { host, reads, arrive } = await heldInbox();
   const arrival = arrive(ask);
   await reads.reached(1);
@@ -4217,12 +4222,18 @@ test('a release that left the marker off without telling its job stays a deliver
     // card #414, claim K4 (new behaviour): project b's card names the failure's own worktree.
     { why: 'a saved terminal in a worktree two cards name', saved: 't1', folders: { t1: '/jobs/a-5' }, other: '/jobs/a-5', to: null },
     { why: 'another terminal in a worktree two cards name', saved: 't1', folders: { t2: '/jobs/a-5' }, other: '/jobs/a-5', to: null },
-    // card #414, claim K4 (existing behaviour): the terminal ties to the card listed first, so the failure's own card has no
+    // card #414, claim K4 (new behaviour): the terminal ties to the card listed first, so the failure's own card has no
     // tied terminal.
     { why: "another terminal in a worktree two cards name, the other project's board listed first", saved: 't1',
       folders: { t2: '/jobs/a-5' }, other: '/jobs/a-5', otherFirst: true, to: null },
+    // card #414, security recheck 8, P3 (existing behaviour): the terminal listed first, also the saved one, is less urgent.
+    { why: "two terminals that are only this card's, the more urgent listed second", saved: 't1',
+      folders: { t1: '/jobs/a-5', t2: '/jobs/a-5' }, states: { t1: 'working', t2: 'blocked' }, to: 't2' },
+    // card #414, security recheck 8, P3 (new behaviour): project b's worktree is inside the failure's own, so t1 lies in both.
+    { why: "a blocked terminal two cards share beside a working one that is only this card's", saved: 't1',
+      folders: { t1: '/jobs/a-5/sub', t2: '/jobs/a-5' }, states: { t1: 'blocked', t2: 'working' }, other: '/jobs/a-5/sub', to: 't2' },
   ];
-  for (const { why, saved, folders, other = '/jobs/b-6', otherFirst = false, to } of tabRows) {
+  for (const { why, saved, folders, states = { t1: 'working', t2: 'working' }, other = '/jobs/b-6', otherFirst = false, to } of tabRows) {
     const cache = releaseCache([markedMerge()], { releases: true }, { worktree: '/jobs/a-5' });
     const otherBoard = boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: other })], { moves: true, places: true });
     if (otherFirst) cache.boards.unshift(otherBoard);
@@ -4230,7 +4241,8 @@ test('a release that left the marker off without telling its job stays a deliver
     const host = await openedDecisions(cache, OK, { [FAILURES_STORE]: failureRecord(NOT_TOLD,
       { at: new Date().toISOString(), terminal: saved }) });
     host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)];
-    host.terminalList = ['t1', 't2'].map((address) => ({ ...jobTerminal(address), cwd: folders[address] }));
+    host.terminalList = ['t1', 't2'].map((address) => ({ ...jobTerminal(address), cwd: folders[address],
+      report: { state: states[address], app: 'claude-code' } }));
     const card = failureCard(host.render());
     const open = named(card, 'Open job tab');
     assert.equal(isDisabled(open), to === null, `${why}: whether it is on`);
@@ -4241,6 +4253,24 @@ test('a release that left the marker off without telling its job stays a deliver
       `${why}: the pane selected`);
     assert.deepEqual(ran(host).slice(before), [], `${why}: no command runs`);
   }
+
+  // card #414, security recheck 8, P1 (new behaviour): the press finds the session again. A second board names the worktree
+  // after the button was drawn on and before it is pressed, with no drawing between.
+  const late = await openedDecisions(releaseCache([markedMerge()], { releases: true }, { worktree: '/jobs/a-5' }), OK,
+    { [FAILURES_STORE]: failureRecord(NOT_TOLD, { at: new Date().toISOString(), terminal: 't1' }) });
+  late.agentList = [herdrAgent('t1', 'blocked', 1)];
+  late.terminalList = [{ ...jobTerminal('t1'), cwd: '/jobs/a-5' }];
+  const drawnOn = named(failureCard(late.render()), 'Open job tab');
+  assert.ok(!isDisabled(drawnOn), 'the button is drawn on');
+  late.panel.state.cache.boards.push(boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: '/jobs/a-5' })], { moves: true, places: true }));
+  const notified = late.notified;
+  await late.click(drawnOn);
+  assert.deepEqual({ selected: late.runs, closed: late.closedOverlays }, { selected: [], closed: [] },
+    'a press whose terminal two cards now hold selects nothing and leaves the view open');
+  assert.ok(late.notified > notified, 'and asks for the card to be drawn again');
+  const redrawn = failureCard(late.render());
+  assert.ok(isDisabled(named(redrawn, 'Open job tab')), 'the button is then off');
+  assert.ok(strings(redrawn).includes(NO_TAB), `beside its line: ${strings(redrawn).join(' | ')}`);
 
   // card #414, slice 7 repair, C3 as above: the failure with no terminal, then the receipts.
   const alone = await pressed(saying(ends(8, '', 'card 5: show-me-first not confirmed\n')), null);
@@ -4470,6 +4500,31 @@ test('the reading column shows what changed, why it waited, the recommendation a
     assertInOrder(flowOf(pane), order, why);
     for (const text of once) assert.equal(flatText(pane).split(text).length - 1, 1, `${why}: ${text} is drawn once`);
     for (const text of absent) assert.ok(!strings(pane).includes(text), `${why}: ${text} is not drawn`);
+  }
+
+  // card #414, security recheck 8, P2: a part the reader gave as text is formatted (existing behaviour); a card that cannot
+  // be split is drawn whole as written, whatever it holds (new behaviour).
+  const PLAIN = 'Shown as written, without formatting or links.';
+  const FETCHING = [CHANGED_TEXT, '', '![shot](https://example.com/x.png)', '<img src="https://example.com/x.png">'];
+  const LINKED = [CHANGED_TEXT, '', 'See [the notes](https://example.com/notes).'];
+  const drawnMerge = async (fields) => (await selectedScene([queueItem('merge', 5, { ...DELIVER_VERSION, ...fields })], keyOf(5))).render();
+  const splitCard = await drawnMerge({ changed: CHANGED_TEXT, rest: REST_TEXT, decisionCard: `${CHANGED_TEXT}\n\n${REST_TEXT}` });
+  assert.deepEqual(decisionCards(splitCard), [CHANGED_TEXT, REST_TEXT], "a split card's text parts are Markdown views");
+  assert.ok(!strings(splitCard).includes(PLAIN), 'and carry no note');
+  const unreadChange = await drawnMerge({ changed: { unread: "card #5's decision card opens with no summary" }, rest: REST_TEXT, decisionCard: REST_TEXT });
+  assert.deepEqual(decisionCards(unreadChange), [REST_TEXT], 'the text rest beside an unread change is a Markdown view');
+  assert.ok(!strings(unreadChange).includes(PLAIN), 'and carries no note');
+  for (const [why, parts, lines] of /** @type {[string, object, string[]][]} */ ([
+    ['a text change and no rest', { changed: CHANGED_TEXT }, FETCHING],
+    ['a null change and a text rest', { changed: null, rest: SECOND }, FETCHING],
+    ['a card with a link and neither an image nor HTML', { changed: CHANGED_TEXT }, LINKED],
+  ])) {
+    const tree = await drawnMerge({ ...parts, decisionCard: lines.join('\n') });
+    const flow = flowOf(paneOf(tree));
+    assert.deepEqual(flow.slice(flow.indexOf('Decision card'), flow.indexOf('Why it waited')), ['Decision card', PLAIN, ...lines],
+      `${why}: every line of the card is drawn as written under the note`);
+    assert.equal(flow.filter((text) => text === PLAIN).length, 1, `${why}: the note is drawn once`);
+    assert.deepEqual(decisionCards(tree), [], `${why}: no Markdown view holds the card`);
   }
 });
 

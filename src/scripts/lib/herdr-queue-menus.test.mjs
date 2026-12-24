@@ -942,7 +942,8 @@ test('an ask whose card is not a positive whole number as text is a problem line
     const repository = temporaryFolder(t, 'herdr-queue-repo-');
     const { home, cache } = releasedHome(t, [repository]);
     const id = writeAsk(home, 't1', 1, { fields: { repository, card } });
-    const merge = { card: 857, title: 'a857', category: 'merge', decisionCard: 'Ship card 857.', visual: 'none', version: 'e'.repeat(64) };
+    const merge = { card: 857, title: 'a857', category: 'merge', decisionCard: 'Ship card 857.', changed: 'Ship card 857.', rest: '',
+      visual: 'none', version: 'e'.repeat(64) };
 
     await refresh({ home, runCollector: () => collectorDocument({ items: [merge] }), terminals: blockedAt('t1') });
     const queue = cache();
