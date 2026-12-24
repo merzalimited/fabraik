@@ -566,10 +566,10 @@ reference reads this table on the new base. The `.agents/factory-manifest.json` 
 delivery reference's "Generated manifest overlap" owns the others, and the carry runs no command. The row's command
 records changed sources for a commit. The checks that prove a rebased head's fingerprints are
 `every manifest entry matches the file on disk` in `src/scripts/lib/workflow-contract.test.mjs`, which
-`npm run test:scripts` runs on every rebased head, and, in the hosted `test` check on `suites=full`, that test again and
-`scripts/gates/candidate.test.mjs`. `suites=inert` and `suites=notes` skip both: the lane engine admits there neither the
-manifest nor an installed path it lists, and `.agents/lane-policy.json` names no place under `src/`, so the change leaves
-every fingerprint and source as its comparison base holds them.
+`npm run test:scripts` runs, and, in the hosted `test` check on `suites=full`, that test again and
+`scripts/gates/candidate.test.mjs`. Lane routes `inert` and `release-notes` can skip these checks, locally and hosted:
+the lane engine admits there neither the manifest nor an installed path it lists, and `.agents/lane-policy.json` names
+no place under `src/`, so the change leaves every fingerprint and source as its comparison base holds them.
 
 | Generated file | Rebuild command |
 |---|---|
