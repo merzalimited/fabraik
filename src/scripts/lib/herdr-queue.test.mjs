@@ -3328,6 +3328,7 @@ test('queue proof runs only in a listed repository, refuses any other argument s
     ['more lines shown than there are', { ...document, diff: { ...part, shown: 3 } }, 'diff'],
     ['an empty unread', { ...document, receipts: { unread: '' } }, 'receipts'],
     ['both unread and text', { ...document, diff: { ...cut, ...unread } }, 'diff'],
+    ['a text that is a number', { ...document, diff: { ...cut, text: 5 } }, 'diff'],
   ])) {
     reading(reply);
     const refused = queue('proof', key, head, identity);

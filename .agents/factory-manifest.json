@@ -1485,7 +1485,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "60fa5ce78d7140fa5241947e403689c666121f0cb9b7e6e29319369305bfe6fd"
+      "sha256": "4974069bb3ec87ddd2f401be2c10bb0bf6dcce23472f7eb22594c9832ef60d7d"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1869,7 +1869,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "d0b47867dadd6b497c87c90a4e4f1d1dba19704657f3ab525ccd98ecb60c9be5"
+      "sha256": "c35c2b6fa8f34773ada100db65dea47367730e2e10bd376e5ed1464cefc87a98"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

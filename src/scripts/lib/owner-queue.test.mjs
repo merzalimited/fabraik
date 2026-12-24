@@ -7,7 +7,7 @@
 
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
@@ -38,7 +38,7 @@ function copyOwnerQueueToolkit(config = GITHUB_TEST_CONFIG) {
 
 const toolkit = copyOwnerQueueToolkit();
 after(() => toolkit.cleanup());
-const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo } = await toolkit.load('lib/owner-queue.mjs');
+const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, undo, versionProof } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
   boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, pullsPage, walkedIssue,
@@ -6580,7 +6580,33 @@ test('the proof read gives the test receipts and the diff of the version named, 
   const { diff } = await printed(linked, save(linked, body));
   assert.ok(diff.text?.split('\n').includes(gitlinkLine), diff.text);
   assert.deepEqual(diff, partOf(diffLines(worktree, base, linked)));
+  realGit(clone, 'config', 'diff.submodule', 'log');
+  // The plant is live: the same diff without `--submodule=short` leaves the line out.
+  assert.ok(!realGit(worktree, '--no-replace-objects', 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff', '--no-textconv',
+    '--ignore-submodules=none', base, linked).split('\n').includes(gitlinkLine));
+  assert.deepEqual((await printed(linked, save(linked, body))).diff, partOf(diffLines(worktree, base, linked)), 'the short gitlink form');
+  realGit(clone, 'config', '--unset', 'diff.submodule');
   realGit(worktree, 'reset', '-q', '--hard', head);
+
+  // A replace ref on the head commit, which a diff that reads replacement objects shows in its place.
+  assert.equal(save(head, body), identity);
+  writeFileSync(join(worktree, 'notes.txt'), 'replaced note\n');
+  realGit(worktree, 'add', 'notes.txt');
+  const otherTree = realGit(worktree, 'write-tree');
+  realGit(worktree, 'reset', '-q', '--hard', head);
+  realGit(clone, 'replace', head, realGit(clone, 'commit-tree', otherTree, '-p', base, '-m', 'replacement'));
+  assert.ok(realGit(worktree, 'diff', base, head).includes('+replaced note'), 'the plant is live');
+  assert.deepEqual((await printed(head, identity)).diff, partOf(patch), 'a replaced head');
+  realGit(clone, 'replace', '-d', head);
+
+  // A replace ref on main's side that would make the head itself the merge base.
+  const main = realGit(clone, 'commit-tree', `${base}^{tree}`, '-p', base, '-m', 'main moved on');
+  realGit(clone, 'update-ref', 'refs/remotes/origin/main', main);
+  realGit(clone, 'replace', main, realGit(clone, 'commit-tree', `${base}^{tree}`, '-p', head, '-m', 'replacement'));
+  assert.equal(realGit(worktree, 'merge-base', '--all', 'refs/remotes/origin/main', head), head, 'the plant is live');
+  assert.deepEqual((await printed(head, identity)).diff, partOf(patch), 'a replaced commit of main');
+  realGit(clone, 'replace', '-d', main);
+  realGit(clone, 'update-ref', 'refs/remotes/origin/main', base);
 
   const refused = async (name, at, named) => {
     const done = await proof(at, named);
@@ -6597,6 +6623,9 @@ test('the proof read gives the test receipts and the diff of the version named, 
   const unreceipted = save(head, writeUp('Card 27 is proven.', 'No visual change.', ''));
   assert.deepEqual(await printed(head, unreceipted),
     { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: partOf(patch) });
+  const emptied = save(head, receiptedWriteUp([]));
+  assert.deepEqual(await printed(head, emptied),
+    { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: partOf(patch) }, 'an empty receipts block');
 
   const noCommonCommit = { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'its branch and main have no single common commit' } };
   // A commit of the empty tree with no parent, which shares no history with job/27.
@@ -6710,6 +6739,18 @@ test('a diff over the limit is cut and counts all its lines', async (t) => {
   assert.ok(receiptsShown > 1500 && receiptsShown < receipts.length, 'receipts have a byte limit and no line limit');
   assert.deepEqual((await printed(wide, receiptedWriteUp(receipts))).receipts, partOf(receipts, receiptsShown), 'the receipts byte limit');
 
+  // 199 lines of 1023 bytes, one of 1024 and the 199 newlines between them are 200 KB to the byte.
+  const exact = [...Array.from({ length: 199 }, () => 'r'.repeat(1023)), 's'.repeat(1024)];
+  assert.equal(Buffer.byteLength(exact.join('\n')), 200 * 1024);
+  assert.deepEqual((await printed(wide, receiptedWriteUp(exact))).receipts, partOf(exact), 'exactly the byte limit');
+  const oneOver = [...exact.slice(0, -1), `${exact.at(-1)}s`];
+  assert.deepEqual((await printed(wide, receiptedWriteUp(oneOver))).receipts, partOf(oneOver, 199), 'one byte over the limit');
+
+  realGit(worktree, 'reset', '-q', '--hard', base);
+  realGit(worktree, 'commit', '-q', '--allow-empty', '-m', 'no change');
+  const unchanged = realGit(worktree, 'rev-parse', 'HEAD');
+  assert.deepEqual((await printed(unchanged, receipted)).diff, { text: '', lines: 0, shown: 0 }, 'no change from the merge base');
+
   const huge = change({ 'huge.txt': `${'x'.repeat(999)}\n`.repeat(17_000) });
   assert.deepEqual(await printed(huge, receipted), { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'the diff is over 16 MB' } });
 });
@@ -6753,4 +6794,93 @@ test('ANTI-REGRESSION: the proof diff fetches no missing object from a remote a 
   assert.deepEqual(Object.keys(diff), ['unread']);
   assert.ok(typeof diff.unread === 'string' && diff.unread !== '', 'the unread diff names its cause');
   assert.ok(!existsSync(marker), 'the proof read started no program to fetch the object');
+});
+
+// new behaviour: card #414 claim 3.6. Oracle: the plan's claim 3.6 and Exact shapes, and the diff the same job gives
+// before anything is planted, checked against the test's own `git diff`.
+test("the proof diff is the named version's whatever the worktree's attributes, the order file or a tag named like fetched main say", async (t) => {
+  const { clone, worktree, base, change, save, args, read } = proofJob(t);
+  const planted = mkdtempSync(join(tmpdir(), 'owner-queue-order-'));
+  t.after(() => rmSync(planted, { recursive: true, force: true }));
+  const head = change({ 'a.txt': 'first file\n', 'b.txt': 'second file\n' });
+  const identity = save(head, receiptedWriteUp(RECEIPT_LINES));
+  const proof = async () => {
+    const done = await read(args(head, identity));
+    const { receipts, diff } = done.stdout === '' ? {} : JSON.parse(done.stdout);
+    return { code: done.code, errors: done.errors, receipts, diff };
+  };
+  const plain = await proof();
+  assert.deepEqual(plain, { code: 0, errors: [], receipts: SHOWN_RECEIPTS, diff: partOf(diffLines(worktree, base, head)) });
+  // Git's own diff with none of the protection, so each plant is shown to change it.
+  const unprotected = () => spawnSync('git', ['-C', worktree, 'diff', '--patch-with-stat', '--no-color', base, head], { encoding: 'utf8', env: gitEnvironment() });
+  const found = {};
+
+  writeFileSync(join(worktree, '.gitattributes'), 'a.txt binary\n');
+  assert.match(unprotected().stdout, /^Binary files .*a\.txt differ$/m, 'the attribute is live');
+  found.attributes = await proof();
+  rmSync(join(worktree, '.gitattributes'));
+
+  // Git reads a path written with `/` on every platform.
+  const orderFile = (name) => join(planted, name).replaceAll('\\', '/');
+  realGit(clone, 'config', 'diff.orderFile', orderFile('absent'));
+  assert.notEqual(unprotected().status, 0, 'the missing order file is live');
+  found.missingOrderFile = await proof();
+  writeFileSync(join(planted, 'reversed'), 'b.txt\na.txt\n');
+  realGit(clone, 'config', 'diff.orderFile', orderFile('reversed'));
+  const reordered = unprotected().stdout;
+  assert.ok(reordered.indexOf('+second file') < reordered.indexOf('+first file'), 'the reversing order file is live');
+  found.reversedOrderFile = await proof();
+  realGit(clone, 'config', '--unset', 'diff.orderFile');
+
+  realGit(clone, 'tag', 'refs/remotes/origin/main', head);
+  found.tagBesideFetchedMain = await proof();
+  realGit(clone, 'update-ref', '-d', 'refs/remotes/origin/main');
+  assert.equal(realGit(worktree, 'rev-parse', 'refs/remotes/origin/main'), head, 'the tag is live');
+  found.tagWithNoFetchedMain = await proof();
+
+  assert.deepEqual(found, {
+    attributes: plain,
+    missingOrderFile: plain,
+    reversedOrderFile: plain,
+    tagBesideFetchedMain: plain,
+    tagWithNoFetchedMain: { ...plain, diff: { unread: 'this clone has no fetched main' } },
+  });
+});
+
+// new behaviour: card #414 claim 3.6. Oracle: the plan's claim 3.6 and Exact shapes, and the write-ups the test writes.
+test('the proof read refuses a write-up swapped for the named one while it was read', (t) => {
+  const { clone, reviewOf, change, save } = proofJob(t);
+  const head = change({ 'notes.txt': 'a note\n' });
+  const bodyFile = join(reviewOf(head), 'body.md');
+  // The proof of the version `identity` names, its saved body.md becoming `swapped`, where given, only as the identity
+  // is taken, after the write-up's text was read.
+  const proof = (identity, swapped) => {
+    let hashed = 0;
+    const run = (gitArgs, /** @type {{ maxBuffer?: number }} */ { maxBuffer } = {}) => {
+      if (gitArgs.includes('hash-object')) {
+        hashed += 1;
+        if (swapped !== undefined) writeFileSync(bodyFile, swapped);
+      }
+      return execFileSync('git', gitArgs, { cwd: clone, encoding: 'utf8', env: gitEnvironment(), stdio: ['ignore', 'pipe', 'pipe'],
+        ...(maxBuffer === undefined ? {} : { maxBuffer }) });
+    };
+    try {
+      const { receipts } = versionProof({ card: 27, head, identity, root: clone, run });
+      return { receipts };
+    } catch (error) {
+      return { error: /** @type {Error} */ (error).message };
+    } finally {
+      assert.equal(hashed, 1, 'the identity is taken once');
+    }
+  };
+
+  const named = receiptedWriteUp(RECEIPT_LINES);
+  const identity = save(head, named);
+  assert.deepEqual(proof(identity), { receipts: SHOWN_RECEIPTS });
+  const marked = `\ufeff${receiptedWriteUp(['- reçu ✓ 証拠'])}`;
+  assert.deepEqual(proof(save(head, marked)), { receipts: partOf(['- reçu ✓ 証拠']) }, 'a byte order mark and non-ASCII text');
+
+  assert.equal(save(head, named), identity);
+  writeFileSync(bodyFile, receiptedWriteUp(['- a receipt of another write-up']));
+  assert.deepEqual(proof(identity, named), { error: 'job/27 is not at the version named: refresh the queue' });
 });
