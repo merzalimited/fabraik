@@ -151,6 +151,21 @@ its session id names, sanitize it, append it with its stamp and, for a hook reco
 record of its kind, add an expected outcome for any runtime and status a table lacks, and record the shared copies and
 manifest as for any shared file.
 
+### Installed hooks under a job terminal
+
+The two `495 ANTI-REGRESSION` tests in `scripts/lib/workflow-contract.test.mjs` run the commands that `.codex/hooks.json`
+and `.claude/settings.json` register, through a shell, on the real hook files and with the environment a Home job's
+terminal passes down. They run in the ordinary script suite. For Codex they cover the git guard and the builder handoff
+check: the job's read and its dispatched builder's read and commit are admitted, and the job's commit in the Home checkout
+and the builder's push are refused. For Claude Code they cover the git guard and the test output filter: the job's read is
+admitted, and its commit in the Home checkout and its push to another branch are refused. A hook that crashes, times out
+or prints anything unexpected fails the test with its raw output.
+
+They do not start Codex or Claude Code, so they do not prove that a runtime loads its settings, matches a tool name or
+obeys an exit code as the test does. Herdr, GitHub and the Codex process are stand-ins, and only the environment names a
+job launch sets are present. They run on Linux only. The owner menu, the dispatch recorder, the Stop gate and Claude
+Code's builder handoff check are outside them.
+
 ## 3. Evidence classes stay distinct
 
 Functional green never substitutes for structural, lint, generated-artifact, documentation, accessibility,
