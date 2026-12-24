@@ -1989,3 +1989,28 @@ test('the Floor offers Open coordinator only where one runs and its press goes t
   }
   assert.deepEqual([covered.runs, covered.overlays, covered.closedOverlays], [[], [], []], 'and neither takes a press');
 });
+
+test("a view's Close and the sheet's Close are outlined in muted, and the Inbox's Close keeps the border role", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const scene = async (props) => {
+    const host = await loadPanel(OK, props);
+    Object.assign(host, GRAPHITE_SCENE);
+    host.setCache(sheetCache(SHEET_CARDS));
+    await host.panel.load();
+    return host;
+  };
+  const outlined = (tree, id, role, what) => {
+    const close = nodeWithId(tree, id);
+    assert.ok(close, `${what} is drawn`);
+    assert.equal(lastCall(close, 'border_color'), MOCKUP.graphite[role], `${what} is outlined in ${role}`);
+    assert.equal(lastCall(pathTo(close, 'Esc').at(-1), 'border_color'), MOCKUP.graphite.border, `${what}: its Esc keycap keeps border`);
+  };
+  const floor = await scene({ ...FLOOR, overlay: 'overlay-7' });
+  outlined(floor.render(), 'fabraik-queue-view-close', 'muted', "the Floor's view Close");
+  const board = await scene({ view: 'board', repository: '/repos/a', overlay: 'overlay-7' });
+  outlined(board.render(), 'fabraik-queue-view-close', 'muted', "the Board's view Close");
+  await floor.click(cardTileOf(floor.render(), 2));
+  outlined(floor.render(), SHEET_CLOSE_ID, 'muted', "the card sheet's Close");
+  const inbox = await scene({});
+  outlined(inbox.render(), 'fabraik-queue-panel-close', 'border', "the Inbox's Close");
+});

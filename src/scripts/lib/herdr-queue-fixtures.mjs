@@ -617,13 +617,14 @@ export const RETRO_DRAFT = { n: 1, repository: 'example-owner/a', title: 'Shorte
 export const RETRO_WRITE_UP = '## Proposals\n\n### Proposal 1 for example-owner/a\n\nSummary: Refusals are too long to read.';
 export const retroItem = (fields) => queueItem('suggested', 60, { reason: '1 proposal and 0 places I think you were wrong', writeUp: RETRO_WRITE_UP, proposals: [RETRO_DRAFT], ...fields });
 
-// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view reads on a timer and no overlay view starts one. The panel
-// reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts, over a
-// saved read that is not young and clean, and one more at each press of its Refresh control.
+// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view reads on a timer. The
+// panel reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts,
+// over a saved read that is not young and clean, and one more at each press of its Refresh control. `minute` marks an
+// overlay view that starts the timer that redraws it each minute, which reads nothing.
 export const LIFECYCLE_VIEWS = [
   { name: 'Decisions', props: { view: 'decisions' } },
-  { name: 'the Floor', props: { view: 'floor' } },
-  { name: 'the Board', props: { view: 'board', repository: '/repos/a' } },
+  { name: 'the Floor', props: { view: 'floor' }, minute: true },
+  { name: 'the Board', props: { view: 'board', repository: '/repos/a' }, minute: true },
 ];
 export const refreshesOf = (host) => ran(host).filter(({ args }) => args[1] === 'refresh');
 

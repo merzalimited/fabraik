@@ -360,7 +360,7 @@ test('1211 the Board offers Antigravity only from a consistent saved choice and 
 
 test('the Board header and the Floor row draw a Coordinator waiting on you as one pill in the foreground', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
-  // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
+  // A blocked Coordinator: the state whose pill the Board header and the Floor row are compared in.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
   const board = scene(await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [])] })).render();
   const floor = scene(await floorScene({ ...panelCache([]), boards: [floorBoard('a')] })).render();
