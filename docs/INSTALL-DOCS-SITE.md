@@ -137,11 +137,12 @@ builds your commit with the builder from the Fabraik commit you pin, and keeps t
    the line. Never add `secrets:` to the call: the build needs none and is given none.
 
    `paths` decides which pushes start a build. Keep it in step with your profile. List the profile itself, every
-   `documents` entry, the brand folder, any other repository file your pages link to or import, and this workflow. The
-   list above fits the example profile, whose brand folder is inside `handbook`. Keep `.agents/factory-manifest.json`
-   too: where the Fabraik workflow is installed, the build reads it to refuse publishing the workflow's own files, and
-   elsewhere the line does nothing. A push that changes only unlisted files starts no build, so a missing entry leaves
-   the site out of date.
+   `documents` entry, the brand folder as `<folder>/**`, any other repository file your pages link to or import, and
+   this workflow. Where one of these is a symbolic link, also list the file or folder it points to, since a push that
+   changes only the target does not match the link's own path. The list above fits the example profile, whose brand
+   folder is inside `handbook`. Keep `.agents/factory-manifest.json` too: where the Fabraik workflow is installed, the
+   build reads it to refuse publishing the workflow's own files, and elsewhere the line does nothing. A push that
+   changes only unlisted files starts no build, so a missing entry leaves the site out of date.
 
    To build without a push, open `documentation build` in the Actions tab, select Run workflow and keep the branch
    `main`; a run on any other branch or tag builds nothing. A manual run keeps its output for download, but the
@@ -149,7 +150,9 @@ builds your commit with the builder from the Fabraik commit you pin, and keeps t
    Fabraik commit you pinned does not support manual runs: pin a newer one.
 3. **Publish the output.** The build publishes nothing itself. Publishing is the workflow in
    [Phase 2, step 5](#phase-2-hand-the-workflow-its-token) of the Cloudflare example, unchanged: it follows the run
-   named `documentation build`, which is why the calling workflow carries that name.
+   named `documentation build`, which is why the calling workflow carries that name. If you added that publishing workflow
+   before your build had a manual trigger, first copy its current `concurrency` block, so a manual build cannot replace an
+   upload that is waiting.
 
 ## Open the site on your computer
 
