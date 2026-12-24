@@ -843,11 +843,13 @@ export async function inboxScene({ agents, printed = () => ({ items: [], problem
   return host;
 }
 
-export const DOCK_RULES = { moves: true, places: true, coordinator: { runtime: 'claude', installed: ['claude', 'codex'] } };
+export const COORDINATOR_RULES = { moves: true, places: true, coordinator: { runtime: 'claude', installed: ['claude', 'codex'] } };
 
-// A host whose dock row for `folder` has been pressed open.
-export async function expandDockRow(host, folder) {
-  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show project controls`));
+// A Board host whose Coordinator controls have been pressed open.
+export async function openCoordinatorControls(host) {
+  const found = buttonsIn(host.render()).find((button) => labelOf(button) === 'Coordinator controls, closed');
+  assert.ok(found, 'the Board draws its Coordinator controls button, closed');
+  await host.click(found);
   return host;
 }
 

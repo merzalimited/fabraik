@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labelOf, OK, HOME, panelCache, nameOf, strings, nodesOf, queueCall, ran,
-  named, iconPaths, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, DOCK_RULES, expandDockRow, floorBoard,
+  named, iconPaths, nextTurn, refreshControl, readHeader, tabsOf, SPACE_COMMANDS, viewSpec, inRepository, floorBoard,
   floorScene, SHEET_ID, nodeWithId, trackedFocused, titleOf, boardScene, moveCache, centreOf, IN_READY, handlerOf, dragOn, keyIn,
   settingsProject, settingsReadOf, readReply, settingsScene, CLAUDE_SEATS, CODEX_SEATS, SEAT_NAMES, seatProject, seatRead, controlsIn, spoken,
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
@@ -923,14 +923,13 @@ test('Tab and Shift-Tab wrap inside the settings view', async (t) => {
 });
 
 // Card #105 review repair R3d. A press of Tab in Settings or Decisions ends by dispatching REVEAL, which Herdr hands to the
-// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column or of the
-// dock, scrolls itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
+// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column, scrolls
+// itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
 // element whose id changes, so each id is named for what its element holds, never its position, and is the same when content
 // changes or a note or another row appears above it. The test host's `dispatch_action` records instead of dispatching, so a
 // test finds the holder from the control it says took the keyboard.
 const REVEAL = 'fabraik-queue-reveal';
 const SETTINGS_SCROLL_ID = 'fabraik-queue-settings';
-const DOCK_ROWS_ID = 'fabraik-queue-dock-rows';
 const revealOf = (node) => called(node, 'on_action').find(([name]) => name === REVEAL)?.[1];
 const focusablesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => ['button', 'toggle', 'input'].includes(node.kind));
 // The element a dispatch of REVEAL reaches from `node`: the nearest one at or above it that handles it.
@@ -1111,18 +1110,14 @@ test('each pull request line of a group is its own row and scrolls itself into v
   }, 'each line is a row of its own that asks for itself, in the order of the reply and above its foot');
 });
 
-// Card #105 review repair R3d: Decisions keeps Tab inside itself through the Settings view's stepping, then scrolls the dock.
+// Card #105 review repair R3d: Decisions keeps Tab inside itself through the Settings view's stepping.
 // new behaviour
-test('Tab and Shift-Tab wrap inside Decisions and scroll the dock to the project whose control takes the keyboard', async (t) => {
+test('Tab and Shift-Tab wrap inside Decisions', async (t) => {
   const DECISIONS_ID = 'fabraik-queue-decisions';
   const DECISIONS_END_ID = 'fabraik-queue-decisions-end';
-  const opened = async (props) => {
-    const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4', ...props }, { lifecycle: true });
-    host.setCache({ ...panelCache([inRepository('a', 'merge', 5)]), boards: ['a', 'b', 'c'].map((folder) => floorBoard(folder, DOCK_RULES)) });
-    await host.started();
-    return host;
-  };
-  const host = await opened({});
+  const host = await loadPanel(OK, { view: 'decisions', overlay: 'overlay-4' }, { lifecycle: true });
+  host.setCache(panelCache([inRepository('a', 'merge', 5)]));
+  await host.started();
 
   // The Settings test's scripted window, with the dispatch recorded among the moves so the order is asserted.
   /** @type {{ focus: () => void } | null} */
@@ -1196,40 +1191,6 @@ test('Tab and Shift-Tab wrap inside Decisions and scroll the dock to the project
   const after = host.render();
   assert.deepEqual(called(nodeWithId(after, DECISIONS_ID), 'key_context').at(-1), ['FabraikQueueDecisions'], 'the Decisions view is the context those bindings name');
   assert.deepEqual(called(nodeWithId(after, 'fabraik-queue'), 'key_context').at(-1), ['FabraikQueuePanel'], 'the page root keeps its own key context');
-
-  // The dock's rows track one handle even where no dock row was asked for, and each asks for its own index.
-  const rows = nodeWithId(after, DOCK_ROWS_ID);
-  assert.equal(called(rows, 'track_scroll').length, 1, 'the dock rows track one scroll handle');
-  const handle = called(rows, 'track_scroll')[0][0];
-  assert.ok(host.scrolls.includes(handle), 'the handle the rows track is one the panel made');
-  const asks = rows.kids.map((row, index) => {
-    handle.requests.length = 0;
-    revealOf(row)?.({ action: REVEAL }, host.cx);
-    return [index, handle.requests.slice()];
-  });
-  assert.deepEqual(asks, [[0, [0]], [1, [1]], [2, [2]]], 'each row asks for its own index');
-  const ids = rows.kids.map((row) => row.elementId);
-  assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, `each row has an id of its own: ${ids.join(' | ')}`);
-  handle.requests.length = 0;
-  revealOf(nodeWithId(after, DECISIONS_ID))?.({ action: REVEAL }, host.cx);
-  assert.deepEqual(handle.requests, [], 'the Decisions view handles the reveal and asks for nothing');
-
-  // A row opened keeps every id, and its Project settings scrolls its own row, while the heading and the Floor tab scroll none.
-  await expandDockRow(host, 'c');
-  const opened3 = host.render();
-  assert.deepEqual(nodeWithId(opened3, DOCK_ROWS_ID).kids.map((row) => row.elementId), ids, 'opening a row keeps the ids of the rows');
-  const settingsOfC = buttonsIn(opened3).find((button) => button.elementId === 'fabraik-queue-dock-settings:/repos/c');
-  assert.equal(revealHolder(opened3, settingsOfC), nodeWithId(opened3, DOCK_ROWS_ID).kids[2], "the Project settings of c scrolls c's row");
-  assert.equal(revealHolder(opened3, tabsOf(opened3)[1]), nodeWithId(opened3, DECISIONS_ID), 'the Floor tab scrolls no row');
-
-  // Opened back from Project settings, the same handle that brings the row into view is the one the rows track.
-  const returned = await opened({ dock: '/repos/b' });
-  const returnedRows = nodeWithId(returned.render(), DOCK_ROWS_ID);
-  assert.equal(called(returnedRows, 'track_scroll').length, 1, 'the rows of a return track one handle');
-  const shared = called(returnedRows, 'track_scroll')[0][0];
-  assert.deepEqual(shared.requests, [1], 'the return asked that handle for the second of the rows a, b, c');
-  revealOf(returnedRows.kids[0])({ action: REVEAL }, returned.cx);
-  assert.deepEqual(shared.requests, [1, 0], 'a row asks the same handle');
 });
 
 // Card #105 review repair R3d. Herdr keeps the keyboard on a control by its id, so two controls drawn together never share one.

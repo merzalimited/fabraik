@@ -1453,7 +1453,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-board.test.mjs",
-      "sha256": "a414bbf15961143c2f6581ecda05cddca1d67cdef8fd79c6c36c2cbf25ef66a1"
+      "sha256": "6a8532e48ed68730ae09610a065390423a1444755bfc5c20825a93b8dbb260c2"
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
@@ -1461,11 +1461,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "c87b136d65ecbe6e4a56ae079bad7bc22a81d332a67adbf53406346deee43c8b"
+      "sha256": "07cd0cf85532e69e01177ad4fa0e3ac29a77673596573132709745cef388c43a"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "1a8c61efdf19374ea72b58c5a7461990f0cc6e48a8cb0bb4c9ce0bb615a3f42e"
+      "sha256": "8f6b441f6d585844fff52fe493b4003382b24653c34a7a793d39b487cb2ba046"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
@@ -1481,7 +1481,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-settings.test.mjs",
-      "sha256": "c0e6ee886a707e4b41b41fb71e6e581bdfb119dc216e18140e8c08cdf504e518"
+      "sha256": "c1b8da7ae1f795628db29fd0074b6bd36e1784046a3d72c5d7be79f128352250"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
