@@ -3249,7 +3249,7 @@ const REFUSED_AT_ENTRY = { status: 1, refusedAtEntry: true, cause: 'the changed 
 // delivery behind the entry refuses the withdrawal with its own sentence and calls no gh.
 // Recurring cost: one Git repository with a worktree and a snapshot, and three Node starts.
 test('ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else', {
-  skip: withoutClaude || withoutHerdr || withoutStandInHc,
+  skip: (process.platform !== 'linux' && 'only a Claude Code job delivers off Linux') || withoutClaude || withoutHerdr,
 }, (t) => {
   const pin = pinnedWatch(t);
   /** @type {{ thread: string, terminal: 'codex' }} */
