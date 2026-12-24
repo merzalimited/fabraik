@@ -325,10 +325,10 @@ const proofRow = (address, fields = {}) => ({ address, cwd: PROOF_WITNESS.worktr
 const proofSpace = (id, folder, machine = /** @type {string | null} */ (null)) => ({ ...space(id, id, [], null, folder), machine,
   tabs: [{ id: `tab-${id}`, name: '1', terminals: [] }] });
 
-// Job t5's retirement run in process with Herdr doubled. `proofs` answers the proof filter, with `hidden` as its hidden
-// count, and starts out in the general listing too. `trace` holds every command and 'clear' in order. A command other than
-// the proof listing and the job's own read, stop, close and removal fails the test. A test changes `world` to make
-// pane.close do nothing or to add a change that lands with the job's removal.
+// Job t5's retirement run in process with Herdr doubled. `proofs` starts out in both the general listing and
+// `world.proofs`, which answers the proof filter with `hidden` as its hidden count. `trace` holds every command and 'clear'
+// in order. A command other than the proof listing and the job's own read, stop, close and removal fails the test. A test
+// changes `world` to make pane.close do nothing or to add a change to either listing that lands with the job's removal.
 function proofHarness({ state = 'live', proofs = /** @type {ProofRow[]} */ ([]), hidden = 0, spaces = /** @type {ReturnType<typeof proofSpace>[]} */ ([]) } = {}) {
   /** @type {string[][]} */
   const trace = [];
@@ -343,12 +343,13 @@ function proofHarness({ state = 'live', proofs = /** @type {ProofRow[]} */ ([]),
     /** @type {ProofRow[]} */
     terminals: [{ address: WAKE_PARENT, cwd: root, parent: null, state: 'live' }, { address: 't5', cwd: root, parent: WAKE_PARENT, state },
       ...structuredClone(proofs)],
+    proofs: structuredClone(proofs),
     spaces: [project, proofSpace('sp-unrelated', '/srv/elsewhere'), ...structuredClone(spaces)],
     closes: true,
     onRemove: () => {},
   };
   const replies = new Map(/** @type {[string[], () => string | void][]} */ ([
-    [PROOF_LISTING, () => JSON.stringify({ hidden_finished: hidden, terminals: proofs })],
+    [PROOF_LISTING, () => JSON.stringify({ hidden_finished: hidden, terminals: world.proofs })],
     [['hc', 'read', 't5', '--lines', '40'], () => {}],
     [['hc', 'kill', 't5'], () => { world.terminals = world.terminals.map((row) => row.address === 't5' ? { ...row, state: 'finished' } : row); }],
     [wakeClose('p-t5'), () => { if (world.closes) project.tabs = project.tabs.filter(({ id }) => id !== 'tbjob5'); }],
@@ -417,6 +418,7 @@ test('477 coordinator sweep reports a finished proof record once and retires the
   world.onRemove = () => {
     world.terminals = world.terminals.filter(({ address }) => address !== 't69')
       .map((row) => row.address === 't70' ? { ...row, parent: WAKE_PARENT, state: 'live' } : row);
+    world.proofs = world.proofs.filter(({ address }) => address === 't68');
   };
   await assert.rejects(retire(), { message: 'pane.close did not remove the saved pane' });
   assert.deepEqual(keptLines(printed), []);
@@ -426,6 +428,33 @@ test('477 coordinator sweep reports a finished proof record once and retires the
   assert.deepEqual(printed.slice(printed.indexOf('sweep terminal t5: retired')), ['sweep terminal t5: retired', KEPT_T68]);
   assert.deepEqual(keptLines(printed), [KEPT_T68]);
   assert.deepEqual(world.terminals.find(({ address }) => address === 't68'), proofRow('t68'));
+});
+
+// new behaviour: the owner's criterion 2, only a proof is reported and a live one holds the job. A record
+// listed before the native steps can lose its proof label or stop being finished by their end. Recurring cost: in process,
+// no subprocess.
+test('477 coordinator sweep reads the proof label again before it reports a finished record or clears the job', async (t) => {
+  await t.test('a finished record without the label', async () => {
+    const { retire, world, trace, printed } = proofHarness({ state: 'finished', proofs: [proofRow('t68'), proofRow('t69')] });
+    world.onRemove = () => {
+      world.proofs = world.proofs.filter(({ address }) => address !== 't69');
+      world.terminals = world.terminals.map((row) => row.address === 't69' ? { ...row, cwd: '/fixture/unrelated', parent: WAKE_PARENT } : row);
+    };
+    await retire();
+    assert.deepEqual(trace.at(-1), ['clear']);
+    assert.deepEqual(keptLines(printed), [KEPT_T68]);
+  });
+  await t.test('a labelled proof that has not ended', async () => {
+    const { retire, world, trace, printed } = proofHarness({ state: 'finished', proofs: [proofRow('t68')] });
+    world.onRemove = () => {
+      const restart = (row) => row.address === 't68' ? { ...row, parent: WAKE_PARENT, state: 'live' } : row;
+      world.proofs = world.proofs.map(restart);
+      world.terminals = world.terminals.map(restart);
+    };
+    await assert.rejects(retire(), { message: 'live proof t68 has not ended or is unreadable' });
+    assert.deepEqual(trace.filter(([step]) => step === 'clear'), []);
+    assert.deepEqual(keptLines(printed), []);
+  });
 });
 
 // new behaviour: the owner's criteria 2 and 3, a live labelled proof or an incomplete proof listing. The proof's parent is
