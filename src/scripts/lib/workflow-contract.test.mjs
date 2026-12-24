@@ -1217,13 +1217,9 @@ syncBuiltinESMExports();
 
   // Claude Code runs the read from the Home root and names the worktree; Codex runs it with the worktree as its workdir.
   const command = homeLaunch && !codex ? `git -C ${worktree} rev-parse HEAD` : 'git rev-parse HEAD';
-  const hook = ({
-    judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
-    thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
-    toolInput = /** @type {{ command?: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
-    jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
-    payload: fields = /** @type {object} */ ({}), extraEnv = /** @type {Record<string, string>} */ ({}),
-  } = {}) => {
+  // The process links a hook reads and the Herdr stand-ins it calls; the defaults are an ordinary call's.
+  const arrange = ({ actualForeground = terminal.foreground.cwd, thread = sessionId, jobRecord = /** @type {object | null} */ (terminal),
+    leadArgv = coordinator.argv, jobTab = 'tbjob7' } = {}) => {
     for (const [target, path] of [[actualForeground, processCwd], [transcript(thread), openTranscript]]) {
       rmSync(path, { force: true });
       symlinkSync(target, path);
@@ -1234,6 +1230,16 @@ syncBuiltinESMExports();
       [['get', 't8y', '--json'], { ...coordinator, address: 't8y', state: 'finished', foreground: null }],
     ]);
     const appCalls = standInHerdrRead(dir, bin, 'herdr-app', [[['ls'], roster(jobTab)]]);
+    return { hc, appCalls };
+  };
+  const hook = ({
+    judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
+    thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
+    toolInput = /** @type {{ command?: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
+    jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
+    payload: fields = /** @type {object} */ ({}), extraEnv = /** @type {Record<string, string>} */ ({}),
+  } = {}) => {
+    const { hc, appCalls } = arrange({ actualForeground, thread, jobRecord, leadArgv, jobTab });
     const before = hc().length;
     writeFileSync(trace, '');
     const payload = {
@@ -1259,13 +1265,19 @@ syncBuiltinESMExports();
   };
   // Each hook the installed settings register for `payload`'s event and tool, run as its runtime runs it: the registered
   // command through a shell, from the launch folder, in the job terminal's whole environment. Gives each hook file's
-  // answer: admitted, refused for `reason`, or its raw outcome. One `hook` call comes first, since it writes the Herdr
-  // stand-ins. NODE_OPTIONS carries the process redirection through the shell.
+  // answer: admitted, refused for `reason`, or its raw outcome. NODE_OPTIONS carries the process redirection through the
+  // shell.
   /** @param {{ hook_event_name: string, tool_name?: string, [field: string]: unknown }} payload @param {string} [reason] */
   const registered = (payload, reason) => {
     const { hooks } = JSON.parse(readFileSync(join(root, codex ? '.codex/hooks.json' : '.claude/settings.json'), 'utf8'));
     const groups = hooks[payload.hook_event_name].filter(({ matcher }) => matcher === undefined || new RegExp(`^(?:${matcher})$`).test(payload.tool_name ?? ''));
-    return Object.fromEntries(groups.flatMap((group) => group.hooks).map(({ command: line }) => {
+    const matched = groups.flatMap((group) => group.hooks)
+      .map(({ command: line }) => ({ file: /\/hooks\/([\w.-]+)"/.exec(line)?.[1] ?? line, line }));
+    const files = matched.map(({ file }) => file);
+    assert.equal(new Set(files).size, files.length,
+      `${payload.hook_event_name} must match each hook file once, so no later answer hides an earlier one: ${files.join(', ')}`);
+    arrange();
+    return Object.fromEntries(matched.map(({ file, line }) => {
       const run = spawnSync('sh', ['-c', line], {
         cwd: root, encoding: 'utf8', timeout: 15_000,
         input: JSON.stringify({ session_id: sessionId, cwd: root, transcript_path: transcript(sessionId), ...payload }),
@@ -1275,7 +1287,7 @@ syncBuiltinESMExports();
       const answer = run.status === 0 && output === '' ? 'admitted'
         : run.status === 2 && reason !== undefined && run.stdout === '' && run.stderr.startsWith('Blocked: ') && run.stderr.includes(reason) ? 'refused'
           : `exit ${run.status ?? run.error?.message}: ${output}`;
-      return [/\/hooks\/([\w.-]+)"/.exec(line)?.[1] ?? line, answer];
+      return [file, answer];
     }));
   };
   const record = {
@@ -1751,15 +1763,14 @@ test("437 ANTI-REGRESSION: in an installed Home Codex job a dispatched builder's
 // existing behaviour. Oracle: card #495's criteria, card #444's outcome (a dispatched builder works in its job worktree and
 // publishes nothing) and guarantee 1 (guard outcomes); hook file names are literals, so a dropped registration fails.
 // Mutations: the handoff check lists only the payload folder's worktrees, a native job's child is not told apart, and the
-// guard drops its run-unavailable verdict or its refusal. Recurring cost: one disposable Home fixture and thirteen hook starts, no
+// guard drops its run-unavailable verdict or its refusal. Recurring cost: one disposable Home fixture and twelve hook starts, no
 // network. Remove with the Herdr job route.
 test("495 ANTI-REGRESSION: the hooks a Home Codex job registers admit its read and its dispatched builder's read and commit in the job worktree, and refuse its commit in the Home checkout and the builder's push", {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
 }, (t) => {
   const fixture = witnessHookFixture(t, 'codex', { homeLaunch: true, boundRepository: 'R_1' });
-  const { hook, registered, record, worktree } = fixture;
+  const { registered, record, worktree } = fixture;
   const { child, rollout, text } = homeBuilderChild(fixture);
-  hook({ toolInput: { command: 'git status --short', workdir: worktree } });
   const builder = { agent_id: child, agent_type: 'builder', transcript_path: rollout };
   const bash = (command, workdir, fields = {}, reason) => registered({ hook_event_name: 'PreToolUse', tool_name: 'Bash',
     tool_use_id: 'tool-495', tool_input: { command, workdir }, ...fields }, reason);
@@ -1786,12 +1797,11 @@ test("495 ANTI-REGRESSION: the hooks a Home Codex job registers admit its read a
 // existing behaviour. Oracle: card #495's criteria and guarantee 1 (guard outcomes); hook file names are literals, so a
 // dropped registration fails. The push row holds only through the inherited run marks: an unmarked session's ordinary push
 // passes this guard. Mutations: the guard loses its refusal or its inherited run marks, and the output filter throws.
-// Recurring cost: one disposable Home fixture and seven hook starts, no network. Remove with the Herdr job route.
+// Recurring cost: one disposable Home fixture and six hook starts, no network. Remove with the Herdr job route.
 test('495 ANTI-REGRESSION: the hooks a Home Claude job registers for Bash admit its job worktree read, and refuse its commit in the Home checkout and its push to another branch', {
   skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
 }, (t) => {
-  const { hook, registered, record, worktree } = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_1' });
-  hook();
+  const { registered, record, worktree } = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_1' });
   const bash = (command, reason) => registered({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'tool-495', tool_input: { command } }, reason);
   const [guard, filter] = ['block-unsafe-git.mjs', 'filter-test-output.mjs'];
   assert.deepEqual({
