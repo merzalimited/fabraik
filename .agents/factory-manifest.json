@@ -1749,7 +1749,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "823b20b8e2f86eb90f4d2a7b07568d1fba3a236dcf07bd6c46223becc2ac4bc3"
+      "sha256": "3a070c64e6b4a0cf3ef2861a29645ce2e5816912460020400318fbce40982db2"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
