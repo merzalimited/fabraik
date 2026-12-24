@@ -3249,6 +3249,111 @@ const recordedCalls = (record) => (existsSync(record) ? readFileSync(record, 'ut
 // The arguments past the first `lead` ones, sorted, so the order the panel passes options in is not pinned.
 const optionsAfter = (args, lead) => [...args.slice(0, lead), ...args.slice(lead).sort()];
 
+// Everything under `folder`, each file with its bytes and each link with its target, so a write, an addition or a
+// removal shows.
+const contentsOf = (folder) => readdirSync(folder, { recursive: true }).map(String).sort().map((name) => {
+  const path = join(folder, name);
+  const entry = lstatSync(path);
+  if (entry.isSymbolicLink()) return [name, readlinkSync(path)];
+  return [name, entry.isDirectory() ? null : readFileSync(path, 'base64')];
+});
+
+// new behaviour: card #414 claim 3.4. Oracle: the plan's Exact shapes for `queue.mjs proof`, on reply documents written
+// by hand.
+test('queue proof runs only in a listed repository, refuses any other argument shape and stores nothing', (t) => {
+  const { repository, unlisted, home, queue, forwarded, reading } = reportReaders(t);
+  const key = `${repository}#5`;
+  const head = 'a'.repeat(40);
+  const id = 'b'.repeat(40);
+  const identity = `${id},${'c'.repeat(40)}`;
+  const part = { text: '- one\n- two', lines: 2, shown: 2 };
+  const cut = { text: '+a\n+b', lines: 3000, shown: 2 };
+  const unread = { unread: 'its branch and main have no single common commit' };
+  const document = { format: 1, receipts: part, diff: cut };
+  const before = contentsOf(home);
+
+  reading(document);
+  const shown = queue('proof', key, head, identity);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(JSON.parse(shown.stdout), document);
+  assert.deepEqual(forwarded().map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd: realpathSync(cwd) })), [
+    { args: ['proof', '--card=5', `--head=${head}`, `--identity=${identity}`], cwd: realpathSync(repository) },
+  ]);
+  for (const [name, reply] of /** @type {[string, object][]} */ ([
+    ['an unread receipts part', { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: cut }],
+    ['an unread diff part', { format: 1, receipts: part, diff: unread }],
+    ['an empty diff', { format: 1, receipts: part, diff: { text: '', lines: 0, shown: 0 } }],
+  ])) {
+    reading(reply);
+    const printed = queue('proof', key, head, id);
+    assert.equal(printed.status, 0, `${name}: ${printed.stderr}`);
+    assert.deepEqual(JSON.parse(printed.stdout), reply, name);
+  }
+
+  const run = forwarded().length;
+  for (const operands of [
+    [key, head.slice(1), identity],
+    [key, head.toUpperCase(), identity],
+    [key, `${head}a`, identity],
+    [key, head, ''],
+    [key, head, id.slice(1)],
+    [key, head, `${id},`],
+    [key, head, `,${id}`],
+    [key, head, id.toUpperCase()],
+    [`${repository}#0`, head, identity],
+    [repository, head, identity],
+    [`${repository}@5`, head, identity],
+    [`${repository}@${MERGE_SHA}`, head, identity],
+    [],
+    [key],
+    [key, head],
+    [key, head, identity, 'extra'],
+  ]) {
+    const refused = queue('proof', ...operands);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+      { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
+  }
+  const elsewhere = queue('proof', `${unlisted}#5`, head, identity);
+  assert.deepEqual({ status: elsewhere.status, stdout: elsewhere.stdout, stderr: elsewhere.stderr },
+    { status: 1, stdout: '', stderr: `queue: ${unlisted}#5: the machine record does not list ${unlisted}\n` });
+  assert.equal(forwarded().length, run, 'a refused shape and an unlisted repository run no queue reader');
+
+  for (const [name, reply, broken] of /** @type {[string, object | string, string][]} */ ([
+    ['output that is not JSON', 'not a document', 'document'],
+    ['an extra field', { ...document, card: 5 }, 'document'],
+    ['another format', { ...document, format: 2 }, 'format'],
+    ['a part with an extra field', { ...document, receipts: { ...part, path: 'x' } }, 'receipts'],
+    ['a negative count', { ...document, receipts: { ...part, shown: -1 } }, 'receipts'],
+    ['a fractional count', { ...document, diff: { ...cut, lines: 2.5 } }, 'diff'],
+    ['more lines shown than there are', { ...document, diff: { ...part, shown: 3 } }, 'diff'],
+    ['an empty unread', { ...document, receipts: { unread: '' } }, 'receipts'],
+    ['both unread and text', { ...document, diff: { ...cut, ...unread } }, 'diff'],
+  ])) {
+    reading(reply);
+    const refused = queue('proof', key, head, identity);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+      { status: 1, stdout: '', stderr: `queue: ${key}: the reader's proof has a malformed ${broken}\n` }, name);
+  }
+  assert.deepEqual(contentsOf(home), before, 'the Herdr home is as it was');
+
+  const route = homeRoute(t);
+  const homeCalls = join(route.base, 'home-calls.jsonl');
+  const productCalls = join(route.base, 'product-calls.jsonl');
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls, { projects: route.roster, proof: document }));
+  mkdirSync(join(route.clone, 'scripts'));
+  writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(productCalls, { proof: { ...document, diff: unread } }));
+  const enrolled = releasedHome(t, [route.homeRepository]).home;
+  const enrolledBefore = contentsOf(enrolled);
+  const through = spawnSync(process.execPath, [QUEUE, 'proof', `${route.clone}#${ENROLLED_CARD}`, head, identity, '--home', enrolled], { encoding: 'utf8' });
+  assert.equal(through.status, 0, through.stderr);
+  assert.deepEqual(JSON.parse(through.stdout), document, "the proof is the Home's");
+  assert.deepEqual(recordedCalls(homeCalls).filter(({ args }) => args[0] === 'proof').map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd })), [
+    { args: ['proof', `--card=${ENROLLED_CARD}`, `--clone=${route.clone}`, `--head=${head}`, `--identity=${identity}`, `--project=${ENROLLED}`], cwd: route.homeRepository },
+  ]);
+  assert.deepEqual(recordedCalls(productCalls), [], "the product's reader is never run");
+  assert.deepEqual(contentsOf(enrolled), enrolledBefore, 'the Herdr home is as it was');
+});
+
 // new behaviour: the default runners read an enrolled clone and its merge report through the Home's own reader, run in
 // the Home, so a product with a reader of its own is never asked.
 test("an enrolled clone's title and merge report reach the panel through home, never through the product's reader", (t) => {

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 export const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-export const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
+export const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
 
 export const A = join('/', 'repos', 'a');
 export const B = join('/', 'repos', 'b');
@@ -169,7 +169,8 @@ export function homeRoute(t) {
 }
 
 // A stub reader that records each call's arguments and folder in `record` and prints `replies.own` with no argument, the
-// roster for `--projects`, `replies.report` for `report` and `replies.enrolled` for an enrolled read; any other call fails.
+// roster for `--projects`, `replies.report` for `report`, `replies.proof` for `proof` and `replies.enrolled` for an enrolled read;
+// any other call fails.
 export function recordingReader(record, replies) {
   return [
     "import { appendFileSync } from 'node:fs';",
@@ -177,7 +178,7 @@ export function recordingReader(record, replies) {
     `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
     `const replies = ${JSON.stringify(replies)};`,
     "const reply = args.length === 0 ? replies.own : args[0] === '--projects' ? replies.projects"
-      + " : args[0] === 'report' ? replies.report : args.some((arg) => arg.startsWith('--project=')) ? replies.enrolled : undefined;",
+      + " : args[0] === 'report' ? replies.report : args[0] === 'proof' ? replies.proof : args.some((arg) => arg.startsWith('--project=')) ? replies.enrolled : undefined;",
     "if (reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(1); }",
     'process.stdout.write(JSON.stringify(reply));',
     '',

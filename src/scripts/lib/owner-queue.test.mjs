@@ -5759,7 +5759,8 @@ const enrolledApprovalBody = (head, section = ENROLLED_DEFERRED_SECTION) => ['##
 // `relay` where given, `wire(args, pinned)` runs `root`'s scripts/owner-queue.mjs as a command from the Home, or, given
 // `pinned`, the file it names from the job/27 worktree with no inherited job variable; each gives the exit
 // code, what it printed and refused with, and every `gh` call but the account read as `reads`, `read` also each body
-// file's text as `bodies` and `wire` the number of all `gh` calls as `calls`; `answerPullAt(url)` makes later reads answer card 27's open pull request 9 at `url`.
+// file's text as `bodies` and every `gh` call, the account read included, as `calls`, and `wire` the number of them all
+// as `calls`; `answerPullAt(url)` makes later reads answer card 27's open pull request 9 at `url`.
 /** @param {import('node:test').TestContext} t @param {string} [root] @param {{ waiting?: boolean, merging?: boolean, approving?: boolean, classifier?: string }} [options] `waiting: false` leaves card 27 with no `Waiting for you:` comment; `merging: true` makes card 27 a complete merge in Awaiting push, claimed by this machine, its clear write-up saved in the Home's worklog for its worktree's head and the Home's fetched main waiting only when needed; `approving: true` saves enrolledApprovalBody at that head there instead, publishes it as pull request 9's body and sets the same fetched main; `classifier`, with `approving`, commits on the clone's fetched main a settings file requiring plan approval and `classifier` as its scripts/lib/runtimes.mjs, makes job/27's head one commit turning plan approval off, a settings change past Tier 2, and approves a write-up deferring nothing. */
 function enrolledHome(t, root, { waiting = true, merging = false, approving = false, classifier = undefined } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'owner-queue-enrolled-')));
@@ -5884,7 +5885,7 @@ function enrolledHome(t, root, { waiting = true, merging = false, approving = fa
     process.chdir(home);
     try {
       const code = await readerMain(args, { log: (line) => logged.push(line), error: (line) => errors.push(line) }, relay);
-      return { code, stdout: logged.join('\n'), errors, reads: readsOf(calls), gitTrace: existsSync(trace) ? readFileSync(trace, 'utf8') : '',
+      return { code, stdout: logged.join('\n'), errors, reads: readsOf(calls), calls: callsOf(calls), gitTrace: existsSync(trace) ? readFileSync(trace, 'utf8') : '',
         bodies: existsSync(bodies) ? readFileSync(bodies, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [] };
     } finally {
       process.chdir(back);
@@ -6494,4 +6495,221 @@ test('the collector command asked to omit notifications prints no notifications 
   assert.equal(omitted.status, 0, omitted.stderr);
   assert.equal('notifications' in JSON.parse(omitted.stdout), false);
   assert.deepEqual(ownershipReads(omitted.calls), []);
+});
+
+// Card 27's job in an enrolled Home (`enrolledHome`), for the proof read: job/27 starts at the clone's fetched main,
+// `base`, and the Home has the fetched main a Home job's worklog is found by. `change(files)` puts job/27 back on `base`,
+// commits `files` there and returns that head. `save(head, body)` saves the write-up `body` and two screenshots in the
+// Home's worklog for `head` and returns the identity real git gives them, body.md first and then the screenshots in
+// numeric order. `args(head, identity)` is the script's `proof` call.
+function proofJob(t, root) {
+  const made = enrolledHome(t, root, { merging: true });
+  const { home, clone, worktree, head: base } = made;
+  const reviewOf = (head) => join(home, '.claude', 'worklog', 'enrolled', `job_27-review-${head}`);
+  const change = (files) => {
+    realGit(worktree, 'reset', '-q', '--hard', base);
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(worktree, name), text);
+    realGit(worktree, 'add', '--all');
+    realGit(worktree, 'commit', '-q', '-m', 'work');
+    return realGit(worktree, 'rev-parse', 'HEAD');
+  };
+  const save = (head, body) => {
+    const saved = [['body.md', body], ['screenshot-2.png', 'the second screenshot'], ['screenshot-10.png', 'the tenth screenshot']];
+    mkdirSync(reviewOf(head), { recursive: true });
+    for (const [name, text] of saved) writeFileSync(join(reviewOf(head), name), text);
+    return realGit(worktree, 'hash-object', '--no-filters', '--', ...saved.map(([name]) => join(reviewOf(head), name))).split('\n').join(',');
+  };
+  const args = (head, identity) => ['proof', '--card=27', `--head=${head}`, `--identity=${identity}`, '--project=enrolled', `--clone=${clone}`];
+  return { ...made, base, reviewOf, change, save, args };
+}
+
+// A clear write-up whose Test receipts block holds `lines`.
+const receiptedWriteUp = (lines) => writeUp('Card 27 is proven.', 'No visual change.',
+  `<details>\n<summary>Test receipts</summary>\n\n${lines.join('\n')}\n\n</details>\n`);
+const RECEIPT_LINES = ['- receipt one<!-- never shown -->', '- receipt two'];
+const SHOWN_RECEIPTS = { text: '- receipt one\n- receipt two', lines: 2, shown: 2 };
+
+// The lines of the diff from `base` to `head` as the test's own git prints it, by the plan's fixed command.
+const diffLines = (worktree, base, head) => {
+  const done = spawnSync('git', ['-C', worktree, '--no-replace-objects', 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff',
+    '--no-textconv', '--submodule=short', '--ignore-submodules=none', base, head], { encoding: 'utf8', env: gitEnvironment(), maxBuffer: 64 * 1024 * 1024 });
+  assert.equal(done.status, 0, done.stderr);
+  return done.stdout.replace(/\n$/, '').split('\n');
+};
+
+// The part that shows the first `shown` of `lines`.
+const partOf = (lines, shown = lines.length) => ({ text: lines.slice(0, shown).join('\n'), lines: lines.length, shown });
+
+// new behaviour: card #414 claim 3.1. Oracle: the plan's Exact shapes, the write-up and files the test writes, and the
+// test's own `git diff` and `git hash-object --no-filters`.
+test('the proof read gives the test receipts and the diff of the version named, and refuses another head or write-up', async (t) => {
+  const { clone, worktree, base, reviewOf, change, save, args, read } = proofJob(t);
+  const head = change({ 'notes.txt': 'first note\nsecond note\n' });
+  const body = receiptedWriteUp(RECEIPT_LINES);
+  const identity = save(head, body);
+  const proof = async (at, named) => {
+    const done = await read(args(at, named));
+    assert.deepEqual(done.calls, [], 'the proof read makes no GitHub call');
+    return done;
+  };
+  const printed = async (at, named) => {
+    const done = await proof(at, named);
+    assert.deepEqual({ code: done.code, errors: done.errors }, { code: 0, errors: [] });
+    return JSON.parse(done.stdout);
+  };
+
+  const first = await read(args(head, identity));
+  assert.equal(first.code, 0, first.errors.join('\n'));
+  assert.deepEqual(first.calls, [], 'the proof read makes no GitHub call');
+  const patch = diffLines(worktree, base, head);
+  assert.ok(patch.includes('+second note'), patch.join('\n'));
+  assert.deepEqual({ errors: first.errors, document: JSON.parse(first.stdout) },
+    { errors: [], document: { format: 1, receipts: SHOWN_RECEIPTS, diff: partOf(patch) } });
+
+  // A commit whose own `.gitmodules` asks git to leave its submodule's change out of a diff.
+  realGit(worktree, 'reset', '-q', '--hard', base);
+  writeFileSync(join(worktree, '.gitmodules'), '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n');
+  realGit(worktree, 'add', '.gitmodules');
+  realGit(worktree, 'update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},lib`);
+  realGit(worktree, 'commit', '-q', '-m', 'submodule');
+  const linked = realGit(worktree, 'rev-parse', 'HEAD');
+  const gitlinkLine = `+Subproject commit ${'1'.repeat(40)}`;
+  // The plant is live: the same diff without `--ignore-submodules=none` leaves the line out.
+  assert.ok(!realGit(worktree, '--no-replace-objects', 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff', '--no-textconv',
+    '--submodule=short', base, linked).split('\n').includes(gitlinkLine));
+  const { diff } = await printed(linked, save(linked, body));
+  assert.ok(diff.text?.split('\n').includes(gitlinkLine), diff.text);
+  assert.deepEqual(diff, partOf(diffLines(worktree, base, linked)));
+  realGit(worktree, 'reset', '-q', '--hard', head);
+
+  const refused = async (name, at, named) => {
+    const done = await proof(at, named);
+    assert.deepEqual({ code: done.code, stdout: done.stdout, errors: done.errors },
+      { code: 1, stdout: '', errors: ['owner-queue: job/27 is not at the version named: refresh the queue'] }, name);
+  };
+  // The same write-up saved for main's commit, so only the worktree's head differs.
+  assert.equal(save(base, body), identity);
+  await refused('another head', base, identity);
+  await refused('another identity', head, `${identity.slice(0, -40)}${'f'.repeat(40)}`);
+  writeFileSync(join(reviewOf(head), 'body.md'), `${body}\nOne more line.\n`);
+  await refused('a write-up changed after its identity was taken', head, identity);
+
+  const unreceipted = save(head, writeUp('Card 27 is proven.', 'No visual change.', ''));
+  assert.deepEqual(await printed(head, unreceipted),
+    { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: partOf(patch) });
+
+  const noCommonCommit = { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'its branch and main have no single common commit' } };
+  // A commit of the empty tree with no parent, which shares no history with job/27.
+  realGit(clone, 'update-ref', 'refs/remotes/origin/main', realGit(clone, 'commit-tree', realGit(clone, 'write-tree'), '-m', 'unrelated'));
+  assert.deepEqual(await printed(head, save(head, body)), noCommonCommit, 'no merge base');
+
+  // A criss-cross: each side merges the other's parent, so the two have both as merge bases.
+  const tree = realGit(worktree, 'rev-parse', `${head}^{tree}`);
+  const commitOf = (message, ...parents) => realGit(worktree, 'commit-tree', tree, ...parents.flatMap((parent) => ['-p', parent]), '-m', message);
+  const left = commitOf('left', base);
+  const right = commitOf('right', base);
+  const ours = commitOf('ours', left, right);
+  realGit(worktree, 'reset', '-q', '--hard', ours);
+  realGit(clone, 'update-ref', 'refs/remotes/origin/main', commitOf('theirs', right, left));
+  assert.equal(realGit(worktree, 'merge-base', '--all', 'refs/remotes/origin/main', ours).split('\n').length, 2);
+  assert.deepEqual(await printed(ours, save(ours, body)), noCommonCommit, 'several merge bases');
+
+  const usage = 'usage: node scripts/owner-queue.mjs proof --card=<n> --head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...] [--project=<name> --clone=<path>]';
+  const id = 'a'.repeat(40);
+  const enrolled = ['--project=enrolled', `--clone=${clone}`];
+  const shape = ({ card: number = '27', at = id, named = id } = {}) => [`--card=${number}`, `--head=${at}`, `--identity=${named}`];
+  for (const [name, operands] of /** @type {[string, string[]][]} */ ([
+    ['a short head', [...shape({ at: id.slice(1) }), ...enrolled]],
+    ['an uppercase head', [...shape({ at: id.toUpperCase() }), ...enrolled]],
+    ['a long head', [...shape({ at: `${id}a` }), ...enrolled]],
+    ['an empty identity', [...shape({ named: '' }), ...enrolled]],
+    ['a short identity', [...shape({ named: id.slice(1) }), ...enrolled]],
+    ['a trailing comma', [...shape({ named: `${id},` }), ...enrolled]],
+    ['card 0', [...shape({ card: '0' }), ...enrolled]],
+    ['no card', [...shape().slice(1), ...enrolled]],
+    ['no head', [shape()[0], shape()[2], ...enrolled]],
+    ['no identity', [...shape().slice(0, 2), ...enrolled]],
+    ['an extra operand', [...shape(), ...enrolled, 'extra']],
+    ['--project without --clone', [...shape(), enrolled[0]]],
+  ])) {
+    const done = await read(['proof', ...operands]);
+    assert.deepEqual({ code: done.code, stdout: done.stdout, errors: done.errors, calls: done.calls, git: done.gitTrace },
+      { code: 2, stdout: '', errors: [usage], calls: [], git: '' }, name);
+  }
+});
+
+// new behaviour: card #414 claim 3.2. Oracle: the plan's fixed `git diff` flags, the marker each planted program writes,
+// and the test's own `git diff` of the content it wrote.
+test('ANTI-REGRESSION: the proof diff runs no external diff or text conversion a repository configures', (t) => {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const { clone, worktree, base, change, save, args, wire } = proofJob(t, copied.root);
+  const planted = mkdtempSync(join(tmpdir(), 'owner-queue-planted-'));
+  t.after(() => rmSync(planted, { recursive: true, force: true }));
+  // Git runs each program through a shell, which reads a path written with `/` on every platform.
+  const shellPath = (name) => join(planted, name).replaceAll('\\', '/');
+  writeFileSync(join(planted, 'external.sh'), `: > '${shellPath('external-ran')}'\n`);
+  writeFileSync(join(planted, 'textconv.sh'), `: > '${shellPath('textconv-ran')}'\ncat "$1"\n`);
+  realGit(clone, 'config', 'diff.external', `sh '${shellPath('external.sh')}'`);
+  realGit(clone, 'config', 'diff.planted.textconv', `sh '${shellPath('textconv.sh')}'`);
+  mkdirSync(join(clone, '.git', 'info'), { recursive: true });
+  writeFileSync(join(clone, '.git', 'info', 'attributes'), '*.conv diff=planted\n');
+  const head = change({ 'big.txt': `${'y'.repeat(49)}\n`.repeat(40_000), 'planted.conv': 'converted\n' });
+  const identity = save(head, receiptedWriteUp(RECEIPT_LINES));
+
+  const markers = () => ['external-ran', 'textconv-ran'].filter((name) => existsSync(join(planted, name)));
+  // The plant is live. An external diff takes the place of the text conversion, so the second run turns it off.
+  realGit(worktree, 'diff', base, head);
+  assert.deepEqual(markers(), ['external-ran']);
+  realGit(worktree, 'diff', '--no-ext-diff', base, head, '--', 'planted.conv');
+  assert.deepEqual(markers(), ['external-ran', 'textconv-ran']);
+  for (const name of markers()) rmSync(join(planted, name));
+
+  const done = wire(args(head, identity));
+  assert.equal(done.code, 0, done.stderr);
+  assert.deepEqual(markers(), [], 'the proof read ran no configured program');
+  const patch = diffLines(worktree, base, head);
+  assert.ok(patch.length > 40_000, `${patch.length} lines`);
+  const { diff } = JSON.parse(done.stdout);
+  assert.ok(diff.text?.includes(`\n+${'y'.repeat(49)}\n`), 'the large file is shown as text');
+  assert.deepEqual(diff, partOf(patch, 1500));
+});
+
+// new behaviour: card #414 claim 3.3. Oracle: the plan's limits and counting rule, applied to the lines the test wrote
+// and to the test's own `git diff`.
+test('a diff over the limit is cut and counts all its lines', async (t) => {
+  const { worktree, base, change, save, args, read } = proofJob(t);
+  const printed = async (head, body) => {
+    const done = await read(args(head, save(head, body)));
+    assert.equal(done.code, 0, done.errors.join('\n'));
+    return JSON.parse(done.stdout);
+  };
+  // How many whole leading lines, joined by a newline, fit 200 KB of UTF-8.
+  const fitting = (lines) => {
+    let bytes = -1;
+    const over = lines.findIndex((line) => (bytes += Buffer.byteLength(line) + 1) > 200 * 1024);
+    return over === -1 ? lines.length : over;
+  };
+  const receipted = receiptedWriteUp(RECEIPT_LINES);
+
+  const many = change({ 'short.txt': Array.from({ length: 3000 }, (_, at) => `line ${at}\n`).join('') });
+  const shortLines = await printed(many, receipted);
+  const manyPatch = diffLines(worktree, base, many);
+  assert.ok(manyPatch.length > 3000 && fitting(manyPatch) > 1500, 'only the line limit cuts it');
+  assert.deepEqual(shortLines.diff, partOf(manyPatch, 1500), 'the line limit');
+
+  const wide = change({ 'long.txt': `${'é'.repeat(3000)}\n`.repeat(100) });
+  const longLines = await printed(wide, receipted);
+  const widePatch = diffLines(worktree, base, wide);
+  const wideShown = fitting(widePatch);
+  assert.ok(wideShown > 0 && wideShown < widePatch.length && widePatch.length < 1500, 'only the byte limit cuts it');
+  assert.deepEqual(longLines.diff, partOf(widePatch, wideShown), 'the byte limit');
+
+  const receipts = Array.from({ length: 3000 }, (_, at) => `- receipt ${at} ${'é'.repeat(50)}`);
+  const receiptsShown = fitting(receipts);
+  assert.ok(receiptsShown > 1500 && receiptsShown < receipts.length, 'receipts have a byte limit and no line limit');
+  assert.deepEqual((await printed(wide, receiptedWriteUp(receipts))).receipts, partOf(receipts, receiptsShown), 'the receipts byte limit');
+
+  const huge = change({ 'huge.txt': `${'x'.repeat(999)}\n`.repeat(17_000) });
+  assert.deepEqual(await printed(huge, receipted), { format: 1, receipts: SHOWN_RECEIPTS, diff: { unread: 'the diff is over 16 MB' } });
 });
