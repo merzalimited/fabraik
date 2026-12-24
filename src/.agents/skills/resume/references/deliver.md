@@ -117,10 +117,10 @@ node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"
   `git rev-list --merges <old-base>..<receipt-head>` and `git rev-list --merges <new-base>..HEAD` to print nothing.
   Require disjoint paths in `git diff --name-only --no-renames <old-base> <new-base>` and
   `git diff --name-only --no-renames <new-base> HEAD`. Exclude a shared generated path only if the strategy on
-  `<new-base>` lists it and its rebuild command in the **Generated files** table. For `.agents/factory-manifest.json`
-  also require [Generated manifest overlap](#generated-manifest-overlap), whose rebuild replaces the rebuild sentences
-  that follow for that file. Log the rebuild with
-  `node scripts/run-log.mjs` on the clean current head. It must exit 0 and leave
+  `<new-base>` lists it and its rebuild command in the **Generated files** table. Exclude
+  `.agents/factory-manifest.json` only as **Rebase carry** under
+  [Generated manifest overlap](#generated-manifest-overlap) says, with no rebuild. For every other generated path, log
+  the rebuild with `node scripts/run-log.mjs` on the clean current head. It must exit 0 and leave
   `git status --porcelain --untracked-files=normal` empty. Keep sources in both comparisons. Commit a changed
   rebuild before settling checks again. A missing commit, failed comparison or rebuild, merge commit, unequal row or
   remaining overlap requires a rerun. Always compare from the receipt's own head, even after several rebases. A
@@ -130,7 +130,8 @@ node scripts/job-evidence.mjs --checks-only --check '{"argv":["npm","run","lint"
 
 In the body record carry once per receipt head. `Carried from:` names that head, any intermediate rebased head and
 the current head in order. `Changed paths:` names the commit-on-top paths and any findings for uncovered paths.
-For rebase carry include both path comparisons, any generated exceptions and their rebuild commands. For a rebase
+For rebase carry include both path comparisons and any generated exceptions with their rebuild commands, except that
+`.agents/factory-manifest.json` is named as `hash-only on both sides` with no command. For a rebase
 followed by a commit on top give both stages in order. `Carried receipts:` names each carried command. With no carry,
 write `Carried from: none` and remove the other two lines, keeping `Changed paths:` with the starting commit and any
 uncovered-path findings when investigated.
@@ -171,13 +172,17 @@ source the side did not change, or output that cannot be read so, is a structura
   - **Otherwise** the manifest alone is no overlap and the card may start, in the same round included.
 - **Rebase carry.** With `<old-base>`, `<new-base>` and `<receipt-head>` from the rebase bullet of **Receipt reuse**,
   exclude the manifest from its path comparison only when the sides `<old-base>` to `<new-base>` and `<old-base>` to
-  `<receipt-head>` are each hash-only. Step 1's rebuild settles the rebase but proves nothing here. On the committed
-  rebased head, with `git ls-files -v` printing no line whose tag is a lowercase letter or `S` and
-  `git -c core.fsmonitor=false --no-optional-locks status --porcelain --untracked-files=normal` empty, run from the
-  job worktree
-  `node "$FABRAIK_WORKFLOW_ROOT/scripts/run-log.mjs" manifest rebuild -- node "$FABRAIK_WORKFLOW_ROOT/scripts/factory-sync.mjs" --write`,
-  the table's command from the job's verified workflow root. It must exit 0 and leave that status empty. Without a
-  verified `FABRAIK_WORKFLOW_ROOT` the manifest stays a shared path and the check reruns.
+  `<receipt-head>` are each hash-only. A structural change on either side leaves the manifest a shared path, so neither
+  the checks nor the review carry. No command rebuilds or records the manifest for this. Hash-only sides do not show
+  that the rebased head's fingerprints are fresh; what each delivery route already runs does:
+  - **Where the script suite runs,** its contract test compares every fingerprint with its file. That is the proof where
+    the testing strategy on `<new-base>` reruns the suite on each rebased head or the required hosted check runs it on
+    the merge result. Where neither does, the manifest stays a shared path.
+  - **Lane routes `inert` and `release-notes`** can skip that suite. The lane engine gives them only to a change that
+    touches neither the manifest nor an installed path it lists, so both stay as its comparison base holds them.
+  - **The direct route's lane-backed gate** admits a changed fingerprint only where it matches its seat's new bytes in a
+    setting-only seat change, or where a settings save's files and manifest equal the exact render. A repository's own
+    gate proves only what its own policy states.
 
 ### Evidence for publication
 
