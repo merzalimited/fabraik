@@ -117,7 +117,7 @@ tint of one or a text shade of one.
 | `popover` | Background of a card's response footer band |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with the alpha `a6`, 65 percent, appended |
 | `selected` | The Inbox button while the Inbox is open; the later steps of a Running row's bar |
-| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, the Handled today line, a reading block, a receipt; the Merged today bar's upper edge, the Inbox header's bottom edge, the Running heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
+| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, the Handled today line, a reading block, a receipt; the Merged today bar's upper edge, the Inbox header's bottom edge, the Running heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
 | `accent` | The chip tint of a suggested card's chip; the Merging step of a Running row's bar; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
 | `blocked` | The hero's dot while something waits; the header's Refresh icon, in its text shade, after a failed read; the bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
@@ -225,7 +225,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   menu in `blocked`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
   keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo and the header's controls
-  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the footer and in the views keep their `border` outline; the views' header controls are
+  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the footer and in the views keep their `border` outline, except in Decisions, where they rest in `muted`; the views' header controls are
   ghost controls, the view buttons outlined in `border` and the close control outlined in `border` on `surface`, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for

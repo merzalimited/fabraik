@@ -75,8 +75,8 @@ In Decisions that card has three buttons while its job waits on the question, an
 - **Approve & release Show me first** removes the marker and answers the job's question, which wakes the job to finish
   its merge. It releases exactly the version you are looking at: the line above it names the commit, and where the job
   has moved on nothing is released and the card says why. Repairs the job makes after the release merge without asking
-  you again. The button is off, with the cause, where the saved proof is missing or is of another version than the job
-  asked about, or where the project's queue reader is too old.
+  you again. The button is off, with the cause, where the saved proof is missing, its decision card is empty or it is of
+  another version than the job asked about, or where the project's queue reader is too old.
 - **Request changes** sends your note to the job as its answer and leaves the marker on. It needs a note, and is off
   where the job no longer waits on its question; write to the job in its own tab instead.
 - **Put aside** only hides the card, the merge and its question together, and runs nothing. The card returns when the job
@@ -141,7 +141,8 @@ in the queue is listed below as "Put aside earlier". A merge or question another
 An answer that did not reach the Coordinator that takes it stays at the top of the rail as an "Unresolved delivery failure"
 until you send it again or press Dismiss. The card says that the queue refused the answer or that its command could not run,
 and does not repeat what you wrote. "Open Coordinator" goes to that Coordinator, or asks the project to start it in its
-saved default runtime. It is off where the project's Home could not be read, and the card says so.
+saved default runtime. It is off where the project's Home could not be read, and the card says so. Where a Home has come
+to run the project since the queue was read, nothing is started and the card says to refresh the queue.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "Waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "Wait time not recorded". A menu whose ask time cannot be read says "Wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
 

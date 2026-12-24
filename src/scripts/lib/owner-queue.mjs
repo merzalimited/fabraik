@@ -1139,16 +1139,18 @@ export function markShowFirst({ card, state, head, identity, output, ...readers 
 const AT_VERSION_TIMEOUT_MS = 30_000;
 
 // Whether the worktree git registers on `job/<card>` is clean at `head` with saved files of `identity`, read locally with
-// no GitHub call; false where any of it cannot be read in time. The head is read last, so a commit made between the reads
-// is seen.
+// no GitHub call; false where any of it cannot be read in time. The identity is read on both sides of the head, so a
+// write-up changed before the head read, or a commit made before it, is seen: the head and the write-up held together at
+// the head read. A change after this check is not seen.
 /** @param {number} card @param {{ head: string, identity: string }} version @param {Pick<QueueReaders, 'root' | 'run'>} readers */
 function atVersion(card, { head, identity }, { root, run }) {
   try {
     const limited = (args) => run(args, { timeout: AT_VERSION_TIMEOUT_MS });
     const worktree = jobWorktree(root, limited, `job/${card}`);
     const git = (args) => limited(['-C', worktree, ...args]);
+    const isSaved = () => savedIdentity(card, worktree, head, git) === identity;
     return git(['status', '--porcelain', '--untracked-files=normal']) === ''
-      && savedIdentity(card, worktree, head, git) === identity && git(['rev-parse', 'HEAD']).trim() === head;
+      && isSaved() && git(['rev-parse', 'HEAD']).trim() === head && isSaved();
   } catch {
     return false;
   }

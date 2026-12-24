@@ -687,9 +687,9 @@ const offersUndo = (mark) => mark.local || Boolean(mark.record);
 // A button pressed by `onClick`, or, where it is null, a button beneath the open sheet, which takes no press and no Tab.
 const pressedBy = (button, onClick) => (onClick === null ? button.tab_stop(false) : button.on_click(onClick));
 
-function controlButton(t, id, label, onClick, disabled = false) {
+function controlButton(t, id, label, onClick, disabled = false, outline = t.border) {
   return pressedBy(Button.new(id).h(24).min_w(24).px(8).flex().items_center().justify_center().rounded(6).border_1()
-    .border_color(t.border).focus((s) => s.border_color(t.foreground)).disabled(disabled), onClick)
+    .border_color(outline).focus((s) => s.border_color(t.foreground)).disabled(disabled), onClick)
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
     .when(disabled, (el) => el.text_color(t.dim)).child(label);
 }
@@ -906,14 +906,15 @@ const readingBlock = (t, label, children, advice = false) => v_flex().w_full().f
   .when(label !== null, (el) => el.child(div().text_size(10.5).font_bold().text_color(t.muted).child(label))).children(children);
 
 // A merge's decision card as the reading column's blocks: what changed, why it waited, the recommendation and the rest, or,
-// where what changed cannot be told from the rest or no rest is held, the whole card under one label. A part carried as
-// plain text is drawn line by line under its note.
+// where what changed cannot be told from the rest or either part is absent or unusable, the whole card under one label. A
+// part carried as plain text is drawn line by line under its note.
 function mergeBlocks(t, merge) {
   const { key, changed, rest } = merge;
   const [reason, recommendation] = [textOf(merge.reason), textOf(merge.recommendation)];
   const text = (name, value) => (isPlainField(value) ? [mutedLine(t, PLAIN_NOTE), ...value.plain.split("\n").map((line) => div().child(line))]
     : [TextView.markdown(`queue-${name}-${key}`, value)]);
-  const split = changed !== undefined && rest !== undefined;
+  const isDrawable = (value) => isText(value) || isPlainField(value);
+  const split = isReadOr(changed, isDrawable) && isDrawable(rest);
   const whole = !split || isUnreadField(changed);
   const card = split ? rest : merge.decisionCard;
   return [
@@ -1191,26 +1192,25 @@ const urgency = (terminal) => AGENT_STATES.indexOf(terminal.report?.state ?? nul
 // Each card's most urgent tied terminal, by `<repository>#<card>`, and the card each tied terminal's address ties to, from
 // readable boards and a checked terminal list. Only this computer's agents take part. A terminal ties to one card at most,
 // by the first of two folder rules that holds, boards in cache order: its live folder in a card's job worktree; then its
-// launch folder there.
+// launch folder there. `shared` holds each address whose deciding folder lies in the worktree of more than one card, with
+// those cards.
 function tieAgents(boards, list) {
   const ties = new Map();
   const tiedCards = new Map();
+  const shared = new Map();
   for (const terminal of list) {
     if (terminal.address.includes("/") || terminal.program.agent !== true) continue;
-    const tied = (rule) => {
-      for (const board of boards) {
-        const card = rule(board);
-        if (card !== undefined) return `${board.repository}#${card}`;
-      }
-      return undefined;
-    };
-    const key = tied((board) => board.cards.find((card) => inWorktree(terminal.foreground?.cwd, card.worktree))?.card)
-      ?? tied((board) => board.cards.find((card) => inWorktree(terminal.cwd, card.worktree))?.card);
-    if (key === undefined) continue;
+    const holding = (folder) => new Set(boards.flatMap((board) => board.cards
+      .filter((card) => inWorktree(folder, card.worktree)).map(({ card }) => `${board.repository}#${card}`)));
+    const live = holding(terminal.foreground?.cwd);
+    const keys = live.size > 0 ? live : holding(terminal.cwd);
+    if (keys.size === 0) continue;
+    const [key] = keys;
     tiedCards.set(terminal.address, key);
+    if (keys.size > 1) shared.set(terminal.address, keys);
     if (!ties.has(key) || urgency(terminal) < urgency(ties.get(key))) ties.set(key, terminal);
   }
-  return { ties, tiedCards };
+  return { ties, tiedCards, shared };
 }
 
 // The program a card's claim names: Herdr's own from `programs` (null where Herdr's table was not read), else the
@@ -3674,11 +3674,11 @@ export default class Queue extends View {
   }
 
   // The item's response button, drawn by `build`: the pressed one reads "Working", and every one is off while a command of
-  // the item runs.
-  response(t, item, name, label, onClick, solid = false, off = false, build = solid ? solidButton : controlButton) {
+  // the item runs. An outlined one rests in `muted` in the Decisions view and in `border` elsewhere.
+  response(t, item, name, label, onClick, solid = false, off = false, build = /** @type {typeof controlButton} */ (solid ? solidButton : controlButton)) {
     const running = this.running.get(item.key);
     return build(t, `fabraik-queue-${name}-${item.key}`, running === label ? "Working" : label, onClick,
-      running !== undefined || off);
+      running !== undefined || off, this.view === "decisions" ? t.muted : t.border);
   }
 
   // The answer box with its send control at the box's height: off while the box is empty or a command of the item runs.
@@ -3918,6 +3918,7 @@ export default class Queue extends View {
   releaseOff(item, merge, t) {
     const line = (text) => mutedLine(t, text).text_size(11);
     if (!isComplete(merge)) return line(`Release needs the saved proof of this version: ${merge.missing?.fact ?? "the saved queue does not name it"}`);
+    if (!isText(merge.decisionCard) || merge.decisionCard.trim() === "") return line("Release needs the saved proof of this version: its decision card is empty");
     if (item.versionUnread !== undefined) return line(`The version this question asks about was not read: ${item.versionUnread}`);
     if (item.category === "menu" && item.version !== undefined && !askedAbout(merge, item)) {
       return item.version.head === merge.head ? line(MENU_OTHER_VERSION)
@@ -4454,7 +4455,7 @@ export default class Queue extends View {
           .children(open ? [] : chips())])
       .child(stampLine("Read", cache.refreshedAt).flex_none().text_size(11).text_color(t.muted))
       .when(digest.length > 0, (el) => el.child(controlButton(t, "fabraik-queue-clear", "Clear (c)",
-        inert ? null : (_event, cx) => this.clear(cx)).flex_none()));
+        inert ? null : (_event, cx) => this.clear(cx), false, t.muted).flex_none()));
     return [line, ...(open ? [v_flex().id("fabraik-queue-merged-lines").flex_none().max_h("40%").overflow_y_scroll()
       .px(14).pb(8).gap(4).bg(t.surface).children(merges.map((entry) => opener(entry, true)))] : [])];
   }
@@ -4754,11 +4755,15 @@ export default class Queue extends View {
   }
 
   // The same of a failed release, which goes to its job's tab: the terminal Herdr ties to the card, else the one that asked,
-  // unless Herdr ties that one to another card of any project or its terminal list was not read.
+  // unless Herdr ties that one to another card of any project or its terminal list was not read. It goes to no terminal in
+  // a worktree more than one card names, and to none at all where such a terminal may be this card's.
   jobAction({ repository, card, terminal }) {
     const { boards } = this.state.cache;
-    const { ties, tiedCards } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
-    const address = ties?.get(`${repository}#${card}`)?.address ?? (tiedCards?.has(terminal) === false ? terminal : undefined);
+    const { ties, tiedCards, shared } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
+    const key = `${repository}#${card}`;
+    const tie = ties?.get(key)?.address;
+    const unsure = tie === undefined ? [...shared?.values() ?? []].some((keys) => keys.has(key)) : shared?.has(tie);
+    const address = unsure ? undefined : tie ?? (tiedCards?.has(terminal) === false ? terminal : undefined);
     const session = agents().filter(isAgent).find((agent) => agent.address === address);
     return { label: "Open job tab", off: session === undefined, said: session === undefined ? "No open tab of this job was found" : undefined,
       open: () => { this.goTo(session); this.closeView(); } };
@@ -4793,9 +4798,9 @@ export default class Queue extends View {
     this.closeView();
   }
 
-  // The agents the Floor reads for its projects: the tied terminals and the card each ties to (ties and tiedCards are null
-  // where the terminal list was not read, and terminalsUnread says why) and Herdr's program table (programs is null where
-  // it was not, programsUnread says why).
+  // The agents the Floor reads for its projects: the tied terminals, the card each ties to and those more than one card
+  // may hold (ties, tiedCards and shared are null where the terminal list was not read, and terminalsUnread says why) and
+  // Herdr's program table (programs is null where it was not, programsUnread says why).
   floorAgents(projects) {
     /** @type {string | null} */
     let terminalsUnread = null;
@@ -4803,15 +4808,17 @@ export default class Queue extends View {
     let ties = null;
     /** @type {Map<string, string> | null} */
     let tiedCards = null;
+    /** @type {Map<string, Set<string>> | null} */
+    let shared = null;
     try {
       const list = terminals();
-      if (isTerminalList(list)) ({ ties, tiedCards } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
+      if (isTerminalList(list)) ({ ties, tiedCards, shared } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
       else terminalsUnread = "the terminal list is not one this view can read";
     } catch (error) {
       terminalsUnread = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
     }
     const { list: programs = null, unread: programsUnread } = this.programs;
-    return { ties, tiedCards, programs, terminalsUnread, programsUnread };
+    return { ties, tiedCards, shared, programs, terminalsUnread, programsUnread };
   }
 
   // The Floor's lines: problem lines, then the grid. A board entry naming no project is a problem line, never a row.

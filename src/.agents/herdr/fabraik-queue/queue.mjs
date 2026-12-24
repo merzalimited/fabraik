@@ -30,7 +30,8 @@
 //                                                with a version, only where the job is still at it
 //
 //   node queue.mjs open-coordinator <repository> [<claude|codex|antigravity>] --home <dir>
-//                                                ask a registered project to open its Coordinator for this session
+//                                                ask a registered project to open its Coordinator for this session;
+//                                                refused where a registered Home now runs the project
 //   node queue.mjs delegate on <terminal> <until> --home <dir>
 //                                                open a Chief delegation window bound to the Chief process running in
 //                                                `<terminal>` until `<until>`, ISO 8601 with an offset, at most 24 hours ahead
@@ -2108,11 +2109,15 @@ function requireListed(home, key, repository) {
   }
 }
 
-// Check the registered root and both parts of the opener path before running code from the project. With no runtime, the
-// opener starts the default it reads itself.
-function openCoordinator({ home, repository, runtime }) {
+// Check the registered root, that no Home runs the project now, and both parts of the opener path before running code from
+// the project. With no runtime, the opener starts the default it reads itself.
+async function openCoordinator({ home, repository, runtime }) {
   requireListed(home, 'open coordinator', repository);
   if (realFolder(repository) !== repository) throw new Error("Register the project's real root to open its Coordinator.");
+  const { folder } = await readerSource(home, 'open coordinator', repository, { write: true });
+  if (pathIdentity(folder) !== pathIdentity(repository)) {
+    throw new Error("This project is now run from its Home. Refresh the queue, then open the Home's Coordinator.");
+  }
   const scripts = realFolder(join(repository, 'scripts'));
   const opener = realFolder(join(repository, 'scripts', 'coordinator.mjs'));
   const inside = (path) => path?.startsWith(repository.endsWith(sep) ? repository : `${repository}${sep}`);
