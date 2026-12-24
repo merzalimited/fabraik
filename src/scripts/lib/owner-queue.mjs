@@ -1284,9 +1284,10 @@ function shownPart(text, maxLines = Infinity) {
 }
 
 // The diff part from the one merge base of `head` and fetched main to `head`. A repository's configuration, attributes
-// and content are hostile here, so the flags keep git from starting an external diff or text conversion they name.
+// and content are hostile here, so the flags keep git from starting an external diff or text conversion they name, and
+// from fetching a missing object, which would start the program a configured remote names.
 function diffPart(worktree, head, run) {
-  const git = ['-C', worktree, '--no-replace-objects'];
+  const git = ['-C', worktree, '--no-replace-objects', '--no-lazy-fetch'];
   try {
     let bases;
     try {
