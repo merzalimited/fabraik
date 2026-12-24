@@ -256,7 +256,7 @@ test("ANTI-REGRESSION: a project with no lead shows its own Coordinator's state 
     Object.assign(floor, { spaceList: spaces, paneList: panes, machineList: layouts });
     const row = floorGrid(floor.render())[0][0];
     assert.ok(!row.some((text) => text.includes('No lead running here')), `${why}: the Floor never says no lead runs here`);
-    if (line.startsWith('Coordinator state unread: ')) assert.ok(row.includes(line), `${why}: the Floor names why it was not read: ${row.join(' | ')}`);
+    assert.ok(row.includes(line), `${why}: the Floor's project cell says ${line}: ${row.join(' | ')}`);
   }
 });
 
@@ -2155,7 +2155,7 @@ test('the view buttons are bordered, each with its icon, the current one selecte
         assert.equal(labelOf(button), `${VIEW_TABS[index]}, current view`, `${what} is named as current`);
       } else {
         assert.notEqual(lastCall(button, 'bg'), mockup.selected, `${what} is not selected`);
-        assert.equal(lastCall(button, 'border_color'), mockup.border, `${what} is outlined in border`);
+        assert.equal(lastCall(button, 'border_color'), mockup.muted, `${what} is outlined in muted`);
         assert.equal(lastCall(button, 'text_color'), mockup.muted, `${what} reads muted`);
         assert.ok(called(button, 'font_medium').length > 0, `${what} is medium`);
       }
