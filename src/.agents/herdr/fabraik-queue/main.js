@@ -12,8 +12,8 @@
 // tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
-// clock times, which stay true with no timer. The panel's minute timer redraws it while the window shows, for how
-// long each job has run, and reads nothing; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
+// clock times, which stay true with no timer. The inbox, the Floor and the Board each redraw on a minute timer while the
+// window shows, for how long each job has run, which reads nothing; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
 // a view draws is a button that opens its merge's sheet, which shows at once the report `queue.mjs report`
@@ -35,7 +35,8 @@
 // or "Agent unknown". A card the view
 // cannot read is a problem line in its place. One opened with `{ view: "floor" }`
 // draws it as the Floor: a grid of every project's open cards, a row per project and a column per stage, whose card
-// tiles are buttons that open the card's side sheet, which reads the card's current state as it opens, shows its detail and answers from the latest read. One opened with
+// tiles are buttons that open the card's side sheet, which reads the card's current state as it opens, shows its detail and answers from the latest read,
+// with an Open tab control on a Building card whose job runs on this computer and an Open coordinator one on a project whose Coordinator runs. One opened with
 // `{ view: "board", repository }` draws that project's board as the Board: a header naming the project and its Coordinator, with a button
 // that opens the Coordinator controls, among them Project settings, which opens Settings on that project and which Close and
 // Esc there return from, a
@@ -131,7 +132,8 @@ const railRule = (t) => (el) => railGroup(el).pt(12).border_t(1).border_color(t.
 const railOrder = (items) => railSections(items).flatMap(([, group]) => byRepository(group).flat());
 // Whether another computer holds the card, which the queue says only of a merge or a question. One whose computer has no
 // name the panel can draw still waits.
-const isParked = (item) => ["merge", "question"].includes(item.category) && isMachineName(item.elsewhere);
+const PARKED_KINDS = ["merge", "question"];
+const isParked = (item) => PARKED_KINDS.includes(item.category) && isMachineName(item.elsewhere);
 const SEND_LABEL = "Send answer";
 // Waiting menus and native questions are queue.mjs `menu` items. The Claude deliver, marker, permission and plan labels
 // repeat scripts/lib/owner-menu.mjs, which this panel cannot import.
@@ -295,7 +297,7 @@ const COLUMN_STAGES = new Map([["Ready", "ready"], ["In progress", "building"], 
 const PROPOSED = "Proposed: ";
 // The kinds that light a Floor tile.
 const LIT_KINDS = [...TIER_1, "suggested", "failure"];
-const PROJECT_WIDTH = 184;
+const PROJECT_WIDTH = 205;
 const UNREADABLE_ENTRY = "Board unreadable: its board entry is not one this view can read";
 const ORDER_MALFORMED = "the cache's build order is malformed";
 // What stands for the saved queue while it loads and where none is saved.
@@ -723,13 +725,13 @@ function switchPart(t, id, label, kind, current, rest, onClick) {
     .child(label);
 }
 
-// The one close control of a view header, the Lightbox, the side sheet and, `compact`, the inbox header: a ghost control outlined on
-// `surface`, 28 high or 26 where compact, holding the x icon and an "Esc" keycap on `canvas`.
+// The one close control of a view header, the Lightbox, the side sheet and, `compact`, the inbox header: a ghost control on
+// `surface`, outlined in `muted` and 28 high, or in `border` and 26 where compact, holding the x icon and an "Esc" keycap on `canvas`.
 function closeControl(t, id, label, tooltip, onClick, compact = false) {
   return ghostButton(t, id, h_flex().items_center().gap(5).child(svg(X).size(14).flex_none())
     .child(div().px(4).py(1).rounded(4).border_1().border_color(t.border).bg(t.canvas).font_family(monoFace())
       .text_size(10).child("Esc")), onClick)
-    .flex_none().h(compact ? 26 : 28).px(compact ? 6 : 8).bg(t.surface).border_color(t.border).accessibility_label(label).tooltip(tooltip);
+    .flex_none().h(compact ? 26 : 28).px(compact ? 6 : 8).bg(t.surface).border_color(compact ? t.border : t.muted).accessibility_label(label).tooltip(tooltip);
 }
 
 // The main answer's solid face: filled and outlined in `solid`, in `accent` on focus.
@@ -775,9 +777,12 @@ const footPart = (t, bar, ...children) => h_flex().w_full().items_stretch().bg(t
   .child(div().flex_none().w(3).bg(bar))
   .child(v_flex().flex_1().min_w(0).px(14).py(11).gap(8).children(children));
 
+// The 12 spinner of work that runs now.
+const workingSpinner = (t) => svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900);
+
 // What a running save or pull request says, beside the spinner.
 const savingLine = (t, text) => h_flex().items_center().gap(6).text_color(ink(t, t.working))
-  .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child(text);
+  .child(workingSpinner(t)).child(text);
 
 // The item's kind: its label in its role's text shade on a tint of its role, outlined in that tint.
 const kindChip = (t, item) => roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
@@ -1087,15 +1092,14 @@ function coordinatorSpace(board) {
   return { space };
 }
 
-// A project's Coordinator line and its flags, whether it waits on the owner and whether its state was not read (which only
-// the Floor reads), from the project's board entry: the Coordinator pane's most
-// urgent reported status, so a running coordinator never reads as done.
-/** @typedef {{ text?: string, word?: string, role?: string, unread?: boolean, blocked?: boolean }} CoordinatorLine A Coordinator line and its flags. */
+// A project's Coordinator line and its flag, whether it waits on the owner, from the project's board entry: the
+// Coordinator pane's most urgent reported status, so a running coordinator never reads as done.
+/** @typedef {{ text?: string, word?: string, role?: string, blocked?: boolean }} CoordinatorLine A Coordinator line and its flag. */
 
 /** @returns {CoordinatorLine} */
 function coordinatorStatus(board) {
   const { space, unread } = coordinatorSpace(board);
-  if (unread) return { text: unread, unread: true };
+  if (unread) return { text: unread };
   if (!space) return { text: "No Herdr space for this project" };
   const tabs = new Set(space.tabs.filter((tab) => tab?.name === COORDINATOR_TAB).map((tab) => tab.id));
   if (tabs.size === 0) return { text: "No Coordinator tab in this project's space" };
@@ -1360,10 +1364,10 @@ function itemProgram(item, boards, programs) {
   return (card?.unread === undefined ? claimProgram(card?.claim, programs) : null) ?? UNKNOWN_AGENT;
 }
 
-// What lights a Floor card, as its kind line and role: its own lit kind, else its agent waiting on the owner; null where neither does. The tile and the row's count both read it, so a card
+// What lights a Floor card, as its kind line and role: its own lit kind, unless another computer holds the card for it, else its agent waiting on the owner; null where neither does. The tile and the row's count both read it, so a card
 // counts once whatever lights it.
-function floorLight(card, state) {
-  if (LIT_KINDS.includes(card.waitsOn)) return { label: LABELS[card.waitsOn], role: KIND_ROLES[card.waitsOn] };
+function floorLight(card, state, parked) {
+  if (LIT_KINDS.includes(card.waitsOn) && !(parked && PARKED_KINDS.includes(card.waitsOn))) return { label: LABELS[card.waitsOn], role: KIND_ROLES[card.waitsOn] };
   return state === "blocked" ? { label: AGENT_WAITING, role: "blocked" } : null;
 }
 
@@ -1371,13 +1375,16 @@ function floorLight(card, state) {
 const blockedNote = (card) => (card.blockers.length > 0 ? `Blocked: waits for ${card.blockers.join(", ")}` : null);
 
 // A board card with its stage and the agent that holds it: a card in an agent's stage shows the agent a terminal ties to
-// it, else the one its claim names, never a claim the read did not give. `ctx` holds the ties and programs.
-function stagedCard(board, card, { ties, programs }) {
+// it, else the one its claim names, never a claim the read did not give. `ctx` holds the ties and programs and, where the
+// caller draws it, `parked`, the computer that holds each parked card by `<repository>#<card>`.
+function stagedCard(board, card, { ties, programs, parked = new Map() }) {
   const stage = floorStage(card);
-  if (!AGENT_STAGES.includes(stage)) return { card, stage, agent: undefined, program: null, light: floorLight(card, null) };
-  const agent = ties?.get(`${board.repository}#${card.card}`);
+  const key = `${board.repository}#${card.card}`;
+  const machine = parked.get(key);
+  if (!AGENT_STAGES.includes(stage)) return { card, stage, agent: undefined, program: null, machine, light: floorLight(card, null, machine !== undefined) };
+  const agent = ties?.get(key);
   const program = agent ? agent.program : card.unread === undefined ? claimProgram(card.claim, programs) : null;
-  return { card, stage, agent, program, light: floorLight(card, agent?.report?.state) };
+  return { card, stage, agent, program, machine, light: floorLight(card, agent?.report?.state, machine !== undefined) };
 }
 
 // Herdr's icon for a program at `size`: a one-colour glyph in `colour` or a picture.
@@ -1452,44 +1459,66 @@ function floorTile(t, button, id, tooltip, tiles, face) {
     .child(face.when(!tiles.inert && tiles.hovered === id, (el) => el.top(-1).border_color(t.muted).bg(t.hover)));
 }
 
-function floorTileFace(t, { role = null, unseen = false, seen = false } = {}) {
+function floorTileFace(t, { role = null, unseen = false, seen = false, parked = false } = {}) {
   const rule = role ?? (unseen ? t.done : seen ? t.border : null);
-  return v_flex().relative().overflow_hidden().w_full().gap(4).px(9).py(7).rounded(seen ? 4 : 6).border_1()
-    .border_color(role ?? (seen ? t.border + GHOST_ALPHA : t.border))
-    .bg(role ? faint(t, role) : seen ? t.raised + GHOST_ALPHA : t.raised)
+  return v_flex().relative().overflow_hidden().w_full().gap(4).px(9).py(8).rounded(seen ? 4 : 6).border_1()
+    .when(parked, (el) => el.border_dashed())
+    .border_color(role ?? (seen ? t.border + GHOST_ALPHA : parked ? t.muted : t.border))
+    .bg(role ? faint(t, role) : seen ? t.raised + GHOST_ALPHA : parked ? t.canvas : t.raised)
     .when(rule !== null, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(seen ? 2 : 3).bg(rule)));
 }
 
 // Three 17 px lines at most: the kit has no line clamp, so the rest is cut with no ellipsis.
 const tileTitle = (text) => div().text_size(12.5).line_height("17px").max_h(51).overflow_hidden().child(text);
 
-// A card's tile: its kind line where it is lit, its agent's mark before its ref, its title, and the state line of its
-// tied agent, none where the kind line already says the agent waits. While the sheet is open, `tiles.inert` keeps every
-// tile from a press and from Tab; the opening tile keeps the handle focus goes back to.
-function cardTile(t, repository, { card, stage, agent, program, light }, tiles) {
+// A card's tile: its kind line where it is lit; its agent's mark and its ref, led on a Building card by the spinner while
+// its agent works and ended by how long its job has run, or on the project's next card by that mark; its title; a Building
+// card's step; the state line of its tied agent, none where the kind line already says the agent waits or a Building card's
+// spinner that it works; its blocked note; and its chips. A parked card no agent lights is dashed on `canvas`. While the
+// sheet is open, `tiles.inert` keeps every tile from a press and from Tab; the opening tile keeps the handle focus goes
+// back to. Open tab stands over the tile's lower right corner, beside its button, where the chips' row leaves it room.
+function cardTile(t, repository, { card, stage, agent, program, machine, light, next }, tiles) {
   const role = light ? t[light.role] : null;
   const ref = floorRef(card.card);
   const title = floorTitle(card.title);
   const blocked = blockedNote(card);
   const quiet = role ? t.foreground : t.muted;
   const state = agent?.report?.state ?? null;
-  const tooltip = blocked ? `${ref} ${title}. ${blocked}` : `${ref} ${title}`;
+  const building = stage === "building";
+  const job = building ? tiles.job(repository, card, agent) : null;
+  const openTab = job?.openTab ?? null;
+  const parked = machine === undefined ? null : `Parked on ${machine}`;
+  const tooltip = [`${ref} ${title}`, parked, blocked].filter((part) => part !== null).join(". ");
   const returned = tiles.focus(repository, card.card);
   const id = `${FLOOR_ID}${repository}#${card.card}`;
   const button = Button.new(id).accessibility_label(light ? `${light.label}, ${tooltip}` : tooltip).tab_stop(!tiles.inert)
     .when(!tiles.inert, (el) => el.cursor_pointer().on_click(tiles.open(repository, card.card)))
     .when(returned !== null, (el) => el.track_focus(returned));
-  const face = floorTileFace(t, { role })
+  const chips = [
+    ...(parked === null ? [] : [roleChip(t, t.idle, div().min_w(0).truncate().child(parked), false, true).max_w_full()]),
+    ...(building && card.showFirst === true ? [roleChip(t, t.blocked, SHOW_FIRST, false, true)] : []),
+  ];
+  const face = floorTileFace(t, { role, parked: parked !== null })
     .when(Boolean(light), (el) => el.child(div().text_size(11).font_semibold().child(light.label)))
-    .child(h_flex().items_center().gap(4).when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
-      .child(div().text_size(11).text_color(t.muted).child(ref)))
+    .child(h_flex().items_center().gap(4)
+      .when(building && state === "working", (el) => el.child(div().flex_none().accessibility_label("Building now").child(workingSpinner(t))))
+      .when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
+      .child(div().text_size(11).text_color(t.muted).child(ref))
+      .when(next, (el) => el.child(h_flex().ml_auto().flex_none().items_center().gap(4).children(nextMark(t))))
+      .when(Boolean(job?.duration), (el) => el.child(monoSpan(job.duration).ml_auto().flex_none().text_size(11).text_color(t.dim)
+        .accessibility_label(`Running for ${job.duration}`))))
     .child(tileTitle(title))
-    .when(stage === "building" && card.column === "In review", (el) => el.child(div().text_size(11).text_color(quiet).child("Merging")))
-    .when(Boolean(agent) && light?.label !== AGENT_WAITING, (el) => el.child(h_flex().items_center().gap(4).text_size(11).text_color(quiet)
-      .when(state === "working", (line) => line.text_color(ink(t, t.working)).child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)))
+    .when(building, (el) => el.child(stepBar(t, `${FLOOR_ID}step-${repository}#${card.card}`, job.step))
+      .child(div().text_size(11).text_color(t.muted).child(JOB_STEPS[job.step - 1])))
+    .when(Boolean(agent) && light?.label !== AGENT_WAITING && !(building && state === "working"), (el) => el.child(h_flex().items_center().gap(4)
+      .text_size(11).text_color(quiet)
+      .when(state === "working", (line) => line.text_color(ink(t, t.working)).child(workingSpinner(t)))
       .child(AGENT_LINES.get(state))))
-    .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(t.muted).border_l(2).border_color(t.blocked).pl(6).child(blocked)));
-  return floorTile(t, button, id, tooltip, tiles, face);
+    .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(t.muted).border_l(2).border_color(t.blocked).pl(6).child(blocked)))
+    .when(chips.length > 0 || openTab !== null, (el) => el.child(h_flex().flex_wrap().items_center().gap(4)
+      .when(openTab !== null, (row) => row.min_h(24).pr(76)).children(chips)));
+  const tile = floorTile(t, button, id, tooltip, tiles, face);
+  return openTab === null ? tile : v_flex().relative().flex_none().child(tile).child(openTab.absolute().right(11).bottom(10));
 }
 
 // Why a board's merge list cannot be drawn, or null where it can.
@@ -1517,11 +1546,14 @@ function mergeTile(t, repository, merge, tiles) {
   return floorTile(t, button, id, tooltip, tiles, face);
 }
 
-// These lists drive both the stage cells and the totals. An unread project can hide tiles in every stage.
+// These lists drive both the stage cells and the totals. An unread project can hide tiles in every stage. `next` marks the
+// project's first card in the build order, none where that order is not read.
 function floorProject(board, readToday, agents) {
   const cause = boardCause(board);
   if (cause !== null) return { board, cause };
-  const staged = board.cards.map((card) => stagedCard(board, card, agents));
+  const cards = board.cards.map((card) => stagedCard(board, card, agents));
+  const first = orderCause(board) === null ? cards.find(({ stage }) => stage === "ready") : undefined;
+  const staged = cards.map((entry) => ({ ...entry, next: entry === first }));
   const columns = STAGES.map(({ id }) => id === "merged" ? mergesToday(board, readToday)
     : { cause: null, entries: staged.filter(({ stage }) => stage === id) });
   return { board, cause, staged, columns };
@@ -1545,15 +1577,17 @@ function floorRow(t, { board, cause, staged, columns }, index, { ties, tiles }) 
     .border_l(1).border_color(t.border);
   const name = folderName(board.repository);
   const coordinator = coordinatorStatus(board);
+  const openCoordinator = tiles.openCoordinator(`${FLOOR_ID}coordinator-${index}`, board);
   const project = (lines) => cell(1).flex_none().w(PROJECT_WIDTH).min_w(0).flex().flex_col().gap(6).p(12).text_size(12).relative()
     .when(coordinator.blocked, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t.blocked)))
-    .child(div().min_w(0).truncate().text_size(14).font_semibold().tooltip(name).child(name))
-    .when(Boolean(coordinator.unread || coordinator.blocked), (el) => el.child(coordinatorPill(t, coordinator)))
+    .child(div().min_w(0).text_size(13).font_semibold().tooltip(name).child(name))
+    .child(v_flex().items_start().child(coordinatorPill(t, coordinator)))
     .children(lines)
-    .child(h_flex().mt_auto().pt(6).child(ghostButton(t, `${FLOOR_ID}open-${index}`, "Open board →", tiles.openBoard(board.repository), tiles.inert)
-      .accessibility_label(`Open the ${name} board`)));
-  const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().flex_none().rounded(8).bg(t.surface)
-    .border_1().border_color(t.border).overflow_hidden();
+    .child(v_flex().mt_auto().pt(6).items_start().children(openCoordinator === null ? [] : [openCoordinator])
+      .child(ghostButton(t, `${FLOOR_ID}open-${index}`, "Open board →", tiles.openBoard(board.repository), tiles.inert)
+        .accessibility_label(`Open the ${name} board`)));
+  const row = TableRow.new(rowId, index + 2).flex().flex_row().w_full().flex_none().bg(t.surface)
+    .border_1().border_t(0).border_color(t.border).overflow_hidden();
   if (cause !== null) return row.child(project([])).child(stageCell(2).child(problemLine(t, cause)));
   const { cards, orderUnread } = board;
   const waitsUnread = board.waitsOnUnread ?? [];
@@ -1581,26 +1615,26 @@ function floorRow(t, { board, cause, staged, columns }, index, { ties, tiles }) 
     }));
 }
 
-// The fixed header and the scrolling bands share the table's column positions.
+// The fixed header and the scrolling rows share the table's column positions, side borders and insets, so each heading
+// starts where the cards beneath it do.
 function floorTable(t, projects, readToday, agents, missingProject) {
   const rows = projects.map((board) => floorProject(board, readToday, agents));
   const heads = STAGES.map(({ label, role }, position) => {
     const count = floorStageCount(rows, position, missingProject);
-    return TableHead.new(`${FLOOR_ID}head-${position + 2}`, position + 2).flex_1().flex_basis(0).min_w(0)
-      .child(v_flex().mx(4).rounded(6).bg(t.surface).border_1().border_t(0).border_color(t.border).overflow_hidden()
-        .child(div().flex_none().h(2).bg(t[role]))
-        .child(h_flex().min_h(24).px(8).py(6).flex_wrap().items_center().gap(7)
-          .child(div().min_w(0).text_size(11).font_semibold().text_color(t.muted).accessibility_label(label).child(label.toUpperCase()))
-          .when(count !== null, (el) => el.child(countChip(t, t[role], String(count), true).ml_auto()))));
+    return TableHead.new(`${FLOOR_ID}head-${position + 2}`, position + 2).flex_1().flex_basis(0).min_w(0).border_l(1).border_color(t.border)
+      .child(div().h(2).bg(t[role]))
+      .child(h_flex().min_h(24).px(8).py(6).flex_wrap().items_center().gap(7)
+        .child(div().min_w(0).text_size(11.5).font_semibold().text_color(t.muted).child(label))
+        .when(count !== null, (el) => el.child(countChip(t, t[role], String(count), true))));
   });
   return Table.new(`${FLOOR_ID}grid`).accessibility_label("Floor").row_count(rows.length + 1).column_count(STAGES.length + 1)
     .flex().flex_col().flex_1().min_h(0).w_full()
     .child(TableHeader.new(`${FLOOR_ID}header`).flex_none()
-      .child(TableRow.new(`${FLOOR_ID}head`, 1).flex().flex_row().w_full().px(1)
+      .child(TableRow.new(`${FLOOR_ID}head`, 1).flex().flex_row().w_full().bg(t.surface).border_1().border_color(t.border)
         .child(TableHead.new(`${FLOOR_ID}head-1`, 1).flex_none().w(PROJECT_WIDTH).accessibility_label("Project"))
         .children(heads)))
-    .child(v_flex().id(`${FLOOR_ID}list`).flex_1().min_h(0).overflow_y_scrollbar().pt(8).pb(14)
-      .child(TableBody.new(`${FLOOR_ID}body`).flex().flex_col().gap(8).w_full()
+    .child(v_flex().id(`${FLOOR_ID}list`).flex_1().min_h(0).overflow_y_scrollbar().pb(14)
+      .child(TableBody.new(`${FLOOR_ID}body`).flex().flex_col().w_full()
         .children(rows.map((row, index) => floorRow(t, row, index, agents)))));
 }
 
@@ -1697,6 +1731,9 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
 const rankBadge = (t, rank) => div().flex_none().size(20).rounded(5).flex().items_center().justify_center().font_family(monoFace())
   .text_size(11).font_semibold().text_color(rank === 1 ? ink(t, t.ansi5) : t.foreground).border_1()
   .border_color(rank === 1 ? t.ansi5 : t.border).bg(rank === 1 ? tint(t, t.ansi5) : t.surface).child(String(rank));
+
+// The mark of a project's next card: its rank badge, then "Next".
+const nextMark = (t) => [rankBadge(t, 1), div().text_size(10).font_bold().text_color(ink(t, t.ansi5)).accessibility_label("Next").child("Next")];
 
 // A sentence as one child per word, each keeping the space after it: Herdr's wrapping row breaks only between children.
 const words = (text) => text.match(/\S+\s*/g);
@@ -2194,17 +2231,17 @@ export default class Queue extends View {
       if (props()?.fresh !== true && this.state.kind === "read" && cleanRead(this.state.cache) && young(this.state.cache)) this.readMerges(cx);
       else this.refresh(cx);
     });
-    // The furthest step each Running job has reached, by its terminal's address, with the start of the run it belongs to.
+    // The furthest step each job drawn has reached, by its terminal's address, with the start of the run it belongs to.
     /** @type {Map<string, { runStart: string, step: number }>} */
     this.steps = new Map();
-    // The panel's minute redraw, null in the other views.
+    // The minute redraw of the inbox, the Floor and the Board, null in the other views.
     /** @type {{ cancel(): void } | null} */
     this.minute = null;
     if (this.view === "panel") {
       this.watchAsks(cx);
       this.watchCache(cx);
-      this.minute = cx.timer.every(60000, (cx) => { if (appWindow()?.visible) cx.notify(); });
     }
+    if (["panel", "floor", "board"].includes(this.view)) this.minute = cx.timer.every(60000, (cx) => { if (appWindow()?.visible) cx.notify(); });
   }
 
   async close() {
@@ -3303,7 +3340,7 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // A press on a card's control is that control's and never a drag: it stops there and ends any drag in progress.
+  // A press on a card's control is that control's, never its tile's and never a drag: it stops there and ends any drag in progress.
   controlPress(cx) {
     cx.stop_propagation();
     this.endDrag(cx);
@@ -4542,7 +4579,7 @@ export default class Queue extends View {
         .child(div().flex_1().min_w(0).text_size(13).font_semibold().child(shot === undefined ? "Screenshot" : `Screenshot ${at + 1} of ${shots.length}`))
         .child(h_flex().flex_none().gap(4).child(mode("fit", "Fit", true).track_focus(this.trapFirst)).child(mode("full", "100%", false)))
         .child(arrow("Previous", CHEVRON_LEFT, -1)).child(arrow("Next", CHEVRON_RIGHT, 1))
-        .child(closeControl(t, `${LIGHTBOX_ID}close`, "Close screenshot", "Close (Esc)", () => this.closeView()).border_color(t.muted)))
+        .child(closeControl(t, `${LIGHTBOX_ID}close`, "Close screenshot", "Close (Esc)", () => this.closeView())))
       .child(v_flex().id(`${LIGHTBOX_ID}box`).w_full().flex_1().min_h(0).overflow_hidden()
         .on_size_change(({ width, height }, cx) => {
           if (width === this.lightbox.box?.width && height === this.lightbox.box?.height) return;
@@ -5057,6 +5094,13 @@ export default class Queue extends View {
     this.closeView();
   }
 
+  // The ghost control that goes to the project's Coordinator, null where none runs. It is off beneath the sheet.
+  coordinatorButton(t, id, board) {
+    if (coordinatorOpenBlock(board) !== COORDINATOR_OPEN) return null;
+    return ghostButton(t, id, "Open coordinator", (_event, cx) => this.goToCoordinator(board, cx), this.sheetOpen)
+      .accessibility_label(`Open coordinator of ${folderName(board.repository)}`);
+  }
+
   // The agents the Floor reads for its projects: each card's most urgent terminal and every card that may hold each
   // tied terminal (ties and holders are null where the terminal list was not read, and terminalsUnread says why) and
   // Herdr's program table (programs is null where it was not, programsUnread says why).
@@ -5069,8 +5113,10 @@ export default class Queue extends View {
     let holders = null;
     try {
       const list = terminals();
-      if (isTerminalList(list)) ({ ties, holders } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
-      else terminalsUnread = "the terminal list is not one this view can read";
+      if (isTerminalList(list)) {
+        ({ ties, holders } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
+        this.dropGoneSteps(list);
+      } else terminalsUnread = "the terminal list is not one this view can read";
     } catch (error) {
       terminalsUnread = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
     }
@@ -5088,6 +5134,7 @@ export default class Queue extends View {
     if (boards.length === 0) return [...problems, mutedLine(t, "No projects in this read")];
     const projects = boards.filter(isProject);
     const { ties, programs, terminalsUnread, programsUnread } = this.floorAgents(projects);
+    const parked = new Map(cache.items.filter(isParked).map((item) => [`${item.repository}#${item.card}`, item.elsewhere]));
     const tiles = {
       inert: this.sheetOpen,
       hovered: this.floorHovered,
@@ -5099,6 +5146,8 @@ export default class Queue extends View {
       open: (repository, card) => (_event, cx) => this.openSheet({ repository, card }, cx),
       opener: (id, merge) => this.sheetOpener(id, merge),
       openBoard: (repository) => () => openView("board", repository),
+      openCoordinator: (id, board) => this.coordinatorButton(t, id, board),
+      job: (repository, card, agent) => this.cardJob(t, `${FLOOR_ID}tab-${repository}#${card.card}`, repository, card, agent),
       focus: (repository, card) => (this.opener?.repository === repository && this.opener.card === card ? this.sheetReturn : null),
     };
     return [
@@ -5107,7 +5156,7 @@ export default class Queue extends View {
       ...boards.flatMap((board, index) => (isProject(board) ? [] : [problemLine(t, `Problem: board entry ${index + 1} is not one this view can read`)])),
       ...(terminalsUnread === null ? [] : [problemLine(t, `Agent state not read: ${terminalsUnread}`)]),
       ...(programsUnread === undefined ? [] : [problemLine(t, `Agent icons not read: ${programsUnread}`)]),
-      ...(projects.length === 0 ? [] : [floorTable(t, projects, isToday(cache.refreshedAt), { ties, programs, tiles }, projects.length !== boards.length)]),
+      ...(projects.length === 0 ? [] : [floorTable(t, projects, isToday(cache.refreshedAt), { ties, programs, parked, tiles }, projects.length !== boards.length)]),
     ];
   }
 
@@ -5732,7 +5781,7 @@ export default class Queue extends View {
       ?? [...boarded, ...cache.items.map((item) => item.repository)].find((path) => typeof path === "string");
   }
 
-  // The Decisions, Floor, Board and Settings buttons, each its view's icon and name: each opens its view in the one overlay,
+  // The Decisions, Floor, Board and Settings buttons, each outlined in `muted` with its view's icon and name: each opens its view in the one overlay,
   // in place of the view showing. The current one is semibold foreground text on `selected` and, off, takes no press; the
   // Board's is off while it has no project to open. Decisions ends with the waiting count, Floor with the running count and,
   // in the open Settings view, Settings with its drafts, each a pill drawn for no zero and no unread count. In a narrow bar
@@ -5751,10 +5800,10 @@ export default class Queue extends View {
       const current = view === this.view;
       const onClick = current || this.sheetOpen ? null : () => openView(view, view === "board" ? repository : undefined);
       const button = ghostButton(t, `${VIEW_TAB_ID}${view}`, svg(VIEW_ICONS[view]).size(14).flex_none(), onClick, current || off)
-        .h(32).px(11).gap(6).border_color(t.border).text_size(12.5)
+        .h(32).px(11).gap(6).border_color(t.muted).text_size(12.5)
         .child(div().min_w(0).truncate().child(name)).children(pill);
       if (current) {
-        return button.bg(t.selected).border_color(t.muted).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
+        return button.bg(t.selected).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
       }
       return button.font_medium()
         .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.trapFirst !== null, (el) => el.track_focus(this.trapFirst));
@@ -6072,8 +6121,7 @@ export default class Queue extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(v_flex().pt(7).px(9).pb(8).gap(5)
           .child(h_flex().items_center().gap(6)
-            .when(rank !== null, (row) => row.child(rankBadge(t, rank))
-              .when(rank === 1, (next) => next.child(div().text_size(10).font_bold().text_color(ink(t, t.ansi5)).accessibility_label("Next").child("Next"))))
+            .when(rank !== null, (row) => row.children(rank === 1 ? nextMark(t) : [rankBadge(t, rank)]))
             .when(program !== null, (row) => row.child(agentMark(program, t.muted, 13)))
             .child(monoSpan(ref).text_size(11).text_color(t.muted))
             .when(rank !== null && Boolean(blocked), (row) => row.child(roleChip(t, t.blocked, "Blocked", true, true).ml_auto()))
@@ -6564,32 +6612,58 @@ export default class Queue extends View {
     return matches.length === 1 && boardCause(matches[0]) === null ? matches[0].cards.find((card) => String(card.card) === number) : undefined;
   }
 
-  // The job a Running row draws, as `jobRun` reads it, with its card's title, its step and its duration. The step is the
-  // furthest its run has reached, since the coordinator blanks the delivery label before it writes the next phase; a
-  // delivery label that cannot be read leaves the step as it was.
+  // How far the job `job`, as `jobRun` reads it, of the terminal at `address` has got and how long it has run. The step is
+  // the furthest its run has reached, since the coordinator blanks the delivery label before it writes the next phase; a
+  // delivery label that cannot be read leaves the step as it was. `column` is its card's, undefined where not read.
+  jobProgress(address, job, column) {
+    const kept = this.steps.get(address);
+    const reached = kept !== undefined && kept.runStart === job.runStart ? kept.step : null;
+    const step = job.phase === null ? reached : Math.max(reached ?? 0, jobStep(column, job.phase) ?? 0) || null;
+    if (step !== null) this.steps.set(address, { runStart: job.runStart, step });
+    return { step, duration: runDuration(job.runStart, Date.now()) };
+  }
+
+  // Drops the step kept for each terminal that `list` no longer holds.
+  dropGoneSteps(list) {
+    const listed = new Set(list.map((terminal) => terminal?.address));
+    for (const address of this.steps.keys()) if (!listed.has(address)) this.steps.delete(address);
+  }
+
+  // What a card in progress or in review draws of its job: its step, its column's own where no job has gone further, how
+  // long the job has run and the Open tab control that goes to it. The last two are null unless the labels of `agent`, the
+  // terminal tied to the card, name this card, and Open tab is also null where that job has no open tab.
+  cardJob(t, id, repository, card, agent) {
+    const job = jobRun(agent, Date.now());
+    const own = job !== null && !job.unread && job.card === String(card.card) ? this.jobProgress(agent.address, job, card.column) : null;
+    const tab = own === null ? null : this.jobAction({ repository, card: card.card });
+    return {
+      step: Math.max(own?.step ?? 0, COLUMN_STEPS.get(card.column) ?? 0),
+      duration: own?.duration ?? null,
+      openTab: tab === null || tab.off ? null
+        : controlButton(t, id, "Open tab", this.sheetOpen ? null : (_event, cx) => tab.open(cx), false, t.muted).bg(t.raised).text_size(11.5).font_medium()
+          .accessibility_label(`Open tab of card ${card.card} in ${folderName(repository)}`)
+          .on_mouse_down("left", (_event, cx) => this.controlPress(cx)),
+    };
+  }
+
+  // The job a Running row draws, as `jobRun` reads it, with its card's title, its step and its duration.
   runningJob(agent, terminal) {
-    const now = Date.now();
-    const job = jobRun(terminal, now);
+    const job = jobRun(terminal, Date.now());
     if (job === null || job.unread) return job;
     const card = this.spaceCard(agent.space, job.card);
-    const kept = this.steps.get(agent.address);
-    const reached = kept?.runStart === job.runStart ? kept.step : null;
-    const step = job.phase === null ? reached : Math.max(reached ?? 0, jobStep(card?.column, job.phase) ?? 0) || null;
-    if (step !== null) this.steps.set(agent.address, { runStart: job.runStart, step });
-    return { card: job.card, title: card?.title, step, duration: runDuration(job.runStart, now) };
+    return { card: job.card, title: card?.title, ...this.jobProgress(agent.address, job, card?.column) };
   }
 
   // The job of each Running session, null for one that is no job, and why the terminal list, which names them, was not read.
-  // The step kept for a terminal that is gone is dropped.
   runningJobs(running) {
-    let listed;
+    let list;
     try {
-      listed = new Map(terminals().map((terminal) => [terminal?.address, terminal]));
+      list = terminals();
+      this.dropGoneSteps(list);
     } catch (error) {
       return { jobs: running.map(() => null), cause: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
     }
-    for (const address of this.steps.keys()) if (!listed.has(address)) this.steps.delete(address);
-    return { jobs: running.map((agent) => this.runningJob(agent, listed.get(agent.address))), cause: null };
+    return { jobs: running.map((agent) => this.runningJob(agent, list.find((terminal) => terminal?.address === agent.address))), cause: null };
   }
 
   // A Running row, which offers nothing but Open: the spinner, where the session runs and its program; for a job, its space
@@ -6724,7 +6798,7 @@ export default class Queue extends View {
     this.returnDrawn = false;
     if (this.shotReturn !== null) this.shotReturn.drawn = false;
     if (this.view === "lightbox") return this.lightboxView(page, t);
-    // The Floor's controls are its card and merged tiles, which open the side sheet, its Open board controls, the header's
+    // The Floor's controls are its card and merged tiles, which open the side sheet, its Open tab, Open coordinator and Open board controls, the header's
     // view buttons, Refresh and, in an overlay, Close, and the sheet's own; its keys are Esc and Tab and Shift+Tab, which
     // the sheet keeps inside itself. c clears the digest, which the Floor does not draw.
     if (this.view === "floor") {
