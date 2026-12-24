@@ -70,7 +70,8 @@
 // machine record's and the waiting menus', unprefixed, so a project's Board can draw them beside its own.
 //
 // The cache's `boards` has one entry per repository the record lists, in record order, except one with no queue reader:
-// `{ repository, folder, merged, problems, cards, moves?, places?, orderUnread?, waitsOnUnread? }` from the collector document's
+// `{ repository, folder, merged, problems, cards, moves?, places?, orderUnread?, waitsOnUnread?, pullsFrom?, pullsUnread?,
+// pullsAt?, pullsAtUnread? }` from the collector document's
 // `board`, or `{ repository, folder, merged, problems, unreadable }` with the cause where the repository failed (its problem line's text), the
 // document's board source failed or its `board` is null, absent (a reader that predates it) or not a board document, so the
 // panel never reads a board it could not read as an empty one. The queue items of such a repository still show. `folder`
@@ -78,7 +79,11 @@
 // without their folder prefix; `merged` is the collector's digest whole, whatever the
 // Clear marks hide from the queue's digest, null where it was not read; and each card that has a `worktree` carries it as
 // a real path, null where it does not resolve. Each card may carry its `version`, 64 lowercase hex, the digest the panel
-// draws a Board move against, and a board its `moves` and `places`, true only on a GitHub board, the one that takes moves. A cache
+// draws a Board move against, and a board its `moves` and `places`, true only on a GitHub board, the one that takes moves.
+// `repository` and `folder` are the registered project's, whatever the collector names. A card's `pulls` are its open pull
+// requests as `number` and `draft`; where any card has one, `pullsAt` is `https://github.com/<owner>/<name>` from the
+// registered clone's own origin, only where that is the repository `pullsFrom` names, and `pullsAtUnread` says why there
+// is no address. A malformed pull request field or entry is dropped alone. A cache
 // over the limit first makes every board `unreadable: 'too large to show'`, keeping its `problems` and dropping those fields,
 // then drops the items as above.
 //
@@ -1072,7 +1077,8 @@ const listOf = (value, valid) => Array.isArray(value) && value.every(valid);
 const isTime = (value) => isString(value) && !Number.isNaN(Date.parse(value));
 
 // What a merge item carries besides its card: the proof it is missing, or a decision card with its screenshots (a
-// non-empty list) or the statement that it has no visual change.
+// non-empty list) or the statement that it has no visual change. It may also carry `recommendation`, `lookAt`, `pairs`,
+// `changed`, `rest` and `elsewhere`, which this does not require.
 function hasMergeProof(item) {
   if (item.missing !== undefined) return isObject(item.missing) && isString(item.missing.fact) && isString(item.missing.next);
   return isString(item.decisionCard)
@@ -1100,14 +1106,14 @@ function isProposal(draft) {
 
 // Whether `item` is a collector item of the shape its category is drawn from; the collector's categories are the ranked
 // ones but the digest. Whatever the category, its screenshots, where present, are a list of strings, its version 64
-// lowercase hex, its `answerable` true, its scope a string, its `heldOn` one unbroken word, its write-up a string or
+// lowercase hex, its `answerable` true, its scope a string, its `heldOn` and `elsewhere` one unbroken word each, its write-up a string or
 // `{ plain }` and its proposals a list of card drafts.
 function isItem(item) {
   if (!isObject(item) || item.category === 'digest' || !CATEGORY_ORDER.includes(item.category)) return false;
   if (item.screenshots !== undefined && !listOf(item.screenshots, isString)) return false;
   if (item.version !== undefined && !(isString(item.version) && SHA256_HEX.test(item.version))) return false;
   if ((item.answerable !== undefined && item.answerable !== true) || (item.scope !== undefined && !isString(item.scope))) return false;
-  if (item.heldOn !== undefined && !(isString(item.heldOn) && /^\S+$/.test(item.heldOn))) return false;
+  if ([item.heldOn, item.elsewhere].some((name) => name !== undefined && !(isString(name) && /^\S+$/.test(name)))) return false;
   if (item.writeUp !== undefined && !isString(item.writeUp) && !isPlain(item.writeUp)) return false;
   if (item.proposals !== undefined && !listOf(item.proposals, isProposal)) return false;
   if (item.category === 'problem') return isString(item.problem);
@@ -1157,22 +1163,39 @@ const isBoard = (board) => isObject(board) && listOf(board.cards, isBoardCard)
   && (board.orderUnread === undefined || isString(board.orderUnread))
   && (board.waitsOnUnread === undefined || listOf(board.waitsOnUnread, isString));
 
+const isPull = (pull) => isObject(pull) && isCount(pull.number) && typeof pull.draft === 'boolean';
+
+// `board` with each malformed pull request field or entry dropped alone, never its card or the board.
+function withPullFields(board) {
+  const { pullsFrom, pullsUnread, cards, ...rest } = board;
+  return {
+    ...rest,
+    ...(isString(pullsFrom) && /^[\w.-]+\/[\w.-]+$/.test(pullsFrom) && { pullsFrom }),
+    ...(isString(pullsUnread) && /^.+$/.test(pullsUnread) && { pullsUnread }),
+    cards: cards.map(({ pulls, ...card }) => {
+      const good = Array.isArray(pulls) ? pulls.filter(isPull) : [];
+      return good.length > 0 ? { ...card, pulls: good } : card;
+    }),
+  };
+}
+
 // The document's board as its cache entry less the repository: the cards, or why they cannot be shown.
 function boardOf({ board, sources }) {
   if (board === undefined) return { unreadable: BOARD_PREDATES };
   if (board === null) return { unreadable: sources.find((source) => source.name === 'board' && !source.ok)?.error ?? NOT_A_BOARD };
   if (!isBoard(board)) return { unreadable: NOT_A_BOARD };
-  const { coordinator } = board;
-  if (coordinator === undefined) return board;
+  const shown = withPullFields(board);
+  const { coordinator } = shown;
+  if (coordinator === undefined) return shown;
   if (isUnread(coordinator) && firstLine(coordinator.unread)) {
-    return { ...board, coordinator: { unread: firstLine(coordinator.unread).slice(0, 500) } };
+    return { ...shown, coordinator: { unread: firstLine(coordinator.unread).slice(0, 500) } };
   }
   // The saved runtime may be uninstalled; Antigravity is installed exactly when it is the runtime. The mod repeats this check because it reads the cache without loading this file.
   const valid = isObject(coordinator) && Object.keys(coordinator).length === 2 && COORDINATOR_RUNTIMES.includes(coordinator.runtime)
     && listOf(coordinator.installed, (runtime) => COORDINATOR_RUNTIMES.includes(runtime)) && coordinator.installed.length > 0
     && new Set(coordinator.installed).size === coordinator.installed.length
     && coordinator.installed.includes('antigravity') === (coordinator.runtime === 'antigravity');
-  return valid ? board : { ...board, coordinator: { unread: 'the queue reader returned invalid coordinator settings' } };
+  return valid ? shown : { ...shown, coordinator: { unread: 'the queue reader returned invalid coordinator settings' } };
 }
 
 const firstLine = (text) => text.trim().split(/\r?\n/)[0];
@@ -1193,16 +1216,40 @@ function realFolder(folder) {
   }
 }
 
-// Every repository's board entry that has one, in record order, each with its own problem lines.
-function boardsOf(repositories, read) {
+// A github.com origin in its `https`, `ssh` or `git@` form, holding no user name but `git` over SSH and no password.
+const GITHUB_ORIGIN = /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/;
+
+// Where a board's pull request links go, never an address the reader gives: the registered clone's own origin, only where
+// it is the repository the reader says it read. The origin's text is never repeated, as it can hold a token.
+function pullsAddress(repository, { cards, pullsFrom }) {
+  if (!cards?.some((card) => card.pulls !== undefined)) return {};
+  if (pullsFrom === undefined) return { pullsAtUnread: 'the queue reader did not name its repository' };
+  let origin = '';
+  try {
+    origin = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: repository, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: childEnvironment(), windowsHide: true }).trim();
+  } catch {
+    // A clone whose origin cannot be read has no address, the cause given below.
+  }
+  const named = GITHUB_ORIGIN.exec(origin)?.[1];
+  if (named === undefined) return { pullsAtUnread: 'its clone\'s origin is not a github.com repository' };
+  if (named.toLowerCase() !== pullsFrom.toLowerCase()) return { pullsAtUnread: 'its clone\'s origin is another repository' };
+  return { pullsAt: `https://github.com/${named}` };
+}
+
+// Every repository's board entry that has one, in record order, each with its own problem lines. The fields the panel
+// routes or links by are written after the reader's, each even where undefined, so a reader sets none of them.
+function boardsOf(sources, read) {
   const withRealWorktree = (card) => (card.worktree === undefined ? card : { ...card, worktree: realFolder(card.worktree) });
-  return repositories.flatMap((repository, index) => {
+  return sources.flatMap(({ repository }, index) => {
     const { board, digest, problems } = read[index];
     if (board === null) return [];
+    const { pullsAt, pullsAtUnread } = pullsAddress(repository, board);
     return [{
+      ...board,
       repository,
       folder: realFolder(repository),
-      ...board,
+      pullsAt,
+      pullsAtUnread,
       ...(board.cards && { cards: board.cards.map(withRealWorktree) }),
       merged: digest,
       problems,
@@ -1482,7 +1529,7 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
     const sources = await selectSources(record.repositories, runRoster);
     const repositories = sources.map(({ repository }) => repository);
     const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
-    const boards = boardsOf(repositories, read);
+    const boards = boardsOf(sources, read);
     const unboarded = repositories.flatMap((repository, index) => (read[index].board === null
       ? [{ repository, problems: read[index].problems }] : []));
     const menus = readMenus(home, terminals);

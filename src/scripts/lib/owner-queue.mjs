@@ -29,6 +29,8 @@
 // write-up the judge cannot read, or a settings change it cannot judge, is a merge item missing that fact, and a level or Home that cannot be read leaves every
 // merge item it governs missing it, so no merge is shown clear on a failed read. A question item
 // is a card with a comment beginning Needs owner:, whatever its column. Proposed titles fill the suggested category.
+// A merge item or question another machine holds, by its newest claim or its hold's Job sentence, carries `elsewhere`,
+// that machine's name.
 // The digest lists the last day's merges to origin/main, as the local clone last fetched it.
 //
 // A bad read is a problem with its cause. A source that cannot be read (the board, card details, wait level,
@@ -55,7 +57,9 @@
 // has `unread`, the cause, in place of `claim`, `waitsOn` and `outcome`. Without an `order` the board says
 // why in `orderUnread`, and `waitsOnUnread` names the unread worktree list, so a
 // card's wait is never shown where its source failed. A board that cannot be read is null, never an empty list; its
-// cause is in `sources`. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, and each card whose
+// cause is in `sources`. `collect`'s board also carries `pullsFrom`, the `<owner>/<name>` whose open pull requests it
+// read, and a card whose `job/<card>` branch there has any carries them as `pulls`, `number` and `draft`, lowest number
+// first. A list not read whole is named in `pullsUnread`, keeps what was read and is never a source. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, and each card whose
 // details were read carries a `version`, the sha256 of its number,
 // title, column, `order` and body, which a move must name so that it writes only for the card the panel drew.
 //
@@ -227,10 +231,10 @@ function proofLines(text, screenshots) {
 // names them. A complete item carries that proof as its `head` and `identity`.
 function mergeItem({ number, title, labels, status }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository, repositoryName }) {
   const inReview = status === IN_REVIEW;
-  const item = { card: number, title, category: 'merge', ...inReview && { column: IN_REVIEW } };
+  const { machine, runtime } = newestClaim(comments);
+  const item = { card: number, title, category: 'merge', ...inReview && { column: IN_REVIEW }, ...heldElsewhere(machine, hostname) };
   const proof = {};
   const missing = (fact, next) => ({ item: { ...item, missing: { fact, next } }, proof });
-  const { machine, runtime } = newestClaim(comments);
   if (runtime === CLOUD_RUNTIME) return missing('it is claimed for a cloud build', 'Open its pull request.');
   if (machine !== hostname) return missing('its newest claim does not name this machine', 'Review it on the machine that built it.');
   const worktree = worktrees.get(`job/${number}`);
@@ -337,6 +341,10 @@ function holdingComputer(question, card) {
   return HOST_NAME.test(name) ? name : undefined;
 }
 
+// `elsewhere`, naming `machine`, only where it is a host name other than this machine's.
+const heldElsewhere = (machine, hostname) => (machine !== undefined && machine !== hostname && HOST_NAME.test(machine)
+  ? { elsewhere: machine } : {});
+
 // `text` with its credentials redacted, then cut to 2000 characters. Redacted whole before the cut, so the cut cannot
 // split a credential into a shape the redaction misses.
 export function redactedCause(text) {
@@ -413,18 +421,22 @@ function showFirstOf({ number, labels }) {
 // item and its outcome, or null where the board could not be read. `details` is undefined where the details read failed
 // whole, `worktrees` where the worktree list could not be read, and `omission` is what a GitHub read that recovered
 // omitted cards said.
-function boardSection({ cards, details, unread, items, worktrees, sources, omission }) {
+function boardSection({ cards, details, unread, items, worktrees, sources, omission, pulls }) {
   const detailsError = sources.find((source) => source.name === 'details' && !source.ok)?.error;
   const ordered = omission === undefined;
   const placed = new Map();
   const section = {
     moves: true,
     places: true,
+    ...(pulls && { pullsFrom: pulls.from, ...(pulls.unread && { pullsUnread: pulls.unread }) }),
     cards: cards.map((card) => {
       const place = (placed.get(card.status) ?? 0) + 1;
       placed.set(card.status, place);
+      const own = pulls?.entries.filter((pull) => pull.headRefName === `job/${card.number}` && !pull.isCrossRepository)
+        .map(({ number, isDraft }) => ({ number, draft: isDraft })) ?? [];
       const entry = { card: card.number, title: card.title, column: card.status, ...(ordered ? { order: place } : {}), blockers: card.openBlockers,
         showFirst: showFirstOf(card),
+        ...(own.length > 0 ? { pulls: own } : {}),
         ...(worktrees === undefined ? {} : { worktree: worktrees.get(`job/${card.number}`) ?? null }) };
       if (details === undefined) return { ...entry, unread: detailsError };
       if (unread.includes(card)) return { ...entry, unread: unreadCause(details.get(card.number)) };
@@ -527,9 +539,10 @@ function readQueueBoard({ executor, pause, board: identity }, { opening, budget 
 
 // The queue document, each complete merge item's worktree head and saved-file identities, and the card facts
 // each item was drawn from, including its title and whether it is open, from the board phase `boarded` and the
-// `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them.
-/** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails }} read */
-function finishQueue({ root, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
+// `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them,
+// and `pulls` the open pull requests a caller read, which only the board section shows.
+/** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails, pulls?: { from: string } & ReturnType<typeof readOpenPulls> }} read */
+function finishQueue({ root, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started, pulls }) {
   const details = board === undefined ? undefined
     : attempt(sources, 'details', () => readDetails({ executor, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
@@ -584,7 +597,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     const item = { card: card.number, title: card.title };
     if (question !== undefined) {
       const heldOn = holdingComputer(question, card.number);
-      items.push({ ...item, category: 'question', question, ...(heldOn === undefined ? {} : { heldOn }) });
+      items.push({ ...item, category: 'question', question, ...(heldOn === undefined ? {} : { heldOn }), ...heldElsewhere(heldOn, hostname) });
     } else if (card.status === AWAITING_PUSH || (card.status === IN_REVIEW && showFirstOf(card) !== false)) {
       if (worktrees !== undefined) {
         const merge = mergeItem(card, details.get(card.number), context);
@@ -611,7 +624,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     fetchedAt: merges?.fetchedAt ?? null,
     sources,
     items: items.map((item) => ({ ...item, version: itemVersion(item, { ...facts.get(item.card), login }) })),
-    board: board === undefined || problem !== null ? null : boardSection({ cards, details, unread, items, worktrees, sources, omission }),
+    board: board === undefined || problem !== null ? null : boardSection({ cards, details, unread, items, worktrees, sources, omission, pulls }),
     digest: merges?.digest ?? null,
     ...(notifications && { notifications: notificationEvidence({ login, hostname, items, shown, executor,
       repository: repositoryOf, sources }) }),
@@ -651,10 +664,62 @@ async function startAtMost(start, requests, limit) {
   return outcomes;
 }
 
+// The `<owner>/<name>` a pull request read names: `repositoryName` where a Home gives an enrolled project's.
+const namedRepository = (repositoryName) => repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+
+// The walk of a repository's open pull requests, oldest first, in the board reads' own paginated form.
+function openPullsRequest(repository) {
+  const [owner, name] = repository.split('/');
+  const query = `query($endCursor: String) { repository(owner:"${owner}", name:"${name}") { pullRequests(states:OPEN, first:100, after:$endCursor, orderBy:{field:CREATED_AT, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { number isDraft headRefName isCrossRepository } } } }`;
+  return ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${query}`];
+}
+
+// The walk's well-formed entries, one per number, lowest first, and, where the list was not read whole, `unread`, the
+// first fixed cause that applies, never text from GitHub or the command.
+function readOpenPulls(outcome) {
+  let pages;
+  try {
+    pages = JSON.parse(outcome());
+  } catch {
+    pages = null;
+  }
+  if (!Array.isArray(pages) || pages.length === 0) return { entries: [], unread: 'the read failed' };
+  const entries = new Map();
+  const totals = new Set();
+  let count = 0;
+  let malformed = false;
+  let repeated = false;
+  for (const page of pages) {
+    if (page?.errors !== undefined) malformed = true;
+    const list = page?.data?.repository?.pullRequests;
+    if (!Number.isSafeInteger(list?.totalCount) || typeof list.pageInfo?.hasNextPage !== 'boolean' || !Array.isArray(list.nodes)) {
+      malformed = true;
+      continue;
+    }
+    totals.add(list.totalCount);
+    count += list.nodes.length;
+    for (const node of list.nodes) {
+      if (!Number.isSafeInteger(node?.number) || node.number <= 0 || typeof node.isDraft !== 'boolean'
+        || typeof node.headRefName !== 'string' || typeof node.isCrossRepository !== 'boolean') malformed = true;
+      else {
+        repeated ||= entries.has(node.number);
+        entries.set(node.number, node);
+      }
+    }
+  }
+  const moved = repeated || totals.size !== 1 || !totals.has(count)
+    || pages.at(-1)?.data?.repository?.pullRequests?.pageInfo?.hasNextPage === true;
+  let unread;
+  if (malformed) unread = 'GitHub reported an error, or a page or entry could not be read';
+  else if (moved) unread = 'GitHub\'s list changed or ended early while it was read';
+  return { entries: [...entries.values()].sort((a, b) => a.number - b.number), unread };
+}
+
 /**
  * The queue document. On GitHub the reads that need no reply of one another are started ahead through `start`, as
  * `ghStart` starts one, or through `executor` where none is given: the login, where `login` is not given, together with
- * the board's Done-filtered listing and open issue walk, then the card detail batches, DETAIL_READS_IN_FLIGHT at a time.
+ * the board's Done-filtered listing and open issue walk and the repository's open pull request walk, then the card detail
+ * batches, DETAIL_READS_IN_FLIGHT at a time.
  * The rest reads synchronously once they have settled, so no synchronous GitHub call runs while one is in flight.
  * Where `readers.notifications` is false the document carries no `notifications` field and no ownership evidence is read.
  * @param {QueueReaders & { start?: (request: string[]) => Promise<() => string> }} readers
@@ -669,16 +734,18 @@ export async function collect(readers) {
     return Object.assign(() => outcome(), { settledAt: budget.now() });
   };
   const requests = boardOpeningRequests(identity, undefined, true);
-  const [listing, openIssues, identityRead] = await Promise.all([
+  const pullsFrom = namedRepository(readers.repositoryName);
+  const [listing, openIssues, pullList, identityRead] = await Promise.all([
     opened(requests.listing),
     opened(requests.openIssues),
+    start(openPullsRequest(pullsFrom)),
     ...(readers.login === undefined ? [start(['api', 'user', '--jq', '.login'])] : []),
   ]);
   const login = identityRead === undefined ? /** @type {string | null} */ (readers.login) : readGitHubLogin(() => identityRead());
   const boarded = readQueueBoard(readers, { opening: { listing, openIssues }, budget });
   const started = boarded.board === undefined ? []
     : await startAtMost(start, detailRequestsOf(boarded.cards.map((card) => card.number), identity), DETAIL_READS_IN_FLIGHT);
-  return finishQueue(readers, boarded, { login, started }).document;
+  return finishQueue(readers, boarded, { login, started, pulls: { from: pullsFrom, ...readOpenPulls(pullList) } }).document;
 }
 
 // The `{ id, nameWithOwner }` a queue, report or write route reads or writes in: the configured board repository, or the repository
@@ -1138,7 +1205,7 @@ export function prepareApproval({ card, kind, executor, repositoryName, root, ru
 // the URL parser reads unchanged, github.com where `repositoryName` names an enrolled project, then the repository and
 // the number. Its base is the caller's to judge, as pullDeliveryConflict does.
 function openJobPull(card, executor, repositoryName) {
-  const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+  const nameWithOwner = namedRepository(repositoryName);
   const branch = `job/${card}`;
   const [owner, name] = nameWithOwner.split('/');
   let reply;
