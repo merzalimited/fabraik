@@ -14,7 +14,8 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
   PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID,
-  printed, refusedWith, storedShot, pressesOf, assertControl, assertImagePress } from './herdr-queue-fixtures.mjs';
+  printed, refusedWith, storedShot, pressesOf, assertControl, assertImagePress, DIGEST_ID, mergedLineOf, mergedName, pressMergedBar, seenScene,
+  SEEN_KEY, SEEN_NOW, declared } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -1179,7 +1180,7 @@ test("Handled today is one line under Running that counts today's asks, names ea
   // A Handled row is the element holding the line its check icon leads.
   const rowsOf = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => node.kids.some((line) => typeof line !== 'string'
     && line.kids.some((icon) => typeof icon !== 'string' && icon.path === 'mods/workspace-chrome/check.svg')));
-  const cardsOf = (tree) => rowsOf(tree).map((row) => strings(row).find((line) => /^card \d+$/.test(line)));
+  const cardsOf = (tree) => rowsOf(tree).map((row) => strings(row).find((line) => /^a card \d+$/.test(line)));
   const assertLine = (host, text, open) => {
     const tree = host.render();
     const line = nodeWithId(tree, HANDLED_ID);
@@ -1200,7 +1201,7 @@ test("Handled today is one line under Running that counts today's asks, names ea
   assert.deepEqual(cardsOf(todayOnly.render()), [], 'the panel loads with the rows closed');
   await pressHandled(todayOnly);
   assertLine(todayOnly, 'Handled today (2)', true);
-  assert.deepEqual(cardsOf(todayOnly.render()), ['card 7', 'card 8'], 'a press opens the rows');
+  assert.deepEqual(cardsOf(todayOnly.render()), ['a card 7', 'a card 8'], 'a press opens the rows');
   await pressHandled(todayOnly);
   assertLine(todayOnly, 'Handled today (2)', false);
   assert.deepEqual(cardsOf(todayOnly.render()), [], 'a second press closes them');
@@ -1213,7 +1214,7 @@ test("Handled today is one line under Running that counts today's asks, names ea
   assert.deepEqual(cardsOf(mixed.render()), [], 'an undoable row is closed with the others');
   await pressHandled(mixed);
   const rows = rowsOf(mixed.render());
-  assert.deepEqual(cardsOf(mixed.render()), ['card 7', 'card 8', 'card 9', 'card 10']);
+  assert.deepEqual(cardsOf(mixed.render()), ['a card 7', 'a card 8', 'a card 9', 'a card 10']);
   const [first, earlier, unreadable] = rows.map(flatText);
   assert.ok(first.includes('Asked 09:05'), `an ask of today shows its time: ${first}`);
   assert.ok(earlier.includes('Asked 11 Nov, 17:40'), `an earlier ask shows its date: ${earlier}`);
@@ -1242,7 +1243,7 @@ test("Handled today is one line under Running that counts today's asks, names ea
   const refusals = () => strings(refused.render()).filter((line) => line === refusal).length;
   const assertClosed = (why) => {
     assertLine(refused, 'Handled today (2)', false);
-    assert.deepEqual(cardsOf(refused.render()), ['card 7'], `${why}: only the refused row is drawn`);
+    assert.deepEqual(cardsOf(refused.render()), ['a card 7'], `${why}: only the refused row is drawn`);
     assert.equal(refusals(), 1, `${why}: with its cause, once`);
     const tree = refused.render();
     const order = [...walk(tree)].map(([node]) => node);
@@ -1251,10 +1252,29 @@ test("Handled today is one line under Running that counts today's asks, names ea
   assertClosed('closed');
   await pressHandled(refused);
   assertLine(refused, 'Handled today (2)', true);
-  assert.deepEqual(cardsOf(refused.render()), ['card 7', 'card 8'], 'open: each row is drawn once');
+  assert.deepEqual(cardsOf(refused.render()), ['a card 7', 'a card 8'], 'open: each row is drawn once');
   assert.equal(refusals(), 1, 'open: the cause is drawn once');
   await pressHandled(refused);
   assertClosed('closed again');
+});
+
+// new behaviour: a question's receipt names its project wherever a merge's does, so two projects' card 12 are told apart; a
+// question with no repository read keeps "card 12". Card #414, claim 9.3.
+test("a handled question's receipt names its project as a merge's does", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const sent = (n, fields) => waitingMenu(n, { card: '12', askedAt: Date.parse(localTime(12, 9, 5)), delivery: 'sent', answerable: false, ...fields });
+  const asks = [sent(1, { repository: '/repos/acme-app' }), sent(2, { repository: '/repos/b' }),
+    sent(3, { repository: undefined, repositoryUnread: 'its session is gone' })];
+  const referencesIn = (tree, pattern) => strings(tree).filter((line) => pattern.test(line)).sort();
+
+  const decisions = await decisionsScene(panelCache(asks));
+  await openHandled(decisions);
+  assert.deepEqual(referencesIn(decisions.render(), /card 12, Deliver$/),
+    ['acme-app card 12, Deliver', 'b card 12, Deliver', 'card 12, Deliver'], "Decisions' Handled today");
+
+  const inbox = await inboxScene({ agents: asks.map((_, at) => herdrAgent(`t${at + 1}`, 'blocked', at + 1)), printed: () => ({ items: asks, problems: [] }) });
+  await pressHandled(inbox);
+  assert.deepEqual(referencesIn(inbox.render(), /card 12$/), ['acme-app card 12', 'b card 12', 'card 12'], "the Inbox's Handled rows");
 });
 
 // The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
@@ -2304,24 +2324,254 @@ test("a Decisions rail row rests on raised with its kind's 3 wide rule and goes 
   }
 });
 
-// new behaviour: the mockup draws the digest on `surface`, its times `dim`, its list rule 2 wide in `done` and a New chip in `done`.
-// Roles by name: the stub's done is ansi2 and its dim is muted.
-test('the Decisions digest sits on surface with dim times and a 2 wide done rule, and its New chip is done', async (t) => {
+// new behaviour: the Merged today bar sits on `surface` under 1 of `border`; a chip is 200 by 24 on `raised` outlined in
+// `muted`, its reference muted and monospace and its title cut; an open row's time is muted and its title whole; an unseen
+// merge has a 6 round dot in `done` and no New chip. Roles by name: the stub's done is ansi2. Card #414, claim 9.1.
+test('the Merged today bar sits on surface with muted references and row times, and marks each unseen merge with a 6 round done dot', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const host = await decisionsScene(mergeCache());
   const tree = host.render();
-  const [list, strip] = [...walk(tree)].find(([node]) => node.elementId === 'fabraik-queue-merged-lines') ?? [];
-  assert.ok(list && strip, 'the digest list is drawn');
-  assert.equal(called(strip, 'bg').at(-1)?.[0], 'surface', 'the digest is on surface');
-  assert.deepEqual([called(list, 'border_l').at(-1), called(list, 'border_color').at(-1)], [[2], ['ansi2']], 'the list rule is 2 wide in done');
-  for (const merge of MERGES) {
-    const opener = digestOpener(tree, merge);
-    assert.ok(opener, `${merge.subject} is drawn`);
-    assert.equal(colourOf(opener, merge.time), 'muted', `${merge.subject}: its time is dim`);
-    const chip = [...walk(opener)].map(([node]) => node).find((node) => node.kids.includes('New'));
-    assert.ok(chip, `${merge.subject}: the New chip is drawn`);
-    assert.equal(called(chip, 'border_color').at(-1)?.[0], 'ansi226', `${merge.subject}: the New chip is outlined in done`);
+  const line = mergedLineOf(tree);
+  const parents = new Map(walk(tree));
+  let bar = line;
+  while (bar && called(bar, 'border_t').length === 0) bar = parents.get(bar);
+  assert.ok(bar, 'the bar has its rule above');
+  assert.deepEqual([called(bar, 'border_t').at(-1), lastCall(bar, 'border_color'), lastCall(bar, 'bg'), lastCall(line, 'px')], [[1], 'border', 'surface', 14]);
+  const dotsOf = (node) => [...walk(node)].map(([found]) => found)
+    .filter((found) => (lastCall(found, 'size') === 6 || (lastCall(found, 'w') === 6 && lastCall(found, 'h') === 6)) && lastCall(found, 'bg') === 'ansi2');
+  const assertDot = (opener, what) => {
+    const dots = dotsOf(opener);
+    assert.equal(dots.length, 1, `${what}: one 6 done dot`);
+    assert.ok(lastCall(dots[0], 'rounded') >= 3 || called(dots[0], 'rounded_full').length > 0, `${what}: the dot is round`);
+    assert.ok(!strings(opener).includes('New'), `${what}: no New chip`);
+  };
+  const cut = (opener, text) => pathTo(opener, text).some((node) => called(node, 'truncate').length + called(node, 'text_ellipsis').length > 0);
+  const chips = [['a #12', 'Show the report'], ['a #13', 'Mark it seen']];
+  for (const [at, merge] of MERGES.entries()) {
+    const [reference, title] = chips[at];
+    const chip = digestOpener(line, merge);
+    assert.ok(chip, `${merge.subject} is a chip of the line`);
+    assert.deepEqual(['w', 'h', 'px', 'rounded', 'bg', 'border_color', 'text_size'].map((name) => lastCall(chip, name)),
+      [200, 24, 8, 5, 'raised', 'muted', 11.5], `${merge.subject}: its chip`);
+    assert.equal(colourOf(chip, reference), 'muted', `${merge.subject}: its reference is muted`);
+    assert.ok(pathTo(chip, reference).some((node) => called(node, 'font_family').length > 0), `${merge.subject}: its reference is monospace`);
+    assert.ok(cut(chip, title), `${merge.subject}: its title is cut`);
+    assertDot(chip, `${merge.subject}, chip`);
   }
+  await pressMergedBar(host);
+  const open = host.render();
+  for (const [at, merge] of MERGES.entries()) {
+    const [, title] = chips[at];
+    const row = digestOpener(open, merge);
+    assert.ok(row, `${merge.subject} is a row`);
+    assert.equal(colourOf(row, merge.time), 'muted', `${merge.subject}: its time is muted`);
+    assert.ok(!cut(row, title), `${merge.subject}: its title is whole`);
+    assertDot(row, `${merge.subject}, row`);
+  }
+});
+
+// new behaviour: the Merged today bar. Today's merges are worked by hand from each project's list, newest first and project
+// by project; a subject ending "(#12)" gives the reference "a #12", any other the first seven of its commit. Card #414, claim 9.1.
+test("the Merged today bar counts today's merges as the header does, opens to each and keeps them when Clear removes their dots", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merge = (folder, sha, subject, at) => ({ folder, sha: sha.repeat(40), subject, at, key: `/repos/${folder}@${sha.repeat(40)}` });
+  const a2 = merge('a', 'f', 'Mark it seen', localTime(12, 9, 20));
+  const a1 = merge('a', '1', 'Show the report (#12)', localTime(12, 9, 5));
+  const b2 = merge('b', '2', 'Count them (#9)', localTime(12, 10, 30));
+  const b1 = merge('b', '3', 'Tidy the rows (#7)', localTime(12, 10));
+  const [oldA, oldB] = [merge('a', '4', 'Old work (#3)', localTime(11, 9)), merge('b', '5', 'Older work (#2)', localTime(11, 8))];
+  const listed = ({ sha, at, subject }) => ({ sha, at, subject });
+  const cacheOf = (todayA, todayB, digest) => ({
+    ...panelCache(digest.map((found) => ({ category: 'digest', repository: `/repos/${found.folder}`, ...listed(found) }))),
+    fetchedAt: localTime(12, 8), refreshedAt: localTime(12, 11, 30),
+    boards: [floorBoard('a', { merged: [...todayA, oldA].map(listed) }), floorBoard('b', { merged: [...todayB, oldB].map(listed) })],
+  });
+  // b1 is read already and b2 is not in the digest, so only a2 and a1 carry a dot; the digest holds five merges, four are of today.
+  const cache = cacheOf([a2, a1], [b2, b1], [a2, a1, b1, oldA, oldB]);
+  const cleared = { ...cache, items: [] };
+  const expected = [
+    { found: a2, ref: 'a fffffff', title: 'Mark it seen', time: '09:20', dot: true },
+    { found: a1, ref: 'a #12', title: 'Show the report', time: '09:05', dot: true },
+    { found: b2, ref: 'b #9', title: 'Count them', time: '10:30', dot: false },
+    { found: b1, ref: 'b #7', title: 'Tidy the rows', time: '10:00', dot: false },
+  ];
+  const ids = expected.map(({ found }) => `${DIGEST_ID}${found.key}`);
+  const sceneOf = (saved = cache) => seenScene(DECISIONS, saved, OK, { [SEEN_KEY]: { [b1.key]: SEEN_NOW } });
+  const openersIn = (node) => buttonsIn(node).filter((button) => button.elementId?.startsWith(DIGEST_ID));
+  const idsIn = (node) => openersIn(node).map((button) => button.elementId);
+  const squeezed = (node) => flatText(node).replace(/\s+/g, '');
+  const dotted = (button) => [...walk(button)].some(([node]) => (lastCall(node, 'size') === 6 || (lastCall(node, 'w') === 6 && lastCall(node, 'h') === 6))
+    && lastCall(node, 'bg') === 'ansi2');
+  const clearOf = (tree) => buttonsIn(mergedLineOf(tree)).find((button) => (labelOf(button) ?? nameOf(button)) === 'Clear (c)');
+  const assertNewControl = (button, what) => {
+    assertControl(button, what);
+    assert.ok(declared(button).some(([name, [colour]]) => name === 'border_color' && ['muted', 'accent', 'foreground'].includes(colour)),
+      `${what} has a focus outline`);
+  };
+
+  const host = await sceneOf();
+  let tree = host.render();
+  assert.equal(topCounts(tree)[2]?.text, '4 merged today');
+  const line = mergedLineOf(tree);
+  const name = mergedName(tree);
+  assert.ok(name && buttonsIn(line).includes(name), 'the name button is on the line');
+  assert.equal(flatText(name), 'Merged today (4)');
+  assert.equal(iconPaths(name).length, 1, 'the name button has its chevron');
+  assert.ok(labelOf(name).includes('Merged today (4)') && /\b(closed|collapsed)\b/i.test(labelOf(name)), `it says it is closed: ${labelOf(name)}`);
+  const headerRead = [...walk(headerOf(tree))].map(([node]) => flatText(node)).find((text) => /^Read at \d\d:\d\d$/.test(text));
+  assert.equal(headerRead, 'Read at 11:30');
+  assert.ok(flatText(line).includes(headerRead), `the line draws the header's time: ${flatText(line)}`);
+  assert.ok(!flatText(line).includes('08:00'), 'the line does not draw the fetch time');
+  assert.deepEqual(idsIn(line), ids, 'every merge of today is a chip, before any measure, and no other');
+  assert.deepEqual(idsIn(tree), ids, 'the bar starts closed');
+  for (const [at, chip] of openersIn(line).entries()) {
+    const { found, ref, title, time, dot } = expected[at];
+    assert.equal(squeezed(chip), `${ref}${title}`.replace(/\s+/g, ''), `${found.subject}: reference and short title`);
+    assert.equal(dotted(chip), dot, `${found.subject}: its dot`);
+    const label = labelOf(chip);
+    assert.equal(label.startsWith('Not seen, '), dot, `${found.subject}: ${label}`);
+    const rest = label.replace(/^Not seen, /, '');
+    assert.ok(rest.startsWith(found.folder) && rest.indexOf(found.subject) > 0 && rest.indexOf(time) > rest.indexOf(found.subject),
+      `${found.subject}: named by folder, subject and time: ${label}`);
+    const tooltip = tooltipOf(chip);
+    assert.ok(tooltip?.includes(found.subject) && tooltip.includes(time), `${found.subject}: its tooltip is the subject and time: ${tooltip}`);
+    assertNewControl(chip, `the chip of ${found.subject}`);
+  }
+  assertNewControl(name, 'the name button');
+  assert.ok(clearOf(tree), 'Clear is on the line');
+
+  // Chips that do not fit whole are counted; each is 200 wide and they stand 6 apart, so 500 holds two and 300 one. 410 holds
+  // two chips' 406 but not the count beside them, 818 is four chips and their three gaps, and at zoom 1.25 a measured 500 is
+  // 400 in the panel's own sizes.
+  const { settingsValue } = host;
+  for (const [width, fit, zoom] of [[500, 2], [300, 1], [100, 0], [1000, 4], [410, 1], [818, 4], [500, 1, 1.25]]) {
+    host.settingsValue = zoom === undefined ? settingsValue : { zoom };
+    const measured = [...walk(mergedLineOf(host.render()))].flatMap(([node]) => called(node, 'on_size_change'));
+    assert.equal(measured.length, 1, 'one area of the line is measured');
+    measured[0][0]({ width, height: 24 }, host.cx);
+    const after = mergedLineOf(host.render());
+    assert.deepEqual(idsIn(after), ids.slice(0, fit), `at ${width} the newest ${fit} whole chips are drawn`);
+    assert.deepEqual(strings(after).filter((text) => /^\+\d+$/.test(text)), fit === 4 ? [] : [`+${4 - fit}`], `at ${width} the rest are counted`);
+    if (fit < 4) assert.equal(colourOf(after, `+${4 - fit}`), 'muted', 'the count is muted');
+  }
+  host.settingsValue = settingsValue;
+  const measure = [...walk(mergedLineOf(host.render()))].flatMap(([node]) => called(node, 'on_size_change'));
+  measure[0][0]({ width: 300, height: 24 }, host.cx);
+
+  // Open, the rows take the chips' place and list every merge; closed, the chips come back.
+  const writes = host.sets.length;
+  await pressMergedBar(host);
+  tree = host.render();
+  assert.ok(/\b(open|expanded)\b/i.test(labelOf(mergedName(tree))), `it says it is open: ${labelOf(mergedName(tree))}`);
+  assert.deepEqual(idsIn(mergedLineOf(tree)), [], 'the line has no chip while the rows are open');
+  assert.deepEqual(strings(mergedLineOf(tree)).filter((text) => text.startsWith('+')), [], 'and counts none as hidden');
+  assert.deepEqual(idsIn(tree), ids, 'every merge has one row');
+  for (const [at, row] of openersIn(tree).entries()) {
+    const { found, ref, title, time, dot } = expected[at];
+    assert.equal(squeezed(row), `${ref}${title}${time}`.replace(/\s+/g, ''), `${found.subject}: its row`);
+    assert.equal(dotted(row), dot, `${found.subject}: its row's dot`);
+    assertNewControl(row, `the row of ${found.subject}`);
+  }
+  const parents = new Map(walk(tree));
+  let area = openersIn(tree)[0];
+  while (area && called(area, 'max_h').length === 0 && called(area, 'overflow_y_scrollbar').length === 0) area = parents.get(area);
+  assert.ok(area, 'the rows are in an area of their own');
+  assert.equal(lastCall(area, 'max_h'), '40%', 'at most 40% of the overlay');
+  assert.ok(called(area, 'overflow_y_scrollbar').length + called(area, 'overflow_y_scroll').length > 0, 'and it scrolls');
+  await pressMergedBar(host);
+  assert.deepEqual(idsIn(mergedLineOf(host.render())), ids.slice(0, 1), 'closing draws the chips again');
+  assert.equal(host.sets.length, writes, 'nothing stores whether the bar is open');
+  await pressMergedBar(host);
+  const again = await seenScene(DECISIONS, cache, OK, host.sharedState);
+  assert.deepEqual(idsIn(mergedLineOf(again.render())), ids, 'a view opened again starts closed');
+
+  // Each chip and each row opens its own merge's sheet, and beneath it the bar takes no press or Tab.
+  for (const open of [false, true]) {
+    for (const [at, { found }] of expected.entries()) {
+      const scene = await sceneOf();
+      if (open) await pressMergedBar(scene);
+      await scene.click(openersIn(scene.render())[at]);
+      const sheeted = scene.render();
+      assert.equal(labelOf(nodeWithId(sheeted, SHEET_ID)), `${found.folder} merge ${found.sha.slice(0, 7)}`, `${found.subject}: its sheet`);
+      assert.deepEqual(ran(scene), [queueCall('report', found.key)], `${found.subject}: its report`);
+      const beneath = [mergedName(sheeted), clearOf(sheeted), ...openersIn(sheeted)];
+      assert.equal(beneath.length, 6, 'the name, Clear and each merge are beneath the sheet');
+      for (const button of beneath) {
+        assert.equal(button.click, null, `${button.elementId} takes no press beneath the sheet`);
+        assert.equal(lastCall(button, 'tab_stop'), false, `${button.elementId} takes no Tab beneath the sheet`);
+      }
+    }
+  }
+
+  // Clear and c each empty the digest once: the dots go, and the count, the chips and the rows stay.
+  const clears = /** @type {[string, (scene: PanelHost) => unknown][]} */ ([
+    ['Clear', (scene) => scene.click(clearOf(scene.render()))],
+    ['c', (scene) => scene.press('c')],
+  ]);
+  for (const [how, clear] of clears) {
+    const scene = await sceneOf();
+    scene.setCache(cleared);
+    await clear(scene);
+    assert.deepEqual(ran(scene), [queueCall('clear-digest')], `${how} runs clear-digest once`);
+    const after = scene.render();
+    assert.equal(topCounts(after)[2]?.text, '4 merged today', `${how}: the header's count stays`);
+    assert.equal(flatText(mergedName(after)), 'Merged today (4)', `${how}: the bar's count stays`);
+    assert.deepEqual(idsIn(mergedLineOf(after)), ids, `${how}: every chip stays`);
+    assert.deepEqual(openersIn(after).map(dotted), [false, false, false, false], `${how}: no dot remains`);
+    assert.equal(clearOf(after), undefined, `${how}: Clear goes with the digest`);
+    await pressMergedBar(scene);
+    assert.deepEqual(idsIn(scene.render()), ids, `${how}: every row stays`);
+  }
+
+  const none = await sceneOf(cacheOf([], [], [oldA, oldB]));
+  tree = none.render();
+  assert.equal(topCounts(tree)[2]?.text, '0 merged today');
+  const off = mergedName(tree);
+  assert.equal(off && flatText(off), 'Merged today (0)');
+  assert.ok(off.click === null || isDisabled(off), 'with no merge today the name button is off');
+  assert.deepEqual(idsIn(tree), [], 'and no chip is drawn');
+  assert.ok(clearOf(tree), "Clear stands while the digest holds yesterday's merges");
+});
+
+// new behaviour: a count that cannot be made says why, by the plan's cause table, and is never zero; only an unread project
+// is named. Card #414, claim 9.2.
+test("the Merged today bar says why today's merges were not counted, names a project only where one was not read, and draws no count", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const merged = (sha) => ({ sha: sha.repeat(40), at: localTime(12, 9), subject: `Merged ${sha}` });
+  const boardA = floorBoard('a', { merged: [merged('a')] });
+  const boardB = (fields) => floorBoard('b', { merged: [merged('b')], ...fields });
+  const incomplete = 'This read is incomplete';
+  const unreadB = 'Merges not read for b';
+  const cases = [
+    { why: 'one unread project', boards: [boardA, boardB({ merged: null })], cause: unreadB },
+    { why: "a project's merges an object", boards: [boardA, boardB({ merged: { one: 1 } })], cause: unreadB },
+    { why: "a project's merges text", boards: [boardA, boardB({ merged: 'merges' })], cause: unreadB },
+    { why: 'an unreadable board', boards: [boardA, boardB({ unreadable: 'the board could not be read' })], cause: unreadB },
+    { why: "a project's own read failed", boards: [boardA, boardB({ problems: ['its roster could not be read'] })], cause: unreadB },
+    { why: "yesterday's read", boards: [boardA, boardB()], fields: { refreshedAt: localTime(11, 12) }, cause: 'Not read today' },
+    { why: 'no projects in the read', boards: [], fields: { problems: ['a: could not be read'] }, cause: 'No projects in this read' },
+    { why: 'one healthy project listed twice', boards: [boardA, boardA], cause: incomplete },
+    { why: 'an entry that is no project', boards: [boardA, {}], cause: incomplete },
+    { why: 'boards absent', boards: undefined, cause: incomplete },
+    { why: 'boards null', boards: null, cause: incomplete },
+    { why: 'boards an object', boards: { one: 1 }, cause: incomplete },
+    { why: 'boards text', boards: 'boards', cause: incomplete },
+    { why: 'a project listed as unread', boards: [boardA, boardB()], fields: { digestUnread: ['/repos/b'] }, cause: unreadB },
+  ];
+  const sceneOf = (boards, fields) => decisionsScene({ ...panelCache([{ category: 'digest', repository: '/repos/a', ...merged('a') }]), boards, ...fields });
+  const healthy = (await sceneOf([boardA, boardB()])).render();
+  assert.equal(flatText(mergedName(healthy) ?? 'no name button'), 'Merged today (2)', 'the healthy read is counted');
+  const observed = [];
+  for (const { why, boards, fields } of cases) {
+    const tree = (await sceneOf(boards, fields)).render();
+    const line = mergedLineOf(tree);
+    const said = flatText(line).replace(/Read (at |\d+ [A-Z][a-z]+, )\d\d:\d\d/, '').replace('Clear (c)', '').trim();
+    const [, cause] = /^Merged today not read[\s:,.]*(.*)$/.exec(said) ?? [null, said];
+    observed.push({ why, header: topCounts(tree)[2]?.text, cause, problem: colourOf(line, strings(line).find((text) => text.includes(cause))),
+      openers: buttonsIn(tree).filter((button) => button.elementId?.startsWith(DIGEST_ID) || flatText(button).startsWith('Merged today')).length,
+      clear: buttonsIn(line).some((button) => (labelOf(button) ?? nameOf(button)) === 'Clear (c)') });
+  }
+  assert.deepEqual(observed, cases.map(({ why, cause }) => ({ why, header: 'merged today not read', cause, problem: 'foreground', openers: 0, clear: true })));
 });
 
 // new behaviour: a role's ink on the selected row's tint measured 4.07 to 4.92:1 in the mockup themes, under the 4.5:1 of WCAG 2.1
@@ -2354,6 +2604,8 @@ test("a Decisions digest line's time reads in muted, which keeps AA contrast on 
   Object.assign(host, GRAPHITE_SCENE);
   host.setCache(mergeCache());
   await host.panel.load();
+  // Card #414, claim 9.1: the time is read on the bar's open rows.
+  await pressMergedBar(host);
   const tree = host.render();
   for (const merge of MERGES) {
     const opener = digestOpener(tree, merge);
@@ -2398,7 +2650,9 @@ test("a Decisions chip and a Floor tile take the Inbox's role for their kind", a
 });
 
 // new behaviour
-test('j and k move the Decisions selection and stop at each end, and do nothing while typing, with a modifier or under the sheet', async () => {
+test('j and k move the Decisions selection and stop at each end, and do nothing while typing, with a modifier or under the sheet', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const titles = ['Ship alpha', 'Ask beta', 'Plan gamma'];
   const items = [titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true }),
     titled('a', 'suggested', 8, titles[2], { scope: 'Build the thing.' })];
@@ -3396,9 +3650,9 @@ test('Handled today keeps a receipt and its Undo when Decisions is opened again,
     const tree = host.render();
     assert.deepEqual(switchNames(tree), ['Waiting (1)', 'Handled today (3), current list'], why);
     assert.deepEqual(switchHalves(tree).map((half) => lastCall(half, 'bg') === 'selected'), [false, true], `${why}: the current half is on selected`);
-    const receipts = ['a card 11, a11', 'a card 5, a5', 'card 21, Deliver', 'Put aside earlier (1)', 'a card 10, a10'];
+    const receipts = ['a card 11, a11', 'a card 5, a5', 'a card 21, Deliver', 'Put aside earlier (1)', 'a card 10, a10'];
     assert.deepEqual(strings(tree).filter((line) => receipts.includes(line)), receipts, `${why}: today's newest first, then the earlier one apart`);
-    assert.ok(!strings(tree).includes('card 22, Deliver'), `${why}: an answer handled yesterday is not listed`);
+    assert.ok(!strings(tree).includes('a card 22, Deliver'), `${why}: an answer handled yesterday is not listed`);
     assert.deepEqual([keyOf(5), keyOf(11), keyOf(10)].map((key) => itemNames(tree, key)), [['Undo'], ['Undo'], ['Undo']], why);
   };
   await assertLists('as handled');

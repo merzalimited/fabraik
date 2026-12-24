@@ -8,7 +8,7 @@ import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, w
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
   seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
-  storedShot, pressesOf, sideOf, assertControl, assertImagePress, flatText } from './herdr-queue-fixtures.mjs';
+  storedShot, pressesOf, sideOf, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -165,7 +165,9 @@ test('the merge sheet keeps the keyboard, leaves the view beneath inert and give
   }
 });
 
-test('the merge sheet says it is reading, names a failed read and reads again on Try again', async () => {
+test('the merge sheet says it is reading, names a failed read and reads again on Try again', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const [merge, other] = MERGES;
   const replies = [];
   const pending = () => new Promise((resolve) => replies.push(resolve));
@@ -433,7 +435,9 @@ const chipRole = (host, text) => {
   return chip && called(chip, 'border_color').at(-1)?.[0];
 };
 
-test('the merge report shows its chip, title, what changed, why it did not wait, screenshots and pull request in order', async () => {
+test('the merge report shows its chip, title, what changed, why it did not wait, screenshots and pull request in order', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const [first, second] = [shotOf(1, storedShot('1')), shotOf(2, storedShot('2'))];
   const host = await openedReport(reportOf({ changed: 'The panel now shows each merge as a report.', screenshots: [first, second] }));
   const flow = sheetFlow(host);
@@ -465,7 +469,9 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
 
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, and an image whose width is
 // in pixels the height its proportions give, so a screenshot drawn at its column's measured width has no band (#800).
-test('a merge report draws each screenshot at the measured width of its column, never at a share of it, and at most 360 high', async () => {
+test('a merge report draws each screenshot at the measured width of its column, never at a share of it, and at most 360 high', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const shots = [shotOf(1, storedShot('b')), shotOf(2, storedShot('c'))];
   const host = await openedReport(reportOf({ screenshots: shots }));
   const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
@@ -490,7 +496,9 @@ test('a merge report draws each screenshot at the measured width of its column, 
   for (const picture of images()) assert.deepEqual(called(picture, 'w'), [[300]], `${picture.path}: a narrower sheet narrows its screenshots`);
 });
 
-test('a merge report divides the measured width of its screenshots by the person\'s zoom, since Herdr scales the width it draws', async () => {
+test('a merge report divides the measured width of its screenshots by the person\'s zoom, since Herdr scales the width it draws', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const shots = [shotOf(1, storedShot('b')), shotOf(2, storedShot('c'))];
   const host = await openedReport(reportOf({ screenshots: shots }));
   const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
@@ -513,7 +521,9 @@ test('a merge report divides the measured width of its screenshots by the person
   for (const picture of images()) assert.deepEqual(tenths(called(picture, 'w')), [[300]], `${picture.path}: with no zoom a measured 300 is drawn at 300`);
 });
 
-test('a merge with no screen shows its test results, and each report state says what it is', async () => {
+test('a merge with no screen shows its test results, and each report state says what it is', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   // Nothing needed the owner: each level and each screen state picks its own sentences.
   const checks = ['Passed: the focused tests', 'Failed: none', 'Untested: the owner drive'];
   for (const level of ['when-needed', 'on-screen']) {
@@ -584,7 +594,9 @@ test('a merge with no screen shows its test results, and each report state says 
   assert.ok(!flow.join('\n').includes('What changed'), 'a direct push draws no report body');
 });
 
-test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async () => {
+test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const missing = 'Screenshots not read: it shows no screenshot, and its Evidence section has no line saying no visual change';
   let host = await openedReport(reportOf({ noScreen: false, screenshots: [] }));
   let flow = sheetFlow(host);
@@ -596,7 +608,9 @@ test('a merge report with neither screenshots nor a no-visual-change line names 
   assert.ok(!flow.some((line) => line.startsWith('Screenshots not read')), `a report that shows a screenshot names none missing: ${JSON.stringify(flow)}`);
 });
 
-test('a link in what changed opens only through Herdr\'s open_url, never the text view\'s own opening', async () => {
+test('a link in what changed opens only through Herdr\'s open_url, never the text view\'s own opening', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const host = await openedReport(reportOf({ changed: 'Each merge opens its [preview](https://example.com/a).' }));
   const changed = nodeWithId(host.render(), `queue-report-changed-${REPORT_MERGE.sha}`);
   assert.equal(typeof changed?.linkClick, 'function', 'the what-changed text sets its own link handler');
@@ -604,7 +618,9 @@ test('a link in what changed opens only through Herdr\'s open_url, never the tex
   assert.deepEqual(host.opened, ['https://example.com/a'], 'the link is handed to cx.open_url as written');
 });
 
-test('a plain what changed is drawn as its own lines, with no markdown, image or link handler', async () => {
+test('a plain what changed is drawn as its own lines, with no markdown, image or link handler', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const lines = ['See [docs](https://example.com/d).', '![x](https://attacker.example/x.png)', '<img src="https://attacker.example/y.png">'];
   const note = 'Shown as written, without formatting or links.';
   const host = await openedReport(reportOf({ changed: { plain: lines.join('\n') } }));
@@ -619,7 +635,9 @@ test('a plain what changed is drawn as its own lines, with no markdown, image or
   assert.equal([...walk(sheet)].filter(([node]) => node.linkClick !== null).length, 0, 'no node handles a link');
 });
 
-test('a malformed report from the queue is named, never drawn as an empty report', async () => {
+test('a malformed report from the queue is named, never drawn as an empty report', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const whole = reportOf({});
   const without = (field) => Object.fromEntries(Object.entries(whole).filter(([name]) => name !== field));
   const malformed = [
@@ -670,6 +688,17 @@ function assertNew(row, marked, message) {
   assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'ansi226', `${message}: the chip is outlined in done`);
   assert.equal(flowOf(row)[0], 'New', `${message}: the chip leads its row`);
 }
+// Card #414, claim 9.1: the Decisions view marks an unseen merge with a 6 round done dot, named in its chip, in place of New.
+function assertDot(row, marked, message) {
+  const dots = [...walk(row)].map(([node]) => node).filter((node) => (lastCall(node, 'size') === 6 || (lastCall(node, 'w') === 6 && lastCall(node, 'h') === 6))
+    && lastCall(node, 'bg') === 'ansi2');
+  assert.equal(dots.length, marked ? 1 : 0, `${message}: ${marked ? 'dotted' : 'not dotted'}`);
+  assert.ok(!strings(row).includes('New'), `${message}: no New chip`);
+  assert.equal(labelOf(row)?.startsWith('Not seen, ') ?? false, marked, `${message}: ${labelOf(row)}`);
+  if (marked) assert.ok(lastCall(dots[0], 'rounded') >= 3 || called(dots[0], 'rounded_full').length > 0, `${message}: the dot is round`);
+}
+// Each view's own mark on the merge `drawn`.
+const assertMark = (view, host, drawn, marked, message) => (view.name === 'the Decisions view' ? assertDot : assertNew)(chipRowOf(view, host, drawn), marked, message);
 const seenWrites = (host) => host.sets.filter(([key]) => key === SEEN_KEY).map(([, value]) => value);
 // The sheet's control once its merge is seen: the muted word, in place of the Mark as seen button.
 function assertSeenWord(host, message) {
@@ -686,7 +715,7 @@ test('an unopened merge is marked New in every view until its report is read or 
     /** @type {ExecResult | Promise<ExecResult>} */
     let reply = UNREACHABLE;
     const host = await seenScene(MERGE_VIEW_PROPS[at], mergeCache(), () => reply, {});
-    const chip = (drawn, marked, when) => assertNew(chipRowOf(view, host, drawn), marked, `${view.name}: ${drawn.subject} ${when}`);
+    const chip = (drawn, marked, when) => assertMark(view, host, drawn, marked, `${view.name}: ${drawn.subject} ${when}`);
 
     for (const drawn of MERGES) chip(drawn, true, 'before it is opened');
     assert.deepEqual(seenWrites(host), [], `${view.name}: drawing the merges marks none seen`);
@@ -717,8 +746,8 @@ test('an unopened merge is marked New in every view until its report is read or 
     // Another view reads the same store, now and after the next mark.
     const [next, nextProps] = [MERGE_VIEWS[(at + 1) % MERGE_VIEWS.length], MERGE_VIEW_PROPS[(at + 1) % MERGE_VIEWS.length]];
     const beside = await seenScene(nextProps, mergeCache(), OK, host.sharedState);
-    assertNew(chipRowOf(next, beside, merge), false, `${next.name}: ${merge.subject} read in ${view.name}`);
-    assertNew(chipRowOf(next, beside, other), true, `${next.name}: ${other.subject} unread in ${view.name}`);
+    assertMark(next, beside, merge, false, `${next.name}: ${merge.subject} read in ${view.name}`);
+    assertMark(next, beside, other, true, `${next.name}: ${other.subject} unread in ${view.name}`);
 
     // Mark as seen on a report that failed to load clears the merge, and the sheet says Seen in place of the button.
     reply = UNREACHABLE;
@@ -728,7 +757,7 @@ test('an unopened merge is marked New in every view until its report is read or 
     assertSeenWord(host, `${view.name}: a failed report marked seen`);
     await keyIn(host, 'escape');
     chip(other, false, 'after Mark as seen');
-    assertNew(chipRowOf(next, beside, other), false, `${next.name}: ${other.subject} marked seen in ${view.name}, drawn again`);
+    assertMark(next, beside, other, false, `${next.name}: ${other.subject} marked seen in ${view.name}, drawn again`);
   }
 });
 
@@ -745,8 +774,8 @@ test('the seen mark survives a restart and marks older than two days are dropped
     const stored = JSON.parse(JSON.stringify(first.sharedState));
     assert.deepEqual(stored[SEEN_KEY], { [mergeKey(merge)]: SEEN_NOW }, `${view.name}: the mark is in the shared store`);
     const restarted = await seenScene(props, mergeCache(), OK, stored);
-    assertNew(chipRowOf(view, restarted, merge), false, `${view.name}: ${merge.subject} after a restart`);
-    assertNew(chipRowOf(view, restarted, other), true, `${view.name}: ${other.subject} after a restart`);
+    assertMark(view, restarted, merge, false, `${view.name}: ${merge.subject} after a restart`);
+    assertMark(view, restarted, other, true, `${view.name}: ${other.subject} after a restart`);
 
     // Each write keeps the marks of the last two days and drops the older.
     const aged = await seenScene(props, mergeCache(), () => reportRead(merge), { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });
@@ -770,15 +799,15 @@ test('an unreadable seen store is named and every merge shows as New', async (t)
     // The positive controls: no store yet, and a readable one, name nothing, and the readable one's mark clears its merge.
     const unwritten = await seenScene(props, mergeCache(), OK, {});
     assert.deepEqual(namesStore(unwritten), [], `${view.name}: a store never written is not unreadable`);
-    for (const drawn of MERGES) assertNew(chipRowOf(view, unwritten, drawn), true, `${view.name}: ${drawn.subject} with no store`);
+    for (const drawn of MERGES) assertMark(view, unwritten, drawn, true, `${view.name}: ${drawn.subject} with no store`);
     const readable = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [mergeKey(merge)]: SEEN_NOW } });
     assert.deepEqual(namesStore(readable), [], `${view.name}: a readable store is not named`);
-    assertNew(chipRowOf(view, readable, merge), false, `${view.name}: ${merge.subject} with a readable store`);
+    assertMark(view, readable, merge, false, `${view.name}: ${merge.subject} with a readable store`);
 
     for (const [what, value] of unreadable) {
       const host = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: value });
       assert.ok(namesStore(host).length > 0, `${view.name}: ${what} is named: ${JSON.stringify(strings(host.render()))}`);
-      for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), true, `${view.name}: ${drawn.subject} with ${what} in the store`);
+      for (const drawn of MERGES) assertMark(view, host, drawn, true, `${view.name}: ${drawn.subject} with ${what} in the store`);
     }
   }
 });
@@ -790,7 +819,7 @@ test('a report that loads after its sheet is closed leaves the merge New until i
     /** @type {ExecResult | Promise<ExecResult>} */
     let reply = OK;
     const host = await seenScene(MERGE_VIEW_PROPS[at], mergeCache(), () => reply, {});
-    const chip = (drawn, marked, when) => assertNew(chipRowOf(view, host, drawn), marked, `${view.name}: ${drawn.subject} ${when}`);
+    const chip = (drawn, marked, when) => assertMark(view, host, drawn, marked, `${view.name}: ${drawn.subject} ${when}`);
 
     // The sheet is closed while the queue still reads; the report's reply lands afterwards and is read by no one.
     let release;
@@ -821,13 +850,15 @@ test('a report that loads after its sheet is closed leaves the merge New until i
 // indents; and in a long report the sheet's footer sat inside the scrolling body, so Tab moved focus to a control that was
 // off screen. The expectations are written by hand from the drive's screenshots: every digest line starts at the left, and
 // the footer is a row of the sheet's panel below the scrolling body.
-const DIGEST_ID = 'fabraik-queue-digest-';
-
 const SHEET_SEEN_ID = `${FLOOR_ID}sheet-seen`;
 
-test('every merged digest line in the Decisions view starts at the left of its box', async () => {
+test('every merged digest line in the Decisions view starts at the left of its box', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   for (const { name, scene } of MERGE_VIEWS.slice(0, 1)) {
     const host = await scene(mergeCache(), OK);
+    // Card #414, claim 9.1: the lines are the bar's rows.
+    await pressMergedBar(host);
     const lines = buttonsIn(host.render()).filter((button) => button.elementId?.startsWith(DIGEST_ID));
     assert.equal(lines.length, MERGES.length, `${name}: each merge is drawn as a digest line`);
     for (const line of lines) assert.equal(called(line, 'justify_start').length, 1, `${name}: ${line.elementId} is told to start at the left`);
@@ -908,7 +939,9 @@ test('Card and Merge sheets show four live facts and keep evidence above their a
   assertFacts(malformedSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', 'Not read'], ['Outcome', 'Not read']]);
 });
 
-test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async () => {
+test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const loaded = await openedReport(reportOf({}));
   const failed = await openedReport('queue: the reader printed this instead\n');
   for (const [name, host, footer] of [
@@ -1195,7 +1228,9 @@ async function closeAndReturn(host, opened, returnsTo, why, by = 'escape') {
 }
 
 // new behaviour (card #414, claim 8.4): every screenshot opens the same Lightbox at that image, and focus returns.
-test('a screenshot in Decisions, the Inbox and a merge report opens one Lightbox at that image and takes the keyboard back when it closes', async () => {
+test('a screenshot in Decisions, the Inbox and a merge report opens one Lightbox at that image and takes the keyboard back when it closes', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const shots = [storedShot('a'), storedShot('b'), storedShot('c')];
   const [a, b, c] = shots;
   const merge = shownMerge(shots, { pairs: [{ before: 2, after: 0, label: 'Header' }] });
@@ -1347,7 +1382,9 @@ test('the Lightbox steps and wraps by arrows, fits without enlarging, shows any 
 });
 
 // new behaviour (card #414, claim 8.6): no path outside the stored shape is ever drawn, and it costs only itself.
-test('ANTI-REGRESSION: a screenshot path that is not a stored copy is never drawn in Decisions, the Inbox, a merge report or the Lightbox, and the good ones beside it are', async () => {
+test('ANTI-REGRESSION: a screenshot path that is not a stored copy is never drawn in Decisions, the Inbox, a merge report or the Lightbox, and the good ones beside it are', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const hex = '9'.repeat(64);
   const bad = [`/herdr/home/fabraik-queue/shots/${hex}.png`, `fabraik-queue/shots/../shots/${hex}.png`, `../fabraik-queue/shots/${hex}.png`,
     'fabraik-queue/shots/marker.png', `fabraik-queue/shots/${'9'.repeat(63)}.png`, `fabraik-queue/shots/${'A'.repeat(64)}.png`,

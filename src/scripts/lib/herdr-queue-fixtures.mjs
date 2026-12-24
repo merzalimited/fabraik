@@ -1227,10 +1227,25 @@ export const mergeCache = (merges = MERGES, items = []) => ({
 export const mergeKey = (merge) => `/repos/a@${merge.sha}`;
 
 export const reportRead = (merge) => ({ code: 0, stdout: `${JSON.stringify(reportDocument({ sha: merge.sha }))}\n`, stderr: '' });
-export const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => flatText(button).includes(`a: ${merge.subject}, ${merge.time}`));
+// Card #414, claim 9.1: a chip of the Merged today bar, or its row once the bar is open, keeps the digest line's element id.
+export const DIGEST_ID = 'fabraik-queue-digest-';
+export const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => button.elementId === `${DIGEST_ID}${mergeKey(merge)}`);
+// Card #414, claims 9.1 and 9.2: the bar's one line, the 37 high element of the Decisions view, and its name button, a
+// press of which opens or closes the rows.
+export function mergedLineOf(tree) {
+  const lines = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 37);
+  assert.equal(lines.length, 1, `one 37 high Merged today line is drawn, found ${lines.length}`);
+  return lines[0];
+}
+export const mergedName = (tree) => buttonsIn(tree).find((button) => flatText(button).startsWith('Merged today ('));
+export async function pressMergedBar(host) {
+  const name = mergedName(host.render());
+  assert.ok(name, 'the Merged today bar draws its name button');
+  await host.click(name);
+}
 // Each view with its scene from a whole cache and the button that opens a merge in it, undefined where none is drawn.
-// `chipRow` is the element whose first child is the New chip while the merge is unseen: the opener, or on the Board the
-// merged entry's bottom line.
+// `chipRow` is the element that carries the unseen mark: the opener, whose first child is the New chip on the Floor and
+// which holds a dot in Decisions (card #414, claim 9.1), or on the Board the merged entry's bottom line, led by the chip.
 export const floorTileOf = (tree, merge) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}${mergeKey(merge)}` && tile.kind === 'button');
 
 // A key as the kit delivers it while focus is in the sheet: to each key handler drawn, innermost first, as it bubbles
