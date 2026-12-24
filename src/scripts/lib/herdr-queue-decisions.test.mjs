@@ -15,7 +15,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
   PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID,
   printed, refusedWith, storedShot, pressesOf, assertControl, assertImagePress, DIGEST_ID, mergedLineOf, mergedName, pressMergedBar, seenScene,
-  SEEN_KEY, SEEN_NOW, declared, trackedFocused, drawnIn, REVEAL, focusablesIn, idsLost, revealProblems, tabWindow } from './herdr-queue-fixtures.mjs';
+  SEEN_KEY, SEEN_NOW, declared, trackedFocused, drawnIn, REVEAL, focusablesIn, idsLost, revealProblems, tabWindow, sideOf } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -216,7 +216,7 @@ test('one key clears the digest', async () => {
   const host = await itemScene([queueItem('merge', 5), digestEntry]);
   const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
   assert.ok(root, 'the panel root handles key presses');
-  assert.equal(host.handles.length, 5, "init makes the view's handle, its Tab trap's two and the project filter's two, and render makes none");
+  assert.equal(host.handles.length, 9, "init makes the view's handle, its Tab trap's two, the project filter's two and the four scrolling texts' own, and render makes none");
   assert.deepEqual(called(root, 'track_focus'), [[host.handles[0]]], 'the root that takes the key tracks that handle');
 
   await host.press('x');
@@ -2842,7 +2842,9 @@ test('the Decisions detail pane draws the selected card with its title at 17 and
   // card #414, slice 7 repair, L3 (new behaviour): both columns clip, so long text never moves the split.
   const around = new Map(walk(drawn));
   for (const name of ['reading', 'proof']) {
-    const column = around.get(nodeWithId(drawn, `fabraik-queue-${name}:${keyOf(5)}`));
+    const holder = around.get(nodeWithId(drawn, `fabraik-queue-${name}:${keyOf(5)}`));
+    // The card's text stands in its keyboard frame, a region, inside its column.
+    const column = lastCall(holder, 'role') === 'region' ? around.get(holder) : holder;
     assert.ok(called(column, 'overflow_hidden').length > 0, `the ${name} column clips`);
   }
   // card #414, security recheck 8, N1 (new behaviour): the row scrolls at the window's width, so the rail shrinks first.
@@ -5038,6 +5040,10 @@ const SCROLL_AREAS = {
 };
 const areaOf = (tree, name) => [...walk(tree)].map(([node]) => node).find((node) => SCROLL_AREAS[name].test(node.elementId ?? ''));
 const scrollOf = (area) => lastCall(area, 'track_scroll');
+// The marker the keyboard moves through a scrolling text (claim N6): the area's last child, placed apart from its parts.
+const markerOf = (area) => area.kids.slice(-1).find((kid) => typeof kid !== 'string' && called(kid, 'absolute').length > 0);
+// `area` with its parts alone, each at its own index.
+const partsOf = (area) => ({ ...area, kids: area.kids.filter((kid) => kid !== markerOf(area)) });
 const clearRequests = (host) => { for (const { requests } of host.scrolls) requests.length = 0; };
 // What each direct child of `area` draws of `names`, those that draw none left out.
 const namesByChild = (area, names) => area.kids.map((kid) => names.filter((name) => strings(kid).includes(name))).filter((drawn) => drawn.length > 0);
@@ -5079,7 +5085,7 @@ test("Tab in Decisions asks the focused control's own scroll area for the child 
       const area = areaOf(tree, name);
       assert.ok(area, `${where}: the area is drawn`);
       assert.equal(focusablesIn(area).length, count, `${where}: its controls`);
-      problems.push(...revealProblems(host, tree, area, where, DECISIONS_TRAP_ID, 'Decisions'));
+      problems.push(...revealProblems(host, tree, partsOf(area), where, DECISIONS_TRAP_ID, 'Decisions'));
       for (const control of focusablesIn(area)) {
         clearRequests(host);
         const dispatched = tabOnto(host, tree, DECISIONS_TRAP_ID, 'fabraik-queue-decisions-next', control);
@@ -5217,8 +5223,8 @@ function spacingOf(area, names = []) {
     if (typeof flow.at(-1) === 'number') flow.push(Number(flow.pop()) + distance);
     else if (distance > 0) flow.push(distance);
   };
-  const visit = (node, side) => {
-    const boxed = node !== area && called(node, 'rounded').length > 0;
+  const visit = (node, side, whole = false) => {
+    const boxed = !whole && called(node, 'rounded').length > 0;
     const inner = boxed ? side : side + last(node, 'p', 'px') + last(node, 'm', 'mx');
     if (!boxed) {
       space(last(node, 'm', 'my', 'mt'));
@@ -5238,7 +5244,7 @@ function spacingOf(area, names = []) {
     }
     if (!boxed) space(last(node, 'p', 'py', 'pb') + last(node, 'm', 'my', 'mb'));
   };
-  visit(area, 0);
+  visit(partsOf(area), 0, true);
   return { flow, sides: [...sides] };
 }
 
@@ -5363,6 +5369,8 @@ test('the view takes the keyboard as a press takes its own control away and when
     { why: 'a read with a new version of the shown card', items: [pictured, bravo], act: readOf(panelCache([newer, bravo])), starts: CONTROL, ends: VIEW, shown: 'Alpha' },
     { why: 'a read with a new version of the merge whose proof the shown question draws', cache: released, before: (host) => selectCard(host, marker.key),
       act: readOf(releaseCache([markedMerge({ ...NEWER_VERSION, version: versionOf(99) }), marker, alpha])), starts: CONTROL, ends: VIEW, shown: 'a5' },
+    { why: 'a read with a new version of a shown card that has no proof', items: [retroItem()], act: readOf(panelCache([retroItem({ version: versionOf(99) })])),
+      starts: CONTROL, ends: VIEW, shown: 'a60' },
     { why: 'a read that keeps the shown question and the merge whose proof it draws', cache: released, before: (host) => selectCard(host, marker.key),
       act: readOf(released), starts: CONTROL, ends: CONTROL, shown: 'a5' },
   ];
@@ -5421,4 +5429,251 @@ test('once the shown card is put aside or leaves the read, the card drawn after 
     selected[why] = selectedTitle(host.render(), titles);
   }
   assert.deepEqual(selected, { 'put aside': titles[3], 'dropped by a read': titles[3] });
+});
+
+// Card #414, claim N6: a text that scrolls stands in a frame, a Tab stop whose keys move a marker the area then scrolls to.
+// The names, steps, places and colours are written by hand from the plan, never read off the panel.
+const SCROLL_TEXTS = [['Card text'], ['Test log', 'Test log'], ['Diff', 'Diff']];
+const SCROLL_DIFF = ' a.js | 2 +-\n@@ -1 +1 @@\n-old line\n+new line';
+const readProof = proofExec(proofReply(proofPart('exit 0 node --test'), proofPart(SCROLL_DIFF)));
+const NO_STOP = 'no such stop';
+const PASSED_ON = 'passed on';
+const framesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'role') === 'region');
+const frameOf = (tree, name) => framesIn(tree).find((node) => labelOf(node) === name);
+const textIn = (frame) => [...walk(frame)].map(([node]) => node).find((node) => called(node, 'track_scroll').length > 0);
+const markerAt = (area) => {
+  const marker = markerOf(area);
+  return marker ? { x: lastCall(marker, 'left'), y: lastCall(marker, 'top') } : 'no marker';
+};
+// Places the text of `frame` as if it had been scrolled to `at`, the part on screen and the whole text of a fixed size.
+const scrolledTo = (frame, at) => Object.assign(scrollOf(textIn(frame)), { at, view: { width: 300, height: 200 }, content: { width: 1000, height: 1500 } });
+// A key press as the host delivers it with the keyboard on `target` of `tree`: to it, then to each element above it, until
+// a handler stops it.
+const keyFrom = (host, tree, target, key, modifiers = {}) => host.task((cx) => {
+  const parents = new Map(walk(tree));
+  const stopped = host.stopped;
+  for (let node = target; node && host.stopped === stopped; node = parents.get(node)) {
+    node.keyDown?.({ key, keystroke: key, key_char: key, modifiers: { shift: false, control: false, alt: false, platform: false, function: false, ...modifiers } }, cx);
+  }
+});
+// What `key` did with the keyboard on the frame `name`, or, where `inside` gives one, on that element of its text: where
+// the marker is drawn, each request as whether the text's own handle took it for its marker, and the stops; or that it
+// passed on, with nothing moved.
+async function pressText(host, name, key, modifiers = {}, inside = (_area) => null) {
+  const tree = host.render();
+  const frame = frameOf(tree, name);
+  if (!frame) return NO_STOP;
+  const from = inside(textIn(frame)) ?? frame;
+  (from === frame ? lastCall(frame, 'track_focus') : host.cx.focus_handle()).focus();
+  const before = markerAt(textIn(frame));
+  clearRequests(host);
+  const [stopped, notified] = [host.stopped, host.notified];
+  await keyFrom(host, tree, from, key, modifiers);
+  const area = textIn(frameOf(host.render(), name));
+  const at = markerAt(area);
+  const asked = host.scrolls.flatMap((scroll) => scroll.requests.map((index) => (scroll === scrollOf(area) && area.kids[index] === markerOf(area) ? 'its marker' : `child ${index}`)));
+  if (host.stopped === stopped && asked.length === 0 && JSON.stringify(at) === JSON.stringify(before)) return PASSED_ON;
+  return { at, asked, stops: host.stopped - stopped, redrawn: host.notified > notified };
+}
+// The Decisions view of two merges, the first shown on `tab`, or on Screenshots.
+async function textScene(tab, props = DECISIONS) {
+  const cards = [5, 6].map((card) => ({ ...proofMerge(card, shownProof), title: `Card number ${card}` }));
+  const host = await openedDecisions(panelCache(cards), readProof, {}, props);
+  await selectCard(host, cards[0].key);
+  if (tab) await pressTab(host, cards[0].key, tab);
+  return { host, cards };
+}
+
+// new behaviour (card #414, claim N6, 6.1)
+test('a long text is a named Tab stop that its keys scroll', async () => {
+  const places = { 'in the middle': { x: 330, y: 610 }, 'near the start': { x: 25, y: 35 }, 'near the end': { x: 680, y: 1285 } };
+  // Where each key places the marker from each of those places: forward at the last pixel the view should reach.
+  const both = {
+    pagedown: [[330, 989], [25, 414], [680, 1499]],
+    pageup: [[330, 430], [25, 0], [680, 1105]],
+    down: [[330, 849], [25, 274], [680, 1499]],
+    up: [[330, 570], [25, 0], [680, 1245]],
+    end: [[330, 1499], [25, 1499], [680, 1499]],
+    home: [[330, 0], [25, 0], [680, 0]],
+  };
+  const across = { right: [[669, 610], [364, 35], [999, 1285]], left: [[290, 610], [0, 35], [640, 1285]] };
+  const [found, wanted] = [{}, {}];
+  for (const [name, tab] of SCROLL_TEXTS) {
+    const { host } = await textScene(tab);
+    // The kit's own sizes are in the panel's units at every zoom.
+    host.settingsValue = { zoom: 1.3 };
+    for (const [index, [place, at]] of Object.entries(places).entries()) {
+      for (const [key, ends] of Object.entries({ ...both, ...across })) {
+        const why = `${name}, ${key} ${place}`;
+        const frame = frameOf(host.render(), name);
+        if (frame) scrolledTo(frame, at);
+        found[why] = await pressText(host, name, key);
+        const [x, y] = ends[index];
+        wanted[why] = key in across && name !== 'Diff' ? PASSED_ON : { at: { x, y }, asked: ['its marker'], stops: 1, redrawn: true };
+      }
+    }
+  }
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.2)
+test('keys an area does not take go on', async () => {
+  const taken = ['pagedown', 'pageup', 'down', 'up', 'end', 'home', 'right', 'left'];
+  const [found, wanted] = [{}, {}];
+  const passes = async (why, press) => { found[why] = await press; wanted[why] = PASSED_ON; };
+  for (const [name, tab] of SCROLL_TEXTS) {
+    const { host, cards } = await textScene(tab, { view: 'decisions', overlay: 'overlay-1' });
+    const middle = () => {
+      const frame = frameOf(host.render(), name);
+      if (frame) scrolledTo(frame, { x: 330, y: 610 });
+    };
+    middle();
+    for (const key of taken) {
+      for (const modifier of ['control', 'alt', 'platform', 'shift']) await passes(`${name}, ${modifier} and ${key}`, pressText(host, name, key, { [modifier]: true }));
+      await passes(`${name}, ${key} with the keyboard on something inside it`, pressText(host, name, key, {}, (area) => area.kids[0]));
+    }
+    for (const key of ['c', 'tab', 'enter', 'space']) await passes(`${name}, ${key}`, pressText(host, name, key));
+
+    // j, k and Escape reach the view, which selects a card and takes the keyboard, and closes.
+    const goesOn = async (key) => {
+      const tree = host.render();
+      const frame = frameOf(tree, name);
+      if (!frame) return NO_STOP;
+      lastCall(frame, 'track_focus').focus();
+      await keyFrom(host, tree, frame, key);
+      const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+      return { shown: selectedTitle(host.render(), cards.map(({ title }) => title)), view: trackedFocused(root), closed: [...host.closedOverlays] };
+    };
+    /** @type {[string, number, number, boolean, string[]][]} */
+    const goes = [['j', 0, 1, true, []], ['k', 1, 0, true, []], ['escape', 0, 0, false, ['overlay-1']]];
+    for (const [key, from, to, view, closed] of goes) {
+      await selectCard(host, cards[from].key);
+      if (tab) await pressTab(host, cards[from].key, tab);
+      found[`${name}, ${key}`] = await goesOn(key);
+      wanted[`${name}, ${key}`] = { shown: cards[to].title, view, closed };
+    }
+  }
+
+  // The keyboard on a control inside: a pull request link in the card's text, and Try again in the Test log.
+  const key = jobMarker().key;
+  const held = await openedAt(markerCache(), key, unreadProof);
+  await pressTab(held, key, 'Test log');
+  for (const name of ['Card text', 'Test log']) {
+    const frame = frameOf(held.render(), name);
+    if (frame) scrolledTo(frame, { x: 330, y: 610 });
+    for (const pressed of taken) await passes(`${name}, ${pressed} on a control inside it`, pressText(held, name, pressed, {}, (area) => focusablesIn(area)[0] ?? assert.fail(`${name} holds a control`)));
+  }
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.3)
+test('an area that shows another thing starts at its top', async () => {
+  const [start, end] = [{ x: 0, y: 0 }, { x: 330, y: 1499 }];
+  const [top, kept] = [{ first: start, last: start, asked: [0] }, { first: end, last: end, asked: [] }];
+  const newer = { ...NEWER_VERSION, version: versionOf(99) };
+  const question = jobMarker();
+  const pictured = (fields) => markedMerge({ visual: undefined, ...shownProof, ...fields });
+  const readOf = (cache) => async (host) => { host.setCache(cache); await host.panel.load(); };
+  const [found, wanted] = [{}, {}];
+  // Scrolls the text `name` to its end, does `leave`, then gives where the marker is in the first and the last of three
+  // draws after `act`, and what the text asked for by then.
+  const row = async (why, host, name, want, act, leave = async (/** @type {PanelHost} */ _host) => {}) => {
+    wanted[why] = want;
+    const frame = frameOf(host.render(), name);
+    if (!frame) {
+      found[why] = NO_STOP;
+      return;
+    }
+    scrolledTo(frame, { x: 330, y: 610 });
+    await pressText(host, name, 'end');
+    assert.deepEqual(markerAt(textIn(frameOf(host.render(), name))), end, `${why}: the marker is at the end first`);
+    await leave(host);
+    host.render();
+    clearRequests(host);
+    await act(host);
+    const first = markerAt(textIn(frameOf(host.render(), name)));
+    host.render();
+    const area = textIn(frameOf(host.render(), name));
+    found[why] = { first, last: markerAt(area), asked: [...scrollOf(area).requests] };
+  };
+
+  for (const [name, tab] of SCROLL_TEXTS) {
+    const again = (index) => async (host) => { if (tab) await pressTab(host, keyOf([5, 6][index]), tab); };
+    const { host, cards } = await textScene(tab);
+    await row(`${name}, a redraw`, host, name, kept, async () => {});
+    await row(`${name}, a read that keeps the card`, host, name, kept, () => reload(host, cards));
+    if (tab) {
+      await row(`${name}, Screenshots and back`, host, name, top, again(0), () => pressTab(host, cards[0].key, 'Screenshots (3)'));
+      await row(`${name}, the other text tab and back`, host, name, top, again(0), () => pressTab(host, cards[0].key, tab === 'Diff' ? 'Test log' : 'Diff'));
+      await row(`${name}, another card`, host, name, top, again(1), () => pressWith(host, 'j'));
+    } else {
+      await row(`${name}, another tab`, host, name, kept, () => pressTab(host, cards[0].key, 'Before & after'));
+      await row(`${name}, another card`, host, name, top, () => pressWith(host, 'j'));
+    }
+    const { host: later, cards: old } = await textScene(tab);
+    const read = readOf(panelCache([{ ...old[0], ...newer }, old[1]]));
+    if (tab) await row(`${name}, a new version`, later, name, top, again(0), read);
+    else await row(`${name}, a new version`, later, name, top, read);
+  }
+  // The text follows the card's own version where it has no proof, and its merge's where a question shows that merge.
+  const retro = await selectedScene([retroItem()], keyOf(60));
+  await row('Card text, a new version of a card with no proof', retro, 'Card text', top, readOf(panelCache([retroItem({ version: versionOf(99) })])));
+  const asked = await openedAt(releaseCache([pictured(), question]), question.key);
+  await row('Card text, a new version of the merge a question shows', asked, 'Card text', top, readOf(releaseCache([pictured(newer), question])));
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.4)
+test('only what scrolls is such a stop', async () => {
+  const namesIn = (host) => framesIn(host.render()).map(labelOf);
+  const merge = proofMerge(5, shownProof);
+  const unnamed = queueItem('merge', 5, { visual: undefined, ...shownProof });
+  const refused = proofExec(proofReply(proofPart('exit 0 node --test'), { unread: 'this clone has no fetched main' }));
+  const { host, cards: [{ key }] } = await textScene();
+  const stops = { Screenshots: namesIn(host) };
+  await pressTab(host, key, 'Before & after');
+  stops['Before & after'] = namesIn(host);
+  for (const tab of ['Test log', 'Diff']) {
+    await pressTab(host, key, tab);
+    stops[tab] = namesIn(host);
+  }
+  const reading = await selectedScene([merge], key, proofExec(() => new Promise(() => {})));
+  // Not awaited: the read never ends.
+  pressTab(reading, key, 'Diff');
+  stops['a diff being read'] = namesIn(reading);
+  for (const [why, item, exec] of /** @type {const} */ ([['a refused diff', merge, refused], ['a diff with no version', unnamed, readProof]])) {
+    const scene = await selectedScene([item], key, exec);
+    await pressTab(scene, key, 'Diff');
+    stops[why] = namesIn(scene);
+  }
+  assert.deepEqual(stops, { Screenshots: ['Card text'], 'Before & after': ['Card text'], 'Test log': ['Card text', 'Test log'], Diff: ['Card text', 'Diff'],
+    'a diff being read': ['Card text'], 'a refused diff': ['Card text'], 'a diff with no version': ['Card text'] });
+
+  const [focuses, scrolls] = [new Set(), new Set()];
+  for (const [name, tab] of SCROLL_TEXTS) {
+    if (tab) await pressTab(host, key, tab);
+    const frame = frameOf(host.render(), name);
+    const area = textIn(frame);
+    const marker = markerOf(area);
+    const focus = lastCall(frame, 'track_focus');
+    assert.ok(host.handles.includes(focus), `${name}: the frame tracks a focus handle of the panel`);
+    focuses.add(focus);
+    scrolls.add(scrollOf(area));
+    assert.equal(lastCall(frame, 'tab_stop'), true, `${name}: it is a Tab stop`);
+    assert.ok(called(frame, 'border_1').length > 0 || lastCall(frame, 'border') === 1, `${name}: its outline is 1 wide`);
+    assert.equal(lastCall(frame, 'border_color'), 'canvas', `${name}: at rest the outline is the ground behind it`);
+    assert.deepEqual(declared(frame), [['border_color', ['foreground']]], `${name}: with the keyboard it is foreground`);
+    assert.notEqual(area, frame, `${name}: the frame stands around the text that scrolls`);
+    assert.deepEqual([called(area, 'focus'), called(area, 'track_focus')], [[], []], `${name}: the text that scrolls has no outline or stop of its own`);
+    assert.ok(marker, `${name}: the marker is the last child of the text`);
+    assert.deepEqual([sideOf(marker, 'w'), sideOf(marker, 'h'), marker.kids], [1, 1, []], `${name}: it is 1 by 1 and draws nothing`);
+    assert.equal(area.kids.filter((kid) => called(kid, 'absolute').length > 0).length, 1, `${name}: every other child keeps its place`);
+  }
+  assert.deepEqual([focuses.size, scrolls.size], [3, 3], 'each text has a focus handle and a scroll handle of its own');
+  // The Diff's text stands 4 inside its frame.
+  const frame = frameOf(host.render(), 'Diff');
+  const parents = new Map(walk(frame));
+  const inset = { px: 0, py: 0 };
+  for (let node = textIn(frame); node; node = parents.get(node)) for (const side of ['px', 'py']) inset[side] += lastCall(node, side) ?? lastCall(node, 'p') ?? 0;
+  assert.deepEqual(inset, { px: 4, py: 4 });
 });

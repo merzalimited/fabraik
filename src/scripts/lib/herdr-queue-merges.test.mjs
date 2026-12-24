@@ -8,7 +8,7 @@ import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, w
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
   seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
-  storedShot, pressesOf, sideOf, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar } from './herdr-queue-fixtures.mjs';
+  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -1509,6 +1509,175 @@ test('Tab and Shift+Tab stay inside the Lightbox, wrapping between Fit and its l
     }
     assert.equal(host.stopped, before + 6, `${shown}: each press stops there, so Herdr takes no step of its own`);
   }
+});
+
+// Card #414, claim N6: at 100% the picture stands in a frame, a Tab stop whose keys move a marker the picture's area then
+// scrolls to. The steps, places and colours are written by hand from the plan, never read off the panel.
+const NO_STOP = 'no such stop';
+// The frame named `label` in the Lightbox `host` draws, the area in it that scrolls, that area's handle and its
+// marker, the last child, which is placed apart from the picture; or null where no element is such a stop.
+function pictureStop(host, label) {
+  const tree = host.render();
+  const nodes = [...walk(tree)].map(([node]) => node);
+  const frame = nodes.find((node) => lastCall(node, 'role') === 'region' && labelOf(node) === label);
+  if (!frame) return null;
+  const area = [...walk(frame)].map(([node]) => node).find((node) => called(node, 'track_scroll').length > 0);
+  const marker = area.kids.slice(-1).find((kid) => called(kid, 'absolute').length > 0);
+  return { frame, area, marker, scroll: lastCall(area, 'track_scroll'), focus: lastCall(frame, 'track_focus'), at: marker && { x: lastCall(marker, 'left'), y: lastCall(marker, 'top') } };
+}
+// The Lightbox of three screenshots at the first, at 100% unless `fit`.
+async function pictureScene(fit = false) {
+  const host = await lightbox(['a', 'b', 'c'].map((digit) => storedShot(digit)));
+  if (!fit) await host.click(named(host.render(), '100%'));
+  return host;
+}
+const clearPictureRequests = (host) => { for (const { requests } of host.scrolls) requests.length = 0; };
+const scrolledPicture = (scroll, at) => Object.assign(scroll, { at, view: { width: 300, height: 200 }, content: { width: 1000, height: 1500 } });
+const placeShown = (host) => Number(/Screenshot (\d) of 3/.exec(flatText(host.render()))?.[1]);
+
+// new behaviour (card #414, claim N6, 6.1)
+test('a picture at 100% is a named Tab stop that its keys scroll', async () => {
+  const places = { 'in the middle': { x: 330, y: 610 }, 'near the start': { x: 25, y: 35 }, 'near the end': { x: 680, y: 1285 } };
+  // Where each key places the marker from each of those places: forward at the last pixel the view should reach.
+  const keys = {
+    pagedown: [[330, 989], [25, 414], [680, 1499]],
+    pageup: [[330, 430], [25, 0], [680, 1105]],
+    down: [[330, 849], [25, 274], [680, 1499]],
+    up: [[330, 570], [25, 0], [680, 1245]],
+    end: [[330, 1499], [25, 1499], [680, 1499]],
+    home: [[330, 0], [25, 0], [680, 0]],
+    right: [[669, 610], [364, 35], [999, 1285]],
+    left: [[290, 610], [0, 35], [640, 1285]],
+  };
+  const host = await pictureScene();
+  // The kit's own sizes are in the panel's units at every zoom.
+  host.settingsValue = { zoom: 1.3 };
+  const [found, wanted] = [{}, {}];
+  for (const [index, [place, at]] of Object.entries(places).entries()) {
+    for (const [key, ends] of Object.entries(keys)) {
+      const why = `${key} ${place}`;
+      const [x, y] = ends[index];
+      wanted[why] = { at: { x, y }, asked: ['its marker'], stops: 1, redrawn: true, shown: 1 };
+      const stop = pictureStop(host, 'Screenshot 1');
+      if (stop === null) {
+        found[why] = NO_STOP;
+        continue;
+      }
+      scrolledPicture(stop.scroll, at);
+      stop.focus.focus();
+      clearPictureRequests(host);
+      const [stopped, notified] = [host.stopped, host.notified];
+      await keyIn(host, key);
+      const { at: marked, scroll, area, marker } = pictureStop(host, 'Screenshot 1') ?? assert.fail(`${why}: the stop stays`);
+      const asked = host.scrolls.flatMap((other) => other.requests.map((child) => (other === scroll && area.kids[child] === marker ? 'its marker' : `child ${child}`)));
+      found[why] = { at: marked, asked, stops: host.stopped - stopped, redrawn: host.notified > notified, shown: placeShown(host) };
+    }
+  }
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.2)
+test('Left and Right step the Lightbox from its toolbar and scroll the picture from the picture, and a key it does not take goes on', async () => {
+  const host = await pictureScene();
+  const [found, wanted] = [{}, {}];
+  // Gives the keyboard to the picture at `place`, or to another control, and presses `key`.
+  const press = async (why, place, key, want, onPicture = true) => {
+    wanted[why] = want;
+    const stop = pictureStop(host, `Screenshot ${place}`);
+    if (stop === null) {
+      found[why] = NO_STOP;
+      return;
+    }
+    scrolledPicture(stop.scroll, { x: 330, y: 610 });
+    (onPicture ? stop.focus : host.cx.focus_handle()).focus();
+    await keyIn(host, key);
+    const shown = placeShown(host);
+    found[why] = { shown, at: pictureStop(host, `Screenshot ${shown}`)?.at };
+  };
+  const top = { x: 0, y: 0 };
+  await press('right from the toolbar', 1, 'right', { shown: 2, at: top }, false);
+  await press('right from the picture', 2, 'right', { shown: 2, at: { x: 669, y: 610 } });
+  await press('left from the picture', 2, 'left', { shown: 2, at: { x: 290, y: 610 } });
+  await press('left from the toolbar', 2, 'left', { shown: 1, at: top }, false);
+  await press('page down from the toolbar', 1, 'pagedown', { shown: 1, at: top }, false);
+
+  // Each key with a modifier held, given to the frame alone: it asks for nothing and lets the key go on.
+  const taken = [];
+  const stop = pictureStop(host, 'Screenshot 1');
+  for (const modifier of ['control', 'alt', 'platform', 'shift']) {
+    for (const key of ['pagedown', 'pageup', 'down', 'up', 'end', 'home', 'right', 'left']) {
+      if (stop === null) continue;
+      stop.focus.focus();
+      clearPictureRequests(host);
+      const stopped = host.stopped;
+      stop.frame.keyDown({ key, keystroke: key, key_char: key, modifiers: { shift: false, control: false, alt: false, platform: false, function: false, [modifier]: true } }, host.cx);
+      const { at } = pictureStop(host, 'Screenshot 1') ?? {};
+      if (host.stopped !== stopped || host.scrolls.some(({ requests }) => requests.length > 0) || at?.x !== 0 || at?.y !== 0) taken.push(`${modifier} and ${key}`);
+    }
+  }
+  stop?.focus.focus();
+  await keyIn(host, 'escape');
+  assert.deepEqual({ found, taken, closed: host.closedOverlays }, { found: wanted, taken: [], closed: ['overlay-1'] });
+});
+
+// new behaviour (card #414, claim N6, 6.3)
+test('another picture, and 100% chosen again, start at the top of the picture', async () => {
+  const host = await pictureScene();
+  const [start, end] = [{ x: 0, y: 0 }, { x: 330, y: 1499 }];
+  // Where the marker is in the first and the last of three draws after the change, and what was asked for by then.
+  const [top, kept] = [{ first: start, last: start, asked: [0] }, { first: end, last: end, asked: [] }];
+  const choose = (name) => () => host.click(named(host.render(), name));
+  /** @type {[string, number, number, object, () => Promise<unknown>, (() => Promise<unknown>)?][]} */
+  const rows = [
+    ['a redraw', 1, 1, kept, async () => {}],
+    ['the next picture', 1, 2, top, choose('Next screenshot')],
+    ['the picture before', 2, 1, top, choose('Previous screenshot')],
+    ['Fit, then 100%', 1, 1, top, choose('100%'), choose('Fit')],
+  ];
+  const [found, wanted] = [{}, {}];
+  for (const [why, from, to, want, act, leave] of rows) {
+    wanted[why] = want;
+    const stop = pictureStop(host, `Screenshot ${from}`);
+    if (stop === null) {
+      found[why] = NO_STOP;
+      continue;
+    }
+    scrolledPicture(stop.scroll, { x: 330, y: 610 });
+    stop.focus.focus();
+    await keyIn(host, 'end');
+    assert.deepEqual(pictureStop(host, `Screenshot ${from}`)?.at, end, `${why}: the marker is at the end first`);
+    await leave?.();
+    host.render();
+    clearPictureRequests(host);
+    await act();
+    const first = pictureStop(host, `Screenshot ${to}`)?.at;
+    host.render();
+    const { at, scroll } = pictureStop(host, `Screenshot ${to}`) ?? assert.fail(`${why}: the stop is drawn`);
+    found[why] = { first, last: at, asked: [...scroll.requests] };
+  }
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.4)
+test('the Lightbox has such a stop at 100% alone, around a picture that keeps its own name', async () => {
+  const regions = (host) => [...walk(host.render())].map(([node]) => node).filter((node) => lastCall(node, 'role') === 'region').map(labelOf);
+  assert.deepEqual({ Fit: regions(await pictureScene(true)), '100%': regions(await pictureScene()) }, { Fit: [], '100%': ['Screenshot 1'] });
+
+  const host = await pictureScene();
+  const { frame, area, marker, scroll, focus } = pictureStop(host, 'Screenshot 1') ?? assert.fail('the stop is drawn');
+  assert.ok(host.handles.includes(focus) && host.scrolls.includes(scroll), 'it tracks a focus handle and a scroll handle of the panel');
+  assert.equal(lastCall(frame, 'tab_stop'), true, 'it is a Tab stop');
+  assert.ok(called(frame, 'border_1').length > 0 || lastCall(frame, 'border') === 1, 'its outline is 1 wide');
+  assert.equal(lastCall(frame, 'border_color'), 'canvas', 'at rest the outline is the ground behind it');
+  assert.deepEqual(declared(frame), [['border_color', ['foreground']]], 'with the keyboard it is foreground');
+  assert.notEqual(area, frame, 'the frame stands around the area that scrolls');
+  assert.deepEqual([called(area, 'focus'), called(area, 'track_focus')], [[], []], 'the area that scrolls has no outline or stop of its own');
+  assert.ok(called(area, 'overflow_scroll').length > 0, 'the area scrolls both ways');
+  assert.ok(marker, 'the marker is the last child of the area');
+  assert.deepEqual([sideOf(marker, 'w'), sideOf(marker, 'h'), marker.kids], [1, 1, []], 'it is 1 by 1 and draws nothing');
+  assert.equal(area.kids.length, 2, 'the picture is its other child');
+  const named100 = [...walk(host.render())].map(([node]) => node).filter((node) => lastCall(node, 'role') === 'image');
+  assert.deepEqual(named100.map((node) => [labelOf(node), imagesIn(node)]), [['Screenshot 1', [storedShot('a')]]], 'the picture is still an image by its own name');
 });
 
 // new behaviour (card #414, claim 8.8): a press inside a Lightbox opened from a report is not a press outside its sheet.

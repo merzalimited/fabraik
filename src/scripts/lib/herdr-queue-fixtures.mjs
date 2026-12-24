@@ -190,7 +190,8 @@ export function recordingReader(record, replies) {
 // panel's own render() and click handlers run. The stub kit follows the kit's own types (gpui-kit.d.ts): its elements
 // record their children, calls, click and key handlers, and a table row, head or cell its one-based `index`; a switch
 // records its `checked` and `on_change` as calls; `InputState` holds a value the test types; `cx` records the focus
-// handles made; a `ScrollHandle` records each index it is asked to `scroll_to_item`, and `host.scrolls` lists the handles made;
+// handles made; a `ScrollHandle` records each index it is asked to `scroll_to_item` and gives as its offset, view and content
+// size the `at`, `view` and `content` a test sets, zero until then, and `host.scrolls` lists the handles made;
 // a disabled button ignores a click.
 const PANEL = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/main.js', import.meta.url));
 const HOST_IMPORT = /^import \{ ([^}]*) \} from "(gpui-kit|gpui-base|herdr)";\n/gm;
@@ -342,7 +343,9 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
         if (rendering) throw new Error('ScrollHandle.new() cannot run during render; create it in init()');
         /** @type {number[]} */
         const requests = [];
-        const handle = { requests, scroll_to_item(index) { requests.push(index); } };
+        const handle = { requests, scroll_to_item(index) { requests.push(index); },
+          at: { x: 0, y: 0 }, view: { width: 0, height: 0 }, content: { width: 0, height: 0 },
+          offset() { return this.at; }, viewport_size() { return this.view; }, content_size() { return this.content; } };
         scrolls.push(handle);
         return handle;
       },
