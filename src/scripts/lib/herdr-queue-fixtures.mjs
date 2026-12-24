@@ -937,6 +937,16 @@ export async function pressHandled(host) {
   assert.ok(line, 'the Handled today line is drawn');
   await host.click(line);
 }
+// The Decisions rail's switch between its Waiting and Handled today lists.
+export const switchHalves = (tree) => buttonsIn(tree).filter((button) => /^(Waiting|Handled today) \(/.test(labelOf(button) ?? nameOf(button)));
+export const switchNames = (tree) => switchHalves(tree).map((button) => labelOf(button) ?? nameOf(button));
+async function openList(host, name) {
+  const half = switchHalves(host.render()).find((button) => (labelOf(button) ?? nameOf(button)).startsWith(`${name} (`));
+  assert.ok(half, `the rail switch draws its ${name} half`);
+  await host.click(half);
+}
+export const openHandled = (host) => openList(host, 'Handled today');
+export const openWaiting = (host) => openList(host, 'Waiting');
 export const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/a#${card}`);
 export const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 export const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;

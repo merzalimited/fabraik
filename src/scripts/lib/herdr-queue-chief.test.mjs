@@ -13,7 +13,7 @@ import { QUEUE, A, sha256, temporaryFolder, temporaryHome, releasedHome, termina
   queueItem, panelCache, strings, nodesOf, queueCall, ran, named, controlName, decisionsScene, itemButtons, buttonOf, itemNames, cardOf, itemScene,
   selectedScene, waitingMenu, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, commandsRun, CODEX, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID,
   blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, codexAnswerCommand, CHIEF_TERMINAL, approvalGit, repositoryWithJobs, inboxScene, walk, called,
-  agentMarksIn, pressHandled } from './herdr-queue-fixtures.mjs';
+  agentMarksIn, pressHandled, openHandled, openWaiting } from './herdr-queue-fixtures.mjs';
 
 // The `FABRAIK_QUEUE_NOTIFICATIONS` value each recorded run held, `null` where it was unset.
 const recordedSettings = (record) => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean)
@@ -1831,7 +1831,15 @@ test('1213 the Antigravity receipt reads Sent to Antigravity only from its own h
     const { home, raw, ask, answer, menus } = antigravityMenuFixture(t);
     const id = writeAsk(home, 't1', 1, { fields: { ...ask, pid: GONE_PID }, files: { answer: answer(askIdOf(1)), taken: TAKEN, end } });
     const item = menuItem(menus([raw]), id);
-    const lines = item === undefined ? [] : strings((await itemScene([item])).render());
+    // An answered ask is drawn under Handled today and an undelivered one under Waiting, so both lists are read.
+    const lines = [];
+    if (item !== undefined) {
+      const host = await itemScene([item]);
+      await openHandled(host);
+      lines.push(...strings(host.render()));
+      await openWaiting(host);
+      lines.push(...strings(host.render()));
+    }
     observed[why] = {
       delivery: item?.delivery,
       sentToAntigravity: lines.includes('Sent to Antigravity'),

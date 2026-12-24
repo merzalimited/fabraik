@@ -13,7 +13,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   lastCall, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
-  PERMISSION } from './herdr-queue-fixtures.mjs';
+  PERMISSION, switchHalves, switchNames, openHandled, openWaiting } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
@@ -178,6 +178,7 @@ test('a weekly retro item offers one control per proposal a card can be made fro
   const closing = await itemScene([item]);
   await closing.click(named(closing.render(), 'Close retro'));
   assert.deepEqual(ran(closing), [queueCall('act', keyOf(60), 'drop', versionOf(60))]);
+  await openHandled(closing);
   assert.ok(strings(closing.render()).includes('Closed; the queue confirms on its next read'), 'a closed retro leaves its receipt');
 
   const empty = (await itemScene([retroItem({ reason: 'Nothing to report this week', proposals: [] })])).render();
@@ -682,8 +683,10 @@ test('every waiting merge offers one answer box with a send control and no Yes b
       host.type(nodesOf(tree, 'input')[0], 'yes');
       await host.task(() => host.emit(nodesOf(host.render(), 'input')[0], 'submit'));
       assert.deepEqual(ran(host), [queueCall('act', item.key, 'answer', item.version, 'yes')], `${why}, ${view}: Enter sends the answer`);
+      await openHandled(host);
       const receipt = strings(host.render());
-      assert.ok(receipt.includes(RELAYED) && !receipt.includes(who), `${why}, ${view}: the receipt says the answer went to the coordinator chat`);
+      await openWaiting(host);
+      assert.ok(receipt.includes(RELAYED) && !receipt.includes(who) && !strings(host.render()).includes(who), `${why}, ${view}: the receipt says the answer went to the coordinator chat`);
     }
   }
 });
@@ -724,6 +727,7 @@ test('a waiting menu shows each choice as a button beside its answer box, and a 
   // Put aside on a deliver item sends the declining choice, which is what deletes the job's note; it never just hides the item.
   await host.click(named(tree, 'No, put aside for card 5'));
   assert.deepEqual(answerCalls(host), [queueCall('answer-menu', 't1', askId(1), '--answer', JSON.stringify(record(askId(1), { [deliverQuestion.question]: { choices: ['No, put aside'] } })))]);
+  await openHandled(host);
   assert.ok(strings(host.render()).includes('Sent; waiting for the job to take it'), 'a sent answer says it waits for the job');
 
   // Typed words are the answer, as a text beside no choice.
@@ -2008,8 +2012,10 @@ test("the Decisions empty state counts the day's handled decisions after the rea
 
   await dismiss(10);
   assert.equal(waiting(), '1 waiting');
+  await openHandled(host);
   await host.click(buttonOf(host.render(), keyOf(10), 'Undo'));
   assert.equal(waiting(), '2 waiting', 'Undo returns it to the waiting count');
+  await openWaiting(host);
   await reload(host, []);
   assert.deepEqual(handled(), ['You handled 1 card today'], 'the confirmed card stays counted and Undo uncounted the other');
   await openHandled(host);
@@ -2350,7 +2356,7 @@ test("a Decisions chip and a Floor tile take the Inbox's role for their kind", a
     'Stopped at a usage limit': 'working',
     'Suggested card': 'accent',
     'Run failed': 'blocked',
-    'Waiting at a menu': 'blocked',
+    'Live menu': 'blocked',
   };
   for (const [label, role] of Object.entries(roles)) {
     const chips = [...walk(tree)].map(([node]) => node).filter((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
@@ -2983,15 +2989,6 @@ function railNodes(tree) {
 const rowKeys = (tree) => railNodes(tree).flatMap((node) => (node.elementId?.startsWith('fabraik-queue-row:')
   ? [node.elementId.slice('fabraik-queue-row:'.length)] : []));
 const waitingCount = (tree) => topCounts(tree)[0]?.text;
-const switchHalves = (tree) => buttonsIn(tree).filter((button) => /^(Waiting|Handled today) \(/.test(labelOf(button) ?? nameOf(button)));
-const switchNames = (tree) => switchHalves(tree).map((button) => labelOf(button) ?? nameOf(button));
-async function openList(host, name) {
-  const half = switchHalves(host.render()).find((button) => (labelOf(button) ?? nameOf(button)).startsWith(`${name} (`));
-  assert.ok(half, `the rail switch draws its ${name} half`);
-  await host.click(half);
-}
-const openHandled = (host) => openList(host, 'Handled today');
-const openWaiting = (host) => openList(host, 'Waiting');
 // The receipts drawn, each by its card and title, in drawn order.
 const receiptsOf = (tree) => strings(tree).filter((line) => /^a card \d+, a\d+$/.test(line));
 // Each delivery failure card drawn: the nearest element above its label that holds its Dismiss.
