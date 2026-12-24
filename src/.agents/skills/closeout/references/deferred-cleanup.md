@@ -92,18 +92,25 @@ checkpoint when applicable and leave any native retirement for a
 A Herdr job opens each terminal it needs for live proof so that Herdr removes it when its program ends:
 
 ```sh
-hc run --bg --rm --no-notify --json --name <name> --cwd "<worktree>" --label "fabraik.proof=<worktree>" \
+hc run --bg --rm --no-notify --json --name <name> --cwd '<worktree>' --label 'fabraik.proof=<worktree>' \
   --label herdr.space=<space> --label herdr.tab=<tab> -- <program> [argument]...
 ```
 
 `<worktree>` is the physical path of the job worktree's root, which `node -p "fs.realpathSync.native('.')"` prints
-there. Use it exactly: the coordinator wake finds a leftover space only by that folder. Give every proof its own new
+there. Use it exactly: the coordinator wake finds a leftover space only by that folder. Keep the single quotes, so the
+shell leaves the path as it is, and write a `'` inside it as `'\''`. Give every proof its own new
 space and tab: `spc` and `tb`, each followed by a fresh `node -p "crypto.randomUUID().replaceAll('-', '')"`.
 
 Start every proof from the job's own terminal. Run only a program that ends by itself or has an exit of its own that
-can be typed to it. A proof opens no further proofs. Never pass `--no-parent`,
-`--outlive-parent` or `--keep`, add `fabraik.role` or `fabraik.card`, end the name in `-job-<number>`, use a main
-checkout as `--cwd`, or open proof with a `herdr-app do` command. Never add a label to the job's own terminal.
+can be typed to it. Use none of these forms, each of which breaks the checks that end a proof or retire the job:
+
+- A proof that opens further proofs, `--no-parent`, `--outlive-parent`, `--keep` or a `herdr-app do` command: the proof
+  may not be the job's own child or may outlive it, so a program can stay running that the job cannot end.
+- `fabraik.role`, `fabraik.card` or a name ending in `-job-<number>` on a proof: the sweep takes it for a second job of
+  the card and holds.
+- A main checkout as `--cwd`: the sweep finds two spaces for the project and holds every job in it.
+- `fabraik.proof` on the job's own terminal: the sweep holds the job as its own live proof.
+
 Write the reply's `address`, the space and tab IDs and how the program ends in the worklog. The launch is confirmed
 only when the reply is readable and its `parent` is `$HC_TERMINAL_ID`. Report an unconfirmed launch and leave its
 terminal alone.
@@ -111,7 +118,7 @@ terminal alone.
 End every proof before closeout goes further, whichever way step 3 then turns. If it is not clear that a proof is safe
 to end, leave it open and report it. Take the recorded proofs one at a time:
 
-1. Read `hc ls --label "fabraik.proof=<worktree>" --all --json`, which must show `hidden_finished` 0. Act only on a live
+1. Read `hc ls --label 'fabraik.proof=<worktree>' --all --json`, which must show `hidden_finished` 0. Act only on a live
    row whose address the worklog records as a confirmed launch and whose `parent` is the job. For a recorded proof with
    no row, only `hc get <address> --json` answering `not_found` confirms that it ended.
 2. Save the output still needed. Read `hc ls --all --json`, which must show `hidden_finished` 0. Follow every other live
@@ -129,7 +136,8 @@ to end, leave it open and report it. Take the recorded proofs one at a time:
 After the last recorded proof, check once for the whole worktree: the first read again must show `hidden_finished` 0
 and no row, and `herdr-app ls` no space whose `folder` is the worktree.
 
-Never use `hc kill`, `hc rm` or a close command on a proof. Where a check fails or a row or space remains, send nothing
+Never use `hc kill`, `hc rm` or a close command on a proof: it can end a child or an owner's pane beside it.
+Where a check fails or a row or space remains, send nothing
 more, report it by address or space ID with the reason, and continue closeout. A pane the owner opened beside a proof
 keeps its tab and space open. The
 [coordinator wake](../../resume/references/herdr-stopped-job.md#verified-coordinator-wake-retirement) holds the job

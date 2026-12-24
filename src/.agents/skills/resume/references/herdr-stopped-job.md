@@ -121,8 +121,9 @@ cases live descendants hold. After `hc kill <address>`, a fresh exact read must 
 
 The sweep never closes, stops or removes a [live proof](../../closeout/references/deferred-cleanup.md#live-proofs).
 Before the stop and again before native retirement, it lists the terminals labelled with the job's worktree path. One
-that has not finished, or an incomplete listing, holds the job. After it retires the job, it prints one `kept` line for
-each finished proof record and each space still open at that path. Pass each line on to the owner once, with the
+that has not finished, or an incomplete listing, holds the job. Where it found finished ones, it lists them again once
+the job's own record is gone. After it retires the job, it prints one `kept` line for each finished proof record that
+still has the label and each space still open at that path. Pass each line on to the owner once, with the
 `hc rm` command a record's line gives, and leave the record or space to him.
 
 After fresh delivery and verified local absence, the sweep closes only the saved pane using
