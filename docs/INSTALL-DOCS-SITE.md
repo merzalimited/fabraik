@@ -362,9 +362,9 @@ The token lives only in an environment that admits `main` alone, and the workflo
    permissions: {}
 
    # One upload at a time; a newer finished build replaces one still waiting, so the newest site is uploaded last.
-   # Builds that are never published wait in groups of their own, so they cannot replace a waiting upload.
+   # Builds that are never published wait in a group of their own, so they cannot replace a waiting upload.
    concurrency:
-     group: docs-site-publish-${{ github.event.workflow_run.event }}-${{ github.event.workflow_run.conclusion }}
+     group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'docs-site-publish' || 'docs-site-publish-unpublished' }}
      cancel-in-progress: false
 
    jobs:
