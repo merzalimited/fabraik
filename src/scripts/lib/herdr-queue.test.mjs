@@ -4296,3 +4296,22 @@ test('a failure log over the cache limit is dropped and its item and a sibling b
     { card: 81, title: 'a81', category: 'failure', reason, repository, key: `${repository}#81` },
   ], 'both items reach the cache and neither carries a log');
 });
+
+// new behaviour (card #414, claim 6.9): the panel opens the Coordinator of the Home a board entry names.
+test("an enrolled project's board entry names the Home that runs its Coordinator, and a standalone one names none", async (t) => {
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.homeRepository, route.other]);
+  const runRoster = () => structuredClone(route.roster);
+  // The standalone project's reader names another registered project as its Home.
+  const runCollector = (repository, via) => (repository === route.other
+    ? collectorDocument({ board: { cards: [], home: route.homeRepository } })
+    : route.runCollector(repository, via));
+
+  await refresh({ home, runCollector, runRoster });
+
+  assert.deepEqual(cache().boards.map((board) => [board.repository, board.home]), [
+    [route.homeRepository, undefined],
+    [route.clone, route.homeRepository],
+    [route.other, undefined],
+  ]);
+});

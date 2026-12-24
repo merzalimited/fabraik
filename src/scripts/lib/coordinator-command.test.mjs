@@ -185,7 +185,7 @@ test('ANTI-REGRESSION: 89 a resumed Codex replacement whose binding bind-job rec
 
 test('coordinator command refuses unknown arguments with exit 2', (t) => {
   const { calls, run } = wireFixture(t, { listing: (name, root) => ({ spaces: [space('spproject1', name, [], null, root)] }) });
-  const unknown = [[], ['open'], ['open', '--login'], ['open', '--login', 'bad/name'], ['open', '--login', 'owner', '--extra', 'x'], ['frobnicate', '--login', 'owner'], ['host', '--space', 'sp1'],
+  const unknown = [[], ['open', '--login'], ['open', '--login', 'bad/name'], ['open', '--login', 'owner', '--extra', 'x'], ['frobnicate', '--login', 'owner'], ['host', '--space', 'sp1'],
     ['cards'], ['cards', '--login', 'owner', '--extra', 'x'], ['start', '--login', 'owner'], ['start', '0', '--login', 'owner'], ['start', 'five', '--login', 'owner'],
     ['start', '5', '6', '--login', 'owner'], ['start', '5', '--login', 'owner', '--extra', 'x'], ['start', '5'], ['wake', 'now'], ['wake', '--login', 'owner'],
     ['unfinished'], ['unfinished', '--login'], ['unfinished', '--login', 'bad/name'], ['unfinished', '--login', 'owner', '--extra', 'x'], ['unfinished', '5', '--login', 'owner']];
@@ -335,8 +335,9 @@ const chooserHerdrCalls = (fixture) => fixture.calls().filter(({ tool }) => tool
 
 test('929 resolves the session chooser login at the project root', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const open = ['open', '--runtime', 'codex'];
-  const text = settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude' } });
+  // Card #414, claim 6.7: with no runtime named, the launcher opens the default saved for the project.
+  const open = ['open'];
+  const text = settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'codex' } });
   const listing = (name, root) => ({ spaces: [space('spproject1', name, [], null, root)] });
   const fixture = (options = {}) => wireFixture(t, { listing, text, ...options });
   const gh = (made) => made.calls().filter(({ tool }) => tool === 'gh').map(({ args }) => args);
@@ -362,6 +363,11 @@ test('929 resolves the session chooser login at the project root', async (t) => 
     assertRefusal(refused, refused.run(open), /login/i);
     assert.deepEqual(gh(refused), [loginRead]);
   }
+  const claudeSaved = fixture({ text: settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } }) });
+  const openedClaude = claudeSaved.run(open);
+  assert.equal(openedClaude.status, 0, openedClaude.stdout + openedClaude.stderr);
+  assert.deepEqual(flagsOf(chooserHerdrCalls(claudeSaved)[1].args).argv, argvFor('sonnet', 'high', 'octocat'));
+
   const offRoot = fixture();
   const nested = join(offRoot.root, 'nested');
   mkdirSync(nested);

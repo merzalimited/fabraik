@@ -283,6 +283,9 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   let host;
   globalThis[key] = {
     View: class {},
+    // The kit's Select holds its Popup, which draws its trigger and, once given one, its content.
+    Select: { new: (id) => element('select', id) },
+    Popup: { new: (id, trigger) => element('popup', id, { kids: [trigger], content(body) { this.kids.push(body); return this; } }) },
     div: () => element('div'),
     svg: (path) => element('svg', undefined, { path }),
     image: (path) => element('image', undefined, { path }),

@@ -403,13 +403,15 @@ if (process.argv.at(-1) === 'claude') {
   const already = cli('open-coordinator', repository, 'claude');
   assert.equal(already.status, 5, already.stdout + already.stderr);
   assert.match(already.stdout + already.stderr, /already open/i);
+  const unnamed = cli('open-coordinator', repository);
+  assert.equal(unnamed.status, 0, unnamed.stdout + unnamed.stderr);
   for (const [root, reason] of /** @type {[string, RegExp][]} */ ([[unlisted, /machine record does not list/], [alias, /Register the project's real root to open its Coordinator\./],
     [escaped, /coordinator\.mjs|opener/i]])) {
     const fail = cli('open-coordinator', root, 'codex');
     assert.equal(fail.status, 1, fail.stdout + fail.stderr);
     assert.match(fail.stdout + fail.stderr, reason);
   }
-  for (const args of [[], [repository], [repository, 'other'], [repository, 'codex', '--login', 'octocat']]) {
+  for (const args of [[], [repository, 'other'], [repository, 'codex', '--login', 'octocat']]) {
     const bad = cli('open-coordinator', ...args);
     assert.deepEqual({ status: bad.status, stderr: bad.stderr }, { status: 2, stderr: QUEUE_USAGE });
   }
@@ -417,6 +419,7 @@ if (process.argv.at(-1) === 'claude') {
     { cwd: repository, args: ['open', '--runtime', 'codex'], input: '' },
     { cwd: repository, args: ['open', '--runtime', 'antigravity'], input: '' },
     { cwd: repository, args: ['open', '--runtime', 'claude'], input: '' },
+    { cwd: repository, args: ['open'], input: '' },
   ], 'each allowed press starts one opener with fixed arguments, and refusals start none');
 
   const { home: panelHome, cache: panelCacheRead } = releasedHome(t, [repository]);

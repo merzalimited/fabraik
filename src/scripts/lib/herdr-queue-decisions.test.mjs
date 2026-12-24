@@ -8,7 +8,7 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   refreshControl, readHeader, VIEW_TABS, tabsOf, DECISIONS, QUEUE_COMMANDS, SPACE_COMMANDS, viewSpec, inRepository, decisionsScene, itemButtons,
   buttonOf, boxOf, itemNames, hasCard, cardOf, railRowOf, selectCard, itemScene, selectedScene, DELIVER_VERSION, menuAskId, DELIVER_QUESTION,
   waitingMenu, decisionCards, SINGLE_QUESTION, MULTI_QUESTION, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, READ_IN_DECISIONS, menusPrint, commandsRun,
-  inboxScene, FLOOR_ID, floorBoard, floorCard, herdrSpace, localTime, NOON_12TH, floorScene,
+  inboxScene, FLOOR_ID, floorBoard, floorCard, herdrSpace, herdrTab, herdrPane, BOARD_ID, localTime, NOON_12TH, floorScene,
   floorTileFace, floorTiles, tooltipOf, pathTo, colourOf, sizeOf, nodeWithId, decisionsAgentScene, boardOf, boardCard, boardScene,
   lastCall, MOCKUP, MOCKUP_SHADES, presetScene, GRAPHITE_SCENE, PAPER_SCENE, MERGES, mergeCache, reportRead, digestOpener, keyIn,
   flowOf, assertInOrder, COLOUR, DEFER_LABEL, SETTINGS_LABEL, agentMarksIn, markOf,
@@ -95,6 +95,7 @@ test("panel controls match each item's category and send its key, version and ac
     assert.equal(working.calls.length, 1, `${press}: no second command starts while one runs, Enter included`);
     release(OK);
     await pressed;
+    await openHandled(working);
     assert.ok(strings(working.render()).includes(receipt), `${press}: the receipt is drawn`);
   }
 
@@ -248,6 +249,8 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   let tree = host.render();
   assert.deepEqual(ran(host), [queueCall('act', keyOf(5), 'park', versionOf(5))], 'the act starts no refresh');
   assert.ok(!hasCard(tree, 5), 'the handled item is no longer a card');
+  await openHandled(host);
+  tree = host.render();
   assert.ok(strings(tree).includes(parked) && strings(tree).includes('a card 5, a5'), `the receipt is drawn: ${strings(tree).join(' | ')}`);
   assert.ok(undoOf(tree, 5), 'a written action has Undo');
   assert.equal(labelOf(undoOf(tree, 5)), 'Undo for card 5', 'Undo is named for its card');
@@ -257,40 +260,50 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   tree = host.render();
   assert.deepEqual(ran(host).at(-1), queueCall('undo', keyOf(5), 'park', '{"r":5}'), 'Undo passes the record the act returned');
   assert.ok(!strings(tree).includes(parked), 'the receipt is gone');
-  buttonOf(tree, keyOf(5), 'Put aside');
+  await openWaiting(host);
+  await selectCard(host, keyOf(5));
+  buttonOf(host.render(), keyOf(5), 'Put aside');
 
   // A refusal keeps the receipt and Undo, and says why.
   results.push(record, { code: 1, stdout: '', stderr: `${moved}\n` });
   await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  await openHandled(host);
   await host.click(undoOf(host.render(), 5));
   tree = host.render();
   assert.ok(strings(tree).includes(parked), 'the receipt stays');
   assert.ok(strings(tree).includes(`Undo failed: ${moved}`), `the refusal is shown: ${strings(tree).join(' | ')}`);
-  assert.ok(!hasCard(tree, 5), 'the item stays handled');
   assert.ok(undoOf(tree, 5), 'Undo stays offered');
+  await openWaiting(host);
+  assert.ok(!hasCard(host.render(), 5), 'the item stays handled');
 
   // A write the queue returned no record for cannot be undone, and says why.
   results.push(OK);
   await selectCard(host, keyOf(7));
   await host.click(buttonOf(host.render(), keyOf(7), 'Put aside'));
+  await openHandled(host);
   tree = host.render();
   assert.equal(undoOf(tree, 7), undefined, 'an act without a record has no Undo');
   assert.ok(strings(tree).includes("No Undo: a's queue reader predates it"), `the reason is shown: ${strings(tree).join(' | ')}`);
 
   // A sent merge answer is a written action too, with no Undo: its receipt says it went to the coordinator chat, and
   // the line saying why it has no Undo follows.
+  await openWaiting(host);
   await selectCard(host, keyOf(6));
   host.type(boxOf(host.render(), 'Answer to card 6'), 'yes');
   await host.click(named(host.render(), sendName(6)));
+  assert.ok(!hasCard(host.render(), 6), 'card 6: the answered item is no longer a card');
+  await openHandled(host);
   tree = host.render();
   const lines = strings(tree);
-  assert.ok(!hasCard(tree, 6) && lines.includes(RELAYED) && lines.includes('a card 6, a6'), `card 6: the answer's receipt is drawn: ${lines.join(' | ')}`);
+  assert.ok(lines.includes(RELAYED) && lines.includes('a card 6, a6'), `card 6: the answer's receipt is drawn: ${lines.join(' | ')}`);
   assert.equal(lines[lines.indexOf(RELAYED) + 1], noUndoCoordinator, 'card 6: the no-Undo line follows the receipt line');
   assert.equal(undoOf(tree, 6), undefined, 'card 6: a sent answer has no Undo');
   // A question's receipt says it was recorded, and why it has no Undo.
+  await openWaiting(host);
   await selectCard(host, keyOf(12));
   host.type(boxOf(host.render(), 'Answer to card 12'), 'Blue.');
   await host.click(named(host.render(), sendName(12)));
+  await openHandled(host);
   tree = host.render();
   assert.deepEqual(ran(host).at(-1), queueCall('act', keyOf(12), 'answer', versionOf(12), 'Blue.'));
   const receipts = strings(tree);
@@ -299,8 +312,10 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   assert.equal(undoOf(tree, 12), undefined, 'an answer has no Undo');
 
   // A local mark has Undo, which reopens the card and runs nothing.
+  await openWaiting(host);
   await selectCard(host, keyOf(10));
   await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  await openHandled(host);
   tree = host.render();
   assert.ok(strings(tree).includes('Dismissed'));
   const callsBefore = host.calls.length;
@@ -308,7 +323,9 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   await host.click(undoOf(tree, 10));
   tree = host.render();
   assert.ok(!strings(tree).includes('Dismissed'), 'the receipt is gone');
-  buttonOf(tree, keyOf(10), 'Dismiss');
+  await openWaiting(host);
+  await selectCard(host, keyOf(10));
+  buttonOf(host.render(), keyOf(10), 'Dismiss');
   assert.equal(host.calls.length, callsBefore, 'Undo of a local mark runs nothing');
 
   // A load that still holds the item keeps its mark; one without its key and version drops the mark.
@@ -751,10 +768,10 @@ test('a Decisions card shows when its agent asked it, as a clock time, with the 
   const todays = flatText(railRowOf(tree, today.key));
   const earliers = flatText(railRowOf(tree, earlier.key));
   assert.ok(drawn.includes('card 5'), `a waiting menu draws its card: ${drawn.join(' | ')}`);
-  assert.ok(todays.includes('waiting since 14:02'), `a menu asked today shows its clock time: ${todays}`);
-  assert.ok(!todays.includes('waiting since 18 Nov, 14:02'), `a menu asked today shows no date: ${todays}`);
-  assert.ok(earliers.includes('waiting since 18 Nov, 14:02'), `a menu asked on another day shows its date and time: ${earliers}`);
-  assert.ok(!earliers.includes('waiting since 14:02'), `a menu asked on another day shows its date: ${earliers}`);
+  assert.ok(todays.includes('Waiting since 14:02'), `a menu asked today shows its clock time: ${todays}`);
+  assert.ok(!todays.includes('Waiting since 18 Nov, 14:02'), `a menu asked today shows no date: ${todays}`);
+  assert.ok(earliers.includes('Waiting since 18 Nov, 14:02'), `a menu asked on another day shows its date and time: ${earliers}`);
+  assert.ok(!earliers.includes('Waiting since 14:02'), `a menu asked on another day shows its date: ${earliers}`);
 });
 
 test('a Decisions card that no agent ask times says its wait time is not recorded', async () => {
@@ -822,26 +839,26 @@ test('a merge whose repository and card have a waiting menu draws no answer box 
 // new behaviour (card #515, review repair 1): an In review merge waits on Show me first, which only the Board turns off,
 // so the panel offers it no answer box and no Put aside: it says where to turn it off, or, where the job's Codex marker
 // question waits, sends the owner to that question.
-test('an In review merge with no waiting menu draws no answer box and no Put aside and says to turn Show me first off on the Board, and one whose Codex marker question waits sends the owner to it', async () => {
+test('an In review merge with no waiting menu draws no answer box and no Put aside and says to turn Show me first off on the Board, and one whose Codex marker question waits draws that question in its place', async () => {
   const SHOW_FIRST_AT_BOARD = 'Turn Show me first off on the Board to let its job finish its merge.';
   const MERGE_AT_MENU = 'Answer this card at its waiting menu, where the job waits for your answer';
   const MARKER = { id: 'marker', question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
     options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
   const inReview = (fields) => queueItem('merge', 5, { column: 'In review', ...fields });
   const rows = [
-    { why: 'a complete In review merge, no menu', merge: inReview(), beside: [], line: SHOW_FIRST_AT_BOARD },
+    { why: 'a complete In review merge, no menu', merge: inReview(), beside: [], lines: [SHOW_FIRST_AT_BOARD], mergeRow: true, question: false },
     { why: 'a missing In review merge, no menu', merge: inReview({ decisionCard: undefined, missing: { fact: 'screenshot unreadable', next: 'Reopen the job session.' } }),
-      beside: [], line: UNREAD_VERSION_LINE },
+      beside: [], lines: [UNREAD_VERSION_LINE], mergeRow: true, question: false },
     { why: 'a complete In review merge whose Codex marker question waits', merge: inReview(),
-      beside: [waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [MARKER] })], line: MERGE_AT_MENU },
+      beside: [waitingMenu(1, { toolName: 'request_user_input', role: 'job', questions: [MARKER] })], lines: [], mergeRow: false, question: true },
   ];
   const observed = [];
   for (const { why, merge, beside } of rows) {
     const tree = (await decisionsScene(panelCache([merge, ...beside]))).render();
-    observed.push({ why, controls: itemNames(tree, merge.key), answerBoxes: nodesOf(tree, 'input').filter((box) => labelOf(box) === 'Answer to card 5').length,
+    observed.push({ why, mergeRow: railRowOf(tree, merge.key) !== undefined, question: strings(tree).includes(MARKER.question), controls: itemNames(tree, merge.key), answerBoxes: nodesOf(tree, 'input').filter((box) => labelOf(box) === 'Answer to card 5').length,
       lines: [SHOW_FIRST_AT_BOARD, UNREAD_VERSION_LINE, MERGE_AT_MENU].filter((line) => strings(tree).includes(line)) });
   }
-  assert.deepEqual(observed, rows.map(({ why, line }) => ({ why, controls: [], answerBoxes: 0, lines: [line] })));
+  assert.deepEqual(observed, rows.map(({ why, lines, mergeRow, question }) => ({ why, mergeRow, question, controls: [], answerBoxes: 0, lines })));
 });
 
 test('the Decisions view counts and lists waiting menus', async () => {
@@ -1192,7 +1209,7 @@ test("Handled today is one line under Running that counts today's asks, names ea
   assert.ok(later.includes('ask time unreadable') && !later.includes('Asked '), `a time still to come says so: ${later}`);
 
   // A refused answer whose ask the next read holds as sent.
-  const refusal = 'Allow once failed: queue: the ask was already answered';
+  const refusal = 'Allow once failed: the queue refused it';
   let asks = [waitingMenu(1, { ...PERMISSION_ASK, card: '7', askedAt: today }), sent(2, '8', today)];
   const refused = await inboxScene({ agents: agentsOf(asks), execResult: (program, args) => (args[1] === 'answer-menu'
     ? { code: 1, stdout: '', stderr: 'queue: the ask was already answered\n' }
@@ -1854,7 +1871,7 @@ test('the saved queue folder is watched again before each load of it, so a write
     'the write made during that load is read by a later one');
 });
 
-test('the Decisions rail draws every waiting item once, in queue order within its section', async () => {
+test('the Decisions rail draws every waiting item once, grouped by repository in queue order within its section', async () => {
   const items = [
     inRepository('a', 'suggested', 7, { scope: 'Build the thing.' }),
     inRepository('b', 'question', 3),
@@ -1865,21 +1882,25 @@ test('the Decisions rail draws every waiting item once, in queue order within it
     digestEntry,
   ];
   const boards = ['b', 'c', 'a'].map((folder) => ({ repository: `/repos/${folder}`, cards: [] }));
-  // Each rail section heading and each rail row's folder and card, in drawn order.
-  const drawnOrder = (tree) => [...walk(tree)].flatMap(([node]) => {
-    const heading = ['Holding up work', 'When you can', 'Handled'].find((name) => node.kids.includes(name));
-    if (heading !== undefined) return [heading];
-    return node.elementId?.startsWith('fabraik-queue-row:') ? [flatText(node).match(/[a-d] card \d+/)?.[0]] : [];
-  });
-  const expected = ['Holding up work', 'b card 3', 'a card 5', 'b card 9', 'When you can', 'a card 7', 'd card 2'];
+  // Each rail section heading, repository heading and row, in drawn order.
+  const drawnOrder = (tree) => {
+    const nodes = railNodes(tree);
+    const rows = nodes.filter((node) => node.elementId?.startsWith('fabraik-queue-row:'));
+    const inRows = new Set(rows.flatMap((row) => [...walk(row)].map(([node]) => node)));
+    return nodes.flatMap((node) => {
+      if (rows.includes(node)) return [node.elementId.slice('fabraik-queue-row:'.length)];
+      return inRows.has(node) ? [] : node.kids.filter((kid) => ['Holding up work', 'When you can', 'Handled', 'a', 'b', 'c', 'd'].includes(kid));
+    });
+  };
+  const holding = ['Holding up work', 'b', '/repos/b#3', '/repos/b#9', 'a', '/repos/a#5'];
+  const expected = [...holding, 'When you can', 'a', '/repos/a#7', 'd', '/repos/d#2'];
 
   const host = await decisionsScene({ ...panelCache(items), boards });
-  assert.deepEqual(drawnOrder(host.render()), expected, 'each section holds its kinds in queue order, each card once; c waits on nothing so draws no row');
+  assert.deepEqual(drawnOrder(host.render()), expected, 'each section groups its cards by repository in queue order, each card once; c waits on nothing so has no heading');
 
   await selectCard(host, '/repos/d#2');
   await host.click(buttonOf(host.render(), '/repos/d#2', 'Dismiss'));
-  assert.deepEqual(drawnOrder(host.render()), ['Holding up work', 'b card 3', 'a card 5', 'b card 9', 'When you can', 'a card 7', 'Handled'],
-    'a handled card leaves its section for Handled');
+  assert.deepEqual(drawnOrder(host.render()), [...holding, 'When you can', 'a', '/repos/a#7'], 'a handled card leaves its section');
 
   const unboarded = await decisionsScene(panelCache(items));
   assert.deepEqual(drawnOrder(unboarded.render()), expected, 'without boards the rail keeps the same order');
@@ -1915,47 +1936,53 @@ test('a Decisions card answers through its command and names a refusal', async (
   unsent.type(boxOf(unsent.render(), 'Answer to card 5'), 'yes');
   await unsent.click(named(unsent.render(), sendName(5)));
   const kept = unsent.render();
-  assert.ok(strings(kept).includes(`Send answer failed: ${refusal}`), `the refused answer names the send: ${strings(kept).join(' | ')}`);
+  assert.ok(strings(kept).includes('Send answer failed: the queue refused it'), `the refused answer names the send: ${strings(kept).join(' | ')}`);
   assert.ok(!strings(kept).includes(RELAYED), 'a refused answer leaves no receipt');
   assert.equal(boxOf(kept, 'Answer to card 5').state.value(), 'yes', 'a refused answer keeps its words');
 });
 
-test('a handled Decisions card stays a receipt in its place until the read confirms it', async () => {
+test('a handled Decisions card stays a receipt under Handled today once the read confirms it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const parked = 'Put aside; the queue confirms on its next read';
   const items = [queueItem('merge', 5), queueItem('merge', 6), queueItem('failure', 10)];
-  // Each card in drawn order: its rail row's folder and card, or its receipt's card and title under Handled.
-  const places = (tree) => [...walk(tree)].flatMap(([node]) => (node.elementId?.startsWith('fabraik-queue-row:')
-    ? [flatText(node).match(/a card \d+/)?.[0]]
-    : node.kids.filter((kid) => typeof kid === 'string' && /^a card \d+, a\d+$/.test(kid))));
   const undos = (tree) => buttonsIn(tree).filter((button) => nameOf(button) === 'Undo');
   const host = await decisionsScene(panelCache(items));
-  assert.deepEqual(places(host.render()), ['a card 5', 'a card 6', 'a card 10']);
+  assert.deepEqual(rowKeys(host.render()), [keyOf(5), keyOf(6), keyOf(10)]);
 
   await selectCard(host, keyOf(6));
   await host.click(buttonOf(host.render(), keyOf(6), 'Put aside'));
+  assert.deepEqual(rowKeys(host.render()), [keyOf(5), keyOf(10)], 'the handled card leaves the waiting cards');
+  await openHandled(host);
   let tree = host.render();
-  assert.deepEqual(places(tree), ['a card 5', 'a card 10', 'a card 6, a6'], 'the handled card is its receipt, under Handled');
+  assert.deepEqual(receiptsOf(tree), ['a card 6, a6'], 'the handled card is its receipt, under Handled today');
   assert.ok(strings(tree).includes(parked), `the receipt says what was done: ${strings(tree).join(' | ')}`);
   assert.deepEqual(itemButtons(tree, keyOf(6)), [], 'a written answer leaves no control, Undo included');
 
+  t.mock.timers.setTime(NOON_12TH + 60_000);
+  await openWaiting(host);
   await selectCard(host, keyOf(10));
   await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+  await openHandled(host);
   tree = host.render();
-  assert.deepEqual(places(tree), ['a card 5', 'a card 6, a6', 'a card 10, a10']);
+  assert.deepEqual(receiptsOf(tree), ['a card 10, a10', 'a card 6, a6'], 'newest first');
   assert.equal(undos(tree).length, 1, 'only the local mark has Undo');
   await host.click(buttonOf(tree, keyOf(10), 'Undo'));
-  assert.deepEqual(places(host.render()), ['a card 5', 'a card 10', 'a card 6, a6'], 'Undo restores the card to its section');
+  assert.deepEqual(receiptsOf(host.render()), ['a card 6, a6']);
+  await openWaiting(host);
+  assert.deepEqual(rowKeys(host.render()), [keyOf(5), keyOf(10)], 'Undo restores the card to its section');
 
   host.setCache(panelCache(items));
   await readCache(host);
+  await openHandled(host);
   tree = host.render();
-  assert.deepEqual(places(tree), ['a card 5', 'a card 10', 'a card 6, a6'], 'a reread of the same cache keeps the receipt');
+  assert.deepEqual(receiptsOf(tree), ['a card 6, a6'], 'a reread of the same cache keeps the receipt');
   assert.ok(strings(tree).includes(parked));
 
   await reload(host, [items[0], items[2]]);
+  await openHandled(host);
   tree = host.render();
-  assert.deepEqual(places(tree), ['a card 5', 'a card 10'], 'a read without the card drops its receipt');
-  assert.ok(!strings(tree).includes(parked));
+  assert.deepEqual(receiptsOf(tree), ['a card 6, a6'], 'a read without the card keeps its receipt for the day');
+  assert.ok(strings(tree).includes(parked));
 });
 
 test("the Decisions empty state counts the day's handled decisions after the read confirms them", async (t) => {
@@ -1985,11 +2012,18 @@ test("the Decisions empty state counts the day's handled decisions after the rea
   assert.equal(waiting(), '2 waiting', 'Undo returns it to the waiting count');
   await reload(host, []);
   assert.deepEqual(handled(), ['You handled 1 card today'], 'the confirmed card stays counted and Undo uncounted the other');
+  await openHandled(host);
+  assert.deepEqual([switchNames(host.render()), receiptsOf(host.render())], [['Waiting (0)', 'Handled today (1), current list'], ['a card 5, a5']],
+    'the confirmed card stays listed under Handled today');
+  await openWaiting(host);
 
   await reload(host, [queueItem('failure', 10)]);
   await dismiss(10);
   await reload(host, []);
   assert.deepEqual(handled(), ['You handled 2 cards today'], 'each handled card stays counted after the read confirms it');
+  await openHandled(host);
+  assert.deepEqual(receiptsOf(host.render()).sort(), ['a card 10, a10', 'a card 5, a5'], 'and listed');
+  await openWaiting(host);
 
   t.mock.timers.setTime(today);
   await reload(host, []);
@@ -2159,12 +2193,12 @@ const pressWith = (host, key, modifiers = {}) => host.task((cx) => {
 });
 
 // new behaviour
-test('the Decisions rail splits the waiting cards into Holding up work and When you can, each in queue order', async () => {
+test('the Decisions rail splits the waiting cards into Holding up work and When you can, each grouped by repository', async () => {
   const host = await decisionsScene(panelCache(railItems()));
   assert.deepEqual(railOf(host.render()), {
-    [HOLDING]: ['Which database', 'Ship the report', 'Colour', 'Limit hit'],
+    [HOLDING]: ['Which database', 'Limit hit', 'Ship the report', 'Colour'],
     [WHEN_YOU_CAN]: ['Plan the thing', 'Build broke'],
-  }, 'merges, questions, usage-limit stops and menus hold up work; suggested cards and failures wait; each section keeps queue order');
+  }, 'merges, questions, usage-limit stops and menus hold up work; suggested cards and failures wait; each section groups them by repository, in queue order');
 
   const onlyMerge = await decisionsScene(panelCache([titled('a', 'merge', 5, 'Ship the report')]));
   assert.deepEqual(railOf(onlyMerge.render()), { [HOLDING]: ['Ship the report'] }, 'a section with no card is not drawn');
@@ -2180,10 +2214,9 @@ test('the selected rail row draws its meta line and wait time in foreground, and
   const secondaryColours = (key) => {
     const row = railRowOf(tree, key);
     assert.ok(row, `the rail row of ${key} is drawn`);
-    const [top, , meta] = row.kids;
-    const wait = top?.kids[1];
-    assert.ok(wait && meta, `the wait time and meta line of ${key} are found`);
-    return [called(wait, 'text_color').at(-1)?.[0], called(meta, 'text_color').at(-1)?.[0]];
+    const reference = strings(row).find((line) => /(card |#)\d+\b/.test(line));
+    assert.ok(reference !== undefined && strings(row).includes('Wait time not recorded'), `the reference and wait time of ${key} are found: ${strings(row).join(' | ')}`);
+    return [colourOf(row, 'Wait time not recorded'), colourOf(row, reference)];
   };
   assert.deepEqual(secondaryColours(keyOf(7)), ['foreground', 'foreground'], 'the selected row draws its wait time and meta line in the foreground');
   assert.deepEqual(secondaryColours(keyOf(5)), ['muted', 'muted'], 'an unselected row keeps them muted');
@@ -2206,13 +2239,16 @@ test('a rail row marks its agent by icon alone, and by its name where Herdr give
   const mark = markOf(claude, 'icons/claude.svg');
   assert.deepEqual(mark.sizes, [13], 'the icon is 13');
   assert.equal(mark.tooltip, 'Claude', "the icon's tooltip is the agent's name");
-  assert.ok(strings(claude).includes('a card 5'), `the row draws its reference alone: ${strings(claude).join(' | ')}`);
+  const referenceOf = (row, card) => strings(row).find((line) => new RegExp(`^(a )?(card |#)${card}$`).test(line));
+  const reference = referenceOf(claude, 5);
+  assert.ok(reference, `the row draws its reference alone: ${strings(claude).join(' | ')}`);
   assert.ok(!strings(claude).some((line) => line.includes('Claude')), `no string of the row spells the runtime out: ${strings(claude).join(' | ')}`);
   const order = [...walk(claude)].map(([node]) => node);
-  assert.ok(order.indexOf(mark.icon) < order.indexOf(pathTo(claude, 'a card 5').at(-1)), 'the icon comes before the reference');
-  for (const [row, line] of [[gemini, 'a card 6, Gemini'], [unclaimed, 'a card 7, Agent unknown']]) {
-    assert.ok(strings(row).includes(line), `${line} is drawn: ${strings(row).join(' | ')}`);
-    assert.deepEqual(agentMarksIn(row), [], `${line}: no icon is drawn`);
+  assert.ok(order.indexOf(mark.icon) < order.indexOf(pathTo(claude, reference).at(-1)), 'the icon comes before the reference');
+  for (const [row, card, runtime] of [[gemini, 6, 'Gemini'], [unclaimed, 7, 'Agent unknown']]) {
+    assert.ok(strings(row).includes(runtime), `${runtime} is drawn on its own: ${strings(row).join(' | ')}`);
+    assert.ok(referenceOf(row, card), `beside the reference of card ${card}: ${strings(row).join(' | ')}`);
+    assert.deepEqual(agentMarksIn(row), [], `${runtime}: no icon is drawn`);
   }
 });
 
@@ -2438,30 +2474,29 @@ function assertDetailReferenceMonospace(tree, title, reference) {
 }
 
 // new behaviour
-test('a handled Decisions card moves to the Handled section and the next card is selected', async () => {
+test('a handled Decisions card moves under Handled today and the next card is selected', async () => {
   const parked = 'Put aside; the queue confirms on its next read';
   const titles = ['Ship alpha', 'Ask beta', 'Broke gamma'];
   const items = [titled('a', 'merge', 5, titles[0]), titled('a', 'question', 6, titles[1], { answerable: true }), titled('a', 'failure', 10, titles[2])];
   const host = await decisionsScene(panelCache(items));
   assert.equal(selectedTitle(host.render(), titles), titles[0]);
-  assert.ok(!strings(host.render()).includes('Handled'), 'no Handled section is drawn while no card is handled');
+  assert.deepEqual(switchNames(host.render()), ['Waiting (3), current list', 'Handled today (0)'], 'nothing is handled yet');
 
   await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
   let tree = host.render();
-  const { Handled: first, ...waiting } = railOf(tree, titles);
-  assert.ok(first, 'a Handled section is drawn');
-  assert.deepEqual(waiting, { [HOLDING]: [titles[1]], [WHEN_YOU_CAN]: [titles[2]] }, 'the handled card leaves its section');
-  const text = flatText(tree);
-  assert.ok(text.indexOf('Handled') < text.indexOf(parked), `the receipt stands under the Handled heading: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(switchNames(tree), ['Waiting (2), current list', 'Handled today (1)']);
+  assert.deepEqual(railOf(tree, titles), { [HOLDING]: [titles[1]], [WHEN_YOU_CAN]: [titles[2]] }, 'the handled card leaves its section');
   assert.equal(selectedTitle(tree, titles), titles[1], 'the card now in its place is selected');
+  await openHandled(host);
+  assert.ok(strings(host.render()).includes(parked), `its receipt is under Handled today: ${strings(host.render()).join(' | ')}`);
+  await openWaiting(host);
 
   await pressWith(host, 'j');
   assert.equal(selectedTitle(host.render(), titles), titles[2]);
   await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
   tree = host.render();
-  const { Handled: second, ...left } = railOf(tree, titles);
-  assert.ok(second, 'the Handled section stays drawn');
-  assert.deepEqual(left, { [HOLDING]: [titles[1]] }, 'the second handled card leaves its section too');
+  assert.deepEqual(switchNames(tree), ['Waiting (1), current list', 'Handled today (2)']);
+  assert.deepEqual(railOf(tree, titles), { [HOLDING]: [titles[1]] }, 'the second handled card leaves its section too');
   assert.equal(selectedTitle(tree, titles), titles[1], 'with no card after it, the last card is selected');
 });
 
@@ -2923,4 +2958,414 @@ test('a saved read that began before a review question never draws its card howe
     await freshArrival;
     assertNotRead(fresh.host, 'its own refresh ended on an older saved read');
   }
+});
+
+// Card #414, slice 6, the rail. The expected words, order, commands and store names are written by hand from the plan's
+// claims 6.1 to 6.8 and its Visual direction.
+const HANDLED_STORE = 'fabraik-queue.handled';
+const FAILURES_STORE = 'fabraik-queue.failures';
+const FAILURE_LABEL = 'Unresolved delivery failure';
+// The Decisions view opened as Herdr opens it, over a saved read and whatever the shared store already holds.
+async function openedDecisions(cache, /** @type {import('./herdr-queue-fixtures.mjs').Exec} */ execResult = OK, shared = {}, props = DECISIONS) {
+  const host = await loadPanel(execResult, props, { lifecycle: true });
+  host.sharedState = shared;
+  host.setCache(cache);
+  await host.started();
+  return host;
+}
+// The rail is everything drawn before the detail pane.
+function railNodes(tree) {
+  const nodes = [...walk(tree)].map(([node]) => node);
+  const pane = nodes.findIndex((node) => node.elementId === 'fabraik-queue-list');
+  assert.ok(pane >= 0, 'the detail pane is drawn');
+  return nodes.slice(0, pane);
+}
+const rowKeys = (tree) => railNodes(tree).flatMap((node) => (node.elementId?.startsWith('fabraik-queue-row:')
+  ? [node.elementId.slice('fabraik-queue-row:'.length)] : []));
+const waitingCount = (tree) => topCounts(tree)[0]?.text;
+const switchHalves = (tree) => buttonsIn(tree).filter((button) => /^(Waiting|Handled today) \(/.test(labelOf(button) ?? nameOf(button)));
+const switchNames = (tree) => switchHalves(tree).map((button) => labelOf(button) ?? nameOf(button));
+async function openList(host, name) {
+  const half = switchHalves(host.render()).find((button) => (labelOf(button) ?? nameOf(button)).startsWith(`${name} (`));
+  assert.ok(half, `the rail switch draws its ${name} half`);
+  await host.click(half);
+}
+const openHandled = (host) => openList(host, 'Handled today');
+const openWaiting = (host) => openList(host, 'Waiting');
+// The receipts drawn, each by its card and title, in drawn order.
+const receiptsOf = (tree) => strings(tree).filter((line) => /^a card \d+, a\d+$/.test(line));
+// Each delivery failure card drawn: the nearest element above its label that holds its Dismiss.
+function failureCards(tree) {
+  const parents = new Map(walk(tree));
+  return [...parents.keys()].filter((node) => node.kids.includes(FAILURE_LABEL)).map((label) => {
+    let card = label;
+    while (card !== null && !buttonsIn(card).some((button) => nameOf(button) === 'Dismiss')) card = parents.get(card);
+    assert.ok(card, 'a delivery failure card holds its Dismiss');
+    return card;
+  });
+}
+function failureCard(tree) {
+  const cards = failureCards(tree);
+  assert.equal(cards.length, 1, `one delivery failure card is drawn, found ${cards.length}: ${strings(tree).join(' | ')}`);
+  return cards[0];
+}
+// Sends `words` as the answer to the merge of `key`, which the queue stub then takes or refuses.
+async function sendWords(host, key, card, words) {
+  await selectCard(host, key);
+  host.type(boxOf(host.render(), `Answer to card ${card}`), words);
+  await host.click(named(host.render(), sendName(card)));
+}
+
+// new behaviour (card #414, claim 6.1): a merge and the open question asking about it are one card.
+test('a waiting merge and the open question asking about it are one card and one count, any other question hides nothing and takes no control, and the Board keeps its merge row', async () => {
+  const merge = queueItem('merge', 5, { ...DELIVER_VERSION, decisionCard: 'Ship it.' });
+  const ask = (question, fields) => waitingMenu(1, { version: DELIVER_VERSION, questions: [question], ...fields });
+  const approval = { question: 'Accept the gaps?', header: 'Gaps', multiSelect: false,
+    options: [{ label: 'Merge and accept these testing gaps' }, { label: 'Park the card' }] };
+  const one = { mergeRow: false, menuRow: true, controls: [], count: '1 waiting' };
+  const two = { mergeRow: true, menuRow: true, controls: ['Put aside', 'Send'], count: '2 waiting' };
+  const rows = [
+    { why: 'an open deliver question', menu: ask(DELIVER_QUESTION), expected: one },
+    { why: 'an open marker question', menu: ask(MARKER_QUESTION), expected: one },
+    { why: 'an open approval question', menu: ask(approval), expected: one },
+    { why: 'a deliver question just answered', menu: ask(DELIVER_QUESTION), press: 'Yes, deliver',
+      expected: { mergeRow: true, menuRow: false, controls: ['Put aside', 'Send'], count: '1 waiting' } },
+    { why: 'an unrelated question', menu: ask(SINGLE_QUESTION), expected: two },
+    { why: 'an undelivered question whose session is gone',
+      menu: ask(DELIVER_QUESTION, { delivery: 'undelivered', answerable: false, cause: "the job's session is gone" }), expected: two },
+  ];
+  const observed = [];
+  for (const { why, menu, press } of rows) {
+    const host = await decisionsScene(panelCache([merge, menu]));
+    if (press !== undefined) {
+      if (railRowOf(host.render(), menu.key)) await selectCard(host, menu.key);
+      await host.click(buttonOf(host.render(), menu.key, press));
+    }
+    const mergeRow = railRowOf(host.render(), merge.key) !== undefined;
+    if (mergeRow) await selectCard(host, merge.key);
+    const tree = host.render();
+    observed.push({ why, mergeRow, menuRow: railRowOf(tree, menu.key) !== undefined, controls: itemNames(tree, merge.key), count: waitingCount(tree) });
+  }
+  assert.deepEqual(observed, rows.map(({ why, expected }) => ({ why, ...expected })));
+
+  const boards = [boardOf('a', [boardCard(5, 'Ship it', 'Awaiting push', 1, { waitsOn: 'merge' })])];
+  const board = await boardScene('/repos/a', { ...panelCache([merge, ask(DELIVER_QUESTION)]), boards });
+  const entries = buttonsIn(board.render()).filter((button) => button.elementId?.startsWith(`${BOARD_ID}needs-`)).map(labelOf);
+  assert.ok(entries.includes('Merge awaiting your yes, card 5, a5'), `the Board keeps its merge row: ${entries.join(' | ')}`);
+});
+
+// new behaviour (card #414, claim 6.2): the project select filters the rail alone.
+test('the project select counts each project, filters only the rail, moves by arrow keys and never hides a delivery failure', async () => {
+  const items = [inRepository('alpha', 'question', 6, { answerable: true }), inRepository('alpha', 'failure', 10), inRepository('beta', 'merge', 5)];
+  const boards = [boardOf('alpha', []), boardOf('beta', []), boardOf('gamma', [], { unreadable: 'its remote refused' }), boardOf('delta', [])];
+  const host = await openedDecisions({ ...panelCache(items), boards },
+    (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK), {}, { ...DECISIONS, overlay: 'overlay-1' });
+  const select = () => {
+    const found = nodesOf(host.render(), 'select');
+    assert.equal(found.length, 1, `one project select is drawn, found ${found.length}`);
+    return found[0];
+  };
+  const trigger = () => nodesOf(select(), 'popup')[0].kids[0];
+  const options = () => [...walk(select())].map(([node]) => node).filter((node) => called(node, 'role').at(-1)?.[0] === 'list_box_option');
+  const names = () => options().map(flatText);
+  const highlighted = () => {
+    const at = options().flatMap((option, index) => (lastCall(option, 'bg') === 'hover' ? [index] : []));
+    assert.equal(at.length, 1, `one row is highlighted, found ${at.length} among ${names().join(' | ')}`);
+    return at[0];
+  };
+  const checked = () => options().filter((option) => iconPaths(option).includes('mods/workspace-chrome/check.svg')).map(flatText);
+  const key = (name) => host.task((cx) => {
+    const list = [...walk(nodesOf(select(), 'popup')[0])].map(([node]) => node).find((node) => node !== trigger() && node.keyDown);
+    assert.ok(list, 'the open list handles key presses');
+    list.keyDown({ key: name, keystroke: name, key_char: name, modifiers: { shift: false, control: false, alt: false, platform: false, function: false } }, cx);
+  });
+  const enter = () => host.task((cx) => called(select(), 'on_confirm').at(-1)[0](null, cx));
+  const pick = async (project) => {
+    await host.click(trigger());
+    for (let step = 0; !project.test(names()[highlighted()]) && step < options().length; step += 1) await key('down');
+    assert.match(names()[highlighted()], project);
+    await enter();
+  };
+
+  assert.equal(flatText(trigger()), 'All projects (3)');
+  assert.deepEqual(options(), [], 'the list is closed at first');
+  await host.click(trigger());
+  for (const row of [/^All projects\W*3\W*$/, /^alpha\W*2\W*$/, /^beta\W*1\W*$/, /^delta\W*0\W*$/, /^gamma\W*not read\W*$/]) {
+    assert.equal(names().filter((name) => row.test(name)).length, 1, `one row reads ${row}: ${names().join(' | ')}`);
+  }
+  assert.equal(names().length, 5, `every project in the read is listed: ${names().join(' | ')}`);
+  assert.match(names()[highlighted()], /^All projects/);
+  assert.equal(checked().length, 1, 'one row carries the check');
+  assert.match(checked()[0], /^All projects/);
+  const first = highlighted();
+  await key('down');
+  assert.equal(highlighted(), first + 1, 'down moves the highlight one row on');
+  await key('down');
+  assert.equal(highlighted(), first + 2);
+  await key('up');
+  assert.equal(highlighted(), first + 1, 'up moves it back');
+  await host.task((cx) => called(select(), 'on_open_change').at(-1)[0](false, cx));
+  assert.deepEqual(options(), [], 'Esc closes the list');
+  assert.deepEqual(host.closedOverlays, [], 'and leaves Decisions open');
+
+  await sendWords(host, '/repos/beta#5', 5, 'yes');
+  failureCard(host.render());
+  await pick(/^alpha/);
+  let tree = host.render();
+  assert.equal(flatText(trigger()), 'alpha (2)');
+  assert.deepEqual(rowKeys(tree).sort(), ['/repos/alpha#10', '/repos/alpha#6'], 'the rail holds the picked project alone');
+  assert.equal(waitingCount(tree), '3 waiting', 'the header counts every project');
+  failureCard(tree);
+  const root = [...walk(tree)].map(([node]) => node).find((node) => node.keyDown);
+  assert.equal(called(root, 'track_focus').at(-1)?.[0].focused, true, 'after Enter the view holds the keyboard');
+
+  await pick(/^delta/);
+  tree = host.render();
+  assert.deepEqual(rowKeys(tree), []);
+  assert.ok(strings(tree).includes('Nothing in delta needs you'), `the empty filter says so: ${strings(tree).join(' | ')}`);
+  assert.ok(!strings(tree).includes('Nothing needs you'), 'never that nothing at all waits');
+  failureCard(tree);
+  await host.press('escape');
+  assert.deepEqual(host.closedOverlays, ['overlay-1'], 'Esc then closes Decisions');
+});
+
+// new behaviour (card #414, claim 6.3): the rail's groups, titles, chips and waiting time.
+test('the rail groups cards by repository, wraps a whole title and shows its chip and waiting time', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 19, 15, 30).getTime() });
+  const long = 'Release the panel that draws every waiting decision of every project the owner works on without cutting a word';
+  const merge = inRepository('alpha', 'merge', 5, { column: 'In review', title: long });
+  const other = inRepository('beta', 'question', 7, { answerable: true });
+  const question = inRepository('alpha', 'question', 6, { answerable: true });
+  const today = waitingMenu(1, { repository: '/repos/alpha', card: '4', questions: [SINGLE_QUESTION], askedAt: new Date(2026, 10, 19, 14, 5).getTime() });
+  const earlier = waitingMenu(2, { repository: '/repos/alpha', card: '8', questions: [SINGLE_QUESTION], askedAt: new Date(2026, 10, 18, 14, 5).getTime() });
+  const retro = retroItem({ repository: '/repos/alpha', key: '/repos/alpha#60' });
+  const failure = inRepository('beta', 'failure', 2);
+  const tree = (await decisionsScene(panelCache([merge, other, question, today, earlier, retro, failure]))).render();
+
+  const inRows = new Set(railNodes(tree).filter((node) => node.elementId?.startsWith('fabraik-queue-row:'))
+    .flatMap((row) => [...walk(row)].map(([node]) => node)));
+  const outline = railNodes(tree).flatMap((node) => {
+    if (node.elementId?.startsWith('fabraik-queue-row:')) return [node.elementId.slice('fabraik-queue-row:'.length)];
+    return inRows.has(node) ? [] : node.kids.filter((kid) => ['Holding up work', 'When you can', 'alpha', 'beta'].includes(kid));
+  });
+  assert.deepEqual(outline, [
+    'Holding up work', 'alpha', merge.key, question.key, today.key, earlier.key, 'beta', other.key,
+    'When you can', 'alpha', retro.key, 'beta', failure.key,
+  ], 'each section groups its cards under their repository, in queue order');
+
+  const row = (item) => railRowOf(tree, item.key);
+  assert.ok(strings(row(merge)).includes(long), 'the title is drawn whole');
+  const path = pathTo(row(merge), long);
+  assert.deepEqual(path.flatMap((node) => node.calls.map(([name]) => name))
+    .filter((name) => ['truncate', 'text_ellipsis', 'line_clamp', 'whitespace_nowrap'].includes(name)), [], 'and nothing cuts it');
+  assert.equal(sizeOf(row(merge), long), 12.5);
+  assert.ok(path.some((node) => called(node, 'font_semibold').length > 0), 'the title is semibold');
+
+  for (const [item, label, role] of [[merge, 'Show me first', 'blocked'], [today, 'Live menu', 'blocked'], [retro, 'Weekly retro', 'accent'],
+    [question, 'Blocking question', 'ansi5'], [failure, 'Run failed', 'blocked']]) {
+    const chip = [...walk(row(item))].map(([node]) => node).find((node) => node.kids.includes(label) && called(node, 'border_color').length > 0);
+    assert.ok(chip, `the row of ${item.key} draws its ${label} chip: ${strings(row(item)).join(' | ')}`);
+    assert.equal(lastCall(chip, 'bg'), `${role}26`, `the ${label} chip is in ${role}`);
+  }
+
+  assert.ok(flatText(row(today)).includes('Waiting since 14:05'), flatText(row(today)));
+  assert.ok(flatText(row(earlier)).includes('Waiting since 18 Nov, 14:05'), flatText(row(earlier)));
+  assert.ok(flatText(row(merge)).includes('Wait time not recorded'), flatText(row(merge)));
+});
+
+// new behaviour (card #414, claim 6.4): Handled today survives reopening and is dated by when an item was handled.
+test('Handled today keeps a receipt and its Undo when Decisions is opened again, counts an answer by when it was handled, and lists an earlier put-aside apart', async (t) => {
+  const at = (day, hours, minutes = 0) => new Date(2026, 10, day, hours, minutes).getTime();
+  t.mock.timers.enable({ apis: ['Date'], now: at(11, 12) });
+  const delivered = (n, card, askedAt, handledAt) => waitingMenu(n, { card, askedAt, handledAt, delivery: 'delivered', answerable: false });
+  const earlierFailure = queueItem('failure', 10);
+  const host = await openedDecisions(panelCache([earlierFailure]), (_program, args) => (args[1] === 'act' ? { code: 0, stdout: '{"r":5}\n', stderr: '' } : OK));
+  await host.click(buttonOf(host.render(), keyOf(10), 'Dismiss'));
+
+  t.mock.timers.setTime(at(12, 0, 30));
+  const items = [queueItem('merge', 5), queueItem('question', 6, { answerable: true }), earlierFailure, queueItem('failure', 11),
+    delivered(1, '21', at(11, 23, 50), at(12, 0, 10)), delivered(2, '22', at(11, 10), at(11, 11))];
+  await reload(host, items);
+  await selectCard(host, keyOf(5));
+  await host.click(buttonOf(host.render(), keyOf(5), 'Put aside'));
+  t.mock.timers.setTime(at(12, 0, 40));
+  await selectCard(host, keyOf(11));
+  await host.click(buttonOf(host.render(), keyOf(11), 'Dismiss'));
+
+  const assertLists = async (why) => {
+    assert.deepEqual(switchNames(host.render()), ['Waiting (1), current list', 'Handled today (3)'], why);
+    await openHandled(host);
+    const tree = host.render();
+    assert.deepEqual(switchNames(tree), ['Waiting (1)', 'Handled today (3), current list'], why);
+    assert.deepEqual(switchHalves(tree).map((half) => lastCall(half, 'bg') === 'selected'), [false, true], `${why}: the current half is on selected`);
+    const receipts = ['a card 11, a11', 'a card 5, a5', 'card 21, Deliver', 'Put aside earlier (1)', 'a card 10, a10'];
+    assert.deepEqual(strings(tree).filter((line) => receipts.includes(line)), receipts, `${why}: today's newest first, then the earlier one apart`);
+    assert.ok(!strings(tree).includes('card 22, Deliver'), `${why}: an answer handled yesterday is not listed`);
+    assert.deepEqual([keyOf(5), keyOf(11), keyOf(10)].map((key) => itemNames(tree, key)), [['Undo'], ['Undo'], ['Undo']], why);
+  };
+  await assertLists('as handled');
+  await host.reopen();
+  await assertLists('opened again');
+
+  await host.click(undoOf(host.render(), 10));
+  assert.deepEqual(switchNames(host.render()), ['Waiting (2)', 'Handled today (3), current list'], "Undo returns the earlier put-aside to Waiting");
+});
+
+// new behaviour (card #414, claim 6.6): only a card another machine is known to hold sits apart.
+test("a card held by another machine is parked under that machine's name, outside the waiting count, and one with no known machine still waits", async () => {
+  const titles = ['Parked merge', 'Parked question', 'Held here', 'Unnamed question', 'Unnamed merge'];
+  const away = { elsewhere: 'studio-mac' };
+  const items = [
+    titled('a', 'merge', 5, titles[0], away),
+    titled('a', 'question', 6, titles[1], { ...away, heldOn: 'studio-mac' }),
+    titled('a', 'question', 7, titles[2], { heldOn: 'this-box' }),
+    titled('a', 'question', 8, titles[3]),
+    titled('a', 'merge', 9, titles[4]),
+  ];
+  const host = await decisionsScene(panelCache(items));
+  const tree = host.render();
+  assert.equal(waitingCount(tree), '3 waiting');
+  assert.equal(switchNames(tree)[0], 'Waiting (3), current list');
+  /** @type {Record<string, string[]>} */
+  const rail = {};
+  let section = /** @type {string | null} */ (null);
+  for (const node of railNodes(tree)) {
+    section = node.kids.find((kid) => ['Holding up work', 'When you can', 'Parked (2)'].includes(kid)) ?? section;
+    const title = node.kind === 'button' ? titles.find((found) => flatText(node).includes(found)) : undefined;
+    if (title !== undefined && section !== null) (rail[section] ??= []).push(title);
+  }
+  assert.deepEqual(rail, { 'Holding up work': titles.slice(2), 'Parked (2)': titles.slice(0, 2) });
+  const cardOfTitle = (title) => railNodes(host.render()).find((node) => node.kind === 'button' && flatText(node).includes(title));
+  for (const title of titles.slice(0, 2)) assert.ok(flatText(cardOfTitle(title)).includes('Parked on studio-mac'), flatText(cardOfTitle(title)));
+  for (const title of titles.slice(2)) assert.ok(!flatText(cardOfTitle(title)).includes('Parked'), flatText(cardOfTitle(title)));
+
+  await host.click(cardOfTitle(titles[1]));
+  assert.equal(selectedTitle(host.render(), titles), titles[1], 'a press selects a parked card');
+});
+
+// new behaviour (card #414, claim 6.7): a failed handoff stays until resolved and repeats no word of the owner's.
+test('a failed Coordinator handoff stays a delivery failure until it is sent or dismissed, repeats none of the reply and opens the Coordinator that takes it', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const items = [queueItem('merge', 5)];
+  const boards = (home, rest) => [boardOf('a', [], { moves: true, places: true, home, coordinator: { unread: 'it is enrolled' } }), ...rest];
+  const homeBoard = boardOf('home', [], { moves: true, places: true, coordinator: { runtime: 'codex', installed: ['claude', 'codex'] } });
+  let answer = /** @type {(reply: string) => typeof OK} */ (() => OK);
+  const exec = (_program, args) => (args[1] === 'act' ? answer(args[5]) : OK);
+  // Every string the tree holds, as text and as the argument of a call, such as a tooltip or a label.
+  const drawn = (tree) => JSON.stringify([...walk(tree)].map(([node]) => [node.kids.filter((kid) => typeof kid === 'string'),
+    node.calls.flatMap(([, args]) => args.flat().filter((arg) => typeof arg === 'string')), node.elementId, node.path]));
+  const assertSecret = (host, phrases, why) => {
+    for (const [place, text] of [['drawn tree', drawn(host.render())], ['shared store', JSON.stringify([host.sharedState, host.sets])]]) {
+      for (const phrase of phrases) assert.ok(!text.includes(phrase), `${why}: ${phrase} is in the ${place}`);
+    }
+  };
+  const failures = (host) => Object.keys(host.sharedState[FAILURES_STORE] ?? {}).length;
+  const assertCard = (host, cause) => {
+    const tree = host.render();
+    const card = failureCard(tree);
+    const lines = strings(card);
+    assert.ok(lines.some((line) => line.includes('a5')), `the card names the title: ${lines.join(' | ')}`);
+    assert.ok(lines.some((line) => /(card |#)5\b/.test(line)), `the card names its reference: ${lines.join(' | ')}`);
+    assert.ok(lines.some((line) => line.includes(cause)), `the card says ${cause}: ${lines.join(' | ')}`);
+    assert.deepEqual(buttonsIn(card).map(nameOf).sort(), ['Dismiss', 'Open Coordinator']);
+    const order = [...walk(tree)].map(([node]) => node);
+    assert.ok(order.indexOf(card) < order.indexOf(railRowOf(tree, keyOf(5))), 'it stands before the rail cards');
+    assert.equal(failures(host), 1, 'it is kept in the shared store');
+  };
+
+  const host = await openedDecisions({ ...panelCache(items), boards: boards('/repos/home', [homeBoard]) }, exec);
+  host.spaceList = [herdrSpace('s1', '/repos/home', [herdrTab('t1', 'Coordinator')])];
+  host.paneList = [herdrPane('p1', 't1', null, /** @type {any} any because herdrPane types a full agent, and a shell pane holds none */ ({ name: 'bash', key: 'bash', shell: true, agent: false }))];
+  answer = (reply) => { throw new Error(`the process broke near ${reply}`); };
+  await sendWords(host, keyOf(5), 5, 'ZEBRAQUARTZ keep going');
+  assert.ok(strings(host.render()).includes('Send answer failed: the queue command could not run'), strings(host.render()).join(' | '));
+  assertCard(host, 'the queue command could not run');
+  assertSecret(host, ['ZEBRAQUARTZ'], 'a command that could not run');
+
+  answer = (reply) => ({ code: 1, stdout: '', stderr: `queue: cannot take ${JSON.stringify(reply)}\n` });
+  await sendWords(host, keyOf(5), 5, 'OKAPIFLINT first line\nNARWHALQUILL second line');
+  assert.ok(strings(host.render()).includes('Send answer failed: the queue refused it'), strings(host.render()).join(' | '));
+  assertCard(host, 'the queue refused it');
+  assertSecret(host, ['ZEBRAQUARTZ', 'OKAPIFLINT', 'NARWHALQUILL'], 'a refusal that echoes the reply');
+
+  t.mock.timers.setTime(NOON_12TH + 30 * 24 * 3600_000);
+  host.setCache({ ...panelCache(items), boards: boards('/repos/home', [homeBoard]) });
+  await host.reopen();
+  assertCard(host, 'the queue refused it');
+
+  await host.click(named(failureCard(host.render()), 'Open Coordinator'));
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'open-coordinator'), [queueCall('open-coordinator', '/repos/home')],
+    "the Home's Coordinator is opened, with no runtime");
+  assert.ok(strings(host.render()).includes("Requested this project's Coordinator."), strings(host.render()).join(' | '));
+
+  await host.click(named(failureCard(host.render()), 'Dismiss'));
+  assert.deepEqual([failureCards(host.render()).length, failures(host)], [0, 0], 'Dismiss removes it');
+  await host.reopen();
+  assert.equal(failureCards(host.render()).length, 0, 'and it stays removed');
+  await sendWords(host, keyOf(5), 5, 'yes');
+  assertCard(host, 'the queue refused it');
+  answer = () => OK;
+  await sendWords(host, keyOf(5), 5, 'yes');
+  assert.deepEqual([failureCards(host.render()).length, failures(host)], [0, 0], 'a send that succeeds removes it');
+
+  // The words a failure card holds with its Home in the read, before anything is pressed.
+  const failed = async (home, rest) => {
+    const scene = await openedDecisions({ ...panelCache(items), boards: boards(home, rest) },
+      (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK));
+    await sendWords(scene, keyOf(5), 5, 'yes');
+    return scene;
+  };
+  const usual = strings(failureCard((await failed('/repos/home', [homeBoard])).render()));
+  const missing = await failed('/repos/gone', []);
+  await missing.click(named(failureCard(missing.render()), 'Open Coordinator'));
+  assert.deepEqual(ran(missing).filter(({ args }) => args[1] === 'open-coordinator'), [], 'no command runs for a Home the read lacks');
+  assert.ok(strings(failureCard(missing.render())).some((line) => !usual.includes(line)), 'and the card says so beside the button');
+});
+
+// new behaviour (card #414, claim 6.8): a hostile shared store.
+test('a malformed handled or failure record draws nothing, names the cause and is left in place beside the good ones', async () => {
+  const items = [queueItem('merge', 5), queueItem('merge', 6), queueItem('failure', 10), queueItem('failure', 11)];
+  const refuse = (_program, args) => (args[1] === 'act' ? { code: 1, stdout: '', stderr: 'queue: no\n' } : OK);
+  const dismiss = async (host, card) => {
+    await selectCard(host, keyOf(card));
+    await host.click(buttonOf(host.render(), keyOf(card), 'Dismiss'));
+  };
+
+  const written = await openedDecisions(panelCache(items), refuse);
+  await dismiss(written, 10);
+  await sendWords(written, keyOf(5), 5, 'yes');
+  const handled = Object.values(written.sharedState[HANDLED_STORE] ?? {});
+  assert.equal(handled.length, 1, 'the dismissed card is written to the shared handled store');
+  const failed = Object.values(written.sharedState[FAILURES_STORE] ?? {});
+  assert.equal(failed.length, 1, 'the failed send is written to the shared failure store');
+
+  const badHandled = { '/repos/a#91@bad': 'nonsense', '/repos/a#92@bad': { ...handled[0], at: 7 } };
+  const badFailures = { '/repos/a#93': null, '/repos/a#94': { ...failed[0], kind: 'other' } };
+  const host = await openedDecisions(panelCache(items), refuse, {
+    [HANDLED_STORE]: { ...written.sharedState[HANDLED_STORE], ...badHandled },
+    [FAILURES_STORE]: { ...written.sharedState[FAILURES_STORE], ...badFailures },
+  });
+  let lines = strings(host.render());
+  for (const key of Object.keys(badHandled)) assert.ok(lines.includes(`Handled card not read: ${key}`), lines.join(' | '));
+  for (const key of Object.keys(badFailures)) assert.ok(lines.includes(`Delivery failure not read: ${key}`), lines.join(' | '));
+  assert.equal(switchNames(host.render())[1], 'Handled today (1)', 'a malformed handled record draws nothing');
+  failureCard(host.render());
+
+  await dismiss(host, 11);
+  await sendWords(host, keyOf(6), 6, 'yes');
+  assert.equal(failureCards(host.render()).length, 2, 'the good records and the new ones are drawn');
+  for (const [store, bad] of /** @type {[string, object][]} */ ([[HANDLED_STORE, badHandled], [FAILURES_STORE, badFailures]])) {
+    for (const [key, record] of Object.entries(bad)) assert.deepEqual(host.sharedState[store][key], record, `${key} is left in place`);
+  }
+
+  const unreadable = await openedDecisions(panelCache(items), refuse, { [HANDLED_STORE]: 'not a record', [FAILURES_STORE]: ['not a record'] });
+  await dismiss(unreadable, 10);
+  await sendWords(unreadable, keyOf(5), 5, 'yes');
+  await openHandled(unreadable);
+  lines = strings(unreadable.render());
+  for (const start of ['Handled cards not read: ', 'Delivery failures not read: ']) {
+    assert.ok(lines.some((line) => line.startsWith(start)), `${start}is said: ${lines.join(' | ')}`);
+  }
+  assert.ok(lines.includes('a card 10, a10'), 'a new mark stays in this copy under the notice');
+  assert.deepEqual(unreadable.sharedState, { [HANDLED_STORE]: 'not a record', [FAILURES_STORE]: ['not a record'] }, 'neither store is written over');
 });

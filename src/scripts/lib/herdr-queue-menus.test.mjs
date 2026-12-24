@@ -1615,3 +1615,24 @@ test("a Codex job's held marker question draws its card's merge title, decision 
   assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
   assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), [CODEX.icon, '/shots/marker.png'], "the card draws its runtime's icon, then its merge's screenshot");
 });
+
+// new behaviour (card #414, claim 6.9): when the job recorded an answer's end is when the owner's answer was handled.
+test("an answered menu carries when its end was recorded, and today's stays listed after its terminal asks again", async (t) => {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  const { home, cache } = releasedHome(t, [repository]);
+  const today = Math.floor(Date.now() / 1000) * 1000;
+  // Each answered ask of the one terminal, by its number: when its end was recorded.
+  for (const [n, endedAt] of [[1, today], [2, today - 24 * 3600_000]]) {
+    writeAsk(home, 't1', n, { fields: { pid: GONE_PID }, files: { answer: colourAnswer(askIdOf(n), 'Blue'), taken: TAKEN, end: DELIVERED } });
+    utimesSync(join(askFolder(home, 't1', askIdOf(n)), 'end.json'), endedAt / 1000, endedAt / 1000);
+  }
+  writeAsk(home, 't1', 3);
+
+  await refresh({ home, runCollector: () => collectorDocument(), terminals: blockedAt('t1') });
+
+  const menus = cache().items.filter((item) => item.category === 'menu').sort((a, b) => a.askId.localeCompare(b.askId));
+  assert.deepEqual(menus.map((item) => [item.askId, item.delivery, item.answerable === true, item.handledAt]), [
+    [askIdOf(1), 'delivered', false, today],
+    [askIdOf(3), undefined, true, undefined],
+  ], "today's answered ask stays listed beside the waiting one, and yesterday's does not");
+});
