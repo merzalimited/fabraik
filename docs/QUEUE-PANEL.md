@@ -111,7 +111,7 @@ in the queue is listed below as "Put aside earlier". A merge or question another
 An answer that did not reach the Coordinator that takes it stays at the top of the rail as an "Unresolved delivery failure"
 until you send it again or press Dismiss. The card says that the queue refused the answer or that its command could not run,
 and does not repeat what you wrote. "Open Coordinator" goes to that Coordinator, or asks the project to start it in its
-saved default runtime.
+saved default runtime. It is off where the project's Home could not be read, and the card says so.
 
 Each waiting card in Decisions shows how long it has waited as the time its agent asked it. An example is "Waiting since 14:02", with the date when that was not today. Only a waiting menu records when its agent asked, so other waiting cards say "Wait time not recorded". A menu whose ask time cannot be read says "Wait time unreadable". The time comes from the job's own ask, never from the board or GitHub.
 

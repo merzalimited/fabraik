@@ -11,7 +11,8 @@ can" and grouped by repository, and the selected card beside it. The rail's swit
   each only above zero.
 - `decisions.counts`: the header's middle, "<n> waiting", "<n> running" and "<n> merged today", each after a dot, or
   "waiting not read", "running not read" or "merged today not read" for a count the panel cannot make.
-- `decisions.projects`: the select that filters the rail to one project, with each project's count.
+- `decisions.projects`: the select that filters the rail to one project, with each project's count, or
+  "not read" for a project that was not read in full.
 - `decisions.handled`: the rail's "Handled today" list, its receipts and their Undo, and "Put aside earlier".
 - `decisions.parked`: a merge or question another computer holds, under "Parked (<n>)" and in no count.
 - `decisions.delivery-failure`: an answer that did not reach its Coordinator, first in the rail until sent or dismissed.

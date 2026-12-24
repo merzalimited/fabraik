@@ -1272,7 +1272,7 @@ function pullsAddress(home, repository, { cards, pullsFrom }) {
 // routes or links by are written after the reader's, each even where undefined, so a reader sets none of them.
 function boardsOf(home, sources, read) {
   const withRealWorktree = (card) => (card.worktree === undefined ? card : { ...card, worktree: realFolder(card.worktree) });
-  return sources.flatMap(({ repository, via }, index) => {
+  return sources.flatMap(({ repository, via, withheld }, index) => {
     const { board, digest, problems } = read[index];
     if (board === null) return [];
     const { pullsAt, pullsAtUnread } = pullsAddress(home, repository, board);
@@ -1286,6 +1286,7 @@ function boardsOf(home, sources, read) {
       merged: digest,
       problems,
       home: via?.home,
+      homeUnread: withheld,
     }];
   });
 }
@@ -1458,7 +1459,7 @@ function oldestFetch(times) {
 }
 
 // Writes the cache, or where it would leave no room within the panel's read limit for the largest `failedRead` the
-// recorder can add, first with every board unreadable, keeping its problem lines, then with only its problems and the too-large line (it keeps `digestUnread`, `machineProblems` and `unboarded` either way), then prunes the kept reports over a day old and the
+// recorder can add, first with every board unreadable, keeping its problem lines and its Home or why that was not read, then with only its problems and the too-large line (it keeps `digestUnread`, `machineProblems` and `unboarded` either way), then prunes the kept reports over a day old and the
 // shots neither it nor a remaining kept report names.
 function writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, fetchedAt, boards, unboarded) {
   const now = new Date();
@@ -1470,7 +1471,7 @@ function writeCache(paths, readStartedAt, readId, problems, machineProblems, ite
   if (tooLarge(shown)) {
     shown = {
       ...shown,
-      boards: boards.map(({ repository, problems: own }) => ({ repository, unreadable: BOARD_TOO_LARGE, problems: own })),
+      boards: boards.map(({ repository, problems: own, home, homeUnread }) => ({ repository, unreadable: BOARD_TOO_LARGE, problems: own, home, homeUnread })),
     };
   }
   if (tooLarge(shown)) shown = { ...shown, problems: [...problems, TOO_LARGE], items: [] };
@@ -2393,7 +2394,7 @@ async function proof({ home, key, head, identity }) {
 //
 // A coordinated job or Coordinator records its ask under `<home>/data/fabraik-asks/<terminal>/<askId>/` as
 // `scripts/lib/owner-menu.mjs` writes it. A refresh lists the newest ask that waits or has a receipt, with the cause
-// and words for older failed answers, and an older ask whose answer went through today. An answered ask carries
+// and words for older failed answers, and an older ask whose answer went through today, without its words. An answered ask carries
 // `handledAt`, when its `end.json` was written, in epoch milliseconds. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
 // while the verified generation reports working in their own app and their hook and deadline are active, with native IDs
 // for each question. Coordinator questions have no card. Only Claude delivery questions attach a decision version. A
@@ -2850,7 +2851,7 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
 /**
  * The `menu` items and problem lines of the ask store under `home`, read against the terminal list `terminals` (the refresh's
  * argument). Each terminal shows its newest ask where it waits or holds an answer, and any older ask whose answer was not
- * delivered or was handled today.
+ * delivered, with its words, or was handled today, without them.
  */
 function readMenus(home, terminals) {
   const problems = [];
@@ -2894,8 +2895,10 @@ function readMenus(home, terminals) {
       const superseded = held ? replacement === HELD_MENU_NEWER
         : index !== asks.length - 1 || hookTimes.some((askedAt) => askedAt > ask.askedAt);
       const item = menuItem(ask, join(root, terminal, ask.id), { home, superseded, replacement, stuck: stuck.length > 0, terminal: live?.get(terminal), problems });
-      const { delivery, handledAt } = /** @type {{ delivery?: string, handledAt?: number }} */ (item ?? {});
-      if (item !== undefined && (!superseded || delivery === 'undelivered' || (handledAt !== undefined && isToday(handledAt)))) items.push(item);
+      if (item === undefined) continue;
+      const { delivery, handledAt } = /** @type {{ delivery?: string, handledAt?: number }} */ (item);
+      if (!superseded || delivery === 'undelivered') items.push(item);
+      else if (handledAt !== undefined && isToday(handledAt)) items.push({ ...item, words: undefined });
     }
   }
   return { items, problems };

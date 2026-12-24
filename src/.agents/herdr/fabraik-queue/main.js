@@ -265,6 +265,7 @@ const BOARD_ID = "fabraik-queue-board-";
 const NEEDS_INCOMPLETE = "Not every card was read, so more may be waiting on you";
 const PROBLEMS_UNREADABLE = "Project problems unreadable: the queue entry is not a list";
 const NO_BOARD = "No board read for this project";
+const HOME_UNREAD = "This project's Home could not be read";
 // A saved list of problem lines: an absent list is none; a present one that is not a list is a line saying so.
 const listedProblems = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
 // The Merged column collapses to this many of the newest merges, plus any a report says does not add up.
@@ -434,8 +435,10 @@ function suggestedChoices(item) {
   const excerpt = scopeExcerpt(item.scope);
   return { excerpt, accept: excerpt.lines.length > 0 };
 }
-// The key a mark and a draft are kept by: the item as drawn, at the version the owner saw.
-const versioned = (item) => `${item.key}@${item.version ?? item.askId}`;
+// The key a mark and a draft are kept by: the item as drawn, at the version the owner saw. A waiting menu's version is the
+// record its job asked about, not text, so its ask id stands for it.
+const textVersion = (item) => (isText(item.version) ? item.version : undefined);
+const versioned = (item) => `${item.key}@${textVersion(item) ?? item.askId}`;
 const sameKeys = (a, b) => a.size === b.size && [...a].every((key) => b.has(key));
 const localDate = () => new Date().toDateString();
 // A waiting menu draws its own questions or one synthetic question for a Claude permission prompt or plan.
@@ -752,7 +755,7 @@ const isRecord = (value) => typeof value === "object" && value !== null && !Arra
 const isAbsentOr = (check, value) => value === undefined || check(value);
 // What a receipt draws of the item handled, its title and kind as words, and nothing of its question or its answer.
 const receiptItem = (item) => ({
-  category: item.category, key: item.key, version: item.version, askId: item.askId, repository: item.repository, card: item.card,
+  category: item.category, key: item.key, version: textVersion(item), askId: item.askId, repository: item.repository, card: item.card,
   role: item.role, title: titleOf(item), label: kindLabel(item), askedAt: item.askedAt,
 });
 const isReceiptItem = (item) => isRecord(item) && WAITING.includes(item.category) && [item.key, item.title, item.label].every(isText)
@@ -879,8 +882,10 @@ function coordinatorStatus(board) {
 }
 
 // Opening requires an unambiguous raw tab and pane. The display line can summarize several panes, which cannot
-// authorize replacing a stopped Coordinator.
+// authorize replacing a stopped Coordinator. A project whose Home could not be read has none to open: its own opener would
+// run a program of the clone.
 function coordinatorOpenBlock(board) {
+  if (board.homeUnread !== undefined) return HOME_UNREAD;
   const { space, unread } = coordinatorSpace(board);
   if (unread) return unread;
   if (!space) return null;
@@ -3748,17 +3753,18 @@ export default class Queue extends View {
     return record === undefined || record.confirmed ? undefined : record;
   }
 
-  // A handled item has the owner's mark or a receipt from its own runtime hook.
+  // A handled item has the owner's mark or, for a menu alone, a receipt from its own runtime hook.
   handledMark(item) {
-    const receipt = HELD_RECEIPTS.has(item.delivery) ? HELD_RECEIPTS.get(item.delivery)
+    const receipt = item.category !== "menu" ? undefined : HELD_RECEIPTS.has(item.delivery) ? HELD_RECEIPTS.get(item.delivery)
       : item.delivery === "delivered" ? `Delivered to the ${menuSession(item)}` : undefined;
     return this.markOf(item) ?? (receipt === undefined ? undefined : { receipt, local: false });
   }
 
-  // An ask the owner has answered: handled, sent or queued, and not an undelivered handoff the owner has not put aside.
+  // An ask the owner has answered: handled, sent or queued, and not an undelivered handoff the owner has not put aside. An
+  // item that is no menu is handled by the owner's mark alone, whatever delivery its project's reader gives it.
   answeredAsk(ask) {
-    return this.handledMark(ask) !== undefined || ask.delivery === "queued" || ask.delivery === "sent"
-      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered");
+    return this.handledMark(ask) !== undefined || (ask.category === "menu" && (ask.delivery === "queued" || ask.delivery === "sent"
+      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered")));
   }
 
   // The receipt of an answered ask: its mark, else the line saying its answer was sent.
@@ -3858,14 +3864,13 @@ export default class Queue extends View {
   // block where nothing waits, above the digest strip.
   decisionLines(cache, t) {
     const { items, digestUnread, fetchedAt } = cache;
-    const waiting = this.waitingItems(items);
     const handled = this.handledLists(items, t);
     const selected = this.selectedItem(items);
     const notes = [...problemTexts(cache).map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t), ...this.storeNotices(t, HANDLED, FAILURES)];
     const failed = [...this.stored(FAILURES).good].map(([key, record]) => this.deliveryFailure(t, key, record));
     const rail = v_flex().w(310).min_w(240).flex_shrink(1).min_h(0).bg(t.surface).border_r(1).border_color(t.border)
       .child(v_flex().flex_none().px(10).pt(10).pb(8).gap(8)
-        .child(this.railSwitch(t, waiting.length, handled.today.length))
+        .child(this.railSwitch(t, this.waitingCount(cache), handled.today.length))
         .when(!this.handledListed, (el) => el.child(this.projectSelect(t, cache))))
       .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(12)
         .children(failed).children(this.handledListed ? this.handledCards(t, handled) : this.waitingCards(t, items, selected)));
@@ -3903,7 +3908,8 @@ export default class Queue extends View {
       .when(this.project === null && handled > 0, (el) => el.child(mutedLine(t, `You handled ${plural(handled, "card")} today.`)))];
   }
 
-  // The rail's switch between the waiting and the handled cards, its current half on `selected` and named as current.
+  // The rail's switch between the waiting and the handled cards, its current half on `selected` and named as current;
+  // `waiting` is null where that count is not read.
   railSwitch(t, waiting, handled) {
     const half = (name, label, listed) => {
       const current = this.handledListed === listed;
@@ -3916,20 +3922,22 @@ export default class Queue extends View {
         .child(label);
     };
     return h_flex().w_full().h(32).p(2).rounded(6).border_1().border_color(t.muted).bg(t.raised)
-      .child(half("waiting", `Waiting (${waiting})`, false)).child(half("handled", `Handled today (${handled})`, true));
+      .child(half("waiting", `Waiting (${waiting ?? "not read"})`, false)).child(half("handled", `Handled today (${handled})`, true));
   }
 
   // The rows of the project select: every project, then each one the read names, with the count of its waiting items, or
-  // null where it was not read.
+  // null where it was not read whole.
   projectRows(cache) {
     const listed = (entries) => (Array.isArray(entries) ? entries.filter(isProject) : []);
     const boards = listed(cache.boards);
     const waiting = this.waitingItems(cache.items);
     const read = [...boards, ...cache.items.filter((item) => WAITING.includes(item.category) && isText(item.repository))].map((entry) => entry.repository);
     const unread = [...boards.filter((board) => boardCause(board) !== null), ...listed(cache.unboarded)].map((entry) => entry.repository);
-    return [{ repository: null, name: "All projects", count: waiting.length },
+    const partial = (repository) => unread.includes(repository)
+      || this.boardProblems(cache, boards.find((board) => board.repository === repository), repository).length > 0;
+    return [{ repository: null, name: "All projects", count: this.waitingCount(cache) },
       ...[...new Set([...read, ...unread])].map((repository) => ({ repository, name: folderName(repository),
-        count: unread.includes(repository) ? null : waiting.filter((item) => item.repository === repository).length }))];
+        count: partial(repository) ? null : waiting.filter((item) => item.repository === repository).length }))];
   }
 
   // The select that filters the rail to one project, over the kit's own: it opens the list, takes Enter as the pick and
@@ -4716,7 +4724,7 @@ export default class Queue extends View {
   // own size between a left and a right part that grow from the same basis, so they sit centred.
   viewHeader(t, cache, readAt = cache === null ? null : cache.refreshedAt) {
     const counts = {
-      waiting: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache),
+      waiting: cache === null ? null : this.waitingCount(cache),
       running: this.runningCount(),
       merged: this.mergedTodayCount(cache),
     };
@@ -5203,9 +5211,10 @@ export default class Queue extends View {
     ];
   }
 
-  // The count every view's top bar gives of the items that wait on the owner.
+  // The count every view's top bar and the rail give of the items that wait on the owner, or null where a problem of the read
+  // may hide some.
   waitingCount(cache) {
-    return this.waitingItems(cache.items).length;
+    return problemTexts(cache).length > 0 ? null : this.waitingItems(cache.items).length;
   }
 
   // The line above the earlier read where the loaded read is not one begun after the opening, or in its millisecond where
