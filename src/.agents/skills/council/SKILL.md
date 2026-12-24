@@ -1,7 +1,7 @@
 ---
 name: council
-description: Convene a blind council of different models to propose, audit and fuse one evidence-backed design for one design question, bug or board card.
-disable-model-invocation: true
+description: Convene a blind council of different models to propose, audit and fuse one evidence-backed design for one design question, bug or board card. Use when the owner asks for a council in any words, such as "convene a council", "ask the council" or "put this to a council of models"; never convene one unasked.
+disable-model-invocation: false
 ---
 
 # council
