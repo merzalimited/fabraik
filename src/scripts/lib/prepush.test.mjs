@@ -476,7 +476,8 @@ test('a fixture folder that cannot be removed does not hide the failure that cam
     }), (error) => {
       assert.equal(error, failure);
       assert.ok(failure.cause instanceof Error, 'the removal error is the cause');
-      assert.match(String(/** @type {NodeJS.ErrnoException} */ (failure.cause).code), /^(?:EACCES|EPERM)$/);
+      // macOS reports the blocked removal as ENOTEMPTY.
+      assert.match(String(/** @type {NodeJS.ErrnoException} */ (failure.cause).code), /^(?:EACCES|EPERM|ENOTEMPTY)$/);
       return true;
     });
   } finally {
