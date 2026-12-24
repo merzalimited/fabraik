@@ -907,7 +907,8 @@ const readingBlock = (t, label, children, advice = false) => v_flex().w_full().f
 
 // A merge's decision card as the reading column's blocks: what changed, why it waited, the recommendation and the rest, or,
 // where what changed cannot be told from the rest or either part is absent or unusable, the whole card under one label. A
-// part carried as plain text is drawn line by line under its note.
+// part carried as plain text is drawn line by line under its note, and so is a card that could not be split, since
+// nothing says it holds no image or HTML.
 function mergeBlocks(t, merge) {
   const { key, changed, rest } = merge;
   const [reason, recommendation] = [textOf(merge.reason), textOf(merge.recommendation)];
@@ -916,7 +917,7 @@ function mergeBlocks(t, merge) {
   const isDrawable = (value) => isText(value) || isPlainField(value);
   const split = isReadOr(changed, isDrawable) && isDrawable(rest);
   const whole = !split || isUnreadField(changed);
-  const card = split ? rest : merge.decisionCard;
+  const card = split ? rest : merge.decisionCard && { plain: merge.decisionCard };
   return [
     ...(whole ? (card ? [readingBlock(t, "Decision card", text("card", card))] : []) : [readingBlock(t, "What changed", text("changed", changed))]),
     readingBlock(t, "Why it waited", [reason ? div().child(reason) : mutedLine(t, "Reason not recorded")]),
@@ -1192,12 +1193,11 @@ const urgency = (terminal) => AGENT_STATES.indexOf(terminal.report?.state ?? nul
 // Each card's most urgent tied terminal, by `<repository>#<card>`, and the card each tied terminal's address ties to, from
 // readable boards and a checked terminal list. Only this computer's agents take part. A terminal ties to one card at most,
 // by the first of two folder rules that holds, boards in cache order: its live folder in a card's job worktree; then its
-// launch folder there. `shared` holds each address whose deciding folder lies in the worktree of more than one card, with
-// those cards.
+// launch folder there. `holders` holds each tied terminal with every card whose worktree its deciding folder lies in.
 function tieAgents(boards, list) {
   const ties = new Map();
   const tiedCards = new Map();
-  const shared = new Map();
+  const holders = new Map();
   for (const terminal of list) {
     if (terminal.address.includes("/") || terminal.program.agent !== true) continue;
     const holding = (folder) => new Set(boards.flatMap((board) => board.cards
@@ -1207,10 +1207,10 @@ function tieAgents(boards, list) {
     if (keys.size === 0) continue;
     const [key] = keys;
     tiedCards.set(terminal.address, key);
-    if (keys.size > 1) shared.set(terminal.address, keys);
+    holders.set(terminal, keys);
     if (!ties.has(key) || urgency(terminal) < urgency(ties.get(key))) ties.set(key, terminal);
   }
-  return { ties, tiedCards, shared };
+  return { ties, tiedCards, holders };
 }
 
 // The program a card's claim names: Herdr's own from `programs` (null where Herdr's table was not read), else the
@@ -4523,7 +4523,8 @@ export default class Queue extends View {
   }
 
   // The Decisions view: problem lines, then the rail, the reading column and the proof column, which scroll sideways together
-  // where the window cannot hold their least widths. The rail holds its switch, the project select
+  // where the window cannot hold their least widths, by `overflow_x_scroll()`: Herdr's `overflow_x_scrollbar()` lays its
+  // content at its own width, where the rail would not shrink. The rail holds its switch, the project select
   // and one scrolling list: the delivery failures, whatever the filter, then the waiting cards in two sections by repository
   // with the parked ones below, or, under Handled today, the receipts. The two columns draw the
   // selected card whole, or the empty block where nothing waits. The Merged today bar stands under all three.
@@ -4545,7 +4546,7 @@ export default class Queue extends View {
           : this.fullCard(selected, t)));
     return [v_flex().flex_1().min_h(0)
       .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
-      .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scrollbar().child(rail).child(pane))
+      .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scroll().child(rail).child(pane))
       .children(this.mergedBar(t, cache))];
   }
 
@@ -4754,19 +4755,31 @@ export default class Queue extends View {
       open: (cx) => (running ? this.goToCoordinator(target) : this.openCoordinator(target, undefined, cx)) };
   }
 
-  // The same of a failed release, which goes to its job's tab: the terminal Herdr ties to the card, else the one that asked,
-  // unless Herdr ties that one to another card of any project or its terminal list was not read. It goes to no terminal in
-  // a worktree more than one card names, and to none at all where such a terminal may be this card's.
-  jobAction({ repository, card, terminal }) {
+  // The session of a failed release's job, from the boards and terminals of this moment: the most urgent terminal whose
+  // deciding folder lies in this card's worktree alone. With none, the terminal that asked, unless Herdr ties it to a card,
+  // a terminal more than one card holds may be this card's, or the terminal list was not read.
+  jobSession({ repository, card, terminal }) {
     const { boards } = this.state.cache;
-    const { ties, tiedCards, shared } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
+    const { tiedCards, holders } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
     const key = `${repository}#${card}`;
-    const tie = ties?.get(key)?.address;
-    const unsure = tie === undefined ? [...shared?.values() ?? []].some((keys) => keys.has(key)) : shared?.has(tie);
-    const address = unsure ? undefined : tie ?? (tiedCards?.has(terminal) === false ? terminal : undefined);
-    const session = agents().filter(isAgent).find((agent) => agent.address === address);
-    return { label: "Open job tab", off: session === undefined, said: session === undefined ? "No open tab of this job was found" : undefined,
-      open: () => { this.goTo(session); this.closeView(); } };
+    const held = [...holders ?? []].filter(([, keys]) => keys.has(key));
+    const [own] = held.filter(([, keys]) => keys.size === 1).map(([holder]) => holder).sort((a, b) => urgency(a) - urgency(b));
+    const address = own?.address ?? (held.length === 0 && tiedCards?.has(terminal) === false ? terminal : undefined);
+    return agents().filter(isAgent).find((agent) => agent.address === address);
+  }
+
+  // The control of a failed release's card, as `coordinatorAction` gives it, which goes to its job's tab. The
+  // press finds the session again, since the boards or the terminals may have changed since the drawing; with none it only
+  // asks for a redraw, which turns the button off.
+  jobAction(record) {
+    const off = this.jobSession(record) === undefined;
+    return { label: "Open job tab", off, said: off ? "No open tab of this job was found" : undefined,
+      open: (cx) => {
+        const session = this.jobSession(record);
+        if (session === undefined) { cx.notify(); return; }
+        this.goTo(session);
+        this.closeView();
+      } };
   }
 
   // An answer that did not reach the Coordinator that takes it, or a release that did not finish. The card stays until the
@@ -4798,8 +4811,8 @@ export default class Queue extends View {
     this.closeView();
   }
 
-  // The agents the Floor reads for its projects: the tied terminals, the card each ties to and those more than one card
-  // may hold (ties, tiedCards and shared are null where the terminal list was not read, and terminalsUnread says why) and
+  // The agents the Floor reads for its projects: the tied terminals, the card each ties to and every card that may hold
+  // each (ties, tiedCards and holders are null where the terminal list was not read, and terminalsUnread says why) and
   // Herdr's program table (programs is null where it was not, programsUnread says why).
   floorAgents(projects) {
     /** @type {string | null} */
@@ -4808,17 +4821,17 @@ export default class Queue extends View {
     let ties = null;
     /** @type {Map<string, string> | null} */
     let tiedCards = null;
-    /** @type {Map<string, Set<string>> | null} */
-    let shared = null;
+    /** @type {Map<{ address: string, report?: { state: string } | null }, Set<string>> | null} */
+    let holders = null;
     try {
       const list = terminals();
-      if (isTerminalList(list)) ({ ties, tiedCards, shared } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
+      if (isTerminalList(list)) ({ ties, tiedCards, holders } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
       else terminalsUnread = "the terminal list is not one this view can read";
     } catch (error) {
       terminalsUnread = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
     }
     const { list: programs = null, unread: programsUnread } = this.programs;
-    return { ties, tiedCards, shared, programs, terminalsUnread, programsUnread };
+    return { ties, tiedCards, holders, programs, terminalsUnread, programsUnread };
   }
 
   // The Floor's lines: problem lines, then the grid. A board entry naming no project is a problem line, never a row.

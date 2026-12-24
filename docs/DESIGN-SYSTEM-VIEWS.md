@@ -129,14 +129,14 @@ The tolerated literals are the spacing, the sizes and the widths.
   row puts its agent mark 8 before the title: an 18 icon, or the 11 word. A rail row's first line puts a 13 agent icon
   6 before its reference.
 - Shapes:
-  - a rail 310 wide that shrinks to no less than 240;
+  - a rail 310 wide that shrinks to no less than 240 before anything scrolls sideways;
   - a switch 32 high and a project select 30 high, each with a 6 radius, list rows 28 high and a list at most 400 high;
   - a delivery failure's buttons 28 high;
   - a Merged today bar whose line is 37 high, with a name 24 high and a 6 radius, chips 200 by 24 with a 5 radius and 32
     kept for their "+<n>", and rows at least 24 high with a 6 radius in an area at most 40 percent of the view's height,
     which then scrolls;
   - a reading and a proof column that share the width beside the rail 42 to 58, the first at least 300 wide and the
-    second at least 360, scrolling sideways with the rail where the window is narrower;
+    second at least 360, scrolling sideways with the rail where the window is narrower than all three at their least;
   - a footer at most 60 percent of the column's height, which then scrolls within itself;
   - a Show me first control and the note box 30 high with a 6 radius;
   - a pull request link 24 high with 8 at its sides and a 5 radius;
@@ -195,8 +195,11 @@ row's title 1.35.
 - A release of Show me first that did not finish is the same card, with one of three causes: "the marker is off, but the job
   was not told", "the marker is off: the job changed and GitHub did not put it back" or "the release did not finish; check
   Show me first on the Board". "Open job tab" stands in place of Open Coordinator: it selects the job's session and closes
-  the view, and is off beside "No open tab of this job was found" where there is none or its worktree is one that more
-  than one card names. The card stays until a release of that card ends or it is dismissed.
+  the view. That session is the most urgent terminal whose folder lies in this card's worktree and in no other card's.
+  With none, it is the terminal that asked, only where Herdr ties that one to no card and no terminal in a worktree that
+  more than one card names may be this card's. Where there is none the button is off beside "No open tab of this job was
+  found". A press finds the session again, and where it is gone selects nothing, leaves the view open and draws the
+  button off. The card stays until a release of that card ends or it is dismissed.
 - One row is selected: it has a `selected` background and an `accent` outline, and the detail pane shows its card. The
   first waiting card is selected as the view opens. `j` selects the next card of the rail and `k` the one before,
   stopping at each end, while the waiting cards show, no box holds the keyboard, no modifier is held, the project list is
@@ -214,8 +217,10 @@ row's title 1.35.
     icon;
   - for a merge, and for a question that stands for one, the merge's text as reading blocks: "What changed", "Why it
     waited", "Recommendation" and "Rest of the decision card", or, where what changed cannot be told from the rest, the
-    whole card under "Decision card" in the first one's place and no last one. For any other item, its detail in one
-    block with no label;
+    whole card under "Decision card" in the first one's place and no last one. A card the read
+    did not split, with either part absent or unusable, is drawn as plain text: every line as written under the muted
+    note "Shown as written, without formatting or links." One whose read says why it gives no change keeps its
+    formatting. For any other item, its detail in one block with no label;
   - for a marker question, its own words in a last block.
 - A reading block is a `raised` box in a `border` outline, its label in `muted` over its text. The recommendation's has no
   outline: it is on the `accent` tint behind a 3 wide `accent` rule at its left. A block with nothing recorded says "Reason
