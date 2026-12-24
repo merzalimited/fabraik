@@ -3183,7 +3183,8 @@ function releaseRepository(t) {
       comments: [comment(7, 3007, `Claim: ${hostname()}, Claude Code, 2026-11-02T09:00Z`)] },
   } };
   // The ways the job moves on from the released version: a new commit with the same saved files, the same head with
-  // another write-up, an untracked file, and no write-up at all; `back` saves the released write-up again.
+  // another write-up, an untracked file, no write-up at all, and a column the queue holds no merge item for; `back`
+  // saves the released write-up again.
   const moves = {
     head: () => {
       realGit(worktree, 'commit', '-q', '--allow-empty', '-m', 'later');
@@ -3193,6 +3194,9 @@ function releaseRepository(t) {
     dirty: () => writeFileSync(join(worktree, 'notes.md'), 'unsaved\n'),
     gone: () => rmSync(review(head), { recursive: true }),
     back: () => saveWriteUp(decision),
+    column: () => {
+      model.cards[7].status = 'In progress';
+    },
     headAndColumn: () => {
       moves.head();
       model.cards[7].status = 'Backlog';
@@ -3379,6 +3383,7 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     // existing behaviour: card #414 claim 4.5
     { row: 'the queue read found no write-up and the worktree is at the released version by the check', before: 'gone', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
     { row: 'the queue read found another write-up and the worktree is at the released version by the check', before: 'writeUp', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
+    { row: 'the queue read found no merge item, the card back In progress with its worktree still at the released version', before: 'column', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
     { row: 'the removal failed, and the label read carries errors beside whole labels', remove: 'lost', marker: 'errors', code: 8, writes: REMOVED, reads: 1, labels: ON },
   ];
   const observed = [];
