@@ -137,7 +137,8 @@ the head.
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |
 
 The owner removes a Herdr job's marker and answers its marker question in its tab, or turns Show me first off on the
-Queue panel's Board, which does both, or tells the coordinator to do both. The
+Queue panel's Board or releases the version he was shown in its Decisions, either of which does both, or tells the
+coordinator to do both. A Decisions release that a change to the job overtakes turns the marker back on. The
 queue panel's answer box for a waiting merge sends his words to the coordinator's chat and writes nothing to the card;
 it wakes no card session.
 

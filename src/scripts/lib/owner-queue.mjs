@@ -60,7 +60,7 @@
 // card's wait is never shown where its source failed. A board that cannot be read is null, never an empty list; its
 // cause is in `sources`. `collect`'s board also carries `pullsFrom`, the `<owner>/<name>` whose open pull requests it
 // read, and a card whose `job/<card>` branch there has any carries them as `pulls`, `number` and `draft`, lowest number
-// first. A list not read whole is named in `pullsUnread`, keeps what was read and is never a source. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, and each card whose
+// first. A list not read whole is named in `pullsUnread`, keeps what was read and is never a source. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, `releases` is true, as `markShowFirst` takes a version, and each card whose
 // details were read carries a `version`, the sha256 of its number,
 // title, column, `order` and body, which a move must name so that it writes only for the card the panel drew.
 //
@@ -73,7 +73,7 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -432,6 +432,7 @@ function boardSection({ cards, details, unread, items, worktrees, sources, omiss
   const section = {
     moves: true,
     places: true,
+    releases: true,
     ...(pulls && { pullsFrom: pulls.from, ...(pulls.unread && { pullsUnread: pulls.unread }) }),
     cards: cards.map((card) => {
       const place = (placed.get(card.status) ?? 0) + 1;
@@ -1061,9 +1062,18 @@ export function moveOnBoard({ card, move, version, to, output, ...readers }) {
  * and logs `owner-queue: card <n>: show-me-first <state> written`, or `already <state>` where it wrote nothing. Throws one
  * line, writing nothing, for any other card or state, a board that was not read, a card that is not on it, a
  * suggestion, any other column, or labels that were not read; a write that fails throws its cause.
- * @param {{ card: number, state: string | undefined, output: QueueOutput } & QueueReaders} request
+ *
+ * With `head` and `identity`, the version the owner was shown, `off` is a release of that version alone. It writes only
+ * where the queue read holds the card's merge item at that version and `atVersion` finds the job there just before the
+ * write, and otherwise throws one line, writing nothing. Where the job is not found there just after the write, it adds
+ * the marker back, whatever column the card is in by then, and throws one line saying so. A label call that fails is
+ * settled by one read of the card's marker, since it may have landed, so a failed call never throws its cause: it returns
+ * `left off` where the job moved and the marker is still off, and `unknown` where the read cannot settle a call or still
+ * shows the marker after a failed removal, which may yet land. It returns nothing where the release is done.
+ * @param {{ card: number, state: string | undefined, head?: string, identity?: string, output: QueueOutput } & QueueReaders} request
+ * @returns {'left off' | 'unknown' | undefined}
  */
-export function markShowFirst({ card, state, output, ...readers }) {
+export function markShowFirst({ card, state, head, identity, output, ...readers }) {
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (!SHOW_FIRST_STATES.includes(state ?? '')) throw new Error(`${JSON.stringify(state)} is not a Show me first state`);
   const { document } = readQueue(readers);
@@ -1074,19 +1084,63 @@ export function markShowFirst({ card, state, output, ...readers }) {
   if (entry.title.startsWith(PROPOSED)) throw new Error(`card ${card} is a suggestion: accept it first`);
   if (!SHOW_FIRST_COLUMNS.includes(entry.column)) throw new Error(`card ${card} is in ${entry.column ?? 'no column'}, not Ready, In progress, In review or Awaiting push`);
   if (entry.showFirst.unread !== undefined) throw new Error(`the labels of card ${card} were not read: ${entry.showFirst.unread}`);
+  const version = head === undefined || identity === undefined ? undefined : { head, identity };
+  const changed = `card ${card} changed since the panel drew it: refresh the queue`;
+  if (version !== undefined) {
+    const item = document.items.find((each) => each.card === card && each.category === 'merge');
+    if (item?.head !== head || item?.identity !== identity) throw new Error(changed);
+  }
   if (entry.showFirst === (state === 'on')) {
     output.log(`owner-queue: card ${card}: show-me-first already ${state}`);
     return;
   }
   const { executor } = readers;
-  const { nameWithOwner } = queueRepository(executor, readers.repositoryName);
-  try {
-    executor(['issue', 'edit', String(card), '--repo', nameWithOwner, state === 'on' ? '--add-label' : '--remove-label', SHOW_FIRST]);
-  } catch (error) {
-    const fix = state === 'on' ? `; where this repository has no ${SHOW_FIRST} label, create it once with gh label create ${SHOW_FIRST}` : '';
-    throw new Error(`card ${card}: ${SHOW_FIRST} was not turned ${state}: ${cause(error)}${fix}`);
+  const repository = queueRepository(executor, readers.repositoryName);
+  const write = (to) => executor(['issue', 'edit', String(card), '--repo', repository.nameWithOwner, to === 'on' ? '--add-label' : '--remove-label', SHOW_FIRST]);
+  if (version !== undefined) {
+    // The marker after a write of `to`: `to` where the call succeeded, otherwise as one read shows it, or null.
+    const settled = (to) => {
+      try {
+        write(to);
+        return to;
+      } catch {
+        try {
+          return readCardMarker(card, { exec: executor, repository }) ? 'on' : 'off';
+        } catch {
+          return null;
+        }
+      }
+    };
+    if (!atVersion(card, version, readers)) throw new Error(changed);
+    if (settled('off') !== 'off') return 'unknown';
+    if (!atVersion(card, version, readers)) {
+      const marker = settled('on');
+      if (marker === 'on') throw new Error(`card ${card} changed while Show me first was being turned off, so it was put back on: refresh the queue`);
+      return marker === 'off' ? 'left off' : 'unknown';
+    }
+  } else {
+    try {
+      write(state);
+    } catch (error) {
+      const fix = state === 'on' ? `; where this repository has no ${SHOW_FIRST} label, create it once with gh label create ${SHOW_FIRST}` : '';
+      throw new Error(`card ${card}: ${SHOW_FIRST} was not turned ${state}: ${cause(error)}${fix}`);
+    }
   }
   output.log(`owner-queue: card ${card}: ${SHOW_FIRST} ${state} written`);
+}
+
+// Whether the worktree git registers on `job/<card>` is clean at `head` with saved files of `identity`, read locally with
+// no GitHub call; false where any of it cannot be read.
+/** @param {number} card @param {{ head: string, identity: string }} version @param {Pick<QueueReaders, 'root' | 'run'>} readers */
+function atVersion(card, { head, identity }, { root, run }) {
+  try {
+    const worktree = jobWorktree(root, run, `job/${card}`);
+    const git = (args) => run(['-C', worktree, ...args]);
+    return git(['rev-parse', 'HEAD']).trim() === head && git(['status', '--porcelain', '--untracked-files=normal']) === ''
+      && savedIdentity(card, worktree, head, git) === identity;
+  } catch {
+    return false;
+  }
 }
 
 /**

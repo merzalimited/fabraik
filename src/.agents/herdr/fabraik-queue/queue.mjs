@@ -24,9 +24,10 @@
 //                                                write the answer record `<json>` into the waiting menu ask `askId` of `terminal`,
 //                                                after recording the owner's approval where it picks an approving option
 //   node queue.mjs show-first <key> on --home <dir>
-//   node queue.mjs show-first <key> off <terminals> --home <dir>
+//   node queue.mjs show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir>
 //                                                hand a card's Show me first state on the cached item `key` to its repository;
-//                                                `off` then answers its job's marker question and prints one `wake:` line
+//                                                `off` then answers its job's marker question and prints one `wake:` line;
+//                                                with a version, only where the job is still at it
 //
 //   node queue.mjs open-coordinator <repository> <claude|codex|antigravity> --home <dir>
 //                                                ask a registered project to open its Coordinator for this session
@@ -45,7 +46,9 @@
 //                                                answer it audited and what the runtime's own receipt proves of its delivery
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
-// read or write. 5: the project's Coordinator is already open. The panel's state is under <home>/fabraik-queue/:
+// read or write. 5: the project's Coordinator is already open. 6, 7 and 8 are ends of a `show-first` that names a version:
+// 6 the marker is off but the job was not told, 7 the job moved and the marker could not be put back, 8 whether the marker
+// is off is not known. The panel's state is under <home>/fabraik-queue/:
 // the cache `queue.json`, Clear marks
 // `dismissed.json` and screenshot copies in `shots/`. This folder also holds `machine.json`, which notification
 // commands read without changing. They read <configHome>/fabraik/notifications.json and use state only under
@@ -130,6 +133,16 @@
 // <terminal>/<askId>`, `wake: none waiting`, or `wake: not answered: <cause>` where several such questions wait, the one
 // that waits is asked with other choices or as a multi-select, the only one was set aside undelivered, the terminal list
 // or an ask of the store cannot be read, or the answer is refused.
+//
+// `show-first <key> off <terminals> <head> <identity> [<terminal> <askId>]` releases the card only at the version the panel
+// drew, `head` and `identity` as `proof` takes them, handed on as `--head` and `--identity`, and answers only the question
+// `<askId>` of `<terminal>` where named. It looks for the question first: any cause above for `not answered`, a named
+// question that is not the one waiting, holds `versionUnread` or records another version, or, with none named, a waiting
+// one that records no version or another, exits 1 with the cause before the reader runs. The reader then runs with no
+// deadline, since stopping it could cut off its putting the marker back. Its exit 1, a refusal or the marker put back,
+// exits 1 with the reason; its exit 7 exits 7 on `card <n>: show-me-first left off`; any other status, or none, exits 8 on
+// `card <n>: show-me-first not confirmed`; none of them answers the job. After its exit 0 the question is looked for again:
+// `wake: answered` and `wake: none waiting` exit 0, and `wake: not answered` exits 6.
 //
 // The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
@@ -271,7 +284,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -285,7 +298,7 @@ const MOVES = ['ready', 'backlog', 'up', 'place'];
 const SHOW_FIRST_STATES = ['on', 'off'];
 const CARD_KEY = /^(.+)#([1-9]\d*)$/;
 const REPORT_KEY = /^(.+)@([0-9a-f]{40}|[0-9a-f]{64})$/;
-// The ids of a saved write-up's files, as the repository's `owner-queue.mjs proof` takes them.
+// The ids of a saved write-up's files, as the repository's `owner-queue.mjs proof` and `show-first` take them.
 const PROOF_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
 const REPORT_MAX_BUFFER = 64 * 1024 * 1024;
 const UNDO_RECORD = 'owner-queue: undo record ';
@@ -1620,25 +1633,27 @@ export function childEnvironment(env = process.env, platform = process.platform)
 
 /**
  * Runs `args` through `repository`'s `scripts/owner-queue.mjs` with no shell, under `env` (the scrubbed environment unless
- * a read-only call passes its own), and returns its stdout, of at most `maxBuffer` bytes. It throws, running
- * nothing, where the repository has no queue reader, and throws the reader's reason, named by `key`, where it refuses or
- * fails.
+ * a read-only call passes its own), and returns its stdout, of at most `maxBuffer` bytes. It is stopped after `timeout`
+ * milliseconds; with 0, it runs to its own end. It throws, running nothing, where the repository has no queue reader, and
+ * throws the reader's reason, named by `key`, where it refuses or fails; that error's `status` is the reader's own exit
+ * status, or null where it was stopped or did not end by itself.
  */
-async function runReader(key, repository, args, { maxBuffer = COLLECTOR_MAX_BUFFER, env = childEnvironment() } = {}) {
+async function runReader(key, repository, args, { maxBuffer = COLLECTOR_MAX_BUFFER, env = childEnvironment(), timeout = COLLECTOR_TIMEOUT_MS } = {}) {
   const reader = join(repository, 'scripts', 'owner-queue.mjs');
   if (!existsSync(reader)) throw new Error(`${key}: ${NO_READER}`);
   try {
     const { stdout } = await execFileAsync(process.execPath, [reader, ...args], {
       cwd: repository,
-      timeout: COLLECTOR_TIMEOUT_MS,
+      timeout,
       maxBuffer,
       env,
       windowsHide: true,
     });
     return stdout;
   } catch (error) {
-    const failure = /** @type {{ killed?: boolean, stderr?: string, message: string }} */ (error);
-    throw new Error(failure.killed ? TIMED_OUT : `${key}: ${oneLine(failure.stderr || failure.message)}`);
+    const failure = /** @type {{ killed?: boolean, code?: unknown, stderr?: string, message: string }} */ (error);
+    throw Object.assign(new Error(failure.killed ? TIMED_OUT : `${key}: ${oneLine(failure.stderr || failure.message)}`),
+      { status: !failure.killed && typeof failure.code === 'number' ? failure.code : null });
   }
 }
 
@@ -2143,46 +2158,100 @@ async function moveCard({ home, key, move, version, place }) {
   await runReader(key, folder, [...['move', `--card=${card}`, `--move=${move}`, `--version=${version}`, ...(place === undefined ? [] : [`--to=${place}`])], ...pair]);
 }
 
+/** @typedef {{ version: { head: string, identity: string }, question?: { terminal: string, askId: string } }} Release the version the panel drew and the question it drew beside it */
+
 /**
  * Hands the Show me first `state` of the card in `key`, `<repository>#<card>`, to the repository's
  * `scripts/owner-queue.mjs show-first`, run in the Home with `--project` and `--clone` for a clone a registered Home
  * enrolls. It throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  * Only after an `off` is written, it returns the `wake:` line `wakeJob` gives for the waiting menus read against `terminals`.
+ *
+ * With `release`, the version `off` releases and any question the panel drew, it also throws, running no reader, where
+ * `markerQuestion` gives a cause. The reader then runs with no deadline, and a marker it could not put back, a release it did
+ * not confirm and a job that could not be told each print their line and return their own exit code, 7, 8 and 6.
+ * @param {{ home: string, key: string, state: string, terminals: string, release?: Release }} request
  */
-async function markCard({ home, key, state, terminals }) {
+async function markCard({ home, key, state, terminals, release }) {
   const { folder, card, pair } = await listedCard(home, key);
-  await runReader(key, folder, [...['show-first', `--card=${card}`, `--state=${state}`], ...pair]);
-  if (state === 'off') return `wake: ${await wakeJob(home, key, terminals)}`;
+  const args = ['show-first', `--card=${card}`, `--state=${state}`];
+  if (release === undefined) {
+    await runReader(key, folder, [...args, ...pair]);
+    return state === 'off' ? `wake: ${await wakeJob(home, key, terminals)}` : undefined;
+  }
+  const { cause } = markerQuestion(home, key, terminals, release);
+  if (cause !== undefined) throw new Error(cause);
+  try {
+    await runReader(key, folder, [...args, `--head=${release.version.head}`, `--identity=${release.version.identity}`, ...pair], { timeout: 0 });
+  } catch (error) {
+    const { status } = /** @type {{ status?: number | null }} */ (error);
+    // Undefined where no reader ran. Neither that nor the reader's exit 1 leaves the marker off.
+    if (status === undefined || status === 1) throw error;
+    console.error(`queue: card ${card}: show-me-first ${status === 7 ? 'left off' : 'not confirmed'}`);
+    return status === 7 ? 7 : 8;
+  }
+  const wake = await wakeJob(home, key, terminals, release);
+  if (!wake.startsWith(NOT_ANSWERED)) return `wake: ${wake}`;
+  console.log(`wake: ${wake}`);
+  return 6;
 }
 
 // What turning Show me first off did to the job of the card in `key`: `answered <terminal>/<askId>` where it answered, by
-// panel, the one answerable job question, held or not, of that repository and card offering MARKER_REMOVED alone;
-// `none waiting` where none waits and every menu was read, no ask store included; `not answered: <cause>` where more than
-// one waits, the one that waits is asked with other choices or as a multi-select, the only one was set aside undelivered,
-// the menus or terminal list cannot be read, or `answerMenu` refuses.
-async function wakeJob(home, key, terminals) {
+// panel, the question `markerQuestion` found; `none waiting` where it found none; `not answered: <cause>` where it gave a
+// cause or `answerMenu` refuses. It never throws.
+/** @param {string} home @param {string} key @param {string} terminals @param {Release} [release] */
+async function wakeJob(home, key, terminals, release) {
+  const { item, cause } = markerQuestion(home, key, terminals, release);
+  if (cause !== undefined) return `${NOT_ANSWERED}${cause}`;
+  if (item === undefined) return 'none waiting';
+  const { terminal, askId, questions: [question] } = item;
+  try {
+    const answers = { [menuQuestionKey(item, question)]: { choices: [MARKER_REMOVED] } };
+    await answerMenu({ home, terminal, askId, payload: JSON.stringify({ format: 1, askId, by: 'panel', answers }), covers: undefined, shown: undefined });
+    return `answered ${terminal}/${askId}`;
+  } catch (error) {
+    return `${NOT_ANSWERED}${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`;
+  }
+}
+
+// The one answerable job question, held or not, of the repository and card in `key` offering MARKER_REMOVED alone, as
+// `{ item }`; `{}` where none waits and every menu was read, no ask store included; `{ cause }` where more than one waits,
+// the one that waits is asked with other choices or as a multi-select, the only one was set aside undelivered, or the menus
+// or terminal list cannot be read. With `release`, also `{ cause }` where the question it names is not the one that waits,
+// or the one that waits holds `versionUnread` or records another version, or, with none named, records none. It never throws.
+/** @param {string} home @param {string} key @param {string} terminals @param {Release} [release] */
+function markerQuestion(home, key, terminals, release) {
   const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
   try {
     const { items, problems } = readMenus(home, terminals);
-    if (problems.includes(MENUS_TERMINALS_UNREAD)) return `not answered: ${TERMINALS_UNREAD}`;
+    if (problems.includes(MENUS_TERMINALS_UNREAD)) return { cause: TERMINALS_UNREAD };
     const offers = (question) => question.options.some((option) => option.label === MARKER_REMOVED);
     const markers = items.filter((item) => item.answerable === true && item.kind === 'question' && item.role !== 'coordinator'
       && item.card === card && isString(item.repository) && pathIdentity(item.repository) === pathIdentity(repository)
       && item.questions.some(offers));
     const waiting = markers.filter((item) => item.delivery === undefined);
-    if (waiting.length > 1) return `not answered: ${waiting.length} questions of ${key} offer ${MARKER_REMOVED}; answer in the job's tab`;
+    if (waiting.length > 1) return { cause: `${waiting.length} questions of ${key} offer ${MARKER_REMOVED}; answer in the job's tab` };
     if (waiting.length === 0) {
-      if (markers.length > 0) return `not answered: the marker question of ${key} was set aside undelivered; answer in the job's tab`;
-      return problems.length > 0 ? `not answered: the waiting menus were not all read: ${problems[0]}` : 'none waiting';
+      if (markers.length > 0) return { cause: `the marker question of ${key} was set aside undelivered; answer in the job's tab` };
+      if (problems.length > 0) return { cause: `the waiting menus were not all read: ${problems[0]}` };
+      return release?.question === undefined ? {} : { cause: `the marker question of ${key} the panel drew no longer waits: refresh the queue` };
     }
     const [item] = waiting;
-    const { terminal, askId, questions: [question, ...others] } = item;
-    if (others.length > 0 || question.multiSelect === true) return `not answered: the marker question of ${key} is asked with other choices; answer in the job's tab`;
-    const answers = { [menuQuestionKey(item, question)]: { choices: [MARKER_REMOVED] } };
-    await answerMenu({ home, terminal, askId, payload: JSON.stringify({ format: 1, askId, by: 'panel', answers }), covers: undefined, shown: undefined });
-    return `answered ${terminal}/${askId}`;
+    const { questions: [question, ...others] } = item;
+    if (others.length > 0 || question.multiSelect === true) return { cause: `the marker question of ${key} is asked with other choices; answer in the job's tab` };
+    if (release !== undefined) {
+      const { version, question: drawn } = release;
+      if (drawn !== undefined && (item.terminal !== drawn.terminal || item.askId !== drawn.askId)) {
+        return { cause: `the marker question of ${key} is not the one the panel drew: refresh the queue` };
+      }
+      if (item.versionUnread !== undefined) return { cause: `the version the marker question of ${key} asks about could not be read; answer in the job's tab` };
+      // A drawn question that records no version passes: the panel drew it beside this one.
+      if (item.version === undefined ? drawn === undefined : !isDeepStrictEqual(item.version, version)) {
+        return { cause: `the marker question of ${key} does not ask about the version the panel drew: refresh the queue` };
+      }
+    }
+    return { item };
   } catch (error) {
-    return `not answered: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`;
+    return { cause: oneLine(/** @type {NodeJS.ErrnoException} */ (error).message) };
   }
 }
 
@@ -2353,6 +2422,8 @@ const MENUS_TERMINALS_UNREAD = `Waiting menus: ${TERMINALS_UNREAD}, so pending q
 // The marker question's releasing choice, which Show me first off answers; OWNER_ONLY_LABELS mirrors owner-menu.mjs's list
 // word for word, so it keeps its own copy.
 const MARKER_REMOVED = 'I removed the marker';
+// How `wakeJob` opens its line where a job that may wait was not told.
+const NOT_ANSWERED = 'not answered: ';
 const HELD_MENU_TIE = 'another ask has the same timestamp as the question; answer in the original tab';
 const MENU_LABELS = { permission: ['Allow once', 'Deny'], plan: ['Approve plan', 'Keep planning'] };
 const CREDENTIALS = [
@@ -3717,7 +3788,8 @@ const COMMANDS = {
   move: ({ home, operands: [key, move, version, place] }) => moveCard({ home, key, move, version, place }),
   report: ({ home, operands: [key] }) => report({ home, key }),
   proof: ({ home, operands: [key, head, identity] }) => proof({ home, key, head, identity }),
-  'show-first': ({ home, operands: [key, state, terminals] }) => markCard({ home, key, state, terminals }),
+  'show-first': ({ home, operands: [key, state, terminals, head, identity, terminal, askId] }) => markCard({ home, key, state, terminals,
+    ...(head !== undefined && { release: { version: { head, identity }, ...(terminal !== undefined && { question: { terminal, askId } }) } }) }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload, covers, shown] }) => answerMenu({
     home, terminal, askId, payload, covers: covers?.slice(COVERS_FLAG.length), shown: shown?.slice(SHOWN_FLAG.length) }),
@@ -3737,13 +3809,24 @@ const sentChanges = (changes, keys) => changes.map((change) => (CHANGE.test(chan
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
 
+// Whether `operands` are what `show-first <key> off` takes: the terminal list, then a whole version or none, then a whole
+// question, only after a version, or none.
+/** @param {string[]} operands */
+function isReleaseOperands([terminals, head, identity, terminal, askId, ...extra]) {
+  if (terminals === undefined || terminals.startsWith('-') || extra.length > 0) return false;
+  if (head === undefined) return true;
+  if (!COMMIT_OPERAND.test(head) || !PROOF_IDENTITY.test(identity ?? '')) return false;
+  return terminal === undefined || (MENU_TERMINAL.test(terminal) && !terminal.startsWith('-') && MENU_ASK_ID.test(askId ?? ''));
+}
+
 // What each command takes before `--home <dir>`: `refresh` and `menus` an optional terminal list; `act` a key, a
 // panel action, a version of 64 lowercase hex and an optional reply, which for a `pick` is its proposal number and
 // required; `undo` a `<repository>#<card>` key, an action
 // that can be taken back and a non-empty record; `move` a `<repository>#<card>` key, a Board move, a version of
 // 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64
 // lowercase hex; `proof` a `<repository>#<card>` key, a head of 40 lowercase hex and one or more such ids joined by
-// commas; `show-first` a `<repository>#<card>` key and `on`, or `off` and the terminal list; `clear-digest` nothing;
+// commas; `show-first` a `<repository>#<card>` key and `on`, or `off` and the terminal list, after it optionally a head and
+// identity as `proof` takes them and after those optionally a terminal name and a 32-hex ask id; `clear-digest` nothing;
 // `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id, `--answer` with the answer record as JSON, optionally `--covers=<line>` and after it optionally one
 // last `--shown=<question>`; `notify` only an optional `--initialize`;
@@ -3770,7 +3853,7 @@ const OPERANDS = {
   proof: ([key, head, identity, ...extra]) => CARD_KEY.test(key ?? '') && COMMIT_OPERAND.test(head ?? '')
     && PROOF_IDENTITY.test(identity ?? '') && extra.length === 0,
   'show-first': ([key, state, ...extra]) => CARD_KEY.test(key ?? '') && SHOW_FIRST_STATES.includes(state)
-    && (state === 'off' ? extra.length === 1 && !extra[0].startsWith('-') : extra.length === 0),
+    && (state === 'off' ? isReleaseOperands(extra) : extra.length === 0),
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload)

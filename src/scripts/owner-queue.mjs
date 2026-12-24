@@ -26,7 +26,7 @@
 //   node scripts/owner-queue.mjs relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
-//   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=<deferral|testing-gaps> --shown=<question text>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
@@ -40,7 +40,9 @@
 // sends the queue panel answer line to the one receptive coordinator terminal with `hc send`. `undo` takes that record and writes the action's inverse only where the card is
 // still as the action left it. `move` writes the move only where the board read again still holds card <n> at the
 // version <v> the board section drew and the move fits it. `show-first` writes the marker only where the board read again
-// holds card <n> in a column it applies to and the marker is not in that state already. `approve-deferral` writes the
+// holds card <n> in a column it applies to and the marker is not in that state already. With `--head` and `--identity`,
+// which only `off` takes and only together, it removes the marker only where card <n>'s merge and its job's worktree are at
+// that version, as `proof` names one, and adds it back where the job moved during the write. `approve-deferral` writes the
 // fabraik/owner-deferral commit status on <head>, naming pull request <url> as its target, only where the one open pull
 // request from job/<n> is on main at <head> with that URL and no auto-merge request or merge-queue entry, it and the
 // saved write-up at <head> in the job worktree git registers on job/<n> pass the shared approval readiness, its body's
@@ -62,7 +64,9 @@
 // Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or
 // approved the deferral. 1: it could not, or `act`, `relay`, `undo`, `move`, `show-first`, `approve-deferral`,
 // `prepare-approval` or `proof` refused (the reason is one line on stderr). `prepare-approval` exits 0 on ready-to-ask,
-// 3 on already-approved and 4 on repair-required. 2: any other argument shape, refused before any read with the usage
+// 3 on already-approved and 4 on repair-required. A `show-first` naming a version exits 7 where the job moved during the
+// write and the marker could not be put back, so it is off, and 8 where a label call failed and the marker is not known;
+// once it has tried the removal, its exit 1 means only that the marker was put back. 2: any other argument shape, refused before any read with the usage
 // line, `report`'s, `prepare-approval`'s and `proof`'s own for their shapes and the reads' own for a shape that opens
 // with an option. The queue panel the Herdr add-on installs runs this command in each repository it lists. The
 // environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
@@ -86,7 +90,7 @@ import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 import { verifyWorkflowSnapshot, workflowRoots } from './lib/workflow-pin.mjs';
 
-const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
+const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
 // The pair naming a Home's enrolled project, which the reads, `report`, `proof` and every write verb take.
 const ENROLLED_OPTIONS = { project: { type: 'string' }, clone: { type: 'string' } };
 const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' }, ...ENROLLED_OPTIONS };
@@ -101,7 +105,7 @@ const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=
 const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collect notification evidence) or omit (skip it)';
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
-const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
+const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, head: { type: 'string' }, identity: { type: 'string' }, ...ENROLLED_OPTIONS };
 const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, kind: { type: 'string' }, shown: { type: 'string' }, ...ENROLLED_OPTIONS };
 const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
 const PREPARE_APPROVAL_OPTIONS = { card: { type: 'string' }, kind: { type: 'string' }, ...ENROLLED_OPTIONS };
@@ -109,6 +113,8 @@ const PROOF_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, iden
 const APPROVAL_KINDS = ['deferral', 'testing-gaps', 'settings'];
 // The exit code of each `prepare-approval` verdict.
 const PREPARED_EXITS = { 'ready-to-ask': 0, 'already-approved': 3, 'repair-required': 4 };
+// The exit code and the stderr words of each end of a `show-first` naming a version that did not finish.
+const UNFINISHED_RELEASES = { 'left off': { code: 7, words: 'left off' }, unknown: { code: 8, words: 'not confirmed' } };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const HEAD = /^[0-9a-f]{40}$/;
@@ -181,14 +187,17 @@ function readMove(args) {
   return withEnrolled(values, { card: Number(card), move, version, ...(to === undefined ? {} : { to: Number(to) }) });
 }
 
-// The `show-first` request, or null for any other shape: a positive card number, a marker state and optionally one
-// enrolled project, with no other option or operand.
+// The `show-first` request, or null for any other shape: a positive card number, a marker state, for `off` optionally a
+// version, its head of 40 lowercase hex and its identity as `proof` takes it, never one alone, and optionally one enrolled
+// project, with no other option or operand.
 function readShowFirst(args) {
   const values = strictValues(args, SHOW_FIRST_OPTIONS);
   if (values === null) return null;
-  const { card, state } = values;
+  const { card, state, head, identity } = values;
   if (!CARD.test(card ?? '') || !SHOW_FIRST_STATES.includes(state ?? '')) return null;
-  return withEnrolled(values, { card: Number(card), state });
+  if (head === undefined && identity === undefined) return withEnrolled(values, { card: Number(card), state });
+  if (state !== 'off' || !HEAD.test(head ?? '') || !IDENTITY.test(identity ?? '')) return null;
+  return withEnrolled(values, { card: Number(card), state, head, identity });
 }
 
 // The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex, a
@@ -393,7 +402,15 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     }
     if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
     else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (fields), output });
-    else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields), output });
+    else if (verb === 'show-first') {
+      const marking = /** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields);
+      const end = markShowFirst({ ...readers, ...marking, output });
+      if (end !== undefined) {
+        const { code, words } = UNFINISHED_RELEASES[end];
+        output.error(`owner-queue: card ${marking.card}: show-me-first ${words}`);
+        return code;
+      }
+    }
     else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (fields), output });
     return 0;
   } catch (error) {
