@@ -250,10 +250,12 @@ exec "${commandPath('grep')}" "$@"
  * Naming `options.main` swaps the fake git for the real one over a real repository, and `options.tar === false`
  * leaves `tar` off the hook's PATH. `options.lfs` says what the hook finds of
  * Git LFS: `'installed'` or `'absent'` through the `git` of `lfsWrappers`, `'real'` the installed `git-lfs`.
- * `options.timeout` limits each hook run in milliseconds, in place of `COMMAND_LIMIT_MS`.
+ * `options.timeout` limits each hook run and each git command `record` starts in milliseconds, in place of
+ * `COMMAND_LIMIT_MS`.
  */
 function withFixture(options, fn) {
   const scratch = mkdtempSync(join(tmpdir(), 'workflow-prepush-'));
+  const remove = () => rmSync(scratch, { recursive: true, force: true });
   try {
     const repo = join(scratch, 'repo lane');
     const cwd = join(repo, 'nested');
@@ -354,17 +356,35 @@ esac
     // What the hook left behind in its temporary directory.
     const leftovers = () => readdirSync(temporary);
     const record = (command, status = 0) => {
+      // run-log catches a throw from `spawnSync` and reports only an exit code or an unknown fingerprint.
+      let failure;
       const result = runLog(['synthetic command outcome', '--', ...command], {
         cwd: repo, env: { ...withoutHostNpm(process.env), ...isolation }, output: { log() {}, error() {} },
-        spawnSync: (file, args, options) => file === 'git' ? fixtureCommand(file, args, options) : { status },
+        spawnSync: (file, args, spawnOptions) => {
+          if (file !== 'git') return { status };
+          if (failure) throw failure;
+          try {
+            return fixtureCommand(file, args, { ...spawnOptions, timeout: options.timeout });
+          } catch (error) {
+            failure = error;
+            throw error;
+          }
+        },
       });
+      if (failure) throw failure;
       assert.equal(result.exitCode, status);
       writeFileSync(calls, '');
     };
     fn({ ...repository, record, leftovers, recorded, nativeRoot: repo, run });
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+  } catch (error) {
+    try {
+      remove();
+    } catch (cause) {
+      /** @type {Error} */ (error).cause = cause;
+    }
+    throw error;
   }
+  remove();
 }
 
 function output(result) {
