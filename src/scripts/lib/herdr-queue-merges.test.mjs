@@ -743,7 +743,7 @@ test("the side sheet's head wraps a long project name, its reference and its tim
   const CUTS = ['truncate', 'text_ellipsis', 'line_clamp', 'whitespace_nowrap', 'overflow_hidden', 'overflow_x_hidden', 'overflow_y_hidden'];
   const FIXED = ['h', 'max_h', 'size'];
   const mockup = MOCKUP.graphite;
-  const machine = 'the studio machine beside the long shelf of older computers';
+  const machine = 'studio-machine-beside-the-long-shelf-of-older-computers';
   const [merge] = MERGES;
   const waiting = (folder, fields) => ({ ...panelCache([queueItem('merge', 10327, { repository: `/repos/${folder}`, key: `/repos/${folder}#10327`, ...fields })]),
     boards: [floorBoard(folder, { cards: [floorCard(10327, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })] })] });
