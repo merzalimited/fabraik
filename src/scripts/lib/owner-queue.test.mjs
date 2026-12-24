@@ -3329,14 +3329,26 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     return answered;
   };
   // A git call after the removal that never answers, named by the words its command starts with, after any `-C <folder>`:
-  // a call with a time limit is stopped by it at once, and one without would have hung. `rev-parse` is named with `HEAD`,
-  // the head read, since the worktree registration reads before it use the same subcommand.
+  // a call with a time limit is stopped by it at once, and one without would have hung. Card #414, claim K5: only a limit
+  // of exactly 30000 milliseconds is the release check's. `rev-parse` is named with `HEAD`, the head read, since the
+  // worktree registration reads before it use the same subcommand.
   const stalls = (...command) => ({ args, options, writes, next }, scene, note) => {
     const words = args[0] === '-C' ? args.slice(2) : args;
     if (!writes.includes('remove') || !command.every((word, at) => words[at] === word)) return next();
     const limited = Number.isFinite(options.timeout) && /** @type {number} */ (options.timeout) > 0;
-    note.noted = limited ? 'stopped by its time limit' : 'would have hung';
+    const other = limited ? 'another time limit' : 'would have hung';
+    note.noted = options.timeout === 30000 ? 'stopped by its time limit' : other;
     throw Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  };
+  // Card #414, claim K1: the write-up changes after the check after the removal has hashed it, just before that check
+  // reads the head.
+  const writeUpChangedBeforeHead = ({ args, writes, next }, { moves }, note) => {
+    const words = args[0] === '-C' ? args.slice(2) : args;
+    if (!note.noted && writes.includes('remove') && words[0] === 'rev-parse' && words[1] === 'HEAD') {
+      moves.writeUp();
+      note.noted = 'changed before the head read after the removal';
+    }
+    return next();
   };
   // The released write-up is saved again at the queue read's last git call, after it has judged the card.
   const restoredAfterQueueRead = ({ args, next }, { moves, released }, note) => {
@@ -3380,6 +3392,8 @@ test('ANTI-REGRESSION: a version-fenced show-first off writes nothing where the 
     { row: 'the worktree list after the removal never answered', git: stalls('worktree', 'list'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
     { row: 'the hash of the saved files after the removal never answered', git: stalls('hash-object'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
     { row: 'the head read after the removal never answered', git: stalls('rev-parse', 'HEAD'), noted: 'stopped by its time limit', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
+    // new behaviour: card #414 claim K1
+    { row: 'the write-up changed after the check hashed it, before its head read', git: writeUpChangedBeforeHead, noted: 'changed before the head read after the removal', code: 1, writes: RESTORED, reads: 0, last: PUT_BACK, labels: ON },
     // existing behaviour: card #414 claim 4.5
     { row: 'the queue read found no write-up and the worktree is at the released version by the check', before: 'gone', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },
     { row: 'the queue read found another write-up and the worktree is at the released version by the check', before: 'writeUp', git: restoredAfterQueueRead, noted: 'at the released version after the queue judged the card', code: 1, writes: [], reads: 0, last: REFUSED, labels: ON },

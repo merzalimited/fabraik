@@ -422,6 +422,38 @@ if (process.argv.at(-1) === 'claude') {
     { cwd: repository, args: ['open'], input: '' },
   ], 'each allowed press starts one opener with fixed arguments, and refusals start none');
 
+  // Card #414, claim K3: the route is checked at the press. A Home whose roster enrolls a listed repository takes that
+  // project's Coordinator, a Home opens its own, and a repository under an unread Home's `projects/` opens none.
+  const owningHome = join(scratch, 'Home');
+  const enrolledClone = join(owningHome, 'projects', 'enrolled');
+  const unreadHome = join(scratch, 'Unread Home');
+  const heldClone = join(unreadHome, 'projects', 'held');
+  for (const root of [owningHome, enrolledClone, unreadHome, heldClone]) mkdirSync(join(root, 'scripts'), { recursive: true });
+  for (const root of [owningHome, enrolledClone, heldClone]) writeFileSync(join(root, 'scripts', 'coordinator.mjs'), stub);
+  const roster = { format: 1, projects: [{ name: 'enrolled', path: enrolledClone }] };
+  for (const [root, reader] of [[owningHome, `process.stdout.write(${JSON.stringify(JSON.stringify(roster))});\n`],
+    [unreadHome, "process.stderr.write('owner-queue: roster exploded\\n');\nprocess.exitCode = 1;\n"]]) {
+    mkdirSync(join(root, '.agents'));
+    writeFileSync(join(root, '.agents', 'home-projects.json'), '{"projects":[]}');
+    writeFileSync(join(root, 'scripts', 'owner-queue.mjs'), reader);
+  }
+  const { home: routedHome } = releasedHome(t, [owningHome, enrolledClone, unreadHome, heldClone]);
+  const openRouted = (root) => spawnSync(process.execPath, [QUEUE, 'open-coordinator', root, 'codex', '--home', routedHome], {
+    encoding: 'utf8', timeout: 30_000,
+  });
+  const openedSince = () => readFileSync(record, 'utf8').trim().split('\n').slice(4).map((line) => JSON.parse(line).cwd);
+  const enrolled = openRouted(enrolledClone);
+  assert.equal(enrolled.status, 1, `an enrolled clone is refused: ${enrolled.stdout}${enrolled.stderr}`);
+  assert.ok(enrolled.stderr.includes("This project is now run from its Home. Refresh the queue, then open the Home's Coordinator."),
+    enrolled.stderr);
+  assert.deepEqual(openedSince(), [], 'the enrolled clone starts no opener');
+  const itself = openRouted(owningHome);
+  assert.equal(itself.status, 0, itself.stdout + itself.stderr);
+  const held = openRouted(heldClone);
+  assert.equal(held.status, 1, `a repository under an unread Home is refused: ${held.stdout}${held.stderr}`);
+  assert.match(held.stderr, /not read, as its Home's project roster could not be read: the queue reader failed: owner-queue: roster exploded/);
+  assert.deepEqual(openedSince(), [owningHome], 'only the Home that opens itself starts an opener');
+
   const { home: panelHome, cache: panelCacheRead } = releasedHome(t, [repository]);
   // The Board's Coordinator controls are opened first, so they are drawn.
   const expandedScene = async (/** @type {object} */ cache, /** @type {Exec} */ execResult = OK) => openCoordinatorControls(await boardScene(repository, cache, execResult));

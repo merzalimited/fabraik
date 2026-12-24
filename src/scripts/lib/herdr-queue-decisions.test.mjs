@@ -1411,6 +1411,40 @@ test("an answer box's outline is muted on a background fill, so its edge passes 
   }
 });
 
+// new behaviour: card #414 claim K6. `border` is under the 3:1 non-text contrast of WCAG 1.4.11, so an outlined control of
+// the Decisions view rests in `muted`. The Inbox keeps `border`.
+test('every outlined answer control and Clear in Decisions rests in a muted outline and takes foreground on focus', async () => {
+  const suggested = queueItem('suggested', 9);
+  const merge = queueItem('merge', 5);
+  const retro = retroItem();
+  const menu = waitingMenu(2, { card: '7', questions: [COLOUR_QUESTION] });
+  const host = await itemScene([suggested, merge, retro, menu, digestEntry],
+    (_program, args) => (args[1] === 'act' ? { code: 0, stdout: '{"r":5}\n', stderr: '' } : OK));
+  const outline = (button) => [lastCall(button, 'border_color'),
+    declared(button).findLast(([name]) => name === 'border_color')?.[1][0]];
+  const observed = [];
+  for (const [item, name] of /** @type {const} */ ([[suggested, 'Reject'], [merge, 'Put aside'], [menu, 'Blue'],
+    [retro, 'Make proposal 1 a card'], [retro, 'Close retro']])) {
+    await selectCard(host, item.key);
+    observed.push([name, ...outline(buttonOf(host.render(), item.key, name))]);
+  }
+  observed.push(['Clear (c)', ...outline(named(host.render(), 'Clear (c)'))]);
+  await selectCard(host, merge.key);
+  await host.click(buttonOf(host.render(), merge.key, 'Put aside'));
+  await openHandled(host);
+  const undo = undoOf(host.render(), 5);
+  assert.ok(undo, 'the receipt offers Undo');
+  observed.push(['Undo', ...outline(undo)]);
+  const permission = waitingMenu(1, { ...PERMISSION, whole: true });
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [permission], problems: [] }) });
+  observed.push(['Deny in the Inbox', ...outline(buttonOf(inbox.render(), permission.key, 'Deny'))]);
+  assert.deepEqual(observed, [
+    ...['Reject', 'Put aside', 'Blue', 'Make proposal 1 a card', 'Close retro', 'Clear (c)', 'Undo']
+      .map((name) => [name, 'muted', 'foreground']),
+    ['Deny in the Inbox', 'border', 'foreground'],
+  ]);
+});
+
 // new behaviour: a Needs you card sets its own text size of 12.5, which its outlined answers, answer box and problem line and
 // a compact card's outlined Open inherit; the solid main answer keeps its own 13 (prototype: .btn-sec 12, .input-box 12.5,
 // .btn-solid 12.5; the plan picks one card size of 12.5).
@@ -4081,6 +4115,9 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
       words: 'The version this question asks about was not read: the job mark is unreadable' },
     { why: 'a merge from an older reader', merge: markedMerge(), board: {}, words: OLD_READER_LINE },
     { why: 'a question from an older reader', merge: markedMerge(), question: jobMarker(), board: {}, words: OLD_READER_LINE },
+    // card #414, claim K2 (new behaviour): a complete merge whose decision card is blank shows nothing to release.
+    { why: 'a complete merge with a blank decision card', merge: markedMerge({ decisionCard: '   ' }),
+      words: 'Release needs the saved proof of this version: its decision card is empty' },
   ];
   for (const { why, merge, question, board, words } of rows) {
     const host = await openedAt(releaseCache([merge, ...(question ? [question] : [])], board), question?.key ?? merge.key);
@@ -4168,7 +4205,8 @@ test('a release that left the marker off without telling its job stays a deliver
   assert.equal(failureCards(retried.render()).length, 0, 'and its card');
 
   // card #414, slice 7 repair, T2 (new behaviour): Open job tab goes to the terminal Herdr ties to the failure's card, else
-  // to the saved one unless Herdr ties that one to another card, and never anywhere else.
+  // to the saved one unless Herdr ties that one to another card, and never anywhere else. Card #414, claim K4: it never
+  // goes to a terminal whose folder lies in the worktree of more than one card.
   const NO_TAB = 'No open tab of this job was found';
   const tabRows = [
     { why: 'a saved terminal no card holds', saved: 't1', folders: {}, to: 't1' },
@@ -4176,10 +4214,13 @@ test('a release that left the marker off without telling its job stays a deliver
     { why: 'a tied terminal that is not the saved one', saved: 't1', folders: { t2: '/jobs/a-5' }, to: 't2' },
     { why: "a saved terminal another project's card holds", saved: 't1', folders: { t1: '/jobs/b-6' }, to: null },
     { why: "a saved terminal that is another card's second agent", saved: 't2', folders: { t1: '/jobs/b-6', t2: '/jobs/b-6' }, to: null },
+    // card #414, claim K4 (new behaviour): project b's card names the failure's own worktree.
+    { why: 'a saved terminal in a worktree two cards name', saved: 't1', folders: { t1: '/jobs/a-5' }, other: '/jobs/a-5', to: null },
+    { why: 'another terminal in a worktree two cards name', saved: 't1', folders: { t2: '/jobs/a-5' }, other: '/jobs/a-5', to: null },
   ];
-  for (const { why, saved, folders, to } of tabRows) {
+  for (const { why, saved, folders, other = '/jobs/b-6', to } of tabRows) {
     const cache = releaseCache([markedMerge()], { releases: true }, { worktree: '/jobs/a-5' });
-    cache.boards.push(boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: '/jobs/b-6' })], { moves: true, places: true }));
+    cache.boards.push(boardOf('b', [boardCard(6, 'b6', 'In review', 1, { worktree: other })], { moves: true, places: true }));
     const host = await openedDecisions(cache, OK, { [FAILURES_STORE]: failureRecord(NOT_TOLD,
       { at: new Date().toISOString(), terminal: saved }) });
     host.agentList = [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'working', 2)];
@@ -4378,7 +4419,7 @@ test('the reading column shows what changed, why it waited, the recommendation a
   const REASON = 'check; sign-off';
   const ADVICE = 'Release it after the screenshots.';
   const [FIRST, SECOND] = ['The opening paragraph.', 'The closing paragraph.'];
-  /** @type {{ why: string, fields: { changed?: unknown, rest?: string, reason?: string, recommendation?: string, decisionCard?: string }, order: string[], once: string[], absent: string[], question?: ReturnType<typeof jobMarker> }[]} */
+  /** @type {{ why: string, fields: { changed?: unknown, rest?: unknown, reason?: string, recommendation?: string, decisionCard?: string }, order: string[], once: string[], absent: string[], question?: ReturnType<typeof jobMarker> }[]} */
   const rows = [
     { why: 'a whole card', fields: { changed: CHANGED_TEXT, rest: REST_TEXT, reason: REASON, recommendation: ADVICE },
       order: ['What changed', CHANGED_TEXT, 'Why it waited', REASON, 'Recommendation', ADVICE, 'Rest of the decision card', REST_TEXT],
@@ -4398,6 +4439,18 @@ test('the reading column shows what changed, why it waited, the recommendation a
     ['a text change and no rest', CHANGED_TEXT],
   ])) {
     rows.push({ why, fields: { changed, reason: REASON, recommendation: ADVICE, decisionCard: `${CHANGED_TEXT}\n\n${SECOND}` },
+      order: ['Decision card', CHANGED_TEXT, SECOND, 'Why it waited', REASON, 'Recommendation', ADVICE],
+      once: [CHANGED_TEXT, SECOND], absent: ['What changed', 'Rest of the decision card'] });
+  }
+  // card #414, claim K2 (new behaviour): a `rest` or a `changed` that is there and unusable cannot split the card either,
+  // so the whole decision card is drawn once.
+  for (const [why, parts] of /** @type {const} */ ([
+    ['a text change and a null rest', { changed: CHANGED_TEXT, rest: null }],
+    ['a text change and a number for a rest', { changed: CHANGED_TEXT, rest: 7 }],
+    ['a null change and a text rest', { changed: null, rest: SECOND }],
+    ['a number for a change and a text rest', { changed: 7, rest: SECOND }],
+  ])) {
+    rows.push({ why, fields: { ...parts, reason: REASON, recommendation: ADVICE, decisionCard: `${CHANGED_TEXT}\n\n${SECOND}` },
       order: ['Decision card', CHANGED_TEXT, SECOND, 'Why it waited', REASON, 'Recommendation', ADVICE],
       once: [CHANGED_TEXT, SECOND], absent: ['What changed', 'Rest of the decision card'] });
   }
