@@ -1745,8 +1745,9 @@ async function screenshotOf(alt, src, fetch) {
 
 /**
  * The report of merge commit `sha` (40 or 64 lowercase hex): `{ format, sha, direct: true }` where no pull request
- * merged into the default branch as `sha`, else `{ format, sha, pull, card, changed, checks, noScreen, outcome, level?,
- * waiting?, holds?, cause?, screenshots }`. Writes nothing. Reads the pull request through GitHub GraphQL in the board
+ * merged into the default branch as `sha`, else `{ format, sha, pull, card, changed, checks, receipts, noScreen, outcome,
+ * level?, waiting?, holds?, cause?, screenshots }`, `receipts` being the pull request text's Test receipts block as
+ * `testReceipts` gives it. Writes nothing. Reads the pull request through GitHub GraphQL in the board
  * repository, or `repositoryName` where a Home gives an enrolled project's, with `executor`, its card through readCard, the settings file at the merge's
  * first parent through `run(args)` (git) and the card's label history through `executor` only where no waiting record
  * answers, and each screenshot through `fetch`. A pull request read that fails rejects with its cause; every other part
@@ -1773,6 +1774,7 @@ export async function report({ sha, executor, run, fetch, repositoryName }) {
     card: read.card,
     changed: decision === null ? noCard : changedOf(decision, `pull request #${pull.number}`).changed,
     checks: decision === null ? noCard : checksOf(decision, pull.number),
+    receipts: testReceipts(pull.body),
     noScreen,
     ...mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled: repositoryName !== undefined }),
     screenshots: await Promise.all(alts.map((alt) => screenshotOf(alt, sources.get(alt), fetch))),

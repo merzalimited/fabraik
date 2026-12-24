@@ -978,6 +978,72 @@ function diffRuns(text) {
 }
 const thousands = (count) => String(count).replace(/\B(?=(\d{3})+$)/g, ",");
 const evidence = (text) => div().font_family(monoFace()).text_size(11.5).child(text);
+// How much of a proof part the reader cut is shown.
+const cutLine = ({ shown, lines }) => `First ${thousands(shown)} of ${thousands(lines)} lines shown.`;
+
+const RECEIPT_START = /^- \d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
+const RECEIPT_LINE = /^- \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| (.*) \| `([^`]*)` \| (exit -?\d+|spawn failed \([^)]*\)|killed by [A-Z0-9]+|timed out after [1-9]\d{0,5}s) \| completed=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z \| elapsedMs=([0-9]+(?:\.[0-9]+)?(?:e[+-]?\d+)?) \| rerunReason=`([^`]*)` \| (?:temp=[A-Za-z0-9_-]+ \| )?(?:tests=(unread|`[A-Za-z0-9\-_.!~*'()":,[\]%]*`) \| )?scope=root \| head=\S+ tree=\S+ diff=\S+$/;
+// One receipt line's label, command and outcome, or null where it does not decode.
+function receiptRow(line) {
+  const receipt = RECEIPT_LINE.exec(line);
+  if (receipt === null) return null;
+  const [, label, list, outcome, elapsed, rerun, tests] = receipt;
+  try {
+    const command = JSON.parse(list);
+    const reason = JSON.parse(rerun);
+    if (!Array.isArray(command) || command.length === 0 || !command.every(isText) || !(reason === null || isText(reason))
+      || !Number.isFinite(Number(elapsed)) || (outcome.startsWith("timed out") && tests !== "unread")) return null;
+    if (tests?.startsWith("`")) {
+      // Every character the pattern takes here is one byte.
+      if (tests.length > 8192) return null;
+      JSON.parse(decodeURIComponent(tests.slice(1, -1)));
+    }
+    return { label, command: command.join(" "), outcome };
+  } catch {
+    return null;
+  }
+}
+// The receipt lines of `text`, those beginning with a bullet and a date and time: `rows`, each one's label, command and
+// outcome, and `unread`, the count that do not decode. A twin of run-receipt.mjs's `parseReceipt`, which a panel cannot
+// import, with one limit: it does not judge the shape or the counts of a decoded `tests` summary, which no sheet draws.
+function receiptRows(text) {
+  const read = text.split("\n").filter((line) => RECEIPT_START.test(line)).map(receiptRow);
+  const rows = read.filter((row) => row !== null);
+  return { rows, unread: read.length - rows.length };
+}
+
+// A receipt's label with its recorded outcome as a badge at the right, over its command, of which three 17 px lines at most
+// are drawn and the whole is in the tooltip. Only `exit 0` takes the done role.
+function receiptPart(t, { label, command, outcome }) {
+  const badge = outcome === "exit 0" ? roleChip(t, t.done, outcome, false, true) : chipBox(true).text_color(t.muted).child(outcome);
+  return v_flex().flex_none().w_full().min_w(0).gap(4)
+    .child(h_flex().w_full().items_start().justify_between().gap(8)
+      .child(mutedLine(t, label).flex_1().min_w(0).text_size(11)).child(badge.font_family(monoFace())))
+    .child(evidence(command).flex_none().w_full().min_w(0).line_height("17px").max_h(51).overflow_hidden().tooltip(command));
+}
+
+// The parts a `receipts` field draws, all as plain text: its rows, then what they leave unsaid, or why there are none.
+// The field is another repository's text, and a reader older than the field sends none.
+function receiptParts(t, receipts) {
+  const notRead = (cause) => [problemLine(t, `Test receipts not read: ${cause}`)];
+  if (receipts === undefined) return notRead("this project's queue reader predates them");
+  if (!isProofPart(receipts)) return notRead("the queue printed test receipts this panel cannot read");
+  if (receipts.unread === NO_RECEIPTS) return [mutedLine(t, "Test receipts not recorded")];
+  if (isUnreadField(receipts)) return notRead(receipts.unread);
+  const { rows, unread } = receiptRows(receipts.text);
+  return [
+    ...rows.map((row) => receiptPart(t, row)),
+    ...(rows.some(({ outcome }) => outcome !== "exit 0") ? [mutedLine(t, "A non-zero exit can be a test broken on purpose; the receipt does not say.")] : []),
+    ...(unread > 0 ? [problemLine(t, `${plural(unread, "receipt line")} not read`)] : []),
+    ...(rows.length + unread === 0 ? [mutedLine(t, "No command receipt in the saved test receipts")] : []),
+    ...(receipts.shown < receipts.lines ? [mutedLine(t, cutLine(receipts))] : []),
+  ];
+}
+
+// The Test results group: the check lines, or why they were not read, over the parts of the `receipts` field.
+const testResults = (t, checks, receipts) => sheetWell(t, [
+  ...(isUnreadField(checks) ? [problemLine(t, `Test results not read: ${checks.unread}`)] : [sheetHeading(t, "Test results"), ...checks.map(monoSpan)]),
+  ...receiptParts(t, receipts)]);
 
 // The one line a closed item shows under its title.
 function summary(item) {
@@ -4379,7 +4445,7 @@ export default class Queue extends View {
     const pulls = this.pullsOf(item);
     const linked = pulls !== null && pulls.safe && pulls.pulls.length > 0;
     return [
-      ...(part.shown < part.lines ? [["cut", mutedLine(t, `First ${thousands(part.shown)} of ${thousands(part.lines)} lines shown.${linked ? " Open the pull request for the rest." : ""}`).flex_none()]] : []),
+      ...(part.shown < part.lines ? [["cut", mutedLine(t, `${cutLine(part)}${linked ? " Open the pull request for the rest." : ""}`).flex_none()]] : []),
       [name, draw(part)],
     ];
   }
@@ -6256,7 +6322,7 @@ export default class Queue extends View {
     if (reading) return [facts, mutedLine(t, "Reading this merge's report")];
     if (failure !== undefined) return [facts, sheetWell(t, [problemLine(t, `Report not read: ${failure}`)])];
     if (report.direct) return [facts, mutedLine(t, "No report: this change went to main without a pull request.")];
-    const { pull, card, changed, checks, noScreen, outcome, screenshots } = report;
+    const { pull, card, changed, checks, receipts, noScreen, outcome, screenshots } = report;
     const openLink = this.sheetAction((url, cx) => cx.open_url(url));
     const group = (...children) => v_flex().gap(6).children(children);
     const notRead = (name, unread) => problemLine(t, `${name} not read: ${unread}`);
@@ -6287,11 +6353,11 @@ export default class Queue extends View {
       sheetWell(t, outcome === "unread" ? [notRead("Why it did not wait", report.cause)]
         : [sheetHeading(t, outcome === "waited" ? "Why it waited" : "Why it did not wait"), ...reasons[outcome]().map((line) => div().child(line))]),
       ...(noScreen
-        ? [sheetWell(t, [mutedLine(t, "No visual change"), ...(isUnreadField(checks) ? [notRead("Test results", checks.unread)]
-          : [sheetHeading(t, "Test results"), ...checks.map(monoSpan)])])]
+        ? [sheetWell(t, [mutedLine(t, "No visual change")])]
         : [sheetWell(t, screenshots.length === 0
           ? [notRead("Screenshots", "it shows no screenshot, and its Evidence section has no line saying no visual change")]
           : [v_flex().id(SHEET_SHOTS_ID).gap(8).on_size_change(({ width }, cx) => { if (width !== this.shotWidth) { this.shotWidth = width; cx.notify(); } }).children(screenshots.map(shot))])]),
+      testResults(t, checks, receipts),
     ];
   }
 
