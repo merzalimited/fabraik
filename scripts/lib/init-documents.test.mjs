@@ -267,7 +267,9 @@ test('the pack templates are exactly the five fixed packs, each a title, one Rul
 test('the TypeScript pack type-checks product source and the first-party test folders', () => {
   const blocks = collect(fromMarkdown(readFileSync(new URL('./init-packs/typescript.md', import.meta.url), 'utf8')), ['code']).filter((block) => block.lang === 'json');
   assert.equal(blocks.length, 1, 'init-packs/typescript.md holds one json block, its tsconfig.json');
-  assert.deepEqual(JSON.parse(blocks[0].value).include, ['src', 'tests', 'e2e', 'spec']);
+  const config = JSON.parse(blocks[0].value);
+  assert.deepEqual(config.include.toSorted(), ['e2e', 'spec', 'src', 'tests']);
+  assert.equal(config.exclude, undefined, 'an exclude could drop a folder include names');
 });
 
 test('the setup skill, the starter coding standards and the TypeScript and web interface packs name the same first-party test folders', () => {
