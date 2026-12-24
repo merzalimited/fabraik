@@ -2,9 +2,10 @@
 // scripts/owner-queue.mjs, the one route by which a queue panel answer writes to a card, the one by which a merge answer
 // reaches the coordinator (`relayAnswer`), the one by which its Undo
 // takes a put-aside, accepted or rejected card back, the one by which its board moves a card, the one by which it sets
-// or removes a card's show-me-first marker, and `report`, the read of one merge's report, which the function's own
-// comment describes. `collect` writes nothing. The board reads through board-read.mjs, waiting through `pause` (a real
-// wait unless given) before each retry, `run(args)` runs git with
+// or removes a card's show-me-first marker, `report`, the read of one merge's report, and `versionProof`, the read of one
+// job version's test receipts and diff, which each function's own comment describes. `collect` writes nothing. The
+// board reads through board-read.mjs, waiting through `pause` (a real wait unless given) before each retry, `run(args)`
+// runs git with
 // the repository root as its working folder, `readFile`, `listFolder` and `fileTime` (a file's modified time as an ISO
 // string) read the files a job saved, `hostname` is what `hostname` prints on this machine, and `login` is the GitHub
 // account `gh api user --jq .login` names (null where it cannot be read; `collect` reads it itself where it is not given, and `start` starts its reads ahead as `ghStart` does). `collect` reads
@@ -20,13 +21,17 @@
 // body's last line is a `Waiting version:` line, that line names that head and the saved files' identities. A card
 // failing a fact is still a merge item, naming the first fact that failed and the owner's next step. A complete merge item
 // carries `head` and `identity`, the version it was judged on as a waiting line names it, so a deliver menu offers its yes
-// only for the version its job asked about. A merge item carries `reason`, the wait reasons its saved write-up holds, then `on-screen` where fetched main's wait level is on-screen and
+// only for the version its job asked about. It also carries `recommendation`, `lookAt` and `pairs`, the write-up's
+// optional proof lines as `proofLines` reads them, and `changed` and `rest`, its decision card as `changedOf` splits it.
+// A merge item carries `reason`, the wait reasons its saved write-up holds, then `on-screen` where fetched main's wait level is on-screen and
 // the work is on screen, then `settings` where the head changes the settings file past Tier 2 against fetched main with
 // no owner approval at that head, then `show-me-first` where the card carries that label, in the order of `WAIT_REASONS`,
 // semicolon-joined, with `every card waits for you: waitForOwner is always` after them where the level is always; a
 // write-up the judge cannot read, or a settings change it cannot judge, is a merge item missing that fact, and a level or Home that cannot be read leaves every
 // merge item it governs missing it, so no merge is shown clear on a failed read. A question item
 // is a card with a comment beginning Needs owner:, whatever its column. Proposed titles fill the suggested category.
+// A merge item or question another machine holds, by its newest claim or its hold's Job sentence, carries `elsewhere`,
+// that machine's name.
 // The digest lists the last day's merges to origin/main, as the local clone last fetched it.
 //
 // A bad read is a problem with its cause. A source that cannot be read (the board, card details, wait level,
@@ -53,7 +58,9 @@
 // has `unread`, the cause, in place of `claim`, `waitsOn` and `outcome`. Without an `order` the board says
 // why in `orderUnread`, and `waitsOnUnread` names the unread worktree list, so a
 // card's wait is never shown where its source failed. A board that cannot be read is null, never an empty list; its
-// cause is in `sources`. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, and each card whose
+// cause is in `sources`. `collect`'s board also carries `pullsFrom`, the `<owner>/<name>` whose open pull requests it
+// read, and a card whose `job/<card>` branch there has any carries them as `pulls`, `number` and `draft`, lowest number
+// first. A list not read whole is named in `pullsUnread`, keeps what was read and is never a source. The board's `moves` and `places` are true, as `moveOnBoard` writes to it, `releases` is true, as `markShowFirst` takes a version, and each card whose
 // details were read carries a `version`, the sha256 of its number,
 // title, column, `order` and body, which a move must name so that it writes only for the card the panel drew.
 //
@@ -65,8 +72,9 @@
 
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -90,6 +98,7 @@ const IN_REVIEW = 'In review';
 const PROPOSED = 'Proposed: ';
 const CLOUD_RUNTIME = 'Claude Code cloud';
 const DECISION_CARD_OPEN = '<summary>Decision card</summary>';
+const TEST_RECEIPTS_OPEN = '<summary>Test receipts</summary>';
 const NO_WAITING_VERSION = 'its card names no waiting version matching its job\'s current version';
 const FINISH_OR_REOPEN = 'Finish any change request in chat, or reopen the job\'s session on this machine.';
 // The panel's actions; any other answer is the chat's.
@@ -183,16 +192,58 @@ function recordedVersion(number, cardBody) {
   return card === String(number) ? { head, identity } : undefined;
 }
 
+// The forms of the optional proof lines a write-up's Evidence may carry, and the most each records.
+const RECOMMENDATION_LINE = /^Recommendation:(.*)$/;
+const LOOK_AT_LINE = /^Look at:[ \t]*(screenshot-\d+)[ \t]*\|(.*)$/;
+const PAIR_LINE = /^Before and after:[ \t]*(screenshot-\d+)[ \t]*\|[ \t]*(screenshot-\d+)[ \t]*\|(.*)$/;
+const RECOMMENDATION_MAX = 600;
+const NOTE_MAX = 200;
+const LABEL_MAX = 80;
+const PAIRS_MAX = 10;
+
+// Whether `section`, a part of a write-up cut at its `## ` headings, is its Evidence section.
+const isEvidence = (section) => section.split(/\r?\n/, 1)[0].trim() === 'Evidence';
+
+// What the optional proof lines of the readable write-up `text` record of the saved `screenshots`, read only in its
+// Evidence section above the first collapsed block. A line repeated for its slot, empty, too long or naming no saved
+// screenshot, or a name two saved files share, records nothing, and more than PAIRS_MAX pair lines record no pair.
+function proofLines(text, screenshots) {
+  const evidence = text.split(/^## /m).find(isEvidence) ?? '';
+  const lines = evidence.split(/^[ \t]*<details\b/im)[0].split(/\r?\n/);
+  const matching = (form) => lines.map((line) => form.exec(line)).filter((match) => match !== null);
+  const unrepeated = (matches, slot) => matches.filter((match) => matches.filter((other) => slot(other) === slot(match)).length === 1);
+  const within = (value, max) => {
+    const words = value.trim();
+    return words !== '' && words.length <= max ? words : undefined;
+  };
+  const names = screenshots.map((name) => name.slice(0, name.lastIndexOf('.')).toLowerCase());
+  // The place of the one saved file a line names, or -1.
+  const placeOf = (shot) => (names.indexOf(shot) === names.lastIndexOf(shot) ? names.indexOf(shot) : -1);
+  const [recommended] = unrepeated(matching(RECOMMENDATION_LINE), () => '');
+  const recommendation = recommended && within(recommended[1], RECOMMENDATION_MAX);
+  const lookAt = names.map(() => null);
+  for (const [, shot, words] of unrepeated(matching(LOOK_AT_LINE), (match) => match[1])) {
+    const at = placeOf(shot);
+    if (at >= 0) lookAt[at] = within(words, NOTE_MAX) ?? null;
+  }
+  const paired = matching(PAIR_LINE);
+  const pairs = (paired.length > PAIRS_MAX ? [] : unrepeated(paired, (match) => `${match[1]} ${match[2]}`))
+    .map(([, before, after, words]) => ({ before: placeOf(before), after: placeOf(after), label: within(words, LABEL_MAX) }))
+    .filter(({ before, after, label }) => before >= 0 && after >= 0 && before !== after && label !== undefined);
+  return { ...recommendation !== undefined && { recommendation }, lookAt, pairs };
+}
+
 // The merge item for a waiting card, complete or naming the first fact of the batch review it fails, and the local
 // proof it was judged on: the job worktree's head and, once the saved write-up passed, the `git hash-object
 // --no-filters` identities of its body.md and then each screenshot in numeric order, comma-separated as a waiting line
-// names them. A complete item carries that proof as its `head` and `identity`.
+// names them. A complete item carries that proof as its `head` and `identity`. body.md is read again after it is hashed,
+// and the item is missing where it changed, so its decision is not shown under a later write-up's identity.
 function mergeItem({ number, title, labels, status }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository, repositoryName }) {
   const inReview = status === IN_REVIEW;
-  const item = { card: number, title, category: 'merge', ...inReview && { column: IN_REVIEW } };
+  const { machine, runtime } = newestClaim(comments);
+  const item = { card: number, title, category: 'merge', ...inReview && { column: IN_REVIEW }, ...heldElsewhere(machine, hostname) };
   const proof = {};
   const missing = (fact, next) => ({ item: { ...item, missing: { fact, next } }, proof });
-  const { machine, runtime } = newestClaim(comments);
   if (runtime === CLOUD_RUNTIME) return missing('it is claimed for a cloud build', 'Open its pull request.');
   if (machine !== hostname) return missing('its newest claim does not name this machine', 'Review it on the machine that built it.');
   const worktree = worktrees.get(`job/${number}`);
@@ -219,7 +270,8 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
     return missing(failedSettings(error).error, REOPEN);
   }
   const folder = join(worklog, `job_${number}-review-${head}`);
-  const saved = readIfPresent(readFile, join(folder, 'body.md'));
+  const bodyFile = join(folder, 'body.md');
+  const saved = readIfPresent(readFile, bodyFile);
   if (saved === null) return missing('no saved write-up for its worktree\'s head', REOPEN);
   const writeUp = saved.toString();
   // Comments go first: the template's own instructions say "no visual change" and name the Decision card.
@@ -228,11 +280,13 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
   if (card === null) return missing('its saved write-up has no decision card', REOPEN);
   const screenshots = listFolder(folder).filter((name) => SCREENSHOT.test(name)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   // Read as the guard reads it: a "no visual change" line quoted in a fenced code block is not the write-up saying it.
-  const noVisualChange = saysNoVisualChange(readable(writeUp));
+  const text = readable(writeUp);
+  const noVisualChange = saysNoVisualChange(text);
   let complete;
   if (noVisualChange) complete = { ...item, decisionCard: card, visual: 'none' };
   else if (screenshots.length === 0) return missing('its write-up has no screenshot and does not say no visual change', REOPEN);
   else complete = { ...item, decisionCard: card, screenshots: screenshots.map((name) => join(folder, name)) };
+  Object.assign(complete, proofLines(text, noVisualChange ? [] : screenshots), changedOf(card, `card #${number}`));
   const settings = fetchedSettings(worktree);
   const signOffFallback = settings.value && { greptile: settings.value.greptile, head };
   let reviewBody;
@@ -267,6 +321,7 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
   }
   const identity = run(['-C', worktree, 'hash-object', '--no-filters', '--', ...['body.md', ...screenshots].map((name) => join(folder, name))])
     .replace(/\n$/, '').split('\n').join(',');
+  if (!isDeepStrictEqual(readIfPresent(readFile, bodyFile), saved)) return missing('its saved write-up changed while it was read', 'Refresh the queue.');
   proof.identity = identity;
   // The head is compared as text: the line the run wrote names the head git printed.
   const waiting = typeof cardBody === 'string' && lastLine(cardBody).startsWith('Waiting version: ');
@@ -296,6 +351,10 @@ function holdingComputer(question, card) {
   const name = at === -1 || !line.endsWith('.') ? '' : line.slice(at + sentence.length, -1);
   return HOST_NAME.test(name) ? name : undefined;
 }
+
+// `elsewhere`, naming `machine`, only where it is a host name other than this machine's.
+const heldElsewhere = (machine, hostname) => (machine !== undefined && machine !== hostname && HOST_NAME.test(machine)
+  ? { elsewhere: machine } : {});
 
 // `text` with its credentials redacted, then cut to 2000 characters. Redacted whole before the cut, so the cut cannot
 // split a credential into a shape the redaction misses.
@@ -373,18 +432,23 @@ function showFirstOf({ number, labels }) {
 // item and its outcome, or null where the board could not be read. `details` is undefined where the details read failed
 // whole, `worktrees` where the worktree list could not be read, and `omission` is what a GitHub read that recovered
 // omitted cards said.
-function boardSection({ cards, details, unread, items, worktrees, sources, omission }) {
+function boardSection({ cards, details, unread, items, worktrees, sources, omission, pulls }) {
   const detailsError = sources.find((source) => source.name === 'details' && !source.ok)?.error;
   const ordered = omission === undefined;
   const placed = new Map();
   const section = {
     moves: true,
     places: true,
+    releases: true,
+    ...(pulls && { pullsFrom: pulls.from, ...(pulls.unread && { pullsUnread: pulls.unread }) }),
     cards: cards.map((card) => {
       const place = (placed.get(card.status) ?? 0) + 1;
       placed.set(card.status, place);
+      const own = pulls?.entries.filter((pull) => pull.headRefName === `job/${card.number}` && !pull.isCrossRepository)
+        .map(({ number, isDraft }) => ({ number, draft: isDraft })) ?? [];
       const entry = { card: card.number, title: card.title, column: card.status, ...(ordered ? { order: place } : {}), blockers: card.openBlockers,
         showFirst: showFirstOf(card),
+        ...(own.length > 0 ? { pulls: own } : {}),
         ...(worktrees === undefined ? {} : { worktree: worktrees.get(`job/${card.number}`) ?? null }) };
       if (details === undefined) return { ...entry, unread: detailsError };
       if (unread.includes(card)) return { ...entry, unread: unreadCause(details.get(card.number)) };
@@ -462,7 +526,7 @@ function notificationEvidence({ login, hostname, items, shown, executor, reposit
  * @typedef {{
  *   root: string, executor: import('./board-read.mjs').GhExecutor,
  *   pause?: (ms: number) => void,
- *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
+ *   run: (args: string[], options?: { timeout?: number }) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login?: string | null,
  *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string, notifications?: boolean,
  * }} QueueReaders
@@ -487,9 +551,10 @@ function readQueueBoard({ executor, pause, board: identity }, { opening, budget 
 
 // The queue document, each complete merge item's worktree head and saved-file identities, and the card facts
 // each item was drawn from, including its title and whether it is open, from the board phase `boarded` and the
-// `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them.
-/** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails }} read */
-function finishQueue({ root, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started }) {
+// `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them,
+// and `pulls` the open pull requests a caller read, which only the board section shows.
+/** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails, pulls?: { from: string } & ReturnType<typeof readOpenPulls> }} read */
+function finishQueue({ root, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started, pulls }) {
   const details = board === undefined ? undefined
     : attempt(sources, 'details', () => readDetails({ executor, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
@@ -544,7 +609,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     const item = { card: card.number, title: card.title };
     if (question !== undefined) {
       const heldOn = holdingComputer(question, card.number);
-      items.push({ ...item, category: 'question', question, ...(heldOn === undefined ? {} : { heldOn }) });
+      items.push({ ...item, category: 'question', question, ...(heldOn === undefined ? {} : { heldOn }), ...heldElsewhere(heldOn, hostname) });
     } else if (card.status === AWAITING_PUSH || (card.status === IN_REVIEW && showFirstOf(card) !== false)) {
       if (worktrees !== undefined) {
         const merge = mergeItem(card, details.get(card.number), context);
@@ -571,7 +636,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
     fetchedAt: merges?.fetchedAt ?? null,
     sources,
     items: items.map((item) => ({ ...item, version: itemVersion(item, { ...facts.get(item.card), login }) })),
-    board: board === undefined || problem !== null ? null : boardSection({ cards, details, unread, items, worktrees, sources, omission }),
+    board: board === undefined || problem !== null ? null : boardSection({ cards, details, unread, items, worktrees, sources, omission, pulls }),
     digest: merges?.digest ?? null,
     ...(notifications && { notifications: notificationEvidence({ login, hostname, items, shown, executor,
       repository: repositoryOf, sources }) }),
@@ -611,10 +676,62 @@ async function startAtMost(start, requests, limit) {
   return outcomes;
 }
 
+// The `<owner>/<name>` a pull request read names: `repositoryName` where a Home gives an enrolled project's.
+const namedRepository = (repositoryName) => repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+
+// The walk of a repository's open pull requests, oldest first, in the board reads' own paginated form.
+function openPullsRequest(repository) {
+  const [owner, name] = repository.split('/');
+  const query = `query($endCursor: String) { repository(owner:"${owner}", name:"${name}") { pullRequests(states:OPEN, first:100, after:$endCursor, orderBy:{field:CREATED_AT, direction:ASC}) { totalCount pageInfo { hasNextPage endCursor } nodes { number isDraft headRefName isCrossRepository } } } }`;
+  return ['api', 'graphql', '--paginate', '--slurp', '-f', `query=${query}`];
+}
+
+// The walk's well-formed entries, one per number, lowest first, and, where the list was not read whole, `unread`, the
+// first fixed cause that applies, never text from GitHub or the command.
+function readOpenPulls(outcome) {
+  let pages;
+  try {
+    pages = JSON.parse(outcome());
+  } catch {
+    pages = null;
+  }
+  if (!Array.isArray(pages) || pages.length === 0) return { entries: [], unread: 'the read failed' };
+  const entries = new Map();
+  const totals = new Set();
+  let count = 0;
+  let malformed = false;
+  let repeated = false;
+  for (const page of pages) {
+    if (page?.errors !== undefined) malformed = true;
+    const list = page?.data?.repository?.pullRequests;
+    if (!Number.isSafeInteger(list?.totalCount) || typeof list.pageInfo?.hasNextPage !== 'boolean' || !Array.isArray(list.nodes)) {
+      malformed = true;
+      continue;
+    }
+    totals.add(list.totalCount);
+    count += list.nodes.length;
+    for (const node of list.nodes) {
+      if (!Number.isSafeInteger(node?.number) || node.number <= 0 || typeof node.isDraft !== 'boolean'
+        || typeof node.headRefName !== 'string' || typeof node.isCrossRepository !== 'boolean') malformed = true;
+      else {
+        repeated ||= entries.has(node.number);
+        entries.set(node.number, node);
+      }
+    }
+  }
+  const moved = repeated || totals.size !== 1 || !totals.has(count)
+    || pages.at(-1)?.data?.repository?.pullRequests?.pageInfo?.hasNextPage === true;
+  let unread;
+  if (malformed) unread = 'GitHub reported an error, or a page or entry could not be read';
+  else if (moved) unread = 'GitHub\'s list changed or ended early while it was read';
+  return { entries: [...entries.values()].sort((a, b) => a.number - b.number), unread };
+}
+
 /**
  * The queue document. On GitHub the reads that need no reply of one another are started ahead through `start`, as
  * `ghStart` starts one, or through `executor` where none is given: the login, where `login` is not given, together with
- * the board's Done-filtered listing and open issue walk, then the card detail batches, DETAIL_READS_IN_FLIGHT at a time.
+ * the board's Done-filtered listing and open issue walk and the repository's open pull request walk, then the card detail
+ * batches, DETAIL_READS_IN_FLIGHT at a time.
  * The rest reads synchronously once they have settled, so no synchronous GitHub call runs while one is in flight.
  * Where `readers.notifications` is false the document carries no `notifications` field and no ownership evidence is read.
  * @param {QueueReaders & { start?: (request: string[]) => Promise<() => string> }} readers
@@ -629,16 +746,18 @@ export async function collect(readers) {
     return Object.assign(() => outcome(), { settledAt: budget.now() });
   };
   const requests = boardOpeningRequests(identity, undefined, true);
-  const [listing, openIssues, identityRead] = await Promise.all([
+  const pullsFrom = namedRepository(readers.repositoryName);
+  const [listing, openIssues, pullList, identityRead] = await Promise.all([
     opened(requests.listing),
     opened(requests.openIssues),
+    start(openPullsRequest(pullsFrom)),
     ...(readers.login === undefined ? [start(['api', 'user', '--jq', '.login'])] : []),
   ]);
   const login = identityRead === undefined ? /** @type {string | null} */ (readers.login) : readGitHubLogin(() => identityRead());
   const boarded = readQueueBoard(readers, { opening: { listing, openIssues }, budget });
   const started = boarded.board === undefined ? []
     : await startAtMost(start, detailRequestsOf(boarded.cards.map((card) => card.number), identity), DETAIL_READS_IN_FLIGHT);
-  return finishQueue(readers, boarded, { login, started }).document;
+  return finishQueue(readers, boarded, { login, started, pulls: { from: pullsFrom, ...readOpenPulls(pullList) } }).document;
 }
 
 // The `{ id, nameWithOwner }` a queue, report or write route reads or writes in: the configured board repository, or the repository
@@ -950,9 +1069,19 @@ export function moveOnBoard({ card, move, version, to, output, ...readers }) {
  * and logs `owner-queue: card <n>: show-me-first <state> written`, or `already <state>` where it wrote nothing. Throws one
  * line, writing nothing, for any other card or state, a board that was not read, a card that is not on it, a
  * suggestion, any other column, or labels that were not read; a write that fails throws its cause.
- * @param {{ card: number, state: string | undefined, output: QueueOutput } & QueueReaders} request
+ *
+ * With `head` and `identity`, the version the owner was shown, `off` is a release of that version alone. It writes only
+ * where the queue read holds the card's merge item at that version and `atVersion` finds the job there just before the
+ * write, and otherwise throws one line, writing nothing; a marker already off is checked the same way before it is logged.
+ * Where the job is not found there just after the write, it adds the marker back, whatever column the card is in by then,
+ * and throws one line saying so. A label call that fails is settled by one read of the card's marker, since it may have
+ * landed, so a failed call never throws its cause: it returns `left off` where the job moved and the marker is still off,
+ * and `unknown` where the read cannot settle a call or still shows the marker after a failed removal, which may yet land.
+ * It returns nothing where the release is done.
+ * @param {{ card: number, state: string | undefined, head?: string, identity?: string, output: QueueOutput } & QueueReaders} request
+ * @returns {'left off' | 'unknown' | undefined}
  */
-export function markShowFirst({ card, state, output, ...readers }) {
+export function markShowFirst({ card, state, head, identity, output, ...readers }) {
   if (!Number.isSafeInteger(card) || card <= 0) throw new Error(`${JSON.stringify(card)} is not a card number`);
   if (!SHOW_FIRST_STATES.includes(state ?? '')) throw new Error(`${JSON.stringify(state)} is not a Show me first state`);
   const { document } = readQueue(readers);
@@ -963,19 +1092,71 @@ export function markShowFirst({ card, state, output, ...readers }) {
   if (entry.title.startsWith(PROPOSED)) throw new Error(`card ${card} is a suggestion: accept it first`);
   if (!SHOW_FIRST_COLUMNS.includes(entry.column)) throw new Error(`card ${card} is in ${entry.column ?? 'no column'}, not Ready, In progress, In review or Awaiting push`);
   if (entry.showFirst.unread !== undefined) throw new Error(`the labels of card ${card} were not read: ${entry.showFirst.unread}`);
+  const version = head === undefined || identity === undefined ? undefined : { head, identity };
+  const changed = `card ${card} changed since the panel drew it: refresh the queue`;
+  if (version !== undefined) {
+    const item = document.items.find((each) => each.card === card && each.category === 'merge');
+    if (item?.head !== head || item?.identity !== identity) throw new Error(changed);
+  }
   if (entry.showFirst === (state === 'on')) {
+    if (version !== undefined && !atVersion(card, version, readers)) throw new Error(changed);
     output.log(`owner-queue: card ${card}: show-me-first already ${state}`);
     return;
   }
   const { executor } = readers;
-  const { nameWithOwner } = queueRepository(executor, readers.repositoryName);
-  try {
-    executor(['issue', 'edit', String(card), '--repo', nameWithOwner, state === 'on' ? '--add-label' : '--remove-label', SHOW_FIRST]);
-  } catch (error) {
-    const fix = state === 'on' ? `; where this repository has no ${SHOW_FIRST} label, create it once with gh label create ${SHOW_FIRST}` : '';
-    throw new Error(`card ${card}: ${SHOW_FIRST} was not turned ${state}: ${cause(error)}${fix}`);
+  const repository = queueRepository(executor, readers.repositoryName);
+  const write = (to) => executor(['issue', 'edit', String(card), '--repo', repository.nameWithOwner, to === 'on' ? '--add-label' : '--remove-label', SHOW_FIRST]);
+  if (version !== undefined) {
+    // The marker after a write of `to`: `to` where the call succeeded, otherwise as one read shows it, or null.
+    const settled = (to) => {
+      try {
+        write(to);
+        return to;
+      } catch {
+        try {
+          return readCardMarker(card, { exec: executor, repository }) ? 'on' : 'off';
+        } catch {
+          return null;
+        }
+      }
+    };
+    if (!atVersion(card, version, readers)) throw new Error(changed);
+    if (settled('off') !== 'off') return 'unknown';
+    if (!atVersion(card, version, readers)) {
+      const marker = settled('on');
+      if (marker === 'on') throw new Error(`card ${card} changed while Show me first was being turned off, so it was put back on: refresh the queue`);
+      return marker === 'off' ? 'left off' : 'unknown';
+    }
+  } else {
+    try {
+      write(state);
+    } catch (error) {
+      const fix = state === 'on' ? `; where this repository has no ${SHOW_FIRST} label, create it once with gh label create ${SHOW_FIRST}` : '';
+      throw new Error(`card ${card}: ${SHOW_FIRST} was not turned ${state}: ${cause(error)}${fix}`);
+    }
   }
   output.log(`owner-queue: card ${card}: ${SHOW_FIRST} ${state} written`);
+}
+
+// How long each git call `atVersion` makes may take, so a stalled one cannot keep a removed marker off.
+const AT_VERSION_TIMEOUT_MS = 30_000;
+
+// Whether the worktree git registers on `job/<card>` is clean at `head` with saved files of `identity`, read locally with
+// no GitHub call; false where any of it cannot be read in time. The identity is read on both sides of the head, so a
+// write-up changed before the head read, or a commit made before it, is seen: the head and the write-up held together at
+// the head read. A change after this check is not seen.
+/** @param {number} card @param {{ head: string, identity: string }} version @param {Pick<QueueReaders, 'root' | 'run'>} readers */
+function atVersion(card, { head, identity }, { root, run }) {
+  try {
+    const limited = (args) => run(args, { timeout: AT_VERSION_TIMEOUT_MS });
+    const worktree = jobWorktree(root, limited, `job/${card}`);
+    const git = (args) => limited(['-C', worktree, ...args]);
+    const isSaved = () => savedIdentity(card, worktree, head, git) === identity;
+    return git(['status', '--porcelain', '--untracked-files=normal']) === ''
+      && isSaved() && git(['rev-parse', 'HEAD']).trim() === head && isSaved();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1098,7 +1279,7 @@ export function prepareApproval({ card, kind, executor, repositoryName, root, ru
 // the URL parser reads unchanged, github.com where `repositoryName` names an enrolled project, then the repository and
 // the number. Its base is the caller's to judge, as pullDeliveryConflict does.
 function openJobPull(card, executor, repositoryName) {
-  const nameWithOwner = repositoryName ?? `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`;
+  const nameWithOwner = namedRepository(repositoryName);
   const branch = `job/${card}`;
   const [owner, name] = nameWithOwner.split('/');
   let reply;
@@ -1152,6 +1333,110 @@ function jobWorktree(root, run, branch) {
   return registeredWorktree(root, on[0].path);
 }
 
+// The most of a proof part that is shown, and the most git output a diff is read from.
+const PART_MAX_BYTES = 200 * 1024;
+const DIFF_MAX_LINES = 1500;
+const DIFF_MAX_BUFFER = 16 * 1024 * 1024;
+
+// `text` as a proof part: its longest run of whole leading lines within PART_MAX_BYTES of UTF-8 and `maxLines`, the
+// count of all its lines, a final newline adding none, and the count shown.
+function shownPart(text, maxLines = Infinity) {
+  const lines = text === '' ? [] : text.replace(/\n$/, '').split('\n');
+  let shown = 0;
+  // The first line has no joining newline before it.
+  let bytes = -1;
+  while (shown < lines.length && shown < maxLines) {
+    bytes += Buffer.byteLength(lines[shown]) + 1;
+    if (bytes > PART_MAX_BYTES) break;
+    shown += 1;
+  }
+  return { text: lines.slice(0, shown).join('\n'), lines: lines.length, shown };
+}
+
+// The Test receipts part of `writeUp`, as `shownPart` cuts it, or `{ unread }` with its cause. Only the block in the
+// template's form is read: in the Evidence section, `<details>` alone, then the summary tag alone, then text up to a
+// `</details>` alone, all three unindented, holding no other details tag. A line in a fenced code block is text, never
+// markup. Where the form leaves in doubt which text is the receipts, none is given.
+export function testReceipts(writeUp) {
+  // A byte order mark would hide a first heading.
+  const lines = writeUp.replace(HTML_COMMENT, '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const unfenced = unfencedIndices(lines);
+  let inEvidence = false;
+  const candidates = unfenced.filter((at) => {
+    if (lines[at].startsWith('## ')) inEvidence = isEvidence(lines[at].slice(3));
+    return inEvidence && lines[at].replace(/^[ \t]*(?:<details>[ \t]*)?/, '').startsWith(TEST_RECEIPTS_OPEN);
+  });
+  const none = { unread: 'the saved write-up has no test receipts' };
+  if (candidates.length === 0) return none;
+  const [tag] = candidates;
+  const opening = lines.slice(0, tag).findLast((line) => line.trim() !== '');
+  const close = unfenced.find((at) => at > tag && /<\/?details/i.test(lines[at]));
+  if (candidates.length > 1 || lines[tag].trimEnd() !== TEST_RECEIPTS_OPEN || opening?.trimEnd() !== '<details>'
+    || close === undefined || lines[close].trimEnd() !== '</details>') {
+    return { unread: "the saved write-up's test receipts cannot be told from its other text" };
+  }
+  const text = lines.slice(tag + 1, close).join('\n').trim();
+  return text === '' ? none : shownPart(text);
+}
+
+// The diff part from the one merge base of `head` and fetched main to `head`. A repository's configuration, attributes
+// and content are hostile here, so the flags keep git from starting an external diff or text conversion they name, and
+// from fetching a missing object, which would start the program a configured remote names. Attributes are read from
+// `head`, never the worktree's files, and no configured order file is read. Fetched main is resolved by its full ref
+// name alone, since merge-base would take a tag of that name where the clone has no fetched main.
+function diffPart(worktree, head, run) {
+  const git = ['-C', worktree, '--no-replace-objects', '--no-lazy-fetch'];
+  const unread = (error) => ({ unread: redactedCause(cause(error)) });
+  let main;
+  try {
+    main = run([...git, 'show-ref', '--verify', '--hash', 'refs/remotes/origin/main']).trim();
+  } catch (error) {
+    // Git exits 128 for a ref it cannot resolve, and 129 for an option it is too old to know.
+    return /** @type {{ status?: number }} */ (error).status === 128 ? { unread: 'this clone has no fetched main' } : unread(error);
+  }
+  let bases;
+  try {
+    bases = run([...git, 'merge-base', '--all', main, head]).trim().split('\n');
+  } catch (error) {
+    // Git exits 1 where the two share no commit, and otherwise where it could not tell.
+    if (/** @type {{ status?: number }} */ (error).status !== 1) return unread(error);
+    bases = [];
+  }
+  if (bases.length !== 1) return { unread: 'its branch and main have no single common commit' };
+  try {
+    return shownPart(run([...git, `--attr-source=${head}`, 'diff', '--patch-with-stat', '--no-color', '--no-ext-diff', '--no-textconv',
+      '--submodule=short', '--ignore-submodules=none', '-O/dev/null', bases[0], head], { maxBuffer: DIFF_MAX_BUFFER }), DIFF_MAX_LINES);
+  } catch (error) {
+    return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOBUFS' ? { unread: 'the diff is over 16 MB' } : unread(error);
+  }
+}
+
+/**
+ * The test receipts and diff of the version of card `card` that `head` and `identity` name, writing nothing and calling
+ * no GitHub: `{ format, receipts, diff }`, each part `{ text, lines, shown }` as `shownPart` cuts it or `{ unread }`
+ * with its cause, one never stopping the other. `receipts` is the Test receipts block of the saved write-up without its
+ * HTML comments. It throws one line where the job worktree, which `run`, git in the clone at `root`, registers on
+ * `job/<card>`, is at another head, its saved files have another identity, or either cannot be read.
+ * @param {{ card: number, head: string, identity: string, root: string, run: (args: string[], options?: { maxBuffer?: number }) => string }} request
+ */
+export function versionProof({ card, head, identity, root, run }) {
+  const branch = `job/${card}`;
+  const moved = `${branch} is not at the version named: refresh the queue`;
+  const worktree = jobWorktree(root, run, branch);
+  if (run(['-C', worktree, 'rev-parse', 'HEAD']).trim() !== head) throw new Error(moved);
+  const writeUp = savedWriteUp(card, worktree, head);
+  if (savedIdentity(card, worktree, head, (args) => run(['-C', worktree, ...args])) !== identity) throw new Error(moved);
+  // The identity hashes the files as they are now, not the text read above, so a write-up swapped between the two reads
+  // passes it. Its first id is body.md's git blob id, and the strictly decoded text encodes back to the bytes read.
+  const blob = createHash('sha1').update(`blob ${Buffer.byteLength(writeUp)}\0`).update(writeUp).digest('hex');
+  if (blob !== identity.split(',')[0]) throw new Error(moved);
+  return {
+    format: FORMAT,
+    receipts: testReceipts(writeUp),
+    diff: diffPart(worktree, head, run),
+  };
+}
+
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);
 const PULLS_QUERY = `query($owner: String!, $name: String!, $oid: GitObjectID!) {
   repository(owner: $owner, name: $name) {
@@ -1198,7 +1483,7 @@ const IMG_TAG = /<img\b[^>]*>/gi;
 const IMAGE_OPENER = /!\[[^\]]*\]/;
 // The start of any raw HTML in markdown, a `<` and then a letter, `/`, `!` or `?` (CommonMark 0.31.2, sections 4.6 and
 // 6.6), less a URI autolink, which is a link. Herdr's renderer decodes raw HTML and parses it again, so `changedOf`
-// carries a summary holding it as plain text.
+// carries a part holding it as plain text.
 const RAW_HTML = /<(?![A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*>)[A-Za-z/!?]/;
 const ENTITIES = { amp: '&', quot: '"', '#39': '\'', lt: '<', gt: '>' };
 const SHOT_TIMEOUT_MS = 15_000;
@@ -1356,19 +1641,24 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
   }
 }
 
-// Block 1 of the Decision card `decision` as markdown: the paragraphs before the first that opens a later block, less
-// one leading What changes label, or `{ unread }` where nothing is left. Where an image opener or raw HTML is present,
-// which Herdr could draw as an image or as HTML, it is `{ plain }`, the paragraphs as written. `report` has already
-// removed every HTML comment, as GitHub hides them, one written inside a code span included.
-function changedOf(decision, number) {
+// The Decision card `decision` in two parts, which together hold its every paragraph. `changed` is block 1 as
+// markdown: the paragraphs before the first that opens a later block, less one leading What changes label, or
+// `{ unread }`, naming `subject`, where nothing is left. `rest` is the later paragraphs, or every paragraph where
+// `changed` is unread. A part with an image opener or raw HTML, which Herdr could draw as an image or as HTML, is
+// `{ plain }`, its paragraphs as written. Both callers have already removed every HTML comment, as GitHub hides them,
+// one written inside a code span included.
+function changedOf(decision, subject) {
   const paragraphs = decision.split(/\n\s*\n/).map((paragraph) => paragraph.trim());
   const later = paragraphs.findIndex((paragraph) => paragraph.startsWith('![') || LATER_BLOCK.test(paragraph));
-  const kept = paragraphs.slice(0, later < 0 ? paragraphs.length : later)
+  const end = later < 0 ? paragraphs.length : later;
+  const kept = paragraphs.slice(0, end)
     .map((paragraph, at) => (at === 0 ? paragraph.replace(CHANGES_LABEL, '').trim() : paragraph))
     .filter((paragraph) => paragraph !== '');
-  if (kept.length === 0) return { unread: `pull request #${number}'s decision card opens with no summary` };
-  const changed = kept.join('\n\n');
-  return RAW_HTML.test(changed) || IMAGE_OPENER.test(changed) ? { plain: changed } : changed;
+  const drawn = (markdown) => (RAW_HTML.test(markdown) || IMAGE_OPENER.test(markdown) ? { plain: markdown } : markdown);
+  return {
+    changed: kept.length === 0 ? { unread: `${subject}'s decision card opens with no summary` } : drawn(kept.join('\n\n')),
+    rest: drawn(paragraphs.slice(kept.length === 0 ? 0 : end).join('\n\n')),
+  };
 }
 
 // Block 5 of the Decision card `decision`: its Passed:, Failed: and Untested: lines whole, in card order, or `{ unread }`
@@ -1481,7 +1771,7 @@ export async function report({ sha, executor, run, fetch, repositoryName }) {
     sha,
     pull: { number: pull.number, title: pull.title, url: pull.url },
     card: read.card,
-    changed: decision === null ? noCard : changedOf(decision, pull.number),
+    changed: decision === null ? noCard : changedOf(decision, `pull request #${pull.number}`).changed,
     checks: decision === null ? noCard : checksOf(decision, pull.number),
     noScreen,
     ...mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled: repositoryName !== undefined }),

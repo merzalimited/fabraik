@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 export const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-export const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
+export const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
 
 export const A = join('/', 'repos', 'a');
 export const B = join('/', 'repos', 'b');
@@ -169,7 +169,8 @@ export function homeRoute(t) {
 }
 
 // A stub reader that records each call's arguments and folder in `record` and prints `replies.own` with no argument, the
-// roster for `--projects`, `replies.report` for `report` and `replies.enrolled` for an enrolled read; any other call fails.
+// roster for `--projects`, `replies.report` for `report`, `replies.proof` for `proof` and `replies.enrolled` for an enrolled read;
+// any other call fails.
 export function recordingReader(record, replies) {
   return [
     "import { appendFileSync } from 'node:fs';",
@@ -177,7 +178,7 @@ export function recordingReader(record, replies) {
     `appendFileSync(${JSON.stringify(record)}, JSON.stringify({ args, cwd: process.cwd(), notifications: process.env.FABRAIK_QUEUE_NOTIFICATIONS ?? null }) + '\\n');`,
     `const replies = ${JSON.stringify(replies)};`,
     "const reply = args.length === 0 ? replies.own : args[0] === '--projects' ? replies.projects"
-      + " : args[0] === 'report' ? replies.report : args.some((arg) => arg.startsWith('--project=')) ? replies.enrolled : undefined;",
+      + " : args[0] === 'report' ? replies.report : args[0] === 'proof' ? replies.proof : args.some((arg) => arg.startsWith('--project=')) ? replies.enrolled : undefined;",
     "if (reply === undefined) { process.stderr.write('this stub takes no ' + args.join(' ')); process.exit(1); }",
     'process.stdout.write(JSON.stringify(reply));',
     '',
@@ -189,7 +190,8 @@ export function recordingReader(record, replies) {
 // panel's own render() and click handlers run. The stub kit follows the kit's own types (gpui-kit.d.ts): its elements
 // record their children, calls, click and key handlers, and a table row, head or cell its one-based `index`; a switch
 // records its `checked` and `on_change` as calls; `InputState` holds a value the test types; `cx` records the focus
-// handles made; a `ScrollHandle` records each index it is asked to `scroll_to_item`, and `host.scrolls` lists the handles made;
+// handles made; a `ScrollHandle` records each index it is asked to `scroll_to_item` and gives as its offset, view and content
+// size the `at`, `view` and `content` a test sets, zero until then, and `host.scrolls` lists the handles made;
 // a disabled button ignores a click.
 const PANEL = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/main.js', import.meta.url));
 const HOST_IMPORT = /^import \{ ([^}]*) \} from "(gpui-kit|gpui-base|herdr)";\n/gm;
@@ -216,6 +218,14 @@ export function element(kind, elementId, fields) {
   return self;
 }
 
+// What Herdr keeps of a field of a shared value: an absent one comes back as null, at every depth.
+const asHerdrKeeps = (value) => {
+  if (value === undefined) return null;
+  if (Array.isArray(value)) return value.map(asHerdrKeeps);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([name, field]) => [name, asHerdrKeeps(field)]));
+};
+
 export const called = (node, name) => node.calls.filter(([found]) => found === name).map(([, args]) => args);
 export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === true;
 
@@ -224,10 +234,13 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // `props()` gives the panel `props`, as Herdr gives a mod the props it was opened with; `run` records each Herdr command
 // in `runs` and returns null, as Herdr's does, so a panel that imports it shows each command it ran; `openOverlay` records
 // each spec in `overlays` and returns `overlay-<n>`, and `closeOverlay` records each id in `closedOverlays` and returns null.
-// `shared()` reads `sharedState` and `setShared()` writes it, each write recorded in `sets`. `settings()` gives `settingsValue`,
+// `shared()` reads `sharedState` and `setShared()` writes it, keeping an absent field inside the value as null, as Herdr
+// does; each write is recorded in `sets` with the value as passed. `settings()` gives `settingsValue`,
 // live, as Herdr's gives the person's settings, such as `zoom`; none unless a test sets it. `theme()` gives `theme`, live,
 // or each role's own name unless a test sets it, and `themes()` gives `themes`, live, or no preset.
 // `timers` records each `cx.timer.every` as `{ ms, handler, cancelled, cancel }`, which a test runs through `host.cx`.
+// `oneShots` records each `cx.timer.after` still waiting as `{ ms, handler }`, apart from `timers`; none runs by itself,
+// and `runDue()` runs those waiting once, in the order they were made.
 // `window()` gives `windowValue`, live, a window that shows unless a test sets it.
 // `terminals()` gives `terminalList` and `knownAgents()` resolves `agentPrograms`, each an empty list unless a test sets it,
 // and each throws or rejects with it when it is an Error, as Herdr's do; `agents()` gives `agentList`, live, as Herdr's
@@ -266,6 +279,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   const calls = [];
   const runs = [];
   const timers = [];
+  const oneShots = [];
   const handles = [];
   const scrolls = [];
   const bindings = [];
@@ -282,6 +296,9 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   let host;
   globalThis[key] = {
     View: class {},
+    // The kit's Select holds its Popup, which draws its trigger and, once given one, its content.
+    Select: { new: (id) => element('select', id) },
+    Popup: { new: (id, trigger) => element('popup', id, { kids: [trigger], content(body) { this.kids.push(body); return this; } }) },
     div: () => element('div'),
     svg: (path) => element('svg', undefined, { path }),
     image: (path) => element('image', undefined, { path }),
@@ -326,7 +343,9 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
         if (rendering) throw new Error('ScrollHandle.new() cannot run during render; create it in init()');
         /** @type {number[]} */
         const requests = [];
-        const handle = { requests, scroll_to_item(index) { requests.push(index); } };
+        const handle = { requests, scroll_to_item(index) { requests.push(index); },
+          at: { x: 0, y: 0 }, view: { width: 0, height: 0 }, content: { width: 0, height: 0 },
+          offset() { return this.at; }, viewport_size() { return this.view; }, content_size() { return this.content; } };
         scrolls.push(handle);
         return handle;
       },
@@ -347,7 +366,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     openOverlay: (spec) => { host.overlays.push(spec); return `overlay-${host.overlays.length}`; },
     closeOverlay: (id) => { host.closedOverlays.push(id); return null; },
     shared: (key) => host.sharedState[key],
-    setShared: (key, value) => { host.sets.push([key, value]); host.sharedState[key] = value; },
+    setShared: (key, value) => { host.sets.push([key, value]); host.sharedState[key] = asHerdrKeeps(value); },
     terminals: () => {
       if (host.terminalList instanceof Error) throw host.terminalList;
       return host.terminalList;
@@ -410,7 +429,10 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     },
     notify() { host.notified += 1; },
     sleep: async () => {},
-    timer: { every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; } },
+    timer: {
+      every: (ms, handler) => { const timer = { ms, handler, cancelled: false, cancel() { this.cancelled = true; } }; timers.push(timer); return timer; },
+      after: (ms, handler) => { oneShots.push({ ms, handler }); },
+    },
     focus_handle: () => {
       const handle = { focused: false, focus() { refuseFocusWhileRendering(); for (const other of handles) other.focused = false; this.focused = true; }, is_focused() { return this.focused; }, release: () => true };
       handles.push(handle);
@@ -455,6 +477,8 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     runs,
     cx,
     timers,
+    oneShots,
+    runDue: () => { for (const { handler } of oneShots.splice(0)) handler(cx); },
     overlays: [],
     closedOverlays: [],
     sharedState: {},
@@ -719,7 +743,8 @@ export const tabsOf = (tree) => VIEW_TABS.map((name) => {
 // are written by hand from the plan's Decisions view rules, `owner-queue.mjs` ROUTES (the only actions `act` writes:
 // park, answer, keep, drop and pick) and each fixture's own order, never read off the panel.
 export const DECISIONS = { view: 'decisions' };
-export const QUEUE_COMMANDS = ['refresh', 'act', 'clear-digest', 'report'];
+// Card #414, claim 8.3: the Proof Viewer's Test log and Diff read through `proof`.
+export const QUEUE_COMMANDS = ['refresh', 'act', 'clear-digest', 'report', 'show-first', 'proof'];
 
 // The Herdr commands that make, show or close a space or tab, none of which a view control runs (card #858, criteria 1 and 5).
 export const SPACE_COMMANDS = ['space.new', 'space.select', 'tab.new', 'tab.select', 'tab.close'];
@@ -755,12 +780,15 @@ export function boxOf(tree, label) {
 export const itemNames = (tree, key) => itemButtons(tree, key).map(controlName).sort();
 // Whether the view draws card `card` as a waiting item: it has a rail row, which a receipt has not.
 export const hasCard = (tree, card) => railRowOf(tree, keyOf(card)) !== undefined;
-// The card of one item drawn whole, as the Decisions pane draws the selected one: the nearest element above its controls that holds the card.
+// The card of one item drawn whole: the nearest element above its controls that holds its proof column, as the Decisions
+// pane draws the selected one, and where none is drawn, as in the Inbox, the nearest one that clips.
 export function cardOf(tree, key) {
   const parents = new Map(walk(tree));
   let node = itemButtons(tree, key)[0];
   assert.ok(node, `a control of ${key} is drawn`);
-  while (node !== undefined && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
+  const proof = nodeWithId(tree, `fabraik-queue-proof:${key}`);
+  const holds = (held) => (proof ? [...walk(held)].some(([inner]) => inner === proof) : called(held, 'overflow_hidden').length > 0);
+  while (node && !holds(node)) node = parents.get(node);
   assert.ok(node, `the card of ${key} is drawn`);
   return node;
 }
@@ -842,11 +870,13 @@ export async function inboxScene({ agents, printed = () => ({ items: [], problem
   return host;
 }
 
-export const DOCK_RULES = { moves: true, places: true, coordinator: { runtime: 'claude', installed: ['claude', 'codex'] } };
+export const COORDINATOR_RULES = { moves: true, places: true, coordinator: { runtime: 'claude', installed: ['claude', 'codex'] } };
 
-// A host whose dock row for `folder` has been pressed open.
-export async function expandDockRow(host, folder) {
-  await host.click(buttonsIn(host.render()).find((button) => labelOf(button) === `${folder}, show project controls`));
+// A Board host whose Coordinator controls have been pressed open.
+export async function openCoordinatorControls(host) {
+  const found = buttonsIn(host.render()).find((button) => labelOf(button) === 'Coordinator controls, closed');
+  assert.ok(found, 'the Board draws its Coordinator controls button, closed');
+  await host.click(found);
   return host;
 }
 
@@ -931,6 +961,16 @@ export async function pressHandled(host) {
   assert.ok(line, 'the Handled today line is drawn');
   await host.click(line);
 }
+// The Decisions rail's switch between its Waiting and Handled today lists.
+export const switchHalves = (tree) => buttonsIn(tree).filter((button) => /^(Waiting|Handled today) \(/.test(labelOf(button) ?? nameOf(button)));
+export const switchNames = (tree) => switchHalves(tree).map((button) => labelOf(button) ?? nameOf(button));
+async function openList(host, name) {
+  const half = switchHalves(host.render()).find((button) => (labelOf(button) ?? nameOf(button)).startsWith(`${name} (`));
+  assert.ok(half, `the rail switch draws its ${name} half`);
+  await host.click(half);
+}
+export const openHandled = (host) => openList(host, 'Handled today');
+export const openWaiting = (host) => openList(host, 'Waiting');
 export const cardTileOf = (tree, card) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}/repos/a#${card}`);
 export const hasShade = (tree) => [...walk(tree)].some(([node]) => called(node, 'bg').some(([colour]) => colour === 'chromea6'));
 export const trackedFocused = (node) => called(node, 'track_focus').at(-1)?.[0]?.is_focused() === true;
@@ -1190,10 +1230,25 @@ export const mergeCache = (merges = MERGES, items = []) => ({
 export const mergeKey = (merge) => `/repos/a@${merge.sha}`;
 
 export const reportRead = (merge) => ({ code: 0, stdout: `${JSON.stringify(reportDocument({ sha: merge.sha }))}\n`, stderr: '' });
-export const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => flatText(button).includes(`a: ${merge.subject}, ${merge.time}`));
+// Card #414, claim 9.1: a chip of the Merged today bar, or its row once the bar is open, keeps the digest line's element id.
+export const DIGEST_ID = 'fabraik-queue-digest-';
+export const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => button.elementId === `${DIGEST_ID}${mergeKey(merge)}`);
+// Card #414, claims 9.1 and 9.2: the bar's one line, the 37 high element of the Decisions view, and its name button, a
+// press of which opens or closes the rows.
+export function mergedLineOf(tree) {
+  const lines = [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'h') === 37);
+  assert.equal(lines.length, 1, `one 37 high Merged today line is drawn, found ${lines.length}`);
+  return lines[0];
+}
+export const mergedName = (tree) => buttonsIn(tree).find((button) => flatText(button).startsWith('Merged today ('));
+export async function pressMergedBar(host) {
+  const name = mergedName(host.render());
+  assert.ok(name, 'the Merged today bar draws its name button');
+  await host.click(name);
+}
 // Each view with its scene from a whole cache and the button that opens a merge in it, undefined where none is drawn.
-// `chipRow` is the element whose first child is the New chip while the merge is unseen: the opener, or on the Board the
-// merged entry's bottom line.
+// `chipRow` is the element that carries the unseen mark: the opener, whose first child is the New chip on the Floor and
+// which holds a dot in Decisions (card #414, claim 9.1), or on the Board the merged entry's bottom line, led by the chip.
 export const floorTileOf = (tree, merge) => floorTiles(tree).find((tile) => tile.elementId === `${FLOOR_ID}${mergeKey(merge)}` && tile.kind === 'button');
 
 // A key as the kit delivers it while focus is in the sheet: to each key handler drawn, innermost first, as it bubbles
@@ -1509,4 +1564,117 @@ export function repositoryWithJobs(path, cards) {
     approvalGit(path, 'worktree', 'add', '-q', '-b', `job/${card}`, worktree);
     return [card, worktree];
   }));
+}
+
+// Card #414, claim 8.6: a screenshot as the queue's copy of it is named, `digit` repeated to the length of a sha256.
+export const storedShot = (digit, extension = 'png') => `fabraik-queue/shots/${digit.repeat(64)}.${extension}`;
+
+// Card #414, claims 8.1, 8.2, 8.4 and 8.5: the buttons of `tree` that draw the image at `path`, in drawing order.
+export const pressesOf = (tree, path) => buttonsIn(tree).filter((button) => nodesOf(button, 'image').some((image) => image.path === path));
+
+// The largest side `node` declares along `axis`, `w` or `h`, by itself, as a minimum or as its size.
+export const sideOf = (node, axis) => Math.max(0, ...[axis, `min_${axis}`, 'size']
+  .flatMap((name) => called(node, name).map(([value]) => (typeof value === 'number' ? value : 0))));
+
+// Card #414, claims 8.1, 8.2, 8.4 and 8.5: a new control of the Proof Viewer or the Lightbox has a name, is at least 24 high
+// and is outlined in `muted`, `accent` or `foreground`. A control whose text does not set its width declares it too.
+export function assertControl(button, what) {
+  assert.ok((labelOf(button) ?? nameOf(button)).length > 0, `${what} has a name`);
+  assert.ok(sideOf(button, 'h') >= 24, `${what} is at least 24 high`);
+  if (nameOf(button) === '') assert.ok(sideOf(button, 'w') >= 24, `${what} is at least 24 wide`);
+  assert.ok(['muted', 'accent', 'foreground'].includes(lastCall(button, 'border_color')), `${what} is outlined: ${lastCall(button, 'border_color')}`);
+  assert.ok(called(button, 'border_1').length + called(button, 'border_2').length > 0, `${what} draws its outline`);
+}
+
+// An image press declares a minimum of 24 by 24, since its content sets its size.
+export function assertImagePress(button, what) {
+  assert.ok(button, `${what} is a press target`);
+  assertControl(button, what);
+  for (const side of ['min_w', 'min_h']) assert.ok(lastCall(button, side) >= 24, `${what} declares ${side} of at least 24`);
+}
+
+// Card #105 review repair R3d. A press of Tab in Settings or Decisions ends by dispatching REVEAL, which Herdr hands to the
+// element holding the keyboard and then to each element above it; the nearest that handles it, a row of the column, scrolls
+// itself into view, as Herdr's scroll does not follow the keyboard. Herdr drops the keyboard from a handling
+// element whose id changes, so each id is named for what its element holds, never its position, and is the same when content
+// changes or a note or another row appears above it. The test host's `dispatch_action` records instead of dispatching, so a
+// test finds the holder from the control it says took the keyboard.
+export const REVEAL = 'fabraik-queue-reveal';
+export const revealOf = (node) => called(node, 'on_action').find(([name]) => name === REVEAL)?.[1];
+export const focusablesIn = (tree) => [...walk(tree)].map(([node]) => node).filter((node) => ['button', 'toggle', 'input'].includes(node.kind));
+// The element a dispatch of REVEAL reaches from `node`: the nearest one at or above it that handles it.
+export function revealHolder(tree, node) {
+  const parents = new Map(walk(tree));
+  for (let at = node; at; at = parents.get(at)) if (revealOf(at)) return at;
+  return undefined;
+}
+export const revealIds = (tree) => [...walk(tree)].map(([node]) => node).filter(revealOf).map((node) => node.elementId);
+// Each control of `inside` by its id, with the id of the element that scrolls for it.
+export const holdersOf = (tree, inside) => new Map(focusablesIn(inside).filter((node) => node.elementId !== undefined).map((node) => [node.elementId, revealHolder(tree, node)?.elementId]));
+// What a change to the drawing took from the ids that handle the reveal: those gone, and the controls whose holder is another.
+export const idsLost = (before, after) => [
+  ...revealIds(before).filter((id) => !revealIds(after).includes(id)).map((id) => `${id} is gone`),
+  ...[...holdersOf(before, before)].filter(([control, holder]) => holdersOf(after, after).has(control) && holdersOf(after, after).get(control) !== holder)
+    .map(([control]) => `${control} has another holder`),
+];
+
+// What the scroll area `scrolling` and the elements that handle REVEAL in `tree` owe the keyboard: one tracked handle, a handler
+// on each direct child that asks for the child's own index, ids that are set and distinct, and every control in one child. The
+// view, named `view`, whose Tab trap has the id `trapId`, handles the reveal and asks for nothing.
+export function revealProblems(host, tree, scrolling, scene, trapId, view) {
+  const tracked = called(scrolling, 'track_scroll');
+  if (tracked.length !== 1 || !host.scrolls.includes(tracked[0][0])) return [`${scene}: the scroll area tracks ${tracked.length} scroll handles of the panel, not one`];
+  const handle = tracked[0][0];
+  const problems = [];
+  scrolling.kids.forEach((kid, index) => {
+    const ask = revealOf(kid);
+    if (!ask) {
+      problems.push(`${scene}: child ${index} does not handle the reveal`);
+      return;
+    }
+    handle.requests.length = 0;
+    ask({ action: REVEAL }, host.cx);
+    if (JSON.stringify(handle.requests) !== JSON.stringify([index])) problems.push(`${scene}: child ${index} asked for ${JSON.stringify(handle.requests)}`);
+  });
+  const ids = revealIds(tree);
+  if (ids.some((id) => !id)) problems.push(`${scene}: an element that handles the reveal has no id`);
+  const repeated = ids.filter((id, at) => id && ids.indexOf(id) !== at);
+  if (repeated.length > 0) problems.push(`${scene}: ids shared by elements that handle the reveal: ${repeated.join(', ')}`);
+  for (const node of focusablesIn(scrolling)) {
+    const holding = scrolling.kids.filter((kid) => drawnIn(kid, node)).length;
+    if (holding !== 1) problems.push(`${scene}: ${node.elementId ?? node.kind} lies in ${holding} children`);
+  }
+  const trap = revealOf(nodeWithId(tree, trapId));
+  handle.requests.length = 0;
+  if (!trap) problems.push(`${scene}: the ${view} view does not handle the reveal`);
+  else trap({ action: REVEAL }, host.cx);
+  if (handle.requests.length > 0) problems.push(`${scene}: the ${view} view asked for ${JSON.stringify(handle.requests)}`);
+  return problems;
+}
+
+// A window standing in for Herdr's until the test ends, whose dispatch reaches the reveal's holder. Gives a press of Tab,
+// the action `next` of the trap `trapId`, with the keyboard landing on `control` of `tree`, and gives back what it dispatched.
+export function tabWindow(t) {
+  /** @type {any} any because the stand-in host and trees are the test's own loose objects */
+  let taking = null;
+  const dispatched = [];
+  const scripted = {
+    focus_next() {},
+    focus_prev() {},
+    dispatch_action: (name) => {
+      dispatched.push(name);
+      const holder = taking && revealHolder(taking.tree, taking.landed);
+      if (holder) revealOf(holder)({ action: name }, taking.host.cx);
+    },
+  };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = scripted;
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+  return (host, tree, trapId, next, control) => {
+    taking = { host, tree, landed: control };
+    dispatched.length = 0;
+    called(nodeWithId(tree, trapId), 'on_action').find(([name]) => name === next)[1]({ action: next }, host.cx);
+    return [...dispatched];
+  };
 }

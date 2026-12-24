@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "017aa26e7b56ee1abd29f1241bbf40c2be5bf4767d35104368d7ac23f255d4a3"
+      "sha256": "528b54b9831ca1b5b514a8f8157f636c91083f1c774b2fd257ee94a4cd908057"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "14309cbee1009c670e8c85bfb1f9845afb79abfbf756268a9ae7d4094ac18091"
+      "sha256": "c317040b74ea9dd6ffd9e164abb93d9d86077314ad67746265dcfe3008483e13"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -175,7 +175,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "189387320bd724dca9d5e3a0fcf3a9cfba1813a7f830863968e81a8da950332a"
+      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -187,7 +187,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/references/macos.md",
-      "sha256": "2addef5a616623d5ebfad08a772b0bfe08c0a520431cea8386cd60a7e97048d7"
+      "sha256": "49778398181670215b72a69ad95ea6bf92fe77b58e544b72010ece5b7eb8c3a0"
     },
     {
       "path": ".agents/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -263,7 +263,7 @@
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
-      "sha256": "00b79b3454930d2d9e997d8fb10ae1584cea5f87355f44e73e8e2f46542723b0"
+      "sha256": "c2c6961d8c8dd843b4ab8834cad03ba43c10c85a76b9d5ab3478536005735578"
     },
     {
       "path": ".agents/skills/resume/references/deliver-direct.md",
@@ -335,7 +335,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "d5bc048a58b62520acad0f1b9a02e3ead34000f20a222cbbe719f580429773cf"
+      "sha256": "22b4a97e5dc9db7f0849bd4d49f0a8aed0cc3aa4d71eeb165a366a536c35b425"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -855,7 +855,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "189387320bd724dca9d5e3a0fcf3a9cfba1813a7f830863968e81a8da950332a"
+      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -867,7 +867,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/references/macos.md",
-      "sha256": "2addef5a616623d5ebfad08a772b0bfe08c0a520431cea8386cd60a7e97048d7"
+      "sha256": "49778398181670215b72a69ad95ea6bf92fe77b58e544b72010ece5b7eb8c3a0"
     },
     {
       "path": ".claude/skills/improve-codebase-architecture/HTML-REPORT.md",
@@ -943,7 +943,7 @@
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
-      "sha256": "00b79b3454930d2d9e997d8fb10ae1584cea5f87355f44e73e8e2f46542723b0"
+      "sha256": "c2c6961d8c8dd843b4ab8834cad03ba43c10c85a76b9d5ab3478536005735578"
     },
     {
       "path": ".claude/skills/resume/references/deliver-direct.md",
@@ -1015,7 +1015,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "d5bc048a58b62520acad0f1b9a02e3ead34000f20a222cbbe719f580429773cf"
+      "sha256": "22b4a97e5dc9db7f0849bd4d49f0a8aed0cc3aa4d71eeb165a366a536c35b425"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1258,7 +1258,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "b64e2b04ec7b5d2901b8a54118c8597f97ceecac53dbf7977a5f1951021b6659"
+      "sha256": "bb62b21c65ec2d64dccd13d101034246c90a0e5f4e1a37750dfee7d68f7c488a"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
@@ -1424,7 +1424,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "d63102264ae5fb0bf0d02f150fdc9b2f2e77334e86f45a2cae3e9eef37bf2cf1",
+      "sha256": "fe1588d51272b0e14faafb369787806ae4a329eea29a07bc2d9d92c953c175e6",
       "executable": true
     },
     {
@@ -1453,39 +1453,39 @@
     },
     {
       "path": "scripts/lib/herdr-queue-board.test.mjs",
-      "sha256": "a414bbf15961143c2f6581ecda05cddca1d67cdef8fd79c6c36c2cbf25ef66a1"
+      "sha256": "d4527d7e2a31b79d60b62bb01b6a46cda612a34fc35c3c664a33b4f27853811c"
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
-      "sha256": "b0e1bbf2930b9dfe3b566ce827486d1a3e22d76ad630df0431bf4b0d876a0592"
+      "sha256": "5fd4059b1f62c4ca4f7ce30294a840a502124d732e451bb45c41152052bef11f"
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "c87b136d65ecbe6e4a56ae079bad7bc22a81d332a67adbf53406346deee43c8b"
+      "sha256": "e449b84e2535fe7336a7dbc927f93f7737a4b2c248d5b8de8396205c3e9e2e02"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "562d9fc67db20fd89b0b9d6331a1d8584ce0de8453ab1c743279832695a5472f"
+      "sha256": "fbaa3afa42d6c8aa533954dc15bd2e51c8205cf3b408db2807b32808c5a3fc2d"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
-      "sha256": "1303dafaaf6fe0e198cfb4816596ea7cc7e64b8d26215b022828c0bee8c7c96c"
+      "sha256": "b3962417368c14edef1ff81a193fa318026fff3155b28a91cbf06fb66778ca77"
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "2e80d5a6ba745581f49b6dcc978c8e457e9f7f4e174d3fc5914bbd3c97103416"
+      "sha256": "ede20241065e111972a525325041fe018dea4b548cd361cf0d81d7d3ce6bd258"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
-      "sha256": "2ebdb6f3d0b0694f2f0e2c78e83bb0e347430f400aaf93bb12499963c94dfc2f"
+      "sha256": "9774667c7726e63c32d7ddefbabadfc19b45e7971fe3db1e2a3c56555e7cfa08"
     },
     {
       "path": "scripts/lib/herdr-queue-settings.test.mjs",
-      "sha256": "c0e6ee886a707e4b41b41fb71e6e581bdfb119dc216e18140e8c08cdf504e518"
+      "sha256": "637b76783fabe9ebc659d5169eb1cdac4dec4229e12175bb7096a3d7d0897f72"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "43b6ebd4d0fd1ee341e0914ad3e2fc3e36016e6f7e649f4d9c6aa6ea3e37e4e8"
+      "sha256": "ed83bf55af47b562f9468edac6ec140940366b289b43f8bd5a2bf0a343fb3e7e"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1497,7 +1497,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "96b70cc71454aee6ed4d8a28fd320826a1cda1dae5b8ea05ea67ccd88c53f5c4"
+      "sha256": "e31a6bd0b442bfb995e1c47546be8d1a4dd4848a6b6c0c490b1b459df13bd7d7"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1525,7 +1525,7 @@
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
-      "sha256": "89a4dc568636a8aa5a414bacb63f33f03290a510e4515ad1cd3ae986eb29b184"
+      "sha256": "4d33b0cff8ab62a2d1cc164fd9e5e0a8814882731097808d55ae42f70cfff480"
     },
     {
       "path": "scripts/lib/board-move.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/coordinator-command.test.mjs",
-      "sha256": "fb33fd610828ff1e3b9c5c0c575612bb428a3386dc68122496a5a5f0173f20af"
+      "sha256": "97fbfc15ec625d094fd0e936916b7a3691053d2a41bf9a94271de6c5f42b3516"
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
@@ -1865,11 +1865,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "010c2d906fdf1fcf70429b43230db2ef3b2e5bad24e4dbdf9887fa9860d6741b"
+      "sha256": "a5fdd4db852d5a3f81d6584487b3127cd15ffcb39e93496246f10cdc60faa9a5"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "ca8fa5ec1fb891d4977d4ed99a5ca59eed2b4666043320ef291506de6f9304f5"
+      "sha256": "9577d2be399656761e46d5af41ab815f74c03357da09f06ec7e4a88debe0ac2f"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "ce9abb5ac8b59e4b41606bd4dc9462e98953b5cc67c3801ea45852f657072726"
+      "sha256": "1867d593d4f282184f21a7c892cbd9780f6da6535b4b0d7e9c38f56b89e40fa2"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -2046,7 +2046,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "b9d166878e3f089729a657ba605a3af16a741596baf16dcecead9363f3408f2d",
+      "sha256": "7e553de48fed5608bd7585358c1b1b3b970e80aab5696a7db1a3c60246f71954",
       "executable": true
     },
     {

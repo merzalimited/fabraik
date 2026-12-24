@@ -16,18 +16,22 @@
 //   node queue.mjs move <key> <move> <version> [<place>] --home <dir>
 //                                                hand a Board move on the cached item `key` to its repository
 //   node queue.mjs report <key> --home <dir>     print the report of the merge `key`, `<repository>@<sha>`
+//   node queue.mjs proof <key> <head> <identity> --home <dir>
+//                                                print the test receipts and diff of the job of the card `key` at one version
 //   node queue.mjs waiting-menu <terminal> --home <dir>
 //                                                print the one waiting menu ask of `terminal` that `answer-menu` would accept
 //   node queue.mjs answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir>
 //                                                write the answer record `<json>` into the waiting menu ask `askId` of `terminal`,
 //                                                after recording the owner's approval where it picks an approving option
 //   node queue.mjs show-first <key> on --home <dir>
-//   node queue.mjs show-first <key> off <terminals> --home <dir>
+//   node queue.mjs show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir>
 //                                                hand a card's Show me first state on the cached item `key` to its repository;
-//                                                `off` then answers its job's marker question and prints one `wake:` line
+//                                                `off` then answers its job's marker question and prints one `wake:` line;
+//                                                with a version, only where the job is still at it
 //
-//   node queue.mjs open-coordinator <repository> <claude|codex|antigravity> --home <dir>
-//                                                ask a registered project to open its Coordinator for this session
+//   node queue.mjs open-coordinator <repository> [<claude|codex|antigravity>] --home <dir>
+//                                                ask a registered project to open its Coordinator for this session;
+//                                                refused where a registered Home now runs the project
 //   node queue.mjs delegate on <terminal> <until> --home <dir>
 //                                                open a Chief delegation window bound to the Chief process running in
 //                                                `<terminal>` until `<until>`, ISO 8601 with an offset, at most 24 hours ahead
@@ -43,7 +47,9 @@
 //                                                answer it audited and what the runtime's own receipt proves of its delivery
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
-// read or write. 5: the project's Coordinator is already open. The panel's state is under <home>/fabraik-queue/:
+// read or write. 5: the project's Coordinator is already open. 6, 7 and 8 are ends of a `show-first` that names a version:
+// 6 the marker is off but the job was not told, 7 the job moved and the marker could not be put back, 8 whether the marker
+// is off is not known. The panel's state is under <home>/fabraik-queue/:
 // the cache `queue.json`, Clear marks
 // `dismissed.json` and screenshot copies in `shots/`. This folder also holds `machine.json`, which notification
 // commands read without changing. They read <configHome>/fabraik/notifications.json and use state only under
@@ -58,7 +64,7 @@
 // thing a refresh keeps, read from disk each time: a repository's digest shows only the merges newer than its mark.
 //
 // The cache's `fetchedAt` is the oldest time the repositories' own remotes were last fetched, among those whose queue
-// document was read and accepted, so the panel can say how stale the merge digest may be; null where any of them reports
+// document was read and accepted, so a reader of the cache can tell how stale its merges may be; null where any of them reports
 // none or none was read. `digestUnread` lists, in record order, the repositories whose digest was not read (their
 // collector failed or gave no digest), so the panel never reads a missing digest as a quiet day. `clear-digest` keeps both.
 //
@@ -70,7 +76,8 @@
 // machine record's and the waiting menus', unprefixed, so a project's Board can draw them beside its own.
 //
 // The cache's `boards` has one entry per repository the record lists, in record order, except one with no queue reader:
-// `{ repository, folder, merged, problems, cards, moves?, places?, orderUnread?, waitsOnUnread? }` from the collector document's
+// `{ repository, folder, merged, problems, cards, moves?, places?, orderUnread?, waitsOnUnread?, pullsFrom?, pullsUnread?,
+// pullsAt?, pullsAtUnread?, home? }` from the collector document's
 // `board`, or `{ repository, folder, merged, problems, unreadable }` with the cause where the repository failed (its problem line's text), the
 // document's board source failed or its `board` is null, absent (a reader that predates it) or not a board document, so the
 // panel never reads a board it could not read as an empty one. The queue items of such a repository still show. `folder`
@@ -78,7 +85,12 @@
 // without their folder prefix; `merged` is the collector's digest whole, whatever the
 // Clear marks hide from the queue's digest, null where it was not read; and each card that has a `worktree` carries it as
 // a real path, null where it does not resolve. Each card may carry its `version`, 64 lowercase hex, the digest the panel
-// draws a Board move against, and a board its `moves` and `places`, true only on a GitHub board, the one that takes moves. A cache
+// draws a Board move against, and a board its `moves` and `places`, true only on a GitHub board, the one that takes moves.
+// `repository` and `folder` are the registered project's, whatever the collector names. A card's `pulls` are its open pull
+// requests as `number` and `draft`; where any card has one, `pullsAt` is `https://github.com/<owner>/<name>` from the
+// registered clone's own origin, only where that is the repository `pullsFrom` names, and `pullsAtUnread` says why there
+// is no address. `home` is the Home an enrolled clone was read through, whose Coordinator takes the project's answers,
+// whatever the collector names. A malformed pull request field or entry is dropped alone. A cache
 // over the limit first makes every board `unreadable: 'too large to show'`, keeping its `problems` and dropping those fields,
 // then drops the items as above.
 //
@@ -124,6 +136,16 @@
 // that waits is asked with other choices or as a multi-select, the only one was set aside undelivered, the terminal list
 // or an ask of the store cannot be read, or the answer is refused.
 //
+// `show-first <key> off <terminals> <head> <identity> [<terminal> <askId>]` releases the card only at the version the panel
+// drew, `head` and `identity` as `proof` takes them, handed on as `--head` and `--identity`, and answers only the question
+// `<askId>` of `<terminal>` where named. It looks for the question first: any cause above for `not answered`, a named
+// question that is not the one waiting, holds `versionUnread` or records another version, or, with none named, a waiting
+// one that records no version or another, exits 1 with the cause before the reader runs. The reader then runs with no
+// deadline, since stopping it could cut off its putting the marker back. Its exit 1, a refusal or the marker put back,
+// exits 1 with the reason; its exit 7 exits 7 on `card <n>: show-me-first left off`; any other status, or none, exits 8 on
+// `card <n>: show-me-first not confirmed`; none of them answers the job. After its exit 0 the question is looked for again:
+// `wake: answered` and `wake: none waiting` exit 0, and `wake: not answered` exits 6.
+//
 // The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
 // and `--clone`, never a script in an enrolled clone. `settings-read` also prints each project's `choices`, the
@@ -161,6 +183,15 @@
 // `shots/` that a remaining one names, so a kept report never names a pruned copy; an entry that is not a regular file is
 // left, and one that does not parse names nothing and goes at a day. A `reports` or `shots` that is a link or a file fails
 // refresh and report.
+//
+// `proof <key> <head> <identity>` prints the test receipts and diff of the job of the card in `key`,
+// `<repository>#<card>`, at the version its head, 40 lowercase hex, and its saved files' ids, each 40 lowercase hex,
+// joined by commas, name. The repository must be one the machine record lists or a listed Home enrolls. It runs `node
+// <repository>/scripts/owner-queue.mjs proof --card=<n> --head=<head> --identity=<identity>` there, or for an enrolled
+// clone in the Home with `--project=<name> --clone=<repository>`, with no shell and the collector's timeout, and checks
+// that the document is exactly `{ format: 1, receipts, diff }`, each part `{ text, lines, shown }` or `{ unread }`,
+// before it prints it. It stores nothing. An unlisted repository, one without a queue reader, a refusal there or a
+// document that fails its check exits 1 with the reason, printing nothing.
 //
 // One write lock, the directory `<home>/fabraik-queue/write.lock`, serialises the writes of refresh, clear-digest, report and
 // delegate: a refresh holds it from the end of the collectors through writing the cache and pruning the shots and kept
@@ -255,7 +286,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -269,6 +300,8 @@ const MOVES = ['ready', 'backlog', 'up', 'place'];
 const SHOW_FIRST_STATES = ['on', 'off'];
 const CARD_KEY = /^(.+)#([1-9]\d*)$/;
 const REPORT_KEY = /^(.+)@([0-9a-f]{40}|[0-9a-f]{64})$/;
+// The ids of a saved write-up's files, as the repository's `owner-queue.mjs proof` and `show-first` take them.
+const PROOF_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
 const REPORT_MAX_BUFFER = 64 * 1024 * 1024;
 const UNDO_RECORD = 'owner-queue: undo record ';
 const COVERS_FLAG = '--covers=';
@@ -285,6 +318,7 @@ const TERMINALS_UNREAD = "Herdr's terminal list could not be read";
 const RECEIPT_DAMAGED = 'Machine record damaged: its release receipt is incomplete, so the panel files cannot be checked';
 const QUEUE_BUSY = `the queue is busy: another refresh or Clear held its write lock for ${LOCK_WAIT_MS / 1000} s`;
 const SHOT_UNREADABLE = { fact: 'screenshot unreadable', next: "Reopen the job's session on this machine." };
+const SHOT_CHANGED = { fact: 'a saved screenshot changed while it was read', next: 'Refresh the queue.' };
 
 // The states of a herdr-core status report; `clear` removes a report, so a terminal list never holds it.
 const REPORT_STATES = ['idle', 'working', 'blocked', 'done', 'error'];
@@ -1072,7 +1106,8 @@ const listOf = (value, valid) => Array.isArray(value) && value.every(valid);
 const isTime = (value) => isString(value) && !Number.isNaN(Date.parse(value));
 
 // What a merge item carries besides its card: the proof it is missing, or a decision card with its screenshots (a
-// non-empty list) or the statement that it has no visual change.
+// non-empty list) or the statement that it has no visual change. It may also carry `recommendation`, `lookAt`, `pairs`,
+// `changed`, `rest` and `elsewhere`, which this does not require.
 function hasMergeProof(item) {
   if (item.missing !== undefined) return isObject(item.missing) && isString(item.missing.fact) && isString(item.missing.next);
   return isString(item.decisionCard)
@@ -1100,14 +1135,14 @@ function isProposal(draft) {
 
 // Whether `item` is a collector item of the shape its category is drawn from; the collector's categories are the ranked
 // ones but the digest. Whatever the category, its screenshots, where present, are a list of strings, its version 64
-// lowercase hex, its `answerable` true, its scope a string, its `heldOn` one unbroken word, its write-up a string or
+// lowercase hex, its `answerable` true, its scope a string, its `heldOn` and `elsewhere` one unbroken word each, its write-up a string or
 // `{ plain }` and its proposals a list of card drafts.
 function isItem(item) {
   if (!isObject(item) || item.category === 'digest' || !CATEGORY_ORDER.includes(item.category)) return false;
   if (item.screenshots !== undefined && !listOf(item.screenshots, isString)) return false;
   if (item.version !== undefined && !(isString(item.version) && SHA256_HEX.test(item.version))) return false;
   if ((item.answerable !== undefined && item.answerable !== true) || (item.scope !== undefined && !isString(item.scope))) return false;
-  if (item.heldOn !== undefined && !(isString(item.heldOn) && /^\S+$/.test(item.heldOn))) return false;
+  if ([item.heldOn, item.elsewhere].some((name) => name !== undefined && !(isString(name) && /^\S+$/.test(name)))) return false;
   if (item.writeUp !== undefined && !isString(item.writeUp) && !isPlain(item.writeUp)) return false;
   if (item.proposals !== undefined && !listOf(item.proposals, isProposal)) return false;
   if (item.category === 'problem') return isString(item.problem);
@@ -1157,22 +1192,40 @@ const isBoard = (board) => isObject(board) && listOf(board.cards, isBoardCard)
   && (board.orderUnread === undefined || isString(board.orderUnread))
   && (board.waitsOnUnread === undefined || listOf(board.waitsOnUnread, isString));
 
+const isPull = (pull) => isObject(pull) && isCount(pull.number) && typeof pull.draft === 'boolean';
+
+// `board` with each malformed pull request field or entry dropped alone, never its card or the board, and each kept entry
+// holding its `number` and `draft` alone.
+function withPullFields(board) {
+  const { pullsFrom, pullsUnread, cards, ...rest } = board;
+  return {
+    ...rest,
+    ...(isString(pullsFrom) && /^[\w.-]+\/[\w.-]+$/.test(pullsFrom) && { pullsFrom }),
+    ...(isString(pullsUnread) && /^.+$/.test(pullsUnread) && { pullsUnread }),
+    cards: cards.map(({ pulls, ...card }) => {
+      const good = Array.isArray(pulls) ? pulls.filter(isPull).map(({ number, draft }) => ({ number, draft })) : [];
+      return good.length > 0 ? { ...card, pulls: good } : card;
+    }),
+  };
+}
+
 // The document's board as its cache entry less the repository: the cards, or why they cannot be shown.
 function boardOf({ board, sources }) {
   if (board === undefined) return { unreadable: BOARD_PREDATES };
   if (board === null) return { unreadable: sources.find((source) => source.name === 'board' && !source.ok)?.error ?? NOT_A_BOARD };
   if (!isBoard(board)) return { unreadable: NOT_A_BOARD };
-  const { coordinator } = board;
-  if (coordinator === undefined) return board;
+  const shown = withPullFields(board);
+  const { coordinator } = shown;
+  if (coordinator === undefined) return shown;
   if (isUnread(coordinator) && firstLine(coordinator.unread)) {
-    return { ...board, coordinator: { unread: firstLine(coordinator.unread).slice(0, 500) } };
+    return { ...shown, coordinator: { unread: firstLine(coordinator.unread).slice(0, 500) } };
   }
   // The saved runtime may be uninstalled; Antigravity is installed exactly when it is the runtime. The mod repeats this check because it reads the cache without loading this file.
   const valid = isObject(coordinator) && Object.keys(coordinator).length === 2 && COORDINATOR_RUNTIMES.includes(coordinator.runtime)
     && listOf(coordinator.installed, (runtime) => COORDINATOR_RUNTIMES.includes(runtime)) && coordinator.installed.length > 0
     && new Set(coordinator.installed).size === coordinator.installed.length
     && coordinator.installed.includes('antigravity') === (coordinator.runtime === 'antigravity');
-  return valid ? board : { ...board, coordinator: { unread: 'the queue reader returned invalid coordinator settings' } };
+  return valid ? shown : { ...shown, coordinator: { unread: 'the queue reader returned invalid coordinator settings' } };
 }
 
 const firstLine = (text) => text.trim().split(/\r?\n/)[0];
@@ -1193,19 +1246,49 @@ function realFolder(folder) {
   }
 }
 
-// Every repository's board entry that has one, in record order, each with its own problem lines.
-function boardsOf(repositories, read) {
+// A github.com origin in its `https`, `ssh` or `git@` form, holding no user name but `git` over SSH and no password, once
+// its scheme and host are in lower case.
+const GITHUB_ORIGIN = /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/;
+
+// Where a board's pull request links go, never an address the reader gives: the registered clone's own origin, only where
+// it is the repository the reader says it read. The origin's text is never repeated, as it can hold a token. Git is given
+// the clone's Git folder and `home` to run in: a program in the clone must not run, and Git must not search upward.
+function pullsAddress(home, repository, { cards, pullsFrom }) {
+  if (!cards?.some((card) => card.pulls !== undefined)) return {};
+  if (pullsFrom === undefined) return { pullsAtUnread: 'the queue reader did not name its repository' };
+  let origin = '';
+  try {
+    origin = execFileSync('git', [`--git-dir=${join(repository, '.git')}`, 'remote', 'get-url', 'origin'], { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: childEnvironment(), windowsHide: true }).trim();
+  } catch {
+    // A clone whose origin cannot be read has no address, the cause given below.
+  }
+  const lowered = origin.replace(/^[a-z]+:\/\//i, (scheme) => scheme.toLowerCase()).replace(/github\.com/i, 'github.com');
+  const named = GITHUB_ORIGIN.exec(lowered)?.[1];
+  // A `.` or `..` segment would lead the address to another page.
+  if (named === undefined || named.split('/').some((part) => part === '.' || part === '..')) return { pullsAtUnread: 'its clone\'s origin is not a github.com repository' };
+  if (named.toLowerCase() !== pullsFrom.toLowerCase()) return { pullsAtUnread: 'its clone\'s origin is another repository' };
+  return { pullsAt: `https://github.com/${named}` };
+}
+
+// Every repository's board entry that has one, in record order, each with its own problem lines. The fields the panel
+// routes or links by are written after the reader's, each even where undefined, so a reader sets none of them.
+function boardsOf(home, sources, read) {
   const withRealWorktree = (card) => (card.worktree === undefined ? card : { ...card, worktree: realFolder(card.worktree) });
-  return repositories.flatMap((repository, index) => {
+  return sources.flatMap(({ repository, via, withheld }, index) => {
     const { board, digest, problems } = read[index];
     if (board === null) return [];
+    const { pullsAt, pullsAtUnread } = pullsAddress(home, repository, board);
     return [{
+      ...board,
       repository,
       folder: realFolder(repository),
-      ...board,
+      pullsAt,
+      pullsAtUnread,
       ...(board.cards && { cards: board.cards.map(withRealWorktree) }),
       merged: digest,
       problems,
+      home: via?.home,
+      homeUnread: withheld,
     }];
   });
 }
@@ -1302,18 +1385,26 @@ function readShot(source) {
 
 // Herdr's image() draws nothing outside the Herdr home, so each screenshot is copied into `shots/`, named by the
 // sha256 of its bytes, and the item names the copy relative to the Herdr home with `/` separators. An item with an
-// unreadable screenshot becomes missing proof naming it, keeping its column, and none of its screenshots is copied.
+// unreadable screenshot, or one that is not the file its `identity` names, becomes missing proof saying so, keeping its
+// column, and none of its screenshots is copied.
 function withShotCopies(item, shots) {
   if (item.screenshots === undefined) return item;
+  const unproven = (missing) => ({ card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing });
   const shotBytes = item.screenshots.map(readShot);
-  if (shotBytes.includes(undefined)) {
-    return { card: item.card, title: item.title, category: 'merge', ...(item.column !== undefined && { column: item.column }), missing: SHOT_UNREADABLE };
-  }
+  if (shotBytes.includes(undefined)) return unproven(SHOT_UNREADABLE);
+  if (typeof item.identity === 'string' && PROOF_IDENTITY.test(item.identity) && !areNamedShots(shotBytes, item.identity)) return unproven(SHOT_CHANGED);
   mkdirSync(shots, { recursive: true });
   return {
     ...item,
     screenshots: item.screenshots.map((source, index) => storeShot(shots, shotBytes[index], extname(source).toLowerCase())),
   };
+}
+
+// Whether `shotBytes` are the screenshots `identity` names: after body.md's id, the git blob id of each in their order.
+function areNamedShots(shotBytes, identity) {
+  const [, ...ids] = identity.split(',');
+  return ids.length === shotBytes.length
+    && shotBytes.every((bytes, index) => createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') === ids[index]);
 }
 
 // Keeps `bytes` in `shots/` as `<sha256><extension>` and returns the copy's place relative to the Herdr home. A copy
@@ -1378,7 +1469,7 @@ function oldestFetch(times) {
 }
 
 // Writes the cache, or where it would leave no room within the panel's read limit for the largest `failedRead` the
-// recorder can add, first with every board unreadable, keeping its problem lines, then with only its problems and the too-large line (it keeps `digestUnread`, `machineProblems` and `unboarded` either way), then prunes the kept reports over a day old and the
+// recorder can add, first with every board unreadable, keeping its problem lines and its Home or why that was not read, then with only its problems and the too-large line (it keeps `digestUnread`, `machineProblems` and `unboarded` either way), then prunes the kept reports over a day old and the
 // shots neither it nor a remaining kept report names.
 function writeCache(paths, readStartedAt, readId, problems, machineProblems, items, digestUnread, fetchedAt, boards, unboarded) {
   const now = new Date();
@@ -1390,7 +1481,7 @@ function writeCache(paths, readStartedAt, readId, problems, machineProblems, ite
   if (tooLarge(shown)) {
     shown = {
       ...shown,
-      boards: boards.map(({ repository, problems: own }) => ({ repository, unreadable: BOARD_TOO_LARGE, problems: own })),
+      boards: boards.map(({ repository, problems: own, home, homeUnread }) => ({ repository, unreadable: BOARD_TOO_LARGE, problems: own, home, homeUnread })),
     };
   }
   if (tooLarge(shown)) shown = { ...shown, problems: [...problems, TOO_LARGE], items: [] };
@@ -1482,7 +1573,7 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
     const sources = await selectSources(record.repositories, runRoster);
     const repositories = sources.map(({ repository }) => repository);
     const read = await Promise.all(sources.map((source) => readRepository(source, runCollector, record.tag)));
-    const boards = boardsOf(repositories, read);
+    const boards = boardsOf(home, sources, read);
     const unboarded = repositories.flatMap((repository, index) => (read[index].board === null
       ? [{ repository, problems: read[index].problems }] : []));
     const menus = readMenus(home, terminals);
@@ -1555,25 +1646,27 @@ export function childEnvironment(env = process.env, platform = process.platform)
 
 /**
  * Runs `args` through `repository`'s `scripts/owner-queue.mjs` with no shell, under `env` (the scrubbed environment unless
- * a read-only call passes its own), and returns its stdout, of at most `maxBuffer` bytes. It throws, running
- * nothing, where the repository has no queue reader, and throws the reader's reason, named by `key`, where it refuses or
- * fails.
+ * a read-only call passes its own), and returns its stdout, of at most `maxBuffer` bytes. It is stopped after `timeout`
+ * milliseconds; with 0, it runs to its own end. It throws, running nothing, where the repository has no queue reader, and
+ * throws the reader's reason, named by `key`, where it refuses or fails; that error's `status` is the reader's own exit
+ * status, or null where it was stopped or did not end by itself.
  */
-async function runReader(key, repository, args, { maxBuffer = COLLECTOR_MAX_BUFFER, env = childEnvironment() } = {}) {
+async function runReader(key, repository, args, { maxBuffer = COLLECTOR_MAX_BUFFER, env = childEnvironment(), timeout = COLLECTOR_TIMEOUT_MS } = {}) {
   const reader = join(repository, 'scripts', 'owner-queue.mjs');
   if (!existsSync(reader)) throw new Error(`${key}: ${NO_READER}`);
   try {
     const { stdout } = await execFileAsync(process.execPath, [reader, ...args], {
       cwd: repository,
-      timeout: COLLECTOR_TIMEOUT_MS,
+      timeout,
       maxBuffer,
       env,
       windowsHide: true,
     });
     return stdout;
   } catch (error) {
-    const failure = /** @type {{ killed?: boolean, stderr?: string, message: string }} */ (error);
-    throw new Error(failure.killed ? TIMED_OUT : `${key}: ${oneLine(failure.stderr || failure.message)}`);
+    const failure = /** @type {{ killed?: boolean, code?: unknown, stderr?: string, message: string }} */ (error);
+    throw Object.assign(new Error(failure.killed ? TIMED_OUT : `${key}: ${oneLine(failure.stderr || failure.message)}`),
+      { status: !failure.killed && typeof failure.code === 'number' ? failure.code : null });
   }
 }
 
@@ -1610,8 +1703,8 @@ async function act({ home, key, action, version, reply }) {
 // Homes' roster reads, where the source is withheld, with that cause; for a `write`, where `repository`, or any path a
 // roster lists it under, lies in the `projects/` folder of a registered Home whose roster could not be read, with that
 // Home's cause, whether the machine record lists it, another Home enrolls it or a Home enrolls that Home; and where the
-// machine record does not list `repository`, the one `key` names. A `report` is not a write and is read as a refresh
-// reads it, so that refusal never applies to it.
+// machine record does not list `repository`, the one `key` names. A `report` or `proof` is not a write and is read as a
+// refresh reads it, so that refusal never applies to it.
 async function readerSource(home, key, repository, { write }) {
   const target = pathIdentity(repository);
   const runRoster = (folder) => (pathIdentity(folder) === target ? { format: COLLECTOR_FORMAT, projects: [] } : runRosterProcess(folder));
@@ -2025,10 +2118,15 @@ function requireListed(home, key, repository) {
   }
 }
 
-// Check the registered root and both parts of the opener path before running code from the project.
-function openCoordinator({ home, repository, runtime }) {
+// Check the registered root, that no Home runs the project now, and both parts of the opener path before running code from
+// the project. With no runtime, the opener starts the default it reads itself.
+async function openCoordinator({ home, repository, runtime }) {
   requireListed(home, 'open coordinator', repository);
   if (realFolder(repository) !== repository) throw new Error("Register the project's real root to open its Coordinator.");
+  const { folder } = await readerSource(home, 'open coordinator', repository, { write: true });
+  if (pathIdentity(folder) !== pathIdentity(repository)) {
+    throw new Error("This project is now run from its Home. Refresh the queue, then open the Home's Coordinator.");
+  }
   const scripts = realFolder(join(repository, 'scripts'));
   const opener = realFolder(join(repository, 'scripts', 'coordinator.mjs'));
   const inside = (path) => path?.startsWith(repository.endsWith(sep) ? repository : `${repository}${sep}`);
@@ -2036,7 +2134,7 @@ function openCoordinator({ home, repository, runtime }) {
     throw new Error('scripts/coordinator.mjs must be a regular file inside the registered project.');
   }
   try {
-    execFileSync(process.execPath, [opener, 'open', '--runtime', runtime], {
+    execFileSync(process.execPath, [opener, 'open', ...(runtime === undefined ? [] : ['--runtime', runtime])], {
       cwd: repository, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, maxBuffer: COLLECTOR_MAX_BUFFER,
       stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
     });
@@ -2078,46 +2176,100 @@ async function moveCard({ home, key, move, version, place }) {
   await runReader(key, folder, [...['move', `--card=${card}`, `--move=${move}`, `--version=${version}`, ...(place === undefined ? [] : [`--to=${place}`])], ...pair]);
 }
 
+/** @typedef {{ version: { head: string, identity: string }, question?: { terminal: string, askId: string } }} Release the version the panel drew and the question it drew beside it */
+
 /**
  * Hands the Show me first `state` of the card in `key`, `<repository>#<card>`, to the repository's
  * `scripts/owner-queue.mjs show-first`, run in the Home with `--project` and `--clone` for a clone a registered Home
  * enrolls. It throws, running no reader but the registered Homes' roster reads, as `readerSource` says, where the machine record does not list the repository, the source is withheld, the repository lies in the `projects/` folder of a Home whose roster could not be read (with that Home's cause) or it has no queue reader, and throws the reader's reason where it refuses or fails.
  * Only after an `off` is written, it returns the `wake:` line `wakeJob` gives for the waiting menus read against `terminals`.
+ *
+ * With `release`, the version `off` releases and any question the panel drew, it also throws, running no reader, where
+ * `markerQuestion` gives a cause. The reader then runs with no deadline, and a marker it could not put back, a release it did
+ * not confirm and a job that could not be told each print their line and return their own exit code, 7, 8 and 6.
+ * @param {{ home: string, key: string, state: string, terminals: string, release?: Release }} request
  */
-async function markCard({ home, key, state, terminals }) {
+async function markCard({ home, key, state, terminals, release }) {
   const { folder, card, pair } = await listedCard(home, key);
-  await runReader(key, folder, [...['show-first', `--card=${card}`, `--state=${state}`], ...pair]);
-  if (state === 'off') return `wake: ${await wakeJob(home, key, terminals)}`;
+  const args = ['show-first', `--card=${card}`, `--state=${state}`];
+  if (release === undefined) {
+    await runReader(key, folder, [...args, ...pair]);
+    return state === 'off' ? `wake: ${await wakeJob(home, key, terminals)}` : undefined;
+  }
+  const { cause } = markerQuestion(home, key, terminals, release);
+  if (cause !== undefined) throw new Error(cause);
+  try {
+    await runReader(key, folder, [...args, `--head=${release.version.head}`, `--identity=${release.version.identity}`, ...pair], { timeout: 0 });
+  } catch (error) {
+    const { status } = /** @type {{ status?: number | null }} */ (error);
+    // Undefined where no reader ran. Neither that nor the reader's exit 1 leaves the marker off.
+    if (status === undefined || status === 1) throw error;
+    console.error(`queue: card ${card}: show-me-first ${status === 7 ? 'left off' : 'not confirmed'}`);
+    return status === 7 ? 7 : 8;
+  }
+  const wake = await wakeJob(home, key, terminals, release);
+  if (!wake.startsWith(NOT_ANSWERED)) return `wake: ${wake}`;
+  console.log(`wake: ${wake}`);
+  return 6;
 }
 
 // What turning Show me first off did to the job of the card in `key`: `answered <terminal>/<askId>` where it answered, by
-// panel, the one answerable job question, held or not, of that repository and card offering MARKER_REMOVED alone;
-// `none waiting` where none waits and every menu was read, no ask store included; `not answered: <cause>` where more than
-// one waits, the one that waits is asked with other choices or as a multi-select, the only one was set aside undelivered,
-// the menus or terminal list cannot be read, or `answerMenu` refuses.
-async function wakeJob(home, key, terminals) {
+// panel, the question `markerQuestion` found; `none waiting` where it found none; `not answered: <cause>` where it gave a
+// cause or `answerMenu` refuses. It never throws.
+/** @param {string} home @param {string} key @param {string} terminals @param {Release} [release] */
+async function wakeJob(home, key, terminals, release) {
+  const { item, cause } = markerQuestion(home, key, terminals, release);
+  if (cause !== undefined) return `${NOT_ANSWERED}${cause}`;
+  if (item === undefined) return 'none waiting';
+  const { terminal, askId, questions: [question] } = item;
+  try {
+    const answers = { [menuQuestionKey(item, question)]: { choices: [MARKER_REMOVED] } };
+    await answerMenu({ home, terminal, askId, payload: JSON.stringify({ format: 1, askId, by: 'panel', answers }), covers: undefined, shown: undefined });
+    return `answered ${terminal}/${askId}`;
+  } catch (error) {
+    return `${NOT_ANSWERED}${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`;
+  }
+}
+
+// The one answerable job question, held or not, of the repository and card in `key` offering MARKER_REMOVED alone, as
+// `{ item }`; `{}` where none waits and every menu was read, no ask store included; `{ cause }` where more than one waits,
+// the one that waits is asked with other choices or as a multi-select, the only one was set aside undelivered, or the menus
+// or terminal list cannot be read. With `release`, also `{ cause }` where the question it names is not the one that waits,
+// or the one that waits holds `versionUnread` or records another version, or, with none named, records none. It never throws.
+/** @param {string} home @param {string} key @param {string} terminals @param {Release} [release] */
+function markerQuestion(home, key, terminals, release) {
   const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
   try {
     const { items, problems } = readMenus(home, terminals);
-    if (problems.includes(MENUS_TERMINALS_UNREAD)) return `not answered: ${TERMINALS_UNREAD}`;
+    if (problems.includes(MENUS_TERMINALS_UNREAD)) return { cause: TERMINALS_UNREAD };
     const offers = (question) => question.options.some((option) => option.label === MARKER_REMOVED);
     const markers = items.filter((item) => item.answerable === true && item.kind === 'question' && item.role !== 'coordinator'
       && item.card === card && isString(item.repository) && pathIdentity(item.repository) === pathIdentity(repository)
       && item.questions.some(offers));
     const waiting = markers.filter((item) => item.delivery === undefined);
-    if (waiting.length > 1) return `not answered: ${waiting.length} questions of ${key} offer ${MARKER_REMOVED}; answer in the job's tab`;
+    if (waiting.length > 1) return { cause: `${waiting.length} questions of ${key} offer ${MARKER_REMOVED}; answer in the job's tab` };
     if (waiting.length === 0) {
-      if (markers.length > 0) return `not answered: the marker question of ${key} was set aside undelivered; answer in the job's tab`;
-      return problems.length > 0 ? `not answered: the waiting menus were not all read: ${problems[0]}` : 'none waiting';
+      if (markers.length > 0) return { cause: `the marker question of ${key} was set aside undelivered; answer in the job's tab` };
+      if (problems.length > 0) return { cause: `the waiting menus were not all read: ${problems[0]}` };
+      return release?.question === undefined ? {} : { cause: `the marker question of ${key} the panel drew no longer waits: refresh the queue` };
     }
     const [item] = waiting;
-    const { terminal, askId, questions: [question, ...others] } = item;
-    if (others.length > 0 || question.multiSelect === true) return `not answered: the marker question of ${key} is asked with other choices; answer in the job's tab`;
-    const answers = { [menuQuestionKey(item, question)]: { choices: [MARKER_REMOVED] } };
-    await answerMenu({ home, terminal, askId, payload: JSON.stringify({ format: 1, askId, by: 'panel', answers }), covers: undefined, shown: undefined });
-    return `answered ${terminal}/${askId}`;
+    const { questions: [question, ...others] } = item;
+    if (others.length > 0 || question.multiSelect === true) return { cause: `the marker question of ${key} is asked with other choices; answer in the job's tab` };
+    if (release !== undefined) {
+      const { version, question: drawn } = release;
+      if (drawn !== undefined && (item.terminal !== drawn.terminal || item.askId !== drawn.askId)) {
+        return { cause: `the marker question of ${key} is not the one the panel drew: refresh the queue` };
+      }
+      if (item.versionUnread !== undefined) return { cause: `the version the marker question of ${key} asks about could not be read; answer in the job's tab` };
+      // A drawn question that records no version passes: the panel drew it beside this one.
+      if (item.version === undefined ? drawn === undefined : !isDeepStrictEqual(item.version, version)) {
+        return { cause: `the marker question of ${key} does not ask about the version the panel drew: refresh the queue` };
+      }
+    }
+    return { item };
   } catch (error) {
-    return `not answered: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`;
+    return { cause: oneLine(/** @type {NodeJS.ErrnoException} */ (error).message) };
   }
 }
 
@@ -2224,11 +2376,40 @@ async function report({ home, key }) {
   }));
 }
 
+const isProofPart = (value) => (isUnread(value) ? value.unread !== ''
+  : notificationKeys(value, ['text', 'lines', 'shown']) && isString(value.text)
+    && [value.lines, value.shown].every(Number.isSafeInteger) && value.shown >= 0 && value.shown <= value.lines);
+
+// The name of the first part of the reader's `document` that breaks the proof format, or undefined where it keeps it.
+function proofFault(document) {
+  if (!notificationKeys(document, ['format', 'receipts', 'diff'])) return 'document';
+  if (document.format !== 1) return 'format';
+  return ['receipts', 'diff'].find((part) => !isProofPart(document[part]));
+}
+
+/**
+ * Prints the test receipts and diff of the card in `key`, `<repository>#<card>`, at the version `head` and `identity`
+ * name, from the repository's `scripts/owner-queue.mjs proof`, as JSON, storing nothing. A clone a registered Home
+ * enrolls is read through that Home's reader with `--project` and `--clone`. It throws, running no reader but the
+ * registered Homes' roster reads, where the repository is none of the sources a refresh reads or one it withholds,
+ * throws the reader's reason where it refuses or fails, and throws naming the part where its document breaks the proof
+ * format.
+ */
+async function proof({ home, key, head, identity }) {
+  const [, repository, card] = /** @type {RegExpExecArray} */ (CARD_KEY.exec(key));
+  const { folder, pair } = await readerSource(home, key, repository, { write: false });
+  const document = jsonObject(await runReader(key, folder, ['proof', `--card=${card}`, `--head=${head}`, `--identity=${identity}`, ...pair]));
+  const fault = proofFault(document);
+  if (fault !== undefined) throw new Error(`${key}: the reader's proof has a malformed ${fault}`);
+  return JSON.stringify(document);
+}
+
 // --- Waiting menus ---------------------------------------------------------------------------------------------------
 //
 // A coordinated job or Coordinator records its ask under `<home>/data/fabraik-asks/<terminal>/<askId>/` as
 // `scripts/lib/owner-menu.mjs` writes it. A refresh lists the newest ask that waits or has a receipt, with the cause
-// and words for older failed answers. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
+// and words for older failed answers, and an older ask whose answer went through today, without its words. An answered ask carries
+// `handledAt`, when its `end.json` was written, in epoch milliseconds. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
 // while the verified generation reports working in their own app and their hook and deadline are active, with native IDs
 // for each question. Coordinator questions have no card. Only Claude delivery questions attach a decision version. A
 // Claude handoff uses the hook's delivery receipt. A held question distinguishes the answer file from the hook's
@@ -2260,6 +2441,8 @@ const MENUS_TERMINALS_UNREAD = `Waiting menus: ${TERMINALS_UNREAD}, so pending q
 // The marker question's releasing choice, which Show me first off answers; OWNER_ONLY_LABELS mirrors owner-menu.mjs's list
 // word for word, so it keeps its own copy.
 const MARKER_REMOVED = 'I removed the marker';
+// How `wakeJob` opens its line where a job that may wait was not told.
+const NOT_ANSWERED = 'not answered: ';
 const HELD_MENU_TIE = 'another ask has the same timestamp as the question; answer in the original tab';
 const MENU_LABELS = { permission: ['Allow once', 'Deny'], plan: ['Approve plan', 'Keep planning'] };
 const CREDENTIALS = [
@@ -2552,11 +2735,11 @@ function heldWaitProblem(ask, report) {
 const heldSent = (ask) => `sent-to-${heldApp(ask)}`;
 const heldSentReceipt = (ask, end, source) => isObject(end) && end.reason === heldSent(ask) && end.via === source && Object.keys(end).length === 2;
 
-function heldMenuItem({ ask, terminal, replacement, stuck, words, source, taken, end, rejected, item, given, undelivered, problems }) {
+function heldMenuItem({ ask, terminal, replacement, stuck, words, source, taken, end, handledAt, rejected, item, given, undelivered, problems }) {
   const unread = (cause) => problems.push(`Waiting menu ${ask.terminal}/${ask.id}: ${cause}`);
   if (end !== undefined) {
     if (end.reason !== heldSent(ask)) return words === undefined ? undefined : undelivered(end.reason);
-    if (words !== undefined && heldSentReceipt(ask, end, source)) return { ...given, delivery: heldSent(ask) };
+    if (words !== undefined && heldSentReceipt(ask, end, source)) return { ...given, delivery: heldSent(ask), handledAt };
     if (words !== undefined) return undelivered(`the ${heldName(ask)} handoff receipt is invalid`);
     unread(`the ${heldName(ask)} handoff receipt has no matching answer`);
     return undefined;
@@ -2618,16 +2801,21 @@ function menuItem(ask, folder, { home, superseded, replacement, stuck, terminal,
   })) };
 }
 
+// Whether `time` falls on this computer's current day.
+const isToday = (time) => new Date(time).toDateString() === new Date().toDateString();
+
 function menuState(ask, folder, { superseded, replacement, stuck, terminal, problems }) {
   const held = isHeldMenu(ask);
   let answer;
   let words;
   let taken;
   let end;
+  let handledAt;
   let rejected;
   try {
     taken = held ? menuRecord(folder, 'taken.json', MENU_ASK_MAX, held) !== undefined : existsSync(join(folder, 'taken.json'));
     end = menuRecord(folder, 'end.json', MENU_ASK_MAX, held);
+    if (end !== undefined) handledAt = Math.floor(lstatSync(join(folder, 'end.json')).mtimeMs);
     // The staged answer can have a second link before the hook takes it.
     answer = menuRecord(folder, 'answer.json', MENU_ANSWER_MAX, held, !taken && end === undefined);
     if (answer !== undefined) words = menuAnswerWords(ask, answer);
@@ -2640,21 +2828,23 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
   const where = isString(ask.repository) ? { repository: ask.repository }
     : { repositoryUnread: redact(ask.repositoryUnread) === ask.repositoryUnread ? ask.repositoryUnread : CAUSE_WITHHELD };
   const { version } = ask;
-  const asked = isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
-    : isString(ask.versionUnread) ? { versionUnread: ask.versionUnread } : {};
+  const asked = isString(ask.versionUnread) ? { versionUnread: ask.versionUnread }
+    : version === undefined ? {}
+      : isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
+        : { versionUnread: 'its recorded version is malformed' };
   const item = { category: 'menu', key: `menu:${ask.terminal}/${ask.id}`, terminal: ask.terminal, askId: ask.id, ...menuSubject(ask), ...where, ...asked,
     kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask),
     ...(held && { terminalPid: ask.terminalPid, terminalCreatedMs: ask.terminalCreatedMs }), answerable: false };
   const given = { ...item, ...(words !== undefined && { words }) };
   const undelivered = (cause) => ({ ...given, delivery: 'undelivered', cause });
   if (held) {
-    return heldMenuItem({ ask, terminal, replacement, stuck, words, source: answer?.by, taken, end, rejected, item, given, undelivered, problems });
+    return heldMenuItem({ ask, terminal, replacement, stuck, words, source: answer?.by, taken, end, handledAt, rejected, item, given, undelivered, problems });
   }
   const alive = menuAlive(ask.pid);
   const blocked = terminal?.report?.state === 'blocked';
   const session = ask.role === 'coordinator' ? 'Coordinator' : 'job';
   if (end !== undefined) {
-    if (end.reason === 'delivered') return { ...given, delivery: 'delivered' };
+    if (end.reason === 'delivered') return { ...given, delivery: 'delivered', handledAt };
     return words === undefined ? undefined : undelivered(`the ${session} did not take it: ${end.reason}`);
   }
   if (answer === undefined && !taken) {
@@ -2675,7 +2865,7 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
 /**
  * The `menu` items and problem lines of the ask store under `home`, read against the terminal list `terminals` (the refresh's
  * argument). Each terminal shows its newest ask where it waits or holds an answer, and any older ask whose answer was not
- * delivered.
+ * delivered, with its words, or was handled today, without them.
  */
 function readMenus(home, terminals) {
   const problems = [];
@@ -2719,7 +2909,10 @@ function readMenus(home, terminals) {
       const superseded = held ? replacement === HELD_MENU_NEWER
         : index !== asks.length - 1 || hookTimes.some((askedAt) => askedAt > ask.askedAt);
       const item = menuItem(ask, join(root, terminal, ask.id), { home, superseded, replacement, stuck: stuck.length > 0, terminal: live?.get(terminal), problems });
-      if (item !== undefined && (!superseded || /** @type {{ delivery?: string }} */ (item).delivery === 'undelivered')) items.push(item);
+      if (item === undefined) continue;
+      const { delivery, handledAt } = /** @type {{ delivery?: string, handledAt?: number }} */ (item);
+      if (!superseded || delivery === 'undelivered') items.push(item);
+      else if (handledAt !== undefined && isToday(handledAt)) items.push({ ...item, words: undefined });
     }
   }
   return { items, problems };
@@ -3623,7 +3816,9 @@ const COMMANDS = {
   undo: ({ home, operands: [key, action, record] }) => undo({ home, key, action, record }),
   move: ({ home, operands: [key, move, version, place] }) => moveCard({ home, key, move, version, place }),
   report: ({ home, operands: [key] }) => report({ home, key }),
-  'show-first': ({ home, operands: [key, state, terminals] }) => markCard({ home, key, state, terminals }),
+  proof: ({ home, operands: [key, head, identity] }) => proof({ home, key, head, identity }),
+  'show-first': ({ home, operands: [key, state, terminals, head, identity, terminal, askId] }) => markCard({ home, key, state, terminals,
+    ...(head !== undefined && { release: { version: { head, identity }, ...(terminal !== undefined && { question: { terminal, askId } }) } }) }),
   'waiting-menu': ({ home, operands: [terminal] }) => waitingMenu({ home, terminal }),
   'answer-menu': ({ home, operands: [terminal, askId, , payload, covers, shown] }) => answerMenu({
     home, terminal, askId, payload, covers: covers?.slice(COVERS_FLAG.length), shown: shown?.slice(SHOWN_FLAG.length) }),
@@ -3643,15 +3838,28 @@ const sentChanges = (changes, keys) => changes.map((change) => (CHANGE.test(chan
 
 const isValue = (value) => Boolean(value) && !value.startsWith('--');
 
+// Whether `operands` are what `show-first <key> off` takes: the terminal list, then a whole version or none, then a whole
+// question, only after a version, or none.
+/** @param {string[]} operands */
+function isReleaseOperands([terminals, head, identity, terminal, askId, ...extra]) {
+  if (terminals === undefined || terminals.startsWith('-') || extra.length > 0) return false;
+  if (head === undefined) return true;
+  if (!COMMIT_OPERAND.test(head) || !PROOF_IDENTITY.test(identity ?? '')) return false;
+  return terminal === undefined || (MENU_TERMINAL.test(terminal) && !terminal.startsWith('-') && MENU_ASK_ID.test(askId ?? ''));
+}
+
 // What each command takes before `--home <dir>`: `refresh` and `menus` an optional terminal list; `act` a key, a
 // panel action, a version of 64 lowercase hex and an optional reply, which for a `pick` is its proposal number and
 // required; `undo` a `<repository>#<card>` key, an action
 // that can be taken back and a non-empty record; `move` a `<repository>#<card>` key, a Board move, a version of
-// 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64 lowercase hex; `show-first` a
-// `<repository>#<card>` key and `on`, or `off` and the terminal list; `clear-digest` nothing; `waiting-menu` a terminal name; `answer-menu` a terminal
+// 64 lowercase hex and, for `place` only, a place number; `report` a `<repository>@<sha>` key, the sha 40 or 64
+// lowercase hex; `proof` a `<repository>#<card>` key, a head of 40 lowercase hex and one or more such ids joined by
+// commas; `show-first` a `<repository>#<card>` key and `on`, or `off` and the terminal list, after it optionally a head and
+// identity as `proof` takes them and after those optionally a terminal name and a 32-hex ask id; `clear-digest` nothing;
+// `waiting-menu` a terminal name; `answer-menu` a terminal
 // name, a 32-hex ask id, `--answer` with the answer record as JSON, optionally `--covers=<line>` and after it optionally one
 // last `--shown=<question>`; `notify` only an optional `--initialize`;
-// `open-coordinator` the registered project path and a runtime; `delegate` `on` with a terminal name and the window's
+// `open-coordinator` the registered project path and an optional runtime; `delegate` `on` with a terminal name and the window's
 // end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
 // `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
 // or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`, or project operands of its first
@@ -3671,14 +3879,17 @@ const OPERANDS = {
     && SHA256_HEX.test(version ?? '')
     && (move === 'place' ? place.length === 1 && POSITIVE_WHOLE.test(place[0]) : place.length === 0),
   report: ([key, ...extra]) => REPORT_KEY.test(key ?? '') && extra.length === 0,
+  proof: ([key, head, identity, ...extra]) => CARD_KEY.test(key ?? '') && COMMIT_OPERAND.test(head ?? '')
+    && PROOF_IDENTITY.test(identity ?? '') && extra.length === 0,
   'show-first': ([key, state, ...extra]) => CARD_KEY.test(key ?? '') && SHOW_FIRST_STATES.includes(state)
-    && (state === 'off' ? extra.length === 1 && !extra[0].startsWith('-') : extra.length === 0),
+    && (state === 'off' ? isReleaseOperands(extra) : extra.length === 0),
   'waiting-menu': ([terminal, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && extra.length === 0,
   'answer-menu': ([terminal, askId, flag, payload, ...extra]) => MENU_TERMINAL.test(terminal ?? '') && MENU_ASK_ID.test(askId ?? '')
     && flag === '--answer' && isString(payload)
     && extra.length <= 2 && (extra.length === 0 || (extra[0].startsWith(COVERS_FLAG) && !/[\r\n]/.test(extra[0])))
     && (extra.length < 2 || extra[1].startsWith(SHOWN_FLAG)),
-  'open-coordinator': ([repository, runtime, ...extra]) => isValue(repository) && COORDINATOR_RUNTIMES.includes(runtime) && extra.length === 0,
+  'open-coordinator': ([repository, ...runtime]) => isValue(repository)
+    && (runtime.length === 0 || (runtime.length === 1 && COORDINATOR_RUNTIMES.includes(runtime[0]))),
   delegate: ([verb, terminal, end, ...extra]) => {
     if (verb === 'on') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && isValue(end) && extra.length === 0;
     if (verb === 'check') return MENU_TERMINAL.test(terminal ?? '') && !terminal.startsWith('-') && end === undefined;

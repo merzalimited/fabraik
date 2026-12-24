@@ -142,8 +142,8 @@ job requesting them and records the request in the job's Herdr labels; Claude Co
 support. A job it resumes keeps any model and effort its record shows. The same coordinator handles its questions and
 completion.
 
-In Herdr, open Fabraik Queue's **Decisions** view. The project's tile shows its saved default. Under **Choose for
-this session**, pick an installed runtime once. Close an open Coordinator before choosing again. To change the
+In Herdr, open the project's **Board** in Fabraik Queue and press **Coordinator controls**. They show its saved default.
+Under **Choose for this session**, pick an installed runtime once. Close an open Coordinator before choosing again. To change the
 default, set `coordinator.runtime` in `.agents/factory-settings.json` on `main` to `claude` or `codex` from the
 project's installed runtimes, or to `antigravity`. The login opener uses the saved default without a prompt.
 

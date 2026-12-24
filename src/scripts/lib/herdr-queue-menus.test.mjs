@@ -13,7 +13,7 @@ import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collec
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
   panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
-  controlName, sendName } from './herdr-queue-fixtures.mjs';
+  controlName, sendName, storedShot } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -942,7 +942,8 @@ test('an ask whose card is not a positive whole number as text is a problem line
     const repository = temporaryFolder(t, 'herdr-queue-repo-');
     const { home, cache } = releasedHome(t, [repository]);
     const id = writeAsk(home, 't1', 1, { fields: { repository, card } });
-    const merge = { card: 857, title: 'a857', category: 'merge', decisionCard: 'Ship card 857.', visual: 'none', version: 'e'.repeat(64) };
+    const merge = { card: 857, title: 'a857', category: 'merge', decisionCard: 'Ship card 857.', changed: 'Ship card 857.', rest: '',
+      visual: 'none', version: 'e'.repeat(64) };
 
     await refresh({ home, runCollector: () => collectorDocument({ items: [merge] }), terminals: blockedAt('t1') });
     const queue = cache();
@@ -1574,7 +1575,7 @@ test('a Needs you marker question draws its card\'s merge title, decision card a
   const MARKER = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
     options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
   const ask = waitingMenuItem(1, { questions: [MARKER] });
-  const merge = queueItem('merge', 5, { title: 'Release the marker panel', decisionCard: 'Ship the marker panel.', visual: undefined, screenshots: ['/shots/marker.png'] });
+  const merge = queueItem('merge', 5, { title: 'Release the marker panel', decisionCard: 'Ship the marker panel.', visual: undefined, screenshots: [storedShot('a')] });
   const agents = [herdrAgent('t1', 'blocked', 1)];
   const printed = () => ({ items: [ask], problems: [] });
 
@@ -1582,7 +1583,7 @@ test('a Needs you marker question draws its card\'s merge title, decision card a
   const card = cardOf(saved.render(), ask.key);
   assert.ok(strings(card).includes('Release the marker panel'), `the card is titled with its merge's title: ${strings(card).join(' | ')}`);
   assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
-  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), ['/shots/marker.png'], "the card draws its merge's screenshot");
+  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), [storedShot('a')], "the card draws its merge's screenshot");
   assert.ok(!strings(card).includes(READ_IN_DECISIONS), 'with the merge drawn, nothing sends the owner to Decisions');
 
   const older = await inboxScene({ agents, printed, cache: panelCache([queueItem('merge', 6, { title: 'Another card' })]) });
@@ -1598,12 +1599,13 @@ test('a Needs you marker question draws its card\'s merge title, decision card a
 
 // new behaviour (card #515, review repair 1): a Codex job asks the marker question through request_user_input, which its
 // hook holds, so its Needs you card shows the same merge a Claude Code job's marker question shows.
+// Card #414, claim 8.6: the marker cards' screenshots are stored copies, the only paths drawn.
 test("a Codex job's held marker question draws its card's merge title, decision card and screenshot in Needs you", async () => {
   const MARKER = { id: 'marker', question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
     options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
   // Held as the Codex hook holds it: the Inbox lists it under Needs you only while its terminal, of this generation, reports Codex working.
   const ask = waitingMenuItem(1, { toolName: 'request_user_input', role: 'job', terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000, questions: [MARKER] });
-  const merge = queueItem('merge', 5, { title: 'Release the marker panel', decisionCard: 'Ship the marker panel.', visual: undefined, screenshots: ['/shots/marker.png'] });
+  const merge = queueItem('merge', 5, { title: 'Release the marker panel', decisionCard: 'Ship the marker panel.', visual: undefined, screenshots: [storedShot('a')] });
   const agents = [{ ...herdrAgent('t1', 'working', 1), app: 'codex', program: CODEX }];
   const printed = () => ({ items: [ask], problems: [] });
 
@@ -1613,5 +1615,43 @@ test("a Codex job's held marker question draws its card's merge title, decision 
   const card = cardOf(saved.render(), ask.key);
   assert.ok(strings(card).includes('Release the marker panel'), `the card is titled with its merge's title: ${strings(card).join(' | ')}`);
   assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
-  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), [CODEX.icon, '/shots/marker.png'], "the card draws its runtime's icon, then its merge's screenshot");
+  assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), [CODEX.icon, storedShot('a')], "the card draws its runtime's icon, then its merge's screenshot");
+});
+
+// new behaviour (card #414, claim 6.9): when the job recorded an answer's end is when the owner's answer was handled.
+test("an answered menu carries when its end was recorded, and today's stays listed after its terminal asks again", async (t) => {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  const { home, cache } = releasedHome(t, [repository]);
+  const today = Math.floor(Date.now() / 1000) * 1000;
+  // Each answered ask of the one terminal, by its number: when its end was recorded.
+  for (const [n, endedAt] of [[1, today], [2, today - 24 * 3600_000]]) {
+    writeAsk(home, 't1', n, { fields: { pid: GONE_PID }, files: { answer: colourAnswer(askIdOf(n), 'Blue'), taken: TAKEN, end: DELIVERED } });
+    utimesSync(join(askFolder(home, 't1', askIdOf(n)), 'end.json'), endedAt / 1000, endedAt / 1000);
+  }
+  writeAsk(home, 't1', 3);
+
+  await refresh({ home, runCollector: () => collectorDocument(), terminals: blockedAt('t1') });
+
+  const menus = cache().items.filter((item) => item.category === 'menu').sort((a, b) => a.askId.localeCompare(b.askId));
+  assert.deepEqual(menus.map((item) => [item.askId, item.delivery, item.answerable === true, item.handledAt]), [
+    [askIdOf(1), 'delivered', false, today],
+    [askIdOf(3), undefined, true, undefined],
+  ], "today's answered ask stays listed beside the waiting one, and yesterday's does not");
+
+  // card #414, slice 6 repair R3: an answered question kept for today holds none of his words; an undelivered one keeps them.
+  const later = releasedHome(t, [repository]);
+  writeAsk(later.home, 't1', 1, { fields: { pid: GONE_PID }, files: { answer: colourAnswer(askIdOf(1), 'QUOKKAVELVET'), taken: TAKEN, end: DELIVERED } });
+  writeAsk(later.home, 't1', 2);
+  writeAsk(later.home, 't2', 1, { fields: { pid: GONE_PID }, files: { answer: colourAnswer(askIdOf(1), 'AXOLOTLPRISM') } });
+  writeAsk(later.home, 't2', 2);
+
+  await refresh({ home: later.home, runCollector: () => collectorDocument(), terminals: blockedAt('t1', 't2') });
+
+  const superseded = (name) => later.cache().items.find((item) => item.category === 'menu' && item.terminal === name && item.askId === askIdOf(1));
+  const undelivered = superseded('t2');
+  assert.deepEqual([undelivered?.delivery, undelivered?.words], ['undelivered', 'AXOLOTLPRISM'], 'an undelivered answer keeps its words');
+  const answered = superseded('t1');
+  assert.equal(answered?.delivery, 'delivered', "today's answered ask stays listed");
+  assert.equal(answered.words, undefined, 'and carries no words');
+  assert.ok(!JSON.stringify(answered).includes('QUOKKAVELVET'), 'the reply is nowhere in it');
 });

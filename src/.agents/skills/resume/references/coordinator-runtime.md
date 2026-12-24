@@ -4,8 +4,8 @@ This file is part of the `resume` skill. [herdr-lead.md](herdr-lead.md) points h
 any coordinator open and at an Antigravity Coordinator's startup.
 
 Append `--runtime claude` or `--runtime codex` to choose for one open, or `--runtime antigravity` where
-`coordinator.runtime` on fetched `main` is `antigravity`. In Fabraik Queue's **Decisions** view,
-a project's dock row, once opened, shows **Saved default**. Under **Choose for this session**, use
+`coordinator.runtime` on fetched `main` is `antigravity`. On a project's **Board** in Fabraik Queue,
+**Coordinator controls** shows **Saved default**. Under **Choose for this session**, use
 **Open Claude Code once** or **Open Codex once** where the runtime is installed, and **Open Antigravity once**
 where the saved default is `antigravity` and Herdr lists `agy` installed. The opener returns exit 5 for a
 running or starting coordinator. Close that session before choosing again. The opener replaces a verified stopped

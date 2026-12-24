@@ -1,29 +1,38 @@
 # Decisions
 
 Decisions is an overlay with a rail of the cards that wait on the owner, split into "Holding up work" and "When you
-can", the selected card beside it, and a Projects & Coordinators dock at the rail's foot whose rows carry each
-project's Coordinator line.
+can" and grouped by repository, and the selected card beside it: a reading column over its pinned footer, then its
+Proof Viewer. The rail's switch turns it to the cards handled today.
 
 ## Sub-features
 
-- `decisions.project`: a dock row per project the panel reads, named by its folder.
-- `decisions.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project".
 - `decisions.waiting`: each waiting card, how long it has waited and the agent that holds it.
 - `decisions.tabs`: the header's Decisions, Floor, Board and Settings buttons, each an icon and a name in an outline, the
   current one filled. Decisions carries the waiting count as a red pill and Floor the running count as an amber one,
   each only above zero.
 - `decisions.counts`: the header's middle, "<n> waiting", "<n> running" and "<n> merged today", each after a dot, or
   "waiting not read", "running not read" or "merged today not read" for a count the panel cannot make.
+- `decisions.projects`: the select that filters the rail to one project, with each project's count, or
+  "not read" for a project that was not read in full.
+- `decisions.handled`: the rail's "Handled today" list, its receipts and their Undo, and "Put aside earlier".
+- `decisions.parked`: a merge or question another computer holds, under "Parked (<n>)" and in no count.
+- `decisions.delivery-failure`: an answer that did not reach its Coordinator, first in the rail until sent or dismissed.
 - `decisions.deferral`: the pick that records the owner's approval of deferred findings, and its refusal.
 - `decisions.unrecordable`: an approving choice the queue cannot record, drawn off with its cause and never sent.
-- `decisions.in-review-merge`: an In review card's show-me-first merge item, answered at its job's waiting menu.
-- `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, which
-  points to the Board.
-- `decisions.settings`: an opened dock row's "Project settings", which opens Settings for that project and which Close
-  and Esc there return from.
+- `decisions.in-review-merge`: an In review card's show-me-first merge, drawn as the one card of its job's waiting marker
+  question.
+- `decisions.in-review-no-menu`: an In review card's show-me-first merge item while no menu of its job waits, with its
+  release and Put aside.
+- `decisions.release`: a Show me first card's release of the version drawn, its refusal and a release that did not finish.
+- `decisions.request-changes`: the note sent to the job as its marker question's answer, with the marker left on.
+- `decisions.put-aside`: a Show me first card hidden whole, with its return at a new version or question.
+- `decisions.pull-link`: the selected card's open pull requests, each a link in its meta row.
+- `decisions.proof`: the Proof Viewer's four tabs, "Screenshots (<n>)", "Before & after", "Test log" and "Diff".
+- `decisions.lightbox`: the dialog a press on any screenshot opens, here, in the Inbox, a side sheet or a merge report.
+- `decisions.narrow`: the rail and the two columns in a narrow window.
 
 The runtime that holds a card is its program's icon alone, 13 before the reference on a rail row and 18 before the
-selected card's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
+reading column's title, with the program's name as its tooltip and no name beside it. Where Herdr gives no icon, the
 name is written in its place.
 
 ## How to get to it (user POV)
@@ -44,40 +53,44 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   with `swaymsg -s $SWAYSOCK seat - cursor set <x> <y>`, `cursor press button1` and `cursor release button1`.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-decisions -- herdr-app shot
   $R/decisions/view.png`.
-- Frozen observation: a dock row for `<folder>`, the worktree's folder name, with the whole Coordinator line "No
-  Herdr space for this project", not cut, since the private window has no space for the worktree, and no problem
+- Frozen observation: the rail beside the selected card's reading and proof columns or the empty block, and no problem
   line but the expected "files differ from release <tag>", with no "Reading" word before the read time. While that
   problem line shows, the header's middle reads "waiting not read" and the Decisions button has no pill.
-- Failed read: a fresh "Read at" with any other `Problem:` line, or "Coordinator state unread: ...". That fails the
-  proof even with the dock row drawn.
+- Failed read: a fresh "Read at" with any other `Problem:` line. That fails the proof even with the rail drawn.
 - Colours: on the stand-in scene in [board.md](board.md), the header sits on `surface`, the rail on `surface` with `raised`
-  rows outlined in `border`, each row's left rule in its kind's role, and the digest's lines carry a green `done` rule
-  and the New chip while their merge is unseen.
-- Digest: open a merged line and compare its real facts and evidence with the
-  [shared sheet design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet). Scroll the report and check that
-  its action footer stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out,
-  makes controls inert immediately and returns focus to the line. Reopen during exit and check that the transition
-  reverses without losing the new content or focus.
-- Project settings (`decisions.settings`): with the fixture in [settings.md](settings.md) running, since the shortcut
-  opens Settings and its saves write real state. Press a dock row's button, named "<folder>, show project controls", so
-  it reads "hide project controls". The opened row holds an outlined "Project settings", named "Project settings for
-  <folder>", between the saved default and "Choose for this session", for the stand-in project, for `client`, whose row
-  first says "Saved default unavailable: this project is enrolled in a Home, which runs its coordinator", and for a
-  project the panel could not read. Capture the enrolled row as `<slice>-decisions-dock-project-settings`. Press it:
-  Settings opens on that project's scope with its Close named "Close settings and return to Decisions". Press that
-  Close: Decisions shows again with the same row open, scrolled into view, and "Project settings" focused. Do the same
-  with Esc, and by keyboard alone, from each project's row: Tab to "Project settings", Enter, change one setting of the
-  enrolled project and save or propose it as [settings.md](settings.md) drives, Esc, and see focus back on "Project
-  settings". Capture the return as `<slice>-decisions-return`. Esc with a seat or the add-ons editor open collapses that
-  first, and Settings opened from its header button or the Inbox keeps the Close named "Close overlay" and closes. A row with no
-  button, a Close that leaves Decisions closed or its row shut, and a focus that lands elsewhere or out of sight until
-  the dock is scrolled fail the proof.
+  rows outlined in `border`, each row's left rule in its kind's role, and the Merged today bar's chips carry a green `done`
+  dot while their merge is unseen.
+- Merged today bar: Closed, the bar is one line: "Merged today (<n>)", the chips that fit whole, "+<n>" for the rest,
+  the read time and, while the digest holds a merge, "Clear (c)". Press its name: one row for each merge takes the
+  chips' place, a long title wrapped whole. Open a row, press Escape and see the keyboard return to that row. Press
+  Clear: the green dots go and no count, chip or row does. Capture the open rows as `<slice>-decisions-merged`. Open a
+  merge chip and compare its real facts and evidence with the [shared sheet
+  design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet). Scroll the report and check that its action footer
+  stays visible. Exercise Escape, Close and a press outside in separate openings: each slides out, makes controls inert
+  immediately and returns focus to the chip. Reopen during exit and check that the transition reverses without losing
+  the new content or focus.
 - Keys: where two cards wait, press `j` with `wtype -k j` and see the selection move.
-- Tab (`decisions.settings`): Tab through Decisions from the first control and back. Focus never leaves the overlay, and
-  each opened project row's "Project settings" scrolls into view. Two limits hold the keyboard out of view and are not
-  failures: a merged line below the digest's visible part, and in a short window a once-only control of an opened row.
-  Where the merged list holds more lines than it shows, press Clear (c) before the first Tab, while no merged line holds
-  the keyboard, then reopen Decisions, so the walk reaches its end.
+- Project select (`decisions.projects`), on the stand-in scene in [board.md](board.md): press the select, move with
+  `wtype -k Down` and pick with `wtype -k Return`. The rail holds that project's cards alone and the header's count does not
+  change. Press `x` after the pick: the terminal behind the overlay must not receive it. Then press Escape once: the
+  overlay closes. Open Decisions again, reach the select by Tab alone, open it with Enter and press Escape: only the list
+  closes. Open it once more and press outside it: the list closes, and Escape then closes the overlay. With more projects
+  than fit, Down scrolls to the highlighted row. Capture the open list as `<slice>-decisions-projects`. A list that ignores
+  the arrow keys, or an Escape that does nothing after a pick, fails the proof.
+- Handled today (`decisions.handled`), on the same scene: press Dismiss on a failed run, then the switch's "Handled today"
+  half: its receipt and Undo show. Close Decisions, open it again and press that half: the receipt is still there. Capture as
+  `<slice>-decisions-handled`, then press Undo and see the card wait again.
+- Parked (`decisions.parked`) and a delivery failure (`decisions.delivery-failure`), where the stand-in reader gives a merge
+  an `elsewhere` machine and refuses `act ... answer`: the merge stands under "Parked (1)" as "Parked on <machine>" and the
+  header does not count it. Send an answer on another merge: "Unresolved delivery failure" stands first in the rail under every
+  project, with "the queue refused it" and none of the words sent. Capture as `<slice>-decisions-delivery-failure`, then press
+  Dismiss and see it go.
+- Scrolling by keys, on a card whose text is longer than its column: Tab to the card's text, the stop after the rail's
+  cards. It takes the `foreground` outline. Press Page Down (`wtype -k Next`), End (`wtype -k End`) and Home
+  (`wtype -k Home`): the text moves on by most of a screen, to its last line and back to its first, and the outline stays
+  whole. Capture as `<slice>-decisions-text-keys`. Then press `j`: the next card shows, at the top of its text.
+- Tab: Tab through Decisions from the first control and back. Focus never leaves the overlay. What Tab, `j` and `k`
+  reach is scrolled into view, and after Put aside, Clear or a proof tab the next `j` or `k` still moves the rail.
 - Paste, on the stand-in scene in [board.md](board.md), as [SKILL.md](../SKILL.md) says under Paste: select the 901
   card in the rail and press its answer box. Put `Ship it` on the clipboard and send Ctrl+Shift+V: the box reads
   `Ship it` and the Send control turns on. Capture with
@@ -98,9 +111,10 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     follows the deferral form in [the Herdr job reference](../../../../src/.agents/skills/resume/references/herdr-job.md).
   - Read the findings, the sentence on where to answer and the whole "Approval covers" line, uncut, and capture as
     `<slice>-decisions-question`. Press the approving choice: the card stays, its choices stay live, and the refusal
-    reads "the approval was not recorded, so nothing was answered" with the cause. Capture as
+    reads "<choice> failed: the queue refused it". Capture as
     `<slice>-decisions-refusal`.
-  - Press it again: the choices give way to "Sent; waiting for the job to take it", and the folder holds an
+  - Press it again: the card leaves the waiting cards, its receipt under "Handled today" reads "Sent; waiting for the job to
+    take it", and the folder holds an
     `answer.json` written `by` `panel`. Both logged writes carry exactly the card, pull request, commit and review the
     line shows.
   - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
@@ -112,7 +126,7 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     stand-in fails the first `approve-deferral` and lets the next succeed. Read both disclosed lines and the whole
     "Approval covers" line, uncut, and capture as `<slice>-decisions-gaps-question`. The first press shows the refusal
     and the folder holds no `answer.json`; capture as `<slice>-decisions-gaps-refusal`. The second press records and
-    the choices give way to "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
+    its receipt under "Handled today" reads "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
     logged writes carry `--kind=testing-gaps` and `--shown` equal to the question text, with exactly the card, pull
     request, commit and review the line shows, and the folder then holds an `answer.json` written `by` `panel`.
 - Release warning (`decisions.release-warning`), on the deferral stand-in scene above with its stand-in reader reporting
@@ -120,8 +134,8 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   names both releases and says to rerun the Herdr add-on's setup, and the repository's items still show. Capture as
   `<slice>-decisions-release-warning`. A missing line, or one that shows only one release, fails the proof.
 - Unknown approval option (`decisions.unknown-approval-option`), on the same scene with the ask offering `Merge and accept
-  these new findings` in place of its approving choice: press it. The panel shows the refusal that says the question
-  offers an option this Queue panel does not know, logs no write and leaves no `answer.json` in the folder. Capture as
+  these new findings` in place of its approving choice: press it. The panel shows "<choice> failed: the queue refused it",
+  logs no write and leaves no `answer.json` in the folder. Capture as
   `<slice>-decisions-unknown-option`. A press that sends, or a logged write, fails the proof.
 - Unrecordable approval (`decisions.unrecordable`), on the deferral stand-in scene above with two asks saved in place of
   one: the first holds `repositoryUnread` in place of `repository`, and the second's one question ends with a line break
@@ -148,11 +162,12 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     `Park the card`.
   - With the phase at before, save the ask, under a new id and with the earlier ask folder removed where a step already
     saved one. Once the Inbox's card shows no decision card, set the phase to after and press its "Read it in
-    Decisions". The rail holds 951's merge and the menu "Show me first". Select the merge: its `show-me-first` reason, its
-    decision card and its screenshot show, and its footer reads "Answer this card at its waiting menu, where the job waits
-    for your answer", with no Put aside. Capture as `<slice>-decisions-in-review-merge`. A missing merge item or a Put
-    aside fails the proof.
-  - The menu's card in Decisions, loading, shown and failed. Once the read has ended, select "Show me first": the same
+    Decisions". The rail holds one card for 951, with the chip "Show me first", and no merge beside it, and the header counts
+    it once. Select it: the reading column shows its decision card, its `show-me-first` reason under "Why it waited", its
+    recommendation and its question, the proof column its screenshot, and the pinned footer the release line, "Approve &
+    release Show me first", "Request changes", "Put aside" and the "Note for the job" box, with none of its own choices. Capture as `<slice>-decisions-in-review-merge`. A second card for 951, or a missing one, fails the proof.
+  - The question's card in Decisions, loading, shown and failed. Once the read has ended, select card 951's row in the rail,
+    the one with the "Show me first" chip: the same
     reason, decision card and screenshot show. Capture as `<slice>-decisions-marker-shown`. Make the hold file and press
     Refresh: "Reading" stands before the read time and the card keeps them. Capture as
     `<slice>-decisions-marker-loading`, then remove the file and wait for the read to end. Make the failed read as
@@ -161,19 +176,70 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
     the last two captures the "Reading" word and the failure line are what is observed, an exception to
     [SKILL.md](../SKILL.md)'s rule to wait for a view's read.
 - In review merge with no menu (`decisions.in-review-no-menu`), on the Show me first scene with the phase after, the
-  marker on and no saved ask: select 951's merge. Its reason, decision card and screenshot show, and its footer's one
-  line reads "Turn Show me first off on the Board to let its job finish its merge.", with no answer box and no Put
-  aside. Capture as `<slice>-decisions-in-review-no-menu`. An answer box, a Put aside or another footer line fails the
-  proof.
+  marker on and no saved ask: select 951's merge. Its reason, decision card and screenshot show. Its footer holds the
+  release line, the release, Request changes drawn off, Put aside and "No question of this job waits for a note. Write it
+  in the job's tab.", with no answer box. Capture as `<slice>-decisions-in-review-no-menu`. An answer box, a Request
+  changes that takes a press or a missing line fails the proof.
+- Release (`decisions.release`), on the same scene with the stand-in reader and its write extended first: the read reports
+  what the panel needs to release from Decisions and gives 951's merge a `head` and an `identity`, and the ask names that
+  version. Without the first, the release is off beside "This project's queue reader predates releasing from Decisions. Use
+  Show me first on the Board.", which is an observation of its own. Press the release: the write log gains one
+  `show-first` for 951 to off, and the receipt under "Handled today" reads "Released at <commit>. Answer queued for the
+  job". Capture as `<slice>-decisions-release`. With the stand-in's write made to fail, the card stays with "Approve &
+  release failed: <reason>". A release that never reports its end stands first in the rail with "Open job tab"; capture it
+  as `<slice>-decisions-release-unfinished`. A write for another card or version fails the proof.
+- Request changes (`decisions.request-changes`), on the same scene with the ask waiting: press it with the note box empty
+  and read "Request changes needs a note". Type a note and press it again: the ask folder holds an `answer.json` with the
+  note, the write log gains no `show-first` and the marker file is unchanged. Capture the first as
+  `<slice>-decisions-note-missing`.
+- Put aside (`decisions.put-aside`), on the same scene with the ask waiting: press it. Neither 951's merge nor its question
+  waits, the write log is unchanged, and "Handled today" holds "Put aside for now" with Undo. Press Refresh: the card stays
+  hidden. Remove the ask folder and refresh: it still does. Change the merge's `head` and refresh: the card waits again.
+  Capture the receipt as `<slice>-decisions-put-aside`.
+- Pull request links (`decisions.pull-link`), where the read gives a card open pull requests and their address: each reads
+  "PR #<n>", or "PR #<n>, draft", in the meta row, with the tooltip "Open pull request <n> in the browser". Do not press
+  one in a stand-in scene, since it opens the owner's browser. With no address the row reads "No pull request link:
+  <cause>" and holds no link.
+- Proof Viewer (`decisions.proof`), on the Show me first scene with the stand-in reader extended first: 951's merge has at
+  least three screenshots of unequal size, a `lookAt` note for the first alone, one pair, a `head` and an `identity`, and the
+  reader's `proof` prints receipts and a diff, one of them cut short. Each step below is a press and a fresh `shot`:
+  - Screenshots: the tab bar names the count, the first screenshot fills its stage with no empty band and no cut edge, and its
+    note is under it. Press the third thumbnail: it takes the `accent` outline and is shown large, and the note reads "What to
+    look at: not recorded". Capture as `<slice>-decisions-proof-screenshots`.
+  - Before & after: the pair's label over its two screenshots, side by side. Capture as `<slice>-decisions-proof-pairs`.
+  - Test log: the decision card's check lines, then the receipts, wrapped. Capture as `<slice>-decisions-proof-log`. Tab to the
+    log, the stop after the tabs, and press Page Down, End and Home: it moves on, to its last line and back to its top.
+  - Diff: the file summary, then the change, coloured by line and not wrapped. Wheel down and sideways: both move it. The part
+    cut short says how many lines show. Capture as `<slice>-decisions-proof-diff`. Tab to the diff and press Page Down, End,
+    Home and Right (`wtype -k Right`): it moves on, to its last line, back to its first, then sideways, and its outline stays
+    whole.
+  - Select another card and come back: the tab is Screenshots and the first screenshot shows. A card with no merge draws the
+    same four tabs, each reading "This card has no saved proof".
+  - With the reader's `proof` made to fail, Test log and Diff each give the cause beside "Try again". A hidden tab, a blank
+    column or a failure drawn as an empty log fails the proof.
+- Lightbox (`decisions.lightbox`), on the same scene: press the large screenshot.
+  - It opens over the whole window at that screenshot, on Fit, with the screenshot whole. Capture as
+    `<slice>-decisions-lightbox-fit`. Press the right arrow key past the last screenshot: it wraps to the first.
+  - Press "100%" on one larger than the window: it is drawn at its own size and the wheel moves it both ways. Capture as
+    `<slice>-decisions-lightbox-full`. Tab to the picture, the stop after "Esc": it takes the `foreground` outline. Press Page
+    Down, End, Home and Right: the picture moves on, to its foot, back to its top, then sideways, and the same screenshot
+    shows. Tab once more to "Fit" and press Right: the next screenshot shows, at its top left.
+  - Tab moves through "Fit", "100%", the "Previous screenshot" and "Next screenshot" arrows, the "Esc" close control
+    and, at 100%, the picture, and wraps, and never leaves the Lightbox.
+  - Press Escape once: Decisions is still open, and the screenshot pressed has the `foreground` outline. Press Enter: the
+    Lightbox opens again. Press Escape twice, a second apart: the Lightbox closes, then Decisions. An Escape that closes both
+    at once, or a second one that does nothing, fails the proof.
+  - Do the same from a merge report's screenshot in the side sheet: after Escape the sheet is still open.
+- Narrow window (`decisions.narrow`): set the private output to 1000 by 1000 with `swaymsg -s $SWAYSOCK output
+  HEADLESS-1 resolution 1000x1000`. The rail is narrower than before, no less than 240, and all four proof tabs show. At
+  900 wide a sideways wheel over the columns brings the last tab into view. Capture as `<slice>-decisions-narrow`, then
+  restore the size.
 - Switch: press the Floor button, then the Board button; each replaces the view in the one overlay.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## Gotchas
 
-- Answer, put aside, keep, drop, pick, Undo and open coordinator write to the live board or start a session. Outside a
+- Answer, put aside, keep, drop, pick and Undo write to the live board. Outside a
   stand-in scene they are unverified here: the run cannot safely write to live data.
 - The "Agent unknown" and wait-time lines depend on live claims and asks, so they are not part of the frozen
   observation.
-- The "Open Claude Code once", "Open Codex once" and "Open Antigravity once" controls start a coordinator session. Do
-  not press them.
-- "last fetch unknown" beside "Merged in the last day" is a muted note, not a problem line.

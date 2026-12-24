@@ -11,15 +11,15 @@ import { refresh } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { QUEUE, QUEUE_USAGE, temporaryFolder, releasedHome, collectorDocument, terminalList, NO_TERMINALS, reportDocument, element, called,
   isDisabled, loadPanel, textOf, flatText, walk, buttonsIn, labelOf, OK, HOME, CHANGED, digestEntry, keyOf, versionOf, queueItem, panelCache, nameOf,
   strings, nodesOf, queueCall, ran, named, controlName, sendName, iconPaths, retroItem, tabsOf, DECISIONS, QUEUE_COMMANDS, SPACE_COMMANDS, viewSpec,
-  inRepository, decisionsScene, buttonOf, itemNames, itemScene, CLAUDE_CODE, expandDockRow, FLOOR, FLOOR_ID, UNREADABLE_ENTRY, floorBoard, floorCard,
+  inRepository, buttonOf, itemNames, itemScene, CLAUDE_CODE, openCoordinatorControls, COORDINATOR_RULES, FLOOR, FLOOR_ID, UNREADABLE_ENTRY, floorBoard, floorCard,
   herdrTab, herdrSpace, herdrPane, localTime, NOON_12TH, floorScene, floorRows, floorGrid, floorTileFace, floorTiles, tooltipOf, pathTo, colourOf,
   sizeOf, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS, sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused, onlyRefreshes,
-  assertLines, KNOWN_AGENTS, decisionsAgentScene, BOARD_ID, boardOf, boardCard, boardColumnOf, titleOf, boardCardOf, boardScene, lastCall, declared,
+  assertLines, KNOWN_AGENTS, BOARD_ID, boardOf, boardCard, boardColumnOf, titleOf, boardCardOf, boardScene, lastCall, declared,
   MOVED_TO_READY, MOVE_CARDS, moveCache, DRAG_CARDS, centreOf, IN_READY, handlerOf, dragOn, MOCKUP, MOCKUP_SHADES, HERDR_ROLES, presetScene,
   GRAPHITE_SCENE, PAPER_SCENE, SHOW_CARDS, switchesIn, switchOf, sheetSwitchOf, mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener,
   floorTileOf, keyIn, flowOf, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS, seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, agentMarksIn, markOf,
   headerOf, slimRowOf, topCounts, herdrAgent, VIEW_TABS, settingsScene, seatRead, press, control, showRuntime,
-  openSeat } from './herdr-queue-fixtures.mjs';
+  openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor, collapsesIn, assertInOrder } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -276,19 +276,26 @@ test('ANTI-REGRESSION: a Coordinator tab holding agents in several states says w
   }
 });
 
-test('1211 the Decisions tile saves Antigravity and offers Open Antigravity once only where Herdr lists it installed', async () => {
+// The Board of project `a` at `/repos/a` with its Coordinator controls open, where Herdr lists `programs`.
+async function coordinatorBoard(coordinator, programs) {
+  const host = await loadPanel(OK, { view: 'board', repository: '/repos/a' });
+  host.agentPrograms = programs;
+  host.setCache({ ...panelCache([]), boards: [boardOf('a', [], { moves: true, places: true, coordinator })] });
+  await host.panel.load();
+  return openCoordinatorControls(host);
+}
+
+test('1211 the Board saves Antigravity and offers Open Antigravity once only where Herdr lists it installed', async () => {
   const repository = '/repos/a';
   const ANTIGRAVITY = { key: 'antigravity', name: 'Antigravity', icon: 'icons/antigravity.svg', tint: false, agent: true, run: ['agy'], installed: true };
   const listed = [...KNOWN_AGENTS, ANTIGRAVITY];
   const missing = [...KNOWN_AGENTS, { ...ANTIGRAVITY, installed: false }];
   const optedIn = { runtime: 'antigravity', installed: ['claude', 'codex', 'antigravity'] };
   const button = 'Open Antigravity once';
-  // The row is expanded first, so its Coordinator controls are drawn.
-  const sceneOf = async (coordinator, programs) => expandDockRow(await decisionsAgentScene([], [{ repository, folder: repository, cards: [], moves: true, places: true, coordinator }], programs), 'a');
   const openers = (tree) => buttonsIn(tree).filter((found) => controlName(found) === button);
   const opens = (tree) => buttonsIn(tree).map(controlName).filter((name) => name?.startsWith('Open ')).sort();
 
-  const host = await sceneOf(optedIn, listed);
+  const host = await coordinatorBoard(optedIn, listed);
   const tree = host.render();
   assert.ok(strings(tree).includes('Saved default: Antigravity'), `the saved Antigravity default is drawn: ${strings(tree).join(' | ')}`);
   assert.equal(colourOf(tree, 'Saved default: Antigravity'), 'muted');
@@ -298,39 +305,36 @@ test('1211 the Decisions tile saves Antigravity and offers Open Antigravity once
   assert.deepEqual(ran(host), [queueCall('open-coordinator', repository, 'antigravity')]);
   assert.ok(strings(host.render()).includes('Requested Antigravity for this session.'));
 
-  const absent = (await sceneOf(optedIn, missing)).render();
+  const absent = (await coordinatorBoard(optedIn, missing)).render();
   assert.deepEqual(openers(absent), [], 'no control where Herdr lists Antigravity as not installed');
   assert.ok(strings(absent).includes('Antigravity is not installed on this machine.'), strings(absent).join(' | '));
   assert.equal(colourOf(absent, 'Antigravity is not installed on this machine.'), 'muted');
 
-  const unread = (await sceneOf(optedIn, new Error('herdr is starting'))).render();
+  const unread = (await coordinatorBoard(optedIn, new Error('herdr is starting'))).render();
   assert.deepEqual(openers(unread), [], 'no control where the program list is unread');
   assert.ok(strings(unread).includes('Antigravity availability not read: herdr is starting'), strings(unread).join(' | '));
 
-  const unsaved = (await sceneOf({ runtime: 'claude', installed: ['claude', 'codex'] }, listed)).render();
+  const unsaved = (await coordinatorBoard({ runtime: 'claude', installed: ['claude', 'codex'] }, listed)).render();
   assert.deepEqual(openers(unsaved), [], 'no control without the opt-in');
   assert.doesNotMatch(strings(unsaved).join('\n'), /Antigravity/, 'no Antigravity line without the opt-in');
   assert.deepEqual(opens(unsaved), ['Open Claude Code once', 'Open Codex once']);
 
   const tab = herdrTab('s1-coordinator', 'Coordinator');
-  const running = await sceneOf(optedIn, listed);
+  const running = await coordinatorBoard(optedIn, listed);
   Object.assign(running, { spaceList: [herdrSpace('s1', repository, [tab])], paneList: [herdrPane('p1', tab.id, 'idle', { ...CLAUDE_CODE, key: 'antigravity', name: 'Antigravity' })] });
   const busy = running.render();
   assert.deepEqual(openers(busy).map(isDisabled), [true], 'a running agy pane disables opening');
   assert.ok(strings(busy).includes('Coordinator is already open.'), strings(busy).join(' | '));
 });
 
-test('1211 the Decisions tile offers Antigravity only from a consistent saved choice and one readable program entry', async (t) => {
-  const repository = '/repos/a';
+test('1211 the Board offers Antigravity only from a consistent saved choice and one readable program entry', async (t) => {
   const ANTIGRAVITY = { key: 'antigravity', name: 'Antigravity', icon: 'icons/antigravity.svg', tint: false, agent: true, run: ['agy'], installed: true };
   const button = 'Open Antigravity once';
-  // The row is expanded first, so its Coordinator controls are drawn.
-  const sceneOf = async (coordinator, programs) => expandDockRow(await decisionsAgentScene([], [{ repository, folder: repository, cards: [], moves: true, places: true, coordinator }], programs), 'a');
   const opens = (tree) => buttonsIn(tree).map(controlName).filter((name) => name?.startsWith('Open '));
   const inconsistentChoices = [{ runtime: 'claude', installed: ['claude', 'antigravity'] }, { runtime: 'antigravity', installed: ['claude'] }];
 
   for (const inconsistent of inconsistentChoices) {
-    const tree = (await sceneOf(inconsistent, [...KNOWN_AGENTS, ANTIGRAVITY])).render();
+    const tree = (await coordinatorBoard(inconsistent, [...KNOWN_AGENTS, ANTIGRAVITY])).render();
     assert.ok(strings(tree).join('\n').includes('invalid coordinator settings'), `${JSON.stringify(inconsistent)}: ${strings(tree).join(' | ')}`);
     assert.ok(!opens(tree).includes(button), `${JSON.stringify(inconsistent)} draws no ${button}`);
   }
@@ -338,7 +342,7 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   const saved = { runtime: 'antigravity', installed: ['claude', 'antigravity'] };
   const { installed, ...withoutInstalled } = ANTIGRAVITY;
   for (const programs of [[...KNOWN_AGENTS, withoutInstalled], [...KNOWN_AGENTS, ANTIGRAVITY, { ...ANTIGRAVITY, installed: false }]]) {
-    const tree = (await sceneOf(saved, programs)).render();
+    const tree = (await coordinatorBoard(saved, programs)).render();
     const note = strings(tree).find((line) => line.startsWith('Antigravity availability not read:'));
     assert.ok(note, strings(tree).join(' | '));
     assert.equal(colourOf(tree, note), 'muted');
@@ -354,23 +358,16 @@ test('1211 the Decisions tile offers Antigravity only from a consistent saved ch
   }
 });
 
-test('a coordinator line draws its label muted and its state word in the foreground on the Decisions dock row, which draws a Coordinator not waiting on you wholly muted, and the Board header and the Floor row draw it as one pill', async () => {
+test('the Board header and the Floor row draw a Coordinator waiting on you as one pill in the foreground', async () => {
   const spaces = [herdrSpace('s1', '/repos/a', [herdrTab('s1-coordinator', 'Coordinator')])];
   // A blocked Coordinator, since the Floor row draws a coordinator line only when it waits on the owner.
   const scene = (host) => Object.assign(host, { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'blocked')], machineList: [{ name: null, layout: 'ready' }] });
   const board = scene(await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [])] })).render();
   const floor = scene(await floorScene({ ...panelCache([]), boards: [floorBoard('a')] })).render();
-  const decisions = scene(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] })).render();
-  assert.equal(colourOf(decisions, 'Coordinator '), 'muted', 'the Decisions dock row: the label is muted');
-  assert.equal(colourOf(decisions, 'waiting on you'), 'foreground', 'the Decisions dock row: the state word is in the foreground');
   // The Board header's and the Floor row's pill read in their role's text shade, which is the foreground on Herdr's own colours.
   for (const [why, tree] of [['the Board header', board], ['the Floor row', floorRows(floor)[0][0]]]) {
     assert.equal(colourOf(tree, 'Coordinator waiting on you'), 'foreground', `${why}: the pill reads label and state as one`);
   }
-  // The Decisions dock row draws a Coordinator that is not waiting on the owner wholly muted.
-  const working = Object.assign(await decisionsScene({ ...panelCache([]), boards: [boardOf('a', [])] }),
-    { spaceList: spaces, paneList: [herdrPane('p1', 's1-coordinator', 'working')], machineList: [{ name: null, layout: 'ready' }] }).render();
-  assert.equal(colourOf(working, 'Coordinator working'), 'muted', 'the Decisions dock row: a working Coordinator is muted');
 });
 
 test('929 dispatches one coordinator open from a registered project', async (t) => {
@@ -406,13 +403,15 @@ if (process.argv.at(-1) === 'claude') {
   const already = cli('open-coordinator', repository, 'claude');
   assert.equal(already.status, 5, already.stdout + already.stderr);
   assert.match(already.stdout + already.stderr, /already open/i);
+  const unnamed = cli('open-coordinator', repository);
+  assert.equal(unnamed.status, 0, unnamed.stdout + unnamed.stderr);
   for (const [root, reason] of /** @type {[string, RegExp][]} */ ([[unlisted, /machine record does not list/], [alias, /Register the project's real root to open its Coordinator\./],
     [escaped, /coordinator\.mjs|opener/i]])) {
     const fail = cli('open-coordinator', root, 'codex');
     assert.equal(fail.status, 1, fail.stdout + fail.stderr);
     assert.match(fail.stdout + fail.stderr, reason);
   }
-  for (const args of [[], [repository], [repository, 'other'], [repository, 'codex', '--login', 'octocat']]) {
+  for (const args of [[], [repository, 'other'], [repository, 'codex', '--login', 'octocat']]) {
     const bad = cli('open-coordinator', ...args);
     assert.deepEqual({ status: bad.status, stderr: bad.stderr }, { status: 2, stderr: QUEUE_USAGE });
   }
@@ -420,11 +419,44 @@ if (process.argv.at(-1) === 'claude') {
     { cwd: repository, args: ['open', '--runtime', 'codex'], input: '' },
     { cwd: repository, args: ['open', '--runtime', 'antigravity'], input: '' },
     { cwd: repository, args: ['open', '--runtime', 'claude'], input: '' },
+    { cwd: repository, args: ['open'], input: '' },
   ], 'each allowed press starts one opener with fixed arguments, and refusals start none');
 
+  // Card #414, claim K3: the route is checked at the press. A Home whose roster enrolls a listed repository takes that
+  // project's Coordinator, a Home opens its own, and a repository under an unread Home's `projects/` opens none.
+  const owningHome = join(scratch, 'Home');
+  const enrolledClone = join(owningHome, 'projects', 'enrolled');
+  const unreadHome = join(scratch, 'Unread Home');
+  const heldClone = join(unreadHome, 'projects', 'held');
+  for (const root of [owningHome, enrolledClone, unreadHome, heldClone]) mkdirSync(join(root, 'scripts'), { recursive: true });
+  for (const root of [owningHome, enrolledClone, heldClone]) writeFileSync(join(root, 'scripts', 'coordinator.mjs'), stub);
+  const roster = { format: 1, projects: [{ name: 'enrolled', path: enrolledClone }] };
+  for (const [root, reader] of [[owningHome, `process.stdout.write(${JSON.stringify(JSON.stringify(roster))});\n`],
+    [unreadHome, "process.stderr.write('owner-queue: roster exploded\\n');\nprocess.exitCode = 1;\n"]]) {
+    mkdirSync(join(root, '.agents'));
+    writeFileSync(join(root, '.agents', 'home-projects.json'), '{"projects":[]}');
+    writeFileSync(join(root, 'scripts', 'owner-queue.mjs'), reader);
+  }
+  const { home: routedHome } = releasedHome(t, [owningHome, enrolledClone, unreadHome, heldClone]);
+  const openRouted = (root) => spawnSync(process.execPath, [QUEUE, 'open-coordinator', root, 'codex', '--home', routedHome], {
+    encoding: 'utf8', timeout: 30_000,
+  });
+  const openedSince = () => readFileSync(record, 'utf8').trim().split('\n').slice(4).map((line) => JSON.parse(line).cwd);
+  const enrolled = openRouted(enrolledClone);
+  assert.equal(enrolled.status, 1, `an enrolled clone is refused: ${enrolled.stdout}${enrolled.stderr}`);
+  assert.ok(enrolled.stderr.includes("This project is now run from its Home. Refresh the queue, then open the Home's Coordinator."),
+    enrolled.stderr);
+  assert.deepEqual(openedSince(), [], 'the enrolled clone starts no opener');
+  const itself = openRouted(owningHome);
+  assert.equal(itself.status, 0, itself.stdout + itself.stderr);
+  const held = openRouted(heldClone);
+  assert.equal(held.status, 1, `a repository under an unread Home is refused: ${held.stdout}${held.stderr}`);
+  assert.match(held.stderr, /not read, as its Home's project roster could not be read: the queue reader failed: owner-queue: roster exploded/);
+  assert.deepEqual(openedSince(), [owningHome], 'only the Home that opens itself starts an opener');
+
   const { home: panelHome, cache: panelCacheRead } = releasedHome(t, [repository]);
-  // The project's dock row is expanded first, so its Coordinator controls are drawn.
-  const expandedScene = async (/** @type {Parameters<typeof decisionsScene>} */ ...args) => expandDockRow(await decisionsScene(...args), 'Project With Spaces');
+  // The Board's Coordinator controls are opened first, so they are drawn.
+  const expandedScene = async (/** @type {object} */ cache, /** @type {Exec} */ execResult = OK) => openCoordinatorControls(await boardScene(repository, cache, execResult));
   const claude = 'Open Claude Code once';
   const codex = 'Open Codex once';
   const saved = { runtime: 'claude', installed: ['claude', 'codex'] };
@@ -452,7 +484,7 @@ if (process.argv.at(-1) === 'claude') {
   const replies = [];
   const host = await expandedScene(cacheWithBoth, () => new Promise((resolve) => replies.push(resolve)));
   const tree = host.render();
-  for (const line of ['Nothing for you', 'Saved default: Claude Code', 'Choose for this session']) {
+  for (const line of ['Saved default: Claude Code', 'Choose for this session']) {
     assert.ok(strings(tree).includes(line), line);
   }
   assert.equal(colourOf(tree, 'Saved default: Claude Code'), 'muted');
@@ -2269,6 +2301,217 @@ test("the Board header names its project and draws its Coordinator state as a pi
   const none = await rowOf((found) => Object.assign(found, { spaceList: [], paneList: [], machineList: [{ name: null, layout: 'ready' }] }));
   assert.deepEqual(pillsOf(none), [], 'a line with no state draws no pill');
   assert.equal(colourOf(none, 'No Herdr space for this project'), 'muted', 'a line with no state is muted words');
+});
+
+// new behaviour: card #414 claim 5.1
+test("the Board's Coordinator control opens the saved default, its notes and the runtimes to open once", async () => {
+  const tab = herdrTab('s1-coordinator', 'Coordinator');
+  // Project `a`'s Board, its Coordinator tab holding an agent in `status`, or with no Herdr space where none is given.
+  const scene = async (coordinator = COORDINATOR_RULES.coordinator, /** @type {string | undefined} */ status = undefined) => {
+    const host = await boardScene('/repos/a', { ...panelCache([]), boards: [boardOf('a', [], { ...COORDINATOR_RULES, coordinator })] });
+    if (status !== undefined) Object.assign(host, { spaceList: [herdrSpace('s1', '/repos/a', [tab])], paneList: [herdrPane('p1', tab.id, status)],
+      machineList: [{ name: null, layout: 'ready' }] });
+    return host;
+  };
+  const controlsOf = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith('Coordinator controls'));
+  const openers = (tree) => buttonsIn(tree).filter((button) => controlName(button)?.startsWith('Open '));
+  const chevron = (direction) => [`mods/workspace-chrome/chevron-${direction}.svg`];
+  const assertClosed = (tree, why) => {
+    assert.deepEqual(controlsOf(tree).map(labelOf), ['Coordinator controls, closed'], `${why}: the Board draws its Coordinator control, closed`);
+    assert.deepEqual(iconPaths(controlsOf(tree)[0]), chevron('right'), `${why}: its chevron points right`);
+    assert.deepEqual(openers(tree), [], `${why}: no runtime to open`);
+    for (const line of ['Saved default: Claude Code', 'Choose for this session', 'Project settings']) assert.ok(!strings(tree).includes(line), `${why}: no ${line}`);
+  };
+
+  const host = await scene();
+  let tree = host.render();
+  assertClosed(tree, 'at first');
+  const [toggle] = controlsOf(tree);
+  assert.ok([lastCall(toggle, 'h'), lastCall(toggle, 'min_h')].includes(24), 'the control is 24 high');
+  assert.equal(lastCall(toggle, 'rounded'), 5, 'its radius is 5');
+  assert.ok([...walk(slimRowOf(tree))].some(([node]) => node === toggle), 'it stands in the Board header');
+  const pills = [...walk(slimRowOf(tree))].map(([node]) => node).filter((node) => lastCall(node, 'h') === 24 && lastCall(node, 'rounded') === 12);
+  assert.ok(pills.every((pill) => !buttonsIn(pill).includes(toggle)), 'it is outside the Coordinator pill');
+
+  await openCoordinatorControls(host);
+  tree = host.render();
+  assert.deepEqual(controlsOf(tree).map(labelOf), ['Coordinator controls, open'], 'the control reports its state');
+  assert.deepEqual(iconPaths(controlsOf(tree)[0]), chevron('down'), 'its chevron points down');
+  assertInOrder(strings(tree), ['Saved default: Claude Code', 'Project settings', 'Choose for this session', 'Open Claude Code once', 'Open Codex once'],
+    'the saved default, Project settings, then the runtimes to open once');
+  assert.ok(!strings(slimRowOf(tree)).includes('Choose for this session'), 'the controls stand in a row of their own under the header');
+  assert.equal(colourOf(tree, 'Saved default: Claude Code'), 'muted');
+  assert.deepEqual(openers(tree).map(isDisabled), [false, false], 'both runtimes can be opened');
+  assert.deepEqual(pathTo(tree, 'No Herdr space for this project').filter((node) => called(node, 'truncate').length > 0), [],
+    'the Coordinator line is drawn whole');
+  assert.deepEqual(ran(host), [], 'opening the controls runs nothing');
+  await host.click(named(tree, 'Open Claude Code once'));
+  assert.deepEqual(ran(host), [queueCall('open-coordinator', '/repos/a', 'claude')]);
+  assert.ok(strings(host.render()).includes('Requested Claude Code for this session.'));
+  await host.click(controlsOf(host.render())[0]);
+  assertClosed(host.render(), 'pressed again');
+
+  const fallback = await openCoordinatorControls(await scene({ runtime: 'codex', installed: ['claude'] }));
+  assertInOrder(strings(fallback.render()), ['Saved default: Codex', 'The saved default is unavailable because it is not installed.', 'Project settings'],
+    'a saved default that is not installed says so');
+  assert.deepEqual(openers(fallback.render()).map(controlName), ['Open Claude Code once']);
+
+  for (const [status, line] of [['blocked', 'Coordinator waiting on you'], ['working', 'Coordinator working']]) {
+    const live = await scene(COORDINATOR_RULES.coordinator, status);
+    const closed = live.render();
+    assert.ok(strings(closed).includes(line), `${status}: with the controls closed the header still says ${line}`);
+    assert.deepEqual(pathTo(closed, line).filter((node) => called(node, 'truncate').length > 0), [], `${status}: the Coordinator line is drawn whole`);
+    await openCoordinatorControls(live);
+    const open = live.render();
+    assert.ok(strings(open).includes('Coordinator is already open.'), `${status}: ${strings(open).join(' | ')}`);
+    assert.deepEqual(openers(open).map(isDisabled), [true, true], `${status}: neither runtime can be opened`);
+    for (const button of openers(open)) await live.click(button);
+    assert.deepEqual(ran(live), [], `${status}: a press runs nothing`);
+  }
+});
+
+// new behaviour: card #414 claim 5.3
+test("the Board's Coordinator controls take no press while a card's sheet is open", async () => {
+  const host = await openCoordinatorControls(await boardScene('/repos/a',
+    { ...panelCache([]), boards: [boardOf('a', [boardCard(2, 'Build it', 'Ready', 1)], COORDINATOR_RULES)] }));
+  const names = ['Open Claude Code once', 'Open Codex once', 'Coordinator controls, open', 'Project settings for a'];
+  const assertLive = (tree, when) => {
+    for (const name of names) {
+      const button = named(tree, name);
+      assert.ok(button.click !== null && !isDisabled(button), `${name} takes a press ${when}`);
+      assert.notEqual(lastCall(button, 'tab_stop'), false, `${name} holds a Tab stop ${when}`);
+    }
+  };
+  const before = host.render();
+  assertLive(before, 'before the sheet opens');
+  const kept = named(before, 'Open Claude Code once');
+
+  await host.click(titleOf(host.render(), 2));
+  const tree = host.render();
+  assert.equal(labelOf(nodeWithId(tree, SHEET_ID)), 'a card #2', "card 2's sheet is open");
+  for (const name of names) {
+    const button = named(tree, name);
+    assert.equal(button.click, null, `${name} takes no press while the sheet is open`);
+    assert.equal(lastCall(button, 'tab_stop'), false, `${name} is no tab stop while the sheet is open`);
+  }
+  const pressing = host.click(kept);
+  assert.ok(!strings(host.render()).includes('Opening…'), 'a press already in flight shows no Opening… line');
+  await pressing;
+  assert.deepEqual(ran(host).filter(({ args }) => args[1] === 'open-coordinator'), [], 'a press already in flight starts no Coordinator');
+
+  await host.press('escape');
+  const closed = host.render();
+  assert.equal(nodeWithId(closed, SHEET_ID), undefined, 'the sheet is closed');
+  assertLive(closed, 'once the sheet has closed');
+});
+
+// new behaviour: card #414 claim 5.2
+test('Project settings opens from the Board for a standalone, an enrolled and an unreadable project, and Close and Esc return to that Board', async () => {
+  const ENROLLED = 'this project is enrolled in a Home, which runs its coordinator';
+  const cache = { ...panelCache([inRepository('d', 'merge', 7)]), boards: [
+    boardOf('a', [], COORDINATOR_RULES),
+    boardOf('b', [], { moves: true, places: true, coordinator: { unread: ENROLLED } }),
+    boardOf('c', [], { unreadable: 'the board could not be read' }),
+  ] };
+  const shortcutsIn = (tree) => buttonsIn(tree).filter((button) => labelOf(button)?.startsWith('Project settings for'));
+  // Project `d` has a waiting card and no board entry.
+  for (const folder of ['a', 'b', 'c', 'd']) {
+    const host = await boardScene(`/repos/${folder}`, cache);
+    assert.deepEqual(shortcutsIn(host.render()), [], `${folder}: the closed controls draw no Project settings`);
+    await openCoordinatorControls(host);
+    const tree = host.render();
+    const shown = strings(tree);
+    const found = shortcutsIn(tree);
+    assert.deepEqual(found.map(labelOf), [`Project settings for ${folder}`], `${folder}: one Project settings`);
+    assert.equal(nameOf(found[0]), 'Project settings', `${folder}: the button reads Project settings`);
+    if (folder !== 'a') {
+      assert.deepEqual(buttonsIn(tree).map(controlName).filter((name) => name?.startsWith('Open ')), [], `${folder}: no runtime to open`);
+      assert.ok(!shown.includes('Choose for this session'), `${folder}: no choice for this session`);
+    }
+    if (folder === 'b') assertInOrder(shown, [`Saved default unavailable: ${ENROLLED}`, 'Project settings'], 'an enrolled project says its saved default is unavailable');
+    if (folder === 'c' || folder === 'd') assert.ok(!shown.some((line) => line.startsWith('Saved default')), `${folder}: no saved default`);
+    if (folder === 'c') assert.ok(shown.includes('Board unreadable: the board could not be read'), shown.join(' | '));
+    if (folder === 'd') {
+      assert.ok(shown.includes('No board read for this project'), shown.join(' | '));
+      assert.ok(!shown.includes('Coordinator state not in this read'), shown.join(' | '));
+      assert.deepEqual([...walk(slimRowOf(tree))].map(([node]) => node).filter((node) => lastCall(node, 'h') === 24 && lastCall(node, 'rounded') === 12), [],
+        'a project with no board entry draws no pill');
+    }
+    await host.click(found[0]);
+    assert.deepEqual(host.overlays, [viewSpec('settings', `/repos/${folder}`, { from: 'board' })], `${folder}: Settings opens scoped to it, from the Board`);
+  }
+
+  const FROM_BOARD = { view: 'settings', repository: FLOWGAUGE, from: 'board', overlay: 'overlay-3' };
+  const closeOf = (host) => nodeWithId(host.render(), 'fabraik-queue-view-close');
+  const returned = (host, why) => {
+    assert.deepEqual(host.overlays, [viewSpec('board', FLOWGAUGE, { controls: true })], `${why}: that project's Board opens with its Coordinator controls open`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: nothing is closed, since the one keyed overlay is replaced in place`);
+  };
+  const stays = (host, why) => {
+    assert.deepEqual(host.overlays, [], `${why}: opens nothing`);
+    assert.deepEqual(host.closedOverlays, [], `${why}: closes nothing`);
+  };
+
+  const closing = await settingsScene(seatRead(), undefined, undefined, FROM_BOARD);
+  assert.equal(labelOf(closeOf(closing)), 'Close settings and return to the Board', 'Close names where it returns');
+  assert.equal(tooltipOf(closeOf(closing)), 'Back to the Board (Esc)', 'and its tooltip says so');
+  await press(closing, control(closing.render(), 'This machine'));
+  await closing.click(closeOf(closing));
+  returned(closing, 'Close after another scope is picked');
+
+  const escaping = await settingsScene(seatRead(), undefined, undefined, FROM_BOARD);
+  await escaping.press('escape');
+  returned(escaping, 'Esc');
+
+  const seated = await settingsScene(seatRead(), undefined, undefined, FROM_BOARD);
+  await showRuntime(seated, 'Claude Code');
+  await openSeat(seated, 'oracle');
+  assert.equal(collapsesIn(seated.render()).length, 1, 'oracle is open');
+  await seated.press('escape');
+  assert.deepEqual(collapsesIn(seated.render()), [], 'Esc with a seat open collapses it');
+  stays(seated, 'Esc with a seat open');
+  await seated.press('escape');
+  returned(seated, 'the next Esc');
+
+  const editing = await choiceScene(() => choiceRead(ADD_MAIN), {}, FROM_BOARD);
+  await openEditor(editing);
+  assert.equal(optionsOf(editing.render(), 'Herdr').length, 2, 'the add-ons editor is open');
+  await editing.press('escape');
+  assert.deepEqual(optionsOf(editing.render(), 'Herdr'), [], 'Esc with the editor open closes it');
+  stays(editing, 'Esc with the editor open');
+  await editing.press('escape');
+  returned(editing, 'the next Esc');
+
+  for (const [how, leave] of /** @type {[string, (host: PanelHost) => Promise<void>][]} */ ([['Close', (host) => host.click(closeOf(host))], ['Esc', (host) => host.press('escape')]])) {
+    const elsewhere = await settingsScene(seatRead(), undefined, undefined, { view: 'settings', repository: FLOWGAUGE, overlay: 'overlay-3' });
+    assert.equal(labelOf(closeOf(elsewhere)), 'Close overlay', `${how}: opened elsewhere, Close keeps its name`);
+    assert.equal(tooltipOf(closeOf(elsewhere)), 'Close (Esc)', `${how}: and its tooltip`);
+    await leave(elsewhere);
+    assert.deepEqual(elsewhere.closedOverlays, ['overlay-3'], `${how}: opened elsewhere, it closes the overlay`);
+    assert.deepEqual(elsewhere.overlays, [], `${how}: and opens nothing`);
+  }
+
+  const boardOpened = async (folder, props) => {
+    const host = await loadPanel(OK, { view: 'board', repository: `/repos/${folder}`, overlay: 'overlay-4', ...props }, { lifecycle: true });
+    host.setCache(cache);
+    await host.started();
+    return host;
+  };
+  const toggleIn = (tree) => buttonsIn(tree).map(labelOf).filter((name) => name?.startsWith('Coordinator controls'));
+  // Project `a` has a board entry and project `d` has none.
+  for (const folder of ['a', 'd']) {
+    const back = await boardOpened(folder, { controls: true });
+    const tree = back.render();
+    assert.deepEqual(toggleIn(tree), ['Coordinator controls, open'], `${folder}: the Board returned to starts with its controls open`);
+    const [shortcut] = shortcutsIn(tree);
+    assert.ok(shortcut, `${folder}: the open controls draw Project settings`);
+    assert.ok(trackedFocused(shortcut), `${folder}: Project settings holds the keyboard`);
+
+    const plain = await boardOpened(folder, {});
+    assert.deepEqual(toggleIn(plain.render()), ['Coordinator controls, closed'], `${folder}: a Board opened any other way starts closed`);
+    assert.deepEqual(shortcutsIn(plain.render()), [], `${folder}: and draws no Project settings`);
+    assert.ok(plain.panel.focusHandle.is_focused(), `${folder}: and the view holds the keyboard`);
+  }
 });
 
 // new behaviour

@@ -2,7 +2,7 @@
 // coordinator.mjs: the tools of a project's coordinator, run from the repository root.
 //
 //   node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>]
-//   node scripts/coordinator.mjs open --runtime <claude|codex|antigravity>
+//   node scripts/coordinator.mjs open [--runtime <claude|codex|antigravity>]
 //   node scripts/coordinator.mjs check-enrollment --project <name>
 //   node scripts/coordinator.mjs check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine>
 //   node scripts/coordinator.mjs cards [--project <name>] --login <GitHub login>
@@ -26,8 +26,8 @@
 // own space runs a Coordinator, and refuses a Codex job. `sweep` checks the clone before reading its GitHub delivery evidence.
 //
 // `wake` types one fixed line into the project's live coordinator through `hc send`, with no tracker request. `open`
-// opens the coordinator as a Coordinator tab in the project's Herdr space. The Herdr chooser's login-less route uses the
-// signed-in GitHub login. `sweep`, run from the verified Coordinator, checks completed local jobs and retires their
+// opens the coordinator as a Coordinator tab in the project's Herdr space. The login-less route, Herdr's chooser's and the
+// queue panel's, uses the signed-in GitHub login; `open` alone opens the runtime saved as the project's default. `sweep`, run from the verified Coordinator, checks completed local jobs and retires their
 // exact native records and panes. `cards` prints the startable Ready cards in build order.
 // `unfinished` prints each job whose card has a local branch job/N, a job worktree or an open draft pull request,
 // one `#N <verdict>: <detail>` line in card order: running, held, elsewhere, stopped or continue. A held closed card's detail
@@ -88,7 +88,7 @@ import { leadFilePath, readCap } from './lib/settings-state.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
 
-const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open --runtime <claude|codex|antigravity> | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
+const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open [--runtime <claude|codex|antigravity>] | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
@@ -359,6 +359,7 @@ function parseOperands(command, rest) {
   if (command === 'open' && rest.length === 4 && rest[0] === '--login' && LOGIN.test(rest[1]) && rest[2] === '--runtime' && COORDINATOR_RUNTIMES.includes(rest[3])) {
     return { command, login: rest[1], runtimeOverride: rest[3] };
   }
+  if (command === 'open' && rest.length === 0) return { command };
   if (command === 'open' && rest.length === 2 && rest[0] === '--runtime' && COORDINATOR_RUNTIMES.includes(rest[1])) {
     return { command, runtimeOverride: rest[1] };
   }

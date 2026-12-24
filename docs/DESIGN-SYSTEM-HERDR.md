@@ -93,7 +93,7 @@ and a blocker link, and two tints, written as alphas appended to the role:
 
 - The chip tint, which fills and outlines a chip, is alpha `29` on every role in Graphite and Ink. Paper's is `24`,
   except `working` at `26` and `idle` at `29`.
-- The faint tint, which fills a blocked note, a lit tile, a preferred option tile, a dock row waiting on the owner and
+- The faint tint, which fills a blocked note, a lit tile, a preferred option tile and
   a column a card would land in, is alpha `1f` on every role in Graphite and Ink. Paper's is `1a`, except `working` at
   `1c` and `idle` at `1f`.
 - On Herdr's own colours the chip tint is alpha `26`, 15 percent, the faint tint alpha `14`, 8 percent, and a role's
@@ -109,36 +109,35 @@ tint of one or a text shade of one.
 | Role | Use |
 |---|---|
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows; the "Esc" keycap's background |
-| `surface` | The Inbox header's background, a compact Needs you card's, a Retro card's, a Running row's, an option tile's, the Handled today line's and the header's close control's background; the outline of a digest line at rest |
-| `foreground` | Text, including the Inbox hero, a Retro card's title, a Running row's space, tab, card number and card title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the state word of a coordinator line; the outline of a focused outlined or ghost control, of a focused option tile, of a focused digest line and of the focused Handled today line; the text of a ghost control and of the Handled today line under the pointer |
-| `muted` | Secondary text: the read time, the fetch age, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program icon or name, its step word, "Step not read" and "Card title not read", a section count, a ghost control's text or icon at rest, the empty Needs you line, the label of a coordinator line, a stop or failure reason, a receipt's title, "No visual change", the empty-digest line, the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, the Handled today line with its chevron, and the Running heading and its count |
+| `surface` | The Inbox header's background, a compact Needs you card's, a Retro card's, a Running row's, an option tile's, the Handled today line's and the header's close control's background |
+| `foreground` | Text, including the Inbox hero, a Retro card's title, a Running row's space, tab, card number and card title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the outline of a focused outlined or ghost control, of a focused option tile, of a focused Merged today name, chip or row and of the focused Handled today line; the text of a ghost control and of the Handled today line under the pointer |
+| `muted` | Secondary text: the read time, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program icon or name, its step word, "Step not read" and "Card title not read", a section count, a ghost control's text or icon at rest, the empty Needs you line, a stop or failure reason, a receipt's title, "No visual change", the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, the Handled today line with its chevron, and the Running heading and its count |
 | `dim` | A disabled control, a disabled send control's icon included; a wait time, a Running row's duration, and the asked time and no-Undo line of a Handled row |
-| `raised` | Background of a Needs you card with an ask and of a card drawn whole |
+| `raised` | Background of a Needs you card with an ask and, in Decisions, of a reading block |
 | `popover` | Background of a card's response footer band |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with the alpha `a6`, 65 percent, appended |
 | `selected` | The Inbox button while the Inbox is open; the later steps of a Running row's bar |
-| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, the Handled today line, a card drawn whole, a receipt; the digest strip's upper edge, the Inbox header's bottom edge, the Running heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Clear, Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
+| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, the Handled today line, a reading block, a receipt; the Merged today bar's upper edge, the Inbox header's bottom edge, the Running heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
 | `accent` | The chip tint of a suggested card's chip; the Merging step of a Running row's bar; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
 | `blocked` | The hero's dot while something waits; the header's Refresh icon, in its text shade, after a failed read; the bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
 | `working` | The header's Refresh icon, in its text shade, while a read runs; a Running row's spinner and the current step of its bar before Merging; the spinner in a detail well while its decision card is read; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
-| `hover` | Background of an outlined, ghost or send control, of an option tile, of a digest line and of the Handled today line, under the pointer |
+| `hover` | Background of an outlined, ghost or send control, of an option tile, of a Merged today name, chip or row and of the Handled today line, under the pointer |
 | `idle` | The hero's dot while nothing is known to wait and the panel cannot tell |
-| `done` | The hero's dot while nothing waits; the bar and pill of an Awaiting your yes card; the chip tint of a merge's chip and of the New chip on an unseen merge; a Handled row's check; the passed steps of a Running row's bar; the digest's marker bar |
+| `done` | The hero's dot while nothing waits; the bar and pill of an Awaiting your yes card; the chip tint of a merge's chip and of the New chip on an unseen merge; the Merged today bar's dot on an unseen merge; a Handled row's check; the passed steps of a Running row's bar |
 | `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and, as its faint tint, its fill |
 
 A chip's fill is its role's chip tint and its outline is that same tint; its text is the role's text shade, which reaches 4.5:1 on the tint, so the kind shows through the tint and the words, never the role colour as text. Herdr gives a mod no focus ring, so focus changes colour: a focused outlined control's outline turns `foreground`, and a focused main answer turns `accent` with `accent_foreground` text, since `solid` and `foreground` are the same colour in Herdr's reference themes. The tolerated literals are the spacing, the sizes, the window overlay's share of the window and the
 screenshot height cap. The Inbox's are in the table below. Spacing elsewhere: 8 between cards in a list; a card drawn
 whole's 16 sides, 14 above its head, 12 above and below its body and 14 below its footer, with 8 between their parts; 6
-between buttons; 8 between the digest's parts; 4 between digest lines, whose own padding is
-6 at the sides with a 24 minimum height, and between a receipt's rows and 8 before a marker bar's 2 width. Shapes: 10 card radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
+between buttons; 4 between a receipt's rows. Shapes: 10 card radius, 6 control, box and send-control radius, 5 chip radius, a 20 high chip with 7 horizontal
 padding, a solid button of at least 28 high with 12 horizontal padding, a box at least 28 high with 8 horizontal
 padding, a send control 28 wide with a 14 icon, and the outlined controls' 24 minimum height and width with 8
-horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip, 12 for the fetch
-age, 13 for the solid button, and 18 for the title of a card drawn whole. A 360 cap bounds a screenshot's height. The
-window overlay is 0.94 of the window wide and 0.9 high, centred.
+horizontal padding. Sizes: 11 for the "<folder> card <n>" text and its wait time, 11.5 for the chip,
+13 for the solid button, and 17 for the title of a card drawn whole in Decisions. A 360 cap bounds a screenshot's height in the Inbox, the side sheet and a merge report. The
+window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightbox](#lightbox) 0.98 of it each way.
 
 | Inbox part | Literals |
 |---|---|
@@ -190,11 +189,11 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
   Inbox is open and `chrome` at rest, with the icon and the label "Inbox" and no count.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
-  role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line and
+  role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line, the pull request links and
   the detail well. The head row holds the kind's pill, then the anchors, then a ghost "Open" named "Open <program> in
   <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's or a marker question's merge title where the card shows that merge, or a
   single question's own text, and none for any other ask. The meta line is "<space>, <tab>" in `muted`, the
-  recipient replacing it for a Coordinator question, then the program's icon in `muted` with its name as label and tooltip, or ", <program>" where Herdr gives no icon. The well sits on `background` in a `border`
+  recipient replacing it for a Coordinator question, then the program's icon in `muted` with its name as label and tooltip, or ", <program>" where Herdr gives no icon. Under it a wrapping row, 6 between its parts, holds the card's open pull requests as [the Decisions view's pull request links](DESIGN-SYSTEM-VIEWS.md#decisions-view), or why there is none to press; a card with nothing to say there has no such row. The well sits on `background` in a `border`
   outline: a deliver ask's or a marker question's decision card and screenshots, or in their place, while the card is
   read, a 13 spinner in `working` beside the muted line "Reading the decision card", or a muted or problem line saying why
   none is shown, as [the states](#states) give them; a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
@@ -226,7 +225,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   menu in `blocked`.
 - A ghost control is muted 12 text on no fill whose 1 px outline is clear at rest. Its outline turns `foreground` on
   keyboard focus, and under the pointer its fill is `hover` and its text `foreground`. Open, Undo and the header's controls
-  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the footer and in the views keep their `border` outline; the views' header controls are
+  in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the footer and in the views keep their `border` outline, except in Decisions, where they rest in `muted`; the views' header controls are
   ghost controls, the view buttons outlined in `border` and the close control outlined in `border` on `surface`, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for
@@ -268,15 +267,21 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   does. Inbox Open selects the agent's space, tab and pane. A runtime press in Decisions uses the project's locked
   Coordinator opener, which can open a space or replace a stopped Coordinator tab. See
   [views over the window](DESIGN-SYSTEM-VIEWS.md#views-over-the-window).
-- Answering, receipts, Undo and the merged-in-the-last-day strip with its Clear live in the Decisions view, which draws
+- A select is one control on `raised` with a `muted` outline, 30 high, its choice and count at the left and a chevron-down
+  icon in `muted` at the right. A press, Enter, up or down opens its list below it on `popover`, with a `muted` outline, a
+  6 radius and rows 28 high: a 14 check on the current choice, the name, then the count at the right. The list is as high
+  as its rows up to 400, then scrolls to the highlighted row. Up and down move the highlight, a row on `hover` with a
+  `foreground` outline, and stop at each end; Enter or a press picks; Esc or a press outside closes the list alone. A pick
+  or a press outside gives the view the keyboard. The control is a Tab stop. It is Herdr's own `Select` around a `Popup`, whose trigger is a plain element with its own press.
+- Answering, receipts, Undo and the Merged today bar with its Clear live in the Decisions view, which draws
   every item whole. The Inbox draws the waiting menu on its Needs you card, a weekly retro as a Retro card and the receipt as a Handled row under the Handled today line.
-- An item is a card drawn whole, with a `border` outline and no Close control: the kind chip with "<folder> card <n>"
-  beside it, followed by its wait time: ", waiting since 14:02", with the date for another day, ", wait time not recorded" for any item but a waiting menu, or ", wait time unreadable" where the menu's ask time is not a readable past time; then the title, then the item's detail: a merge's reasons as a muted line, then its decision card as Markdown
-  and each screenshot at the view's width, at most 360 high, or "No visual change"; a question as plain text; a stop or
-  failure reason; a suggested card's scope as Markdown under its reason. Below it a footer on the popover role, under
+- An item is drawn whole in the Decisions view's reading and proof columns, with no Close control, as [that view](DESIGN-SYSTEM-VIEWS.md#decisions-view) lays them out: the kind chip with "<folder> card <n>"
+  beside it, its pull request links and its wait time: "Waiting since 14:02", with the date for another day, "Wait time not recorded" for any item but a waiting menu, or "Wait time unreadable" where the menu's ask time is not a readable past time; then the title, then the item's detail: a merge's decision card as Markdown with its reason and recommendation,
+  and its saved proof in [the Proof Viewer](DESIGN-SYSTEM-VIEWS.md#proof-viewer); a question as plain text; a stop or
+  failure reason; a suggested card's scope as Markdown under its reason. Below it a pinned footer on `surface`, under
   a border, holds the item's answers. A usage-limit stop has none, so it draws no footer.
-  - A handled card is a receipt: the chip in the muted role, "<folder> card <n>, <title>" cut with an ellipsis, and Undo
-    where the answer can be taken back, on one row, with what was done under it, wrapping inside the card. A sent merge
+  - A handled card is a receipt: the chip in the muted role and, where the answer can be taken back, Undo at the right, on
+    one row; under it "<folder> card <n>, <title>", then what was done, each wrapping inside the card. A sent merge
     answer's receipt reads "Sent to your coordinator chat"; a question's reads "Answer recorded on the card; the queue
     confirms on its next read". Undo on "Dismiss" runs nothing. Undo on "Put aside", "Accept card" or "Reject" runs queue.mjs undo, reads "Working" while
     it runs, and takes the answer back only while the card is as the answer left it; a refusal keeps the receipt with
@@ -292,8 +297,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   runs, and shows the spinner while the answer is sent; Enter in the box presses it. In a view's card the send control is instead a solid "Send" at the box's height, with the same label, off state
   and key, and the spinner before its word while the answer is sent. A complete merge has that box, labelled "Answer to card <n>", with the
   placeholder "Your answer: yes, what to change, or no", and under it a `muted` line: "Your coordinator chat gets this
-  answer and carries it to the job." A merge's other answer is "Put aside". A merge whose project and card have a waiting menu has neither the box nor "Put aside",
-  and says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
+  answer and carries it to the job." A merge's other answer is "Put aside". A merge whose own job asks an open deliver, marker or approval question about it has neither the box nor "Put aside".
+  An In review merge has neither too: its Decisions footer is the Show me first card's, whose "Put aside" is its own.
+  Decisions draws that question in its place, and its Board sheet says in `muted` "Answer this card at its waiting menu, where the job waits for your answer". A merge missing its
   proof has no box and says, under its missing fact, "The panel cannot read this card's waiting version, so answer in
   your coordinator chat." An answerable question has the same box
   with the placeholder "Your answer for <folder>", labelled "Answer to card <n>". Any other question offers
@@ -321,13 +327,15 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
   - A made card keeps the retro open: its control gives way at once to the muted line "Proposal <k> is being made a
     card; the queue confirms on its next read", and the panel refreshes. It has no Undo. "Close retro" leaves the
     receipt "Closed; the queue confirms on its next read", with Undo.
-- A waiting menu is a Decisions card in the `blocked` role. Its chip reads "Waiting at a menu", with "card <n>" beside
+- A waiting menu is a Decisions card in the `blocked` role. Its chip reads "Waiting at a menu", and in the Decisions rail
+  "Show me first" for a marker question and "Live menu" for any other it can answer, with "card <n>" beside
   it for a job or the repository and "Coordinator" for a cardless question. Use that same reference in the answer
   controls' labels. The Inbox draws the detail and answers on the session's Needs you card under its own pill.
   A Claude Code job's deliver menu offers "Yes, deliver" in one single-select question and shows "Awaiting your yes".
   Codex and cardless Coordinator questions always use ordinary question controls, even with that label. A choice
   or free text in an ordinary question answers the question alone. A deliver question shows the decision card and
-  screenshots of the merge item of its own project and card as that item shows them, or the muted line "No
+  screenshots of the merge item of its own project and card, in the Inbox and the side sheet each screenshot at the width of
+  its place and at most 360 high or "No visual change" in their place, or the muted line "No
   decision card is shown here for card <n>", which goes on ": its project could not be read: <cause>" where the job's
   project was not read; for a permission prompt the tool and its command or path in one muted line, and, where the panel
   does not show the call whole, the muted line "The panel does not show this call whole, so it cannot allow it: deny it
@@ -352,7 +360,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     a decision card is shown. In the Inbox that case also offers, once no read of the queue for it runs, the outlined
     control "Retry", named "Retry for <reference>", which reads the queue for it again, then the outlined control "Read
     it in Decisions", which opens the Decisions view, whose read gives the card. A Show me first marker question keeps
-    its own choices in every state, and the Inbox adds the same two controls where its card is not shown or lacks proof,
+    its own choices in every state, except in Decisions, where one asked alone with its merge saved has the [Show me first card's footer](DESIGN-SYSTEM-VIEWS.md#decisions-view), and the Inbox adds the same two controls where its card is not shown or lacks proof,
     once no read runs. In the Inbox, a single-question deliver menu keeps the choices and those controls in the row with
     the muted line under it, while a menu of several questions has the muted line above its controls alone. A choice
     sends at once; typed words send as the answer.
@@ -374,39 +382,82 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
     controls in its place. Panel answers go through the relay without typing into a terminal.
 - A pressed text answer that runs a command reads "Working" while it runs and its card's other controls are off. A
   refused one leaves the card open and a problem line "<button> failed: <reason>" in its footer, a refused send naming
-  "Send answer". A sent answer is checked first: an empty answer, or one over 500 characters, runs nothing and says so
+  "Send answer". A command that carried the owner's reply, typed or chosen, gives one of two fixed reasons, since its own
+  words could repeat the reply: "the queue refused it", or "the queue command could not run" where it ended with no exit
+  status. A sent answer is checked first: an empty answer, or one over 500 characters, runs nothing and says so
   in the same form; a sent one leaves its receipt, as above. A draft kept for a question the
   queue has changed reads "This question changed; your draft was cleared." above the new box.
 - Colour never carries meaning alone. A problem line starts with its label, "Problem:", "Proof missing:", "Refresh
   failed:", "Clear failed:", "Waiting menus unread:", "Job steps not read:", "<button> failed:", "Queue cache unreadable:",
-  "<folder> card <number> cannot be read:", "Merges not read for" or "Not read:", and says the cause and, where there is
+  "<folder> card <number> cannot be read:" or "Merged today not read:", and says the cause and, where there is
   one, the next step.
-- The digest is a strip on a `border` upper edge at the foot of the Decisions view's detail pane. Its heading "Merged in the last day" is followed by a muted note on how stale the digest
-  may be, such as "Fetched at 11:40", from the oldest time the repositories were last fetched, or "last fetch unknown" where that
-  time is not known; like the read time it is a clock time that stays true with no timer. "Clear (c)", an
-  outlined control at least 24 by 24, sits at the end of the heading only while the digest has a line, and the key `c`
-  does the same while no box holds the keyboard and no sheet is open. A digest line reads "<repository folder>:
-  <subject>, <hh:mm>", newest first, under the marker bar. Each line is a button, at least 24 high with 6 at its sides
-  and a 6 radius, outlined in `surface` at rest and `foreground` when focused, on `hover` under the pointer, that
-  opens its merge's sheet: the [Floor's side sheet](DESIGN-SYSTEM-VIEWS.md#floor-view), in the Floor's roles, over a shade on the view. A
-  merge the owner has not seen carries the New chip first on its line, 6 before the text: the chip pattern in `done`. The Floor's merged tiles and the Decisions view's
-  digest lines carry it the same way, on their first row; a Board merged entry carries it first on its first line. It
+- The Decisions view's [Merged today bar](DESIGN-SYSTEM-VIEWS.md#decisions-view) lists today's merges. "Clear (c)", an
+  outlined control at least 24 by 24, sits at the end of its line only while the digest holds a merge, and the key `c`
+  does the same while no box holds the keyboard and no sheet is open. Each chip or row opens its merge's sheet: the
+  [Floor's side sheet](DESIGN-SYSTEM-VIEWS.md#floor-view), in the Floor's roles, over a shade on the view.
+- A merge the owner has not seen carries the New chip, the chip pattern in `done`, first on a Floor merged tile's first
+  row and on a Board merged entry's first line, and a dot in the Merged today bar while the digest holds it. The mark
   clears once the merge's report has loaded in its open sheet, or on Mark as seen, which a report that failed to load
   still offers, or on a Board merged entry's Mark as seen or the Merged column's Mark all seen; the sheet's footer then
   shows the word "Seen" in `muted` in place of Mark as seen. The marks are kept by Herdr, not by the panel, so every
   view and a restarted copy share them, and a mark is dropped after 48 hours. Where the stored marks cannot be read,
-  each view shows "Seen merges not read: <cause>" as a problem line and every merge shows as New. While the sheet is
-  open every control beneath it, an answer box included, takes no press and no Tab, and no key reaches the panel. Where
-  a repository's digest was not read, the digest shows it as a problem line naming the repository folders: "Merges not
-  read for <folders>" in place of the empty-digest line, or "Not read: <folders>" after the digest lines.
+  each view shows "Seen merges not read: <cause>" as a problem line and every merge shows as unseen. While the sheet is
+  open every control beneath it, an answer box included, takes no press and no Tab, and no key reaches the panel.
 - Motion is the merge sheet's slide, as on the Floor, and a spinner, which turns once every 900 ms on each Running row,
   in a detail well while its decision card is read and while an answer is sent.
 - The Inbox redraws once a minute while Herdr's window shows, so a Running row's duration stays true. That redraw reads
-  nothing.
+  nothing. The one other timer runs while a [Lightbox](#lightbox) is open, in the view beneath it.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. The one exception is the `dim` middle dot
   between the three counts of the views' top bar. Monospace sets only the Inbox's anchors, its header's "Esc" keycap,
-  its permission well, its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts
+  its permission well, [receipts and diffs](#monospace-evidence), its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts
   [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) names.
+
+#### Screenshots
+
+- Only a copy the queue stored is drawn: `fabraik-queue/shots/`, 64 lowercase hexadecimal digits, then `.png`, `.jpg`,
+  `.jpeg`, `.gif` or `.webp`. Any other path shows "This screenshot cannot be shown" in its place, and the screenshots
+  beside it stay.
+- Every screenshot outside the Lightbox is a button that holds the picture. Its outline is 1 `muted`, `foreground` on
+  focus, with a 4 radius, and it is at least 24 by 24. The outline is on the button, never on the picture, since a fitted
+  picture can be smaller than its box. Its accessible name is "Enlarge Screenshot <n>", and a press opens the Lightbox at it.
+- Give a picture a width in logical pixels, never a share of its place, once its place is measured: a share gives it its own
+  pixel height and leaves empty bands. Divide a measured size by the person's zoom before setting it, because Herdr scales
+  the sizes the panel sets and reports measures after scaling.
+
+#### Lightbox
+
+- One dialog, 0.98 of the window each way, on `canvas` with no Herdr frame. It shows the screenshots of one card or one
+  merge report, one at a time, and leaves out any that cannot be shown.
+- Its toolbar is 44 high on `surface` over a `border` edge, 12 at its sides and 8 between its parts: "Screenshot 2 of 3" in
+  13 semibold at the left, then "Fit" and "100%", the arrows and the close control.
+- "Fit" and "100%" are a two-part switch, each part 28 high in a `muted` outline, 4 apart. The current one is on `selected`,
+  and its accessible name ends ", current size".
+- The arrows are 32 square with a 16 chevron, in a `muted` outline, named "Previous screenshot" and "Next screenshot" in
+  their tooltips too. They wrap at each end and are off with one screenshot. The left and right keys do the same, except
+  while the picture at 100% holds the keyboard.
+- The close control is the shared one with a `muted` outline. Esc and the control close the Lightbox alone.
+- Tab and Shift+Tab wrap inside the Lightbox, from Fit to its last stop, the close control or the picture at 100%, and never
+  reach the view beneath.
+- It opens on Fit, which sets only the greatest width and height, so it never enlarges a screenshot. 100% sets no size, so any
+  saved format is drawn at its own, in an area that scrolls both ways. Moving to another screenshot keeps the choice.
+- The picture at 100% is a Tab stop that scrolls by the keys and in the outline of
+  [the Diff](DESIGN-SYSTEM-VIEWS.md#component-patterns), a region with the screenshot's label as its name. Another screenshot, or
+  100% chosen again, starts at its top left. On Fit there is no such stop.
+- Herdr does not give the keyboard back to the view beneath a closed dialog. The press that opens the Lightbox starts a
+  150 ms watch for its close, which ends with it or with the view, and gives the keyboard to the control pressed, or to the
+  open sheet or the view where that control is gone.
+- Herdr counts a press in the Lightbox as one outside a side sheet beneath it. From the press that opens the Lightbox over
+  a sheet until the watch sees it close, a press outside leaves the sheet open; the sheet's own Esc and Close still close it.
+
+#### Monospace evidence
+
+- Test receipts and a diff are Herdr's monospace face at 11.5, drawn as plain text: never Markdown, an image or a link.
+- Receipts wrap. A diff does not: it scrolls both ways in an area of a fixed height. In the Proof Viewer the
+  keyboard scrolls both, as [the Decisions view](DESIGN-SYSTEM-VIEWS.md#component-patterns) says.
+- In a diff an added line is the text shade of `done`, a removed line that of `blocked` and an "@@" line that of `accent`.
+  Every other line is `muted`, Git's file summary and file headers included. The line's own "+" or "-" says the same
+  without colour.
+- Herdr offers no setting for the face's joined letter pairs, so some pairs draw as one sign.
 
 ### States
 
@@ -426,7 +477,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An ask the owner answered | It leaves Needs you and the header count, and the Handled today line counts it; open, the line shows its row with its receipt and, where allowed, Undo; a blocked session's answered ask also leaves Herdr's agent order, and a working session whose question was answered stays a Running row, so in that order |
 | An undelivered handoff the owner dismissed | A Handled row with Undo, which returns it to Needs you; the Handled today line counts it as undoable |
 | No Handled item | No Handled today line |
-| A refused press on an ask that is now handled, with the line closed | The line, and below it that ask's whole row with "<button> failed: <reason>" |
+| A refused press on an ask that is now handled, with the line closed | The line, and below it that ask's whole row with "<button> failed: the queue refused it" or "Undo failed: <reason>" |
 | A running job whose labels do not say which run it is | A Running row with "<space>, <tab>", Open and "Step not read", with no card, title, bar or duration |
 | A running job whose delivery label cannot be read | Its card, title and duration, with the step its run last reached, else "Step not read" and no bar |
 | A running job whose card is on no board the saved queue could read | "Card title not read" in place of the title, with the step its delivery label gives, else "Step not read" and no bar |
@@ -443,15 +494,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred.
 | An opened item it cannot draw | "<folder> card <number> cannot be read: <cause>" as a problem line in its place, and the rest of the view drawn |
 | An item the owner handled | Its receipt, until the next read confirms it or Undo takes it back and opens the card |
 | An Undo refused | The receipt stays with "Undo failed: <reason>" naming what moved |
-| An answer refused | The card stays with "<button> failed: <reason>" in its footer |
+| A reply refused, typed or chosen | The card stays with "<button> failed: the queue refused it", or "<button> failed: the queue command could not run", in its footer |
+| Any other press refused | The card stays with "<button> failed: <reason>" in its footer |
 | A retro proposal made a card, before the next read | The retro stays open with "Proposal <k> is being made a card; the queue confirms on its next read" in place of its control |
 | A retro proposal the queue read as a card | "Proposal <k> is now <folder> card <n>" above the footer's controls |
 | A retro with no card draft | "No card can be made from this retro." and "Close retro" alone |
-| No digest line | "Nothing new merged in the last day", with no Clear |
-| No digest line and a digest not read | "Merges not read for <folders>" as a problem line (its label leads it), with no Clear |
-| Digest lines and a digest not read | The digest lines, then "Not read: <folders>" as a problem line (its label leads it) |
-| Fetch time not known | "last fetch unknown" beside the digest heading |
-| The stored seen marks not readable | "Seen merges not read: <cause>" as a problem line (its label leads it) above the groups, and every merge with the New chip |
+| No merge in the digest | The Merged today bar with no dot and no Clear |
+| Today's merges not countable | "Merged today not read: <cause>" as a problem line (its label leads it) in the bar, the cause "Merges not read for <folders>" where a project was not read |
+| The stored seen marks not readable | "Seen merges not read: <cause>" as a problem line (its label leads it) above the groups, every merge with the New chip on the Floor and the Board and, while the digest holds it, a dot in Decisions |
 | A failed Refresh or Clear press | Its problem line above the queue last read, whose time the header keeps showing |
 
 ## Spaces list

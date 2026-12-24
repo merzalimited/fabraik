@@ -7,7 +7,8 @@ import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, w
   NOON_12TH, floorScene, pathTo, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS, sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused,
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
-  seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn } from './herdr-queue-fixtures.mjs';
+  seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
+  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -164,7 +165,9 @@ test('the merge sheet keeps the keyboard, leaves the view beneath inert and give
   }
 });
 
-test('the merge sheet says it is reading, names a failed read and reads again on Try again', async () => {
+test('the merge sheet says it is reading, names a failed read and reads again on Try again', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const [merge, other] = MERGES;
   const replies = [];
   const pending = () => new Promise((resolve) => replies.push(resolve));
@@ -404,6 +407,7 @@ test("the Board's background read runs a merge again on a new read when its repo
 // "<group heading> not read: <why>", and a report the panel cannot read says so, never an empty sheet (criterion 1).
 const REPORT_MERGE = MERGES[0];
 const reportOf = (fields) => reportDocument({ sha: REPORT_MERGE.sha, ...fields });
+// Card #414, claim 8.6: a report drawn with screenshots names stored copies, the only paths drawn.
 const shotOf = (k, path) => ({ alt: `screenshot-${k} ${String(k).repeat(3)}`, path });
 const WHEN_NEEDED = 'This project merges finished work on its evidence unless something needs you.';
 const ON_SCREEN = 'This project merges finished work on its evidence unless it changes what you see.';
@@ -431,8 +435,10 @@ const chipRole = (host, text) => {
   return chip && called(chip, 'border_color').at(-1)?.[0];
 };
 
-test('the merge report shows its chip, title, what changed, why it did not wait, screenshots and pull request in order', async () => {
-  const [first, second] = [shotOf(1, 'fabraik-queue/shots/one.png'), shotOf(2, 'fabraik-queue/shots/two.png')];
+test('the merge report shows its chip, title, what changed, why it did not wait, screenshots and pull request in order', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [first, second] = [shotOf(1, storedShot('1')), shotOf(2, storedShot('2'))];
   const host = await openedReport(reportOf({ changed: 'The panel now shows each merge as a report.', screenshots: [first, second] }));
   const flow = sheetFlow(host);
 
@@ -463,8 +469,10 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
 
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, and an image whose width is
 // in pixels the height its proportions give, so a screenshot drawn at its column's measured width has no band (#800).
-test('a merge report draws each screenshot at the measured width of its column, never at a share of it, and at most 360 high', async () => {
-  const shots = [shotOf(1, 'fabraik-queue/shots/wide.png'), shotOf(2, 'fabraik-queue/shots/tall.png')];
+test('a merge report draws each screenshot at the measured width of its column, never at a share of it, and at most 360 high', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const shots = [shotOf(1, storedShot('b')), shotOf(2, storedShot('c'))];
   const host = await openedReport(reportOf({ screenshots: shots }));
   const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
   // Gives the screenshots' column `width`, as Herdr does after layout, and says whether a redraw was asked.
@@ -488,8 +496,10 @@ test('a merge report draws each screenshot at the measured width of its column, 
   for (const picture of images()) assert.deepEqual(called(picture, 'w'), [[300]], `${picture.path}: a narrower sheet narrows its screenshots`);
 });
 
-test('a merge report divides the measured width of its screenshots by the person\'s zoom, since Herdr scales the width it draws', async () => {
-  const shots = [shotOf(1, 'fabraik-queue/shots/wide.png'), shotOf(2, 'fabraik-queue/shots/tall.png')];
+test('a merge report divides the measured width of its screenshots by the person\'s zoom, since Herdr scales the width it draws', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const shots = [shotOf(1, storedShot('b')), shotOf(2, storedShot('c'))];
   const host = await openedReport(reportOf({ screenshots: shots }));
   const images = () => nodesOf(nodeWithId(host.render(), SHEET_ID), 'image');
   const measure = (width) => {
@@ -511,13 +521,15 @@ test('a merge report divides the measured width of its screenshots by the person
   for (const picture of images()) assert.deepEqual(tenths(called(picture, 'w')), [[300]], `${picture.path}: with no zoom a measured 300 is drawn at 300`);
 });
 
-test('a merge with no screen shows its test results, and each report state says what it is', async () => {
+test('a merge with no screen shows its test results, and each report state says what it is', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   // Nothing needed the owner: each level and each screen state picks its own sentences.
   const checks = ['Passed: the focused tests', 'Failed: none', 'Untested: the owner drive'];
   for (const level of ['when-needed', 'on-screen']) {
     for (const noScreen of [false, true]) {
       const name = `${level}, ${noScreen ? 'no screen' : 'a screen'}`;
-      const path = 'fabraik-queue/shots/only.png';
+      const path = storedShot('d');
       const host = await openedReport(reportOf({ level, noScreen, checks, screenshots: noScreen ? [] : [shotOf(1, path)] }));
       const flow = sheetFlow(host);
       const text = flow.join('\n');
@@ -570,7 +582,7 @@ test('a merge with no screen shows its test results, and each report state says 
   assert.ok(flow.includes(`Test results not read: ${unreadChecks}`), `unread checks say why: ${JSON.stringify(flow)}`);
 
   // A screenshot the reader could not fetch is a problem line, and the others are still drawn.
-  const good = shotOf(1, 'fabraik-queue/shots/good.png');
+  const good = shotOf(1, storedShot('e'));
   host = await openedReport(reportOf({ screenshots: [good, { alt: 'screenshot-2 bbb', unread: 'its download answered HTTP 404' }] }));
   flow = sheetFlow(host);
   assertInOrder(flow, ['Screenshot 1', `image ${good.path}`, 'Screenshot 2 not read: its download answered HTTP 404', 'Seen'], 'an unread screenshot keeps its place');
@@ -582,19 +594,23 @@ test('a merge with no screen shows its test results, and each report state says 
   assert.ok(!flow.join('\n').includes('What changed'), 'a direct push draws no report body');
 });
 
-test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async () => {
+test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const missing = 'Screenshots not read: it shows no screenshot, and its Evidence section has no line saying no visual change';
   let host = await openedReport(reportOf({ noScreen: false, screenshots: [] }));
   let flow = sheetFlow(host);
   assert.equal(flow.filter((line) => line === missing).length, 1, `the missing screenshots are named once: ${JSON.stringify(flow)}`);
   assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, missing, 'Seen', 'Open pull request #12'], 'the problem line takes the screenshots\' place');
 
-  host = await openedReport(reportOf({ noScreen: false, screenshots: [shotOf(1, 'fabraik-queue/shots/one.png')] }));
+  host = await openedReport(reportOf({ noScreen: false, screenshots: [shotOf(1, storedShot('1'))] }));
   flow = sheetFlow(host);
   assert.ok(!flow.some((line) => line.startsWith('Screenshots not read')), `a report that shows a screenshot names none missing: ${JSON.stringify(flow)}`);
 });
 
-test('a link in what changed opens only through Herdr\'s open_url, never the text view\'s own opening', async () => {
+test('a link in what changed opens only through Herdr\'s open_url, never the text view\'s own opening', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const host = await openedReport(reportOf({ changed: 'Each merge opens its [preview](https://example.com/a).' }));
   const changed = nodeWithId(host.render(), `queue-report-changed-${REPORT_MERGE.sha}`);
   assert.equal(typeof changed?.linkClick, 'function', 'the what-changed text sets its own link handler');
@@ -602,7 +618,9 @@ test('a link in what changed opens only through Herdr\'s open_url, never the tex
   assert.deepEqual(host.opened, ['https://example.com/a'], 'the link is handed to cx.open_url as written');
 });
 
-test('a plain what changed is drawn as its own lines, with no markdown, image or link handler', async () => {
+test('a plain what changed is drawn as its own lines, with no markdown, image or link handler', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const lines = ['See [docs](https://example.com/d).', '![x](https://attacker.example/x.png)', '<img src="https://attacker.example/y.png">'];
   const note = 'Shown as written, without formatting or links.';
   const host = await openedReport(reportOf({ changed: { plain: lines.join('\n') } }));
@@ -617,7 +635,9 @@ test('a plain what changed is drawn as its own lines, with no markdown, image or
   assert.equal([...walk(sheet)].filter(([node]) => node.linkClick !== null).length, 0, 'no node handles a link');
 });
 
-test('a malformed report from the queue is named, never drawn as an empty report', async () => {
+test('a malformed report from the queue is named, never drawn as an empty report', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const whole = reportOf({});
   const without = (field) => Object.fromEntries(Object.entries(whole).filter(([name]) => name !== field));
   const malformed = [
@@ -668,6 +688,17 @@ function assertNew(row, marked, message) {
   assert.equal(called(chips[0], 'border_color').at(-1)?.[0], 'ansi226', `${message}: the chip is outlined in done`);
   assert.equal(flowOf(row)[0], 'New', `${message}: the chip leads its row`);
 }
+// Card #414, claim 9.1: the Decisions view marks an unseen merge with a 6 round done dot, named in its chip, in place of New.
+function assertDot(row, marked, message) {
+  const dots = [...walk(row)].map(([node]) => node).filter((node) => (lastCall(node, 'size') === 6 || (lastCall(node, 'w') === 6 && lastCall(node, 'h') === 6))
+    && lastCall(node, 'bg') === 'ansi2');
+  assert.equal(dots.length, marked ? 1 : 0, `${message}: ${marked ? 'dotted' : 'not dotted'}`);
+  assert.ok(!strings(row).includes('New'), `${message}: no New chip`);
+  assert.equal(labelOf(row)?.startsWith('Not seen, ') ?? false, marked, `${message}: ${labelOf(row)}`);
+  if (marked) assert.ok(lastCall(dots[0], 'rounded') >= 3 || called(dots[0], 'rounded_full').length > 0, `${message}: the dot is round`);
+}
+// Each view's own mark on the merge `drawn`.
+const assertMark = (view, host, drawn, marked, message) => (view.name === 'the Decisions view' ? assertDot : assertNew)(chipRowOf(view, host, drawn), marked, message);
 const seenWrites = (host) => host.sets.filter(([key]) => key === SEEN_KEY).map(([, value]) => value);
 // The sheet's control once its merge is seen: the muted word, in place of the Mark as seen button.
 function assertSeenWord(host, message) {
@@ -684,7 +715,7 @@ test('an unopened merge is marked New in every view until its report is read or 
     /** @type {ExecResult | Promise<ExecResult>} */
     let reply = UNREACHABLE;
     const host = await seenScene(MERGE_VIEW_PROPS[at], mergeCache(), () => reply, {});
-    const chip = (drawn, marked, when) => assertNew(chipRowOf(view, host, drawn), marked, `${view.name}: ${drawn.subject} ${when}`);
+    const chip = (drawn, marked, when) => assertMark(view, host, drawn, marked, `${view.name}: ${drawn.subject} ${when}`);
 
     for (const drawn of MERGES) chip(drawn, true, 'before it is opened');
     assert.deepEqual(seenWrites(host), [], `${view.name}: drawing the merges marks none seen`);
@@ -715,8 +746,8 @@ test('an unopened merge is marked New in every view until its report is read or 
     // Another view reads the same store, now and after the next mark.
     const [next, nextProps] = [MERGE_VIEWS[(at + 1) % MERGE_VIEWS.length], MERGE_VIEW_PROPS[(at + 1) % MERGE_VIEWS.length]];
     const beside = await seenScene(nextProps, mergeCache(), OK, host.sharedState);
-    assertNew(chipRowOf(next, beside, merge), false, `${next.name}: ${merge.subject} read in ${view.name}`);
-    assertNew(chipRowOf(next, beside, other), true, `${next.name}: ${other.subject} unread in ${view.name}`);
+    assertMark(next, beside, merge, false, `${next.name}: ${merge.subject} read in ${view.name}`);
+    assertMark(next, beside, other, true, `${next.name}: ${other.subject} unread in ${view.name}`);
 
     // Mark as seen on a report that failed to load clears the merge, and the sheet says Seen in place of the button.
     reply = UNREACHABLE;
@@ -726,7 +757,7 @@ test('an unopened merge is marked New in every view until its report is read or 
     assertSeenWord(host, `${view.name}: a failed report marked seen`);
     await keyIn(host, 'escape');
     chip(other, false, 'after Mark as seen');
-    assertNew(chipRowOf(next, beside, other), false, `${next.name}: ${other.subject} marked seen in ${view.name}, drawn again`);
+    assertMark(next, beside, other, false, `${next.name}: ${other.subject} marked seen in ${view.name}, drawn again`);
   }
 });
 
@@ -743,8 +774,8 @@ test('the seen mark survives a restart and marks older than two days are dropped
     const stored = JSON.parse(JSON.stringify(first.sharedState));
     assert.deepEqual(stored[SEEN_KEY], { [mergeKey(merge)]: SEEN_NOW }, `${view.name}: the mark is in the shared store`);
     const restarted = await seenScene(props, mergeCache(), OK, stored);
-    assertNew(chipRowOf(view, restarted, merge), false, `${view.name}: ${merge.subject} after a restart`);
-    assertNew(chipRowOf(view, restarted, other), true, `${view.name}: ${other.subject} after a restart`);
+    assertMark(view, restarted, merge, false, `${view.name}: ${merge.subject} after a restart`);
+    assertMark(view, restarted, other, true, `${view.name}: ${other.subject} after a restart`);
 
     // Each write keeps the marks of the last two days and drops the older.
     const aged = await seenScene(props, mergeCache(), () => reportRead(merge), { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });
@@ -768,15 +799,15 @@ test('an unreadable seen store is named and every merge shows as New', async (t)
     // The positive controls: no store yet, and a readable one, name nothing, and the readable one's mark clears its merge.
     const unwritten = await seenScene(props, mergeCache(), OK, {});
     assert.deepEqual(namesStore(unwritten), [], `${view.name}: a store never written is not unreadable`);
-    for (const drawn of MERGES) assertNew(chipRowOf(view, unwritten, drawn), true, `${view.name}: ${drawn.subject} with no store`);
+    for (const drawn of MERGES) assertMark(view, unwritten, drawn, true, `${view.name}: ${drawn.subject} with no store`);
     const readable = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [mergeKey(merge)]: SEEN_NOW } });
     assert.deepEqual(namesStore(readable), [], `${view.name}: a readable store is not named`);
-    assertNew(chipRowOf(view, readable, merge), false, `${view.name}: ${merge.subject} with a readable store`);
+    assertMark(view, readable, merge, false, `${view.name}: ${merge.subject} with a readable store`);
 
     for (const [what, value] of unreadable) {
       const host = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: value });
       assert.ok(namesStore(host).length > 0, `${view.name}: ${what} is named: ${JSON.stringify(strings(host.render()))}`);
-      for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), true, `${view.name}: ${drawn.subject} with ${what} in the store`);
+      for (const drawn of MERGES) assertMark(view, host, drawn, true, `${view.name}: ${drawn.subject} with ${what} in the store`);
     }
   }
 });
@@ -788,7 +819,7 @@ test('a report that loads after its sheet is closed leaves the merge New until i
     /** @type {ExecResult | Promise<ExecResult>} */
     let reply = OK;
     const host = await seenScene(MERGE_VIEW_PROPS[at], mergeCache(), () => reply, {});
-    const chip = (drawn, marked, when) => assertNew(chipRowOf(view, host, drawn), marked, `${view.name}: ${drawn.subject} ${when}`);
+    const chip = (drawn, marked, when) => assertMark(view, host, drawn, marked, `${view.name}: ${drawn.subject} ${when}`);
 
     // The sheet is closed while the queue still reads; the report's reply lands afterwards and is read by no one.
     let release;
@@ -819,13 +850,15 @@ test('a report that loads after its sheet is closed leaves the merge New until i
 // indents; and in a long report the sheet's footer sat inside the scrolling body, so Tab moved focus to a control that was
 // off screen. The expectations are written by hand from the drive's screenshots: every digest line starts at the left, and
 // the footer is a row of the sheet's panel below the scrolling body.
-const DIGEST_ID = 'fabraik-queue-digest-';
-
 const SHEET_SEEN_ID = `${FLOOR_ID}sheet-seen`;
 
-test('every merged digest line in the Decisions view starts at the left of its box', async () => {
+test('every merged digest line in the Decisions view starts at the left of its box', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   for (const { name, scene } of MERGE_VIEWS.slice(0, 1)) {
     const host = await scene(mergeCache(), OK);
+    // Card #414, claim 9.1: the lines are the bar's rows.
+    await pressMergedBar(host);
     const lines = buttonsIn(host.render()).filter((button) => button.elementId?.startsWith(DIGEST_ID));
     assert.equal(lines.length, MERGES.length, `${name}: each merge is drawn as a digest line`);
     for (const line of lines) assert.equal(called(line, 'justify_start').length, 1, `${name}: ${line.elementId} is told to start at the left`);
@@ -906,7 +939,9 @@ test('Card and Merge sheets show four live facts and keep evidence above their a
   assertFacts(malformedSheet, [['Commit', '1a2b3c4'], ['Merged at', '09:05'], ['Pull request', 'Not read'], ['Outcome', 'Not read']]);
 });
 
-test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async () => {
+test("the merge sheet's footer is a row of its panel below the scrolling body, for a loaded report and a failed read", async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const loaded = await openedReport(reportOf({}));
   const failed = await openedReport('queue: the reader printed this instead\n');
   for (const [name, host, footer] of [
@@ -1133,4 +1168,581 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.equal(more(open).click, null, 'the control takes no press while the sheet is open');
   assert.equal(called(more(open), 'tab_stop').at(-1)?.[0], false, 'the control is no tab stop while the sheet is open');
   assert.deepEqual(titles(open), before, 'opening the sheet changes no merge listed');
+});
+
+// Card #414, slice 8: every screenshot opens the one Lightbox. The overlay, the words and the keys are written by hand from
+// the plan's Change and Exact readings and the visual direction, never read off the panel.
+const NOT_SHOWN = 'This screenshot cannot be shown';
+const MARKER_ASK = { question: 'Card 5 is marked show-me-first. Did you remove the marker?', header: 'Show me first', multiSelect: false,
+  options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+const shownMerge = (screenshots, fields) => queueItem('merge', 5, { ...DELIVER_VERSION, title: 'Release the marker panel',
+  decisionCard: 'Ship the marker panel.', visual: undefined, screenshots, lookAt: screenshots.map(() => null), pairs: [], ...fields });
+const imagesIn = (tree) => nodesOf(tree, 'image').map((image) => image.path);
+const shotTimers = (host, from) => host.timers.slice(from).filter((timer) => timer.ms === 150);
+async function markerInbox(merge) {
+  const ask = waitingMenu(1, { version: DELIVER_VERSION, questions: [MARKER_ASK] });
+  const host = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [ask], problems: [] }), cache: panelCache([merge]) });
+  return { host, card: () => cardOf(host.render(), ask.key) };
+}
+// Presses the control `find` gives, which opens the Lightbox over `paths` at `path`.
+async function openFrom(host, find, paths, path, why) {
+  const button = find();
+  assert.ok(button, `${why}: the image is a press target`);
+  const [timers, overlays] = [host.timers.length, host.overlays.length];
+  await host.click(button);
+  assert.equal(host.overlays.length, overlays + 1, `${why}: one dialog opens`);
+  const { props, ...spec } = host.overlays.at(-1);
+  assert.deepEqual(spec, { mod: 'fabraik-queue', kind: 'dialog', modal: true, frame: 'none', width: 0.98, height: 0.98 }, why);
+  assert.deepEqual(Object.keys(props).sort(), ['at', 'shots', 'view'], why);
+  assert.equal(props.view, 'lightbox', why);
+  assert.deepEqual(props.shots.map((shot) => shot.path), paths, `${why}: the screenshots, in order`);
+  for (const shot of props.shots) {
+    assert.deepEqual(Object.keys(shot).sort(), ['label', 'path'], `${why}: a path and a label`);
+    assert.equal(typeof shot.label, 'string', why);
+  }
+  assert.equal(props.shots[props.at]?.path, path, `${why}: at the image pressed`);
+  const watching = shotTimers(host, timers);
+  assert.equal(watching.length, 1, `${why}: the press starts one watch of the close`);
+  return { timer: watching[0], props, id: `overlay-${host.overlays.length}` };
+}
+// The dialog's own copy closes the dialog `opened`, by Esc or its close control, and the opener's watch then gives the
+// keyboard back to one of the controls `returnsTo` gives.
+async function closeAndReturn(host, opened, returnsTo, why, by = 'escape') {
+  for (const handle of host.handles) handle.focused = false;
+  const returned = () => returnsTo().some((node) => trackedFocused(node));
+  await host.task(() => opened.timer.handler(host.cx));
+  assert.ok(!returned() && !opened.timer.cancelled, `${why}: the watch waits while the dialog is open`);
+  const dialog = await loadPanel(OK, { ...opened.props, overlay: opened.id });
+  dialog.sharedState = { ...host.sharedState };
+  if (by === 'escape') await dialog.press('escape');
+  else {
+    const close = buttonsIn(dialog.render()).find((button) => nameOf(button).includes('Esc'));
+    assert.ok(close, `${why}: the dialog draws its close control`);
+    await dialog.click(close);
+  }
+  assert.deepEqual(dialog.closedOverlays, [opened.id], `${why}: the dialog closes itself alone`);
+  for (const [key] of dialog.sets) host.sharedState[key] = dialog.sharedState[key];
+  await host.task(() => opened.timer.handler(host.cx));
+  assert.ok(returned(), `${why}: the image that opened it takes the keyboard back`);
+  assert.ok(opened.timer.cancelled, `${why}: the watch stops`);
+}
+
+// new behaviour (card #414, claim 8.4): every screenshot opens the same Lightbox at that image, and focus returns.
+test('a screenshot in Decisions, the Inbox and a merge report opens one Lightbox at that image and takes the keyboard back when it closes', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const shots = [storedShot('a'), storedShot('b'), storedShot('c')];
+  const [a, b, c] = shots;
+  const merge = shownMerge(shots, { pairs: [{ before: 2, after: 0, label: 'Header' }] });
+  const view = await selectedScene([merge], merge.key);
+  const proof = () => nodeWithId(view.render(), `fabraik-queue-proof:${merge.key}`);
+  assert.deepEqual(shotTimers(view, 0), [], 'opening the view starts no watch');
+  const thumbnail = pressesOf(proof(), c).at(-1);
+  assert.ok(thumbnail, 'the third screenshot has its thumbnail');
+  await view.click(thumbnail);
+  assert.deepEqual(view.overlays, [], 'choosing a thumbnail opens nothing');
+  const preview = () => pressesOf(proof(), c)[0];
+  // Card #414, claim 8.4: while a dialog is open only the control that opened it tracks the handle made for its return, and
+  // the mark another overlay leaves returns nothing and keeps the watch.
+  const made = view.handles.length;
+  const first = await openFrom(view, preview, shots, c, 'the preview');
+  assert.equal(view.handles.length, made + 1, 'the press makes one return handle');
+  const tracking = buttonsIn(view.render()).filter((button) => called(button, 'track_focus').at(-1)?.[0] === view.handles.at(-1));
+  assert.deepEqual(tracking.map((button) => button.elementId), [preview().elementId], 'the opener alone tracks the return handle');
+  const other = await loadPanel(OK, { ...first.props, overlay: 'overlay-99' });
+  await other.press('escape');
+  assert.ok(other.sets.length > 0, 'the other dialog marks its close');
+  for (const [key] of other.sets) view.sharedState[key] = other.sharedState[key];
+  for (const handle of view.handles) handle.focused = false;
+  await view.task(() => first.timer.handler(view.cx));
+  assert.deepEqual(view.handles.filter((handle) => handle.is_focused()), [], "another overlay's mark moves no keyboard");
+  assert.ok(!first.timer.cancelled, "another overlay's mark leaves the watch running");
+  await closeAndReturn(view, first, () => [preview()], 'the preview');
+  await closeAndReturn(view, await openFrom(view, preview, shots, c, 'the preview again'), () => [preview()], 'the preview again', 'close');
+  const enlarge = () => named(cardOf(view.render(), merge.key), 'Enlarge');
+  await closeAndReturn(view, await openFrom(view, enlarge, shots, c, 'Enlarge'), () => [enlarge(), preview()], 'Enlarge');
+  await view.click(named(cardOf(view.render(), merge.key), 'Before & after'));
+  for (const [side, path] of [['before', c], ['after', a]]) {
+    const press = () => pressesOf(proof(), path)[0];
+    assertImagePress(press(), `the ${side} image`);
+    const opened = await openFrom(view, press, view.overlays.at(-1).props.shots.map((shot) => shot.path), path, `the ${side} image`);
+    await closeAndReturn(view, opened, () => [press()], `the ${side} image`);
+  }
+  const left = await openFrom(view, () => pressesOf(proof(), c)[0], shots, c, 'before the view closes');
+  await view.panel.close();
+  assert.ok(left.timer.cancelled, "the watch stops when the opener's view closes");
+
+  const inbox = await markerInbox(merge);
+  const inboxImage = () => pressesOf(inbox.card(), b)[0];
+  assertImagePress(inboxImage(), 'an Inbox screenshot');
+  await closeAndReturn(inbox.host, await openFrom(inbox.host, inboxImage, shots, b, 'the Inbox'), () => [inboxImage()], 'the Inbox');
+
+  const report = await openedReport(reportOf({ screenshots: [shotOf(1, a), shotOf(2, b)] }));
+  const reportImage = () => pressesOf(nodeWithId(report.render(), SHEET_ID), b)[0];
+  assertImagePress(reportImage(), 'a report screenshot');
+  await closeAndReturn(report, await openFrom(report, reportImage, [a, b], b, 'the report'), () => [reportImage()], 'the report');
+
+  // Card #414, final review repair F3. A dialog copy of the panel, over the store of `host`, that closes as `id`.
+  const closes = async (host, props, id) => {
+    const dialog = await loadPanel(OK, { ...props, overlay: id });
+    dialog.sharedState = host.sharedState;
+    await dialog.press('escape');
+    assert.deepEqual(dialog.closedOverlays, [id], 'the dialog closes itself');
+  };
+  const imageOf = (host) => () => pressesOf(nodeWithId(host.render(), `fabraik-queue-proof:${merge.key}`), a)[0];
+  // Existing behaviour: a mark outlives a restart, and one left under the id Herdr gives again closes nothing.
+  const restarted = await selectedScene([merge], merge.key);
+  await closes(restarted, { view: 'lightbox', at: 0, shots: left.props.shots }, 'overlay-1');
+  const reused = await openFrom(restarted, imageOf(restarted), shots, a, 'under an id given before');
+  for (const handle of restarted.handles) handle.focused = false;
+  await restarted.task(() => reused.timer.handler(restarted.cx));
+  assert.deepEqual(restarted.handles.filter((handle) => handle.is_focused()), [], 'the old mark moves no keyboard');
+  assert.ok(!reused.timer.cancelled, 'and leaves the watch running');
+
+  // New behaviour: a second copy of the panel opens a Lightbox before the first opener's watch sees its own close.
+  const one = await selectedScene([merge], merge.key);
+  const two = await selectedScene([merge], merge.key);
+  two.sharedState = one.sharedState;
+  // Herdr gives each overlay its own id.
+  two.overlays.push({}, {});
+  const own = await openFrom(one, imageOf(one), shots, a, 'the first copy');
+  await closes(one, own.props, own.id);
+  const next = await openFrom(two, imageOf(two), shots, a, 'the second copy');
+  for (const handle of [...one.handles, ...two.handles]) handle.focused = false;
+  await two.task(() => next.timer.handler(two.cx));
+  assert.deepEqual(two.handles.filter((handle) => handle.is_focused()), [], "the first's mark moves no keyboard in the second");
+  assert.ok(!next.timer.cancelled, "and leaves the second's watch running");
+  await one.task(() => own.timer.handler(one.cx));
+  assert.deepEqual({ returned: trackedFocused(imageOf(one)()), stopped: own.timer.cancelled }, { returned: true, stopped: true },
+    'the first opener still takes its keyboard back and its watch ends');
+});
+
+const lightbox = async (paths, at = 0) => loadPanel(OK, { view: 'lightbox', at, overlay: 'overlay-1',
+  shots: paths.map((path, index) => ({ path, label: `Screenshot ${index + 1}` })) });
+const NATURAL = ['w', 'h', 'w_full', 'h_full', 'size', 'size_full', 'min_w', 'min_h'];
+
+// new behaviour (card #414, claim 8.5): arrows, Fit, 100% and Esc work for every saved format.
+test('the Lightbox steps and wraps by arrows, fits without enlarging, shows any saved format at its own size and closes alone on Esc', async () => {
+  const paths = [storedShot('a'), storedShot('b', 'jpeg'), storedShot('c', 'webp')];
+  const host = await lightbox(paths);
+  const assertAt = (place, why) => {
+    assert.ok(flatText(host.render()).includes(`Screenshot ${place} of 3`), `${why}: ${flatText(host.render())}`);
+    assert.deepEqual(imagesIn(host.render()), [paths[place - 1]], `${why}: one image`);
+  };
+  const button = (name) => named(host.render(), name);
+  const picture = () => nodesOf(host.render(), 'image')[0];
+  const assertMode = (mode, why) => {
+    for (const name of ['Fit', '100%']) {
+      assertControl(button(name), `${why}: ${name}`);
+      assert.equal(labelOf(button(name))?.includes('current') === true, name === mode, `${why}: ${name} says whether it is current`);
+    }
+  };
+  const measure = () => {
+    const measured = [...walk(host.render())].flatMap(([node]) => called(node, 'on_size_change'));
+    assert.ok(measured.length > 0, 'the box of the image is measured');
+    for (const [handler] of measured) handler({ width: 800, height: 600 }, host.cx);
+  };
+
+  assertAt(1, 'as it opens');
+  assert.ok([...walk(host.render())].some(([node]) => node.keyDown && trackedFocused(node)), 'the dialog holds the keyboard');
+  assertMode('Fit', 'it opens on Fit');
+  // Card #414, claim 8.5: before the box is measured Fit already holds the picture, and never enlarges it.
+  assert.deepEqual([called(picture(), 'max_w'), called(picture(), 'max_h')], [[['100%']], [['100%']]], 'unmeasured: held to what holds it');
+  for (const set of NATURAL) assert.deepEqual(called(picture(), set), [], `unmeasured: Fit never enlarges it with ${set}`);
+  for (const name of ['Previous screenshot', 'Next screenshot']) {
+    assertControl(button(name), name);
+    assert.deepEqual([sideOf(button(name), 'w'), sideOf(button(name), 'h')], [32, 32], `${name} is 32 square`);
+  }
+  const close = buttonsIn(host.render()).find((found) => nameOf(found).includes('Esc'));
+  assert.ok(close, 'the close control is drawn');
+  assertControl(close, 'the close control');
+  assert.equal(lastCall(close, 'border_color'), 'muted');
+
+  for (const [name, place] of /** @type {const} */ ([['Next screenshot', 2], ['Next screenshot', 3], ['Next screenshot', 1], ['Previous screenshot', 3]])) {
+    await host.click(button(name));
+    assertAt(place, name);
+  }
+  await keyIn(host, 'right');
+  assertAt(1, 'the right arrow wraps');
+  await keyIn(host, 'left');
+  assertAt(3, 'the left arrow wraps');
+
+  for (const [index, path] of paths.entries()) {
+    await keyIn(host, 'right');
+    assertAt(index + 1, 'stepping to each format');
+    await host.click(button('Fit'));
+    measure();
+    assert.deepEqual([called(picture(), 'max_w'), called(picture(), 'max_h')], [[[800]], [[600]]], `${path}: fitted to the measured box`);
+    assert.ok(called(picture(), 'flex_none').length > 0, `${path}: it keeps its proportions`);
+    for (const set of NATURAL) assert.deepEqual(called(picture(), set), [], `${path}: Fit never enlarges it with ${set}`);
+
+    assert.ok(!isDisabled(button('100%')), `${path}: 100% is on`);
+    await host.click(button('100%'));
+    assertMode('100%', path);
+    for (const set of [...NATURAL, 'max_w', 'max_h']) assert.deepEqual(called(picture(), set), [], `${path}: at its own size, with no ${set}`);
+    assert.ok(called(picture(), 'flex_none').length > 0, `${path}: it is not shrunk`);
+    const parents = new Map(walk(host.render()));
+    let node = [...parents.keys()].find((found) => found.kind === 'image');
+    while (node && called(node, 'overflow_scroll').length === 0) node = parents.get(node);
+    assert.ok(node, `${path}: it scrolls both ways`);
+    assert.ok(['h', 'h_full', 'size', 'size_full', 'flex_1'].some((name) => called(node, name).length > 0), `${path}: in a box of a definite height`);
+  }
+
+  // Herdr scales the sizes the panel sets and the measure reports them after it, so Fit divides the measured box by the zoom.
+  const tenths = (name) => called(picture(), name).map(([side]) => [Math.round(side * 10) / 10]);
+  for (const [settingsValue, width, height] of /** @type {const} */ ([[{ zoom: 1.25 }, 640, 480], [{ zoom: 0.9 }, 888.9, 666.7], [{}, 800, 600]])) {
+    const zoom = `zoom ${settingsValue.zoom ?? 'not set'}`;
+    host.settingsValue = settingsValue;
+    await host.click(button('Fit'));
+    measure();
+    assert.deepEqual([tenths('max_w'), tenths('max_h')], [[[width]], [[height]]], `${zoom}: fitted to the measured box`);
+    await host.click(button('100%'));
+    for (const set of [...NATURAL, 'max_w', 'max_h']) assert.deepEqual(called(picture(), set), [], `${zoom}: 100% sets no ${set}`);
+  }
+
+  const stopped = host.stopped;
+  await host.press('escape');
+  assert.deepEqual(host.closedOverlays, ['overlay-1'], 'Esc closes the dialog alone');
+  // Card #414, claim 8.5: the press goes no further than the dialog.
+  assert.equal(host.stopped, stopped + 1, "Esc's event is stopped");
+  assert.deepEqual(host.runs, [], 'it runs no Herdr command');
+  assert.ok(host.sets.length > 0, 'the close is marked for its opener');
+
+  const single = await lightbox([paths[0]]);
+  for (const name of ['Previous screenshot', 'Next screenshot']) assert.ok(isDisabled(named(single.render(), name)), `with one image ${name} is off`);
+  for (const key of ['left', 'right']) await keyIn(single, key);
+  assert.ok(flatText(single.render()).includes('Screenshot 1 of 1'));
+  assert.deepEqual(imagesIn(single.render()), [paths[0]]);
+});
+
+// new behaviour (card #414, claim 8.6): no path outside the stored shape is ever drawn, and it costs only itself.
+test('ANTI-REGRESSION: a screenshot path that is not a stored copy is never drawn in Decisions, the Inbox, a merge report or the Lightbox, and the good ones beside it are', async (t) => {
+  // Card #414, claim 9.1: the bar lists only today's merges, so the merges' day is today.
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const hex = '9'.repeat(64);
+  const bad = [`/herdr/home/fabraik-queue/shots/${hex}.png`, `fabraik-queue/shots/../shots/${hex}.png`, `../fabraik-queue/shots/${hex}.png`,
+    'fabraik-queue/shots/marker.png', `fabraik-queue/shots/${'9'.repeat(63)}.png`, `fabraik-queue/shots/${'A'.repeat(64)}.png`,
+    `fabraik-queue/shots/${hex}.svg`, `fabraik-queue/shots/${hex}.png.svg`, `fabraik-queue/shots/${hex}.svg.png`,
+    `fabraik-queue/shots/${hex}.png\n`, `fabraik-queue/reports/${hex}.png`];
+  const good = [storedShot('1'), storedShot('2', 'jpeg'), storedShot('3', 'gif'), storedShot('4', 'webp'), storedShot('5', 'jpg')];
+  const all = [good[0], ...bad, ...good.slice(1)];
+  const refused = (tree) => flatText(tree).split(NOT_SHOWN).length - 1;
+
+  const merge = shownMerge(all);
+  const view = await selectedScene([merge], merge.key);
+  const proof = () => nodeWithId(view.render(), `fabraik-queue-proof:${merge.key}`);
+  assert.deepEqual(imagesIn(proof()), [good[0], ...good], 'Decisions draws the preview and the stored copies alone');
+  assert.equal(refused(proof()), bad.length, 'each refused path has its line in its place');
+  await openFrom(view, () => pressesOf(proof(), good[0])[0], good, good[0], 'the preview');
+  await view.click(pressesOf(proof(), good[1]).at(-1));
+  await openFrom(view, () => pressesOf(proof(), good[1])[0], good, good[1], 'a later preview');
+  assert.ok(flatText(view.render()).includes('Ship the marker panel.'), 'the decision text stays');
+
+  const leading = shownMerge([bad[0], good[0]], { pairs: [{ before: 0, after: 1, label: 'Header' }] });
+  const paired = await selectedScene([leading], leading.key);
+  const pairedProof = () => nodeWithId(paired.render(), `fabraik-queue-proof:${leading.key}`);
+  assert.ok(imagesIn(pairedProof()).every((path) => path === good[0]), 'a refused first screenshot is not previewed');
+  assert.ok(refused(pairedProof()) > 0);
+  await paired.click(named(cardOf(paired.render(), leading.key), 'Before & after'));
+  assert.deepEqual(imagesIn(pairedProof()), [good[0]], 'the good side of a pair is drawn');
+  assert.equal(refused(pairedProof()), 1, 'its refused side says so');
+
+  const inbox = await markerInbox(merge);
+  assert.deepEqual(imagesIn(inbox.card()), good, 'the Inbox draws the stored copies alone');
+  assert.equal(refused(inbox.card()), bad.length);
+  await openFrom(inbox.host, () => pressesOf(inbox.card(), good[2])[0], good, good[2], 'the Inbox');
+
+  const report = await openedReport(reportOf({ screenshots: all.map((path, index) => shotOf(index + 1, path)) }));
+  const sheet = () => nodeWithId(report.render(), SHEET_ID);
+  assert.deepEqual(imagesIn(sheet()), good, 'the report draws the stored copies alone');
+  assert.equal(refused(sheet()), bad.length);
+  assertInOrder(flowOf(sheet()), ['What changed', 'The queue panel shows a report.', `image ${good[0]}`, NOT_SHOWN, `image ${good[1]}`, 'Seen'],
+    'the report and its good screenshots stay');
+  assert.ok(!flatText(sheet()).includes('Report not read'));
+  await openFrom(report, () => pressesOf(sheet(), good[4])[0], good, good[4], 'the report');
+
+  // The dialog's copy trusts no path it is handed.
+  for (const at of [0, 1]) {
+    const dialog = await lightbox(all, at);
+    const drawn = new Set();
+    for (let step = 0; step <= all.length; step += 1) {
+      for (const path of imagesIn(dialog.render())) drawn.add(path);
+      await keyIn(dialog, 'right');
+    }
+    assert.deepEqual([...drawn].sort(), [...good].sort(), `opened at ${at}, the dialog draws the stored copies alone`);
+  }
+});
+
+// new behaviour (card #414, claim 8.7): while the Lightbox is open, Tab and Shift+Tab stay on its own controls.
+test('Tab and Shift+Tab stay inside the Lightbox, wrapping between Fit and its last control', async (t) => {
+  /** @type {{ focus: () => void } | null} */
+  let lands = null;
+  const moves = [];
+  let focusedName = () => 'none';
+  const moveTo = (direction) => () => { moves.push([direction, focusedName()]); assert.ok(lands, 'the test says where focus lands'); lands.focus(); };
+  // @ts-expect-error a scripted window stands in for Herdr's
+  globalThis.window = { focus_next: moveTo('next'), focus_prev: moveTo('prev'), dispatch_action: () => {} };
+  // @ts-expect-error the scripted window is removed again
+  t.after(() => { delete globalThis.window; });
+  const [NEXT, PREV] = ['fabraik-queue-lightbox-next', 'fabraik-queue-lightbox-prev'];
+
+  for (const paths of [[storedShot('a'), storedShot('b'), storedShot('c')], [storedShot('a')]]) {
+    const host = await lightbox(paths);
+    const shown = `${paths.length} screenshots`;
+    assert.deepEqual(host.bindings.filter(({ context }) => context === 'FabraikQueueLightbox'), [
+      { keystroke: 'tab', action: NEXT, context: 'FabraikQueueLightbox' },
+      { keystroke: 'shift-tab', action: PREV, context: 'FabraikQueueLightbox' },
+    ], `${shown}: the dialog binds Tab and Shift+Tab to its own actions`);
+    const trapOf = (tree) => [...walk(tree)].map(([node]) => node).find((node) => called(node, 'key_context').at(-1)?.[0] === 'FabraikQueueLightbox');
+    const tree = host.render();
+    const trap = trapOf(tree);
+    assert.ok(trap, `${shown}: an element of the dialog is the context those bindings name`);
+    const handleOf = (node, why) => {
+      assert.ok(node, `${shown}: ${why} is drawn`);
+      const handle = called(node, 'track_focus').at(-1)?.[0];
+      assert.ok(handle && typeof handle.focus === 'function', `${shown}: ${why} tracks a focus handle`);
+      return handle;
+    };
+    const endNode = nodeWithId(trap, 'fabraik-queue-lightbox-end');
+    const [view, fit, end] = [handleOf(nodeWithId(tree, 'fabraik-queue'), 'the view root'), handleOf(named(trap, 'Fit'), 'Fit'), handleOf(endNode, 'the end stop')];
+    const [middle, last] = [host.cx.focus_handle(), host.cx.focus_handle()];
+    const names = new Map([[view, 'view'], [fit, 'Fit'], [end, 'end stop'], [middle, '100%'], [last, 'last control']]);
+    assert.equal(names.size, 5, `${shown}: the view, Fit, the end stop and two other controls are five handles`);
+    focusedName = () => {
+      const focused = host.handles.filter((handle) => handle.is_focused());
+      assert.ok(focused.length <= 1, `at most one handle holds focus, found ${focused.length}`);
+      return focused.length === 0 ? 'none' : names.get(focused[0]) ?? 'another handle';
+    };
+    const drawn = [...walk(trap)].map(([node]) => node);
+    const at = drawn.indexOf(endNode);
+    assert.equal(buttonsIn(trap).length, 5, `${shown}: the toolbar's five controls lie inside the trap`);
+    assert.ok([...buttonsIn(trap), ...nodesOf(trap, 'image')].every((found) => drawn.indexOf(found) < at), `${shown}: the end stop follows every control and the image`);
+    assert.deepEqual(called(endNode, 'tab_stop').at(-1), [true], `${shown}: the end stop is a tab stop`);
+    assert.deepEqual(endNode.kids, [], `${shown}: the end stop draws nothing`);
+
+    const press = (start, landsOn, keystroke) => {
+      start.focus();
+      moves.length = 0;
+      lands = landsOn;
+      const action = keystroke === 'shift-tab' ? PREV : NEXT;
+      const found = called(trapOf(host.render()), 'on_action').find(([name]) => name === action);
+      assert.ok(found, `${shown}: the dialog handles ${action}`);
+      found[1]({ action }, host.cx);
+      return { moves: [...moves], focused: focusedName() };
+    };
+    const before = host.stopped;
+    for (const [number, start, landsOn, keystroke, asked, after] of [
+      [1, last, end, 'tab', [['next', 'last control']], 'Fit'],
+      [2, end, middle, 'tab', [], 'Fit'],
+      [3, fit, middle, 'tab', [['next', 'Fit']], '100%'],
+      [4, fit, last, 'shift-tab', [['prev', 'end stop']], 'last control'],
+      [5, view, last, 'shift-tab', [['prev', 'end stop']], 'last control'],
+      [6, middle, fit, 'shift-tab', [['prev', '100%']], 'Fit'],
+    ]) {
+      assert.deepEqual(press(start, landsOn, keystroke), { moves: asked, focused: after }, `${shown}, step ${number}: ${keystroke} from ${names.get(start)}`);
+    }
+    assert.equal(host.stopped, before + 6, `${shown}: each press stops there, so Herdr takes no step of its own`);
+  }
+});
+
+// Card #414, claim N6: at 100% the picture stands in a frame, a Tab stop whose keys move a marker the picture's area then
+// scrolls to. The steps, places and colours are written by hand from the plan, never read off the panel.
+const NO_STOP = 'no such stop';
+// The frame named `label` in the Lightbox `host` draws, the area in it that scrolls, that area's handle and its
+// marker, the last child, which is placed apart from the picture; or null where no element is such a stop.
+function pictureStop(host, label) {
+  const tree = host.render();
+  const nodes = [...walk(tree)].map(([node]) => node);
+  const frame = nodes.find((node) => lastCall(node, 'role') === 'region' && labelOf(node) === label);
+  if (!frame) return null;
+  const area = [...walk(frame)].map(([node]) => node).find((node) => called(node, 'track_scroll').length > 0);
+  const marker = area.kids.slice(-1).find((kid) => called(kid, 'absolute').length > 0);
+  return { frame, area, marker, scroll: lastCall(area, 'track_scroll'), focus: lastCall(frame, 'track_focus'), at: marker && { x: lastCall(marker, 'left'), y: lastCall(marker, 'top') } };
+}
+// The Lightbox of three screenshots at the first, at 100% unless `fit`.
+async function pictureScene(fit = false) {
+  const host = await lightbox(['a', 'b', 'c'].map((digit) => storedShot(digit)));
+  if (!fit) await host.click(named(host.render(), '100%'));
+  return host;
+}
+const clearPictureRequests = (host) => { for (const { requests } of host.scrolls) requests.length = 0; };
+const scrolledPicture = (scroll, at) => Object.assign(scroll, { at, view: { width: 300, height: 200 }, content: { width: 1000, height: 1500 } });
+const placeShown = (host) => Number(/Screenshot (\d) of 3/.exec(flatText(host.render()))?.[1]);
+
+// new behaviour (card #414, claim N6, 6.1)
+test('a picture at 100% is a named Tab stop that its keys scroll', async () => {
+  const places = { 'in the middle': { x: 330, y: 610 }, 'near the start': { x: 25, y: 35 }, 'near the end': { x: 680, y: 1285 } };
+  // Where each key places the marker from each of those places: forward at the last pixel the view should reach.
+  const keys = {
+    pagedown: [[330, 989], [25, 414], [680, 1499]],
+    pageup: [[330, 430], [25, 0], [680, 1105]],
+    down: [[330, 849], [25, 274], [680, 1499]],
+    up: [[330, 570], [25, 0], [680, 1245]],
+    end: [[330, 1499], [25, 1499], [680, 1499]],
+    home: [[330, 0], [25, 0], [680, 0]],
+    right: [[669, 610], [364, 35], [999, 1285]],
+    left: [[290, 610], [0, 35], [640, 1285]],
+  };
+  const host = await pictureScene();
+  // The kit's own sizes are in the panel's units at every zoom.
+  host.settingsValue = { zoom: 1.3 };
+  const [found, wanted] = [{}, {}];
+  for (const [index, [place, at]] of Object.entries(places).entries()) {
+    for (const [key, ends] of Object.entries(keys)) {
+      const why = `${key} ${place}`;
+      const [x, y] = ends[index];
+      wanted[why] = { at: { x, y }, asked: ['its marker'], stops: 1, redrawn: true, shown: 1 };
+      const stop = pictureStop(host, 'Screenshot 1');
+      if (stop === null) {
+        found[why] = NO_STOP;
+        continue;
+      }
+      scrolledPicture(stop.scroll, at);
+      stop.focus.focus();
+      clearPictureRequests(host);
+      const [stopped, notified] = [host.stopped, host.notified];
+      await keyIn(host, key);
+      const { at: marked, scroll, area, marker } = pictureStop(host, 'Screenshot 1') ?? assert.fail(`${why}: the stop stays`);
+      const asked = host.scrolls.flatMap((other) => other.requests.map((child) => (other === scroll && area.kids[child] === marker ? 'its marker' : `child ${child}`)));
+      found[why] = { at: marked, asked, stops: host.stopped - stopped, redrawn: host.notified > notified, shown: placeShown(host) };
+    }
+  }
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.2)
+test('Left and Right step the Lightbox from its toolbar and scroll the picture from the picture, and a key it does not take goes on', async () => {
+  const host = await pictureScene();
+  const [found, wanted] = [{}, {}];
+  // Gives the keyboard to the picture at `place`, or to another control, and presses `key`.
+  const press = async (why, place, key, want, onPicture = true) => {
+    wanted[why] = want;
+    const stop = pictureStop(host, `Screenshot ${place}`);
+    if (stop === null) {
+      found[why] = NO_STOP;
+      return;
+    }
+    scrolledPicture(stop.scroll, { x: 330, y: 610 });
+    (onPicture ? stop.focus : host.cx.focus_handle()).focus();
+    await keyIn(host, key);
+    const shown = placeShown(host);
+    found[why] = { shown, at: pictureStop(host, `Screenshot ${shown}`)?.at };
+  };
+  const top = { x: 0, y: 0 };
+  await press('right from the toolbar', 1, 'right', { shown: 2, at: top }, false);
+  await press('right from the picture', 2, 'right', { shown: 2, at: { x: 669, y: 610 } });
+  await press('left from the picture', 2, 'left', { shown: 2, at: { x: 290, y: 610 } });
+  await press('left from the toolbar', 2, 'left', { shown: 1, at: top }, false);
+  await press('page down from the toolbar', 1, 'pagedown', { shown: 1, at: top }, false);
+
+  // Each key with a modifier held, given to the frame alone: it asks for nothing and lets the key go on.
+  const taken = [];
+  const stop = pictureStop(host, 'Screenshot 1');
+  for (const modifier of ['control', 'alt', 'platform', 'shift']) {
+    for (const key of ['pagedown', 'pageup', 'down', 'up', 'end', 'home', 'right', 'left']) {
+      if (stop === null) continue;
+      stop.focus.focus();
+      clearPictureRequests(host);
+      const stopped = host.stopped;
+      stop.frame.keyDown({ key, keystroke: key, key_char: key, modifiers: { shift: false, control: false, alt: false, platform: false, function: false, [modifier]: true } }, host.cx);
+      const { at } = pictureStop(host, 'Screenshot 1') ?? {};
+      if (host.stopped !== stopped || host.scrolls.some(({ requests }) => requests.length > 0) || at?.x !== 0 || at?.y !== 0) taken.push(`${modifier} and ${key}`);
+    }
+  }
+  stop?.focus.focus();
+  await keyIn(host, 'escape');
+  assert.deepEqual({ found, taken, closed: host.closedOverlays }, { found: wanted, taken: [], closed: ['overlay-1'] });
+});
+
+// new behaviour (card #414, claim N6, 6.3)
+test('another picture, and 100% chosen again, start at the top of the picture', async () => {
+  const host = await pictureScene();
+  const [start, end] = [{ x: 0, y: 0 }, { x: 330, y: 1499 }];
+  // Where the marker is in the first and the last of three draws after the change, and what was asked for by then.
+  const [top, kept] = [{ first: start, last: start, asked: [0] }, { first: end, last: end, asked: [] }];
+  const choose = (name) => () => host.click(named(host.render(), name));
+  /** @type {[string, number, number, object, () => Promise<unknown>, (() => Promise<unknown>)?][]} */
+  const rows = [
+    ['a redraw', 1, 1, kept, async () => {}],
+    ['the next picture', 1, 2, top, choose('Next screenshot')],
+    ['the picture before', 2, 1, top, choose('Previous screenshot')],
+    ['Fit, then 100%', 1, 1, top, choose('100%'), choose('Fit')],
+  ];
+  const [found, wanted] = [{}, {}];
+  for (const [why, from, to, want, act, leave] of rows) {
+    wanted[why] = want;
+    const stop = pictureStop(host, `Screenshot ${from}`);
+    if (stop === null) {
+      found[why] = NO_STOP;
+      continue;
+    }
+    scrolledPicture(stop.scroll, { x: 330, y: 610 });
+    stop.focus.focus();
+    await keyIn(host, 'end');
+    assert.deepEqual(pictureStop(host, `Screenshot ${from}`)?.at, end, `${why}: the marker is at the end first`);
+    await leave?.();
+    host.render();
+    clearPictureRequests(host);
+    await act();
+    const first = pictureStop(host, `Screenshot ${to}`)?.at;
+    host.render();
+    const { at, scroll } = pictureStop(host, `Screenshot ${to}`) ?? assert.fail(`${why}: the stop is drawn`);
+    found[why] = { first, last: at, asked: [...scroll.requests] };
+  }
+  assert.deepEqual(found, wanted);
+});
+
+// new behaviour (card #414, claim N6, 6.4)
+test('the Lightbox has such a stop at 100% alone, around a picture that keeps its own name', async () => {
+  const regions = (host) => [...walk(host.render())].map(([node]) => node).filter((node) => lastCall(node, 'role') === 'region').map(labelOf);
+  assert.deepEqual({ Fit: regions(await pictureScene(true)), '100%': regions(await pictureScene()) }, { Fit: [], '100%': ['Screenshot 1'] });
+
+  const host = await pictureScene();
+  const { frame, area, marker, scroll, focus } = pictureStop(host, 'Screenshot 1') ?? assert.fail('the stop is drawn');
+  assert.ok(host.handles.includes(focus) && host.scrolls.includes(scroll), 'it tracks a focus handle and a scroll handle of the panel');
+  assert.equal(lastCall(frame, 'tab_stop'), true, 'it is a Tab stop');
+  assert.ok(called(frame, 'border_1').length > 0 || lastCall(frame, 'border') === 1, 'its outline is 1 wide');
+  assert.equal(lastCall(frame, 'border_color'), 'canvas', 'at rest the outline is the ground behind it');
+  assert.deepEqual(declared(frame), [['border_color', ['foreground']]], 'with the keyboard it is foreground');
+  assert.notEqual(area, frame, 'the frame stands around the area that scrolls');
+  assert.deepEqual([called(area, 'focus'), called(area, 'track_focus')], [[], []], 'the area that scrolls has no outline or stop of its own');
+  assert.ok(called(area, 'overflow_scroll').length > 0, 'the area scrolls both ways');
+  assert.ok(marker, 'the marker is the last child of the area');
+  assert.deepEqual([sideOf(marker, 'w'), sideOf(marker, 'h'), marker.kids], [1, 1, []], 'it is 1 by 1 and draws nothing');
+  assert.equal(area.kids.length, 2, 'the picture is its other child');
+  const named100 = [...walk(host.render())].map(([node]) => node).filter((node) => lastCall(node, 'role') === 'image');
+  assert.deepEqual(named100.map((node) => [labelOf(node), imagesIn(node)]), [['Screenshot 1', [storedShot('a')]]], 'the picture is still an image by its own name');
+});
+
+// new behaviour (card #414, claim 8.8): a press inside a Lightbox opened from a report is not a press outside its sheet.
+test('a press in a Lightbox opened from a merge report leaves the report open, and once it closes a press outside closes the report again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const [a, b] = [storedShot('a'), storedShot('b')];
+  const report = reportOf({ screenshots: [shotOf(1, a), shotOf(2, b)] });
+  for (const { name, scene, opener } of MERGE_VIEWS.slice(0, 2)) {
+    const openReport = async () => {
+      const host = await scene(mergeCache(), () => ({ code: 0, stdout: `${JSON.stringify(report)}\n`, stderr: '' }));
+      await host.click(opener(host.render(), REPORT_MERGE));
+      const image = () => pressesOf(nodeWithId(host.render(), SHEET_ID), b)[0];
+      return { host, image, open: () => openFrom(host, image, [a, b], b, name) };
+    };
+    const sheetOf = (host) => nodeWithId(host.render(), SHEET_ID);
+    const { host, image, open } = await openReport();
+    const opened = await open();
+    for (const handle of host.handles) handle.focused = false;
+    await pressOutsideSheet(host);
+    assert.ok(sheetOf(host), `${name}: a press while the dialog is open leaves the report open`);
+    assert.deepEqual(host.handles.filter((handle) => handle.is_focused()), [], `${name}: and moves no keyboard`);
+    await closeAndReturn(host, opened, () => [image()], name);
+    await pressOutsideSheet(host);
+    assert.equal(sheetOf(host), undefined, `${name}: once the dialog's close is seen, a press outside closes the report`);
+    assert.ok(trackedFocused(opener(host.render(), REPORT_MERGE)), `${name}: and gives the keyboard back to the merge's opener`);
+
+    for (const [closer, close] of /** @type {const} */ ([['Esc', (view) => keyIn(view, 'escape')], ['Close', (view) => view.click(nodeWithId(view.render(), SHEET_CLOSE_ID))]])) {
+      const again = await openReport();
+      await again.open();
+      await close(again.host);
+      assert.equal(sheetOf(again.host), undefined, `${name}: ${closer} still closes the report while the dialog is open`);
+    }
+  }
 });

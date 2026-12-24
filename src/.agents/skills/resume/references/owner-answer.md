@@ -45,7 +45,7 @@ shown again, so the fix path above never carries `settings`.
 A Herdr job reads no card comment, local file or menu answer as approval to merge or defer, on either runtime and at
 every review level, except the picks under **The approval questions** below. The `show-me-first` marker on its
 card clears only by its removal, and a deferral, testing gaps and a settings change each only by its own question. The owner removes the marker on the
-Queue panel's switch or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
+Queue panel's switch, by a release in its Decisions or on the tracker, or tells the coordinator to, as [herdr-lead.md](herdr-lead.md) says under
 **Releasing a marked job**; the guard refuses a job's own plainly written attempt with `a Herdr job never clears the
 show-me-first marker: the owner removes it`. The owner's yes to the job's own native question naming the one pass the
 **Repair stop** in [repair-stop.md](repair-stop.md) asks for buys that pass alone. Once the marker is
@@ -137,9 +137,11 @@ the head.
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |
 
 The owner removes a Herdr job's marker and answers its marker question in its tab, or turns Show me first off on the
-Queue panel's Board, which does both, or tells the coordinator to do both. The
-queue panel's answer box for a waiting merge sends his words to the coordinator's chat and writes nothing to the card;
-it wakes no card session.
+Queue panel's Board or releases the version he was shown in its Decisions, either of which does both, or tells the
+coordinator to do both. Where the job changes during a Decisions release, the panel puts the marker back and says so;
+where it says instead that the marker is off, or that the release did not finish, the owner checks Show me first on the
+Board. The queue panel's answer box for a waiting merge sends his words to the coordinator's chat and writes nothing to
+the card; it wakes no card session.
 
 ## Chief delegation
 
@@ -300,7 +302,8 @@ this file does not hold names a part of that file's "Coordinator" section.
   which **Releasing a marked job** keeps for the owner's own message, and approves no deferral, testing-gaps acceptance or settings change, which
   its own question does. Where the line names a Herdr job whose card still
   carries `show-me-first`, it acts on nothing and tells him in one line that a panel answer cannot release the marker:
-  he removes it on the Queue panel's switch or on the tracker, or tells the coordinator to.
+  he removes it on the Queue panel's switch, by a release in its Decisions or on the tracker, or tells the coordinator
+  to.
 
 ## Typing an answer into a job
 

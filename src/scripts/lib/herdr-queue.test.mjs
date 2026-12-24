@@ -9,19 +9,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync,
   utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import { COLLECTOR_FORMAT, main as queueMain, rank, refresh } from '../../.agents/herdr/fabraik-queue/queue.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
 import { FORMAT } from './owner-queue.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, RELEASE, sha256, releaseReceipt, writePanelFiles, temporaryFolder, temporaryHome, releasedHome, collectorDocument,
   terminal, terminalList, NO_TERMINALS, PULLS_REPOSITORY, pullUrl, pullDoc, MERGE_SHA, reportDocument, fnv1a32, keptNameOf, ENROLLED, ENROLLED_CARD,
   HOME_OWN_TITLE, ENROLLED_TITLE, PRODUCT_TITLE, OTHER_TITLE, homeRoute, recordingReader, loadPanel, textOf, buttonsIn, DECISIONS, blockedAt,
-  writeAsk, askFolder, askIdOf, menuItem, codexAnswerCommand } from './herdr-queue-fixtures.mjs';
+  writeAsk, askFolder, askIdOf, menuItem, codexAnswerCommand, DELIVER_VERSION, MENU_START } from './herdr-queue-fixtures.mjs';
 
 const merge = (sha, at) => ({ sha, at, subject: `merge ${sha}` });
 
@@ -145,6 +147,77 @@ test('a rebuild after restart gives the same items once each and keeps cleared d
   const restarted = await import('../../.agents/herdr/fabraik-queue/queue.mjs?after-clear');
   await restarted.refresh({ home, runCollector: collector([c4, c3, c2, c1]) });
   assert.deepEqual(keys(), [`${repository}#5`, `${repository}@c4`]);
+});
+
+// Card #414, final review repair F1. New behaviour for the replaced bytes and the wrong counts; the rest is existing
+// behaviour. Each blob id is git's, `sha1` of `blob <length>\0` and the bytes, taken here.
+test('a screenshot that is not the one its version names is never shown under that version', async (t) => {
+  const blob = (text) => createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+  const [body, head] = ['d'.repeat(40), '1'.repeat(40)];
+  const [one, two] = [blob('png-one'), blob('png-two')];
+  const changed = { fact: 'a saved screenshot changed while it was read', next: 'Refresh the queue.' };
+  const rows = [
+    { why: 'the bytes its identity names', identity: `${body},${one},${two}`, kept: true },
+    { why: 'a screenshot replaced', identity: `${body},${one},${two}`, second: 'png-other', kept: false },
+    { why: 'one id too few', identity: `${body},${one}`, column: 'In review', kept: false },
+    { why: 'one id too many', identity: `${body},${one},${two},${two}`, kept: false },
+    { why: 'no identity', kept: true },
+    { why: 'an identity of another shape', identity: 'legacy', second: 'png-other', kept: true },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { why, identity, second = 'png-two', column, kept } of rows) {
+    const repository = temporaryFolder(t, 'herdr-queue-repo-');
+    const review = temporaryFolder(t, 'herdr-queue-review-');
+    const { home, state, cache } = releasedHome(t, [repository]);
+    const bytes = ['png-one', second];
+    const screenshots = bytes.map((text, index) => {
+      const path = join(review, `screenshot-${index + 1}.png`);
+      writeFileSync(path, text);
+      return path;
+    });
+    const item = { card: 5, title: 'a5', category: 'merge', ...(column !== undefined && { column }), decisionCard: 'Ship it.',
+      ...(identity !== undefined && { head, identity }), screenshots };
+
+    await refresh({ home, runCollector: () => collectorDocument({ items: [item] }) });
+
+    const shots = join(state, 'shots');
+    const copies = bytes.map((text) => `${sha256(text)}.png`);
+    observed.push({ why, items: cache().items, stored: existsSync(shots) ? readdirSync(shots).sort() : [] });
+    const whole = { ...item, screenshots: copies.map((name) => `fabraik-queue/shots/${name}`), repository, key: `${repository}#5` };
+    const missing = { card: 5, title: 'a5', category: 'merge', ...(column !== undefined && { column }), missing: changed,
+      repository, key: `${repository}#5` };
+    expected.push({ why, items: [kept ? whole : missing], stored: kept ? [...copies].sort() : [] });
+  }
+  assert.deepEqual(observed, expected);
+
+  // Card #414, owner-chosen last repair R3 (new behaviour): only a text identity names a version. Another value is an item
+  // with no version, and neither its sibling nor another project's item is lost with it.
+  const read = [];
+  const whole = [];
+  for (const [why, identity] of /** @type {[string, unknown][]} */ ([
+    ['a list holding a valid id', [body]],
+    ['an object that cannot be made text', { toString: null }],
+  ])) {
+    const [first, other] = [temporaryFolder(t, 'herdr-queue-repo-'), temporaryFolder(t, 'herdr-queue-repo-')];
+    const review = temporaryFolder(t, 'herdr-queue-review-');
+    const screenshot = join(review, 'screenshot-1.png');
+    writeFileSync(screenshot, 'png-one');
+    const item = (card, fields) => ({ card, title: `a${card}`, category: 'merge', decisionCard: 'Ship it.', screenshots: [screenshot], ...fields });
+    const items = { [first]: [item(5, { head, identity }), item(6)], [other]: [item(7)] };
+    const { home, state, cache } = releasedHome(t, [first, other]);
+
+    const failed = await refresh({ home, runCollector: (repository) => collectorDocument({ items: items[repository] }) })
+      .then(() => null, (error) => error.message);
+
+    const saved = existsSync(join(state, 'queue.json')) ? cache().items : [];
+    read.push({ why, failed, items: saved.map(({ key, identity: named, screenshots }) => ({ key, identity: named, screenshots }))
+      .sort((a, b) => a.key.localeCompare(b.key)) });
+    const copy = [`fabraik-queue/shots/${sha256('png-one')}.png`];
+    whole.push({ why, failed: null, items: [{ key: `${first}#5`, identity, screenshots: copy }, { key: `${first}#6`, identity: undefined, screenshots: copy },
+      { key: `${other}#7`, identity: undefined, screenshots: copy }].sort((a, b) => a.key.localeCompare(b.key)) });
+  }
+  assert.deepEqual(read, whole);
 });
 
 test('a refresh records when its read began, before any collector ran', async (t) => {
@@ -591,6 +664,32 @@ test('a cache too large with boards drops the boards first and keeps the queue',
   ]);
   assert.deepEqual(cache().items.map((item) => item.key), [`${join(root, 'big')}#1`, `${join(root, 'small')}#2`]);
   assert.deepEqual(cache().problems, []);
+
+  // card #414, slice 6 repair R1: a cut entry keeps its Home, and a withheld one why it has none.
+  const route = homeRoute(t);
+  const shared = join(route.homeRepository, 'projects', 'shared');
+  mkdirSync(shared);
+  const hub = join(route.base, 'hub');
+  mkdirSync(join(hub, '.agents'), { recursive: true });
+  writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  const homes = releasedHome(t, [route.homeRepository, hub, route.other]);
+  const big = { cards: [{ card: 1, title: 'x'.repeat(1024 * 1024), column: null, blockers: [], claim: null, waitsOn: null }] };
+
+  await refresh({
+    home: homes.home,
+    runCollector: (repository) => collectorDocument(repository === route.other ? { board: big } : {}),
+    runRoster: (repository) => ({ format: 1,
+      projects: repository === hub ? [{ name: 'shared', path: shared }] : [...route.roster.projects, { name: 'shared', path: shared }] }),
+  });
+
+  const unreadable = 'too large to show';
+  assert.deepEqual(withoutProblems(homes.cache().boards), [
+    { repository: route.homeRepository, unreadable },
+    { repository: route.clone, unreadable, home: route.homeRepository },
+    { repository: shared, unreadable, homeUnread: `not read, as more than one Home enrolls it: ${route.homeRepository}, ${hub}` },
+    { repository: hub, unreadable },
+    { repository: route.other, unreadable },
+  ]);
 });
 
 // The panel reads herdr-core's terminal list as a refresh begins and runs `queue.mjs refresh` with that list as its one
@@ -1026,6 +1125,8 @@ test('a queue reader document that breaks the item contract is reported alone an
     textcard: { items: [{ card: '4', title: 'b4', category: 'question', question: 'Which one?' }] },
     heldnumber: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', heldOn: 7 }] },
     heldblank: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', heldOn: '   ' }] },
+    elsewherenumber: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', elsewhere: 7 }] },
+    elsewhereblank: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', elsewhere: '   ' }] },
     noproblem: { items: [{ category: 'problem' }] },
     shotstext: { items: [{ card: 4, title: 'b4', category: 'question', question: 'Which one?', screenshots: 'shot.png' }] },
     shotsnull: { items: [{ card: 4, title: 'b4', category: 'merge', decisionCard: 'Ship it.', visual: 'none', screenshots: null }] },
@@ -1818,6 +1919,211 @@ test('show-first off answers no marker question it cannot answer alone, and says
     observed.push({ scene, status: ran.run.status, marks: ran.marks, last: scene === 'an unreadable ask' && printed?.startsWith(PREFIX) ? PREFIX : printed,
       answered: ran.answer(ask) });
     expected.push({ scene, status: 0, marks: MARKER_WRITTEN, last: last(`${ran.repository}#5`), answered: undefined });
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// The version a release names: the head and the saved files' identity the panel drew.
+const RELEASED = DELIVER_VERSION;
+const RELEASE_ARGS = ['show-first', '--card=5', '--state=off', `--head=${RELEASED.head}`, `--identity=${RELEASED.identity}`];
+// A Home listing one repository whose stand-in reader records each run's arguments, writes the ask `replacing`, where
+// given, as the job asking again during the write, and ends with status `exit`; `asks` are written as `markerScene`
+// writes them. `run(...operands)` is the real `show-first <key> off` with `operands` after the state.
+/** @param {import('node:test').TestContext} t @param {Parameters<typeof writeAsk>[2][]} asks @param {{ exit?: number, replacing?: Parameters<typeof writeAsk>[2] }} [reader] */
+function releaseScene(t, asks, { exit = 0, replacing } = {}) {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  const record = join(repository, 'releases.jsonl');
+  const { home } = releasedHome(t, [repository]);
+  for (const { at, n, fields = {}, files } of asks) writeAsk(home, at, n, { fields: { repository, card: '5', questions: [MARKER], ...fields }, files });
+  const again = replacing && {
+    folder: askFolder(home, replacing.at, askIdOf(replacing.n)),
+    text: JSON.stringify({ format: 1, id: askIdOf(replacing.n), terminal: replacing.at, pid: process.pid, worktree: '/jobs/job-857', repository, card: '5', kind: 'question',
+      toolName: 'AskUserQuestion', questions: [MARKER], askedAt: MENU_START + replacing.n * 1000, version: RELEASED }),
+  };
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'), [
+    "import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';",
+    `appendFileSync(${JSON.stringify(record)}, JSON.stringify(process.argv.slice(2)) + '\\n');`,
+    again ? `mkdirSync(${JSON.stringify(again.folder)}, { recursive: true });\nwriteFileSync(${JSON.stringify(join(again.folder, 'ask.json'))}, ${JSON.stringify(again.text)});` : '',
+    exit === 0 ? "process.stdout.write('owner-queue: card 5: show-me-first off written\\n');"
+      : `process.stderr.write(${JSON.stringify(exit === 1 ? 'owner-queue: card 5 changed while Show me first was being turned off, so it was put back on: refresh the queue\n' : 'owner-queue: stand-in failure\n')});\nprocess.exitCode = ${exit};`,
+    '',
+  ].join('\n'));
+  const run = (terminals, ...operands) => spawnSync(process.execPath, [QUEUE, 'show-first', `${repository}#5`, 'off', terminals, ...operands, '--home', home], { encoding: 'utf8' });
+  const ran = () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const written = [...asks, ...(replacing ? [replacing] : [])];
+  // The asks holding a queued answer, as `<terminal>/<number>`.
+  const answered = () => written.filter(({ at, n }) => existsSync(join(askFolder(home, at, askIdOf(n)), 'answer.json'))).map(({ at, n }) => `${at}/${n}`);
+  return { home, repository, run, ran, answered };
+}
+
+// new behaviour: card #414 claim 4.2. The exits, lines and answers are the plan's "Every way a versioned release ends"
+// table and its finder rules, from criterion 3 "version-fenced" and Owner answer C.
+test('show-first off with the version shown removes the marker then answers the drawn marker question alone, and one it cannot answer refuses before any write', async (t) => {
+  const OTHER = { question: 'Which colour do you pick?', header: 'Colour', multiSelect: false, options: [{ label: 'Red' }, { label: 'Blue' }] };
+  const TERMINALS = blockedAt('t1', 't2', 't3');
+  const at = (fields = {}) => ({ ...CURRENT, fields: { version: RELEASED, ...fields } });
+  const OTHER_CARD = { at: 't2', n: 3, fields: { card: '6' } };
+  const drawn = (n = CURRENT.n) => ['t1', askIdOf(n)];
+  const answeredLine = { is: `wake: answered t1/${askIdOf(2)}` };
+  // A refusal's words are the finder's cause, so only that the command itself refused is fixed.
+  const refusal = { starts: 'queue: ' };
+  const notTold = { starts: 'wake: not answered: ' };
+  const leftOff = { ends: 'card 5: show-me-first left off' };
+  const unconfirmed = { ends: 'card 5: show-me-first not confirmed' };
+  const putBack = { ends: 'card 5 changed while Show me first was being turned off, so it was put back on: refresh the queue' };
+  // Each row: the asks and the question the panel drew, then the exit, the last line, whether the reader ran and which
+  // ask holds an answer.
+  const rows = [
+    { row: 'the drawn question at the shown version', asks: [at(), OTHER_CARD], named: drawn(), code: 0, line: answeredLine, wrote: true, answers: ['t1/2'] },
+    { row: 'the drawn question records no version', asks: [CURRENT], named: drawn(), code: 0, line: answeredLine, wrote: true, answers: ['t1/2'] },
+    { row: 'no question named, one at the shown version', asks: [at()], code: 0, line: answeredLine, wrote: true, answers: ['t1/2'] },
+    { row: 'no question named, none waiting', asks: [OTHER_CARD], code: 0, line: { is: 'wake: none waiting' }, wrote: true, answers: [] },
+    { row: "another question in the drawn one's place", asks: [at()], named: drawn(1), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'the drawn question is missing', asks: [OTHER_CARD], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'an unread version', asks: [{ ...CURRENT, fields: { versionUnread: 'the worktree could not be read' } }], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded head that differs', asks: [at({ version: { ...RELEASED, head: '3'.repeat(40) } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded identity that differs', asks: [at({ version: { ...RELEASED, identity: '3'.repeat(40) } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'no question named, a recorded version that differs', asks: [at({ version: { ...RELEASED, head: '3'.repeat(40) } })], code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'no question named, one that records no version', asks: [CURRENT], code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'two questions compete', asks: [at(), { at: 't3', n: 4, fields: { version: RELEASED } }], code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a question asked with others', asks: [at({ questions: [MARKER, OTHER] })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'an unread terminal list', asks: [at()], named: drawn(), terminals: 'unread', code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'the question replaced during the write', asks: [at()], named: drawn(), replacing: { at: 't1', n: 5 }, code: 6, line: notTold, wrote: true, answers: [] },
+    { row: 'the marker put back', asks: [at()], named: drawn(), exit: 1, code: 1, line: putBack, wrote: true, answers: [] },
+    { row: 'the marker left off', asks: [at()], named: drawn(), exit: 7, code: 7, line: leftOff, wrote: true, answers: [] },
+    { row: 'the reader not confirming', asks: [at()], named: drawn(), exit: 8, code: 8, line: unconfirmed, wrote: true, answers: [] },
+    { row: 'the reader ending with another status', asks: [at()], named: drawn(), exit: 3, code: 8, line: unconfirmed, wrote: true, answers: [] },
+    // new behaviour: card #414 claim 4.6
+    { row: 'a recorded version that is null', asks: [at({ version: null })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded version holding only a head', asks: [at({ version: { head: RELEASED.head } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a recorded version that is a string', asks: [at({ version: RELEASED.head })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a whole matching version beside an unread one', asks: [at({ versionUnread: 'the worktree could not be read' })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+  ];
+  // `printed` as the row's expectation words it where it meets it, and as it is where it does not.
+  const worded = (line, printed = '') => {
+    const meets = line.is !== undefined ? printed === line.is : line.starts !== undefined ? printed.startsWith(line.starts) : printed.endsWith(line.ends);
+    return meets ? line : printed;
+  };
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  t.mock.method(console, 'error', (line) => lines.push(line));
+  const observed = [];
+  const expected = [];
+  // A refusal before any write runs through the script's own `main` in this process, except the first; every row that
+  // reaches the reader runs as its own process.
+  const spawnedRefusal = rows.find(({ wrote }) => !wrote);
+  for (const each of rows) {
+    const { row, asks, named = [], terminals = TERMINALS, exit, replacing, code, line, wrote, answers } = each;
+    const scene = releaseScene(t, asks, { exit, replacing });
+    const operands = [RELEASED.head, RELEASED.identity, ...named];
+    let status;
+    let output;
+    if (wrote || each === spawnedRefusal) {
+      const run = scene.run(terminals, ...operands);
+      status = run.status;
+      output = `${run.stdout}${run.stderr}`;
+    } else {
+      lines.length = 0;
+      status = await queueMain(['show-first', `${scene.repository}#5`, 'off', terminals, ...operands, '--home', scene.home]);
+      output = lines.join('\n');
+    }
+    const printed = output.split('\n').filter(Boolean).at(-1);
+    observed.push({ row, code: status, line: worded(line, printed), ran: scene.ran(), answers: scene.answered() });
+    expected.push({ row, code, line, ran: wrote ? [RELEASE_ARGS] : [], answers });
+  }
+
+  // A reader stopped before it ends is the one case no process can act out here: a freshly loaded queue module whose
+  // `execFile` ends the reader's run at once as a killed child, recording the deadline it was given.
+  const scene = releaseScene(t, [at()]);
+  const realExecFile = childProcess.execFile;
+  const deadlines = [];
+  childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => Reflect.apply(realExecFile, undefined, args), {
+    [promisify.custom]: (file, argv, options) => {
+      if (!argv.includes('show-first')) return realExecFile[promisify.custom](file, argv, options);
+      deadlines.push(options.timeout);
+      return Promise.reject(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM', code: null, stderr: '' }));
+    },
+  })));
+  syncBuiltinESMExports();
+  t.after(() => {
+    childProcess.execFile = realExecFile;
+    syncBuiltinESMExports();
+  });
+  // @ts-expect-error the query string loads a fresh module instance, which the checker cannot resolve
+  const { main: stoppedQueueMain } = await import('../../.agents/herdr/fabraik-queue/queue.mjs?show-first-stopped');
+  const stopped = async (...version) => {
+    lines.length = 0;
+    deadlines.length = 0;
+    const code = await stoppedQueueMain(['show-first', `${scene.repository}#5`, 'off', TERMINALS, ...version, '--home', scene.home]);
+    return { code, printed: lines.at(-1), deadlines: [...deadlines], answers: scene.answered() };
+  };
+  const versioned = await stopped(RELEASED.head, RELEASED.identity, ...drawn());
+  observed.push({ row: 'the reader stopped', ...versioned, printed: worded(unconfirmed, versioned.printed) });
+  expected.push({ row: 'the reader stopped', code: 8, printed: unconfirmed, deadlines: [0], answers: [] });
+  observed.push({ row: 'the reader stopped without a version', ...await stopped() });
+  expected.push({ row: 'the reader stopped without a version', code: 1, printed: 'queue: the queue reader timed out after 120 s', deadlines: [120_000], answers: [] });
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #414 claim 4.3, the plan's command shape `show-first <key> off <terminals> [<head> <identity>
+// [<terminal> <askId>]]`.
+test('queue show-first takes a version whole and a question only with a version, and refuses any other shape before any reader runs', async (t) => {
+  const { head, identity } = RELEASED;
+  const TERMINALS = blockedAt('t1');
+  const askId = askIdOf(2);
+  const scene = releaseScene(t, [{ ...CURRENT, fields: { version: RELEASED } }]);
+  const key = `${scene.repository}#5`;
+  const off = (...operands) => ['show-first', key, 'off', TERMINALS, ...operands];
+  const refused = [
+    off(head),
+    off(head, identity, 't1'),
+    off('t1', askId),
+    off(head, identity, 't1', askId, 'extra'),
+    off(head.slice(1), identity),
+    off(`${head}1`, identity),
+    off('A'.repeat(40), identity),
+    off(head, identity.slice(1)),
+    off(head, `${identity},`),
+    off(head, 'B'.repeat(40)),
+    off(head, identity, 't 1', askId),
+    off(head, identity, 't1', askId.slice(1)),
+    off(head, identity, 't1', 'A'.repeat(32)),
+    ['show-first', key, 'on', head, identity],
+    ['show-first', key, 'on', TERMINALS, head, identity],
+    ['show-first', key, 'on', head, identity, 't1', askId],
+  ];
+  const spawned = spawnSync(process.execPath, [QUEUE, ...refused[0], '--home', scene.home], { encoding: 'utf8' });
+  /** @type {object[]} */
+  const observed = [{ args: refused[0], status: spawned.status, usage: spawned.stderr.startsWith('usage: node queue.mjs'), ran: scene.ran() }];
+  /** @type {object[]} */
+  const expected = [{ args: refused[0], status: 2, usage: true, ran: [] }];
+  // The other shapes run in process through `main`; the spawned refusal above proves the entry reaches it.
+  const printed = t.mock.method(console, 'error', () => {});
+  const drawn = t.mock.method(console, 'log', () => {});
+  for (const args of refused.slice(1)) {
+    printed.mock.resetCalls();
+    const status = await queueMain([...args, '--home', scene.home]);
+    observed.push({ args, status, usage: String(printed.mock.calls[0]?.arguments[0]).startsWith('usage: node queue.mjs'), ran: scene.ran() });
+    expected.push({ args, status: 2, usage: true, ran: [] });
+  }
+  printed.mock.restore();
+  drawn.mock.restore();
+  assert.deepEqual(scene.ran(), [], 'no refused shape ran the reader');
+  // The accepted shapes, each on its own Home so one's answer never changes another's waiting questions. An identity of
+  // two ids is well formed; no question waits there to differ from it.
+  const accepted = [
+    { shape: 'on', asks: [], args: (at) => ['show-first', at, 'on'] },
+    { shape: 'off without a version', asks: [], args: (at) => ['show-first', at, 'off', TERMINALS] },
+    { shape: 'off with a version of two ids', asks: [], args: (at) => ['show-first', at, 'off', TERMINALS, head, `${identity},${identity}`] },
+    { shape: 'off with a version and the drawn question', asks: [{ ...CURRENT, fields: { version: RELEASED } }],
+      args: (at) => ['show-first', at, 'off', TERMINALS, head, identity, 't1', askId] },
+  ];
+  for (const { shape, asks, args } of accepted) {
+    const each = releaseScene(t, asks);
+    const run = spawnSync(process.execPath, [QUEUE, ...args(`${each.repository}#5`), '--home', each.home], { encoding: 'utf8' });
+    observed.push({ shape, status: run.status, stderr: run.stderr, ran: each.ran().length });
+    expected.push({ shape, status: 0, stderr: '', ran: 1 });
   }
   assert.deepEqual(observed, expected);
 });
@@ -3246,6 +3552,151 @@ const recordedCalls = (record) => (existsSync(record) ? readFileSync(record, 'ut
 // The arguments past the first `lead` ones, sorted, so the order the panel passes options in is not pinned.
 const optionsAfter = (args, lead) => [...args.slice(0, lead), ...args.slice(lead).sort()];
 
+// Everything under `folder`, each file with its bytes and each link with its target, so a write, an addition or a
+// removal shows.
+const contentsOf = (folder) => readdirSync(folder, { recursive: true }).map(String).sort().map((name) => {
+  const path = join(folder, name);
+  const entry = lstatSync(path);
+  if (entry.isSymbolicLink()) return [name, readlinkSync(path)];
+  return [name, entry.isDirectory() ? null : readFileSync(path, 'base64')];
+});
+
+// new behaviour: card #414 claim 3.4. Oracle: the plan's Exact shapes for `queue.mjs proof`, on reply documents written
+// by hand.
+test('queue proof runs only in a listed repository, refuses any other argument shape and stores nothing', async (t) => {
+  const { repository, unlisted, home, queue, forwarded, reading } = reportReaders(t);
+  const key = `${repository}#5`;
+  const head = 'a'.repeat(40);
+  const id = 'b'.repeat(40);
+  const identity = `${id},${'c'.repeat(40)}`;
+  const part = { text: '- one\n- two', lines: 2, shown: 2 };
+  const cut = { text: '+a\n+b', lines: 3000, shown: 2 };
+  const unread = { unread: 'its branch and main have no single common commit' };
+  const document = { format: 1, receipts: part, diff: cut };
+  const before = contentsOf(home);
+
+  // Runs `queue proof` through the script's own `main` in this process, reporting what a run of it would.
+  const inProcess = async (main, ...operands) => {
+    const printed = t.mock.method(console, 'error', () => {});
+    const drawn = t.mock.method(console, 'log', () => {});
+    const status = await main([...operands, '--home', home]);
+    const written = ({ mock }) => mock.calls.map(({ arguments: args }) => `${args.join(' ')}\n`).join('');
+    const run = { status, stdout: written(drawn), stderr: written(printed) };
+    printed.mock.restore();
+    drawn.mock.restore();
+    return run;
+  };
+
+  // The accepted and malformed replies read in this process go through a freshly loaded queue module whose `execFile`
+  // gives the reply and starts no process, recording every launch that reaches it.
+  const launches = [];
+  let replying;
+  const realExecFile = childProcess.execFile;
+  childProcess.execFile = /** @type {typeof realExecFile} */ (/** @type {unknown} */ (Object.assign((...args) => Reflect.apply(realExecFile, undefined, args), {
+    [promisify.custom]: (file, argv, options) => {
+      launches.push({ file, args: optionsAfter(argv, 2), cwd: options.cwd });
+      return Promise.resolve({ stdout: typeof replying === 'string' ? replying : JSON.stringify(replying), stderr: '' });
+    },
+  })));
+  syncBuiltinESMExports();
+  t.after(() => {
+    childProcess.execFile = realExecFile;
+    syncBuiltinESMExports();
+  });
+  // @ts-expect-error the query string loads a fresh module instance, which the checker cannot resolve
+  const { main: repliedQueueMain } = await import('../../.agents/herdr/fabraik-queue/queue.mjs?proof-replies');
+  const replied = async (reply, named) => {
+    replying = reply;
+    launches.length = 0;
+    const run = await inProcess(repliedQueueMain, 'proof', key, head, named);
+    assert.deepEqual(launches, [{ file: process.execPath, cwd: repository,
+      args: [join(repository, 'scripts', 'owner-queue.mjs'), 'proof', '--card=5', `--head=${head}`, `--identity=${named}`] }]);
+    return run;
+  };
+
+  reading(document);
+  const shown = queue('proof', key, head, identity);
+  assert.equal(shown.status, 0, shown.stderr);
+  assert.deepEqual(JSON.parse(shown.stdout), document);
+  assert.deepEqual(forwarded().map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd: realpathSync(cwd) })), [
+    { args: ['proof', '--card=5', `--head=${head}`, `--identity=${identity}`], cwd: realpathSync(repository) },
+  ]);
+  for (const [name, reply] of /** @type {[string, object][]} */ ([
+    ['an unread receipts part', { format: 1, receipts: { unread: 'the saved write-up has no test receipts' }, diff: cut }],
+    ['an unread diff part', { format: 1, receipts: part, diff: unread }],
+    ['an empty diff', { format: 1, receipts: part, diff: { text: '', lines: 0, shown: 0 } }],
+  ])) {
+    const printed = await replied(reply, id);
+    assert.equal(printed.status, 0, `${name}: ${printed.stderr}`);
+    assert.deepEqual(JSON.parse(printed.stdout), reply, name);
+  }
+
+  const run = forwarded().length;
+  const spawned = queue('proof', key, head.slice(1), identity);
+  assert.deepEqual({ status: spawned.status, stdout: spawned.stdout, stderr: spawned.stderr }, { status: 2, stdout: '', stderr: QUEUE_USAGE });
+  // The other shapes run in process through `main`; the spawned refusal above proves the entry reaches it.
+  for (const operands of [
+    [key, head.toUpperCase(), identity],
+    [key, `${head}a`, identity],
+    [key, head, ''],
+    [key, head, id.slice(1)],
+    [key, head, `${id},`],
+    [key, head, `,${id}`],
+    [key, head, id.toUpperCase()],
+    [`${repository}#0`, head, identity],
+    [repository, head, identity],
+    [`${repository}@5`, head, identity],
+    [`${repository}@${MERGE_SHA}`, head, identity],
+    [],
+    [key],
+    [key, head],
+    [key, head, identity, 'extra'],
+  ]) {
+    assert.deepEqual(await inProcess(queueMain, 'proof', ...operands), { status: 2, stdout: '', stderr: QUEUE_USAGE }, JSON.stringify(operands));
+  }
+  const elsewhere = queue('proof', `${unlisted}#5`, head, identity);
+  assert.deepEqual({ status: elsewhere.status, stdout: elsewhere.stdout, stderr: elsewhere.stderr },
+    { status: 1, stdout: '', stderr: `queue: ${unlisted}#5: the machine record does not list ${unlisted}\n` });
+  assert.equal(forwarded().length, run, 'a refused shape and an unlisted repository run no queue reader');
+
+  // One malformed reply runs as its own process; the others run in this one.
+  for (const [at, [name, reply, broken]] of /** @type {[string, object | string, string][]} */ ([
+    ['output that is not JSON', 'not a document', 'document'],
+    ['an extra field', { ...document, card: 5 }, 'document'],
+    ['another format', { ...document, format: 2 }, 'format'],
+    ['a part with an extra field', { ...document, receipts: { ...part, path: 'x' } }, 'receipts'],
+    ['a negative count', { ...document, receipts: { ...part, shown: -1 } }, 'receipts'],
+    ['a fractional count', { ...document, diff: { ...cut, lines: 2.5 } }, 'diff'],
+    ['more lines shown than there are', { ...document, diff: { ...part, shown: 3 } }, 'diff'],
+    ['an empty unread', { ...document, receipts: { unread: '' } }, 'receipts'],
+    ['both unread and text', { ...document, diff: { ...cut, ...unread } }, 'diff'],
+    ['a text that is a number', { ...document, diff: { ...cut, text: 5 } }, 'diff'],
+  ]).entries()) {
+    if (at === 0) reading(reply);
+    const refused = at === 0 ? queue('proof', key, head, identity) : await replied(reply, identity);
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+      { status: 1, stdout: '', stderr: `queue: ${key}: the reader's proof has a malformed ${broken}\n` }, name);
+  }
+  assert.deepEqual(contentsOf(home), before, 'the Herdr home is as it was');
+
+  const route = homeRoute(t);
+  const homeCalls = join(route.base, 'home-calls.jsonl');
+  const productCalls = join(route.base, 'product-calls.jsonl');
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(homeCalls, { projects: route.roster, proof: document }));
+  mkdirSync(join(route.clone, 'scripts'));
+  writeFileSync(join(route.clone, 'scripts', 'owner-queue.mjs'), recordingReader(productCalls, { proof: { ...document, diff: unread } }));
+  const enrolled = releasedHome(t, [route.homeRepository]).home;
+  const enrolledBefore = contentsOf(enrolled);
+  const through = spawnSync(process.execPath, [QUEUE, 'proof', `${route.clone}#${ENROLLED_CARD}`, head, identity, '--home', enrolled], { encoding: 'utf8' });
+  assert.equal(through.status, 0, through.stderr);
+  assert.deepEqual(JSON.parse(through.stdout), document, "the proof is the Home's");
+  assert.deepEqual(recordedCalls(homeCalls).filter(({ args }) => args[0] === 'proof').map(({ args, cwd }) => ({ args: optionsAfter(args, 1), cwd })), [
+    { args: ['proof', `--card=${ENROLLED_CARD}`, `--clone=${route.clone}`, `--head=${head}`, `--identity=${identity}`, `--project=${ENROLLED}`], cwd: route.homeRepository },
+  ]);
+  assert.deepEqual(recordedCalls(productCalls), [], "the product's reader is never run");
+  assert.deepEqual(contentsOf(enrolled), enrolledBefore, 'the Herdr home is as it was');
+});
+
 // new behaviour: the default runners read an enrolled clone and its merge report through the Home's own reader, run in
 // the Home, so a product with a reader of its own is never asked.
 test("an enrolled clone's title and merge report reach the panel through home, never through the product's reader", (t) => {
@@ -3824,6 +4275,134 @@ test('a board whose card version, answered marker, moves or places flag or show-
   );
 });
 
+// Real git for the repositories a test makes under `root`, with no configuration of this machine's own, which could
+// rewrite an origin's address.
+function isolatedGit(root) {
+  const env = { ...gitEnvironment(), HOME: root, USERPROFILE: root, XDG_CONFIG_HOME: root };
+  const git = (...args) => {
+    const done = spawnSync('git', args, { encoding: 'utf8', env });
+    assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+  };
+  return { env, git };
+}
+
+// A queue reader in `repository` that prints `board`.
+function writeBoardReader(repository, board) {
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'),
+    `process.stdout.write(${JSON.stringify(JSON.stringify(collectorDocument({ board })))});\n`);
+}
+
+// new behaviour: card #414, claim 2.4, a wire proof with real git and the real command. Oracle: the plan's table of what
+// the panel writes after the reader's fields and its three fixed causes. The token is an obviously fake one.
+test('a pull request link goes only to the github.com repository its own clone names, and a malformed field is dropped alone', (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const { env, git } = isolatedGit(root);
+  const TOKEN = 'ghp_NOTAREALTOKEN0000';
+  const notGitHub = 'its clone\'s origin is not a github.com repository';
+  const another = 'its clone\'s origin is another repository';
+  const unnamed = 'the queue reader did not name its repository';
+  const card = (number, fields) => ({ card: number, title: `t${number}`, column: 'In progress', blockers: [], claim: null, waitsOn: null, ...fields });
+  const pulls = [{ number: 12, draft: false }, { number: 31, draft: true }];
+  const linked = [card(1, { pulls })];
+  const board = (name, fields) => ({ pullsFrom: `example-owner/${name}`, cards: linked, ...fields });
+  const address = (name) => `https://github.com/example-owner/${name}`;
+  const eleven = Array.from({ length: 11 }, (_, at) => ({ number: at + 1, draft: at % 2 === 0 }));
+  // Each project as [name, origin or null, the board its reader prints, what the panel's entry holds of it].
+  const rows = /** @type {[string, string | null, Record<string, unknown>, Record<string, unknown>][]} */ ([
+    ['https', `${address('https')}.git`, board('https'), { pullsAt: address('https') }],
+    ['bare', address('bare'), board('bare', { pullsUnread: 'two\nlines' }), { pullsUnread: undefined, pullsAt: address('bare') }],
+    ['ssh', 'ssh://git@github.com/example-owner/ssh.git', board('ssh', { pullsUnread: 3 }), { pullsUnread: undefined, pullsAt: address('ssh') }],
+    ['scp', 'git@github.com:example-owner/scp.git', board('scp', { cards: [card(1, { pulls: [...eleven.slice(0, 5), { number: 0, draft: false }, ...eleven.slice(5)] })] }),
+      { pullsAt: address('scp'), cards: [card(1, { pulls: eleven })] }],
+    ['cased', 'https://github.com/Example-Owner/Cased.git', board('cased', { cards: [
+      card(1, { pulls: [{ number: '5', draft: false }, { number: 1.5, draft: false }, { number: 7, draft: 'yes' }, null, { number: 8, draft: true }] }),
+      card(2, { pulls: 'none' }),
+      card(3, { pulls: [{ number: -1, draft: false }] }),
+    ] }), { pullsAt: 'https://github.com/Example-Owner/Cased', cards: [card(1, { pulls: [{ number: 8, draft: true }] }), card(2), card(3)] }],
+    ['otherhost', 'https://gitlab.example/example-owner/otherhost.git', board('otherhost'), { pullsAtUnread: notGitHub }],
+    ['lookalike', 'https://github.com.example/example-owner/lookalike.git', board('lookalike'), { pullsAtUnread: notGitHub }],
+    ['elsewhere', 'https://github.com/example-owner/somewhere-else.git', board('elsewhere'), { pullsAtUnread: another }],
+    ['password', `https://x-access-token:${TOKEN}@github.com/example-owner/password.git`, board('password'), { pullsAtUnread: notGitHub }],
+    ['tokenuser', `https://${TOKEN}@github.com/example-owner/tokenuser.git`, board('tokenuser'), { pullsAtUnread: notGitHub }],
+    ['noorigin', null, board('noorigin'), { pullsAtUnread: notGitHub }],
+    ['hostile', address('hostile'), board('hostile', {
+      pullsAt: 'https://evil.example/pulls', pullsAtUnread: 'a reader cause', repository: join(root, 'https'), folder: join(root, 'https'),
+    }), { pullsAt: address('hostile') }],
+    ['nopulls', address('nopulls'), board('nopulls', { cards: [card(1)], pullsAt: 'https://evil.example/pulls', pullsAtUnread: 'a reader cause',
+      pullsUnread: 'the read failed' }), { cards: [card(1)], pullsUnread: 'the read failed' }],
+    ['unnamed', address('unnamed'), { cards: linked }, { pullsFrom: undefined, pullsAtUnread: unnamed }],
+    ['badfrom', address('badfrom'), board('badfrom', { pullsFrom: 'https://evil.example/x' }), { pullsFrom: undefined, pullsAtUnread: unnamed }],
+    ['hostcase', 'https://GitHub.com/example-owner/hostcase.git', board('hostcase', { cards: [
+      card(1, { pulls: [{ number: 8, draft: true, note: TOKEN, url: 'https://evil.example/8' }] }),
+    ] }), { pullsAt: address('hostcase'), cards: [card(1, { pulls: [{ number: 8, draft: true }] })] }],
+    ['dotowner', 'https://github.com/../dotowner.git', board('dotowner', { pullsFrom: '../dotowner' }), { pullsAtUnread: notGitHub }],
+    ['dotname', 'https://github.com/example-owner/...git', board('dotname', { pullsFrom: 'example-owner/..' }), { pullsAtUnread: notGitHub }],
+    ['nested', address('nested'), board('nested'), { pullsAtUnread: notGitHub }],
+    ['linked', address('linked'), board('linked'), { pullsAt: address('linked') }],
+    ['listfrom', address('listfrom'), board('listfrom', { pullsFrom: ['example-owner/listfrom'] }),
+      { pullsFrom: undefined, pullsAtUnread: unnamed }],
+  ]);
+  // The `nested` folder has no Git data and lies inside the repository that holds its row's origin.
+  const folderOf = (name) => (name === 'nested' ? join(root, 'outer', name) : join(root, name));
+  for (const [name, origin, printed] of rows) {
+    const repository = folderOf(name);
+    // The `linked` folder is a linked worktree of the repository that holds its row's origin, so its `.git` is a file.
+    const clone = { nested: join(root, 'outer'), linked: join(root, 'main') }[name] ?? repository;
+    git('init', '-q', clone);
+    if (origin !== null) git('-C', clone, 'remote', 'add', 'origin', origin);
+    if (name === 'nested') mkdirSync(repository);
+    if (name === 'linked') {
+      git('-C', clone, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--allow-empty', '-m', 'start');
+      git('-C', clone, 'worktree', 'add', '-q', '--detach', repository);
+      assert.ok(statSync(join(repository, '.git')).isFile(), 'a linked worktree\'s .git is a file');
+    }
+    writeBoardReader(repository, printed);
+  }
+  const { home, cache } = releasedHome(t, rows.map(([name]) => folderOf(name)));
+
+  const done = spawnSync(process.execPath, [QUEUE, 'refresh', '--home', home], { encoding: 'utf8', env, timeout: 30_000 });
+
+  assert.equal(done.status, 0, done.stderr);
+  const document = cache();
+  assert.equal(done.stdout.trim(), document.readId, 'the document is the one this read printed');
+  assert.deepEqual(document.boards, rows.map(([name, , printed, held]) => JSON.parse(JSON.stringify({
+    repository: folderOf(name),
+    folder: realpathSync(folderOf(name)),
+    pullsFrom: printed.pullsFrom,
+    cards: printed.cards,
+    ...held,
+    merged: [],
+    problems: [],
+  }))));
+  assert.ok(!`${done.stdout}${done.stderr}${JSON.stringify(document)}`.includes(TOKEN), 'no part of the read holds the token');
+});
+
+// new behaviour: card #414, claim 2.4. Oracle: the clone's own origin, and no file a program the clone holds would write.
+test('reading a clone\'s address runs no program the clone holds', {
+  skip: process.platform === 'win32' && 'the program the clone holds is a shebang script',
+}, (t) => {
+  const root = temporaryFolder(t, 'herdr-queue-repos-');
+  const { env, git } = isolatedGit(root);
+  const repository = join(root, 'held');
+  const marker = join(root, 'ran');
+  git('init', '-q', repository);
+  git('-C', repository, 'remote', 'add', 'origin', 'https://github.com/example-owner/held.git');
+  writeFileSync(join(repository, 'git'), `#!/bin/sh\n: > '${marker}'\necho https://github.com/example-owner/other.git\n`, { mode: 0o755 });
+  writeBoardReader(repository, { pullsFrom: 'example-owner/held',
+    cards: [{ card: 1, title: 't1', column: 'In progress', blockers: [], claim: null, waitsOn: null, pulls: [{ number: 12, draft: false }] }] });
+  const { home, cache } = releasedHome(t, [repository]);
+
+  // The relative first entry finds a program in whatever folder a command runs from.
+  const done = spawnSync(process.execPath, [QUEUE, 'refresh', '--home', home],
+    { encoding: 'utf8', env: { ...env, PATH: `.${delimiter}${process.env.PATH}` }, timeout: 30_000 });
+
+  assert.equal(done.status, 0, done.stderr);
+  const [{ pullsAt, pullsAtUnread }] = cache().boards;
+  assert.deepEqual({ ran: existsSync(marker), pullsAt, pullsAtUnread },
+    { ran: false, pullsAt: 'https://github.com/example-owner/held', pullsAtUnread: undefined });
+});
+
 // The Open log controls a tree draws.
 const openLogButtons = (tree) => buttonsIn(tree).filter((button) => textOf(button).trim() === 'Open log');
 
@@ -3871,4 +4450,50 @@ test('a failure log over the cache limit is dropped and its item and a sibling b
     { card: 82, title: 'a82', category: 'question', question: 'Which one?', repository, key: `${repository}#82` },
     { card: 81, title: 'a81', category: 'failure', reason, repository, key: `${repository}#81` },
   ], 'both items reach the cache and neither carries a log');
+});
+
+// new behaviour (card #414, claim 6.9): the panel opens the Coordinator of the Home a board entry names.
+test("an enrolled project's board entry names the Home that runs its Coordinator, and a standalone one names none", async (t) => {
+  const route = homeRoute(t);
+  const { home, cache } = releasedHome(t, [route.homeRepository, route.other]);
+  const runRoster = () => structuredClone(route.roster);
+  // The standalone project's reader names another registered project as its Home.
+  const runCollector = (repository, via) => (repository === route.other
+    ? collectorDocument({ board: { cards: [], home: route.homeRepository } })
+    : route.runCollector(repository, via));
+
+  await refresh({ home, runCollector, runRoster });
+
+  assert.deepEqual(cache().boards.map((board) => [board.repository, board.home]), [
+    [route.homeRepository, undefined],
+    [route.clone, route.homeRepository],
+    [route.other, undefined],
+  ]);
+
+  // card #414, slice 6 repair R1: a withheld clone says why it has no Home, and only the queue can say so.
+  const hub = join(route.base, 'hub');
+  mkdirSync(join(hub, '.agents'), { recursive: true });
+  writeFileSync(join(hub, '.agents', 'home-projects.json'), JSON.stringify({ projects: [] }));
+  const entryOf = (saved, repository) => saved().boards.find((board) => board.repository === repository);
+
+  const twice = releasedHome(t, [route.homeRepository, hub, route.clone]);
+  await refresh({
+    home: twice.home,
+    runCollector: (repository, via) => (repository === hub ? collectorDocument() : route.runCollector(repository, via)),
+    runRoster: (repository) => (repository === hub ? { format: 1, projects: [{ name: 'shared', path: route.clone }] } : runRoster()),
+  });
+  const enrolledTwice = entryOf(twice.cache, route.clone);
+  assert.deepEqual([enrolledTwice.homeUnread, enrolledTwice.home],
+    [`not read, as more than one Home enrolls it: ${route.homeRepository}, ${hub}`, undefined], 'two Homes enroll the clone');
+
+  const unread = releasedHome(t, [route.homeRepository, route.clone]);
+  await refresh({ home: unread.home, runCollector: route.runCollector, runRoster: () => { throw new Error('roster stub failure 5813'); } });
+  const underUnread = entryOf(unread.cache, route.clone);
+  assert.ok(underUnread.homeUnread?.startsWith("not read, as its Home's project roster could not be read: "), `the Home's roster cannot be read: ${underUnread.homeUnread}`);
+  assert.ok(underUnread.homeUnread.includes('roster stub failure 5813'), underUnread.homeUnread);
+  assert.deepEqual([underUnread.homeUnread, underUnread.home], [underUnread.unreadable, undefined], 'the cause is the one the clone was withheld for');
+
+  const claimed = releasedHome(t, [route.other]);
+  await refresh({ home: claimed.home, runCollector: () => collectorDocument({ board: { cards: [], homeUnread: 'the reader says so' } }), runRoster });
+  assert.equal(entryOf(claimed.cache, route.other).homeUnread, undefined, "a standalone reader's own homeUnread does not stand");
 });

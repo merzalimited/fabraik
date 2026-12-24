@@ -2,12 +2,16 @@
 
 The Board is an overlay that shows one project's board in five columns: "Needs you", "Backlog", "Ready to build", "In
 progress" and "Merged". Its header holds the view buttons, the waiting, running and merged today counts, the "Read
-at" time, Refresh and the close control, an x with "Esc". A slim row under the header holds the project and its
-Coordinator line.
+at" time, Refresh and the close control, an x with "Esc". A slim row under the header holds the project, its
+Coordinator line and the Coordinator controls button.
 
 ## Sub-features
 
 - `board.columns`: the five columns, each with its cards or its empty line.
+- `board.coordinator`: the Coordinator line, such as "Coordinator working" or "No Herdr space for this project", and the
+  Coordinator controls its chevron button opens in a second row.
+- `board.settings`: the controls' "Project settings", which opens Settings for that project and which Close and Esc there
+  return from.
 - `board.card`: each open card under its column; In progress, In review and Awaiting push cards sit under "In progress".
 - `board.strip`: the "Also waiting on you" strip under the slim row: a count chip, up to three pills for other projects' waiting items and "<n> more →".
 - `board.needs-actions`: a Needs you entry's footer and excerpt: Review merge on a merge, the scope excerpt with "Full scope" and Accept on a suggestion.
@@ -62,6 +66,23 @@ progress on the board.
     Show me first" with "Sent; waiting for the job to take it".
   - An `answer.json` before the logged write, another outcome line, or 951 still in Needs you fails the proof. A real
     job's wake and merge are not driven: the private core runs no agent.
+- Coordinator line and controls (`board.coordinator`): the slim row holds the whole line "No Herdr space for this
+  project", not cut, since the private window has no space for the worktree, and a chevron button named "Coordinator
+  controls, closed". Press it: it reads "Coordinator controls, open" and a second row shows. Capture as
+  `<slice>-board-coordinator-controls`. A cut line, a missing button or a row that does not open fails the proof.
+- Project settings (`board.settings`): with the fixture in [settings.md](settings.md) running, since the shortcut opens
+  Settings and its saves write real state. Open each project's Board and press "Coordinator controls". The open row holds
+  an outlined "Project settings", named "Project settings for <folder>", between the saved default and "Choose for this
+  session", for the stand-in project, for `client`, whose row first says "Saved default unavailable: this project is
+  enrolled in a Home, which runs its coordinator", and for a project the panel could not read. Capture the enrolled row
+  as `<slice>-board-project-settings`. Press it: Settings opens on that project's scope with its Close named "Close
+  settings and return to the Board". Press that Close: that Board shows again with the controls open and "Project
+  settings" focused. Do the same with Esc, and by keyboard alone, from each project's Board: Tab to "Project settings",
+  Enter, change one setting of the enrolled project and save or propose it as [settings.md](settings.md) drives, Esc,
+  and see focus back on "Project settings". Capture the return as `<slice>-board-return`. Esc with a seat or the add-ons
+  editor open collapses that first, and Settings opened from its header button or the Inbox keeps the Close named "Close
+  overlay" and closes. A row with no button, a Close that leaves the Board closed or its controls shut, and a focus that
+  lands elsewhere or out of sight fail the proof.
 - Return: press the x at the header's right end, the Close named "Close overlay". The overlay closes and the Inbox shows.
 
 ## The combined scene, with read-only stand-in boards
@@ -170,8 +191,8 @@ Steps, each capture through `node scripts/run-log.mjs`:
      sheet with actions and check that its footer stays visible. Dismiss each and check that focus returns to its opener.
      Exercise Escape, Close and a press outside across the openings; dismissal slides out with inert controls. Reopen
      during exit and check the transition reverses without losing the new content or focus.
-   - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the green digest rule and
-     New chips.
+   - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the Merged today bar with its
+     green dots.
 2. In Graphite only:
    - Press "Full scope" on 905: the sheet shows the whole scope. Press Esc.
    - Press Review merge on 901, then Esc.
@@ -203,6 +224,8 @@ The drive stops if either stand-in is unread, a write reaches anything but a sta
   board. They are unverified against it: the run cannot safely write to live data. Against the stand-in boards a write
   meets the stand-in's refusal and changes nothing. The Show me first scene of [decisions.md](decisions.md) is the
   exception: its stand-in records the switch's write in the run folder.
+- The "Open Claude Code once", "Open Codex once" and "Open Antigravity once" controls start a coordinator session. Do
+  not press them.
 - A press that starts on a card and moves begins a drag. Press and release at the same position.
 - The Merged column's note "Not every hidden merge has been checked, ..." is the panel's own caution about collapsed
   merges, not a problem line.

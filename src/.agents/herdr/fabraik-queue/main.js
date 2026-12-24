@@ -12,28 +12,42 @@
 // tracker on a timer: each overlay view runs `queue.mjs refresh` as it opens, unless it draws a clean read begun under 30
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
-// clock times, which stay true with no timer. The panel's one timer redraws it each minute while the window shows, for how
-// long each job has run, and reads nothing. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
+// clock times, which stay true with no timer. The panel's minute timer redraws it while the window shows, for how
+// long each job has run, and reads nothing; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
 // a view draws is a button that opens its merge's sheet, which shows at once the report `queue.mjs report`
 // kept in `fabraik-queue/reports/`, in the file its sha and a digest of its repository name, else runs `queue.mjs report` with `<repository>@<sha>`, or joins that run
 // where one is already going; the Board also reads its merges' reports that way in the background after each queue
 // read. A copy opened with the props `{ view: "decisions" }` draws the
-// saved queue as the Decisions view: a rail of the waiting cards in two sections, Holding up work and When you can, with a
-// tile for each project at its foot, beside the selected card drawn whole; j and k move the selection.
-// The tile's runtime controls run `queue.mjs open-coordinator` with the registered project and runtime. Each card leads its title with the agent its card's claim names,
+// saved queue as the Decisions view: a rail beside the selected card drawn whole, its text above its pinned answers and, in a
+// column of its own, the Proof Viewer: its screenshots, its before and after pairs, its test log and its diff. The last two run
+// `queue.mjs proof` with the card's key, head and write-up identity, once as either is first opened, and are kept in memory
+// only, for the version drawn. The rail lists the waiting cards, all
+// or one project's, in two sections by repository, Holding up work and When you can, then the cards another computer holds,
+// or, under Handled today, the receipts of the day; above both stand the answers that did not reach a Coordinator, whose Open
+// Coordinator runs `queue.mjs open-coordinator` with the project alone, and the releases that did not finish. Under the
+// columns stands the Merged today bar: today's merges as the header counts them, or why they cannot be counted. A Show me first
+// card's release runs `queue.mjs show-first` off with the head, the write-up and the question drawn; its Request changes
+// answers its job's marker question and its Put aside runs nothing. Its card and an Inbox card link their open pull requests. j and k move the selection. A merge whose job asks an
+// open question about it is that question's one card, and is put aside with it. The handled cards and those failures are kept in Herdr's shared state.
+// The Board's Coordinator controls run `queue.mjs open-coordinator` with the registered project and runtime. Each card leads its title with the agent its card's claim names,
 // or "Agent unknown". A card the view
 // cannot read is a problem line in its place. One opened with `{ view: "floor" }`
 // draws it as the Floor: a grid of every project's open cards, a row per project and a column per stage, whose card
 // tiles are buttons that open the card's side sheet, which reads the card's current state as it opens, shows its detail and answers from the latest read. One opened with
-// `{ view: "board", repository }` draws that project's board as the Board: a header naming the project and its Coordinator, a
+// `{ view: "board", repository }` draws that project's board as the Board: a header naming the project and its Coordinator, with a button
+// that opens the Coordinator controls, among them Project settings, which opens Settings on that project and which Close and
+// Esc there return from, a
 // strip of what waits in other projects, and five columns, Needs you, Backlog, Ready to build, In progress and Merged,
 // whose cards open the same side sheet and, on a GitHub board, carry the moves Move to Ready, Back to Backlog and Move
 // up, which run `queue.mjs move` with the card's key, the move and the version drawn, as dragging the card between Backlog and Ready to build or to a place within it does, adding the place, and on a Ready to build or In progress
 // card, and in that card's Board sheet, a Show me first switch, which runs `queue.mjs show-first` with the card's key and
 // the state pressed, and for off the terminal list, and shows what off did to its job's marker question; a Needs you suggestion carries Reject, and Accept beside its scope excerpt, which run
-// `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "settings" }` draws the
+// `queue.mjs act` drop or keep with the item's key and the version drawn. One opened with `{ view: "lightbox", shots, at }` is the
+// Lightbox, the dialog a press on any screenshot opens: the screenshots of one card or report, one at a time, fitted or at their own size, stepped
+// by its arrows and, but from a picture at its own size, which they scroll, the left and right keys. It reads nothing, checks each path again, keeps Tab and Shift+Tab on its own controls, and
+// Esc closes it alone. One opened with `{ view: "settings" }` draws the
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
 // scope to that project; a project's scope edits its seats across its runtimes, and its Save sends every staged seat of the
@@ -43,23 +57,30 @@
 // its scope is first shown, at each Refresh and after one is opened. Opened with a `repository` too, it starts on that
 // project's scope. The inbox's Decisions, Floor, Board and Settings controls, a retro card's Open in Decisions, the Board strip's last control and the Floor's Open board
 // control on a project open their view over the window in Herdr's one window overlay keyed `fabraik-queue-view`, which a
-// later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Decisions runtime controls
+// later press replaces in place. Inbox Open selects the agent's space, tab and pane. The Board's runtime controls
 // leave a new or stopped Coordinator's tab handling to the project's locked opener. A view's top bar counts what waits,
 // what runs and what merged today, and shows when it read, with Refresh and Close. Esc in a view ends a drag, else closes
 // its open sheet, else closes the overlay, as its Close control does; in the inbox it hides the panel, as the panel's close control does. Ctrl+Shift+V and Shift+Insert paste the clipboard text into the focused answer box.
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, InputState, Input, Progress, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, Select, Popup, InputState, Input, Progress, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings, window as appWindow } from "herdr";
 
 // Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once.
 const EXEC_OPTIONS = { timeout: 600000 };
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, leaving bands above and
-// below a wide screenshot; a width in pixels gives it the height its proportions give. A taller one is held to this.
-// The measured width is divided by the zoom: Herdr scales the panel's pixels by it, while the measure reports them after it.
+// below a wide screenshot; a width in pixels gives it the height its proportions give. A taller one in the Inbox, the side
+// sheet or a merge report is held to this.
 const SHOT_MAX_HEIGHT = 360;
+// The one shape of path `queue.mjs` stores a screenshot under, relative to Herdr's folder. A saved path is untrusted, so
+// nothing else is ever drawn.
+const STORED_SHOT = /^fabraik-queue\/shots\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/;
+const SHOT_REFUSED = "This screenshot cannot be shown";
+// The shared key under which a closing Lightbox marks its own overlay, which the copy that opened it watches.
+const shotClosedKey = (overlay) => `fabraik-queue.lightbox-closed.${overlay}`;
+const SHOT_WATCH_MS = 150;
 const CACHE_FORMAT = 2;
 const MAX_ANSWER = 500;
 // The kit takes an alpha as a last hex pair: 26 is 15 %, a chip's tint on Herdr's own colours.
@@ -92,17 +113,25 @@ const KIND_ROLES = {
   "usage-limit": "working",
   suggested: "accent",
 };
-// The Decisions rail's sections: the cards that hold up work, those that wait until the owner can, and the receipts.
+// The Decisions rail's sections: the cards that hold up work and those that wait until the owner can.
 const HOLDING = "Holding up work";
 const WHEN_YOU_CAN = "When you can";
-const HANDLED = "Handled";
-const DOCK = "Projects & Coordinators";
 const railSections = (items) => [
   [HOLDING, items.filter((item) => TIER_1.includes(item.category) || item.category === "menu")],
   [WHEN_YOU_CAN, items.filter((item) => TIER_2.includes(item.category))],
 ];
-// The rail's waiting cards in drawn order, its sections one after the other.
-const railOrder = (items) => railSections(items).flatMap(([, group]) => group);
+// A section's cards by repository, the repositories in order of first appearance.
+const byRepository = (items) => [...new Set(items.map((item) => item.repository))]
+  .map((repository) => items.filter((item) => item.repository === repository));
+// What sets a part of the rail apart from the one before, over the 8 between rows: 12 before a group, and a line with 12 on
+// either side before another repository or list.
+const railGroup = (el) => el.mt(4);
+const railRule = (t) => (el) => railGroup(el).pt(12).border_t(1).border_color(t.border);
+// The rail's cards in drawn order, its sections one after the other.
+const railOrder = (items) => railSections(items).flatMap(([, group]) => byRepository(group).flat());
+// Whether another computer holds the card, which the queue says only of a merge or a question. One whose computer has no
+// name the panel can draw still waits.
+const isParked = (item) => ["merge", "question"].includes(item.category) && isMachineName(item.elsewhere);
 const SEND_LABEL = "Send answer";
 // Waiting menus and native questions are queue.mjs `menu` items. The Claude deliver, marker, permission and plan labels
 // repeat scripts/lib/owner-menu.mjs, which this panel cannot import.
@@ -122,8 +151,18 @@ const MENU_SEND_ALL = "Send answers";
 const MENU_SEVERAL = "You may pick more than one";
 const MENU_NOT_WHOLE = "The panel does not show this call whole, so it cannot allow it: deny it here, or answer in the job's tab";
 const MERGE_AT_MENU = "Answer this card at its waiting menu, where the job waits for your answer";
-// The line of an In review merge with no waiting menu: it waits on Show me first, which only the Board turns off.
+// The Board sheet's line on an In review merge with no waiting menu: it waits on Show me first, whose switch is beside it.
 const SHOW_FIRST_AT_BOARD = "Turn Show me first off on the Board to let its job finish its merge.";
+// The Decisions footer of a Show me first card: its two named controls, and why one is off. A marker question asked with
+// others is released on the Board, since a release answers that question alone.
+const RELEASE_LABEL = "Approve & release Show me first";
+const CHANGES_LABEL = "Request changes";
+const NOTE_LABEL = "Note for the job";
+const NOTE_PLACEHOLDER = "Say what should change";
+const NOTE_MISSING = "Request changes needs a note";
+const NO_NOTE_LINE = "No question of this job waits for a note. Write it in the job's tab.";
+const RELEASE_AT_BOARD = "Release Show me first on the Board";
+const RELEASE_OLD_READER = "This project's queue reader predates releasing from Decisions. Use Show me first on the Board.";
 // Why a deliver menu offers no yes: the decision card it shows is of another version than the one its job
 // asked about, or the job could not read that version.
 const MENU_OTHER_VERSION = "The decision card shown is not the version the job asked about";
@@ -137,6 +176,7 @@ const PROJECT_UNREAD = "Project not read";
 const NEXT_READ = "; the queue confirms on its next read";
 const RECEIPTS = {
   dismissed: "Dismissed",
+  aside: "Put aside for now",
   park: `Put aside${NEXT_READ}`,
   answer: `Answer recorded on the card${NEXT_READ}`,
   relay: "Sent to your coordinator chat",
@@ -150,7 +190,8 @@ const CARRY_LINE = "Your coordinator chat gets this answer and carries it to the
 const UNREAD_VERSION_LINE = "The panel cannot read this card's waiting version, so answer in your coordinator chat.";
 const HELD_UNREAD_LINE = "Answer this question in chat. The holding computer could not be read.";
 // The saved queue is a file anyone can leave malformed, so only a name of one unbroken word is drawn as a computer's.
-const heldLine = (machine) => (typeof machine === "string" && /^\S+$/.test(machine)
+const isMachineName = (machine) => typeof machine === "string" && /^\S+$/.test(machine);
+const heldLine = (machine) => (isMachineName(machine)
   ? `This question is waiting on ${machine}. Answer it in chat.` : HELD_UNREAD_LINE);
 const NO_UNDO_COORDINATOR = "No Undo: your coordinator may already have read this answer, so correct it in chat";
 // The written actions `queue.mjs undo` takes back; an answer has none.
@@ -175,6 +216,10 @@ const VIEW_TAB_ID = "fabraik-queue-view-tab-";
 const REFRESH = `mods/${PANEL_MOD}/refresh.svg`;
 const VIEW_ICONS = { decisions: `mods/${PANEL_MOD}/inbox.svg`, floor: "mods/workspace-chrome/layers.svg",
   board: "mods/workspace-chrome/panel-left.svg", settings: "mods/workspace-chrome/settings.svg" };
+const LIGHTBOX_ID = "fabraik-queue-lightbox-";
+const LIGHTBOX_CONTEXT = "FabraikQueueLightbox";
+const LIGHTBOX_NEXT = `${LIGHTBOX_ID}next`;
+const LIGHTBOX_PREV = `${LIGHTBOX_ID}prev`;
 const FLOOR_ID = "fabraik-queue-floor-";
 const SHEET_ID = `${FLOOR_ID}sheet`;
 const SHEET_CLOSE_ID = `${FLOOR_ID}sheet-close`;
@@ -187,6 +232,12 @@ const SHEET_SEEN_ID = `${FLOOR_ID}sheet-seen`;
 const SHEET_PULL_ID = `${FLOOR_ID}sheet-pull`;
 const SHEET_SHOW_FIRST_ID = `${FLOOR_ID}sheet-show-first`;
 const DIGEST_ID = "fabraik-queue-digest-";
+// The Merged today bar: a chip's width, the gap between chips, the room kept for the count of those that do not fit, and
+// the pull request number ending a merge's subject.
+const MERGE_CHIP_WIDTH = 200;
+const MERGE_CHIP_GAP = 6;
+const MERGE_COUNT_WIDTH = 32;
+const MERGE_NUMBER = /\s*\(#(\d+)\)$/;
 const SHEET_CONTEXT = "FabraikQueueSheet";
 const SHEET_NEXT = "fabraik-queue-sheet-next";
 const SHEET_PREV = "fabraik-queue-sheet-prev";
@@ -200,8 +251,8 @@ const DECISIONS_NEXT = "fabraik-queue-decisions-next";
 const DECISIONS_PREV = "fabraik-queue-decisions-prev";
 const DECISIONS_ID = "fabraik-queue-decisions";
 const DECISIONS_END_ID = "fabraik-queue-decisions-end";
-// Dispatched after Tab or Shift+Tab in Settings or Decisions: the row of the scroll area that holds the keyboard handles it
-// and scrolls itself into view, as Herdr's scroll does not follow the keyboard.
+// Dispatched after Tab or Shift+Tab in Settings, Decisions or the Lightbox: in Settings the row of the scroll area that
+// holds the keyboard handles it and scrolls itself into view, as Herdr's scroll does not follow the keyboard.
 const REVEAL = "fabraik-queue-reveal";
 const PANEL_CONTEXT = "FabraikQueuePanel";
 const PASTE = "fabraik-queue-paste";
@@ -255,6 +306,7 @@ const BOARD_ID = "fabraik-queue-board-";
 const NEEDS_INCOMPLETE = "Not every card was read, so more may be waiting on you";
 const PROBLEMS_UNREADABLE = "Project problems unreadable: the queue entry is not a list";
 const NO_BOARD = "No board read for this project";
+const HOME_UNREAD = "This project's Home could not be read";
 // A saved list of problem lines: an absent list is none; a present one that is not a list is a line saying so.
 const listedProblems = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
 // The Merged column collapses to this many of the newest merges, plus any a report says does not add up.
@@ -391,6 +443,7 @@ const RUNTIME_PROGRAMS = new Map([["Claude Code", "claude"], ["Claude Code cloud
 const SPINNER = "mods/workspace-chrome/spinner.svg";
 const CHEVRON_RIGHT = "mods/workspace-chrome/chevron-right.svg";
 const CHEVRON_DOWN = "mods/workspace-chrome/chevron-down.svg";
+const CHEVRON_LEFT = "mods/workspace-chrome/chevron-left.svg";
 const X = "mods/workspace-chrome/x.svg";
 const CHECK = "mods/workspace-chrome/check.svg";
 const oneLine = (text) => String(text).replace(/\s+/g, " ").trim();
@@ -424,8 +477,10 @@ function suggestedChoices(item) {
   const excerpt = scopeExcerpt(item.scope);
   return { excerpt, accept: excerpt.lines.length > 0 };
 }
-// The key a mark and a draft are kept by: the item as drawn, at the version the owner saw.
-const versioned = (item) => `${item.key}@${item.version ?? item.askId}`;
+// The key a mark and a draft are kept by: the item as drawn, at the version the owner saw. A waiting menu's version is the
+// record its job asked about, not text, so its ask id stands for it.
+const textVersion = (item) => (isText(item.version) ? item.version : undefined);
+const versioned = (item) => `${item.key}@${textVersion(item) ?? item.askId}`;
 const sameKeys = (a, b) => a.size === b.size && [...a].every((key) => b.has(key));
 const localDate = () => new Date().toDateString();
 // A waiting menu draws its own questions or one synthetic question for a Claude permission prompt or plan.
@@ -436,7 +491,7 @@ const menuForm = (item) => (item.kind === "question" ? item.questions
 // A job's question, held or not, offering `label`. A malformed question offers none rather than throwing, since the menus
 // read asks this of every menu, outside any card's own guard.
 const asksJob = (item, label) => item.category === "menu" && !isCoordinatorMenu(item) && item.kind === "question"
-  && Boolean(item.questions?.some((q) => q.options?.some((option) => option.label === label)));
+  && Boolean(item.questions?.some((q) => q?.options?.some((option) => option?.label === label)));
 // A Claude job's deliver question needs a matching delivery version before the yes is offered.
 const isDeliver = (item) => asksJob(item, DELIVER_APPROVE) && !isHeldMenu(item);
 // A job's marker question, held or not, which waits for its card's show-me-first marker to be removed, shows its merge as
@@ -445,7 +500,7 @@ const isMarkerQuestion = (item) => asksJob(item, MARKER_REMOVED);
 const showsMerge = (item) => isDeliver(item) || isMarkerQuestion(item);
 // A menu with one single-select question is answered by one press on a choice; any other is answered by one send.
 const isSimple = (item) => menuForm(item).length === 1 && !menuForm(item)[0].multiSelect;
-const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? item.questions[index].id : index}`;
+const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? item.questions[index]?.id : index}`;
 const menuTitle = (item) => (item.kind === "question" ? item.questions[0].header : item.kind === "permission" ? item.toolName : "Plan");
 const menuLine = (item) => (item.kind === "question" ? item.questions[0].question : item.kind === "permission" ? `Wants to run ${item.toolName}` : "Plan ready");
 const titleOf = (item) => (item.category === "menu" ? menuTitle(item) : item.title);
@@ -465,18 +520,40 @@ const monoFace = () => {
   const face = settings().font_family;
   return typeof face === "string" && face !== "" ? face : "JetBrains Mono";
 };
+// The person's zoom. Herdr scales every size the panel sets by it, while a measure reports sizes after it, so a measured
+// side is divided by it before it is set.
+const zoomOf = () => {
+  const { zoom } = settings();
+  return Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
+};
 // Digits or a clock time set in the monospace face, inside a line of interface text.
 const monoSpan = (text) => div().font_family(monoFace()).child(text);
 // The merge of a waiting menu's own repository and card, none where its repository was not read: the hook records the card
 // as the string the job's mark holds.
 const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository === undefined ? undefined
   : items.find((found) => found.category === "merge" && found.repository === menu.repository && found.card === Number(menu.card)));
-// Whether a deliver menu's job asked about the version `merge` shows: its head and its saved files' identities.
+// Whether a menu's job asked about the version `merge` shows: its head and its saved files' identities.
 const askedAbout = (merge, menu) => merge !== undefined && menu.version !== undefined
   && merge.head === menu.version.head && merge.identity === menu.version.identity;
-// A matching Claude job menu, or a job's held marker question, takes the place of the merge's answer controls.
-const hasMenu = (items, merge) => items.some((found) => found.category === "menu" && !isCoordinatorMenu(found)
-  && (!isHeldMenu(found) || isMarkerQuestion(found)) && found.repository === merge.repository && Number(found.card) === merge.card);
+// Whether `item` is a question of a job about its card's merge: its marker, deliver or approval question.
+const asksAboutMerge = (item) => showsMerge(item) || APPROVAL_CHOICES.some((label) => asksJob(item, label));
+// Whether `item` is such a question, open here, which stands for that merge.
+const standsForMerge = (item) => item.answerable === true && asksAboutMerge(item);
+// The shapes of a version's head and identity, as the queue's `proof` and `show-first` take them.
+const VERSION_HEAD = /^[0-9a-f]{40}$/;
+const VERSION_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
+// Whether `merge` carries the proof of one version, its head and its saved files' identity.
+const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && VERSION_HEAD.test(merge.head)
+  && isText(merge.identity) && VERSION_IDENTITY.test(merge.identity);
+// Names the version of the proof `merge` shows: a change of it starts the Proof Viewer again. A version the merge does not
+// carry whole has one name, since a malformed head or identity may not be made text.
+const proofVersion = (merge) => (isComplete(merge) ? `${merge.head} ${merge.identity}` : "unnamed");
+// Whether the fence of the handled `record` names the version `merge` shows.
+const isFenced = ({ fence }, merge) => fence !== undefined && isComplete(merge) && fence.head === merge.head && fence.identity === merge.identity;
+// Whether the question `ask` was asked after the owner handled its card as `record`: it is not the one he handled, and its
+// time is later than the fence's, or either time is not known.
+const isFresh = ({ item, fence }, ask) => !(item.category === "menu" && item.askId === ask.askId)
+  && !(fence.asked !== undefined && askTimeReadable(ask.askedAt) && ask.askedAt <= fence.asked);
 // Why the queue cannot record the choice `label` of the waiting menu `item`, or undefined where it can or `label` is no approval.
 // A missing verdict is a refusal.
 function unrecordable(item, label) {
@@ -599,15 +676,8 @@ const sheetWell = (t, lines) => v_flex().gap(8).px(12).py(11).rounded(7).bg(t.ba
 const sheetHeading = (t, text) => mutedLine(t, text).text_size(11).font_semibold();
 const sheetTitle = (text) => div().text_size(17).font_semibold().line_height(1.28).child(text);
 
-// A project's Coordinator line: its label muted and its state word in the foreground, on one line; a line with no state
-// word muted.
-function coordinatorLine(t, line) {
-  if (line.word === undefined) return mutedLine(t, line.text);
-  return h_flex().child(div().text_color(t.muted).child("Coordinator ")).child(div().text_color(t.foreground).child(line.word));
-}
-
 // A Coordinator's state as a pill in the state's role, or its muted words where the line has no state.
-const coordinatorPill = (t, coordinator) => (coordinator.role === undefined ? coordinatorLine(t, coordinator).text_size(12)
+const coordinatorPill = (t, coordinator) => (coordinator.role === undefined ? mutedLine(t, coordinator.text).text_size(12)
   : roleChip(t, t[coordinator.role], `Coordinator ${coordinator.word}`, true).h(24).px(9).rounded(12).text_size(10.5));
 
 // A view button's count in the text shade of `role` on its tint, outlined in that tint where `outlined`: a round pill,
@@ -628,9 +698,9 @@ const offersUndo = (mark) => mark.local || Boolean(mark.record);
 // A button pressed by `onClick`, or, where it is null, a button beneath the open sheet, which takes no press and no Tab.
 const pressedBy = (button, onClick) => (onClick === null ? button.tab_stop(false) : button.on_click(onClick));
 
-function controlButton(t, id, label, onClick, disabled = false) {
+function controlButton(t, id, label, onClick, disabled = false, outline = t.border) {
   return pressedBy(Button.new(id).h(24).min_w(24).px(8).flex().items_center().justify_center().rounded(6).border_1()
-    .border_color(t.border).focus((s) => s.border_color(t.foreground)).disabled(disabled), onClick)
+    .border_color(outline).focus((s) => s.border_color(t.foreground)).disabled(disabled), onClick)
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
     .when(disabled, (el) => el.text_color(t.dim)).child(label);
 }
@@ -643,7 +713,17 @@ function ghostButton(t, id, label, onClick, disabled = false) {
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))).child(label);
 }
 
-// The one close control of a view header, the side sheet and, `compact`, the inbox header: a ghost control outlined on
+// One part of a switch, or a tab: the current one on `selected` and named as the current `kind`, any other on `rest`.
+function switchPart(t, id, label, kind, current, rest, onClick) {
+  return pressedBy(Button.new(id).flex().items_center().justify_center().rounded(4)
+    .border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground))
+    .text_size(12).font_semibold().text_color(current ? t.foreground : t.muted).bg(current ? t.selected : rest)
+    .accessibility_label(current ? `${label}, current ${kind}` : label), onClick)
+    .when(onClick !== null, (el) => el.cursor_pointer().when(!current, (button) => button.hover((s) => s.bg(t.hover))))
+    .child(label);
+}
+
+// The one close control of a view header, the Lightbox, the side sheet and, `compact`, the inbox header: a ghost control outlined on
 // `surface`, 28 high or 26 where compact, holding the x icon and an "Esc" keycap on `canvas`.
 function closeControl(t, id, label, tooltip, onClick, compact = false) {
   return ghostButton(t, id, h_flex().items_center().gap(5).child(svg(X).size(14).flex_none())
@@ -661,6 +741,15 @@ function solidButton(t, id, label, onClick, disabled) {
   return pressedBy(solidFace(t, Button.new(id).min_h(28)).text_size(13).disabled(disabled), onClick)
     .when(!disabled && onClick !== null, (el) => el.cursor_pointer()).when(disabled, (el) => el.opacity(0.6)).child(label);
 }
+
+// A Show me first card's footer button, 30 high: outlined in `muted` with its label in `colour`, or, as the main one,
+// filled in `accent`, whose focus is the foreground outline.
+const releaseButton = (colour, main = false) => (t, id, label, onClick, disabled) => pressedBy(Button.new(id).h(30).px(12)
+  .flex().items_center().justify_center().rounded(6).border_1().border_color(main ? t.accent : t.muted).bg(main ? t.accent : t.surface)
+  .focus((s) => s.border_color(t.foreground)).text_size(12).font_medium()
+  .text_color(disabled && !main ? t.dim : colour).disabled(disabled), onClick)
+  .when(!disabled && onClick !== null, (el) => el.cursor_pointer().when(!main, (button) => button.hover((s) => s.bg(t.hover))))
+  .when(main && disabled, (el) => el.opacity(0.6)).child(label);
 
 // A part of the Settings column: its rows, each `[key, element]`, the key naming what the row holds so that it never changes
 // with its place or its content. The column's direct children are these rows, each of which scrolls itself into view.
@@ -690,10 +779,19 @@ const footPart = (t, bar, ...children) => h_flex().w_full().items_stretch().bg(t
 const savingLine = (t, text) => h_flex().items_center().gap(6).text_color(ink(t, t.working))
   .child(svg(SPINNER).size(12).flex_none().text_color(t.working).spin(900)).child(text);
 
-// The item's kind: its label in its role's text shade on a tint of its role, outlined in that tint; a handled item's label is
-// muted, with no tint or outline.
-function kindChip(t, item, handled) {
-  return handled ? chipBox().text_color(t.muted).child(kindLabel(item)) : roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
+// The item's kind: its label in its role's text shade on a tint of its role, outlined in that tint.
+const kindChip = (t, item) => roleChip(t, t[KIND_ROLES[item.category]], kindLabel(item));
+
+// A handled item's kind, muted, with no tint or outline.
+const handledChip = (t, label) => chipBox().text_color(t.muted).child(label);
+
+// A rail card's chip and its left rule: the words the owner acts on, where another view names the item's kind.
+function railKind(item) {
+  const held = item.category === "merge" && item.column === "In review";
+  return {
+    label: held || isMarkerQuestion(item) ? SHOW_FIRST : item.category === "menu" && item.answerable === true ? "Live menu" : kindLabel(item),
+    role: held ? "blocked" : KIND_ROLES[item.category],
+  };
 }
 
 // `compact` is the Board's chip: 19 high, in 10.5 text.
@@ -712,7 +810,7 @@ const countChip = (t, role, text, compact = false) => div().flex_none().h(16).px
 
 // Herdr holds the merges the owner has seen under one shared key, `{ "<repository>@<sha>": "<ISO time>" }`, so every view
 // and a restarted copy find them; each write drops the marks older than 48 hours. A store that is no such record reads as
-// no marks, with the cause: every merge then shows New, and the next write replaces the store.
+// no marks, with the cause: every merge then shows as unseen, and the next write replaces the store.
 const SEEN_KEY = "fabraik-queue.seen";
 const SEEN_KEEP_MS = 48 * 3600000;
 const isTime = (at) => typeof at === "string" && Number.isFinite(Date.parse(at));
@@ -735,7 +833,46 @@ const seenNotice = (t) => {
   return cause === null ? [] : [problemLine(t, `Seen merges not read: ${cause}`)];
 };
 
-// The chip leading a merge the owner has not seen: "New" in done's text shade on a tint of done, outlined in it.
+// Two more shared keys hold, by the item's key and version, the cards the owner handled, and, by the item's key, the answers
+// that did not reach a Coordinator and the releases that did not finish, so a copy opened again finds them. No record leaves by age: a handled one leaves by Undo
+// and a failure by Dismiss, or by an answer that is sent or a release that ends. A record that fails its check is named by its key, draws nothing and
+// is left in place; a store that is no record is named and never written over.
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isAbsentOr = (check, value) => value === undefined || check(value);
+// What a receipt draws of the item handled, its `title` and kind as words, and nothing of its question or its answer.
+const receiptItem = (item, title) => ({
+  category: item.category, key: item.key, version: textVersion(item), askId: item.askId, repository: item.repository, card: item.card,
+  role: item.role, title, label: kindLabel(item), askedAt: item.askedAt,
+});
+// The version of a Show me first card and when its question was asked, or its read began, where that time is known.
+const isFence = (fence) => isRecord(fence) && isText(fence.head) && isText(fence.identity) && isAbsentOr(Number.isFinite, fence.asked);
+const isReceiptItem = (item) => isRecord(item) && WAITING.includes(item.category) && [item.key, item.title, item.label].every(isText)
+  && [item.version, item.askId, item.role].every((value) => isAbsentOr(isText, value)) && isAbsentOr(Number.isFinite, item.askedAt)
+  && (item.category !== "menu" ? isText(item.repository) && isCardId(item.card)
+    : isCoordinatorMenu(item) ? isText(item.repository) : isAbsentOr(isText, item.repository) && isAbsentOr(isText, item.card));
+const isHandledRecord = (key, record) => isRecord(record) && isTime(record.at) && isText(record.receipt)
+  && typeof record.local === "boolean" && typeof record.confirmed === "boolean"
+  && isAbsentOr(isText, record.action) && isAbsentOr(isText, record.record) && isAbsentOr(isFence, record.fence)
+  && isReceiptItem(record.item) && versioned(record.item) === key;
+// The one cause a failure card gives, chosen by how the command ended: its own text may hold the owner's reply.
+const ANSWER_REFUSED = "the queue refused it";
+const ANSWER_NOT_RUN = "the queue command could not run";
+const FAILURE_CAUSES = {
+  answer: [ANSWER_REFUSED, ANSWER_NOT_RUN],
+  release: ["the marker is off, but the job was not told", "the marker is off: the job changed and GitHub did not put it back",
+    "the release did not finish; check Show me first on the Board"],
+};
+const isFailureRecord = (_key, record) => isRecord(record) && isTime(record.at) && isText(record.repository)
+  && (record.kind === "release" ? isCardId(record.card) : isAbsentOr(isCardId, record.card)) && isText(record.title) && isAbsentOr(isText, record.terminal)
+  && Object.hasOwn(FAILURE_CAUSES, record.kind) && FAILURE_CAUSES[record.kind].includes(record.cause);
+const HANDLED = { key: "fabraik-queue.handled", valid: isHandledRecord, one: "Handled card not read", all: "Handled cards not read" };
+const FAILURES = { key: "fabraik-queue.failures", valid: isFailureRecord, one: "Delivery failure not read", all: "Delivery failures not read" };
+function storeRead({ key }) {
+  const held = shared(key) ?? {};
+  return isRecord(held) ? { records: held, cause: null } : { records: {}, cause: "the store is not a record of cards" };
+}
+
+// The chip leading a Floor or Board merge the owner has not seen: "New" in done's text shade on a tint of done, outlined in it.
 const newChip = (t) => roleChip(t, t.done, "New");
 
 // A merged opener's first row: its first line, led by the New chip while the merge is unseen.
@@ -758,24 +895,95 @@ function waitUnread(item) {
   return askTimeReadable(item.askedAt) ? null : "wait time unreadable";
 }
 
-// The same wait as a line whose clock time is monospace.
-const waitedLine = (item) => (waitUnread(item) === null ? timeLine("waiting since ", item.askedAt) : div().child(waitUnread(item)));
+// The same wait as a rail card's own line, whose clock time is monospace.
+function waitedLine(item) {
+  const unread = waitUnread(item);
+  return unread === null ? timeLine("Waiting since ", item.askedAt) : div().child(unread[0].toUpperCase() + unread.slice(1));
+}
 
 // When a handled ask was asked, which is not when it was answered.
 const askedLine = (at) => (askTimeReadable(at) ? timeLine("Asked ", at) : div().child("ask time unreadable"));
 
-// The kind chip, the item's reference and its wait time, which lead a row and an open card.
-function cardHeading(t, item) {
-  return h_flex().items_center().gap(8).child(kindChip(t, item, false))
-    .child(h_flex().text_size(11).text_color(t.muted).child(div().font_family(monoFace()).child(cardRef(item)))
-      .child(div().text_color(t.dim).child(`, ${waitedText(item)}`)));
+// A line of small text whose sentences each end in the short form of a commit, monospace, where they name one.
+const commitLine = (t, sentences) => h_flex().flex_wrap().text_size(11).text_color(t.muted)
+  .children(sentences.flatMap(([words, head]) => [div().min_w(0).child(words),
+    ...(head === undefined ? [] : [h_flex().child(monoSpan(head.slice(0, 7))).child(".")])]));
+
+// A block of the Decisions reading column under its label, if any; `advice`, the recommendation's, stands on a tint of
+// `accent` behind a rule in it, in place of the outline.
+const readingBlock = (t, label, children, advice = false) => v_flex().w_full().flex_none().px(13).py(11).gap(5).rounded(7).text_size(13)
+  .when(advice, (el) => el.bg(tint(t, t.accent)).border_l(3).border_color(t.accent))
+  .when(!advice, (el) => el.bg(t.raised).border_1().border_color(t.border))
+  .when(label !== null, (el) => el.child(div().text_size(10.5).font_bold().text_color(t.muted).child(label))).children(children);
+
+// A merge's decision card as the reading column's blocks: what changed, why it waited, the recommendation and the rest, or,
+// where what changed cannot be told from the rest or either part is absent or unusable, the whole card under one label. A
+// part carried as plain text is drawn line by line under its note, and so is a card that could not be split, since
+// nothing says it holds no image or HTML. Each block is a part of the reading column, keyed by its label.
+function mergeBlocks(t, merge) {
+  const { key, changed, rest } = merge;
+  const [reason, recommendation] = [textOf(merge.reason), textOf(merge.recommendation)];
+  const text = (name, value) => (isPlainField(value) ? [mutedLine(t, PLAIN_NOTE), ...value.plain.split("\n").map((line) => div().child(line))]
+    : [TextView.markdown(`queue-${name}-${key}`, value)]);
+  const isDrawable = (value) => isText(value) || isPlainField(value);
+  const split = isReadOr(changed, isDrawable) && isDrawable(rest);
+  const whole = !split || isUnreadField(changed);
+  const card = split ? rest : merge.decisionCard && { plain: merge.decisionCard };
+  const block = (label, children, advice = false) => [label, readingBlock(t, label, children, advice)];
+  return [
+    ...(whole ? (card ? [block("Decision card", text("card", card))] : []) : [block("What changed", text("changed", changed))]),
+    block("Why it waited", [reason ? div().child(reason) : mutedLine(t, "Reason not recorded")]),
+    block("Recommendation", [recommendation ? div().child(recommendation) : mutedLine(t, "Recommendation not recorded")], true),
+    ...(!whole && rest ? [block("Rest of the decision card", text("rest", rest))] : []),
+  ];
 }
+
+const isStoredShot = (path) => isText(path) && STORED_SHOT.test(path);
+// A merge's saved screenshots as the Lightbox takes them, each its path and its label.
+const shotsOf = (merge) => (merge.visual === "none" ? [] : merge.screenshots.map((path, at) => ({ path, label: `Screenshot ${at + 1}` })));
+// A saved pair: its label and the places of its two screenshots.
+const isPair = (pair) => isRecord(pair) && isText(pair.label) && Number.isInteger(pair.before) && Number.isInteger(pair.after);
+// A screenshot `width` wide, or, before its column is measured, as wide as what holds it.
+const sizedShot = (width) => (picture) => (width === null ? picture.w_full() : picture.w(width));
+// The place at the top left of a text that scrolls.
+const TOP = { x: 0, y: 0 };
+// An area of a fixed height that scrolls both ways: Herdr's `overflow_scrollbar()` does not scroll down.
+const scrollBoth = (id) => v_flex().id(id).size_full().items_start().overflow_scroll();
+
+// The Proof Viewer's tabs in order: each one's label, and the subject its lines name.
+const PROOF_TABS = new Map([["shots", { label: "Screenshots", subject: "Screenshots" }], ["pairs", { label: "Before & after", subject: "Before and after pairs" }],
+  ["log", { label: "Test log", subject: "Test receipts" }], ["diff", { label: "Diff", subject: "Diff" }]]);
+// The reader's own words for a write-up with no receipts, which is no failed read.
+const NO_RECEIPTS = "the saved write-up has no test receipts";
+const CHECK_LABELS = ["Passed:", "Failed:", "Untested:"];
+// The check lines of a decision card, whole and in card order, then a line for each label it has none for.
+function checkLines(card) {
+  const lines = (card ?? "").split("\n").map((line) => line.trim()).filter((line) => CHECK_LABELS.some((label) => line.startsWith(label)));
+  return [...lines, ...CHECK_LABELS.filter((label) => !lines.some((line) => line.startsWith(label))).map((label) => `${label} not recorded`)];
+}
+// A diff's text as runs of lines of one role, so that a long one is a few elements: an added or a removed line or a hunk's
+// head, and `plain` for the rest, Git's file summary and headers among it, whose own + and - mark no change.
+function diffRuns(text) {
+  const runs = [];
+  let inHunk = false;
+  for (const line of text.split("\n")) {
+    const head = line.startsWith("@@");
+    if (head) inHunk = true;
+    else if (line.startsWith("diff --git ")) inHunk = false;
+    const role = head ? "hunk" : inHunk && line.startsWith("+") ? "added" : inHunk && line.startsWith("-") ? "removed" : "plain";
+    if (runs.at(-1)?.role === role) runs.at(-1).lines.push(line);
+    else runs.push({ role, lines: [line] });
+  }
+  return runs.map(({ role, lines }) => ({ role, text: lines.join("\n") }));
+}
+const thousands = (count) => String(count).replace(/\B(?=(\d{3})+$)/g, ",");
+const evidence = (text) => div().font_family(monoFace()).text_size(11.5).child(text);
 
 // The one line a closed item shows under its title.
 function summary(item) {
   if (item.category === "menu") return menuLine(item);
-  if (item.category === "merge") return item.missing ? `Proof missing: ${item.missing.fact}. ${item.missing.next}` : item.reason ?? firstLine(item.decisionCard ?? "");
-  return item.category === "question" ? item.question : item.reason ?? "";
+  if (item.category === "merge") return item.missing ? `Proof missing: ${item.missing.fact}. ${item.missing.next}` : textOf(item.reason) ?? firstLine(item.decisionCard ?? "");
+  return item.category === "question" ? item.question : textOf(item.reason) ?? "";
 }
 
 // A weekly retro's write-up, as Markdown or, where it is carried as plain text, line by line under its note, then its
@@ -814,13 +1022,12 @@ function coordinatorSpace(board) {
 }
 
 // A project's Coordinator line and its flags, whether it waits on the owner and whether its state was not read (which only
-// the Floor reads), from the project's board entry (undefined where the read has none): the Coordinator pane's most
+// the Floor reads), from the project's board entry: the Coordinator pane's most
 // urgent reported status, so a running coordinator never reads as done.
 /** @typedef {{ text?: string, word?: string, role?: string, unread?: boolean, blocked?: boolean }} CoordinatorLine A Coordinator line and its flags. */
 
 /** @returns {CoordinatorLine} */
 function coordinatorStatus(board) {
-  if (board === undefined) return { text: "Coordinator state not in this read" };
   const { space, unread } = coordinatorSpace(board);
   if (unread) return { text: unread, unread: true };
   if (!space) return { text: "No Herdr space for this project" };
@@ -832,8 +1039,10 @@ function coordinatorStatus(board) {
 }
 
 // Opening requires an unambiguous raw tab and pane. The display line can summarize several panes, which cannot
-// authorize replacing a stopped Coordinator.
+// authorize replacing a stopped Coordinator. A project whose Home could not be read has none to open: its own opener would
+// run a program of the clone.
 function coordinatorOpenBlock(board) {
+  if (board.homeUnread !== undefined) return HOME_UNREAD;
   const { space, unread } = coordinatorSpace(board);
   if (unread) return unread;
   if (!space) return null;
@@ -868,13 +1077,6 @@ function coordinatorChoice(board) {
     && new Set(choice.installed).size === choice.installed.length
     && choice.installed.includes("antigravity") === (choice.runtime === "antigravity")) return choice;
   return { unread: "Saved default unavailable: the queue returned invalid coordinator settings" };
-}
-
-// The projects the Decisions dock draws a row for: the boards' projects in their order, then the other projects in item order.
-function dockRepositories(cache) {
-  const boarded = (Array.isArray(cache.boards) ? cache.boards : []).map((board) => board?.repository).filter((path) => typeof path === "string");
-  const waiting = cache.items.filter((item) => WAITING.includes(item.category)).map((item) => item.repository).filter((path) => path !== undefined);
-  return [...new Set([...boarded, ...waiting])];
 }
 
 // The Floor stage a board card is drawn in, or null where it is not drawn: a proposed card is Suggested whatever its
@@ -916,6 +1118,8 @@ const isMerge = (merge) => typeof merge?.sha === "string" && typeof merge.subjec
 // A merge's report as `queue.mjs report` prints it, checked field by field before it is drawn: a field the reader could
 // not read is `{ unread }`, and each outcome carries only its own fields. Anything else is a report the panel cannot read.
 const isText = (value) => typeof value === "string";
+// An optional text field as saved, absent where it is not text.
+const textOf = (value) => (isText(value) ? value : undefined);
 // A field of a cache item as text; anything else throws, since loading the cache does not check it.
 function textField(item, field) {
   if (!isText(item[field])) throw new Error(`its ${field} is not text`);
@@ -953,6 +1157,21 @@ function readReportOutput(stdout) {
   return isReport(report) ? { report } : { failure: "the queue printed a report this panel cannot read" };
 }
 
+const isProofPart = (value) => isUnreadField(value) || (isRecord(value) && isText(value.text) && Number.isSafeInteger(value.lines) && Number.isSafeInteger(value.shown));
+// What a run of `queue.mjs proof` gives the Proof Viewer: its two parts, the diff's lines told apart once, or why the panel
+// cannot read it.
+function readProofOutput(stdout) {
+  let proof;
+  try {
+    proof = JSON.parse(stdout);
+  } catch {
+    proof = undefined;
+  }
+  if (proof?.format !== 1 || !isProofPart(proof.receipts) || !isProofPart(proof.diff)) return { failure: "the queue printed a proof this panel cannot read" };
+  const { receipts, diff } = proof;
+  return { receipts, diff: isUnreadField(diff) ? diff : { ...diff, runs: diffRuns(diff.text) } };
+}
+
 // A merge sha the queue reads: the twin of the sha half of queue.mjs's `REPORT_KEY`, so a kept report's file name is only
 // ever one the queue could have written.
 const MERGE_SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -987,23 +1206,23 @@ const urgency = (terminal) => AGENT_STATES.indexOf(terminal.report?.state ?? nul
 
 // Each card's most urgent tied terminal, by `<repository>#<card>`, from readable boards and a checked terminal list. Only
 // this computer's agents take part. A terminal ties to one card at most, by the first of two folder rules that holds,
-// boards in cache order: its live folder in a card's job worktree; then its launch folder there.
+// boards in cache order: its live folder in a card's job worktree; then its launch folder there. `holders` holds each
+// tied terminal with every card whose worktree its deciding folder lies in.
 function tieAgents(boards, list) {
   const ties = new Map();
+  const holders = new Map();
   for (const terminal of list) {
     if (terminal.address.includes("/") || terminal.program.agent !== true) continue;
-    const tied = (rule) => {
-      for (const board of boards) {
-        const card = rule(board);
-        if (card !== undefined) return `${board.repository}#${card}`;
-      }
-      return undefined;
-    };
-    const key = tied((board) => board.cards.find((card) => inWorktree(terminal.foreground?.cwd, card.worktree))?.card)
-      ?? tied((board) => board.cards.find((card) => inWorktree(terminal.cwd, card.worktree))?.card);
-    if (key !== undefined && (!ties.has(key) || urgency(terminal) < urgency(ties.get(key)))) ties.set(key, terminal);
+    const holding = (folder) => new Set(boards.flatMap((board) => board.cards
+      .filter((card) => inWorktree(folder, card.worktree)).map(({ card }) => `${board.repository}#${card}`)));
+    const live = holding(terminal.foreground?.cwd);
+    const keys = live.size > 0 ? live : holding(terminal.cwd);
+    if (keys.size === 0) continue;
+    const [key] = keys;
+    holders.set(terminal, keys);
+    if (!ties.has(key) || urgency(terminal) < urgency(ties.get(key))) ties.set(key, terminal);
   }
-  return ties;
+  return { ties, holders };
 }
 
 // The program a card's claim names: Herdr's own from `programs` (null where Herdr's table was not read), else the
@@ -1637,6 +1856,9 @@ function young(cache) {
 /** @typedef {any} SettingsPull A pull request of `queue.mjs settings-pulls`, or one just opened; any because it is parsed JSON, which `pullsRead` checks. */
 /** @typedef {{ pulls: SettingsPull[], more: number, failure: string | null, due: boolean }} ProjectPulls A project's settings pull requests as last read: how many more are open, why the latest read failed, and whether a Refresh has asked for another. */
 /** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
+/** @typedef {{ reading?: boolean, failure?: string, receipts?: any, diff?: any }} ProofRead What a `queue.mjs proof` run gave; any because each part is parsed JSON that `isProofPart` checks. */
+/** @typedef {{ key: string, version: string, tab: string, at: number | null, read: ProofRead | null }} Proof The Proof Viewer's state for one card at one version. */
+/** @typedef {{ shots: { path: string, label: string }[], at: number, fit: boolean, box: { width: number, height: number } | null }} Lightbox The Lightbox's state. */
 /** @typedef {any} Handle A focus handle, task or other object Herdr's kit hands the panel, which ships no declarations; any because Herdr's kit has no types. */
 /** @typedef {{ key: string, board: { repository: string }, card: { card: unknown }, from: string | null, rank: unknown, count: number, moves: unknown, places: boolean, at: { x: number, y: number }, pointer: unknown,
  *   over: { column: unknown, bounds: unknown } | null, near: { rank: unknown, bounds: unknown } | null, target: { column: string, before?: unknown, move: unknown } | null }} Drag The Board card being dragged. */
@@ -1645,7 +1867,7 @@ export default class Queue extends View {
   init(_props, cx) {
     this.home = appHome();
     const view = props()?.view;
-    this.view = view === "decisions" || view === "floor" || view === "board" || view === "settings" ? view : "panel";
+    this.view = ["decisions", "floor", "board", "settings", "lightbox"].includes(view) ? view : "panel";
     // The project the Board draws, as its props name it; anything but text names none.
     this.repository = props()?.repository;
     // The overlay this copy is drawn in, or null for the panel in its place in the layout.
@@ -1687,13 +1909,9 @@ export default class Queue extends View {
     this.failures = new Map();
     /** @type {Map<string, { text: string, pending?: boolean, problem?: boolean }>} */
     this.coordinatorOpens = new Map();
-    // `<key>@<version>` to the receipt of an item the owner handled, and whether only this panel knows it (so Undo).
-    /** @type {Map<string, unknown>} */
-    this.marks = new Map();
-    // `<key>@<version>` to the local date the owner handled the item: the Decisions view's count of the day, kept after
-    // the read confirms the item so the count never falls back.
-    /** @type {Map<string, string>} */
-    this.handled = new Map();
+    // The handled cards and delivery failures the shared stores could not take, which last as long as this copy.
+    /** @type {Record<string, Map<string, any>>} any because a record is what the stores hold, checked as it is read. */
+    this.unstored = { [HANDLED.key]: new Map(), [FAILURES.key]: new Map() };
     // One InputState per merge answer box and answerable question, by `<key>@<version>`; the draft keys whose input
     // holds the keyboard, each with the item and question index that made the draft; and the questions whose draft a
     // changed version cleared.
@@ -1715,30 +1933,47 @@ export default class Queue extends View {
     // The key of the card the Decisions view selects, or null for the first waiting card; `selectedItem` resolves it.
     /** @type {string | null} */
     this.selected = null;
-    // Whether the Decisions dock is open, and the repositories whose dock rows show their project controls; both last only
-    // for this opening, which starts with the row of the project the Decisions view's `dock` prop names, where Close in
-    // that project's Settings returns. That row's Project settings takes the keyboard when the first load shows the row, and
-    // the view's scroll handle, which the dock's rows or the Settings column track, brings a row into view: Herdr's scroll
-    // does not follow the keyboard, so a row asks for itself when Tab moves it, and the row of a return from Project
-    // settings when the first load shows it.
+    // The Decisions rail: whether it lists the handled cards, the repository its waiting cards are filtered to, or null for
+    // every project, and the project list's state and its highlighted row.
+    this.handledListed = false;
+    /** @type {string | null} */
+    this.project = null;
+    this.projectsOpen = false;
+    this.projectAt = 0;
+    // The view's scroll handle, which the Settings column and the Decisions project list track, brings a row into view: Herdr's scroll does not follow the
+    // keyboard, so a row asks for itself when Tab moves it.
     this.scroll = ScrollHandle.new();
-    this.dockOpen = true;
+    // The key of the rail card that j or k selected and the next draw brings into view, or null.
+    /** @type {string | null} */
+    this.railSought = null;
     // Whether the Inbox's Handled today line is open on its rows.
     this.handledOpen = false;
-    const dock = this.view === "decisions" ? props()?.dock : undefined;
-    /** @type {Set<string>} */
-    this.dockRows = new Set(typeof dock === "string" ? [dock] : []);
-    /** @type {{ repository: string, handle: Handle } | null} */
-    this.dockFocus = typeof dock === "string" ? { repository: dock, handle: cx.focus_handle() } : null;
+    // Whether the Board's Coordinator controls are open, which lasts only for this opening; they start open where Close in
+    // Settings returns here, and their Project settings then takes the keyboard.
+    this.controlsOpen = this.view === "board" && props()?.controls === true;
+    /** @type {Handle | null} */
+    this.shortcutFocus = null;
     this.focusHandle = cx.focus_handle();
-    // The Tab trap of the Settings view and of Decisions: the view, its first control (the Decisions button in Settings,
-    // the Floor button in Decisions) and the end stop after its last. Settings alone has the Edit or Collapse control that
-    // a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
+    // The areas that scroll in Decisions, and the Lightbox's picture at 100%, each with a handle of its own, since a handle
+    // brings only a direct child of its area into view; `shown`, which `showTop` keeps for all but the rail and the merged
+    // rows: what the area showed when last drawn, null where it was not drawn; and, for the four that `scrollFrame` draws, the
+    // focus handle of the frame and the place of its marker, `at`.
+    const area = (/** @type {Handle} */ focus) => ({ scroll: ScrollHandle.new(), shown: null, focus, at: TOP });
+    const framed = () => area(cx.focus_handle());
+    /** @type {Record<string, { scroll: Handle, shown: string | null, focus: Handle, at: { x: number, y: number } }>} */
+    this.areas = { rail: area(null), reading: framed(), footer: area(null), proof: framed(), merged: area(null), diff: framed(), picture: framed() };
+    // The handles of the Decisions project select's control and list, made here so that the control is a Tab stop before
+    // its first press. Null in another view.
+    /** @type {{ trigger: Handle, list: Handle } | null} */
+    this.projectsFocus = this.view === "decisions" ? { trigger: cx.focus_handle(), list: cx.focus_handle() } : null;
+    // The Tab trap of the Settings view, Decisions and the Lightbox: the view, its first control (the Decisions button in
+    // Settings, the Floor button in Decisions, Fit in the Lightbox) and the end stop after its last. Settings
+    // alone has the Edit or Collapse control that a seat's press and Esc give the keyboard to, and the result a group's press ended with. Null in another view.
     const trapped = this.view === "settings";
-    const trap = trapped || this.view === "decisions";
+    const trap = trapped || this.view === "decisions" || this.view === "lightbox";
     this.settingsFocus = trapped ? cx.focus_handle() : null;
-    this.settingsFirst = trap ? cx.focus_handle() : null;
-    this.settingsEnd = trap ? cx.focus_handle() : null;
+    this.trapFirst = trap ? cx.focus_handle() : null;
+    this.trapEnd = trap ? cx.focus_handle() : null;
     this.seatReturn = trapped ? cx.focus_handle() : null;
     this.resultFocus = trapped ? cx.focus_handle() : null;
     // The add-ons button Esc and Cancel give the keyboard to, and the editor's toggles that opening it can. Each toggle keeps
@@ -1749,9 +1984,9 @@ export default class Queue extends View {
     this.addonFocus = { claude: toggleFocus(), codex: toggleFocus(), herdr: toggleFocus() };
     // Herdr gives an opened window no keyboard, so an overlay copy takes it, for Esc, and in Settings for Tab.
     if (this.overlay !== null) (this.settingsFocus ?? this.focusHandle).focus();
-    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's, the Settings view's and Decisions'
-    // own deeper contexts, run first. The paste shortcuts, which Herdr binds only to its terminals, run the panel's own
-    // paste. A reload binds them again, which changes nothing.
+    // Herdr moves focus on Tab by a binding no key handler hears; these, in the sheet's, the Settings view's, Decisions'
+    // and the Lightbox's own deeper contexts, run first. The paste shortcuts, which Herdr binds only to its terminals,
+    // run the panel's own paste. A reload binds them again, which changes nothing.
     cx.bind_keys([
       { keystroke: "ctrl-shift-v", action: PASTE, context: PANEL_CONTEXT },
       { keystroke: "shift-insert", action: PASTE, context: PANEL_CONTEXT },
@@ -1761,6 +1996,8 @@ export default class Queue extends View {
       { keystroke: "shift-tab", action: SETTINGS_PREV, context: SETTINGS_CONTEXT },
       { keystroke: "tab", action: DECISIONS_NEXT, context: DECISIONS_CONTEXT },
       { keystroke: "shift-tab", action: DECISIONS_PREV, context: DECISIONS_CONTEXT },
+      { keystroke: "tab", action: LIGHTBOX_NEXT, context: LIGHTBOX_CONTEXT },
+      { keystroke: "shift-tab", action: LIGHTBOX_PREV, context: LIGHTBOX_CONTEXT },
     ]);
     // Each opening's return handle is also its identity for delayed motion callbacks.
     this.sheetOpen = false;
@@ -1779,8 +2016,33 @@ export default class Queue extends View {
     this.sheetEntering = false;
     /** @type {string | null} */
     this.floorHovered = null;
-    // The width a merge report's screenshots are drawn at, as their column's last layout measured it; null until then.
+    // Whether the Merged today bar is open on its rows, which lasts only for this opening.
+    this.mergedOpen = false;
+    // The width of the Merged today bar's chip area, of a merge report's screenshots and of the Proof Viewer's content, as
+    // the last layout of each measured it; null until then.
+    /** @type {number | null} */
+    this.mergedWidth = null;
+    /** @type {number | null} */
     this.shotWidth = null;
+    /** @type {number | null} */
+    this.proofWidth = null;
+    // What the Proof Viewer shows of the card drawn: its tab, the chosen screenshot (null for the first) and the read of its
+    // test receipts and diff. Another card or version takes a new one, so a late reply lands in the old one and is dropped.
+    /** @type {Proof | null} */
+    this.proof = null;
+    // The screenshot press the keyboard goes back to once its Lightbox closes: its control's id, the handle made for it,
+    // whether the last draw held that control, whether that Lightbox is open still, and the watch of its close.
+    /** @type {{ id: string, handle: Handle, drawn: boolean, open: boolean, watch: { cancel(): void } } | null} */
+    this.shotReturn = null;
+    // The Lightbox's own state: the screenshots it was handed whose path is a stored copy, the one shown, whether it is
+    // fitted to the box, and that box as last measured. Only the Lightbox reads it; another view holds none.
+    /** @type {Lightbox} */
+    this.lightbox = /** @type {Lightbox} */ (/** @type {unknown} */ (null));
+    if (this.view === "lightbox") {
+      const { shots: handed, at } = props();
+      const shots = handed.filter((shot) => isStoredShot(shot.path));
+      this.lightbox = { shots, at: Math.max(0, shots.indexOf(handed[at])), fit: true, box: null };
+    }
     // A merge sheet's report: the count of report runs, so a reply to any but the latest is dropped, and what the latest
     // gave: `{ checking: true }` while it looks for the report the queue kept, `{ reading: true }` while the queue runs,
     // then `{ failure }`, the line saying why it failed, or `{ report }`, the document the queue kept or printed.
@@ -1850,16 +2112,14 @@ export default class Queue extends View {
     // The panel starts by loading the saved queue it finds and reads the tracker only for a review question, Refresh or
     // Retry. A view opening draws a clean read begun under 30 seconds ago, unless its props ask it to read fresh, and
     // otherwise reads the tracker; a read a press began as it loaded, running or ended, answers the opening too.
-    cx.spawn(async (cx) => {
+    // The Lightbox draws only what it was handed.
+    if (this.view !== "lightbox") cx.spawn(async (cx) => {
       await this.load();
+      if (this.controlsOpen) this.shortcutFocus = cx.focus_handle();
       cx.notify();
-      // Herdr refuses a focus during render, so the row's Project settings takes the keyboard here, once the read draws it,
-      // and the dock scrolls that row into view; otherwise the view keeps it.
-      const row = this.dockFocus !== null && this.state.kind === "read" ? dockRepositories(this.state.cache).indexOf(this.dockFocus.repository) : -1;
-      if (this.dockFocus !== null && row >= 0) {
-        this.dockFocus.handle.focus();
-        this.scroll.scroll_to_item(row);
-      }
+      // Herdr refuses a focus during render, so the open controls' Project settings takes the keyboard here, once the load
+      // ends; otherwise the view keeps it.
+      this.shortcutFocus?.focus();
       if (this.view === "settings") {
         if (!this.closed) this.readSettings(cx);
         return;
@@ -1885,6 +2145,8 @@ export default class Queue extends View {
     this.closed = true;
     for (const watch of this.watches) watch.cancel();
     this.minute?.cancel();
+    this.shotReturn?.watch.cancel();
+    if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
   }
 
   // A second request during a read runs after it, to observe a change the first request might have missed.
@@ -1895,12 +2157,13 @@ export default class Queue extends View {
     }
     this.menusReading = true;
     this.menusReadKey = menuReadKey(inbox, Array.isArray(reports) ? reports : []);
+    const began = Date.now();
     cx.spawn(async (cx) => {
       const { failure, stdout } = await this.run("menus", JSON.stringify(reports));
       const read = failure === null ? readMenusOutput(stdout) : { failure };
       this.menusFailure = read.failure ?? null;
       this.menus = read.menus ?? null;
-      this.syncItems(this.menus?.items ?? []);
+      this.syncItems(this.menus?.items ?? [], this.menus?.problems.length === 0, began);
       if (!this.closed) {
         const unread = (this.menus?.items ?? []).filter((item) => showsMerge(item) && item.answerable === true && !this.answeredAsk(item) && !this.askReads.has(item.askId));
         if (unread.length > 0) this.readFor(cx, unread);
@@ -2028,13 +2291,11 @@ export default class Queue extends View {
     );
     const read = await readTextFile(`${this.home}/fabraik-queue/queue.json`).then((text) => ({ text }), (error) => ({ error }));
     if (ticket !== this.loads) return this.loading;
-    const today = localDate();
-    for (const [key, date] of this.handled) if (date !== today) this.handled.delete(key);
     if (programs !== null) this.programs = programs;
     try {
       if (read.error !== undefined) throw read.error;
       const { text } = read;
-      if (text === null) { this.state = { kind: "absent" }; return; }
+      if (text === null) { this.showNoQueue({ kind: "absent" }); return; }
       let cache = JSON.parse(text);
       if (cache?.format !== CACHE_FORMAT || !Array.isArray(cache.problems) || !Array.isArray(cache.items)
         || !Array.isArray(cache.digestUnread) || !cache.digestUnread.every((path) => typeof path === "string")
@@ -2061,14 +2322,15 @@ export default class Queue extends View {
       if (repeated.size > 0) {
         cache = { ...cache, items, problems: [...cache.problems, ...[...repeated].map((key) => `${key} appears more than once in the read; only its first copy is drawn`)] };
       }
-      const before = this.state.kind === "read" ? this.state.cache.items : [];
-      // A read that drops the selected card selects the card now in its place, else the last.
-      if (this.view === "decisions") this.selected = this.selectedItem(before, cache.items)?.key ?? null;
-      if (this.view !== "panel") this.syncItems(cache.items);
+      const before = this.cachedItems();
+      this.keepPlace(() => {
+        if (!this.projectRows(cache).some(({ repository }) => repository === this.project)) this.project = null;
+        if (this.view !== "panel") this.syncItems(cache.items, problemTexts(cache).length === 0, readStart(cache) ?? Infinity);
+        this.state = { kind: "read", cache };
+      });
       const listed = new Set((Array.isArray(cache.boards) ? cache.boards : []).filter(isProject)
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
       for (const key of this.outcomes.keys()) if (!listed.has(key)) this.outcomes.delete(key);
-      this.state = { kind: "read", cache };
       // A Board write's line stays until a read lands begun after the write's end, or begun in its millisecond where that
       // read is this copy's own one the write asked for, or a later one.
       const began = readStart(cache);
@@ -2078,16 +2340,64 @@ export default class Queue extends View {
         this.takeKeyboardInSheet();
       }
     } catch (error) {
-      this.state = { kind: "unreadable", error: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
+      this.showNoQueue({ kind: "unreadable", error: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) });
     }
   }
 
-  // The items the view answers changed: the inbox's waiting menus, or another view's cache items. The read confirms a handled
-  // item by dropping it or changing its version; the mark has done its work then.
-  syncItems(items) {
+  // Keeps `state`, a read that left nothing to draw. The controls of the cards a read before it drew go with them.
+  showNoQueue(state) {
+    if (this.state.kind === "read") this.takeKeyboard();
+    this.state = state;
+  }
+
+  // The items the view answers changed: the inbox's waiting menus, or another view's cache items. A `clean` read, one with no
+  // problem, that began after an item was handled and no longer holds it at that version confirms it: its receipt stays for
+  // the day, and the same version coming back waits again. The inbox reads menus alone, so it confirms no other kind.
+  syncItems(items, clean, began) {
     this.syncDrafts(items);
+    if (!clean) return;
     const held = new Set(items.map(versioned));
-    for (const key of this.marks.keys()) if (!held.has(key)) this.marks.delete(key);
+    for (const [key, record] of this.stored(HANDLED).good) {
+      if (record.confirmed || held.has(key) || began < Date.parse(record.at) || (this.view === "panel" && record.item.category !== "menu")) continue;
+      this.store(HANDLED, key, { ...record, confirmed: true });
+    }
+  }
+
+  // The good records of `store`, those of this copy alone included, the keys of the malformed ones, and why the whole store
+  // cannot be read, or null.
+  stored(store) {
+    const { records, cause } = storeRead(store);
+    const entries = Object.entries(records);
+    return {
+      good: new Map([...entries.filter(([key, record]) => store.valid(key, record)), ...this.unstored[store.key]]),
+      bad: entries.filter(([key, record]) => !store.valid(key, record)).map(([key]) => key),
+      cause,
+    };
+  }
+
+  // Writes `record` beside the others, without its absent fields, which Herdr would keep as null, or keeps it in this copy
+  // where the store cannot be read, the key holds a malformed record or no later read could take this one.
+  store(store, key, record) {
+    const { records, cause } = storeRead(store);
+    if (cause !== null || !store.valid(key, record) || (Object.hasOwn(records, key) && !store.valid(key, records[key]))) {
+      this.unstored[store.key].set(key, record);
+    } else setShared(store.key, { ...records, [key]: JSON.parse(JSON.stringify(record)) });
+  }
+
+  unstore(store, key) {
+    this.unstored[store.key].delete(key);
+    const { records } = storeRead(store);
+    if (Object.hasOwn(records, key) && store.valid(key, records[key])) {
+      setShared(store.key, Object.fromEntries(Object.entries(records).filter(([held]) => held !== key)));
+    }
+  }
+
+  // The lines naming a store, or a record in one, that the panel cannot read, each wrapping within its list's width.
+  storeNotices(t, ...stores) {
+    return stores.flatMap((store) => {
+      const { bad, cause } = this.stored(store);
+      return [...(cause === null ? [] : [`${store.all}: ${cause}`]), ...bad.map((key) => `${store.one}: ${key}`)];
+    }).map((text) => problemLine(t, text).w_full().min_w(0));
   }
 
   // A draft whose key left the items is dropped; an answerable question that came back at another version starts a
@@ -2099,7 +2409,7 @@ export default class Queue extends View {
     for (const [key, [item, index]] of wanted) {
       if (this.drafts.has(key)) continue;
       if (item.category === "question" && stale.some((old) => old.startsWith(`${item.key}@`))) this.replaced.add(item.key);
-      this.drafts.set(key, this.newDraft(item, key, index));
+      this.drafts.set(key, this.newDraft(item, key, index, items));
     }
     for (const key of stale) {
       this.drafts.get(key).release();
@@ -2113,14 +2423,15 @@ export default class Queue extends View {
     for (const pick of this.picks) if (!unmade.has(pick)) this.picks.delete(pick);
   }
 
-  newDraft(item, key, index) {
+  newDraft(item, key, index, items) {
     const menu = item.category === "menu";
-    const placeholder = menu ? MENU_PLACEHOLDER : item.category === "merge" ? "Your answer: yes, what to change, or no" : `Your answer for ${folderName(item.repository)}`;
+    const placeholder = this.releasedBy(item, items) !== undefined ? NOTE_PLACEHOLDER : menu ? MENU_PLACEHOLDER : item.category === "merge" ? "Your answer: yes, what to change, or no" : `Your answer for ${folderName(item.repository)}`;
     const state = InputState.new({ placeholder });
     state.on("change", (_event, cx) => this.draftChanged(item, key, index, cx));
     state.on("submit", (_event, cx) => {
       if (!this.draftLive(item)) return;
-      if (menu) this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx);
+      if (this.releasedBy(item) !== undefined) this.requestChanges(item, cx);
+      else if (menu) this.sendMenu(item, this.menuEntries(item), isSimple(item) ? SEND_LABEL : MENU_SEND_ALL, cx);
       else this.send(item, cx);
     });
     state.on("focus", () => this.typing.set(key, { item, index }));
@@ -2706,6 +3017,7 @@ export default class Queue extends View {
   clear(cx) {
     if (this.clearing) return;
     this.clearing = true;
+    this.takeKeyboard();
     cx.spawn(async (cx) => {
       this.clearFailure = (await this.run("clear-digest")).failure;
       await this.load();
@@ -2719,22 +3031,28 @@ export default class Queue extends View {
   // and starts no refresh, since the next read confirms it; a made retro proposal instead keeps its
   // item open, its control giving way to the line saying so, and starts the refresh that reads the card it became; a sent
   // waiting menu answer reads the waiting menus again in the inbox and refreshes in a view; a written put-aside, accept or reject keeps
-  // the record the queue printed, which its Undo hands back, and an undo that succeeds takes the receipt away. The panel hands
-  // queue.mjs the item's key and never a path.
+  // the record the queue printed, which its Undo hands back, and an undo that succeeds takes the receipt away. A command that
+  // carried the owner's reply, typed or chosen, may repeat it as it fails, so its refusal is one of two fixed causes; one a
+  // Coordinator was to take also leaves a delivery failure, until it is sent or dismissed. The panel hands queue.mjs the
+  // item's key and never a path.
   press(item, label, args, receipt, cx) {
     if (this.running.has(item.key)) return;
     const [command, , action] = args;
     this.running.set(item.key, label);
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
+    this.takeKeyboard();
     cx.notify();
     cx.spawn(async (cx) => {
-      const { failure, stdout } = await this.run(...args);
+      const { code, failure, stdout } = await this.run(...args);
       this.running.delete(item.key);
-      if (failure !== null) this.failures.set(item.key, `${label} failed: ${failure}`);
+      const typed = command === "act" && action === "answer";
+      const cause = failure !== null && (typed || command === "answer-menu") ? (code === null ? ANSWER_NOT_RUN : ANSWER_REFUSED) : failure;
+      if (typed || (command === "answer-menu" && isCoordinatorMenu(item))) this.noteHandoff(item, cause);
+      if (cause !== null) this.failures.set(item.key, `${label} failed: ${cause}`);
       else if (command === "undo") this.unmark(item, cx);
       else if (command === "answer-menu") {
-        this.sent.add(item.askId);
+        this.keepPlace(() => this.sent.add(item.askId));
         if (this.view === "panel") this.readAsks(cx);
         else this.refresh(cx);
       } else if (action === "pick") {
@@ -2745,10 +3063,65 @@ export default class Queue extends View {
     });
   }
 
-  // A written receipt also holds its action and the record that action's Undo hands back, "" where the queue printed none.
+  // Keeps the delivery failure of an answer a Coordinator was to take, or, where `cause` is null since it was sent, drops it.
+  noteHandoff(item, cause) {
+    if (cause === null) this.unstore(FAILURES, item.key);
+    else {
+      this.store(FAILURES, item.key, { at: new Date().toISOString(), repository: item.repository, card: item.card, title: titleOf(item),
+        kind: "answer", cause, terminal: item.terminal });
+    }
+  }
+
+  // Turns Show me first off for the merge drawn, at its head and write-up, and answers the marker question drawn, where
+  // `item` is one. Its exit status and its last line say what is known of the marker and the job: told, or no question
+  // waiting, leaves a receipt; refused leaves the card open with the reason; any other end leaves a delivery failure. The
+  // queue is read again after each.
+  release(item, merge, written, cx) {
+    if (this.running.has(item.key)) return;
+    const key = `${merge.repository}#${merge.card}`;
+    const failureKey = `${key}:release`;
+    const question = item.category === "menu" ? item : undefined;
+    const args = ["show-first", key, "off", JSON.stringify(menuTerminalReports()), merge.head, merge.identity,
+      ...(question === undefined ? [] : [question.terminal, question.askId])];
+    this.running.set(item.key, RELEASE_LABEL);
+    this.failures.delete(item.key);
+    this.takeKeyboard();
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { code, failure, stdout } = await this.run(...args);
+      this.running.delete(item.key);
+      const wake = code === 0 ? stdout.trim().split("\n").at(-1) : "";
+      const receipt = wake.startsWith("wake: answered ") ? `Released at ${merge.head.slice(0, 7)}. Answer queued for the job`
+        : wake === "wake: none waiting" ? "Marker removed; no question of its job was waiting" : undefined;
+      if (receipt !== undefined) {
+        this.unstore(FAILURES, failureKey);
+        this.mark(item, receipt, false, cx, { action: "release", ...written });
+      } else if (code === 1 || code === 2) this.failures.set(item.key, `Approve & release failed: ${failure}`);
+      else {
+        const [notTold, leftOff, unfinished] = FAILURE_CAUSES.release;
+        this.store(FAILURES, failureKey, { at: new Date().toISOString(), repository: merge.repository, card: merge.card, title: merge.title,
+          kind: "release", cause: code === 6 ? notTold : code === 7 ? leftOff : unfinished, terminal: question?.terminal });
+      }
+      this.refresh(cx);
+      cx.notify();
+    });
+  }
+
+  // Sends the note as the typed answer to the marker question `item`, which leaves Show me first on.
+  requestChanges(item, cx) {
+    const text = this.drafts.get(menuDraftKey(item, 0)).value().trim();
+    if (text === "") {
+      this.failures.set(item.key, NOTE_MISSING);
+      cx.notify();
+      return;
+    }
+    this.sendMenu(item, [{ text }], CHANGES_LABEL, cx);
+  }
+
+  // A written receipt also holds its action and the record that action's Undo hands back, "" where the queue printed none; a
+  // Show me first card's holds its `fence`. A `local` one is its own press, which runs no command.
   mark(item, receipt, local, cx, written = {}) {
-    this.marks.set(versioned(item), { receipt, local, ...written });
-    this.handled.set(versioned(item), localDate());
+    this.keepPlace(() => this.store(HANDLED, versioned(item), { at: new Date().toISOString(), receipt, local, ...written, item: receiptItem(item, this.cardTitle(item)), confirmed: false }));
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
     if (this.boardReturn?.key === item.key) {
@@ -2760,8 +3133,7 @@ export default class Queue extends View {
   }
 
   unmark(item, cx) {
-    this.marks.delete(versioned(item));
-    this.handled.delete(versioned(item));
+    this.keepPlace(() => this.unstore(HANDLED, versioned(item)));
     this.keepFocusInSheet(item);
     cx.notify();
   }
@@ -3065,10 +3437,9 @@ export default class Queue extends View {
     });
   }
 
-  // Moves focus one step inside the trap of the sheet (`first` its Close) or the Settings view (`first` its Decisions button),
-  // `container` the trap itself. The end stop after its last control marks the place past it, whatever the trap draws, so a
-  // step onto it goes on to `first`, and a step back from `first` or the trap itself starts from it; Herdr's own order
-  // takes every other step.
+  // Moves focus one step inside the trap of the sheet (`first` its Close) or of a view `tabIn` serves, `container` the trap
+  // itself. The end stop after its last control marks the place past it, whatever the trap draws, so a step onto it goes on
+  // to `first`, and a step back from `first` or the trap itself starts from it; Herdr's own order takes every other step.
   moveInTrap(backward, { container, first, end }) {
     if (backward) {
       if (first.is_focused() || container.is_focused()) end.focus();
@@ -3081,29 +3452,93 @@ export default class Queue extends View {
     if (end.is_focused()) first.focus();
   }
 
-  // A press of Tab or Shift+Tab in the Settings view or Decisions: moves inside the trap, then dispatches the reveal, which
-  // the row holding the keyboard handles by scrolling itself into view, and stops the press there.
+  // A press of Tab or Shift+Tab in the Settings view, Decisions or the Lightbox: moves inside the trap, then dispatches the
+  // reveal, which in Settings and Decisions the part of a scroll area holding the keyboard handles by scrolling itself into
+  // view, and stops the press there.
   tabIn(backward, cx) {
     const settings = this.view === "settings";
-    this.moveInTrap(backward, { container: settings ? this.settingsFocus : this.focusHandle, first: this.settingsFirst, end: this.settingsEnd });
+    this.moveInTrap(backward, { container: settings ? this.settingsFocus : this.focusHandle, first: this.trapFirst, end: this.trapEnd });
     // @ts-expect-error Herdr's window global has dispatch_action, which the DOM Window type lacks
     window.dispatch_action(REVEAL);
     cx.stop_propagation();
   }
 
-  // The reveal handler of the row at `index` of the scroll area the view's handle tracks.
-  revealRow(index) {
+  // `element` as the holder of this view's Tab trap: its key context, whose bindings dispatch `next` and `prev`. It ends the
+  // reveal no row handles.
+  trapsTab(element, context, next, prev) {
+    return element.key_context(context).on_action(REVEAL, () => {})
+      .on_action(next, (_action, cx) => this.tabIn(false, cx)).on_action(prev, (_action, cx) => this.tabIn(true, cx));
+  }
+
+  // The end stop of this view's Tab trap, drawn after its last control.
+  trapStop(id) {
+    return div().id(id).track_focus(this.trapEnd).tab_stop(true);
+  }
+
+  // The reveal handler of the row at `index` of the scroll area the handle `scroll` tracks.
+  revealRow(scroll, index) {
     return (_action, cx) => {
-      this.scroll.scroll_to_item(index);
+      scroll.scroll_to_item(index);
       cx.notify();
     };
   }
 
-  // Closes this copy's overlay, or, in Settings opened from a dock row, replaces it with Decisions, whose dock opens that
-  // row; the one keyed overlay is replaced in place, so nothing is closed. The keyboard stays with Herdr, which refuses a
-  // focus during render, and Decisions gives it to the row's Project settings as it starts.
+  // `area` drawn as the Decisions area `name` over its `parts`, each `[key, part, apart]`: a key named for what the part
+  // holds, since Herdr drops the keyboard from an element whose id changes, and what sets it apart from the part before,
+  // if anything does beyond the area's gap.
+  scrollArea(area, name, parts) {
+    const { scroll } = this.areas[name];
+    return area.track_scroll(scroll).children(parts.map(([key, part, apart], index) => div().id(`fabraik-queue-${name}-part:${key}`)
+      .w_full().flex_none().when(index > 0 && apart !== undefined, apart).on_action(REVEAL, this.revealRow(scroll, index)).child(part)));
+  }
+
+  // `area`, the text that scrolls by the handle of the area `name` and holds `count` children, in a frame that is a Tab stop
+  // named `label`. Herdr cannot scroll by an amount, so the frame's keys place a marker, the text's last child, at the edge
+  // the view should reach and scroll to it; Left and Right are taken only where the text also scrolls `sideways`. The frame
+  // holds the outline, since one on the text would scroll away with it. `shown` is what `showTop` is told once the draw ends:
+  // where it is another thing than when last drawn, the marker is at the top from this draw on.
+  scrollFrame(t, name, { label, shown, count, sideways = false }, area) {
+    const text = this.areas[name];
+    const { scroll, focus } = text;
+    const at = text.shown === shown ? text.at : TOP;
+    // Where the marker goes for a move of `step` along one axis: the last pixel to come into view forward, the first back.
+    const edge = (offset, view, content, step) => (step > 0 ? Math.min(offset + view + step, content) - 1 : Math.max(offset + step, 0));
+    const onKey = ({ key, modifiers }, cx) => {
+      if (!focus.is_focused() || modifiers.control || modifiers.alt || modifiers.platform || modifiers.shift) return;
+      const [offset, view, content] = [scroll.offset(), scroll.viewport_size(), scroll.content_size()];
+      const page = view.height * 0.9;
+      const down = { pagedown: page, pageup: -page, down: 40, up: -40, end: Infinity, home: -Infinity }[key];
+      const across = sideways ? { right: 40, left: -40 }[key] : undefined;
+      if (down !== undefined) text.at = { x: offset.x, y: edge(offset.y, view.height, content.height, down) };
+      else if (across !== undefined) text.at = { x: edge(offset.x, view.width, content.width, across), y: offset.y };
+      else return;
+      scroll.scroll_to_item(count);
+      cx.stop_propagation();
+      cx.notify();
+    };
+    return v_flex().id(`fabraik-queue-frame-${name}`).w_full().flex_1().min_h(0).role("region").accessibility_label(label)
+      .track_focus(focus).tab_stop(true).border_1().border_color(t.canvas).focus((s) => s.border_color(t.foreground)).on_key_down(onKey)
+      .child(area.relative().child(div().absolute().left(at.x).top(at.y).w(1).h(1)));
+  }
+
+  // Asks for the top of the area `name` where it shows another thing than when last drawn, since its handle keeps its place
+  // from one to the next, and puts its marker back there; `shown` is null where the area is not drawn. Called once its
+  // content is built, so that a draw that fails changes nothing.
+  showTop(name, shown) {
+    const area = this.areas[name];
+    if (area.shown === shown) return;
+    area.shown = shown;
+    area.at = TOP;
+    if (shown !== null) area.scroll.scroll_to_item(0);
+  }
+
+  // Closes this copy's overlay, or, in Settings opened from a Board, replaces it with that Board, its Coordinator controls
+  // open; the one keyed overlay is replaced in place, so nothing is closed. The keyboard stays with Herdr, which refuses a
+  // focus during render, and the Board gives it to Project settings once it loads.
+  // A Lightbox marks its close for the copy that opened it.
   closeView() {
-    if (this.returnsToDecisions()) openView("decisions", undefined, { dock: this.repository });
+    if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
+    if (this.returnsToBoard()) openView("board", this.repository, { controls: true });
     else closeOverlay(this.overlay);
   }
 
@@ -3112,9 +3547,9 @@ export default class Queue extends View {
     run("layout.hide", { id: "panel" });
   }
 
-  // Whether Close and Esc return to Decisions: this copy is Settings that a dock row's Project settings opened.
-  returnsToDecisions() {
-    return this.view === "settings" && props()?.from === "decisions";
+  // Whether Close and Esc return to the Board: this copy is Settings that a Board's Project settings opened.
+  returnsToBoard() {
+    return this.view === "settings" && props()?.from === "board";
   }
 
   // A press that replaces the control holding the keyboard, an answer drawing its receipt or Undo, leaves Esc and Tab
@@ -3136,6 +3571,14 @@ export default class Queue extends View {
   // the keyboard as its press starts.
   takeKeyboardInSettings() {
     this.settingsFocus.focus();
+  }
+
+  // Gives the Decisions view the keyboard as a press starts that disables or removes its own control, where the shown card
+  // gives way to another or to a new version, and where a read leaves nothing to draw: Herdr would hand it to the terminal
+  // behind the overlay, which would take what the owner types next. An open sheet, Lightbox or project list keeps it.
+  takeKeyboard() {
+    if (this.view !== "decisions" || this.sheetOpen || this.shotReturn?.open || this.projectsOpen) return;
+    this.focusHandle.focus();
   }
 
   // The versioned keys of the queue items of the card the sheet shows.
@@ -3195,10 +3638,19 @@ export default class Queue extends View {
   // Esc ends a drag, closes the sheet, is consumed during its exit, in Settings collapses the open seat, giving the keyboard to
   // its Edit, or closes the add-ons editor, giving the keyboard to its button (the view while a write runs), or closes this
   // copy's overlay, or returns to
-  // Decisions where a dock row's Project settings opened it, or hides the panel, whose drafts Herdr keeps. In Decisions c clears the digest, and j selects the next
-  // waiting card and k the one before, stopping at each end, with no modifier held; none of them acts while an input holds
-  // the keyboard, where it is typed text, or while the sheet is open, which keeps every key from the view beneath.
+  // the Board whose Project settings opened it, or hides the panel, whose drafts Herdr keeps. In Decisions c clears the digest, and j selects the next
+  // card of the rail and k the one before, stopping at each end, with no modifier held; none of them acts while an input holds
+  // the keyboard, where it is typed text, while the project list is open, or while the sheet is open, which keeps every key
+  // from the view beneath. The Lightbox has its own keys: Esc, which goes no further, and left and right.
+  // A text or picture that scrolls takes its own keys first, in `scrollFrame`.
   keyDown({ key, modifiers }, cx) {
+    if (this.view === "lightbox") {
+      if (key === "escape") {
+        cx.stop_propagation();
+        this.closeView();
+      } else if (key === "left" || key === "right") this.stepShot(key === "left" ? -1 : 1, cx);
+      return;
+    }
     if (key === "escape") {
       if (this.drag !== null) this.endDrag(cx);
       else if (this.sheetOpen) this.closeSheet(cx);
@@ -3210,32 +3662,116 @@ export default class Queue extends View {
       return;
     }
     if (this.view !== "decisions" || this.state.kind !== "read") return;
-    if (this.sheetOpen || modifiers.control || modifiers.alt || modifiers.platform || this.typing.size > 0) return;
+    if (this.sheetOpen || this.projectsOpen || modifiers.control || modifiers.alt || modifiers.platform || this.typing.size > 0) return;
     if (key === "c" && digestOf(this.state.cache).length > 0) this.clear(cx);
     if ((key === "j" || key === "k") && !modifiers.shift) this.step(key === "j" ? 1 : -1, cx);
   }
 
-  // Selects the waiting card `by` places along the rail from the selected one, stopping at each end.
+  // The open question that stands for `merge` among `items`: its job's marker, deliver or approval question, while it can be
+  // answered here and has not been. A merge gives up its place and its controls to that question alone.
+  askFor(merge, items = this.cachedItems()) {
+    return merge.category !== "merge" ? undefined : items.find((item) => standsForMerge(item)
+      && item.repository === merge.repository && Number(item.card) === merge.card && !this.answeredAsk(item));
+  }
+
+  // The title of an item's card and receipt: its merge's for a question that stands for its card's merge or did until it was
+  // answered, while the read holds that merge, else its own. An undelivered question whose session has gone stands for none.
+  cardTitle(item) {
+    const stands = standsForMerge(item) || (asksAboutMerge(item) && item.delivery !== "undelivered" && this.answeredAsk(item));
+    return (stands ? mergeOf(this.cachedItems(), item)?.title : undefined) ?? titleOf(item);
+  }
+
+  // The items of `items` that wait on the owner here, each card once, which Decisions, the Inbox and the header draw and
+  // count. Every other item of a waiting kind is handled, parked, put aside with its card, or a merge its own question
+  // stands for.
+  waitingItems(items) {
+    return items.filter((item) => !isParked(item) && this.isOpen(item, items));
+  }
+
+  // The items another computer holds, which no count includes.
+  parkedItems(items) {
+    return items.filter((item) => isParked(item) && this.isOpen(item, items));
+  }
+
+  isOpen(item, items) {
+    return WAITING.includes(item.category) && !this.answeredAsk(item) && this.askFor(item, items) === undefined && !this.isAside(item, items);
+  }
+
+  // Whether the owner handled the card of `item`, a merge or a question that stands for one, in either form: a record's fence
+  // holds for its merge and no fresh question is asked, or its merge's own question is put aside. A put-aside's fence holds
+  // through every read; a release's only until a read confirms it.
+  isAside(item, items) {
+    const asks = standsForMerge(item);
+    const merge = item.category === "merge" ? item : asks ? mergeOf(items, item) : undefined;
+    if (merge === undefined) return false;
+    if (!asks && items.some((ask) => standsForMerge(ask) && mergeOf(items, ask) === merge && this.markOf(ask)?.local === true)) return true;
+    return [...this.stored(HANDLED).good.values()].some((record) => this.fenceHolds(record, items)
+      && mergeOf(items, record.item) === merge && !(asks && isFresh(record, item)));
+  }
+
+  fenceHolds(record, items) {
+    return (record.local || !record.confirmed) && isFenced(record, mergeOf(items, record.item));
+  }
+
+  inProject(item) {
+    return this.project === null || item.repository === this.project;
+  }
+
+  // The rail's cards under the project filter, in drawn order: the waiting ones, then the parked ones.
+  railCards(items) {
+    return [railOrder(this.waitingItems(items)), this.parkedItems(items)].map((cards) => cards.filter((item) => this.inProject(item)));
+  }
+
+  // Selects the card `by` places along the rail from the selected one, stopping at each end. The handled cards have none.
   step(by, cx) {
+    if (this.handledListed) return;
     const { items } = this.state.cache;
-    const waiting = railOrder(items).filter((item) => this.handledMark(item) === undefined);
-    const next = waiting[Math.min(Math.max(waiting.indexOf(this.selectedItem(items)) + by, 0), waiting.length - 1)];
+    const cards = this.railCards(items).flat();
+    const shown = this.selectedItem(items);
+    const next = cards[Math.min(Math.max(cards.indexOf(shown) + by, 0), cards.length - 1)];
     if (next === undefined) return;
+    if (next !== shown) this.takeKeyboard();
     this.selected = next.key;
+    this.railSought = next.key;
     cx.notify();
   }
 
-  // The card the Decisions view selects among `items`: the one `this.selected` names while it is still open in `next`, a
-  // read about to replace `items`; else the open card at its rail position, counting the open cards before it, else the
-  // last; the first open card where none is named. A card is open once `next` holds it and no handled mark covers it.
-  selectedItem(items, next = items) {
-    const kept = new Set(next.map((item) => item.key));
-    const open = (item) => kept.has(item.key) && this.handledMark(item) === undefined;
-    const order = railOrder(items);
+  // The card the Decisions view selects among `items`: the one `this.selected` names while the rail holds it; else, as under
+  // another project's filter, the waiting card at its rail position, counting the waiting cards before it, else the last; the
+  // first waiting card where none is named. A parked card is selected only by name.
+  selectedItem(items) {
+    const [waiting, parked] = this.railCards(items);
+    const named = [...waiting, ...parked].find((item) => item.key === this.selected);
+    if (named !== undefined) return named;
+    const open = this.waitingItems(items);
+    const counted = items.filter((item) => item.key === this.selected || open.includes(item));
+    const order = [...railOrder(counted.filter((item) => !isParked(item))), ...counted.filter(isParked)];
     const at = order.findIndex((item) => item.key === this.selected);
-    const opened = railOrder(next).filter((item) => this.handledMark(item) === undefined);
-    if (at !== -1 && open(order[at])) return order[at];
-    return opened[at === -1 ? 0 : order.slice(0, at).filter(open).length] ?? opened.at(-1);
+    return waiting[at === -1 ? 0 : order.slice(0, at).filter((item) => waiting.includes(item)).length] ?? waiting.at(-1);
+  }
+
+  // Runs `change`, which may take the shown Decisions card from the rail. That card stays selected while the rail holds it;
+  // else the waiting card the rail then draws in its place is, or the last, as for a parked one, and the view takes the
+  // keyboard, since the shown card's controls go with it. It takes it too where the card stays at a new version, its own or
+  // that of the merge whose proof it draws: the proof starts again, and the note box and the release go with their version.
+  keepPlace(change) {
+    if (this.view !== "decisions") {
+      change();
+      return;
+    }
+    const before = this.cachedItems();
+    const shown = this.selectedItem(before);
+    const place = this.railCards(before)[0].indexOf(shown);
+    const was = shown === undefined ? undefined : this.drawnVersion(shown);
+    change();
+    const items = this.cachedItems();
+    const [waiting, parked] = this.railCards(items);
+    if (shown === undefined) this.selected = this.selectedItem(items)?.key ?? null;
+    else {
+      const kept = [...waiting, ...parked].find((item) => item.key === shown.key);
+      this.selected = (kept ?? waiting[place] ?? waiting.at(-1))?.key ?? null;
+      if (kept === undefined || this.drawnVersion(kept) !== was) this.takeKeyboard();
+    }
   }
 
   // Whether the Decisions view's own controls lie beneath the open sheet, which holds none of them, so that each takes no
@@ -3255,11 +3791,11 @@ export default class Queue extends View {
   }
 
   // The item's response button, drawn by `build`: the pressed one reads "Working", and every one is off while a command of
-  // the item runs.
-  response(t, item, name, label, onClick, solid = false, off = false, build = solid ? solidButton : controlButton) {
+  // the item runs. An outlined one rests in `muted` in the Decisions view and in `border` elsewhere.
+  response(t, item, name, label, onClick, solid = false, off = false, build = /** @type {typeof controlButton} */ (solid ? solidButton : controlButton)) {
     const running = this.running.get(item.key);
     return build(t, `fabraik-queue-${name}-${item.key}`, running === label ? "Working" : label, onClick,
-      running !== undefined || off);
+      running !== undefined || off, this.view === "decisions" ? t.muted : t.border);
   }
 
   // The answer box with its send control at the box's height: off while the box is empty or a command of the item runs.
@@ -3298,7 +3834,7 @@ export default class Queue extends View {
   // that read runs, or why it shows none; a permission prompt its tool and command, and where the call is not shown whole
   // a line saying so; a plan as Markdown; a single question's text with its options' descriptions (a menu with several
   // questions draws them with its answers).
-  menuDetail(item, t) {
+  menuDetail(item, t, fromSheet = false) {
     if (showsMerge(item)) {
       const state = this.reviewRead(item);
       if (state === "reading") {
@@ -3313,7 +3849,7 @@ export default class Queue extends View {
       const none = `No decision card is shown here for card ${item.card}`;
       if (item.repository === undefined) return [mutedLine(t, `${none}: its project could not be read: ${item.repositoryUnread}`)];
       const merge = this.savedMerge(item);
-      if (merge) return this.itemDetail(merge, t);
+      if (merge) return this.itemDetail(merge, t, fromSheet);
       const cache = this.state.kind === "read" ? this.state.cache : undefined;
       const board = Array.isArray(cache?.boards) ? cache.boards.find((found) => found?.repository === item.repository) : undefined;
       // A raw failure line is left out, since the line before it already gives the cause.
@@ -3338,21 +3874,20 @@ export default class Queue extends View {
     return [div().child(q.question), ...q.options.filter((option) => option.description).map((option) => mutedLine(t, `${option.label}: ${option.description}`))];
   }
 
-  itemDetail(item, t) {
-    if (item.category === "menu") return this.menuDetail(item, t);
+  itemDetail(item, t, fromSheet = false) {
+    if (item.category === "menu") return this.menuDetail(item, t, fromSheet);
     if (item.category === "merge") {
       if (item.missing) return [problemLine(t, `Proof missing: ${item.missing.fact}. ${item.missing.next}`)];
       return [
-        ...(item.reason ? [mutedLine(t, item.reason)] : []),
+        ...(textOf(item.reason) ? [mutedLine(t, item.reason)] : []),
         ...(item.decisionCard ? [TextView.markdown(`queue-card-${item.key}`, item.decisionCard)] : []),
-        ...(item.visual === "none"
-          ? [mutedLine(t, "No visual change")]
-          : item.screenshots.map((path) => image(path).w_full().max_h(SHOT_MAX_HEIGHT))),
+        ...(item.visual === "none" ? [mutedLine(t, "No visual change")] : shotsOf(item).map((_shot, at, shots) =>
+          this.enlargeShot(t, `fabraik-queue-shot:${item.key}:${at}`, shots, at, fromSheet, (picture) => picture.w_full().max_h(SHOT_MAX_HEIGHT)))),
       ];
     }
     if (item.category === "question") return [div().child(item.question)];
     return [
-      ...(item.reason ? [mutedLine(t, item.reason)] : []),
+      ...(textOf(item.reason) ? [mutedLine(t, item.reason)] : []),
       ...(isRetro(item) ? retroDetail(t, item) : item.scope ? [TextView.markdown(`queue-scope-${item.key}`, item.scope)] : []),
     ];
   }
@@ -3380,22 +3915,25 @@ export default class Queue extends View {
   // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
   // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
   // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
-  // above the same controls and no Dismiss. An approving choice the queue cannot record is drawn off, is never the solid or
+  // above the same controls and no Dismiss. In Decisions a marker question asked alone, its merge saved, has its merge's
+  // release footer instead, and one asked with others adds Put aside. An approving choice the queue cannot record is drawn off, is never the solid or
   // preferred one and promotes no other, and its cause is the first line.
   menuResponses(item, t, local, fromSheet) {
     const session = menuSession(item);
     if (item.delivery === "undelivered") {
       const words = item.words === undefined ? "" : ` Your answer: ${item.words}.`;
       const problem = problemLine(t, `Not delivered: ${item.cause}.${words} Answer in the ${session}'s tab or send again.`);
-      if (!item.answerable) return { lines: [problem], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
-      const { lines, buttons, tiles } = this.menuResponses({ ...item, delivery: undefined }, t, local, fromSheet);
-      return { lines: [problem, ...lines], buttons, ...(tiles && { tiles }) };
+      if (!item.answerable) return { lines: [["undelivered", problem]], buttons: [local("dismiss", "Dismiss", RECEIPTS.dismissed)] };
+      const again = this.menuResponses({ ...item, delivery: undefined }, t, local, fromSheet);
+      return { ...again, lines: [["undelivered", problem], ...again.lines] };
     }
-    if (HELD_RECEIPTS.has(item.delivery)) return { lines: [mutedLine(t, HELD_RECEIPTS.get(item.delivery))], buttons: [] };
+    if (HELD_RECEIPTS.has(item.delivery)) return { lines: [["sent", mutedLine(t, HELD_RECEIPTS.get(item.delivery))]], buttons: [] };
     if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
-      return { lines: [mutedLine(t, sentReceipt(item))], buttons: [] };
+      return { lines: [["sent", mutedLine(t, sentReceipt(item))]], buttons: [] };
     }
     if (!item.answerable) return { lines: [], buttons: [] };
+    const released = this.releasedBy(item);
+    if (released !== undefined) return this.releaseResponses(item, released, t);
     const form = menuForm(item);
     const preferred = isCoordinatorMenu(item) || isHeldMenu(item) ? undefined
       : form[0].options.find((option) => APPROVING.includes(option.label) && unrecordable(item, option.label) === undefined);
@@ -3403,7 +3941,7 @@ export default class Queue extends View {
       ? undefined : (preferred ?? form[0].options[0]).label;
     const recipient = menuRecipient(item);
     const refusals = [...new Set(form.flatMap((q) => q.options.map((option) => unrecordable(item, option.label))).filter((cause) => cause !== undefined))]
-      .map((cause) => mutedLine(t, `${CANNOT_RECORD}${cause}`));
+      .map((cause) => [`unrecordable:${cause}`, mutedLine(t, `${CANNOT_RECORD}${cause}`)]);
     const choice = ({ label }, index) => {
       const off = unrecordable(item, label) !== undefined;
       return this.response(t, item, `choice-${index}`, label,
@@ -3414,7 +3952,7 @@ export default class Queue extends View {
       if (!askedAbout(merge, item)) {
         const why = item.versionUnread !== undefined ? `${MENU_VERSION_UNREAD}: ${item.versionUnread}` : merge ? MENU_OTHER_VERSION : undefined;
         return {
-          lines: [...refusals, ...(why === undefined ? [] : [mutedLine(t, why)])],
+          lines: [...refusals, ...(why === undefined ? [] : [["version", mutedLine(t, why)]])],
           buttons: [
             ...(isSimple(item) ? form[0].options.flatMap((option, index) => (option.label === DELIVER_APPROVE ? [] : [choice(option, index)])) : []),
             ...this.readInDecisions(t, item),
@@ -3428,15 +3966,18 @@ export default class Queue extends View {
       const complete = this.menuEntries(item).every((entry) => Object.keys(entry).length > 0);
       const send = this.response(t, item, "send", MENU_SEND_ALL,
         this.itemAction(fromSheet, (_event, cx) => this.sendMenu(item, this.menuEntries(item), MENU_SEND_ALL, cx)), true, !complete);
+      const asideToo = this.view === "decisions" && isMarkerQuestion(item);
       return {
-        lines: [...refusals, ...form.map((q, index) => this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet))],
-        buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading],
+        lines: [...refusals, ...form.map((q, index) => [`question:${index}`, this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)]),
+          ...(asideToo ? [["release", mutedLine(t, RELEASE_AT_BOARD)]] : [])],
+        buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading,
+          ...(asideToo ? [this.asideButton(t, item, this.fenceOf(item, shown))] : [])],
       };
     }
     const label = `Other answer for ${recipient}`;
-    if (this.view !== "panel") return { lines: [...refusals, div().child(label), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))], buttons: form[0].options.map(choice) };
+    if (this.view !== "panel") return { lines: [...refusals, ["label", div().child(label)], ["answer", this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))]], buttons: form[0].options.map(choice) };
     // The Inbox draws a single question's choices as tiles in the card's body, and its visible label muted.
-    const lines = [...refusals, mutedLine(t, label).text_size(11.5), this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))];
+    const lines = [...refusals, ["label", mutedLine(t, label).text_size(11.5)], ["answer", this.answerBox(t, item, label, fromSheet, menuDraftKey(item, 0))]];
     if (item.kind !== "question" || isDeliver(item)) return { lines, buttons: form[0].options.map(choice) };
     return { lines, buttons: reading, tiles: form[0].options.map((option, index) => this.optionTile(t, item, index, option, option.label === approving)) };
   }
@@ -3482,7 +4023,69 @@ export default class Queue extends View {
       .child(this.answerInput(t, key, isCoordinatorMenu(item) || isHeldMenu(item) ? `${label} for ${menuRecipient(item)}` : label, fromSheet));
   }
 
-  // The lines and buttons that answer an item; the solid button is its main answer and comes first.
+  // The merge whose Show me first the Decisions footer of `item` releases: an In review merge itself, or the saved merge of
+  // its job's marker question, where that is asked alone and can be answered here; none in any other view.
+  releasedBy(item, items = this.cachedItems()) {
+    if (this.view !== "decisions") return undefined;
+    if (item.category === "merge") return item.column === "In review" ? item : undefined;
+    return isMarkerQuestion(item) && isSimple(item) && item.answerable === true ? mergeOf(items, item) : undefined;
+  }
+
+  // The line saying why the version drawn cannot be released, or null where it can.
+  releaseOff(item, merge, t) {
+    const line = (text) => mutedLine(t, text).text_size(11);
+    if (!isComplete(merge)) return line(`Release needs the saved proof of this version: ${merge.missing?.fact ?? "the saved queue does not name it"}`);
+    if (!isText(merge.decisionCard) || merge.decisionCard.trim() === "") return line("Release needs the saved proof of this version: its decision card is empty");
+    if (item.versionUnread !== undefined) return line(`The version this question asks about was not read: ${item.versionUnread}`);
+    if (item.category === "menu" && item.version !== undefined && !askedAbout(merge, item)) {
+      return item.version.head === merge.head ? line(MENU_OTHER_VERSION)
+        : commitLine(t, [["The proof shown is commit ", merge.head], [" The job asked about ", item.version.head]]);
+    }
+    const board = this.boardOf(merge.repository);
+    if (board === undefined) return line(NO_BOARD);
+    return board.releases === true ? null : line(RELEASE_OLD_READER);
+  }
+
+  // What a put-aside of the Show me first card `item`, its merge drawn as `merge`, keeps of it: its version and when its
+  // question was asked, else when its read began. Nothing where its merge has no complete proof.
+  fenceOf(item, merge) {
+    if (!isComplete(merge)) return {};
+    const asked = item.category === "menu" && askTimeReadable(item.askedAt) ? item.askedAt : readStart(this.state.cache) ?? undefined;
+    return { fence: { head: merge.head, identity: merge.identity, ...(asked !== undefined && { asked }) } };
+  }
+
+  asideButton(t, item, written) {
+    return this.response(t, item, "aside", "Put aside", this.itemAction(false, (_event, cx) => this.mark(item, RECEIPTS.aside, true, cx, written)),
+      false, false, releaseButton(t.foreground));
+  }
+
+  // The Decisions footer of a Show me first card, `item` the form of it drawn and `merge` its merge: the line saying what a
+  // release is bound to, or why it is off, then the three controls, then the note that Request changes sends, which has no
+  // Send of its own. The controls hold the version and the question drawn, so a read landing before the press changes
+  // nothing it sends.
+  releaseResponses(item, merge, t) {
+    const asks = item.category === "menu";
+    const off = this.releaseOff(item, merge, t);
+    const written = this.fenceOf(item, merge);
+    return {
+      lines: [
+        ["release", off ?? commitLine(t, [["Releases only if the job is still at ", merge.head], [" Later repairs merge without asking again."]])],
+        ...(asks ? [] : [["no-note", mutedLine(t, NO_NOTE_LINE).text_size(11)]]),
+      ],
+      buttons: [
+        this.response(t, item, "release", RELEASE_LABEL, this.itemAction(false, (_event, cx) => this.release(item, merge, written, cx)),
+          false, off !== null, releaseButton(t.accent_foreground, true)),
+        this.response(t, item, "changes", CHANGES_LABEL, this.itemAction(false, (_event, cx) => this.requestChanges(item, cx)),
+          false, !asks, releaseButton(ink(t, t.blocked))),
+        this.asideButton(t, item, written),
+      ],
+      tail: asks ? [["note", v_flex().w_full().gap(4).child(div().text_size(12).child(NOTE_LABEL))
+        .child(h_flex().w_full().child(this.answerInput(t, menuDraftKey(item, 0), NOTE_LABEL, false).min_h(30).bg(t.canvas)))]] : [],
+    };
+  }
+
+  // The lines and buttons that answer an item, and what follows its buttons; the solid button is its main answer and comes
+  // first. Each line, and what follows, is a part `[role, element]`, its role distinct within the item.
   responses(item, t, fromSheet = false) {
     const local = (name, label, receipt, solid = false) => this.response(t, item, name, label,
       this.itemAction(fromSheet, (_event, cx) => this.mark(item, receipt, true, cx)), solid);
@@ -3490,31 +4093,33 @@ export default class Queue extends View {
       this.itemAction(fromSheet, (_event, cx) => this.press(item, label, args, receipt, cx)), solid);
     const act = (action) => ["act", item.key, action, item.version];
     if (item.category === "menu") return this.menuResponses(item, t, local, fromSheet);
-    if (item.category === "merge" && hasMenu(this.state.cache.items, item)) return { lines: [mutedLine(t, MERGE_AT_MENU)], buttons: [] };
+    if (this.askFor(item) !== undefined) return { lines: [["merge-at-menu", mutedLine(t, MERGE_AT_MENU)]], buttons: [] };
+    const released = this.releasedBy(item);
+    if (released !== undefined) return this.releaseResponses(item, released, t);
     if (item.category === "merge" && item.column === "In review") {
-      return { lines: [mutedLine(t, item.missing === undefined ? SHOW_FIRST_AT_BOARD : UNREAD_VERSION_LINE)], buttons: [] };
+      return { lines: [["release", mutedLine(t, item.missing === undefined ? SHOW_FIRST_AT_BOARD : UNREAD_VERSION_LINE)]], buttons: [] };
     }
     if (item.category === "merge") {
       const lines = item.missing === undefined
-        ? [this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet), mutedLine(t, CARRY_LINE)]
-        : [mutedLine(t, UNREAD_VERSION_LINE)];
+        ? [["answer", this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)], ["carry", mutedLine(t, CARRY_LINE)]]
+        : [["version", mutedLine(t, UNREAD_VERSION_LINE)]];
       return { lines, buttons: [written("park", "Put aside", act("park"), RECEIPTS.park)] };
     }
     if (item.category === "question" && item.answerable) {
       return {
-        lines: [...(this.replaced.has(item.key) ? [mutedLine(t, REPLACED_LINE)] : []), this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)],
+        lines: [...(this.replaced.has(item.key) ? [["replaced", mutedLine(t, REPLACED_LINE)]] : []), ["answer", this.answerBox(t, item, `Answer to card ${item.card}`, fromSheet)]],
         buttons: [],
       };
     }
-    if (item.category === "question") return { lines: [mutedLine(t, heldLine(item.heldOn))], buttons: [] };
+    if (item.category === "question") return { lines: [["held", mutedLine(t, heldLine(item.heldOn))]], buttons: [] };
     if (isRetro(item)) {
       const making = ({ n }) => this.picks.has(`${item.key}#${n}`);
       const unmade = item.proposals.filter((draft) => draft.card === undefined);
       return {
         lines: [
           ...item.proposals.filter((draft) => draft.card !== undefined)
-            .map(({ n, card }) => mutedLine(t, `Proposal ${n} is now ${folderName(card.repository)} card ${card.number}`)),
-          ...unmade.filter(making).map(({ n }) => mutedLine(t, `Proposal ${n} is being made a card${NEXT_READ}`)),
+            .map(({ n, card }) => [`proposal:${n}`, mutedLine(t, `Proposal ${n} is now ${folderName(card.repository)} card ${card.number}`)]),
+          ...unmade.filter(making).map(({ n }) => [`proposal:${n}`, mutedLine(t, `Proposal ${n} is being made a card${NEXT_READ}`)]),
         ],
         buttons: [
           ...unmade.filter((draft) => !making(draft)).map(({ n, title }) => written(`pick-${n}`, `Make proposal ${n} a card`, [...act("pick"), String(n)], null)
@@ -3526,7 +4131,7 @@ export default class Queue extends View {
     if (item.category === "suggested") {
       const { accept } = suggestedChoices(item);
       return {
-        lines: accept ? [] : [mutedLine(t, NO_SCOPE_LINE)],
+        lines: accept ? [] : [["no-scope", mutedLine(t, NO_SCOPE_LINE)]],
         buttons: [...(accept ? [written("keep", "Accept card", act("keep"), RECEIPTS.keep, true)] : []), written("drop", "Reject", act("drop"), RECEIPTS.drop)],
       };
     }
@@ -3539,57 +4144,379 @@ export default class Queue extends View {
     return { lines: [], buttons: [] };
   }
 
+  // An item's responses as parts, its refusal line above its buttons.
   responseContent(item, t, fromSheet) {
-    const { lines, buttons } = this.responses(item, t, fromSheet);
+    const { lines, buttons, tail = [] } = this.responses(item, t, fromSheet);
     if (lines.length === 0 && buttons.length === 0) return [];
     const refused = this.failures.get(item.key);
     return [
       ...lines,
-      ...(refused ? [problemLine(t, refused)] : []),
-      ...(buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons)] : []),
+      ...(refused ? [["refused", problemLine(t, refused)]] : []),
+      ...(buttons.length > 0 ? [["buttons", h_flex().flex_wrap().gap(fromSheet ? 6 : 7).children(buttons)]] : []),
+      ...tail,
     ];
   }
 
-  // An item drawn whole as a Decisions card. A card that cannot be drawn is one problem line in its place, so it fails
-  // neither the cards beside it nor the view.
+  // A card's open pull requests, in the order its board entry gives them, with that board and whether its address is the one
+  // the queue builds, without which none is linked. Null for a Coordinator's question or a card with no board read.
+  pullsOf(item) {
+    const board = this.state.kind === "read" && !isCoordinatorMenu(item) ? this.boardOf(item.repository) : undefined;
+    if (board === undefined || boardCause(board) !== null) return null;
+    return { board, pulls: board.cards.find((card) => card.card === Number(item.card))?.pulls ?? [],
+      safe: isText(board.pullsAt) && board.pullsAt.startsWith("https://github.com/") };
+  }
+
+  // The links to a card's open pull requests, then why one is not offered or the list may be short.
+  pullLinks(t, item) {
+    const read = this.pullsOf(item);
+    if (read === null) return [];
+    const { board, pulls, safe } = read;
+    const link = ({ number, draft }) => {
+      const open = this.itemAction(false, (_event, cx) => cx.open_url(`${board.pullsAt}/pull/${number}`));
+      return pressedBy(Button.new(`fabraik-queue-pull:${item.key}:${number}`).h(24).min_w(24).px(8).flex().items_center().justify_center()
+        .rounded(5).border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground)).text_size(12).text_color(ink(t, t.accent)), open)
+        .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+        .tooltip(`Open pull request ${number} in the browser`).child(`PR #${number}${draft ? ", draft" : ""}`);
+    };
+    const cause = (text) => mutedLine(t, text).min_w(0).text_size(11);
+    return [
+      ...(safe ? pulls.map(link) : []),
+      ...(!safe && pulls.length > 0 ? [cause(`No pull request link: ${board.pullsAtUnread ?? "the saved queue holds no address for it"}`)] : []),
+      ...(board.pullsUnread === undefined ? [] : [cause(`Pull requests not read: ${board.pullsUnread}`)]),
+    ];
+  }
+
+  // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and title
+  // over its text, which scrolls above the pinned footer of its answers, and the Proof Viewer. A
+  // question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is one problem line in
+  // place of both, so it fails neither the rail nor the view.
   fullCard(item, t) {
     try {
+      const { boards } = this.state.cache;
+      const { label, role } = railKind(item);
       const responses = this.responseContent(item, t, false);
-      return h_flex().w_full().items_stretch().rounded(10).bg(t.raised).border_1().border_color(t.border).overflow_hidden()
-        .child(div().flex_none().w(3).bg(t[KIND_ROLES[item.category]]))
-        .child(v_flex().flex_1().min_w(0)
-          .child(v_flex().px(16).pt(14).gap(8)
-            .child(cardHeading(t, item))
-            .child(h_flex().items_center().gap(8)
-              .child(agentMark(itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null), t.muted, 18))
-              .child(div().text_size(18).font_semibold().line_height(1.3).child(titleOf(item)))))
-          .child(v_flex().px(16).py(12).gap(8).children(this.itemDetail(item, t)))
-          .when(responses.length > 0, (el) => el.child(v_flex().px(16).pt(12).pb(14).gap(8)
-            .border_t(1).border_color(t.border).bg(t.popover).children(responses))));
+      const merge = this.proofMerge(item);
+      const proved = merge !== undefined && !merge.missing;
+      const detail = proved ? [] : this.itemDetail(item, t);
+      // A single marker or approval question's merge says nothing of the question, so its words follow the merge's blocks.
+      // Where no merge is drawn the detail above gives them.
+      const asked = !(isMarkerQuestion(item) || (proved && item.category === "menu" && !isDeliver(item))) || !isSimple(item) ? []
+        : this.releasedBy(item) === undefined ? this.questionLines(t, item.questions[0]) : [div().child(item.questions[0].question)];
+      const project = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository) ? `${folderName(item.repository)} ` : "";
+      const column = (share, narrowest) => v_flex().flex_grow(share).flex_basis(0).min_w(narrowest).min_h(0).overflow_hidden().bg(t.canvas);
+      // The first part of the text and of the footer makes up, with the gap after it, the area's top padding.
+      const reading = [
+        ["top", div().h(2)],
+        ["meta", h_flex().w_full().flex_wrap().items_center().gap(6)
+          .child(roleChip(t, t[role], label))
+          .child(monoSpan(`${project}${cardRef(item)}`).text_size(11).text_color(t.muted))
+          .children(this.pullLinks(t, item))
+          .child(waitedLine(item).text_size(11).text_color(t.muted))],
+        ["title", h_flex().w_full().items_start().gap(8)
+          .child(agentMark(itemProgram(item, Array.isArray(boards) ? boards : [], this.programs?.list ?? null), t.muted, 18))
+          .child(div().flex_1().min_w(0).text_size(17).font_semibold().line_height(1.3).child(this.cardTitle(item)))],
+        ...(proved ? mergeBlocks(t, merge) : detail.length > 0 ? [["detail", readingBlock(t, null, detail)]] : []),
+        ...(asked.length > 0 ? [["question", readingBlock(t, null, asked)]] : []),
+      ];
+      const version = this.drawnVersion(item);
+      const text = this.scrollArea(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).pb(16).gap(14), "reading", reading);
+      const card = h_flex().w_full().flex_1().min_h(0).items_stretch().overflow_hidden()
+        .child(column(42, 300).border_r(1).border_color(t.border)
+          .child(this.scrollFrame(t, "reading", { label: "Card text", shown: version, count: reading.length }, text))
+          .when(responses.length > 0, (el) => el.child(this.scrollArea(v_flex().id(`fabraik-queue-footer:${item.key}`).flex_none().max_h("60%").overflow_y_scroll()
+            .px(16).pb(11).gap(8).bg(t.surface).border_t(1).border_color(t.border), "footer", [["top", div().h(3)], ...responses]))))
+        .child(column(58, 360).children(this.proofPane(t, item, this.proofMerge(item))));
+      const { tab, read } = /** @type {Proof} */ (this.proof);
+      this.showTop("reading", version);
+      this.showTop("footer", responses.length > 0 ? item.key : null);
+      this.showTop("proof", tab === "diff" ? null : this.drawnProof(item));
+      this.showTop("diff", tab === "diff" && read?.diff?.runs ? this.drawnProof(item) : null);
+      return card;
     } catch (error) {
-      return problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+      return div().px(18).py(16).child(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
     }
   }
 
-  // A handled card: its chip and title, with Undo where the answer can be taken back, above what was done, which wraps inside the card; then the line saying why Undo failed, and where
+  // The merge whose saved proof the card of `item` draws: itself, or the one its question shows or stands for.
+  proofMerge(item) {
+    if (item.category === "merge") return item;
+    return showsMerge(item) || standsForMerge(item) ? this.savedMerge(item) : undefined;
+  }
+
+  // The version of `item` that its card draws: its own and that of the merge whose proof it draws.
+  drawnVersion(item) {
+    return `${versioned(item)} ${proofVersion(this.proofMerge(item))}`;
+  }
+
+  // What the Proof Viewer shows of `item`: its drawn version and the current tab.
+  drawnProof(item) {
+    return `${this.drawnVersion(item)} ${/** @type {Proof} */ (this.proof).tab}`;
+  }
+
+  // The Proof Viewer of `item`, whose saved proof is `merge`'s: its tab bar, then the current tab, which scrolls. Every card
+  // draws the four tabs, and each names what it cannot show.
+  proofPane(t, item, merge) {
+    const version = proofVersion(merge);
+    const held = this.proof;
+    const proof = held !== null && held.key === item.key && held.version === version ? held : { key: item.key, version, tab: "shots", at: null, read: null };
+    this.proof = proof;
+    const counted = merge !== undefined && !merge.missing;
+    const tab = ([name, { label }]) => switchPart(t, `fabraik-queue-tab-${name}:${item.key}:tab`,
+      name === "shots" && counted ? `Screenshots (${shotsOf(merge).length})` : label, "tab", proof.tab === name, t.surface,
+      this.itemAction(false, (_event, cx) => {
+        proof.tab = name;
+        if ((name === "log" || name === "diff") && isComplete(merge) && proof.read === null) this.readProof(proof, merge, cx);
+        cx.notify();
+      })).flex_none().h(28).px(10).rounded(5);
+    const content = this.proofContent(t, item, merge);
+    // The diff scrolls inside its own area, both ways. Another tab's first part makes up, with the gap after it, the area's
+    // top padding, and measures the width its parts have.
+    const scrolled = () => {
+      const parts = [
+        ["top", div().w_full().h(2).on_size_change(({ width }, cx) => { if (width !== this.proofWidth) { this.proofWidth = width; cx.notify(); } })],
+        ...content,
+      ];
+      const area = this.scrollArea(v_flex().id(`fabraik-queue-proof-${proof.tab}:${item.key}:scroll`).flex_1().min_h(0).overflow_y_scrollbar()
+        .px(16).pb(14).gap(12).text_size(13), "proof", parts);
+      return proof.tab === "log" ? this.scrollFrame(t, "proof", { label: "Test log", shown: this.drawnProof(item), count: parts.length }, area) : area;
+    };
+    return [
+      h_flex().flex_none().h(40).px(14).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border).children([...PROOF_TABS].map(tab)),
+      v_flex().id(`fabraik-queue-proof:${item.key}`).flex_1().min_h(0).child(proof.tab === "diff"
+        ? v_flex().w_full().flex_1().min_h(0).px(16).py(14).gap(12).text_size(13).children(content.map(([, part]) => part)) : scrolled()),
+    ];
+  }
+
+  // The current tab's parts, each `[key, element]`.
+  proofContent(t, item, merge) {
+    const { tab } = /** @type {Proof} */ (this.proof);
+    const subject = PROOF_TABS.get(tab)?.subject;
+    if (merge === undefined) return [["unread", mutedLine(t, "This card has no saved proof")]];
+    if (merge.missing) return [["unread", problemLine(t, `${subject} not read: ${merge.missing.fact}`)]];
+    if (tab === "shots") return this.proofShots(t, item, merge);
+    if (tab === "pairs") return this.proofPairs(t, item, merge);
+    if (tab === "log") {
+      return [["checks", v_flex().w_full().gap(4).children(checkLines(merge.decisionCard).map((line) => div().child(line)))],
+        ...this.proofPart(t, item, merge, subject, "receipts", ({ text }) => evidence(text).w_full().min_w(0))];
+    }
+    const colours = { added: ink(t, t.done), removed: ink(t, t.blocked), hunk: ink(t, t.accent), plain: t.muted };
+    // The inset is the frame's: a both-ways area adds its own padding past the marker, so the text would grow at every End.
+    return this.proofPart(t, item, merge, subject, "diff", ({ runs }) => this.scrollFrame(t, "diff",
+      { label: "Diff", shown: this.drawnProof(item), count: runs.length, sideways: true },
+      scrollBoth(`fabraik-queue-proof-diff:${item.key}:scroll`).track_scroll(this.areas.diff.scroll)
+        .children(runs.map(({ role, text }) => evidence(text).flex_none().whitespace_nowrap().text_color(colours[role])))).p(4));
+  }
+
+  // The Screenshots tab: the chosen screenshot, else the first that can be drawn, over its own What to look at, then the
+  // whole strip, where a press only chooses.
+  proofShots(t, item, merge) {
+    if (merge.visual === "none") return [["none", mutedLine(t, "This job says it has no visual change")]];
+    const proof = /** @type {Proof} */ (this.proof);
+    const shots = shotsOf(merge);
+    const at = proof.at ?? shots.findIndex(({ path }) => isStoredShot(path));
+    const width = this.proofWidth === null ? null : Math.floor(this.proofWidth / zoomOf());
+    const third = width === null ? null : Math.floor((width - 16) / 3);
+    const note = merge.lookAt?.[at];
+    const enlargeId = `fabraik-queue-shot:${item.key}:enlarge`;
+    const thumbnail = ({ path }, place) => {
+      const current = place === at;
+      const label = `Screenshot ${place + 1}`;
+      const choose = this.itemAction(false, (_event, cx) => { proof.at = place; cx.notify(); });
+      return div().flex_none().min_w(0).w(third ?? "32%").child(this.shotButton(t, `fabraik-queue-thumb:${item.key}:${place}`, path,
+        `Show screenshot ${place + 1}${current ? ", current" : ""}`, choose, sizedShot(third === null ? null : third - 14))
+        .when(isStoredShot(path), (el) => el.w_full().p(6).gap(4).rounded(7).border_color(current ? t.accent : t.muted)
+          .child(div().text_size(11).text_color(t.muted).child(label))));
+    };
+    return [
+      ...(at === -1 ? [] : [
+        ["frame", v_flex().w_full().flex_none().rounded(8).border_1().border_color(t.border).overflow_hidden()
+          .child(h_flex().w_full().flex_none().h(39).px(12).gap(8).items_center().justify_between().bg(t.surface).border_b(1).border_color(t.border)
+            .child(div().text_size(12).font_semibold().child(`Screenshot ${at + 1} of ${shots.length}`))
+            .child(this.returnsHere(controlButton(t, enlargeId, "Enlarge",
+              this.itemAction(false, (_event, cx) => this.openLightbox(enlargeId, shots, at, cx))).border_color(t.muted).text_size(12), enlargeId)))
+          // The stage's outline and padding and the press's own outline stand beside the picture.
+          .child(div().w_full().p(12).child(this.enlargeShot(t, `fabraik-queue-shot:${item.key}:preview`, shots, at, false,
+            sizedShot(width === null ? null : width - 28))))],
+        ["note", isText(note) ? readingBlock(t, "What to look at", [div().child(note)]) : mutedLine(t, "What to look at: not recorded")],
+      ]),
+      ["strip", h_flex().w_full().flex_none().flex_wrap().items_start().gap(8).children(shots.map(thumbnail))],
+    ];
+  }
+
+  // The Before & after tab: each pair its label over its two screenshots, side by side, or the line saying it cannot be read.
+  proofPairs(t, item, merge) {
+    const pairs = Array.isArray(merge.pairs) ? merge.pairs : [];
+    if (pairs.length === 0) return [["none", mutedLine(t, "Before and after pairs not recorded")]];
+    const shots = shotsOf(merge);
+    const half = this.proofWidth === null ? null : Math.floor((this.proofWidth / zoomOf() - 8) / 2) - 2;
+    // A version's pairs never change, so a pair's place among them names it.
+    return pairs.map((pair, index) => {
+      if (!isPair(pair)) return [`pair:${index}`, problemLine(t, "This pair cannot be read")];
+      const side = (name, at) => v_flex().flex_1().flex_basis(0).min_w(0).gap(4).child(mutedLine(t, name).text_size(11).font_semibold())
+        .child(this.enlargeShot(t, `fabraik-queue-pair:${item.key}:${index}:${name}`, shots, at, false, sizedShot(half)));
+      return [`pair:${index}`, v_flex().w_full().flex_none().gap(8).child(div().font_semibold().child(pair.label))
+        .child(h_flex().w_full().items_start().gap(8).child(side("Before", pair.before)).child(side("After", pair.after)))];
+    });
+  }
+
+  // The parts of one half of the proof read, `receipts` or `diff`, drawn by `draw`, with how much of it is shown where it was cut; or
+  // that it is being read, that none is recorded, or why it was not read, with Try again where another run can help.
+  proofPart(t, item, merge, subject, name, draw) {
+    if (!isComplete(merge)) return [["unread", problemLine(t, `${subject} not read: the saved queue does not name its version`)]];
+    const proof = /** @type {Proof} */ (this.proof);
+    const read = proof.read;
+    if (read === null || read.reading) return [["reading", mutedLine(t, "Reading")]];
+    const part = read.failure === undefined ? read[name] : { unread: read.failure };
+    if (name === "receipts" && part.unread === NO_RECEIPTS) return [["none", mutedLine(t, "Test receipts not recorded")]];
+    if (part.unread !== undefined) {
+      const again = this.itemAction(false, (_event, cx) => {
+        this.takeKeyboard();
+        this.readProof(proof, merge, cx);
+      });
+      return [["unread", problemLine(t, `${subject} not read: ${part.unread}`)],
+        ["again", h_flex().flex_none().child(controlButton(t, `fabraik-queue-proof-again:${item.key}:${name}`, "Try again", again).border_color(t.muted))]];
+    }
+    const pulls = this.pullsOf(item);
+    const linked = pulls !== null && pulls.safe && pulls.pulls.length > 0;
+    return [
+      ...(part.shown < part.lines ? [["cut", mutedLine(t, `First ${thousands(part.shown)} of ${thousands(part.lines)} lines shown.${linked ? " Open the pull request for the rest." : ""}`).flex_none()]] : []),
+      [name, draw(part)],
+    ];
+  }
+
+  // Reads the receipts and the diff of the version `merge` shows into `proof`, which nothing draws once the card or its
+  // version changes.
+  readProof(proof, merge, cx) {
+    proof.read = { reading: true };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const { failure, stdout } = await this.run("proof", `${merge.repository}#${merge.card}`, merge.head, merge.identity);
+      proof.read = failure === null ? readProofOutput(stdout) : { failure };
+      cx.notify();
+    });
+  }
+
+  // Every screenshot the panel draws outside the Lightbox: a press target holding the picture `sized` by its place, or the
+  // line saying why it is not drawn. The outline stands on the button, since a fitted picture can be smaller than its box.
+  shotButton(t, id, path, name, onClick, sized) {
+    if (!isStoredShot(path)) return problemLine(t, SHOT_REFUSED);
+    return this.returnsHere(pressedBy(Button.new(id).min_w(24).min_h(24).flex().flex_col().items_start().rounded(4).border_1().border_color(t.muted)
+      .focus((s) => s.border_color(t.foreground)).accessibility_label(name), onClick)
+      .when(onClick !== null, (el) => el.cursor_pointer()), id).child(sized(image(path)));
+  }
+
+  // The screenshot at `at` of `shots`, whose press opens the Lightbox over them all.
+  enlargeShot(t, id, shots, at, fromSheet, sized) {
+    const shot = shots[at];
+    return this.shotButton(t, id, shot?.path, `Enlarge ${shot?.label}`,
+      this.itemAction(fromSheet, (_event, cx) => this.openLightbox(id, shots, at, cx)), sized);
+  }
+
+  // `button`, which takes the keyboard back where its press opened the Lightbox, noting that it is drawn.
+  returnsHere(button, id) {
+    const opened = this.shotReturn;
+    if (opened === null || opened.id !== id) return button;
+    opened.drawn = true;
+    return button.track_focus(opened.handle);
+  }
+
+  // Opens the Lightbox over the stored screenshots of `shots` at the one pressed. Herdr does not give the keyboard back to
+  // the view beneath a closed dialog, so a watch waits for the mark the dialog leaves as it closes, then ends and returns
+  // it to the control `id`, or to the sheet or the view where that is no longer drawn.
+  openLightbox(id, shots, at, cx) {
+    const drawable = ({ path }) => isStoredShot(path);
+    const overlay = openOverlay({ mod: PANEL_MOD, props: { view: "lightbox", shots: shots.filter(drawable), at: shots.slice(0, at).filter(drawable).length },
+      kind: "dialog", modal: true, frame: "none", width: 0.98, height: 0.98 });
+    // A mark outlives a restart, after which Herdr may give the same overlay id again.
+    const closed = shotClosedKey(overlay);
+    setShared(closed, null);
+    this.shotReturn?.watch.cancel();
+    this.shotReturn?.handle.release();
+    const opened = { id, handle: cx.focus_handle(), drawn: true, open: true, watch: cx.timer.every(SHOT_WATCH_MS, (cx) => {
+      if (!shared(closed)) return;
+      setShared(closed, null);
+      opened.watch.cancel();
+      opened.open = false;
+      (opened.drawn ? opened.handle : this.sheetOpen ? this.sheetFocus : this.focusHandle).focus();
+      cx.notify();
+    }) };
+    this.shotReturn = opened;
+    cx.notify();
+  }
+
+  // Moves the Lightbox `by` screenshots, wrapping at each end.
+  stepShot(by, cx) {
+    const { shots, at } = this.lightbox;
+    if (shots.length < 2) return;
+    this.lightbox.at = (at + by + shots.length) % shots.length;
+    cx.notify();
+  }
+
+  // The Lightbox over the view's root `page`, inside its Tab trap: its toolbar, then one screenshot. Fit holds
+  // it to the measured box, which never enlarges it; 100% sets no size, so it is drawn at its own and scrolls in its frame.
+  lightboxView(page, t) {
+    const { shots, at, fit, box } = this.lightbox;
+    const zoom = zoomOf();
+    const shot = shots[at];
+    const single = shots.length < 2;
+    const mode = (name, label, fitted) => switchPart(t, `${LIGHTBOX_ID}${name}`, label, "size", fit === fitted, t.surface,
+      (_event, cx) => { this.lightbox.fit = fitted; cx.notify(); }).h(28).min_w(24).px(10);
+    const arrow = (name, icon, by) => ghostButton(t, `${LIGHTBOX_ID}${name.toLowerCase()}`, svg(icon).size(16).flex_none(),
+      (_event, cx) => this.stepShot(by, cx), single).flex_none().w(32).h(32).px(0).border_color(t.muted)
+      .accessibility_label(`${name} screenshot`).tooltip(`${name} screenshot`);
+    const whole = (picture) => (box === null ? picture.max_w("100%").max_h("100%") : picture.max_w(box.width / zoom).max_h(box.height / zoom));
+    // The picture's holder, which gives it its name for a screen reader; at 100% it stands inside the area that scrolls.
+    const named = (holder) => holder.role("image").accessibility_label(shot.label);
+    const stage = (picture) => (fit
+      ? named(div().size_full()).child(h_flex().size_full().items_center().justify_center().overflow_hidden().child(whole(picture)))
+      : this.scrollFrame(t, "picture", { label: shot.label, shown: String(at), count: 1, sideways: true },
+        scrollBoth(`${LIGHTBOX_ID}shot-${at}`).track_scroll(this.areas.picture.scroll).child(named(div().flex_none()).child(picture))));
+    page.bg(t.canvas)
+      .child(h_flex().flex_none().h(44).px(12).gap(8).items_center().bg(t.surface).border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).text_size(13).font_semibold().child(shot === undefined ? "Screenshot" : `Screenshot ${at + 1} of ${shots.length}`))
+        .child(h_flex().flex_none().gap(4).child(mode("fit", "Fit", true).track_focus(this.trapFirst)).child(mode("full", "100%", false)))
+        .child(arrow("Previous", CHEVRON_LEFT, -1)).child(arrow("Next", CHEVRON_RIGHT, 1))
+        .child(closeControl(t, `${LIGHTBOX_ID}close`, "Close screenshot", "Close (Esc)", () => this.closeView()).border_color(t.muted)))
+      .child(v_flex().id(`${LIGHTBOX_ID}box`).w_full().flex_1().min_h(0).overflow_hidden()
+        .on_size_change(({ width, height }, cx) => {
+          if (width === this.lightbox.box?.width && height === this.lightbox.box?.height) return;
+          this.lightbox.box = { width, height };
+          cx.notify();
+        })
+        .child(shot === undefined ? problemLine(t, SHOT_REFUSED).p(16)
+          : stage(image(shot.path).flex_none())));
+    this.showTop("picture", fit || shot === undefined ? null : String(at));
+    return this.trapsTab(v_flex().id(`${LIGHTBOX_ID}trap`).size_full(), LIGHTBOX_CONTEXT, LIGHTBOX_NEXT, LIGHTBOX_PREV)
+      .child(page).child(this.trapStop(`${LIGHTBOX_ID}end`));
+  }
+
+  // A handled card: its chip, with Undo where the answer can be taken back, above its reference and title and what was done,
+  // which wrap inside the card; then the line saying why Undo failed, and where
   // the answer cannot be taken back the line saying why. The Inbox draws it as a flat Handled row: a check, the reference
   // and the title, with a ghost Undo, above those lines indented, when it was asked among them.
+  // `item` is what `receiptItem` kept of it, whether the read still holds it or not.
   receipt(item, mark, t, fromSheet = false) {
     const refused = this.failures.get(item.key);
     const undoable = offersUndo(mark);
-    const why = item.category === "menu" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
+    const why = item.category === "menu" || mark.action === "release" ? `No Undo: the ${menuSession(item)} may already have acted, so correct it in its tab`
       : mark.action !== "answer" ? `No Undo: ${folderName(item.repository)}'s queue reader predates it`
       : NO_UNDO_COORDINATOR;
     const panel = this.view === "panel";
-    const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => (mark.local
-      ? this.unmark(item, cx) : this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx))),
-    false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${menuRecipient(item)}`);
+    // A question names its project as a merge does, so that receipts of several projects are not ambiguous.
+    const reference = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository)
+      ? `${folderName(item.repository)} ${cardRef(item)}` : cardRef(item);
+    const undo = () => this.response(t, item, "undo", "Undo", this.itemAction(fromSheet, (_event, cx) => {
+      if (mark.local) {
+        this.takeKeyboard();
+        this.unmark(item, cx);
+      } else this.press(item, "Undo", ["undo", item.key, mark.action, mark.record], null, cx);
+    }), false, false, panel ? ghostButton : controlButton).accessibility_label(`Undo for ${reference}`);
     if (panel) {
       return v_flex().w_full().px(4).py(8).gap(3).border_b(1).border_color(t.border)
         .child(h_flex().w_full().items_center().gap(6)
           .child(svg(CHECK).size(14).flex_none().text_color(t.done))
-          .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(cardRef(item)))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(titleOf(item)))
+          .child(div().flex_none().font_family(monoFace()).text_size(11).text_color(t.muted).child(reference))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(item.title))
           .when(undoable, (el) => el.child(undo())))
         .child(v_flex().w_full().min_w(0).pl(20).gap(3)
           .child(div().w_full().min_w(0).text_size(12).child(mark.receipt))
@@ -3599,26 +4526,39 @@ export default class Queue extends View {
     }
     return v_flex().w_full().gap(4)
       .when(!fromSheet, (el) => el.px(12).py(10).rounded(10).border_1().border_color(t.border))
-      .child(h_flex().w_full().items_center().gap(8)
-        .child(kindChip(t, item, true))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${cardRef(item)}, ${titleOf(item)}`))
+      .child(h_flex().w_full().justify_between().items_center().gap(8)
+        .child(handledChip(t, item.label))
         .when(undoable, (el) => el.child(undo())))
+      .child(div().w_full().min_w(0).text_color(t.muted).child(`${reference}, ${item.title}`))
       .child(div().w_full().min_w(0).child(mark.receipt))
       .when(Boolean(refused), (el) => el.child(problemLine(t, refused).w_full().min_w(0)))
       .when(!undoable, (el) => el.child(mutedLine(t, why).w_full().min_w(0).text_size(12)));
   }
 
-  // A handled item has a local mark or a receipt from its own runtime hook.
-  handledMark(item) {
-    const receipt = HELD_RECEIPTS.has(item.delivery) ? HELD_RECEIPTS.get(item.delivery)
-      : item.delivery === "delivered" ? `Delivered to the ${menuSession(item)}` : undefined;
-    return this.marks.get(versioned(item)) ?? (receipt === undefined ? undefined : { receipt, local: false });
+  // The owner's own mark on this version of the item, which a read that no longer held it has not confirmed. One with a
+  // fence ends where the card's merge shows another version, so its question waits again with it.
+  markOf(item) {
+    const key = versioned(item);
+    const kept = this.unstored[HANDLED.key].get(key);
+    const { records } = storeRead(HANDLED);
+    const record = kept ?? (Object.hasOwn(records, key) && isHandledRecord(key, records[key]) ? records[key] : undefined);
+    if (record === undefined || record.confirmed) return undefined;
+    const merge = record.fence === undefined ? undefined : mergeOf(this.cachedItems(), record.item);
+    return isComplete(merge) && !isFenced(record, merge) ? undefined : record;
   }
 
-  // An ask the owner has answered: handled, sent or queued, and not an undelivered handoff the owner has not put aside.
+  // A handled item has the owner's mark or, for a menu alone, a receipt from its own runtime hook.
+  handledMark(item) {
+    const receipt = item.category !== "menu" ? undefined : HELD_RECEIPTS.has(item.delivery) ? HELD_RECEIPTS.get(item.delivery)
+      : item.delivery === "delivered" ? `Delivered to the ${menuSession(item)}` : undefined;
+    return this.markOf(item) ?? (receipt === undefined ? undefined : { receipt, local: false });
+  }
+
+  // An ask the owner has answered: handled, sent or queued, and not an undelivered handoff the owner has not put aside. An
+  // item that is no menu is handled by the owner's mark alone, whatever delivery its project's reader gives it.
   answeredAsk(ask) {
-    return this.handledMark(ask) !== undefined || ask.delivery === "queued" || ask.delivery === "sent"
-      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered");
+    return this.handledMark(ask) !== undefined || (ask.category === "menu" && (ask.delivery === "queued" || ask.delivery === "sent"
+      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered")));
   }
 
   // The receipt of an answered ask: its mark, else the line saying its answer was sent.
@@ -3626,28 +4566,66 @@ export default class Queue extends View {
     return this.handledMark(ask) ?? { receipt: sentReceipt(ask), local: false };
   }
 
-  // The digest strip at the foot of the detail pane; its lines scroll, and each is a button that opens its merge's sheet.
-  digestSection(digest, digestUnread, fetchedAt, t) {
-    const unread = digestUnread.map(folderName).join(", ");
-    const fetched = fetchedAt === null ? "last fetch unknown" : stamp("Fetched", fetchedAt);
-    const line = ({ repository, sha, at, subject }) => this.sheetOpener(`${DIGEST_ID}${repository}@${sha}`, { repository, sha, at })
-      .w_full().min_h(24).px(6).flex().justify_start().items_center().gap(6).rounded(6).border_1().border_color(t.surface)
-      .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover))
-      .when(isUnseen(repository, sha), (el) => el.child(newChip(t)))
-      .child(h_flex().child(div().text_color(t.muted).child(`${folderName(repository)}:`)).child(` ${subject}, `))
-      .child(monoSpan(clock(at)).text_color(t.muted));
-    return [v_flex().flex_none().px(24).py(10).gap(8).bg(t.surface).border_t(1).border_color(t.border)
-      .child(h_flex().justify_between().items_center()
-        .child(h_flex().gap(8).items_center()
-          .child(div().font_semibold().child("Merged in the last day"))
-          .child(div().text_size(12).text_color(t.muted).child(fetched)))
-        .when(digest.length > 0, (el) => el.child(controlButton(t, "fabraik-queue-clear", "Clear (c)",
-          this.beneathSheet() ? null : (_event, cx) => this.clear(cx)))))
-      .child(digest.length === 0
-        ? (unread ? problemLine(t, `Merges not read for ${unread}`) : mutedLine(t, "Nothing new merged in the last day"))
-        : v_flex().id("fabraik-queue-merged-lines").max_h(112).overflow_y_scrollbar().border_l(2).border_color(t.done).pl(8).gap(4)
-          .children(digest.map(line)))
-      .when(digest.length > 0 && Boolean(unread), (el) => el.child(problemLine(t, `Not read: ${unread}`)))];
+  // The Merged today bar under the Decisions columns: one line, then, while open, a row for each of today's merges in an
+  // area no taller than its rows that scrolls past 40%. Both are children of the view's column, whose height the 40% is of.
+  // A chip, or its row, opens its merge's sheet and is dotted while the merge is unseen and in the digest, which Clear
+  // empties.
+  mergedBar(t, cache) {
+    const { cause, merges } = this.mergedToday(cache);
+    const digest = digestOf(cache);
+    const uncleared = new Set(digest.map(({ repository, sha }) => `${repository}@${sha}`));
+    const inert = this.beneathSheet();
+    const open = this.mergedOpen && merges.length > 0;
+    const opener = ({ repository, merge: { sha, at, subject } }, row) => {
+      const folder = folderName(repository);
+      const numbered = MERGE_NUMBER.exec(subject);
+      const reference = `${folder} ${numbered ? `#${numbered[1]}` : sha.slice(0, 7)}`;
+      const title = numbered ? subject.slice(0, numbered.index) : subject;
+      const time = clock(at);
+      const unseen = uncleared.has(`${repository}@${sha}`) && isUnseen(repository, sha);
+      return this.sheetOpener(`${DIGEST_ID}${repository}@${sha}`, { repository, sha, at })
+        .flex().justify_start().items_center().gap(6).border_1().border_color(t.muted)
+        .focus((s) => s.border_color(t.foreground)).hover((s) => s.bg(t.hover)).text_size(11.5)
+        .accessibility_label(`${unseen ? "Not seen, " : ""}${folder}, ${subject}, ${time}`)
+        // A row without a dot keeps its place, so that the rows' references stand in one column.
+        .when(unseen || row, (el) => el.child(div().flex_none().size(6).rounded(3).when(unseen, (dot) => dot.bg(t.done))))
+        .child(monoSpan(reference).flex_none().text_color(t.muted))
+        .child(div().min_w(0).when(row, (el) => el.flex_1().line_height(1.35)).when(!row, (el) => el.truncate()).child(title))
+        .when(row, (el) => el.child(monoSpan(time).flex_none().text_color(t.muted)).w_full().min_h(24).px(6).py(3).rounded(6))
+        .when(!row, (el) => el.tooltip(`${time} ${subject}`).flex_none().w(MERGE_CHIP_WIDTH).h(24).px(8).overflow_hidden()
+          .rounded(5).bg(t.raised));
+    };
+    const chips = () => {
+      // Herdr draws each chip at the person's zoom. Before the area is measured every chip is drawn, clipped.
+      const width = this.mergedWidth === null ? null : this.mergedWidth / zoomOf();
+      const step = MERGE_CHIP_WIDTH + MERGE_CHIP_GAP;
+      const fit = width === null || merges.length * step - MERGE_CHIP_GAP <= width ? merges.length
+        : Math.max(0, Math.floor((width - MERGE_COUNT_WIDTH) / step));
+      return [...merges.slice(0, fit).map((entry) => opener(entry, false)),
+        ...(fit < merges.length ? [div().flex_none().w(MERGE_COUNT_WIDTH).text_color(t.muted).child(`+${merges.length - fit}`)] : [])];
+    };
+    const unread = `Merged today not read: ${cause}`;
+    const name = `Merged today (${merges.length})`;
+    const toggle = () => pressedBy(Button.new("fabraik-queue-merged-toggle").flex_none().h(24).px(6).flex().items_center()
+      .gap(5).rounded(6).border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground)).font_semibold()
+      .text_color(merges.length === 0 ? t.muted : ink(t, t.done)).disabled(merges.length === 0)
+      .accessibility_label(`${name}, ${open ? "open" : "closed"}`),
+    inert || merges.length === 0 ? null : (_event, cx) => { this.mergedOpen = !this.mergedOpen; cx.notify(); })
+      .when(!inert && merges.length > 0, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
+      .child(svg(open ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none())
+      .child(name);
+    // The chip area takes what the line leaves, whatever it holds, so measuring it changes nothing it measures.
+    const line = h_flex().flex_none().h(37).px(14).gap(8).items_center().bg(t.surface).border_t(1).border_color(t.border)
+      .text_size(12)
+      .children(cause !== null ? [problemLine(t, unread).flex_1().min_w(0).truncate().tooltip(unread)]
+        : [toggle(), h_flex().flex_1().min_w(0).overflow_hidden().items_center().gap(MERGE_CHIP_GAP)
+          .on_size_change(({ width }, cx) => { if (width !== this.mergedWidth) { this.mergedWidth = width; cx.notify(); } })
+          .children(open ? [] : chips())])
+      .child(stampLine("Read", cache.refreshedAt).flex_none().text_size(11).text_color(t.muted))
+      .when(digest.length > 0, (el) => el.child(controlButton(t, "fabraik-queue-clear", "Clear (c)",
+        inert ? null : (_event, cx) => this.clear(cx), false, t.muted).flex_none()));
+    return [line, ...(open ? [this.scrollArea(v_flex().id("fabraik-queue-merged-lines").flex_none().max_h("40%").overflow_y_scroll()
+      .px(14).pb(8).gap(4).bg(t.surface), "merged", merges.map((entry) => [`${entry.repository}@${entry.merge.sha}`, opener(entry, true)]))] : [])];
   }
 
   body(t) {
@@ -3664,21 +4642,22 @@ export default class Queue extends View {
     }
   }
 
+  // Asks a project's own opener for its Coordinator, in `runtime`, or, with none, in the default the opener reads itself.
   openCoordinator(board, runtime, cx) {
     const { repository } = board;
-    if (this.beneathSheet() || this.coordinatorOpens.get(repository)?.pending || coordinatorOpenBlock(board) !== null) return;
+    if (this.sheetOpen || this.coordinatorOpens.get(repository)?.pending || coordinatorOpenBlock(board) !== null) return;
     this.coordinatorOpens.set(repository, { pending: true, text: "Opening…" });
     cx.notify();
     cx.spawn(async (cx) => {
-      const { code, failure } = await this.run("open-coordinator", repository, runtime);
-      const result = code === 0 ? { text: `Requested ${COORDINATOR_RUNTIMES.get(runtime)} for this session.` }
+      const { code, failure } = await this.run("open-coordinator", repository, ...(runtime === undefined ? [] : [runtime]));
+      const result = code === 0 ? { text: runtime === undefined ? "Requested this project's Coordinator." : `Requested ${COORDINATOR_RUNTIMES.get(runtime)} for this session.` }
         : code === 5 ? { text: COORDINATOR_OPEN } : { text: `Coordinator could not open: ${failure}`, problem: true };
       this.coordinatorOpens.set(repository, result);
       cx.notify();
     });
   }
 
-  // An opened dock row's controls: the saved default and its notes, then `shortcut`, the row's Project settings, which every
+  // The Board's open Coordinator controls: the saved default and its notes, then `shortcut`, Project settings, which every
   // project has, then the controls that open a Coordinator for this session where the project has a choice of them.
   coordinatorControls(t, board, line, shortcut) {
     const choice = coordinatorChoice(board);
@@ -3698,7 +4677,7 @@ export default class Queue extends View {
       : listed[0]?.installed === true ? null : "Antigravity is not installed on this machine.";
     const choices = [...COORDINATOR_RUNTIMES].filter(([value]) => installed.includes(value) && (value !== "antigravity" || antigravityNote === null));
     const controls = choices.map(([value, name]) => controlButton(t, `fabraik-queue-open-${value}-${repository}`, `Open ${name} once`,
-      this.beneathSheet() ? null : (_event, cx) => this.openCoordinator(board, value, cx), blocked !== null || opened?.pending === true));
+      this.sheetOpen ? null : (_event, cx) => this.openCoordinator(board, value, cx), blocked !== null || opened?.pending === true));
     return [
       mutedLine(t, `Saved default: ${COORDINATOR_RUNTIMES.get(runtime)}`).text_size(12),
       ...(!installed.includes(runtime) ? [mutedLine(t, "The saved default is unavailable because it is not installed.").text_size(12)] : []),
@@ -3711,152 +4690,326 @@ export default class Queue extends View {
     ];
   }
 
-  // The Decisions view: problem lines, then the rail beside the detail pane. The rail lists the waiting cards in its two
-  // sections, then the receipts of the handled ones under Handled, with the dock at its foot, which lists the boards'
-  // projects in their order, then the other projects in item order. The pane draws the selected card whole, or the empty
-  // block where nothing waits and no problem shows, above the digest strip.
+  // The Decisions view: problem lines, then the rail, the reading column and the proof column, which scroll sideways together
+  // where the window cannot hold their least widths, by `overflow_x_scroll()`: Herdr's `overflow_x_scrollbar()` lays its
+  // content at its own width, where the rail would not shrink. The rail holds its switch, the project select
+  // and one scrolling list: the delivery failures, whatever the filter, then the waiting cards in two sections by repository
+  // with the parked ones below, or, under Handled today, the receipts. The two columns draw the
+  // selected card whole, or the empty block where nothing waits. The Merged today bar stands under all three.
   decisionLines(cache, t) {
-    const { items, digestUnread, fetchedAt } = cache;
-    const problems = problemTexts(cache);
-    const tiered = items.filter((item) => WAITING.includes(item.category));
-    const open = (item) => this.handledMark(item) === undefined;
-    const unmarked = (group) => group.filter(open).length;
-    const boards = Array.isArray(cache.boards) ? cache.boards : [];
-    const projects = dockRepositories(cache);
+    const { items } = cache;
+    const handled = this.handledLists(items, t);
     const selected = this.selectedItem(items);
-    const handled = this.handled.size;
-    // A row that cannot be drawn is one problem line in its place, so it fails neither the rows beside it nor the view.
-    const isolated = (item, draw) => {
-      try {
-        return draw();
-      } catch (error) {
-        let ref;
-        try { ref = cardRef(item); } catch { ref = item.key; }
-        return problemLine(t, `${ref} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
-      }
-    };
-    const sections = [
-      ...railSections(tiered).map(([name, group]) => [name, group.filter(open).map((item) => isolated(item, () => this.railRow(t, item, item === selected)))]),
-      [HANDLED, tiered.filter((item) => !open(item)).map((item) => isolated(item, () => this.receipt(item, this.handledMark(item), t)))],
+    const notes = [...problemTexts(cache).map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t), ...this.storeNotices(t, HANDLED, FAILURES)];
+    const parts = [
+      ...[...this.stored(FAILURES).good].map(([key, record]) => [`failure:${key}`, this.deliveryFailure(t, key, record), railGroup]),
+      ...(this.handledListed ? this.handledCards(t, handled) : this.waitingCards(t, items, selected)),
     ];
-    const notes = [...problems.map((text) => problemLine(t, `Problem: ${text}`)), ...seenNotice(t)];
-    const empty = unmarked(tiered) === 0 && problems.length === 0 ? [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
-      .child(div().text_size(18).font_semibold().child("Nothing waiting on you"))
-      .when(handled > 0, (el) => el.child(mutedLine(t,
-        `You handled ${plural(handled, "card")} today. Cards answered in chat leave when the queue next confirms them.`)))] : [];
-    const rail = v_flex().w(380).min_w(300).flex_shrink(1).min_h(0).bg(t.surface).border_r(1).border_color(t.border)
-      .child(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().pb(10)
-        .children(sections.filter(([, rows]) => rows.length > 0).map(([name, rows]) => v_flex().px(12).pt(10).gap(8)
-          .child(h_flex().justify_between().items_center().gap(8)
-            .child(div().text_size(12.5).font_semibold().text_color(t.dim).child(name))
-            .child(monoSpan(String(rows.length)).text_size(11).text_color(t.muted)))
-          .child(v_flex().gap(4).children(rows)))))
-      .when(projects.length > 0, (el) => el.child(this.dock(t, projects.map((repository) => {
-        const board = boards.find((entry) => entry?.repository === repository);
-        return { repository, board, line: coordinatorStatus(board), waiting: unmarked(tiered.filter((item) => item.repository === repository)) };
-      }))));
-    const pane = v_flex().flex_1().min_w(0).min_h(0)
-      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).overflow_y_scrollbar()
-        .child(v_flex().w_full().max_w(760).mx_auto().px(24).py(20)
-          .children(selected === undefined ? empty : [this.fullCard(selected, t)])))
-      .children(this.digestSection(digestOf(cache), digestUnread, fetchedAt, t));
+    const rail = v_flex().w(310).min_w(240).flex_shrink(1).min_h(0).bg(t.surface).border_r(1).border_color(t.border)
+      .child(v_flex().flex_none().px(10).pt(10).pb(8).gap(8)
+        .child(this.railSwitch(t, this.waitingCount(cache), handled.today.length))
+        .when(!this.handledListed, (el) => el.child(this.projectSelect(t, cache))))
+      .child(this.scrollArea(v_flex().id("fabraik-queue-rail").flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(8), "rail", parts));
+    const pane = v_flex().flex_1().min_w(660).min_h(0)
+      .child(v_flex().id("fabraik-queue-list").flex_1().min_h(0).bg(t.canvas)
+        .child(selected === undefined ? v_flex().w_full().max_w(760).mx_auto().px(24).py(20).children(this.nothingWaits(t, cache, handled.today.length))
+          : this.fullCard(selected, t)));
+    const sought = this.railSought === null ? -1 : parts.findIndex(([key]) => key === `card:${this.railSought}`);
+    if (sought !== -1) this.areas.rail.scroll.scroll_to_item(sought);
+    this.railSought = null;
     return [v_flex().flex_1().min_h(0)
       .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(20).pt(12).gap(8).children(notes)))
-      .child(h_flex().flex_1().min_h(0).items_stretch().child(rail).child(pane))];
+      .child(h_flex().id("fabraik-queue-columns").flex_1().min_h(0).items_stretch().overflow_x_scroll().child(rail).child(pane))
+      .children(this.mergedBar(t, cache))];
   }
 
-  // The Projects & Coordinators dock: a heading that opens and closes it, then, open, a row per project, which scroll;
-  // closed, a line for each project whose Coordinator waits on the owner.
-  dock(t, projects) {
-    const inert = this.beneathSheet();
-    const heading = pressedBy(Button.new("fabraik-queue-dock").w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
-      .border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground)).accessibility_label(`${DOCK}, ${this.dockOpen ? "open" : "closed"}`),
-    inert ? null : (_event, cx) => { this.dockOpen = !this.dockOpen; cx.notify(); })
-      .when(!inert, (el) => el.cursor_pointer())
-      .child(svg(this.dockOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted))
-      .child(div().flex_1().min_w(0).text_size(12.5).font_semibold().child(DOCK))
-      .child(monoSpan(String(projects.length)).flex_none().text_size(11).text_color(t.muted));
-    const dot = ({ blocked, word }) => div().w(6).h(6).flex_none().rounded(3)
-      .bg(blocked ? t.blocked : word === "working" ? t.working : word === "idle" ? t.idle : t.muted);
-    return v_flex().flex_none().max_h("45%").gap(6).px(12).py(10).border_t(1).border_color(t.border).child(heading)
-      .children(this.dockOpen ? [v_flex().id("fabraik-queue-dock-rows").flex_shrink(1).min_h(0).overflow_y_scrollbar().gap(6)
-        .track_scroll(this.scroll)
-        .children(projects.map((project, index) => this.dockRow(t, project, dot).id(`fabraik-queue-dock-project:${project.repository}`)
-          .on_action(REVEAL, this.revealRow(index))))]
-        : projects.filter(({ line }) => line.blocked).map(({ repository, line }) => h_flex().items_center().gap(6).child(dot(line))
-          .child(div().min_w(0).text_size(12).text_color(t.foreground).child(`${folderName(repository)}: Coordinator waiting on you`))));
+  // A rail card or receipt; one that cannot be drawn is one problem line in its place, so it fails neither the cards beside
+  // it nor the view.
+  isolated(t, item, draw) {
+    try {
+      return draw();
+    } catch (error) {
+      let ref;
+      try { ref = cardRef(item); } catch { ref = item.key; }
+      return problemLine(t, `${ref} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
+    }
   }
 
-  // A dock row: a button holding the Coordinator's dot, the folder and its count, which shows or hides the project's
-  // controls; under it, on its own line that wraps and is never cut, the Coordinator line, then those controls, among them
-  // Project settings, which opens Settings scoped to the project and which Close and Esc there return from.
-  dockRow(t, { repository, board, line, waiting }, dot) {
-    const folder = folderName(repository);
-    const open = this.dockRows.has(repository);
+  // The empty block under the project filter. A project that was not read says why, and one with a problem line above says
+  // no more: neither is known to need nothing.
+  nothingWaits(t, cache, handled) {
+    const board = this.project === null ? undefined : this.boardOf(this.project);
+    const cause = board === undefined ? null : boardCause(board);
+    if (cause !== null) return [problemLine(t, cause)];
+    if ((this.project === null ? problemTexts(cache) : this.boardProblems(cache, board, this.project)).length > 0) return [];
+    return [v_flex().px(18).py(16).gap(8).rounded(10).bg(t.raised)
+      .child(div().text_size(18).font_semibold().child(this.project === null ? "Nothing needs you" : `Nothing in ${folderName(this.project)} needs you`))
+      .when(this.project === null && handled > 0, (el) => el.child(mutedLine(t, `You handled ${plural(handled, "card")} today.`)))];
+  }
+
+  // The rail's switch between the waiting and the handled cards, its current half on `selected` and named as current;
+  // `waiting` is null where that count is not read.
+  railSwitch(t, waiting, handled) {
+    const half = (name, label, listed) => {
+      const choose = (_event, cx) => { this.handledListed = listed; this.projectsOpen = false; cx.notify(); };
+      return switchPart(t, `fabraik-queue-rail-${name}`, label, "list", this.handledListed === listed, t.raised, this.itemAction(false, choose))
+        .flex_1().h_full().border_color(t.foreground + GHOST_ALPHA);
+    };
+    return h_flex().w_full().h(32).p(2).rounded(6).border_1().border_color(t.muted).bg(t.raised)
+      .child(half("waiting", `Waiting (${waiting ?? "not read"})`, false)).child(half("handled", `Handled today (${handled})`, true));
+  }
+
+  // The rows of the project select: every project, then each one the read names, with the count of its waiting items, or
+  // null where it was not read whole.
+  projectRows(cache) {
+    const listed = (entries) => (Array.isArray(entries) ? entries.filter(isProject) : []);
+    const boards = listed(cache.boards);
+    const waiting = this.waitingItems(cache.items);
+    const read = [...boards, ...cache.items.filter((item) => WAITING.includes(item.category) && isText(item.repository))].map((entry) => entry.repository);
+    const unread = [...boards.filter((board) => boardCause(board) !== null), ...listed(cache.unboarded)].map((entry) => entry.repository);
+    const partial = (repository) => unread.includes(repository)
+      || this.boardProblems(cache, boards.find((board) => board.repository === repository), repository).length > 0;
+    return [{ repository: null, name: "All projects", count: this.waitingCount(cache) },
+      ...[...new Set([...read, ...unread])].map((repository) => ({ repository, name: folderName(repository),
+        count: partial(repository) ? null : waiting.filter((item) => item.repository === repository).length }))];
+  }
+
+  // The select that filters the rail to one project, over the kit's own: it opens the list, takes Enter as the pick and
+  // Esc as the close, while the list moves its highlight on up and down. A pick gives the view the keyboard on a timer: the
+  // kit's own Enter handling runs after the pick and would undo an immediate focus, leaving the keys to the terminal behind.
+  projectSelect(t, cache) {
+    const rows = this.projectRows(cache);
+    const current = Math.max(rows.findIndex(({ repository }) => repository === this.project), 0);
     const inert = this.beneathSheet();
-    const shortcut = controlButton(t, `fabraik-queue-dock-settings:${repository}`, "Project settings",
-      inert ? null : () => openView("settings", repository, { from: "decisions" }))
-      .accessibility_label(`Project settings for ${folder}`)
-      .when(this.dockFocus?.repository === repository, (el) => el.track_focus(this.dockFocus?.handle));
-    const toggle = (_event, cx) => {
-      if (!this.dockRows.delete(repository)) this.dockRows.add(repository);
+    const open = this.projectsOpen && !inert;
+    const at = Math.min(this.projectAt, rows.length - 1);
+    const focus = /** @type {{ trigger: Handle, list: Handle }} */ (this.projectsFocus);
+    const show = (cx) => {
+      this.projectsOpen = true;
+      this.projectAt = current;
+      focus.list.focus();
       cx.notify();
     };
-    const ground = line.blocked ? faint(t, t.blocked) : t.surface;
-    return v_flex().gap(6).px(10).py(8).rounded(8).bg(ground).border_1().border_color(line.blocked ? t.blocked : t.border)
-      .child(pressedBy(Button.new(`fabraik-queue-dock-row:${repository}`).w_full().min_h(24).flex().items_center().gap(6).rounded(6).border_1()
-        .border_color(ground).focus((s) => s.border_color(t.foreground))
-        .accessibility_label(`${folder}, ${open ? "hide" : "show"} project controls`), inert ? null : toggle)
-        .when(!inert, (el) => el.cursor_pointer())
-        .child(dot(line))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).font_semibold().child(folder))
-        .child(div().flex_none().text_size(12).text_color(t.muted)
-          .child(waiting === 0 ? "Nothing for you" : h_flex().child(monoSpan(String(waiting))).child(" need you"))))
-      .child(div().w_full().text_size(12).child(line.blocked || line.word === undefined ? coordinatorLine(t, line)
-        : mutedLine(t, `Coordinator ${line.word}`)))
-      .children(open ? this.coordinatorControls(t, board, line, shortcut) : []);
+    const hide = (cx) => { this.projectsOpen = false; cx.notify(); };
+    const pick = ({ repository }, cx) => {
+      this.project = repository;
+      hide(cx);
+      cx.timer.after(0, () => this.focusHandle.focus());
+    };
+    const { name, count } = rows[current];
+    const trigger = h_flex().id("fabraik-queue-project").w_full().h(30).px(9).gap(6).items_center().justify_between().rounded(6)
+      .border_1().border_color(t.muted).bg(t.raised).focus((s) => s.border_color(t.foreground)).text_size(12).font_medium()
+      .track_focus(focus.trigger).tab_stop(!inert)
+      .when(!inert, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))
+        .on_click((_event, cx) => (this.projectsOpen ? hide(cx) : show(cx))))
+      .child(div().min_w(0).truncate().child(`${name} (${count ?? "not read"})`))
+      .child(svg(CHEVRON_DOWN).size(14).flex_none().text_color(t.muted));
+    const row = (entry, index) => h_flex().id(`fabraik-queue-project-${index}`).role("list_box_option").aria_selected(index === current)
+      .flex_none().h(28).px(8).gap(6).items_center().rounded(4).cursor_pointer()
+      .border_1().border_color(index === at ? t.foreground : t.popover)
+      .when(index === at, (el) => el.bg(t.hover).aria_active_descendant())
+      .on_hover((hovered, cx) => { if (hovered && index !== at) { this.projectAt = index; cx.notify(); } })
+      .on_click((_event, cx) => pick(entry, cx))
+      .child(div().flex_none().w(14).when(index === current, (el) => el.child(svg(CHECK).size(14).text_color(t.foreground))))
+      .child(div().flex_1().min_w(0).truncate().child(entry.name))
+      .child(entry.count === null ? div().flex_none().child("not read") : monoSpan(String(entry.count)).flex_none());
+    // The list has a definite height, its rows and the 10 of its padding and outline, since the kit scrolls no list that has
+    // only a maximum.
+    const list = () => v_flex().id("fabraik-queue-projects").w(290).h(Math.min(rows.length * 28 + 10, 400)).overflow_y_scrollbar().track_scroll(this.scroll).p(4).rounded(6)
+      .border_1().border_color(t.muted).bg(t.popover).text_size(12)
+      .track_focus(focus.list)
+      // A press on the control, the 30 high strip directly above the list, is left to the control's own click, which closes
+      // the list. Any other gives the view the keyboard at once, so that an answer box pressed then takes it.
+      .on_mouse_down_out(({ position, bounds }, cx) => {
+        if (bounds && position.x >= bounds.x && position.x <= bounds.x + bounds.width
+          && position.y >= bounds.y - 30 && position.y < bounds.y) return;
+        this.focusHandle.focus();
+        hide(cx);
+      })
+      .on_key_down(({ key }, cx) => {
+        if (key !== "up" && key !== "down") return;
+        this.projectAt = Math.min(Math.max(at + (key === "down" ? 1 : -1), 0), rows.length - 1);
+        this.scroll.scroll_to_item(this.projectAt);
+        cx.stop_propagation();
+        cx.notify();
+      })
+      .children(rows.map(row));
+    return Select.new("fabraik-queue-project-select").accessibility_label("Project").open(open)
+      .track_focus(focus.trigger).content_focus_handle(focus.list)
+      .when(!inert, (el) => el.on_open_change((opened, cx) => (opened ? show(cx) : hide(cx))).on_confirm((_event, cx) => pick(rows[at], cx)))
+      .child(Popup.new("fabraik-queue-project-popup", trigger).anchor("top_left").when(open, (el) => el.content(list())));
   }
 
-  // A rail row: a button holding the card's kind chip and wait time, its title, then its reference and agent; a press
-  // selects it. A row rests on `raised`, outlined in `border`, with its kind's 3 wide rule, and goes `hover` under the pointer.
-  // The selected row is on `selected` with a `muted` outline, its kind chip's label in `foreground` and its secondary text in `foreground`, or `muted` in a
-  // mockup theme.
+  // The rail's waiting cards as its parts: each section's label, then its cards under their repository's name, a line between
+  // repositories; and, below a dashed line, the parked ones.
+  waitingCards(t, items, selected) {
+    const [waiting, parked] = this.railCards(items);
+    const label = (text) => div().text_size(10.5).font_bold().text_color(t.muted).child(text);
+    const cards = (group) => group.map((item) => [`card:${item.key}`, this.isolated(t, item, () => this.railRow(t, item, item === selected))]);
+    const repository = (section, group, index) => [
+      [`repository:${section}:${group[0].repository}`, div().text_size(11.5).font_semibold().text_color(t.muted)
+        .child(isText(group[0].repository) ? folderName(group[0].repository) : PROJECT_UNREAD), index > 0 ? railRule(t) : railGroup],
+      ...cards(group),
+    ];
+    return [
+      ...railSections(waiting).filter(([, group]) => group.length > 0)
+        .flatMap(([name, group]) => [[`section:${name}`, label(name), railGroup],
+          ...byRepository(group).flatMap((held, index) => repository(name, held, index))]),
+      ...(parked.length === 0 ? [] : [["parked", label(`Parked (${parked.length})`), (el) => railRule(t)(el).border_dashed()], ...cards(parked)]),
+    ];
+  }
+
+  // A rail card: a button that selects it, holding its agent's mark, its reference and its kind chip, its title whole, then
+  // its wait time. It rests on `raised`, outlined in `border`, with its kind's 3 wide rule, and goes `hover` under the pointer.
+  // The selected one is on `selected` with an `accent` outline, its chip's label in `foreground` and its secondary text in
+  // `foreground`, or `muted` in a mockup theme. A parked one has no rule and a dashed outline on `canvas`, and names its
+  // computer in place of the time.
   railRow(t, item, selected) {
+    const parked = isParked(item);
     const secondary = selected && t[MOCKUP] === undefined ? t.foreground : t.muted;
-    const folder = item.repository === undefined ? PROJECT_UNREAD : folderName(item.repository);
-    const ref = isCoordinatorMenu(item) ? menuRecipient(item) : `${folder} card ${item.card}`;
     const agent = itemProgram(item, Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [], this.programs?.list ?? null);
     const inert = this.beneathSheet();
-    return pressedBy(Button.new(`fabraik-queue-row:${item.key}`).w_full().px(10).py(8).flex().flex_col().items_start().gap(4).rounded(8)
-      .relative().overflow_hidden().border_1().border_color(selected ? t.muted : t.border).bg(selected ? t.selected : t.raised)
+    const { label, role } = railKind(item);
+    return pressedBy(Button.new(parked ? `fabraik-queue-parked:${item.key}:card` : `fabraik-queue-row:${item.key}`)
+      .w_full().px(10).py(9).flex().flex_col().items_start().gap(5).rounded(7).relative().overflow_hidden().border_1()
+      .when(parked, (el) => el.border_dashed()).border_color(selected ? t.accent : parked ? t.muted : t.border)
+      .bg(selected ? t.selected : parked ? t.canvas : t.raised)
       .focus((s) => s.border_color(t.foreground)), inert ? null : (_event, cx) => { this.selected = item.key; cx.notify(); })
       .when(!inert, (el) => el.cursor_pointer().when(!selected, (row) => row.hover((s) => s.bg(t.hover))))
-      .child(h_flex().w_full().justify_between().items_center().gap(8)
-        .child(kindChip(t, item, false).when(selected, (chip) => chip.text_color(t.foreground)))
-        .child(waitedLine(item).flex_none().text_size(11).text_color(secondary)))
-      .child(div().w_full().text_size(13).font_semibold().child(titleOf(item)))
-      .child(h_flex().w_full().items_center().gap(4).font_family(monoFace()).text_size(11).text_color(secondary)
-        .when(Boolean(agent.icon), (line) => line.child(agentMark(agent, secondary, 13)))
-        .child(div().min_w(0).child(agent.icon ? ref : `${ref}, ${agent.name}`)))
-      .child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[KIND_ROLES[item.category]]));
+      .child(h_flex().w_full().flex_wrap().items_center().gap(6)
+        .child(agentMark(agent, secondary, 13))
+        .child(monoSpan(item.category === "menu" ? menuRecipient(item) : `card ${item.card}`).flex_grow(1).text_size(11).text_color(secondary))
+        .child(roleChip(t, t[role], label).when(selected, (chip) => chip.text_color(t.foreground))))
+      .child(div().w_full().text_size(12.5).font_semibold().line_height(1.35).child(this.cardTitle(item)))
+      .child((parked ? div().child(`Parked on ${item.elsewhere}`) : waitedLine(item)).text_size(11).text_color(secondary))
+      .when(!parked, (el) => el.child(div().absolute().left(0).top(0).bottom(0).w(3).bg(t[role])));
   }
 
-  // The agents the Floor reads for its projects: the tied terminals (ties is null where the terminal list was not read,
-  // and terminalsUnread says why) and Herdr's program table (programs is null where it was not, programsUnread says why).
+  // The receipts the rail lists, newest first: `today`'s, the cards the owner handled today and the read's answered
+  // questions with no receipt of today whose answer ended today or has no recorded end, and `earlier`'s, the cards
+  // handled on an earlier day that still keep a card of the read out of Waiting, so that none stays hidden with no word.
+  // Each receipt is a part of the rail.
+  handledLists(items, t) {
+    const held = new Set(items.map(versioned));
+    const { good } = this.stored(HANDLED);
+    const own = [...good].map(([key, record]) => ({
+      at: Date.parse(record.at), hides: (held.has(key) && this.markOf(record.item) !== undefined) || this.fenceHolds(record, items),
+      name: `receipt:${key}`, item: record.item, draw: () => this.receipt(record.item, record, t),
+    }));
+    const answered = items.filter((item) => item.category === "menu" && !isToday(Date.parse(good.get(versioned(item))?.at))
+      && this.markOf(item) === undefined && this.answeredAsk(item))
+      .map((item) => ({ at: Number.isFinite(item.handledAt) ? item.handledAt : Date.now(), name: `answered:${versioned(item)}`, item,
+        draw: () => this.receipt(receiptItem(item, this.cardTitle(item)), this.answerReceipt(item), t) }));
+    const newest = (receipts) => receipts.sort((a, b) => b.at - a.at).map(({ name, item, draw }) => [name, this.isolated(t, item, draw)]);
+    return {
+      today: newest([...own, ...answered].filter(({ at }) => isToday(at))),
+      earlier: newest(own.filter(({ at, hides }) => !isToday(at) && hides)),
+    };
+  }
+
+  handledCards(t, { today, earlier }) {
+    return [
+      ...(today.length === 0 ? [["none", mutedLine(t, "Nothing handled today"), railGroup]]
+        : today.map(([key, receipt], index) => [key, receipt, index === 0 ? railGroup : undefined])),
+      ...(earlier.length === 0 ? [] : [["earlier", div().text_size(10.5).font_bold().text_color(t.muted).child(`Put aside earlier (${earlier.length})`), railRule(t)],
+        ...earlier]),
+    ];
+  }
+
+  boardOf(repository) {
+    const { boards } = this.state.cache;
+    return Array.isArray(boards) ? boards.find((board) => isProject(board) && board.repository === repository) : undefined;
+  }
+
+  // The control of a failed answer's card, which opens the Coordinator that takes it: the project's own, or its Home's for
+  // an enrolled project; whether it is off, and the line saying why, or what its press did.
+  coordinatorAction(repository) {
+    const own = this.boardOf(repository);
+    const target = own?.home === undefined ? own : this.boardOf(own.home);
+    const blocked = target !== undefined ? coordinatorOpenBlock(target) : own === undefined ? NO_BOARD : "This project's Home is not in this read";
+    const running = blocked === COORDINATOR_OPEN;
+    const off = blocked !== null && !running;
+    return { label: "Open Coordinator", off, said: off ? blocked : this.coordinatorOpens.get(target?.repository)?.text,
+      open: (cx) => (running ? this.goToCoordinator(target, cx) : this.openCoordinator(target, undefined, cx)) };
+  }
+
+  // The session of a failed release's job, from the boards and terminals of this moment: the most urgent terminal whose
+  // deciding folder lies in this card's worktree alone. With none, the terminal that asked, unless Herdr ties it to a card,
+  // a terminal more than one card holds may be this card's, or the terminal list was not read.
+  jobSession({ repository, card, terminal }) {
+    const { boards } = this.state.cache;
+    const { holders } = this.floorAgents(Array.isArray(boards) ? boards.filter(isProject) : []);
+    const key = `${repository}#${card}`;
+    const held = [...holders ?? []].filter(([, keys]) => keys.has(key));
+    const [own] = held.filter(([, keys]) => keys.size === 1).map(([holder]) => holder).sort((a, b) => urgency(a) - urgency(b));
+    const address = own?.address ?? (holders !== null && held.length === 0
+      && [...holders.keys()].every((holder) => holder.address !== terminal) ? terminal : undefined);
+    return agents().filter(isAgent).find((agent) => agent.address === address);
+  }
+
+  // The control of a failed release's card, as `coordinatorAction` gives it, which goes to its job's tab. The
+  // press finds the session again, since the boards or the terminals may have changed since the drawing; with none it only
+  // asks for a redraw, which turns the button off.
+  jobAction(record) {
+    const off = this.jobSession(record) === undefined;
+    return { label: "Open job tab", off, said: off ? "No open tab of this job was found" : undefined,
+      open: (cx) => {
+        const session = this.jobSession(record);
+        if (session === undefined) { cx.notify(); return; }
+        this.goTo(session);
+        this.closeView();
+      } };
+  }
+
+  // An answer that did not reach the Coordinator that takes it, or a release that did not finish. The card stays until the
+  // answer is sent, a release of its card ends or Dismiss.
+  deliveryFailure(t, key, record) {
+    const { repository, card, title, cause } = record;
+    const { label: action, off, said, open } = record.kind === "release" ? this.jobAction(record) : this.coordinatorAction(repository);
+    const name = `${folderName(repository)} ${card === undefined ? COORDINATOR_TAB : `card ${card}`}`;
+    const inert = this.beneathSheet();
+    const control = (id, label, onClick, disabled = false) => controlButton(t, `fabraik-queue-failure:${key}:${id}`, label, inert ? null : onClick, disabled)
+      .h(28).border_color(t.muted).text_size(12).accessibility_label(`${label} for ${name}`);
+    return v_flex().w_full().px(11).py(10).gap(6).rounded(7).bg(tint(t, t.blocked)).border_1().border_color(t.blocked)
+      .child(div().text_size(10.5).font_bold().text_color(ink(t, t.blocked)).child("Unresolved delivery failure"))
+      .child(monoSpan(name).text_size(11))
+      .child(div().w_full().text_size(12.5).font_semibold().child(title))
+      .child(div().w_full().text_size(12).child(cause))
+      .child(h_flex().flex_wrap().gap(6)
+        .child(control("open", action, (_event, cx) => open(cx), off))
+        .child(control("dismiss", "Dismiss", (_event, cx) => { this.unstore(FAILURES, key); this.takeKeyboard(); cx.notify(); })))
+      .when(said !== undefined, (el) => el.child(div().w_full().text_size(12).child(said)));
+  }
+
+  // Selects the pane of a Coordinator that runs and closes this view, which covers it. The press reads its one tab and pane
+  // again, since they may have gone since the drawing; then it only asks for a redraw.
+  goToCoordinator(board, cx) {
+    if (coordinatorOpenBlock(board) !== COORDINATOR_OPEN) { cx.notify(); return; }
+    const { space } = coordinatorSpace(board);
+    const { id: tab } = space.tabs.find(({ name }) => name === COORDINATOR_TAB);
+    this.goTo({ space: space.id, tab, address: panes().find((pane) => pane.tab === tab).terminal });
+    this.closeView();
+  }
+
+  // The agents the Floor reads for its projects: each card's most urgent terminal and every card that may hold each
+  // tied terminal (ties and holders are null where the terminal list was not read, and terminalsUnread says why) and
+  // Herdr's program table (programs is null where it was not, programsUnread says why).
   floorAgents(projects) {
     /** @type {string | null} */
     let terminalsUnread = null;
-    /** @type {Map<unknown, unknown> | null} */
+    /** @type {Map<string, { address: string }> | null} */
     let ties = null;
+    /** @type {Map<{ address: string, report?: { state: string } | null }, Set<string>> | null} */
+    let holders = null;
     try {
       const list = terminals();
-      if (isTerminalList(list)) ties = tieAgents(projects.filter((board) => boardCause(board) === null), list);
+      if (isTerminalList(list)) ({ ties, holders } = tieAgents(projects.filter((board) => boardCause(board) === null), list));
       else terminalsUnread = "the terminal list is not one this view can read";
     } catch (error) {
       terminalsUnread = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
     }
     const { list: programs = null, unread: programsUnread } = this.programs;
-    return { ties, programs, terminalsUnread, programsUnread };
+    return { ties, holders, programs, terminalsUnread, programsUnread };
   }
 
   // The Floor's lines: problem lines, then the grid. A board entry naming no project is a problem line, never a row.
@@ -3908,26 +5061,45 @@ export default class Queue extends View {
     return listedProblems(entry?.problems);
   }
 
-  // The Board's problem texts: its project's own lines, then its problem items, then every machine-wide line, never another
-  // project's.
-  boardProblems(cache, board) {
+  // A project's problem texts, which the Board draws of its own: the project's lines, then its problem items, then every
+  // machine-wide line, never another project's.
+  boardProblems(cache, board, repository = this.repository) {
     return [
-      ...this.projectProblems(cache, board, this.repository),
-      ...cache.items.filter((item) => item.category === "problem" && item.repository === this.repository)
+      ...this.projectProblems(cache, board, repository),
+      ...cache.items.filter((item) => item.category === "problem" && item.repository === repository)
         .map((item) => `${folderName(item.repository)}: ${item.problem}`),
       ...listedProblems(cache.machineProblems),
     ];
   }
 
   // The Board's row under the top bar: the project's folder, then a dim bar and its Coordinator's state, a pill in the
-  // state's role, or muted words where the line has no state.
+  // state's role, or muted words where the line has no state, then the button that shows or hides the Coordinator controls,
+  // which stand in a second row. A project with no board entry, or one that cannot be read, still has the button.
   boardHeader(t, cache) {
     const { board } = cache === null ? {} : this.shownBoard(cache);
     const coordinator = board === undefined ? null : coordinatorStatus(board);
-    return slimRow(t, [
-      ...(typeof this.repository === "string" ? [div().min_w(0).truncate().text_size(14).font_semibold().child(folderName(this.repository))] : []),
-      ...(coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinatorPill(t, coordinator)]),
+    const { repository } = this;
+    if (typeof repository !== "string") return [slimRow(t, [])];
+    const folder = folderName(repository);
+    const open = this.controlsOpen;
+    const toggle = ghostButton(t, `${BOARD_ID}coordinator`,
+      svg(open ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted), this.sheetOpen ? null : (_event, cx) => {
+        this.controlsOpen = !this.controlsOpen;
+        cx.notify();
+      }).flex_none().w(24).px(0).rounded(5).accessibility_label(`Coordinator controls, ${open ? "open" : "closed"}`)
+      .tooltip("Coordinator controls");
+    const row = slimRow(t, [
+      div().min_w(0).truncate().text_size(14).font_semibold().child(folder),
+      ...(coordinator === null ? [] : [div().text_color(t.dim).child("|"), coordinatorPill(t, coordinator).flex_none()]),
+      toggle,
     ]);
+    if (!open) return [row];
+    const shortcut = controlButton(t, `${BOARD_ID}settings`, "Project settings",
+      this.sheetOpen ? null : () => openView("settings", repository, { from: "board" }))
+      .accessibility_label(`Project settings for ${folder}`)
+      .when(this.shortcutFocus !== null, (el) => el.track_focus(this.shortcutFocus));
+    return [row, v_flex().flex_none().items_start().gap(6).px(12).py(8).bg(t.surface).border_b(1).border_color(t.border)
+      .text_size(13).line_height(1.35).children(this.coordinatorControls(t, board, coordinator, shortcut))];
   }
 
   // The drafts of `project`, its staged seats and choices; none for a project unread.
@@ -4020,7 +5192,7 @@ export default class Queue extends View {
           .when(gone, (el) => el.child(this.scopePill(t, scope, this.settings.scopeFolder))))),
       v_flex().id("fabraik-queue-settings").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).bg(t.canvas).text_size(12.5).line_height(1.4).py(16)
         .children(parts.flat().map(({ key, node, start }, index) => column().id(`fabraik-queue-part:${key}`).when(start && index > 0, (el) => el.mt(12))
-          .on_action(REVEAL, this.revealRow(index)).child(node))),
+          .on_action(REVEAL, this.revealRow(this.scroll, index)).child(node))),
       ...(footer === null ? [] : [v_flex().flex_none().bg(t.canvas).py(10).child(column().child(footer))]),
     ];
   }
@@ -4431,10 +5603,11 @@ export default class Queue extends View {
   // Every view's top bar: the view buttons, the three counts, then the read time, Refresh and Close. The counts keep their
   // own size between a left and a right part that grow from the same basis, so they sit centred.
   viewHeader(t, cache, readAt = cache === null ? null : cache.refreshedAt) {
+    const { cause, merges } = this.mergedToday(cache);
     const counts = {
-      waiting: cache === null || problemTexts(cache).length > 0 ? null : this.waitingCount(cache),
+      waiting: cache === null ? null : this.waitingCount(cache),
       running: this.runningCount(),
-      merged: this.mergedTodayCount(cache),
+      merged: cause === null ? merges.length : null,
     };
     return h_flex().flex_none().h(48).px(12).gap(12).items_center().bg(t.surface).border_b(1).border_color(t.border)
       .child(h_flex().flex_1().min_w(0).items_center().child(this.viewTabs(t, cache, counts)))
@@ -4452,20 +5625,23 @@ export default class Queue extends View {
     }
   }
 
-  // The count of today's merges over every board of the read, or null where any project of it may be missing, repeated or
-  // not read whole.
-  mergedTodayCount(cache) {
-    if (!Array.isArray(cache?.boards) || !isToday(cache.refreshedAt)) return null;
-    if (cache.boards.length === 0 && problemTexts(cache).length > 0) return null;
-    if (!noneListed(cache.digestUnread) || repeatsRepository(cache.boards)) return null;
-    let count = 0;
+  // Today's merges over every board of the read, project by project in its order, or, with no merge, the cause they cannot
+  // be counted: any project of the read may be missing, repeated or not read whole. Only a project not read is named.
+  mergedToday(cache) {
+    const refused = (cause) => ({ cause, merges: [] });
+    const incomplete = "This read is incomplete";
+    if (!Array.isArray(cache?.boards)) return refused(incomplete);
+    if (!isToday(cache.refreshedAt)) return refused("Not read today");
+    if (cache.boards.length === 0 && problemTexts(cache).length > 0) return refused("No projects in this read");
+    if (repeatsRepository(cache.boards) || !cache.boards.every(isProject)) return refused(incomplete);
+    const unread = new Set(cache.digestUnread);
+    const merges = [];
     for (const board of cache.boards) {
-      if (!isProject(board) || boardCause(board) !== null || !noneListed(board.problems)) return null;
-      const { cause, entries } = mergesToday(board, true);
-      if (cause !== null) return null;
-      count += entries.length;
+      const found = boardCause(board) === null && noneListed(board.problems) ? mergesToday(board, true) : null;
+      if (found === null || found.cause !== null) unread.add(board.repository);
+      else merges.push(...found.entries.map((merge) => ({ repository: board.repository, merge })));
     }
-    return count;
+    return unread.size > 0 ? refused(`Merges not read for ${[...unread].map(folderName).join(", ")}`) : { cause: null, merges };
   }
 
   // The middle of the top bar: a dot, a number and a word for each count, or its word and "not read" where it is null.
@@ -4515,7 +5691,7 @@ export default class Queue extends View {
         return button.bg(t.selected).border_color(t.muted).text_color(t.foreground).font_semibold().accessibility_label(`${name}, current view`);
       }
       return button.font_medium()
-        .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.settingsFirst !== null, (el) => el.track_focus(this.settingsFirst));
+        .when(view === (this.view === "decisions" ? "floor" : "decisions") && this.trapFirst !== null, (el) => el.track_focus(this.trapFirst));
     }));
   }
 
@@ -4557,8 +5733,8 @@ export default class Queue extends View {
   }
 
   // A view header's right end: while this view's read runs, a word saying so in working's text shade; the read's time once
-  // a read is loaded; Refresh; then, in an overlay, the close control, which in Settings opened from a dock row is named
-  // for its return to Decisions and is beneath the sheet, so inert, while one is open.
+  // a read is loaded; Refresh; then, in an overlay, the close control, which in Settings opened from a Board is named
+  // for its return to that Board and is beneath the sheet, so inert, while one is open.
   headerEnd(t, readAt) {
     const { word } = this.refreshState(t);
     return h_flex().flex_1().justify_end().items_center().gap(4)
@@ -4566,8 +5742,8 @@ export default class Queue extends View {
       .when(readAt !== null, (el) => el.child(stampLine("Read", readAt).font_family(monoFace()).text_size(11).text_color(t.dim)))
       .child(this.refreshControl(t))
       .when(this.overlay !== null, (el) => el.child(closeControl(t, VIEW_CLOSE_ID,
-        this.returnsToDecisions() ? "Close settings and return to Decisions" : "Close overlay",
-        this.returnsToDecisions() ? "Back to Decisions (Esc)" : "Close (Esc)",
+        this.returnsToBoard() ? "Close settings and return to the Board" : "Close overlay",
+        this.returnsToBoard() ? "Back to the Board (Esc)" : "Close (Esc)",
         this.sheetOpen ? null : () => this.closeView())));
   }
 
@@ -4575,7 +5751,7 @@ export default class Queue extends View {
   // first three, which opens its card's sheet here, and the rest in Decisions.
   boardStrip(t, cache) {
     const others = cache.items.filter((item) => TIERS.includes(item.category) && item.repository !== this.repository
-      && !this.marks.has(versioned(item)));
+      && this.markOf(item) === undefined);
     if (others.length === 0) return [];
     const more = others.length - STRIP_CHIPS;
     return [h_flex().flex_none().h(38).px(12).gap(6).items_center().overflow_x_scrollbar().whitespace_nowrap().bg(t.canvas)
@@ -4596,8 +5772,8 @@ export default class Queue extends View {
   // monospace card number and dotted kind chip, its title, which opens its card's sheet, and its summary; a suggestion's
   // scope excerpt; the line naming a refused action; and its footer, where its kind has one. Its receipt once handled.
   needsEntry(t, item) {
-    const mark = this.marks.get(versioned(item));
-    if (mark) return this.receipt(item, mark, t);
+    const mark = this.markOf(item);
+    if (mark) return this.receipt(receiptItem(item, this.cardTitle(item)), mark, t);
     const text = summary(item);
     const role = t[KIND_ROLES[item.category]];
     const opener = { repository: item.repository, card: item.card };
@@ -4894,7 +6070,7 @@ export default class Queue extends View {
     const incomplete = problems.length > 0 || (board.waitsOnUnread ?? []).length > 0 || board.cards.some((card) => card.unread !== undefined);
     const columns = {
       needs: {
-        count: incomplete ? null : needs.filter((item) => !this.marks.has(versioned(item))).length,
+        count: incomplete ? null : needs.filter((item) => this.markOf(item) === undefined).length,
         list: needs.map((item) => this.needsEntry(t, item)),
         ...(incomplete ? { notice: problemLine(t, NEEDS_INCOMPLETE), empty: null } : {}),
       },
@@ -4906,7 +6082,7 @@ export default class Queue extends View {
     };
     const noMoves = board.moves === undefined ? MOVES_OLD_READER : null;
     const oldMarkers = board.moves === true && board.cards.some((card) => card.showFirst === undefined);
-    const notes = [...problems, ...seenNotice(t), ...unplaced, ...(noMoves === null ? [] : [mutedLine(t, noMoves)]),
+    const notes = [...problems, ...seenNotice(t), ...this.storeNotices(t, HANDLED), ...unplaced, ...(noMoves === null ? [] : [mutedLine(t, noMoves)]),
       ...(board.moves === true && board.places !== true ? [mutedLine(t, PLACES_OLD_READER)] : []),
       ...(oldMarkers ? [mutedLine(t, SHOW_FIRST_OLD_READER)] : [])];
     // Backlog and Ready to build follow a dragged card and take its release.
@@ -4919,9 +6095,10 @@ export default class Queue extends View {
     ];
   }
 
-  // The count of waiting items with no handled mark.
+  // The count every view's top bar and the rail give of the items that wait on the owner, or null where a problem of the read
+  // may hide some.
   waitingCount(cache) {
-    return cache.items.filter((item) => WAITING.includes(item.category) && this.handledMark(item) === undefined).length;
+    return problemTexts(cache).length > 0 ? null : this.waitingItems(cache.items).length;
   }
 
   // The line above the earlier read where the loaded read is not one begun after the opening, or in its millisecond where
@@ -4987,21 +6164,21 @@ export default class Queue extends View {
     const actions = onBoard ? this.sheetShowFirst(t, board, card) : [];
     const mark = item === undefined ? undefined : this.handledMark(item);
     if (item !== undefined) {
-      if (mark !== undefined) actions.push(this.receipt(item, mark, t, true));
+      if (mark !== undefined) actions.push(this.receipt(receiptItem(item, this.cardTitle(item)), mark, t, true));
       else {
         try {
           const itemTitle = titleOf(item);
-          const detail = this.itemDetail(item, t);
+          const detail = this.itemDetail(item, t, true);
           const responses = this.responseContent(item, t, true);
           if (itemTitle !== title) well.push(sheetHeading(t, itemTitle));
           well.push(...detail);
-          actions.push(...responses);
+          actions.push(...responses.map(([, part]) => part));
         } catch (error) {
           well.push(problemLine(t, `${cardRef(item)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`));
         }
       }
     }
-    const chip = item !== undefined ? kindChip(t, item, mark !== undefined)
+    const chip = item !== undefined ? (mark === undefined ? kindChip(t, item) : handledChip(t, kindLabel(item)))
       : !detailsUnread && light ? roleChip(t, t[light.role], light.label) : null;
     const body = [
       ...freshness,
@@ -5089,11 +6266,14 @@ export default class Queue extends View {
       waited: () => [report.waiting],
       disagrees: () => [`Not known: its write-up holds ${report.holds.join("; ")} and its card has no Waiting for you comment.`],
     };
-    const zoomSetting = settings().zoom;
-    const zoom = Number.isFinite(zoomSetting) && zoomSetting > 0 ? zoomSetting : 1;
-    const shot = (entry, at) => {
-      const name = `Screenshot ${/^screenshot-(\d+)/.exec(entry.alt)?.[1] ?? at + 1}`;
-      return entry.unread === undefined ? group(div().child(name), (this.shotWidth === null ? image(entry.path).w_full() : image(entry.path).w(this.shotWidth / zoom)).max_h(SHOT_MAX_HEIGHT)) : notRead(name, entry.unread);
+    const shots = screenshots.map(({ alt, path }, at) => ({ path, label: `Screenshot ${/^screenshot-(\d+)/.exec(alt)?.[1] ?? at + 1}` }));
+    const width = this.shotWidth === null ? null : this.shotWidth / zoomOf();
+    const shot = ({ unread }, at) => {
+      const { path, label } = shots[at];
+      if (unread !== undefined) return notRead(label, unread);
+      // The press's outline stands in the well's padding, so the picture keeps the whole measured width.
+      return group(div().child(label), this.enlargeShot(t, `${SHEET_SHOTS_ID}:${report.sha}:${at}`, shots, at, true,
+        (picture) => sizedShot(width)(picture).max_h(SHOT_MAX_HEIGHT)).when(isStoredShot(path), (el) => el.mx(-1)));
     };
     return [
       ...(outcome === "unread" ? [] : [h_flex().child(roleChip(t, t[outcome === "disagrees" ? "blocked" : "done"], REPORT_CHIPS[outcome]))]),
@@ -5115,8 +6295,9 @@ export default class Queue extends View {
     ];
   }
 
-  // The side sheet of a card or a merge over a shade on the rest of the view. A press outside it closes it, and the
-  // controls beneath that open a sheet are inert while it is open, so a press on the shade opens nothing.
+  // The side sheet of a card or a merge over a shade on the rest of the view. A press outside it closes it, save while a
+  // Lightbox opened over it is up, since Herdr counts a press in that dialog as one outside the sheet. The controls
+  // beneath that open a sheet are inert while it is open, so a press on the shade opens nothing.
   sheet(t, cache, readAge) {
     const { repository, card, sha, at } = this.opener;
     const merge = sha !== undefined;
@@ -5125,6 +6306,7 @@ export default class Queue extends View {
     const anchor = merge ? sha.slice(0, 7) : floorRef(card);
     const heading = `${folderName(repository)} ${merge ? "merge" : "card"} ${anchor}`;
     const close = this.sheetAction((_event, cx) => this.closeSheet(cx));
+    const outside = this.sheetAction((_event, cx) => { if (!this.shotReturn?.open) this.closeSheet(cx); });
     const escape = this.sheetAction((event, cx) => {
       if (event.key !== "escape") return;
       this.closeSheet(cx);
@@ -5138,7 +6320,7 @@ export default class Queue extends View {
         .overflow_hidden()
         .when(this.sheetOpen, (el) => el.role("dialog").accessibility_label(heading).track_focus(this.sheetFocus)
           .key_context(SHEET_CONTEXT).on_action(SHEET_NEXT, tab(false)).on_action(SHEET_PREV, tab(true))
-          .on_key_down(escape).on_mouse_down_out(close))
+          .on_key_down(escape).on_mouse_down_out(outside))
         // Keep the same clipped native panel while the target changes, including a reversal during exit.
         .child(v_flex().id(SHEET_PANEL_ID).relative().size_full().bg(t.surface).border_l(1).border_color(t.border)
           .left(this.sheetEntering || this.sheetClosing ? SHEET_WIDTH : 0).transition("left", { duration: SLIDE_MS, easing: "ease-out" })
@@ -5176,7 +6358,7 @@ export default class Queue extends View {
       .reduce((latest, item) => (latest === undefined || item.askedAt > latest.askedAt ? item : latest), undefined);
   }
 
-  // What a Needs you card draws of its ask: its title; its body, the detail well and a single question's option tiles; and
+  // What a Needs you card draws of its ask: its title; its card's pull request links; its body, the detail well and a single question's option tiles; and
   // its footer, the answer row, any problem line, then the answer box under its label, or, for several questions, each
   // question's group before the one Send answers. The footer is empty where the ask has no answer. An ask that cannot be
   // drawn is one problem line in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
@@ -5184,6 +6366,7 @@ export default class Queue extends View {
     try {
       const kind = askKind(ask);
       const { lines, buttons, tiles = [] } = this.responses(ask, t);
+      const said = lines.map(([, line]) => line);
       const refused = this.failures.get(ask.key);
       const row = buttons.length > 0 ? [h_flex().flex_wrap().gap(6).children(buttons.map((button) => button.min_h(28)))] : [];
       const problem = refused ? [problemLine(t, refused)] : [];
@@ -5191,12 +6374,13 @@ export default class Queue extends View {
       return {
         kind,
         title: this.askTitle(ask),
+        links: this.pullLinks(t, ask),
         body: [...this.askWell(t, ask), ...tiles],
-        footer: rowFirst ? [...row, ...problem, ...lines] : [...lines, ...problem, ...row],
+        footer: rowFirst ? [...row, ...problem, ...said] : [...said, ...problem, ...row],
       };
     } catch (error) {
       const cause = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
-      return { kind: askKind(undefined), title: undefined, body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
+      return { kind: askKind(undefined), title: undefined, links: [], body: [problemLine(t, `${cardRef(ask)} cannot be read: ${cause}`)], footer: [] };
     }
   }
 
@@ -5228,11 +6412,11 @@ export default class Queue extends View {
 
   // A Needs you card, also holding a working Codex or Antigravity session's unanswered question: the bar in its kind's role,
   // then its head row of pill, anchors and Open, its title, its meta line, which ends with the runtime's mark, or its name
-  // where Herdr gives no icon, and its body, over its footer band. A session
+  // where Herdr gives no icon, its pull request links and its body, over its footer band. A session
   // with no ask is a compact card on the surface sending the owner to its tab.
   needsCard(t, agent, ask) {
     const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
-    const { kind, title, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, body: [], footer: [] } : this.askParts(t, ask);
+    const { kind, title, links, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, links: [], body: [], footer: [] } : this.askParts(t, ask);
     const { label, role, anchors } = kind;
     const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
@@ -5251,6 +6435,7 @@ export default class Queue extends View {
         .child(head(anchors.map((anchor, at) => div().font_family(face).text_size(11).text_color(at === anchors.length - 1 ? t.dim : t.muted).child(anchor)), this.goControl(t, agent)))
         .when(typeof title === "string" && title !== "", (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
         .child(meta)
+        .when(links.length > 0, (el) => el.child(h_flex().w_full().flex_wrap().items_center().gap(6).children(links)))
         .children(body))
       .when(footer.length > 0, (el) => el.child(v_flex().w_full().px(12).py(10).gap(6).bg(t.popover).border_t(1).border_color(t.border)
         .children(footer))));
@@ -5261,7 +6446,7 @@ export default class Queue extends View {
   retroCard(t, item) {
     try {
       return v_flex().w_full().px(10).py(9).gap(7).rounded(7).bg(t.surface).border_1().border_color(t.border)
-        .child(h_flex().min_w(0).items_center().gap(8).child(kindChip(t, item, false))
+        .child(h_flex().min_w(0).items_center().gap(8).child(kindChip(t, item))
           .child(div().min_w(0).truncate().text_size(12).text_color(t.muted).child(folderName(item.repository))))
         .child(div().text_size(13).font_semibold().child(textField(item, "title")))
         .child(h_flex().child(controlButton(t, `fabraik-queue-retro-${textField(item, "key")}`, "Open in Decisions",
@@ -5272,16 +6457,17 @@ export default class Queue extends View {
     }
   }
 
-  // The saved queue's retros with no handled mark. One whose key or version is not text matches no mark, so it stays open.
+  // The saved queue's retros that wait. One whose key or version is not text matches no mark, so it stays open.
   openRetros() {
-    return this.cachedItems().filter((item) => isRetro(item)
-      && !(isText(item.key) && isText(item.version) && this.handledMark(item) !== undefined));
+    const retros = this.cachedItems().filter(isRetro);
+    const waiting = this.waitingItems(retros);
+    return retros.filter((item) => waiting.includes(item) || !isText(item.key) || !isText(item.version));
   }
 
   // A Handled row, or one problem line in its place where its ask cannot be read, so the rest of the Inbox still draws.
   handledRow(ask, t) {
     try {
-      return this.receipt(ask, this.answerReceipt(ask), t);
+      return this.receipt(receiptItem(ask, this.cardTitle(ask)), this.answerReceipt(ask), t);
     } catch (error) {
       return problemLine(t, `${cardRef(ask)} cannot be read: ${oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error)}`);
     }
@@ -5432,6 +6618,7 @@ export default class Queue extends View {
       ...(this.menusFailure ? [problemLine(t, `Waiting menus unread: ${this.menusFailure}`)] : []),
       ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
+      ...this.storeNotices(t, HANDLED),
       ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
       ...(Object.hasOwn(QUEUE_PENDING, this.state.kind) ? [mutedLine(t, QUEUE_PENDING[this.state.kind])] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
@@ -5469,6 +6656,8 @@ export default class Queue extends View {
       .on_mouse_down("left", (event, cx) => this.rootPress(event, cx));
     // The controls that open the sheet record whether the one that opened it is drawn, for focus to go back to.
     this.returnDrawn = false;
+    if (this.shotReturn !== null) this.shotReturn.drawn = false;
+    if (this.view === "lightbox") return this.lightboxView(page, t);
     // The Floor's controls are its card and merged tiles, which open the side sheet, its Open board controls, the header's
     // view buttons, Refresh and, in an overlay, Close, and the sheet's own; its keys are Esc and Tab and Shift+Tab, which
     // the sheet keeps inside itself. c clears the digest, which the Floor does not draw.
@@ -5484,7 +6673,7 @@ export default class Queue extends View {
     if (this.view === "board") {
       const lines = cache ? [] : this.body(t);
       return page
-        .child(this.viewHeader(t, cache)).child(this.boardHeader(t, cache))
+        .child(this.viewHeader(t, cache)).children(this.boardHeader(t, cache))
         .when(Boolean(cache), (el) => el.children(this.boardStrip(t, cache)))
         // The Board follows the pointer through a drag. A release over Backlog or Ready to build reaches that column first,
         // which ends the drag; any other release, Esc, a press other than the one that began it, as after a release the
@@ -5502,25 +6691,23 @@ export default class Queue extends View {
     if (this.view === "decisions") {
       const lines = this.body(t);
       const notes = [...failures, ...(cache ? [] : lines)];
-      return v_flex().id(DECISIONS_ID).size_full().key_context(DECISIONS_CONTEXT).on_action(REVEAL, () => {})
-        .on_action(DECISIONS_NEXT, (_action, cx) => this.tabIn(false, cx)).on_action(DECISIONS_PREV, (_action, cx) => this.tabIn(true, cx))
+      return this.trapsTab(v_flex().id(DECISIONS_ID).size_full(), DECISIONS_CONTEXT, DECISIONS_NEXT, DECISIONS_PREV)
         .child(page
           .child(this.viewHeader(t, cache))
           .child(v_flex().flex_1().min_h(0).text_size(13).line_height(1.45)
             .when(notes.length > 0, (el) => el.child(v_flex().flex_none().px(24).pt(20).gap(8).children(notes)))
             .children(cache ? lines : []))
           .when(this.sheetOpen || this.sheetClosing, (el) => el.children(this.sheet(t, cache, readAge))))
-        .child(div().id(DECISIONS_END_ID).track_focus(this.settingsEnd).tab_stop(true));
+        .child(this.trapStop(DECISIONS_END_ID));
     }
     // The Settings view draws its own state, with no queue read to wait on, inside its Tab trap, whose end stop follows the
     // footer.
     if (this.view === "settings") {
-      return page.child(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus)
-        .key_context(SETTINGS_CONTEXT).on_action(REVEAL, () => {})
-        .on_action(SETTINGS_NEXT, (_action, cx) => this.tabIn(false, cx)).on_action(SETTINGS_PREV, (_action, cx) => this.tabIn(true, cx))
+      return page.child(this.trapsTab(v_flex().id(SETTINGS_VIEW_ID).flex_1().min_h(0).track_focus(this.settingsFocus),
+        SETTINGS_CONTEXT, SETTINGS_NEXT, SETTINGS_PREV)
         .child(this.viewHeader(t, cache, this.settings.read?.readAt ?? null)).child(this.settingsHeader(t))
         .child(v_flex().flex_1().min_h(0).children(this.settingsLines(t)))
-        .child(div().id(SETTINGS_END_ID).track_focus(this.settingsEnd).tab_stop(true)));
+        .child(this.trapStop(SETTINGS_END_ID)));
     }
     const inbox = this.inboxItems(cx);
     return page

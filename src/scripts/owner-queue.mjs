@@ -4,11 +4,13 @@
 // project's coordinator, with `undo`, takes a put-aside, accepted or rejected card
 // back, with `move`, moves a card on the board, with `show-first`, sets or removes a card's show-me-first marker, with
 // `approve-deferral`, writes the owner's approval of a job's deferred findings, with `prepare-approval`, prints whether
-// that approval, or one of testing gaps or a settings change, can be asked, or, with `report`, prints the report of
-// one merge commit as one JSON document. Run from the repository root. Run from a Home root, `--projects` prints the
-// Home's coordinated projects as `{"format":1,"projects":[{"name","path"}]}`, and `--project=<name> --clone=<path>`,
-// alone or after `report --sha`, reads that enrolled project's queue or merge report from the board and repository the
-// Home lists for it, running git in its clone, so the product needs no script of its own; after `act`, `relay`, `undo`,
+// that approval, or one of testing gaps or a settings change, can be asked, with `report`, prints the report of
+// one merge commit as one JSON document, or, with `proof`, prints the test receipts and diff of one job version as one
+// JSON document. Run from the repository root. Run from a Home root, `--projects` prints the Home's coordinated
+// projects as `{"format":1,"projects":[{"name","path"}]}`, and `--project=<name> --clone=<path>`, alone or after
+// `report` or `proof` and its options, reads that enrolled project's queue, merge report or job version from the board
+// and repository the Home lists for it, running git in its clone, so the product needs no script of its own; after
+// `act`, `relay`, `undo`,
 // `move` or `show-first` it writes to that board and repository instead of the Home's own, `relay`'s line naming the
 // project and `act` refusing `pick`. The project must be listed, coordinated, its clone `<path>` and its origin the
 // listed repository, or the command refuses before any board read. `approve-deferral` takes the pair too, and so does
@@ -24,19 +26,23 @@
 //   node scripts/owner-queue.mjs relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
-//   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=<deferral|testing-gaps> --shown=<question text>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs proof --card=<n> --head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...] [--project=<name> --clone=<path>]
 //
-// Without an argument, and with `report`, it writes nothing. `act` writes only the action's route, and only where the queue read again
-// still holds card <n> at version <v> and the action answers its item, `pick` making proposal <k> of a weekly retro a card; after park, keep or drop its last stdout line is
-// `owner-queue: undo record <json>`. `relay` writes nothing to the card: where the queue read again still holds card
+// Without an argument, and with `report` or `proof`, it writes nothing. `act` writes only the action's route, and only
+// where the queue read again still holds card <n> at version <v> and the action answers its item, `pick` making
+// proposal <k> of a weekly retro a card; after park, keep or drop its last stdout line is `owner-queue: undo record
+// <json>`. `relay` writes nothing to the card: where the queue read again still holds card
 // <key>, a card number, at version <v> as a complete merge, it
 // sends the queue panel answer line to the one receptive coordinator terminal with `hc send`. `undo` takes that record and writes the action's inverse only where the card is
 // still as the action left it. `move` writes the move only where the board read again still holds card <n> at the
 // version <v> the board section drew and the move fits it. `show-first` writes the marker only where the board read again
-// holds card <n> in a column it applies to and the marker is not in that state already. `approve-deferral` writes the
+// holds card <n> in a column it applies to and the marker is not in that state already. With `--head` and `--identity`,
+// which only `off` takes and only together, it removes the marker only where card <n>'s merge and its job's worktree are at
+// that version, as `proof` names one, and adds it back where the job moved during the write. `approve-deferral` writes the
 // fabraik/owner-deferral commit status on <head>, naming pull request <url> as its target, only where the one open pull
 // request from job/<n> is on main at <head> with that URL and no auto-merge request or merge-queue entry, it and the
 // saved write-up at <head> in the job worktree git registers on job/<n> pass the shared approval readiness, its body's
@@ -47,16 +53,23 @@
 // `{"format":1,"verdict":"ready-to-ask","card","kind","pull","head","approval","covers"}` with `covers` the Approval covers
 // line the question ends on, the same without `covers` where `verdict` is `already-approved`, or
 // `{"format":1,"verdict":"repair-required","card","kind","head","causes":[{"reason","detail"}]}` naming every finding.
-// scripts/lib/owner-queue.mjs holds the reading and the routes. Each verb but `report`, `approve-deferral` and
+// `proof` prints `{"format":1,"receipts","diff"}`, each part `{"text","lines","shown"}`, its first lines, how many it has
+// and how many are shown, or `{"unread"}` with the cause, only where job/<n>'s worktree is at <head> and its saved
+// write-up's files have the ids `--identity` names, body.md's first and then each screenshot's; it makes no GitHub call.
+// scripts/lib/owner-queue.mjs holds the reading and the routes. Each verb but `report`, `proof`, `approve-deferral` and
 // `prepare-approval` reads the GitHub account with `gh api user --jq .login`; a failed read, or output that is not one
 // login, leaves the account unknown, which the document tolerates, `act` and `undo` refuse and `move` and `show-first`
 // do not need.
 //
-// Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or approved the deferral. 1: it could not, or
-// `act`, `relay`, `undo`, `move`, `show-first`, `approve-deferral` or `prepare-approval` refused (the reason is one line on
-// stderr). `prepare-approval` exits 0 on ready-to-ask, 3 on already-approved and 4 on repair-required. 2: any other
-// argument shape, refused before any read with the usage line, `report`'s and `prepare-approval`'s own for their shapes and the reads' own for a shape that opens with an option. The queue panel the Herdr add-on installs runs this command in
-// each repository it lists. The environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
+// Exit 0 whenever it printed a document, wrote or sent the answer, took it back, moved the card, set the marker or
+// approved the deferral. 1: it could not, or `act`, `relay`, `undo`, `move`, `show-first`, `approve-deferral`,
+// `prepare-approval` or `proof` refused (the reason is one line on stderr). `prepare-approval` exits 0 on ready-to-ask,
+// 3 on already-approved and 4 on repair-required. A `show-first` naming a version exits 7 where the job moved during the
+// write and the marker could not be put back, so it is off, and 8 where a label call failed and the marker is not known;
+// once it has tried the removal, its exit 1 means only that the marker was put back. 2: any other argument shape, refused before any read with the usage
+// line, `report`'s, `prepare-approval`'s and `proof`'s own for their shapes and the reads' own for a shape that opens
+// with an option. The queue panel the Herdr add-on installs runs this command in each repository it lists. The
+// environment variable FABRAIK_QUEUE_NOTIFICATIONS steers only the queue document read, with no argument or with
 // `--project` and `--clone`: unset collects the document's `notifications` evidence and `omit` skips its reads and leaves the field out, as the
 // panel's refresh asks; any other value refuses that read with exit 2 and a usage line before any read. Every other command ignores it.
 
@@ -72,35 +85,40 @@ import { relayToCoordinator } from './lib/coordinator.mjs';
 import { gitEnvironment, longRealpath } from './lib/factory-sync.mjs';
 import { coordinatedHomeProjects, enrolledProject, workingHome } from './lib/home-project.mjs';
 import { defaultRunner, PULL_URL, readCoordinator } from './lib/merge-evidence.mjs';
-import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, prepareApproval, relayAnswer, report, undo } from './lib/owner-queue.mjs';
+import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, prepareApproval, relayAnswer, report, undo, versionProof } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 import { verifyWorkflowSnapshot, workflowRoots } from './lib/workflow-pin.mjs';
 
-const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
-// The pair naming a Home's enrolled project, which the reads, `report` and every write verb take.
+const USAGE = 'usage: node scripts/owner-queue.mjs [act --card=<n> --action=<park|answer|keep|drop|pick> --version=<v> [--reply=<text>] [--proposal=<k>] [--project=<name> --clone=<path>] | relay --card=<key> --version=<v> --reply=<text> [--project=<name> --clone=<path>] | undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>] | move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>] | show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>] | approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--project=<name> --clone=<path>]]';
+// The pair naming a Home's enrolled project, which the reads, `report`, `proof` and every write verb take.
 const ENROLLED_OPTIONS = { project: { type: 'string' }, clone: { type: 'string' } };
 const ACT_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, proposal: { type: 'string' }, ...ENROLLED_OPTIONS };
 const RELAY_OPTIONS = { card: { type: 'string' }, version: { type: 'string' }, reply: { type: 'string' }, ...ENROLLED_OPTIONS };
 const UNDO_OPTIONS = { card: { type: 'string' }, action: { type: 'string' }, record: { type: 'string' }, ...ENROLLED_OPTIONS };
-// A refused `report` or `prepare-approval` shape prints its own usage line, so USAGE keeps the form the panel's other
-// verbs are refused with.
+// A refused `report`, `prepare-approval` or `proof` shape prints its own usage line, so USAGE keeps the form the
+// panel's other verbs are refused with.
 const REPORT_USAGE = 'usage: node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]';
 const PREPARE_APPROVAL_USAGE = 'usage: node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]';
+const PROOF_USAGE = 'usage: node scripts/owner-queue.mjs proof --card=<n> --head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...] [--project=<name> --clone=<path>]';
 const READ_USAGE = 'usage: node scripts/owner-queue.mjs [--projects | --project=<name> --clone=<path>]';
 const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collect notification evidence) or omit (skip it)';
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
-const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, ...ENROLLED_OPTIONS };
+const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, head: { type: 'string' }, identity: { type: 'string' }, ...ENROLLED_OPTIONS };
 const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, kind: { type: 'string' }, shown: { type: 'string' }, ...ENROLLED_OPTIONS };
 const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
 const PREPARE_APPROVAL_OPTIONS = { card: { type: 'string' }, kind: { type: 'string' }, ...ENROLLED_OPTIONS };
+const PROOF_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, identity: { type: 'string' }, ...ENROLLED_OPTIONS };
 const APPROVAL_KINDS = ['deferral', 'testing-gaps', 'settings'];
 // The exit code of each `prepare-approval` verdict.
 const PREPARED_EXITS = { 'ready-to-ask': 0, 'already-approved': 3, 'repair-required': 4 };
+// The exit code and the stderr words of each end of a `show-first` naming a version that did not finish.
+const UNFINISHED_RELEASES = { 'left off': { code: 7, words: 'left off' }, unknown: { code: 8, words: 'not confirmed' } };
 const CARD = /^[1-9]\d*$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const HEAD = /^[0-9a-f]{40}$/;
+const IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // The checkout this script's code comes from and the one holding it, which differ in a job's pinned workflow snapshot.
 const { code, operating } = workflowRoots(new URL('./lib/workflow-pin.mjs', import.meta.url).href);
@@ -169,14 +187,17 @@ function readMove(args) {
   return withEnrolled(values, { card: Number(card), move, version, ...(to === undefined ? {} : { to: Number(to) }) });
 }
 
-// The `show-first` request, or null for any other shape: a positive card number, a marker state and optionally one
-// enrolled project, with no other option or operand.
+// The `show-first` request, or null for any other shape: a positive card number, a marker state, for `off` optionally a
+// version, its head of 40 lowercase hex and its identity as `proof` takes it, never one alone, and optionally one enrolled
+// project, with no other option or operand.
 function readShowFirst(args) {
   const values = strictValues(args, SHOW_FIRST_OPTIONS);
   if (values === null) return null;
-  const { card, state } = values;
+  const { card, state, head, identity } = values;
   if (!CARD.test(card ?? '') || !SHOW_FIRST_STATES.includes(state ?? '')) return null;
-  return withEnrolled(values, { card: Number(card), state });
+  if (head === undefined && identity === undefined) return withEnrolled(values, { card: Number(card), state });
+  if (state !== 'off' || !HEAD.test(head ?? '') || !IDENTITY.test(identity ?? '')) return null;
+  return withEnrolled(values, { card: Number(card), state, head, identity });
 }
 
 // The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex, a
@@ -250,6 +271,17 @@ function readReport(args) {
   return withEnrolled(values, { sha: values.sha });
 }
 
+// The `proof` request, or null for any other shape: a positive card number, a head of 40 lowercase hex, an identity of
+// one or more ids of 40 lowercase hex joined by commas and, optionally, one enrolled project, with no other option or
+// operand.
+function readProof(args) {
+  const values = strictValues(args, PROOF_OPTIONS);
+  if (values === null) return null;
+  const { card, head, identity } = values;
+  if (!CARD.test(card ?? '') || !HEAD.test(head ?? '') || !IDENTITY.test(identity ?? '')) return null;
+  return withEnrolled(values, { card: Number(card), head: /** @type {string} */ (head), identity: /** @type {string} */ (identity) });
+}
+
 // The exit code, or for `report`, `relay` and the queue document read a promise of it, the verbs that wait on another
 // program or a started read. `relay` sends
 // through `relay(line)`, the project's coordinator unless given.
@@ -278,8 +310,9 @@ export function main(args = process.argv.slice(2), output = console, relay = und
   else if (verb === 'approve-deferral') request = readApproveDeferral(args.slice(1));
   else if (verb === 'prepare-approval') request = readPrepareApproval(args.slice(1));
   else if (verb === 'report') request = readReport(args.slice(1));
+  else if (verb === 'proof') request = readProof(args.slice(1));
   if (request === null) {
-    const usages = { report: REPORT_USAGE, 'prepare-approval': PREPARE_APPROVAL_USAGE };
+    const usages = { report: REPORT_USAGE, 'prepare-approval': PREPARE_APPROVAL_USAGE, proof: PROOF_USAGE };
     // Only the object's own keys name a verb, never an inherited property such as `constructor`.
     output.error(Object.hasOwn(usages, verb) ? usages[verb] : verb?.startsWith('--') ? READ_USAGE : USAGE);
     return 2;
@@ -308,13 +341,21 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     const folder = enrolled?.root ?? root;
     const git = gitExecutable();
     if (git === null) throw new Error('found no git.exe in an absolute PATH entry');
-    const run = (gitArgs) => execFileSync(git, gitArgs, { cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    // An undefined `maxBuffer` would lift Node's default limit, so it and `timeout` are passed only where they are given.
+    const run = (gitArgs, /** @type {{ maxBuffer?: number, timeout?: number }} */ { maxBuffer, timeout } = {}) => execFileSync(git, gitArgs, {
+      cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...(maxBuffer === undefined ? {} : { maxBuffer }), ...(timeout === undefined ? {} : { timeout }),
+    });
     if (verb === 'report') {
       const { sha } = /** @type {NonNullable<ReturnType<typeof readReport>>} */ (fields);
       return report({ sha, executor: ghExec, run, fetch, repositoryName: enrolled?.repository }).then((document) => {
         output.log(JSON.stringify(document, null, 2));
         return 0;
       }, refuse);
+    }
+    if (verb === 'proof') {
+      const document = versionProof({ .../** @type {NonNullable<ReturnType<typeof readProof>>} */ (fields), root: folder, run });
+      output.log(JSON.stringify(document, null, 2));
+      return 0;
     }
     if (verb === 'approve-deferral') {
       approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository, root: folder, run });
@@ -361,7 +402,15 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     }
     if (verb === 'act') act({ ...readers, .../** @type {NonNullable<ReturnType<typeof readAct>>} */ (fields), output });
     else if (verb === 'undo') undo({ ...readers, .../** @type {NonNullable<ReturnType<typeof readUndo>>} */ (fields), output });
-    else if (verb === 'show-first') markShowFirst({ ...readers, .../** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields), output });
+    else if (verb === 'show-first') {
+      const marking = /** @type {NonNullable<ReturnType<typeof readShowFirst>>} */ (fields);
+      const end = markShowFirst({ ...readers, ...marking, output });
+      if (end !== undefined) {
+        const { code, words } = UNFINISHED_RELEASES[end];
+        output.error(`owner-queue: card ${marking.card}: show-me-first ${words}`);
+        return code;
+      }
+    }
     else moveOnBoard({ ...readers, .../** @type {NonNullable<ReturnType<typeof readMove>>} */ (fields), output });
     return 0;
   } catch (error) {
