@@ -341,9 +341,9 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     const folder = enrolled?.root ?? root;
     const git = gitExecutable();
     if (git === null) throw new Error('found no git.exe in an absolute PATH entry');
-    // An undefined `maxBuffer` would lift Node's default limit, so it is passed only where it is given.
-    const run = (gitArgs, /** @type {{ maxBuffer?: number }} */ { maxBuffer } = {}) => execFileSync(git, gitArgs, {
-      cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...(maxBuffer === undefined ? {} : { maxBuffer }),
+    // An undefined `maxBuffer` would lift Node's default limit, so it and `timeout` are passed only where they are given.
+    const run = (gitArgs, /** @type {{ maxBuffer?: number, timeout?: number }} */ { maxBuffer, timeout } = {}) => execFileSync(git, gitArgs, {
+      cwd: folder, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...(maxBuffer === undefined ? {} : { maxBuffer }), ...(timeout === undefined ? {} : { timeout }),
     });
     if (verb === 'report') {
       const { sha } = /** @type {NonNullable<ReturnType<typeof readReport>>} */ (fields);

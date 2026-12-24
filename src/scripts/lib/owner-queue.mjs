@@ -72,6 +72,7 @@
 
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { main as moveCard } from '../board-move.mjs';
 import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
@@ -232,7 +233,8 @@ function proofLines(text, screenshots) {
 // The merge item for a waiting card, complete or naming the first fact of the batch review it fails, and the local
 // proof it was judged on: the job worktree's head and, once the saved write-up passed, the `git hash-object
 // --no-filters` identities of its body.md and then each screenshot in numeric order, comma-separated as a waiting line
-// names them. A complete item carries that proof as its `head` and `identity`.
+// names them. A complete item carries that proof as its `head` and `identity`. body.md is read again after it is hashed,
+// and the item is missing where it changed, so its decision is not shown under a later write-up's identity.
 function mergeItem({ number, title, labels, status }, { comments, body: cardBody }, { worktrees, run, readFile, listFolder, hostname, fetchedSettings, failedSettings, executor, repository, repositoryName }) {
   const inReview = status === IN_REVIEW;
   const { machine, runtime } = newestClaim(comments);
@@ -265,7 +267,8 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
     return missing(failedSettings(error).error, REOPEN);
   }
   const folder = join(worklog, `job_${number}-review-${head}`);
-  const saved = readIfPresent(readFile, join(folder, 'body.md'));
+  const bodyFile = join(folder, 'body.md');
+  const saved = readIfPresent(readFile, bodyFile);
   if (saved === null) return missing('no saved write-up for its worktree\'s head', REOPEN);
   const writeUp = saved.toString();
   // Comments go first: the template's own instructions say "no visual change" and name the Decision card.
@@ -315,6 +318,7 @@ function mergeItem({ number, title, labels, status }, { comments, body: cardBody
   }
   const identity = run(['-C', worktree, 'hash-object', '--no-filters', '--', ...['body.md', ...screenshots].map((name) => join(folder, name))])
     .replace(/\n$/, '').split('\n').join(',');
+  if (!isDeepStrictEqual(readIfPresent(readFile, bodyFile), saved)) return missing('its saved write-up changed while it was read', 'Refresh the queue.');
   proof.identity = identity;
   // The head is compared as text: the line the run wrote names the head git printed.
   const waiting = typeof cardBody === 'string' && lastLine(cardBody).startsWith('Waiting version: ');
@@ -519,7 +523,7 @@ function notificationEvidence({ login, hostname, items, shown, executor, reposit
  * @typedef {{
  *   root: string, executor: import('./board-read.mjs').GhExecutor,
  *   pause?: (ms: number) => void,
- *   run: (args: string[]) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
+ *   run: (args: string[], options?: { timeout?: number }) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login?: string | null,
  *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string, notifications?: boolean,
  * }} QueueReaders
@@ -1065,11 +1069,12 @@ export function moveOnBoard({ card, move, version, to, output, ...readers }) {
  *
  * With `head` and `identity`, the version the owner was shown, `off` is a release of that version alone. It writes only
  * where the queue read holds the card's merge item at that version and `atVersion` finds the job there just before the
- * write, and otherwise throws one line, writing nothing. Where the job is not found there just after the write, it adds
- * the marker back, whatever column the card is in by then, and throws one line saying so. A label call that fails is
- * settled by one read of the card's marker, since it may have landed, so a failed call never throws its cause: it returns
- * `left off` where the job moved and the marker is still off, and `unknown` where the read cannot settle a call or still
- * shows the marker after a failed removal, which may yet land. It returns nothing where the release is done.
+ * write, and otherwise throws one line, writing nothing; a marker already off is checked the same way before it is logged.
+ * Where the job is not found there just after the write, it adds the marker back, whatever column the card is in by then,
+ * and throws one line saying so. A label call that fails is settled by one read of the card's marker, since it may have
+ * landed, so a failed call never throws its cause: it returns `left off` where the job moved and the marker is still off,
+ * and `unknown` where the read cannot settle a call or still shows the marker after a failed removal, which may yet land.
+ * It returns nothing where the release is done.
  * @param {{ card: number, state: string | undefined, head?: string, identity?: string, output: QueueOutput } & QueueReaders} request
  * @returns {'left off' | 'unknown' | undefined}
  */
@@ -1091,6 +1096,7 @@ export function markShowFirst({ card, state, head, identity, output, ...readers 
     if (item?.head !== head || item?.identity !== identity) throw new Error(changed);
   }
   if (entry.showFirst === (state === 'on')) {
+    if (version !== undefined && !atVersion(card, version, readers)) throw new Error(changed);
     output.log(`owner-queue: card ${card}: show-me-first already ${state}`);
     return;
   }
@@ -1129,15 +1135,20 @@ export function markShowFirst({ card, state, head, identity, output, ...readers 
   output.log(`owner-queue: card ${card}: ${SHOW_FIRST} ${state} written`);
 }
 
+// How long each git call `atVersion` makes may take, so a stalled one cannot keep a removed marker off.
+const AT_VERSION_TIMEOUT_MS = 30_000;
+
 // Whether the worktree git registers on `job/<card>` is clean at `head` with saved files of `identity`, read locally with
-// no GitHub call; false where any of it cannot be read.
+// no GitHub call; false where any of it cannot be read in time. The head is read last, so a commit made between the reads
+// is seen.
 /** @param {number} card @param {{ head: string, identity: string }} version @param {Pick<QueueReaders, 'root' | 'run'>} readers */
 function atVersion(card, { head, identity }, { root, run }) {
   try {
-    const worktree = jobWorktree(root, run, `job/${card}`);
-    const git = (args) => run(['-C', worktree, ...args]);
-    return git(['rev-parse', 'HEAD']).trim() === head && git(['status', '--porcelain', '--untracked-files=normal']) === ''
-      && savedIdentity(card, worktree, head, git) === identity;
+    const limited = (args) => run(args, { timeout: AT_VERSION_TIMEOUT_MS });
+    const worktree = jobWorktree(root, limited, `job/${card}`);
+    const git = (args) => limited(['-C', worktree, ...args]);
+    return git(['status', '--porcelain', '--untracked-files=normal']) === ''
+      && savedIdentity(card, worktree, head, git) === identity && git(['rev-parse', 'HEAD']).trim() === head;
   } catch {
     return false;
   }

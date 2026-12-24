@@ -2804,8 +2804,10 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
   const where = isString(ask.repository) ? { repository: ask.repository }
     : { repositoryUnread: redact(ask.repositoryUnread) === ask.repositoryUnread ? ask.repositoryUnread : CAUSE_WITHHELD };
   const { version } = ask;
-  const asked = isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
-    : isString(ask.versionUnread) ? { versionUnread: ask.versionUnread } : {};
+  const asked = isString(ask.versionUnread) ? { versionUnread: ask.versionUnread }
+    : version === undefined ? {}
+      : isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
+        : { versionUnread: 'its recorded version is malformed' };
   const item = { category: 'menu', key: `menu:${ask.terminal}/${ask.id}`, terminal: ask.terminal, askId: ask.id, ...menuSubject(ask), ...where, ...asked,
     kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask),
     ...(held && { terminalPid: ask.terminalPid, terminalCreatedMs: ask.terminalCreatedMs }), answerable: false };
