@@ -176,8 +176,9 @@ Seats lists the project's seats by runtime, Claude Code or Codex, with their mod
 edits its draft, and one Save commits every staged seat of the project to `main` in one commit. A Claude seat
 names its model without a version, since Claude Code picks the version when a job starts. A seat's change applies
 to next jobs; running jobs stay pinned. Once Settings has read the save back from `main`, its receipt offers "Undo",
-which puts the old values back as unsaved edits for you to save and opens no pull request. Review routes (the
-supplemental reviewer and the Antigravity Claude fallback) and Owner gates
+which puts the values that save replaced back as unsaved edits for you to save and opens no pull request. There is no
+"Undo" where Settings cannot tell what the save replaced, as when another change reached `main` just before it.
+Review routes (the supplemental reviewer and the Antigravity Claude fallback) and Owner gates
 (Wait for you and Plan approval) offer each value as a choice. A choice `main` takes directly saves with "Save to main":
 a tightening of Wait for you, Plan approval on, the Antigravity Claude fallback Off, or any supplemental reviewer. Any
 other choice opens a protected pull request that waits for your approval of that exact change, and its option is marked
@@ -223,8 +224,9 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
   Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
   its own is read once, through its Home.
-- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings: `state` reads `main`, `main`
-  saves, `pull` and `undo` open a pull request, and `status` reads the open settings pull requests and each one's state.
+- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings: `state` reads `main`, also just
+  before a seat save so its "Undo" knows what the save replaced, `main` saves, `pull` and `undo` open a pull
+  request, and `status` reads the open settings pull requests and each one's state.
   A project that a registered Home enrolls runs the Home's `scripts/settings.mjs` with `--project` and `--clone` for all
   of these, never a script in its clone, and a save reaches `main` through the same writer the settings command uses. From
   an enrolled clone no git hook runs and its classifier is never run, except that a save to its `main` runs the project's

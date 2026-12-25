@@ -1960,13 +1960,14 @@ function pullsRead(stdout) {
 // A seat's turns are a whole number from 1, and at most its cap where it has one.
 const turnsFit = (text, cap) => /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) && (typeof cap !== "number" || Number(text) <= cap);
 // What `queue.mjs settings-save` printed: the commit saved, null where there was nothing to save, with the warning of a
-// save the writer confirmed and then reported a problem after, null for none, and whether the save can be undone; undefined
+// save the writer confirmed and then reported a problem after, null for none, whether the save can be undone, and the value
+// each seat change replaced, by its `seat.<runtime>.<seat>.<setting>`, none where they are not known; undefined
 // for no receipt.
 function saveReceipt(stdout) {
   try {
-    const { saved, warning = null, undo = false } = JSON.parse(stdout);
+    const { saved, warning = null, undo = false, replaced = {} } = JSON.parse(stdout);
     return (saved === null || (typeof saved === "string" && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(saved)))
-      && (warning === null || typeof warning === "string") ? { commit: saved, warning, undo: undo === true } : undefined;
+      && (warning === null || typeof warning === "string") ? { commit: saved, warning, undo: undo === true, replaced } : undefined;
   } catch {
     return undefined;
   }
@@ -2011,7 +2012,7 @@ function young(cache) {
 /** @typedef {{ line: string, waiting: boolean }} HeldPull A group's pull request that may be open though none was seen: its line, and `waiting` until a read has given every pull request it lists. */
 /** @typedef {any} SettingsPull A pull request of `queue.mjs settings-pulls`, or one just opened; any because it is parsed JSON, which `pullsRead` checks. */
 /** @typedef {{ pulls: SettingsPull[], more: number, failure: string | null, due: boolean }} ProjectPulls A project's settings pull requests as last read: how many more are open, why the latest read failed, and whether a Refresh has asked for another. */
-/** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean, changes: { key: string, name: string, from: unknown, to: unknown }[] }} SeatSave A project's seat save: running, or what it ended with; `changes` each setting it sent, by its seat's `seatKey`, with main's value before and the one sent; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
+/** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean, changes: { key: string, name: string, from: unknown, to: unknown }[] }} SeatSave A project's seat save: running, or what it ended with; `changes` each setting it saved, by its seat's `seatKey`, with the value it replaced, undefined where that is not known, and the one sent, none until it lands; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
 /** @typedef {{ reading?: boolean, failure?: string, receipts?: any, diff?: any }} ProofRead What a `queue.mjs proof` run gave; any because each part is parsed JSON that `isProofPart` checks. */
 /** @typedef {{ key: string, version: string, tab: string, at: number | null, read: ProofRead | null }} Proof The Proof Viewer's state for one card at one version. */
 /** @typedef {{ shots: { path: string, label: string }[], at: number, fit: boolean, box: { width: number, height: number } | null }} Lightbox The Lightbox's state. */
@@ -3169,19 +3170,25 @@ export default class Queue extends View {
     cx.notify();
   }
 
-  // Whether the latest read shows main holding every value `save` sent, so an Undo reverses nothing main took since.
+  // Whether an Undo of `save` has a value to give back and would reverse nothing main took since: every value it replaced
+  // is known and one differs from the one sent, and the latest read did not fail and shows main holding every value sent.
   undoable(project, save) {
-    return save.changes.every(({ key, name, to }) => {
-      const seat = project.seats.find((found) => seatKey(project.repository, found) === key);
-      return seat !== undefined && String(savedValues(seat)[name]) === String(to);
-    });
+    return this.settings.failure === null && project.refreshFailed === undefined
+      && save.changes.some(({ from, to }) => String(from) !== String(to))
+      && save.changes.every(({ key, name, from, to }) => {
+        const seat = project.seats.find((found) => seatKey(project.repository, found) === key);
+        return from !== undefined && seat !== undefined && String(savedValues(seat)[name]) === String(to);
+      });
   }
 
-  // Stages the values main held before `save`, which Save to main then saves as any edit.
+  // Stages the values `save` replaced, which Save to main then saves as any edit. One equal to the value sent is left out,
+  // or a later move of main would show it as an edit.
   undoSeats(project, save, cx) {
     const settings = this.settings;
     this.collapseSeat(cx);
-    for (const { key, name, from } of save.changes) settings.drafts.set(key, { ...settings.drafts.get(key), [name]: from });
+    for (const { key, name, from } of save.changes.filter((change) => String(change.from) !== String(change.to))) {
+      settings.drafts.set(key, { ...settings.drafts.get(key), [name]: from });
+    }
     settings.seatSave = null;
     if (this.refusedSeats(project).length === 0) this.landOn(SEATS_SAVE);
     cx.notify();
@@ -3195,18 +3202,17 @@ export default class Queue extends View {
     const settings = this.settings;
     const staged = this.stagedSeats(project);
     if (this.writing() || staged.length === 0 || this.refusedSeats(project).length > 0) return;
-    const changes = staged.flatMap((seat) => {
+    const sent = staged.flatMap((seat) => {
       const values = this.seatValues(project, seat);
-      return this.stagedNames(project, seat).map((name) => `seat.${seat.runtime}.${seat.seat}.${name}=${String(values[name]) === String(seat.shipped[name]) ? "default" : values[name]}`);
+      return this.stagedNames(project, seat).map((name) => ({ key: seatKey(project.repository, seat), name, to: values[name],
+        setting: `seat.${seat.runtime}.${seat.seat}.${name}`, value: String(values[name]) === String(seat.shipped[name]) ? "default" : values[name] }));
     });
     /** @type {SeatSave} */
-    const save = { repository: project.repository, saving: true, commit: null, warning: null, failure: null, unconfirmed: false,
-      changes: staged.flatMap((seat) => this.stagedNames(project, seat).map((name) => ({
-        key: seatKey(project.repository, seat), name, from: savedValues(seat)[name], to: this.seatValues(project, seat)[name] }))) };
+    const save = { repository: project.repository, saving: true, commit: null, warning: null, failure: null, unconfirmed: false, changes: [] };
     settings.seatSave = save;
     cx.notify();
     cx.spawn(async (cx) => {
-      const { code, failure, stdout } = await this.run("settings-save", project.repository, ...changes);
+      const { code, failure, stdout } = await this.run("settings-save", project.repository, ...sent.map(({ setting, value }) => `${setting}=${value}`));
       if (this.closed) return;
       const receipt = failure === null ? saveReceipt(stdout) : undefined;
       save.saving = false;
@@ -3215,6 +3221,7 @@ export default class Queue extends View {
       if (save.failure === null) {
         save.commit = receipt?.commit ?? null;
         save.warning = receipt?.warning ?? null;
+        save.changes = sent.map(({ key, name, to, setting }) => ({ key, name, from: receipt?.replaced[setting], to }));
         for (const seat of staged) settings.drafts.delete(seatKey(project.repository, seat));
         this.readSettings(cx);
       } else this.loadPulls(cx);
@@ -5783,8 +5790,8 @@ export default class Queue extends View {
       ...(names.includes("maxTurns") ? [`${values.maxTurns} turns`] : [])].join(", ");
   }
 
-  // A seat's row: its name in a 178 wide column, its values, Changed while main differs from its release default and Not
-  // saved yet while its draft differs from main, and Edit, or Collapse on the open seat, whose row takes `popover` under a
+  // A seat's row: its name in a 178 wide column, its values, Changed while main differs from its release default and
+  // Unsaved while its draft differs from main, and Edit, or Collapse on the open seat, whose row takes `popover` under a
   // 3 wide `accent` bar above its editor. The open seat's control, or with none open that of the seat last collapsed, is the
   // one its own press and Esc give the keyboard to.
   seatRow(t, project, seat, staged, open, off) {
@@ -5843,9 +5850,9 @@ export default class Queue extends View {
   }
 
   // The seats footer under the column: the staged seats with the pinning note, Save and Discard; Saving to main while the
-  // save runs; the saved receipt, a status, with Undo while main still holds the save; or Save failed, or Save not confirmed where the save ended
-  // with no result, an alert with Retry, off while a staged seat's turns are refused. Its 3 wide left bar takes the state's
-  // role. Null, for no footer, with no seat staged, no save running and no result.
+  // save runs; the saved receipt, a status, with Undo while `undoable`; or Save failed, or Save not confirmed where the save
+  // ended with no result, an alert with Retry, off while a staged seat's turns are refused. Its 3 wide left bar takes the
+  // state's role. Null, for no footer, with no seat staged, no save running and no result.
   seatFooter(t, project) {
     const settings = this.settings;
     const save = settings.seatSave?.repository === project.repository ? settings.seatSave : null;
@@ -5873,7 +5880,7 @@ export default class Queue extends View {
       .child(div().flex_none().w(3).bg(bar))
       .child(h_flex().flex_1().min_w(0).px(14).py(11).gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).children(lines))
-        .when(undo, (el) => el.child(controlButton(t, "fabraik-queue-seats-undo", "Undo", this.pressing((cx) => this.undoSeats(project, save, cx)), off || settings.reading)
+        .when(undo, (el) => el.child(controlButton(t, "fabraik-queue-seats-undo", "Undo", this.pressing((cx) => this.undoSeats(project, save, cx)), off || settings.saving || settings.reading)
           .accessibility_label("Undo the seat save, putting the old values back as unsaved edits")))
         .when(!saved, (el) => el.child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, held)
           : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "seat change")} to main`, press, held).when(settings.landed === SEATS_SAVE, (button) => button.track_focus(this.resultFocus)))

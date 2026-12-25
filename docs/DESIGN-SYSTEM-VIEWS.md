@@ -1249,13 +1249,15 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   stages nothing. A staged setting back at the seat's release default is saved as `default`, clearing the override.
 - While a save runs the footer reads "Saving to main" with the spinner and both controls are off. A saved footer takes
   the `done` bar and reads "Saved to main as <first 7 of the commit>" over the pinning note, with neither Save nor
-  Discard, and a read follows it. Once the latest read shows main holding every value the save sent, the receipt adds
-  "Undo puts the old values back as unsaved edits." and an outlined "Undo", named "Undo the seat save, putting the old
-  values back as unsaved edits". Pressing it saves nothing and opens no pull request: it collapses the open seat, stages
-  the values main held before the save and draws the staged footer, whose Save sends them as any edit. An old turn limit
-  now above the seat's cap is staged and refused there as a typed one is. Undo is off while a read, a save or a pull
-  request runs, and is not drawn where main has moved off a saved value or no longer has the seat, nor after a save that
-  is not confirmed or changed nothing. An edit takes the receipt and its Undo away. Where the writer
+  Discard, and a read follows it. Once the latest read shows main holding every value the save sent, and the values that
+  save replaced are known and not all the same as those sent, the receipt adds "Undo puts the old values back as unsaved
+  edits." and an outlined "Undo", named "Undo the seat save, putting the old values back as unsaved edits". Pressing it
+  saves nothing and opens no pull request: it collapses the open seat, stages the values the save replaced on main,
+  another session's included, and draws the staged footer, whose Save sends them as any edit. An old turn limit now
+  above the seat's cap is staged and refused there as a typed one is. Undo is off while a read, a save, This machine's
+  cap save included, or a pull request runs. It is not drawn where main has moved off a saved value or no longer has the
+  seat, after a failed read of the project until one succeeds, nor after a save that is not confirmed or changed
+  nothing. An edit takes the receipt and its Undo away. Where the writer
   confirmed the save and then reported a problem, the problem stands under the receipt as a problem note, "Problem:
   <warning>", and the drafts it saved are cleared as for any save. A failed footer takes the `blocked` bar and reads
   "Save failed: <text>" with a solid "Retry", and keeps the drafts. A save the panel's command limit ends with no
@@ -1298,9 +1300,9 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 | A Home whose project roster cannot be read | "Problem: <Home folder>: <cause>" as a problem note in This machine, and each project an earlier read listed that the read omits kept with its drafts under "Refresh failed: <folder>: <cause>" |
 | A project the read no longer lists | The scope stays chosen with "Problem: <folder> is no longer among this machine's projects, so its settings are not shown. Choose another scope above." as its only content, and no footer |
 | A read running | "Reading" before the read time, Refresh off and every Save, Retry, Undo and Open protected settings pull request off |
-| A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, or "Refresh failed: <folder>: <cause>" for one project, and its drafts kept |
+| A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, or "Refresh failed: <folder>: <cause>" for one project, its drafts kept and no Undo in the seats footer |
 | A save or a pull request running | "Saving to main" in the seats footer or the group's, or "Opening the pull request" in the group's, every Save, Retry, Undo, Open protected settings pull request and Discard off, and the header's Refresh off |
-| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar, with "Undo" in the seats footer while the latest read shows main holding the save, with "Problem: <warning>" under it where the writer reported a problem after confirming the save; a group's receipt adds "Undo (opens protected PR)" where the save can be undone |
+| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar, with "Undo" in the seats footer while the save can be undone, with "Problem: <warning>" under it where the writer reported a problem after confirming the save; a group's receipt adds "Undo (opens protected PR)" where the save can be undone |
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
 | Save not confirmed | "Save not confirmed: Refresh to see whether main changed before Retry." on the `blocked` bar with Retry, the drafts kept |
 | A pull request refused | "Pull request failed: <text>. Your choices are kept." on the group's `blocked` bar with Retry |

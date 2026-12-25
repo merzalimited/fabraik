@@ -147,9 +147,9 @@ as [the visual reference](../../../../src/.agents/skills/resume/references/visua
   `<slice>-settings-save`. Once "Read at" moves, the receipt adds "Undo puts the old values back as unsaved edits." and
   "Undo". Capture as `<slice>-settings-seat-receipt`. Press Undo: the footer stages both old values, the keyboard
   outline is on Save, and the bare origin and `$R/gh-calls.log` hold nothing new. Capture as
-  `<slice>-settings-seat-undo`. Press Save: one more commit lands on `main` with the old values. With no seat staged, no
-  save running and no result the footer is not drawn. An Undo that writes to `main` itself or opens a pull request fails
-  the proof.
+  `<slice>-settings-seat-undo`. Press Save: one more commit lands on `main` with the old values. A failed Refresh takes
+  Undo and its line away until a read succeeds. With no seat staged, no save running and no result the footer is not
+  drawn. An Undo that writes to `main` itself or opens a pull request fails the proof.
 - Failure and Retry: stage a seat change, move the stand-in's bare origin aside and press Save. The footer reads "Save
   failed: <text>" on the `blocked` bar with Retry and keeps the draft. Restore the bare origin and press Retry; it
   saves. Capture each as `<slice>-settings-failed` and `<slice>-settings-retry`.
