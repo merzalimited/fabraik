@@ -373,12 +373,14 @@ export function planUpdate({ target, previous, next, expectedManifest }) {
   const after = rendered(next, current, `remove the named retired seat override from ${SETTINGS_PATH}, run node scripts/factory-sync.mjs --render, commit the resulting settings/seat/manifest, then retry the update`);
   if (!isDeepStrictEqual(local.seatDefaults, before.defaults)) throw new Error('seatDefaults differs from trusted old rendering; restore committed settings and render seat overrides with node scripts/factory-sync.mjs --render, then retry');
   const codex = current.runtimes.includes('codex');
-  // A target that holds a project list, whatever its content, is a Home: its enrolled projects' jobs read its lane policy
-  // with or without a gate. So an absent policy is written for a Home, or beside a gate; a present one is never changed.
+  // A target with a project list, on disk or in HEAD (one removed only from the disk still makes a Home), is a Home: its
+  // enrolled projects' jobs read its lane policy with or without a gate. So an absent policy is written for a Home, or beside
+  // a gate; a present one is never changed. Without a gate only existence is checked, since the update neither reads nor
+  // replaces what stands there.
   // The update keeps no standards answers, so the starter names no linked document.
-  const home = lstatSync(join(root, PROJECT_LIST_PATH), { throwIfNoEntry: false }) !== undefined;
+  const home = lstatSync(join(root, PROJECT_LIST_PATH), { throwIfNoEntry: false }) !== undefined || committed(root, PROJECT_LIST_PATH, { scanRegularOnly: true }) !== undefined;
   const gated = lstatSync(join(root, DIRECT_DOCS_GATE), { throwIfNoEntry: false })?.isFile() === true;
-  const writesPolicy = (home || gated) && capture(root, LANE_POLICY_PATH) === null;
+  const writesPolicy = gated ? capture(root, LANE_POLICY_PATH) === null : home && lstatSync(join(root, LANE_POLICY_PATH), { throwIfNoEntry: false }) === undefined;
   const paths = [...new Set([...(codex ? [CODEX_CONFIG_PATH] : []), ...(writesPolicy ? [LANE_POLICY_PATH] : []), ...[...previous.manifest.entries, ...next.manifest.entries].map(({ path }) => path), MANIFEST_PATH, SETTINGS_PATH])];
   for (const path of paths) for (const other of paths) if (path !== other && (fold(path) === fold(other) || fold(path).startsWith(`${fold(other)}/`))) throw new Error(`${path}: old/new path collision with ${other}; use a release with compatible paths`);
   const captured = new Map();
