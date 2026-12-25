@@ -567,4 +567,5 @@ test('ANTI-REGRESSION lane: docs/THREAT-MODEL.md is sign-off and never direct, w
     for (const [label, entries] of cases) assert.deepEqual(verdictOf(judge(entries, { policy })), SIGN_OFF, `${name}: ${label}`);
   }
   assert.deepEqual(verdictOf(judge([add('docs/THREAT-MODEL-notes.md', MD1)])), INERT, 'a neighbouring page stays prose');
+  assert.deepEqual(verdictOf(judge([add('src/docs/THREAT-MODEL.md', MD1)])), CODE, 'a page of that name under src/ keeps its ordinary route');
 });
