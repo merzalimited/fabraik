@@ -3,13 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
-import { QUEUE, A, B, sha256, temporaryFolder, temporaryHome, releasedHome, terminal, terminalList, homeRoute, recordingReader, loadPanel, OK,
+import { QUEUE, A, B, sha256, temporaryFolder, temporaryHome, releasedHome, installRelease, terminal, terminalList, homeRoute, recordingReader, loadPanel, OK,
   queueItem, panelCache, strings, nodesOf, queueCall, ran, named, controlName, decisionsScene, itemButtons, buttonOf, itemNames, cardOf, itemScene,
   selectedScene, waitingMenu, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, commandsRun, CODEX, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID,
   blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, codexAnswerCommand, CHIEF_TERMINAL, approvalGit, repositoryWithJobs, inboxScene, walk, called,
@@ -25,7 +25,7 @@ const recordedSettings = (record) => (existsSync(record) ? readFileSync(record, 
 test("ANTI-REGRESSION: Chief delegation is off until the owner opens a window bound to Chief's running process, and off again once it expires, is turned off or cannot be read", {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const { showChief, run } = codexAnswerCommand(t, home);
   const recordFile = join(state, 'delegation.json');
   const auditFile = join(state, 'delegation-audit.jsonl');
@@ -220,7 +220,7 @@ function openChiefWindow(state, { now = Date.now(), ...fields } = {}) {
 
 // A queue home, with Chief's window open unless `window` is null; `window` overrides the record.
 function chiefHome(t, window = {}) {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   if (window !== null) openChiefWindow(state, window);
   return { home, state };
 }
@@ -294,7 +294,7 @@ const chiefBlockedHc = async (args) => ({ code: 0, stdout: JSON.stringify({ addr
 function chiefHookHome(t, window = {}) {
   const home = realpathSync(temporaryFolder(t, 'herdr-chief-hook-'));
   const state = join(home, 'fabraik-queue');
-  mkdirSync(state);
+  installRelease(home, [A]);
   openChiefWindow(state, { now: MENU_START, ...window });
   return { home, state };
 }
@@ -370,7 +370,7 @@ test("ANTI-REGRESSION: the relay and the job's hook take Chief's answer to an or
     t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
     return;
   }
-  const { home } = temporaryHome(t);
+  const { home } = releasedHome(t, [A]);
   const { run } = codexAnswerCommand(t, home);
   const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
   assert.equal(opened.status, 0, opened.stderr);
@@ -430,7 +430,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
 
   const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
   if (process.platform === 'linux') {
-    const { home } = temporaryHome(t);
+    const { home } = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, home);
     assert.equal(run('delegate', 'on', 't3', until).status, 0, 'the window opens');
     for (const [index, [name, { fields, forwarded = true }]] of Object.entries(classA).entries()) {
@@ -444,6 +444,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
 
     // A Codex held menu carries no version, so its Yes, deliver option alone keeps it the owner's.
     const codex = codexJobMenuFixture(t);
+    installRelease(codex.home, [A]);
     const deliver = { id: 'deliver-choice', question: 'Ship the preview now?', header: 'B plan', multiSelect: false,
       options: [{ label: 'Keep the draft', description: 'Leave it unmerged' }, { label: 'Yes, deliver', description: 'Push and merge it' }] };
     const held = writeAsk(codex.home, 't1', 1, { fields: { ...codex.ask, questions: [deliver] } });
@@ -565,7 +566,7 @@ test('a Chief answer without a rationale, or whose decision record with option d
 test('the delegation audit reads legacy checkpoint lines for the digest and the extra pass', async (t) => {
   // The digest prints a legacy `{ checkpoint, label }` line and a decision-record line as one entry each, the second with every
   // tab's header, options and choice; the first says the audit kept no options or rationale for it.
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const W = 'e7'.repeat(16);
   const at = Date.UTC(2026, 11, 15, 22, 0, 0);
   const iso = (ms) => new Date(ms).toISOString();
@@ -837,7 +838,7 @@ test("ANTI-REGRESSION: Chief's ordinary decisions are capped at 10 per job per w
 
   // Forwarding keeps the same count.
   if (process.platform === 'linux') {
-    const forwarding = temporaryHome(t);
+    const forwarding = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, forwarding.home);
     const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
     const open = () => {
@@ -944,7 +945,7 @@ test('ANTI-REGRESSION: an ask whose option description is not a string or whose 
   const hooked = {};
 
   if (process.platform === 'linux') {
-    const { home, state } = temporaryHome(t);
+    const { home, state } = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, home);
     assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
     for (const [index, [name, [question]]] of Object.entries(cases).entries()) {
@@ -1004,7 +1005,7 @@ test("a checkpoint question that only mentions Approval covers is Chief's to ans
   const outcomes = { forwarding: {}, relay: {}, hook: {} };
 
   if (process.platform === 'linux') {
-    const { home } = temporaryHome(t);
+    const { home } = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, home);
     assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
     for (const [index, [name, question]] of Object.entries(cases).entries()) {
@@ -1059,7 +1060,7 @@ test('the delegation audit refuses a line whose event is not a string or whose d
     appendChiefAudit(state, line(CHIEF_WINDOW));
     outcomes[`digest: ${name}`] = refusedOn(spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', '--home', home], { encoding: 'utf8' }), why);
     if (process.platform !== 'linux') continue;
-    const forwarding = temporaryHome(t);
+    const forwarding = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, forwarding.home);
     const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
     assert.equal(opened.status, 0, opened.stderr);
@@ -1112,7 +1113,7 @@ test("ANTI-REGRESSION: the delegation audit's refusal names no key or text of a 
     const digest = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', '--home', at.home], { encoding: 'utf8' });
     outcomes[`digest: ${name}`] = digest.status === 1 && digest.stdout === '' ? shown(digest.stderr) : `exit ${digest.status}: ${digest.stdout}${digest.stderr}`;
     if (process.platform !== 'linux') continue;
-    const forwarding = temporaryHome(t);
+    const forwarding = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, forwarding.home);
     const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
     assert.equal(opened.status, 0, opened.stderr);
@@ -1145,7 +1146,7 @@ test("ANTI-REGRESSION: the delegation record's refusal names no key or text of a
   /** @type {Record<string, Record<string, string>>} */
   const outcomes = {};
   for (const [name, { damage, reason }] of Object.entries(cases)) {
-    const { home, state } = temporaryHome(t);
+    const { home, state } = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, home);
     const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
     assert.equal(opened.status, 0, opened.stderr);
@@ -1172,7 +1173,7 @@ test('ANTI-REGRESSION: forwarding, the relay and a job\'s hook refuse a Chief an
   /** @type {Record<string, string>} */
   const outcomes = {};
   if (process.platform === 'linux') {
-    const { home, state } = temporaryHome(t);
+    const { home, state } = releasedHome(t, [A]);
     const { run } = codexAnswerCommand(t, home);
     assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
     rmSync(chiefAuditFile(state));
@@ -1199,7 +1200,7 @@ test('ANTI-REGRESSION: forwarding, the relay and a job\'s hook refuse a Chief an
 test('ANTI-REGRESSION: forwarding reads the audit for the decision cap under the queue lock', {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const { run } = codexAnswerCommand(t, home);
   const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
   assert.equal(opened.status, 0, opened.stderr);
@@ -1233,7 +1234,7 @@ test('ANTI-REGRESSION: forwarding rechecks the delegation window once it holds t
       stderr: 'queue: the Chief delegation record cannot be read: it holds a key it may not; delegation is off\n' },
   };
   for (const [name, { change, stderr }] of Object.entries(cases)) {
-    const { home, state } = temporaryHome(t);
+    const { home, state } = releasedHome(t, [A]);
     const { run, env } = codexAnswerCommand(t, home);
     const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
     assert.equal(opened.status, 0, opened.stderr);
@@ -1273,7 +1274,7 @@ test('ANTI-REGRESSION: forwarding rechecks the delegation window once it holds t
 
 // new behaviour
 test('the delegation digest quotes each choice, so one choice holding a tab separator reads as one choice', (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const W = 'e7'.repeat(16);
   const at = Date.UTC(2026, 11, 15, 22, 0, 0);
   const iso = (ms) => new Date(ms).toISOString();
@@ -1311,7 +1312,7 @@ const PLAN_RATIONALE = '"The approved plan already settles this choice."';
 
 // A queue home whose audit opens the ledger's window.
 function ledgerHome(t) {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   appendChiefAudit(state, { event: 'opened', window: LEDGER_WINDOW, chief: CHIEF, openedAt: LEDGER_FROM, until: LEDGER_FROM + HOUR_MS });
   return { home, state };
 }
@@ -1524,7 +1525,7 @@ test("ANTI-REGRESSION: turning delegation off and a job's hook taking a Chief an
 test("a Chief relay through waiting-menu and answer-menu reaches the job's waiting hook as Chief's answer", {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, async (t) => {
-  const home = realpathSync(temporaryHome(t).home);
+  const home = realpathSync(releasedHome(t, [A]).home);
   const { env, run } = codexAnswerCommand(t, home);
   const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
   assert.equal(opened.status, 0, opened.stderr);
@@ -1559,7 +1560,7 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
 test("answer-menu refuses a Chief answer from a terminal other than the window's Chief", {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const { env, run } = codexAnswerCommand(t, home);
   const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
   assert.equal(opened.status, 0, opened.stderr);
@@ -2165,7 +2166,7 @@ test('a refresh asks each collector to omit notifications and a notification tic
 test('delegate check names the window and a waiting Class-B ask, and refuses a replaced Chief, a closed window or a Class-A ask', {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const { showChief, run } = codexAnswerCommand(t, home);
   const recordFile = join(state, 'delegation.json');
   const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
@@ -2234,7 +2235,7 @@ test('delegate check names the window and a waiting Class-B ask, and refuses a r
 test("the morning digest reports each window's Chief answers with their runtime delivery receipt, keeps an earlier window reportable and fails loudly on an invalid audit", {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const { run } = codexAnswerCommand(t, home);
   const iso = (ms) => new Date(ms).toISOString();
   const [W0, W1, W2] = ['a0', 'a1', 'b2'].map((pair) => pair.repeat(16));
@@ -2321,7 +2322,7 @@ test("the morning digest reports each window's Chief answers with their runtime 
     // existing behaviour
     'a label of another checkpoint': [{ ...valid, label: 'Remove as proposed' }, 'its label is not one of its checkpoint'] };
   for (const [why, [entry, cause]] of Object.entries(invalid)) {
-    const { home: badHome, state: badState } = temporaryHome(t);
+    const { home: badHome, state: badState } = releasedHome(t, [A]);
     const bad = codexAnswerCommand(t, badHome);
     appendChiefAudit(badState, window(W2, 400, 900));
     appendChiefAudit(badState, entry);
@@ -2336,7 +2337,7 @@ test("the morning digest reports each window's Chief answers with their runtime 
 //
 // Expectations from card #368's code review findings S1, Sp1, Sp2, Sp4, P4 and P6 and the contracts each names: the
 // extra-pass cap keyed on the job's checkout, the relay's owner-source refusal bound to the recorded Chief generation,
-// `delegate check`'s Class-A reason, `delegate on` and `off` on a home with no queue folder, a set-aside answer leaving its ask
+// `delegate check`'s Class-A reason, `delegate off` on an installed home never turned on, a set-aside answer leaving its ask
 // answerable, and the digest reading the ask as the Inbox does and the receipt as menuSettled compares it.
 
 // new behaviour
@@ -2417,7 +2418,7 @@ test('review repair: Sp1 after the window closes, the relay refuses an owner-sou
 test('review repair: Sp2 delegate check refuses a waiting permission ask with the Class-A reason', {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
 }, (t) => {
-  const { home } = temporaryHome(t);
+  const { home } = releasedHome(t, [A]);
   const { run } = codexAnswerCommand(t, home);
   const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
   assert.equal(opened.status, 0, opened.stderr);
@@ -2428,19 +2429,8 @@ test('review repair: Sp2 delegate check refuses a waiting permission ask with th
 });
 
 // new behaviour
-test('review repair: Sp4 delegate on and off work on a Herdr home whose queue folder was never made', {
-  skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
-}, (t) => {
-  const fresh = temporaryFolder(t, 'herdr-queue-fresh-');
-  const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
-  const opened = codexAnswerCommand(t, fresh).run('delegate', 'on', 't3', until);
-  assert.equal(opened.status, 0, opened.stderr);
-  const shown = JSON.parse(opened.stdout);
-  assert.deepEqual(shown, { on: true, window: shown.window, chief: 't3', until });
-  assert.match(shown.window, /^[0-9a-f]{32}$/);
-  assert.ok(lstatSync(join(fresh, 'fabraik-queue')).isDirectory(), 'delegate on makes the queue folder as a real folder');
-
-  const never = codexAnswerCommand(t, temporaryFolder(t, 'herdr-queue-fresh-'));
+test('review repair: Sp4 delegate off on an installed Herdr home never turned on prints the off status', (t) => {
+  const never = codexAnswerCommand(t, releasedHome(t, [A]).home);
   const off = never.run('delegate', 'off');
   const status = never.run('delegate', 'status');
   assert.deepEqual({ status: status.status, stdout: status.stdout }, { status: 0, stdout: '{"on":false,"why":"never turned on"}\n' });
@@ -2471,7 +2461,7 @@ test('review repair: P4 an ask whose Chief answer was set aside stays answerable
 
 // new behaviour
 test('review repair: P6 the morning digest reads a Codex ask as the Inbox does and its receipt by its keys and values', (t) => {
-  const { home, state } = temporaryHome(t);
+  const { home, state } = releasedHome(t, [A]);
   const W = 'd6'.repeat(16);
   const at = Date.UTC(2026, 11, 14, 23, 0, 0);
   const iso = (ms) => new Date(ms).toISOString();

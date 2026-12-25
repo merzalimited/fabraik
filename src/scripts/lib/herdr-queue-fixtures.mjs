@@ -52,11 +52,18 @@ export function temporaryHome(t, record) {
   return { home, state, cache: () => JSON.parse(readFileSync(join(state, 'queue.json'), 'utf8')) };
 }
 
-// A temporary home installed from a release: the record lists `repositories` and its receipt matches the panel files
-// written there; `fields` override the record.
+// Installs a release in `home`: the record lists `repositories` and its receipt matches the panel files written there;
+// `fields` override the record.
+export function installRelease(home, repositories, fields) {
+  mkdirSync(join(home, 'fabraik-queue'), { recursive: true });
+  writeFileSync(join(home, 'fabraik-queue', 'machine.json'), JSON.stringify({ ...releaseReceipt(), repositories, ...fields }));
+  writePanelFiles(home);
+}
+
+// A temporary home installed from a release.
 export function releasedHome(t, repositories, fields) {
-  const made = temporaryHome(t, { ...releaseReceipt(), repositories, ...fields });
-  writePanelFiles(made.home);
+  const made = temporaryHome(t);
+  installRelease(made.home, repositories, fields);
   return made;
 }
 
