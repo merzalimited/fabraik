@@ -1816,7 +1816,9 @@ const effortName = (effort) => EFFORT_NAMES.get(effort) ?? effort;
 const modelName = (runtime, model) => (runtime === "claude" && model !== "fable" ? `Claude ${model.charAt(0).toUpperCase()}${model.slice(1)}` : model);
 // The setting a runtime saves its effort as, of the names its schema lists.
 const effortSetting = (names) => (names.includes("effort") ? "effort" : "model_reasoning_effort");
+const SEATS_SAVE = "seats save";
 const ALIAS_NOTE = "Claude Code picks the version when a job starts, normally the newest your account offers.";
+const UNDO_NOTE = "Undo puts the old values back as unsaved edits.";
 const PIN_NOTE = "Applies to next jobs; running jobs stay pinned.";
 const listWords = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
 // A seat's identity across reads, its draft's key.
@@ -2009,7 +2011,7 @@ function young(cache) {
 /** @typedef {{ line: string, waiting: boolean }} HeldPull A group's pull request that may be open though none was seen: its line, and `waiting` until a read has given every pull request it lists. */
 /** @typedef {any} SettingsPull A pull request of `queue.mjs settings-pulls`, or one just opened; any because it is parsed JSON, which `pullsRead` checks. */
 /** @typedef {{ pulls: SettingsPull[], more: number, failure: string | null, due: boolean }} ProjectPulls A project's settings pull requests as last read: how many more are open, why the latest read failed, and whether a Refresh has asked for another. */
-/** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean }} SeatSave A project's seat save: running, or what it ended with; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
+/** @typedef {{ repository: string, saving: boolean, commit: string | null, warning: string | null, failure: string | null, unconfirmed: boolean, changes: { key: string, name: string, from: unknown, to: unknown }[] }} SeatSave A project's seat save: running, or what it ended with; `changes` each setting it sent, by its seat's `seatKey`, with main's value before and the one sent; `warning` where the writer confirmed the save and then reported a problem; `unconfirmed` where the panel's command limit ended it with no result, so main may or may not hold it. */
 /** @typedef {{ reading?: boolean, failure?: string, receipts?: any, diff?: any }} ProofRead What a `queue.mjs proof` run gave; any because each part is parsed JSON that `isProofPart` checks. */
 /** @typedef {{ key: string, version: string, tab: string, at: number | null, read: ProofRead | null }} Proof The Proof Viewer's state for one card at one version. */
 /** @typedef {{ shots: { path: string, label: string }[], at: number, fit: boolean, box: { width: number, height: number } | null }} Lightbox The Lightbox's state. */
@@ -3167,6 +3169,24 @@ export default class Queue extends View {
     cx.notify();
   }
 
+  // Whether the latest read shows main holding every value `save` sent, so an Undo reverses nothing main took since.
+  undoable(project, save) {
+    return save.changes.every(({ key, name, to }) => {
+      const seat = project.seats.find((found) => seatKey(project.repository, found) === key);
+      return seat !== undefined && String(savedValues(seat)[name]) === String(to);
+    });
+  }
+
+  // Stages the values main held before `save`, which Save to main then saves as any edit.
+  undoSeats(project, save, cx) {
+    const settings = this.settings;
+    this.collapseSeat(cx);
+    for (const { key, name, from } of save.changes) settings.drafts.set(key, { ...settings.drafts.get(key), [name]: from });
+    settings.seatSave = null;
+    if (this.refusedSeats(project).length === 0) this.landOn(SEATS_SAVE);
+    cx.notify();
+  }
+
   // Saves every staged seat of `project`, across its runtimes, in one `queue.mjs settings-save`: each setting whose draft
   // differs from main is one change, sent as `default` where it is the seat's release default, so the save clears the
   // override. A save that lands drops those drafts and reads again; a failed one keeps them, as does one the panel's command
@@ -3180,7 +3200,9 @@ export default class Queue extends View {
       return this.stagedNames(project, seat).map((name) => `seat.${seat.runtime}.${seat.seat}.${name}=${String(values[name]) === String(seat.shipped[name]) ? "default" : values[name]}`);
     });
     /** @type {SeatSave} */
-    const save = { repository: project.repository, saving: true, commit: null, warning: null, failure: null, unconfirmed: false };
+    const save = { repository: project.repository, saving: true, commit: null, warning: null, failure: null, unconfirmed: false,
+      changes: staged.flatMap((seat) => this.stagedNames(project, seat).map((name) => ({
+        key: seatKey(project.repository, seat), name, from: savedValues(seat)[name], to: this.seatValues(project, seat)[name] }))) };
     settings.seatSave = save;
     cx.notify();
     cx.spawn(async (cx) => {
@@ -5821,7 +5843,7 @@ export default class Queue extends View {
   }
 
   // The seats footer under the column: the staged seats with the pinning note, Save and Discard; Saving to main while the
-  // save runs; the saved receipt, a status, with neither control; or Save failed, or Save not confirmed where the save ended
+  // save runs; the saved receipt, a status, with Undo while main still holds the save; or Save failed, or Save not confirmed where the save ended
   // with no result, an alert with Retry, off while a staged seat's turns are refused. Its 3 wide left bar takes the state's
   // role. Null, for no footer, with no seat staged, no save running and no result.
   seatFooter(t, project) {
@@ -5832,11 +5854,12 @@ export default class Queue extends View {
     const failed = save !== null && save.failure !== null;
     const saved = save !== null && !save.saving && !failed && save.commit !== null;
     if (staged.length === 0 && !saved) return null;
+    const undo = saved && this.undoable(project, save);
     const refused = this.refusedSeats(project);
     const names = staged.map((seat) => (project.runtimes.length > 1 ? `${seat.seat} on ${runtimeName(seat.runtime)}` : seat.seat));
     const lines = save?.saving ? [savingLine(t, "Saving to main")]
       : saved ? [div().role("status").child(`Saved to main as ${save.commit?.slice(0, 7)}`),
-        ...(save.warning === null ? [] : [this.problemNote(t, `Problem: ${save.warning}`)]), mutedLine(t, PIN_NOTE).text_size(12)]
+        ...(save.warning === null ? [] : [this.problemNote(t, `Problem: ${save.warning}`)]), mutedLine(t, undo ? `${PIN_NOTE} ${UNDO_NOTE}` : PIN_NOTE).text_size(12)]
       : [...(refused.length > 0
           ? [div().text_color(ink(t, t.working))
             .child(`Save is off until the turns on ${listWords(refused.map((seat) => `${seat.seat} on ${runtimeName(seat.runtime)}`))} are fixed.`)]
@@ -5850,8 +5873,10 @@ export default class Queue extends View {
       .child(div().flex_none().w(3).bg(bar))
       .child(h_flex().flex_1().min_w(0).px(14).py(11).gap(12).items_center()
         .child(v_flex().flex_1().min_w(0).gap(2).children(lines))
+        .when(undo, (el) => el.child(controlButton(t, "fabraik-queue-seats-undo", "Undo", this.pressing((cx) => this.undoSeats(project, save, cx)), off || settings.reading)
+          .accessibility_label("Undo the seat save, putting the old values back as unsaved edits")))
         .when(!saved, (el) => el.child(failed ? solidButton(t, "fabraik-queue-seats-retry", "Retry", press, held)
-          : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "seat change")} to main`, press, held))
+          : solidButton(t, "fabraik-queue-seats-save", `Save ${plural(staged.length, "seat change")} to main`, press, held).when(settings.landed === SEATS_SAVE, (button) => button.track_focus(this.resultFocus)))
           .child(ghostButton(t, "fabraik-queue-seats-discard", "Discard", (_event, cx) => { this.takeKeyboardInSettings(); this.discardSeats(project, cx); }, off))));
   }
 
