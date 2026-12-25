@@ -1466,28 +1466,44 @@ const takesPlace = ({ running, status, labels }) => running && status !== 'block
 // The time one observation of the worker machines has in total.
 const WORKER_READ_MS = 2_000;
 
+// `list` in at most `room` characters, a longer one ending in an ellipsis.
+const cutList = (list, room) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
+
 /** @typedef {{ hc: (ms: number) => HerdrCommand, clock: () => number }} WorkerReads */
 /** @typedef {{ jobs: { address: string, name: string, repository?: string, takesPlace: boolean }[], unknown?: undefined } | { jobs?: undefined, unknown: string }} WorkerState */
 
 // The job records, live and finished, of each worker machine of `names`, each job named by its card or, with no valid card label,
 // its address, and with the repository its record names, or why that worker is unknown, in fixed words because nothing a worker supplies is printed unchecked. One listing
-// serves every worker, then every exact read starts together with the time left, so a stalled one costs only its own worker.
+// serves every worker, then every exact read starts together, each with the time left as its command is created, so a stalled one
+// costs only its own worker. A reply counts only when it is received before the one deadline of the observation.
 /** @param {readonly string[]} names @param {WorkerReads} reads @returns {Promise<Map<string, WorkerState>>} */
 async function workerJobs(names, { hc, clock }) {
-  const started = clock();
-  const late = 'it did not answer in time';
-  const causeOf = (error, cause) => (/ timed out after \d+ ms$/.test(reasonOf(error)) ? late : cause);
+  const deadline = clock() + WORKER_READ_MS;
+  const tooLate = new Error('it did not answer in time');
+  const inTime = () => { if (clock() >= deadline) throw tooLate; };
+  const causeOf = (error, cause) => (error === tooLate || / timed out after \d+ ms$/.test(reasonOf(error)) ? tooLate.message : cause);
   const all = (unknown) => new Map(names.map((name) => [name, { unknown }]));
   let listing;
   try {
     listing = await jobTerminalListing(hc(WORKER_READ_MS), ['fabraik.role=job'], true);
+    inTime();
   } catch (error) {
     return all(causeOf(error, 'Herdr could not list its jobs'));
   }
   const { terminals, machines, hiddenFinished } = listing;
   if (hiddenFinished !== 0 || !Array.isArray(machines)) return all('Herdr gave an incomplete job list');
-  // Whole milliseconds, because a limit of 0 means none to herdrCommand.
-  const left = Math.floor(WORKER_READ_MS - (clock() - started));
+  const readExact = async ({ address, state }) => {
+    // Whole milliseconds, because a limit of 0 means none to herdrCommand.
+    const left = Math.floor(deadline - clock());
+    if (left < 1) throw tooLate;
+    return readRecord(hc(left), address, 'read a worker job', (record) => {
+      const job = interpretExact(record, address);
+      const { 'fabraik.role': role, 'fabraik.repository': repository, 'fabraik.card': card } = job.labels;
+      if (role !== 'job' || (state === 'finished' && record.state === 'live')) throw new Error();
+      if (repository !== undefined && (typeof repository !== 'string' || !repository.trim())) throw new Error();
+      return { address, name: typeof card === 'string' && /^[1-9][0-9]*$/.test(card) ? card : address, repository, takesPlace: takesPlace(job) };
+    }).finally(inTime);
+  };
   /** @returns {Promise<WorkerState>} */
   const observe = async (name) => {
     const [machine, ...others] = machines.filter((row) => row?.name === name);
@@ -1498,15 +1514,8 @@ async function workerJobs(names, { hc, clock }) {
       || rows.some(({ address, state }) => !LOCAL_HERDR_TERMINAL.test(address.slice(name.length + 1)) || (state !== 'live' && state !== 'finished'))) {
       return { unknown: 'Herdr gave an unreadable list of its jobs' };
     }
-    if (rows.length > 0 && left < 1) return { unknown: late };
     try {
-      return { jobs: await Promise.all(rows.map(({ address, state }) => readRecord(hc(left), address, 'read a worker job', (record) => {
-        const job = interpretExact(record, address);
-        const { 'fabraik.role': role, 'fabraik.repository': repository, 'fabraik.card': card } = job.labels;
-        if (role !== 'job' || (state === 'finished' && record.state === 'live')) throw new Error();
-        if (repository !== undefined && (typeof repository !== 'string' || !repository.trim())) throw new Error();
-        return { address, name: typeof card === 'string' && /^[1-9][0-9]*$/.test(card) ? card : address, repository, takesPlace: takesPlace(job) };
-      }))) };
+      return { jobs: await Promise.all(rows.map(readExact)) };
     } catch (error) {
       return { unknown: causeOf(error, 'one of its job records could not be read or is not valid') };
     }
@@ -4364,8 +4373,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             + `staged: ${staged}; changed: ${changed}; nothing was reset or restored.`;
           // Each list gets half the room the report leaves, so a long staged list cannot cut off the changed one.
           const room = Math.floor((REPORT_LIMIT - failure('', '').length) / 2);
-          const bounded = (list) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
-          return report(1, failure(bounded(names('diff', '--cached', '--name-only')), bounded(names('diff', '--name-only'))));
+          return report(1, failure(cutList(names('diff', '--cached', '--name-only'), room), cutList(names('diff', '--name-only'), room)));
         }
         if (!onMain() || read('rev-parse', '--verify', main) !== fetchedOid || status()) {
           throw new Error('the root tip or clean status could not be verified after the fast-forward');
@@ -4373,9 +4381,10 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
       };
       // Every write takes this order: the workers, the native recheck after any read of them, then with nothing asynchronous
-      // after it the lane hold where one applies, the Git checks and the fast-forward.
-      /** @param {typeof drain.laneHold} [laneHold] */
-      const write = async (laneHold) => {
+      // after it the check of the delivery locks where they are held, the lane hold where one applies, the Git checks and the
+      // fast-forward.
+      /** @param {typeof drain.laneHold} [laneHold] @param {() => void} [checkLocks] */
+      const write = async (laneHold, checkLocks) => {
         const { read: workersRead, code: workerCode } = await workerHold();
         if (workerCode !== undefined) return workerCode;
         if (workersRead) {
@@ -4386,6 +4395,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             return terminalUnavailable(error);
           }
         }
+        checkLocks?.();
         const lane = laneHold?.();
         return lane ? hold(lane.reason) : advance();
       };
@@ -4395,7 +4405,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') return await write(drain.laneHold);
       // A contract change waits out any delivery: under the lane's locks no reservation, watcher or receipt can appear
       // between the drain checks and the write. Nothing is archived, settled or deleted here.
-      return await withDeliveryLaneLocked(drain.lane().context, () => write(drain.laneHold));
+      return await withDeliveryLaneLocked(drain.lane().context, (checkLocks) => write(drain.laneHold, checkLocks));
     });
   } catch (error) {
     return report(1, `Root update unavailable: ${reasonOf(error)}`);
@@ -4537,7 +4547,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
         const taken = jobs?.filter((job) => job.takesPlace).map(({ name }) => name) ?? [];
         if (unknown !== undefined) print(`Card ${card} not started: worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
-        else if (limit !== 'off' && taken.length >= limit) print(`Card ${card} not started: ${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${taken.join(', ')}).`);
+        else if (limit !== 'off' && taken.length >= limit) print(`Card ${card} not started: ${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
         else print(`Card ${card} not started: project ${entry?.name} is placed on worker ${machine}, and starting a job on a worker is not available yet; nothing was started.`);
         return 1;
       });
@@ -5479,17 +5489,21 @@ async function withReceiptWriteLock({ lane, receiptLockPath, signal }, work) {
 }
 
 // `work`'s result, run holding the delivery lane `context`'s delivery lock and then its receipt write lock, both checked
-// first; the lane is created if absent. A held delivery lock throws, naming the delivery to finish.
-/** @template T @param {ReturnType<typeof deliveryLaneRecords>['context']} context @param {() => T | Promise<T>} work */
+// first; the lane is created if absent. A held delivery lock throws, naming the delivery to finish. `work` is given a function
+// that checks both locks again, throwing where either lock file was changed, for use after anything that took time.
+/** @template T @param {ReturnType<typeof deliveryLaneRecords>['context']} context @param {(checkLocks: () => void) => T | Promise<T>} work */
 export async function withDeliveryLaneLocked(context, work) {
   context.lane(true);
   const lock = await lockLeadFile(context.lockPath, { waitMs: 0 });
   if (!lock) throw new Error('the delivery lock is held. Finish the current delivery before updating.');
   try {
     return await withReceiptWriteLock({ ...context, signal: undefined }, async (receiptLock) => {
-      lock.check();
-      receiptLock.check();
-      return await work();
+      const checkLocks = () => {
+        lock.check();
+        receiptLock.check();
+      };
+      checkLocks();
+      return await work(checkLocks);
     });
   } finally {
     lock.release();
