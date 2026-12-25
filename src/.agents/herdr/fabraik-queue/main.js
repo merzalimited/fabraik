@@ -1051,10 +1051,11 @@ function receiptPart(t, { label, command, outcome }) {
 }
 
 // The parts a `receipts` field draws, all as plain text: its rows, then what they leave unsaid, or why there are none.
-// The field is another repository's text, and a reader older than the field sends none.
+// The field is another repository's text; a reader older than the field sends none, and a report kept from before it
+// holds none.
 function receiptParts(t, receipts) {
   const notRead = (cause) => [problemLine(t, `Test receipts not read: ${cause}`)];
-  if (receipts === undefined) return notRead("this project's queue reader predates them");
+  if (receipts === undefined) return notRead("this merge's report does not hold them");
   if (!isProofPart(receipts)) return notRead("the queue printed test receipts this panel cannot read");
   if (receipts.unread === NO_RECEIPTS) return [mutedLine(t, "Test receipts not recorded")];
   if (isUnreadField(receipts)) return notRead(receipts.unread);
@@ -1253,7 +1254,8 @@ function readReportOutput(stdout) {
   return isReport(report) ? { report } : { failure: "the queue printed a report this panel cannot read" };
 }
 
-const isProofPart = (value) => isUnreadField(value) || (isRecord(value) && isText(value.text) && Number.isSafeInteger(value.lines) && Number.isSafeInteger(value.shown));
+const isProofPart = (value) => (isUnreadField(value) ? value.unread !== ""
+  : isRecord(value) && isText(value.text) && [value.lines, value.shown].every(Number.isSafeInteger) && value.shown >= 0 && value.shown <= value.lines);
 // What a run of `queue.mjs proof` gives the Proof Viewer and a waiting card's sheet: its two parts, the diff's lines told apart once, or why the panel
 // cannot read it.
 function readProofOutput(stdout) {
@@ -5150,14 +5152,19 @@ export default class Queue extends View {
     return agents().filter(isAgent).find((agent) => agent.address === address);
   }
 
-  // The control of a failed release's card, as `coordinatorAction` gives it, which goes to its job's tab. The
-  // press finds the session again, since the boards or the terminals may have changed since the drawing; with none it only
-  // asks for a redraw, which turns the button off.
-  jobAction(record) {
-    const off = this.jobSession(record) === undefined;
+  // The control of a failed release's card, or of a card's job, as `coordinatorAction` gives it, which goes to the job's
+  // tab. Where `drawnFor` names the terminal it was drawn for, another session counts as none found. The press finds the
+  // session again, since the boards or the terminals may have changed since the drawing; with none it only asks for a
+  // redraw, which turns a failed release's button off and takes a card's away.
+  jobAction(record, drawnFor) {
+    const find = () => {
+      const session = this.jobSession(record);
+      return drawnFor === undefined || session?.address === drawnFor ? session : undefined;
+    };
+    const off = find() === undefined;
     return { label: "Open job tab", off, said: off ? "No open tab of this job was found" : undefined,
       open: (cx) => {
-        const session = this.jobSession(record);
+        const session = find();
         if (session === undefined) { cx.notify(); return; }
         this.goTo(session);
         this.closeView();
@@ -6840,11 +6847,11 @@ export default class Queue extends View {
   // What a card in progress or in review draws of its job: its step, its column's own where no job has gone further, how
   // long the job has run and the control that goes to it, Open tab, or Open job tab in the card's sheet (`fromSheet`). The last
   // two are null unless the labels of `agent`, the terminal tied to the card, name this card, and the control is also null
-  // where that job has no open tab.
+  // where the job's session found is not that terminal's.
   cardJob(t, id, repository, card, agent, fromSheet = false) {
     const job = jobRun(agent, Date.now());
     const own = job !== null && !job.unread && job.card === String(card.card) ? this.jobProgress(agent.address, job, card.column) : null;
-    const tab = own === null ? null : this.jobAction({ repository, card: card.card });
+    const tab = own === null ? null : this.jobAction({ repository, card: card.card }, agent.address);
     return {
       step: Math.max(own?.step ?? 0, COLUMN_STEPS.get(card.column) ?? 0),
       duration: own?.duration ?? null,
