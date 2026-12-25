@@ -1260,3 +1260,154 @@ test("coordinator home: follow-main for an enrolled project advances that projec
   assert.equal(result, 0, lines.join('\n'));
   assert.equal(pinGit(enrolled, 'rev-parse', 'refs/heads/main'), fetchedOid);
 });
+
+// The one listing a start may read its workers' jobs through.
+const WORKER_LISTING = 'ls --label fabraik.role=job --all --json';
+
+const CONNECTED = [{ name: 'worker', state: 'connected' }, { name: 'spare', state: 'connected' }];
+
+// new behaviour: card #609. Oracle: its criteria on placement, per-machine caps and unknown workers, and the plan's row-validity
+// table, 2-second limit and refusal lines. The plan fixes the words of one cause, a read that ran out of time; every other
+// cause is shown as <cause>. In process: one Home and clone, and one refused start for each row.
+test('ANTI-REGRESSION: 609 coordinator home: a project placed on a worker never starts locally, and each refusal names the worker', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const NOT_YET = 'Card 5 not started: project enrolled is placed on worker worker, and starting a job on a worker is not available yet; nothing was started.';
+  const FULL = 'Card 5 not started: 1 of 1 running places on worker worker are taken (cards 21).';
+  const UNKNOWN = 'Card 5 not started: worker worker is unknown: <cause>; starts for projects placed on it wait.';
+  const TIMED_OUT = 'Card 5 not started: worker worker is unknown: it did not answer in time; starts for projects placed on it wait.';
+  const remoteJob = (job) => job.addJob('worker/t21', 21, 'claude', 'working', { 'fabraik.space': 'spworker', 'fabraik.repository': 'R_enrolled' });
+  /** @typedef {{ said: string, cap?: number | 'off', arrange?: (job: ReturnType<typeof homeJobFixture>) => void, listing?: { code: number, stdout: string, stderr: string }, listingMs?: number, stalls?: boolean, limits?: number[] }} PlacedRow */
+  /** @type {Record<string, PlacedRow>} */
+  const rows = {
+    'below the cap, with this machine and another worker occupied': { said: NOT_YET, cap: 1, arrange: (job) => {
+      job.addJob('t11', 11, 'claude', 'working');
+      job.addJob('spare/t31', 31, 'claude', 'working', { 'fabraik.space': 'spspare' });
+    } },
+    'at the cap, by a job with no repository label': { said: FULL, cap: 1, arrange: (job) => {
+      remoteJob(job);
+      delete job.details['worker/t21'].labels['fabraik.repository'];
+    } },
+    'the cap off': { said: NOT_YET, cap: 'off', arrange: remoteJob },
+    'a worker that needs a login': { said: UNKNOWN, arrange: (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }, CONNECTED[1]]; } },
+    'no machine row': { said: UNKNOWN, arrange: (job) => { job.machines = [CONNECTED[1]]; } },
+    'two machine rows': { said: UNKNOWN, arrange: (job) => { job.machines = [CONNECTED[0], ...CONNECTED]; } },
+    'a hidden finished record': { said: UNKNOWN, listing: { code: 0, stdout: JSON.stringify({ hidden_finished: 1, machines: CONNECTED, terminals: [] }), stderr: '' } },
+    'a failed listing': { said: UNKNOWN, listing: { code: 1, stdout: '', stderr: 'login failed for sk-SECRET' } },
+    'one address listed twice': { said: UNKNOWN, arrange: (job) => {
+      remoteJob(job);
+      job.terminals.push({ ...job.terminals[0] });
+    } },
+    'listed finished and read back live': { said: UNKNOWN, arrange: (job) => {
+      remoteJob(job);
+      job.terminals[0].state = 'finished';
+    } },
+    'a blank repository label': { said: UNKNOWN, arrange: (job) => {
+      remoteJob(job);
+      job.details['worker/t21'].labels['fabraik.repository'] = ' ';
+    } },
+    'a record of another address': { said: UNKNOWN, arrange: (job) => {
+      remoteJob(job);
+      job.details['worker/t21'].address = 'worker/t22';
+    } },
+    'a read that stalls after a listing of 1.5 seconds': { said: TIMED_OUT, arrange: remoteJob, listingMs: 1_500, stalls: true, limits: [2_000, 500] },
+    'a listing that uses all 2 seconds': { said: UNKNOWN, arrange: remoteJob, listingMs: 2_000, limits: [2_000] },
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, { said, cap = 5, arrange, listing, listingMs = 0, stalls = false, limits }] of Object.entries(rows)) {
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+    job.machines = CONNECTED;
+    arrange?.(job);
+    let clock = 10_000;
+    const given = [];
+    // The bounded runner: a read that stalls ends at its limit on the fake clock, as herdrCommand ends one.
+    const bounded = (ms) => async (args) => {
+      given.push(ms);
+      const reply = await job.hc(args);
+      if (args[0] === 'ls') {
+        clock += listingMs;
+        return listing ?? reply;
+      }
+      if (!stalls) return reply;
+      clock += ms;
+      throw new Error(`hc ${args.join(' ')} timed out after ${ms} ms`);
+    };
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`,
+      fleet: () => ({ cap: 5, workers: new Map([['worker', cap], ['spare', 5]]), placement: new Map([['enrolled', 'worker']]) }),
+      workerReads: { hc: bounded, clock: () => clock },
+      capLock: async (work) => {
+        job.calls.push(['<lock>']);
+        try {
+          return await work();
+        } finally {
+          job.calls.push(['</lock>']);
+        }
+      } });
+    const [opened, closed] = ['<lock>', '</lock>'].map((mark) => job.calls.findIndex(([word]) => word === mark));
+    const lines = job.lines.join('\n');
+    outcomes[row] = {
+      code,
+      said: said === UNKNOWN ? lines.replace(/(?<=^Card 5 not started: worker worker is unknown: )[^;\n]+(?=;)/, '<cause>') : lines,
+      secret: lines.includes('sk-SECRET'),
+      launches: job.runs().length,
+      workerListings: job.calls.filter((args) => args.join(' ') === WORKER_LISTING).length,
+      // What the start touched beyond `hc ls` and `hc get` inside the lock.
+      beyond: [...new Set([...job.app.map(() => 'herdr-app'), ...job.tracker.log.calls.map(() => 'tracker'),
+        ...job.calls.flatMap(([word], at) => (at < opened || at > closed ? [`hc ${word} outside the lock`]
+          : ['<lock>', '</lock>', 'ls', 'get'].includes(word) ? [] : [`hc ${word}`]))])],
+      ...(limits && { limits: given }),
+    };
+    expected[row] = { code: 1, said, secret: false, launches: 0, workerListings: 1, beyond: [], ...(limits && { limits }) };
+  }
+  assert.deepEqual(outcomes, expected);
+});
+
+// new behaviour: card #609. Oracle: its criterion that healthy machines keep working while another is unknown, and the plan's rule
+// that one read inside the lock gives both the placement and the cap. In process: one Home and clone, and one start for each row.
+test('609 coordinator home: a local project starts while a worker is unknown, and placement and cap come from one locked read', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const lead = (cap, worker) => ({ cap, workers: new Map([['worker', 5], ['spare', 5]]), placement: new Map(worker ? [['enrolled', worker]] : []) });
+  const MOVED = 'Card 5 not started: the placement of project enrolled changed while the start waited; start the card again.';
+  // What the lead file holds before the lock, at the first read inside it, and at any read after that.
+  const rows = {
+    'a local project beside an unknown worker': { reads: [lead(5), lead(5), lead(5)] },
+    'moved from this machine to a worker': { reads: [lead(5), lead(5, 'worker'), lead(5, 'worker')], refusal: MOVED },
+    'moved from one worker to another': { reads: [lead(5, 'worker'), lead(5, 'spare'), lead(5, 'spare')], refusal: MOVED },
+    'a cap lowered for the locked read alone': { reads: [lead(5), lead(1), lead(5)], occupied: true,
+      refusal: 'Card 5 not started: 1 of 1 running places are taken (cards 11); a job waiting on the owner takes none.' },
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, { reads: [before, locked, later], occupied, refusal }] of Object.entries(rows)) {
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
+    job.machines = [{ name: 'worker', state: 'needs_login' }, { name: 'spare', state: 'needs_login' }];
+    if (occupied) job.addJob('t11', 11, 'claude', 'working');
+    let current = before;
+    let inLock = false;
+    let capReads = 0;
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`,
+      fleet: () => {
+        const held = current;
+        if (inLock) current = later;
+        return held;
+      },
+      workerReads: { hc: () => job.hc, clock: () => 0 },
+      cap: () => {
+        capReads += 1;
+        return 5;
+      },
+      capLock: (work) => {
+        current = locked;
+        inLock = true;
+        return work();
+      } });
+    outcomes[row] = { code, launches: job.runs().length, refusal: code === 0 ? undefined : job.lines.join('\n'),
+      workerListings: job.calls.filter((args) => args.join(' ') === WORKER_LISTING).length, capReads };
+    expected[row] = { code: refusal ? 1 : 0, launches: refusal ? 0 : 1, refusal, workerListings: 0, capReads: 0 };
+  }
+  assert.deepEqual(outcomes, expected);
+});

@@ -585,6 +585,50 @@ test('coordinator home: a fresh start --project of a Ready card its Home records
   assert.deepEqual(calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run'), [], said);
 });
 
+// new behaviour: card #609. Oracle: its criterion that a project whose machine is remote or misconfigured starts nothing here, and
+// the plan's file shape and refusals. Wire proof: six launches of the real command on one fixture.
+test("609 coordinator home: the start command reads placement from the machine's lead file and refuses a misconfigured one", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true,
+    hc: { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, run: JSON.stringify({ address: 't10' }),
+      'ls:--label:fabraik.role=job:--all:--json': JSON.stringify({ hidden_finished: 0, machines: [{ name: 'worker', state: 'connected' }], terminals: [] }) },
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
+  writeHomeList(root, true);
+  mkdirSync(dirname(join(root, WORKFLOW_CAPABILITIES)), { recursive: true });
+  writeFileSync(join(root, WORKFLOW_CAPABILITIES), BOUND_CAPABILITIES);
+  pinGit(root, 'add', WORKFLOW_CAPABILITIES);
+  pinGit(root, 'commit', '-m', 'Workflow capabilities');
+  pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const leadFile = join(dirname(root), '.config', 'fabraik', 'lead.json');
+  mkdirSync(dirname(leadFile), { recursive: true });
+  const NOT_YET = 'Card 5 not started: project enrolled is placed on worker worker, and starting a job on a worker is not available yet; nothing was started.';
+  const worker = { cap: 2 };
+  // Each row's file, the text its refusal holds and the tools it must not reach.
+  /** @type {Record<string, { lead: object, names: string, untouched: string[] }>} */
+  const rows = {
+    'placed on a worker': { lead: { workers: { worker }, placement: { enrolled: 'worker' } }, names: NOT_YET, untouched: ['gh', 'herdr-app'] },
+    'placed on a machine that is no worker': { lead: { workers: { worker }, placement: { enrolled: 'absent' } }, names: leadFile, untouched: ['hc'] },
+    'a project the Home does not list': { lead: { workers: { worker }, placement: { unlisted: 'worker' } }, names: leadFile, untouched: ['hc'] },
+    'a worker cap of 0': { lead: { workers: { worker: { cap: 0 } } }, names: leadFile, untouched: ['hc'] },
+    'a worker named local': { lead: { workers: { local: worker } }, names: leadFile, untouched: ['hc'] },
+    'a placement that is a list': { lead: { workers: { worker }, placement: [] }, names: leadFile, untouched: ['hc'] },
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, { lead, names, untouched }] of Object.entries(rows)) {
+    writeFileSync(leadFile, JSON.stringify(lead));
+    const before = calls().length;
+    const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0' });
+    const made = calls().slice(before);
+    const said = `${ran.stdout}${ran.stderr}`;
+    outcomes[row] = { status: ran.status, said: said.includes(names) ? names : said,
+      reached: untouched.filter((name) => made.some(({ tool }) => tool === name)),
+      launches: made.filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').length };
+    expected[row] = { status: 1, said: names, reached: [], launches: 0 };
+  }
+  assert.deepEqual(outcomes, expected);
+});
+
 // new behaviour
 test('coordinator home: cards for an enrolled organization project reads issue types and leaves out the cards of its recorded epic type', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);

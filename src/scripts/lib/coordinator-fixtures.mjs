@@ -1671,6 +1671,7 @@ export const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
   const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
   const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
+    machines: /** @type {{ name: string, state: string }[]} */ ([]),
     details: /** @type {Record<string, any>} */ ({ t0: { ...liveRecord({ foregroundPid: 100 }), address: 't0', cwd: root } }), // any because a typed record fails tsc where tests read `details.t7.labels` (TS18048 at 680, 1045 and 1051 if optional) and the liveRecord and listing builders set `labels` on none or `status` to null (TS2322 at 1640 and 1776 if required)
     coordinatorAddresses: ['t0'], app: /** @type {string[][]} */ ([]), helpPanes: new Set(),
     paneCloses: /** @type {{ pane: string, listed: { id: string, tabs: { id: string, terminals?: unknown }[] }[] }[]} */ ([]),
@@ -1716,7 +1717,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
       const wanted = args.flatMap((arg, i) => (args[i - 1] === '--label' ? [arg.split('=')] : []));
       const listed = fixture.terminals.filter(({ address, state = fixture.details[address]?.state, labels = fixture.details[address]?.labels }) =>
         (state === 'live' || args.includes('--all')) && wanted.every(([key, value]) => labels?.[key] === value));
-      return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, machines: [], terminals: listed }), stderr: '' };
+      return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, machines: fixture.machines, terminals: listed }), stderr: '' };
     }
     const record = fixture.details[args[1]];
     const missing = { code: 1, stdout: '', stderr: `no terminal ${args[1]}` };
@@ -1768,6 +1769,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
     ...options, print: (line) => fixture.lines.push(line) }));
   fixture.forward = (options = {}) => startForwarder(/** @type {Parameters<typeof startForwarder>[0]} */ ({ root, herdrApp, hc, parent: 't0', ...options, print: (line) => fixture.lines.push(line) }));
   fixture.runs = () => fixture.calls.filter((args) => args[0] === 'run');
+  // `machines` holds the machine rows `hc ls --json` lists. An `address` of `<machine>/<terminal>` is another machine's.
   // A live job terminal of card `card` as `hc ls --json` lists it (no labels, as a real Herdr lists) and `hc get --json` reads it
   // (with its labels), running `foreground`: 'bash' is the shell a kept terminal holds once its program is gone, any other name a
   // program started by the launch form `/usr/bin/env ...`, which keeps the terminal's pid.
@@ -1777,7 +1779,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
   // `hc label <address> k=v` (or `k=`) sets that label on the record.
   fixture.addJob = (address, card, foreground, status = 'done', labels = {}) => {
     const name = `fabraik-job-${card}`;
-    const pid = 1000 + Number(address.slice(1));
+    const pid = 1000 + Number(address.slice(address.lastIndexOf('/') + 2));
     fixture.terminals.push({ address, agent: 'claude', cwd: ROOT, name, parent: 't0', state: 'live', turn: 1 });
     fixture.details[address] = { address, name, state: 'live', keep: true, pid, argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
       foreground: { name: foreground, pid }, status: status === null ? null : { app: 'claude-code', state: status },
