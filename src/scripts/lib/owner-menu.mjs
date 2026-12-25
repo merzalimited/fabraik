@@ -22,9 +22,13 @@
 // writes "delivered": only PostToolUse, which sees what Claude received, writes that end. A permission, which no PostToolUse
 // follows, gets its delivered end from its own hook just before it prints its decision.
 //
-// PostToolUse ends the newest open ask whose questions or plan this call carries by writing its `end.json`. No answer it
-// sees is recorded as approval: the owner's approval of deferred findings or of a settings change is recorded only by `queue.mjs
-// answer-menu`, before it answers the job. Codex records a panel answer as
+// A job's tab offers a direction to the Queue panel in place of an approving choice (APPROVAL_DIRECTIONS). A job's ask
+// stores that approving choice instead, on either runtime, so the panel offers it and an answer is checked against it, while
+// Claude Code's decision returns the questions as the tool was given them. A Coordinator's question is stored as asked.
+//
+// PostToolUse ends the newest open ask whose questions, a job's swapped the same way, or plan this call carries by writing
+// its `end.json`. No answer it sees is recorded as approval: the owner's approval of deferred findings or of a settings
+// change is recorded only by `queue.mjs answer-menu`, before it answers the job. Codex records a panel answer as
 // sent only when the hook writes the result to stdout. Antigravity gets the answer only as a deny whose reason carries it, one
 // JSON value per question, and never an approval, so its own review stays in charge.
 //
@@ -58,6 +62,13 @@ export const APPROVE_LABEL = 'Yes, deliver';
 const DEFER_LABEL = 'Merge and defer these findings';
 const GAPS_LABEL = 'Merge and accept these testing gaps';
 const SETTINGS_LABEL = 'Approve this settings change';
+// The direction a job's tab offers for each, and the description the panel shows with the approving choice.
+const APPROVAL_DIRECTIONS = new Map([
+  ['Deferral: use the Queue panel', DEFER_LABEL],
+  ['Testing gaps: use Queue panel', GAPS_LABEL],
+  ['Settings: use the Queue panel', SETTINGS_LABEL],
+]);
+const PANEL_DESCRIPTION = 'Records your approval of exactly what this question names, then answers the job.';
 
 // The choices of a permission prompt and of a plan, approving choice first.
 const PERMISSION_LABELS = ['Allow once', 'Deny'];
@@ -215,6 +226,16 @@ const nonempty = (value) => typeof value === 'string' && value.trim() !== '';
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
 const distinct = (values) => new Set(values).size === values.length;
 
+// A job's `questions` with each direction option swapped for its approving choice. A question the swap would give two
+// identical labels, which the queue refuses, stays as asked.
+function restoreApproval(questions) {
+  return questions.map((q) => {
+    const options = q.options.map((option) => (APPROVAL_DIRECTIONS.has(option.label)
+      ? { ...option, label: APPROVAL_DIRECTIONS.get(option.label), description: PANEL_DESCRIPTION } : option));
+    return distinct(options.map(({ label }) => label)) ? { ...q, options } : q;
+  });
+}
+
 function codexQuestions(questions) {
   if (!Array.isArray(questions) || questions.length < 1 || questions.length > 3 || !questions.every((q) => isRecord(q)
       && nonempty(q.id) && nonempty(q.question) && nonempty(q.header) && !q.isSecret && !q.is_secret
@@ -296,7 +317,7 @@ function repositoryOf(git) {
 
 // What an ask records of the tool call `toolName` made with `toolInput`, by kind.
 function askContent(kind, toolName, toolInput) {
-  if (kind === 'question') return { questions: toolInput.questions };
+  if (kind === 'question') return { questions: restoreApproval(toolInput.questions) };
   if (kind === 'plan') return { plan: toolInput.plan };
   const shown = toolName === 'Bash' ? toolInput.command : toolName === 'WebFetch' ? toolInput.url : undefined;
   const summary = String(toolInput.command ?? toolInput.file_path ?? toolInput.url ?? JSON.stringify(toolInput));
@@ -460,8 +481,8 @@ async function awaitHeldAnswer(input, context) {
   if (!identity || identity.role !== (job ? 'job' : 'coordinator') || identity.repository !== root || identity.terminal !== terminal
       || !positiveInteger(identity.terminalPid) || !positiveInteger(identity.terminalCreatedMs)
       || (job && (identity.card !== card || !identity.worktree))) return;
-  const published = publishHeldAsk(store, { toolName: CODEX_QUESTION, identity, worktree: identity.worktree ?? root, questions,
-    askedAt: now(), deadline });
+  const published = publishHeldAsk(store, { toolName: CODEX_QUESTION, identity, worktree: identity.worktree ?? root,
+    questions: job ? restoreApproval(questions) : questions, askedAt: now(), deadline });
   if (!published) return;
   const { ask, folder } = published;
 
@@ -732,7 +753,7 @@ function decide(ask, toolInput, text) {
   const record = answerRecord(ask, text);
   if (ask.kind === 'question') {
     onlyKeys(record, answerKeys(record, ['format', 'askId', 'by', 'answers']), 'the answer');
-    const answers = questionAnswers(toolInput.questions, record);
+    const answers = questionAnswers(ask.questions, record);
     return { behavior: 'allow', updatedInput: { questions: toolInput.questions, answers: record.by === 'chief'
       ? Object.fromEntries(Object.entries(answers).map(([question, value]) => [question, `${CHIEF_PREFIX}${value}`])) : answers } };
   }
@@ -1017,7 +1038,8 @@ async function endAsk(input, context) {
     && ask.terminal === terminal && ask.terminalPid === coordinator.terminalPid && ask.terminalCreatedMs === coordinator.terminalCreatedMs
     : ask.role !== 'coordinator');
   const matches = (ask) => matchesSubject(ask) && (input.tool_name === 'AskUserQuestion'
-    ? ask.kind === 'question' && ask.toolName !== CODEX_QUESTION && isDeepStrictEqual(ask.questions, coordinator ? context.questions : asked.questions)
+    ? ask.kind === 'question' && ask.toolName !== CODEX_QUESTION
+      && isDeepStrictEqual(ask.questions, coordinator ? context.questions : restoreApproval(asked.questions))
     : ask.kind === 'plan' && ask.plan === asked.plan);
   const open = (existsSync(store) ? readdirSync(store) : [])
     .filter((id) => !existsSync(join(store, id, 'end.json')))
