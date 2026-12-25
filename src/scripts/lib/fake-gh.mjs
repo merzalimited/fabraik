@@ -89,11 +89,10 @@ export function installFakeGh(prefix, ghScript) {
 
 // Writes into `folder` a preload for `node --import <url>`. In that process each program started with
 // `spawnSync` or `execFileSync` is recorded with its arguments and the `PATH`, `GIT_*`,
-// `BOARD_TOOLKIT_GH`, `DEVELOPER_DIR` and `GH_PAGER` values it is given, and `GH_TOKEN` as the word `set`
-// where it is given a nonempty one, never its value; a plain `gh` runs the argv `gh` instead, or
-// is not found where none is given; and a `git --no-lazy-fetch version` by the full path of a folder in
-// `tooOld` fails as a Git older than that option does, and in `passing` succeeds, whether or not that
-// folder has a Git. Every other call runs the real program. Right after the first call that has the
+// `BOARD_TOOLKIT_GH`, `DEVELOPER_DIR` and `GH_PAGER` values it is given; a plain `gh` runs the argv `gh`
+// instead, or is not found where none is given; and a `git --no-lazy-fetch version` by the full path of a
+// folder in `tooOld` fails as a Git older than that option does, and in `passing` succeeds, whether or not
+// that folder has a Git. Every other call runs the real program. Right after the first call that has the
 // argument `after.word`, the argv `after.run` runs once, unrecorded. `platform` replaces the one the
 // process reports. `programs()` reads the record.
 /** @param {string} folder @param {{ gh?: string[], tooOld?: string[], passing?: string[], after?: { word: string, run: string[] }, platform?: string }} options */
@@ -118,7 +117,6 @@ for (const method of ['spawnSync', 'execFileSync']) {
     const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) ?? {};
     const given = options.env ?? process.env;
     const env = Object.fromEntries(Object.entries(given).filter(([name, value]) => carried(name) && value !== undefined));
-    if (given.GH_TOKEN) env.GH_TOKEN = 'set';
     appendFileSync(log, JSON.stringify({ file, args, env }) + '\\n');
     const text = (value) => (options.encoding && options.encoding !== 'buffer' ? value : Buffer.from(value));
     const probed = basename(file) === 'git' && args.join(' ') === '--no-lazy-fetch version' ? dirname(file) : undefined;

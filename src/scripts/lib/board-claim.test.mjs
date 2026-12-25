@@ -709,13 +709,8 @@ test('board-claim exits 5 when the card read after the claim lacks its own claim
 // card read adds it, with the posted body, at the address the posted reply gives. It answers any
 // account's type as User.
 //
-// The active account is FAKE_GH_LOGIN, none where that is empty, and becomes FAKE_GH_SWITCH_TO, where
-// set, right after the first login read. `auth token` prints a made-up value that stands for an
-// account, and where FAKE_GH_NO_CREDENTIAL is set prints it to both streams and fails. As the real
-// `gh` does, a call acts as the account its GH_TOKEN stands for, and as the active one without it.
-// Each call's acting account is recorded in a file beside the call log; a GH_TOKEN the fake did not
-// make stands for no account.
-const FAKE_CREDENTIAL = 'not-a-real-credential-for-';
+// The signed-in account is FAKE_GH_LOGIN, none where that is empty, and becomes FAKE_GH_SWITCH_TO, where
+// set, once an earlier call was the board item read.
 const fakeGh = installFakeGh('board-claim-', `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
@@ -726,17 +721,9 @@ const bodyOf = (call) => call.find((arg) => arg.startsWith('body=')).slice('body
 const posted = earlier.find((call) => call[0] === 'api' && call.includes('POST'));
 const created = JSON.parse(process.env.FAKE_GH_COMMENT);
 const isLoginRead = (call) => call[0] === 'api' && call[1] === 'user';
-const active = (earlier.some(isLoginRead) && process.env.FAKE_GH_SWITCH_TO) || process.env.FAKE_GH_LOGIN;
-const token = process.env.GH_TOKEN;
-const made = '${FAKE_CREDENTIAL}';
-const account = !token ? active : token.startsWith(made) ? token.slice(made.length) : '';
-fs.appendFileSync(process.env.FAKE_GH_ACCOUNTS, JSON.stringify(account) + '\\n');
-if (text === 'auth token --hostname github.com') {
-  if (account) {
-    process.stdout.write(made + account + '\\n');
-    if (process.env.FAKE_GH_NO_CREDENTIAL) { process.stderr.write(made + account + '\\n'); process.exitCode = 1; }
-  } else { process.stderr.write('no oauth token found for github.com'); process.exitCode = 1; }
-} else if (isLoginRead(args)) {
+const isItemRead = (call) => call[0] === 'api' && call[1] === 'graphql' && call.join(' ').includes('isArchived');
+const account = (earlier.some(isItemRead) && process.env.FAKE_GH_SWITCH_TO) || process.env.FAKE_GH_LOGIN;
+if (isLoginRead(args)) {
   if (account) process.stdout.write(account + '\\n');
   else { process.stderr.write('gh: not signed in'); process.exitCode = 1; }
 } else if (args[0] === 'api' && args[1].startsWith('users/')) {
@@ -750,7 +737,7 @@ if (text === 'auth token --hostname github.com') {
   process.stdout.write(JSON.stringify(card));
 } else if (args[0] === 'api' && args[1] === 'graphql' && text.includes('projectV2(number:')) {
   process.stdout.write(process.env.FAKE_GH_STATUS_FIELD);
-} else if (args[0] === 'api' && args[1] === 'graphql' && text.includes('isArchived')) {
+} else if (isItemRead(args)) {
   process.stdout.write(process.env.FAKE_GH_BOARD_ITEM);
 } else if (args[0] === 'api' && args[1] === 'graphql' && !text.includes('mutation')) {
   process.stdout.write(process.env.FAKE_GH_BOARD);
@@ -768,19 +755,17 @@ if (text === 'auth token --hostname github.com') {
 after(() => fakeGh.cleanup());
 
 // `env` overrides the replies and the child's environment, an `undefined` value leaving that variable out;
-// `preload` is writeProgramPreload's. `accounts` holds the acting account of each call, in the order of `calls`.
+// `preload` is writeProgramPreload's.
 /** @param {string[]} args @param {{ cwd?: string, env?: NodeJS.ProcessEnv, preload?: { url: string } }} [options] */
 function runProcess(args, { cwd, env = {}, preload } = {}) {
   const callsFile = fakeGh.newCallsFile();
-  const accountsFile = `${callsFile}-accounts`;
-  for (const file of [callsFile, accountsFile]) writeFileSync(file, '');
+  writeFileSync(callsFile, '');
   const result = spawnSync(process.execPath, [...(preload ? ['--import', preload.url] : []), SCRIPT, ...args], {
     cwd,
     encoding: 'utf8',
     timeout: 30_000,
     env: fakeGh.env({
       FAKE_GH_CALLS: callsFile,
-      FAKE_GH_ACCOUNTS: accountsFile,
       FAKE_GH_CARD: cardReply(),
       FAKE_GH_BOARD: boardReply(),
       FAKE_GH_STATUS_FIELD: STATUS_FIELD_REPLY,
@@ -791,8 +776,8 @@ function runProcess(args, { cwd, env = {}, preload } = {}) {
       ...env,
     }),
   });
-  const [calls, accounts] = [callsFile, accountsFile].map((file) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)));
-  return { result, calls, accounts };
+  const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  return { result, calls };
 }
 
 test('board-claim as a process: --check on a free card makes the card read and the board read and exits 0 Free', () => {
@@ -963,7 +948,7 @@ function claimFromWorker(world, { env = {}, project, board, tooOld, after } = {}
   const preload = writeProgramPreload(mkdtempSync(join(scratch, 'preload-')),
     { gh: JSON.parse(/** @type {string} */ (fakeGh.env().BOARD_TOOLKIT_GH)), tooOld, after });
   const intake = board === undefined ? intakeFile() : intakeFile({ board });
-  const { result, calls, accounts } = runProcess([String(ISSUE), ...(project ? ['--project', project] : []), '--intake', intake, '--runtime', 'Codex'], {
+  const { result, calls } = runProcess([String(ISSUE), ...(project ? ['--project', project] : []), '--intake', intake, '--runtime', 'Codex'], {
     cwd: world.home,
     preload,
     env: {
@@ -974,7 +959,7 @@ function claimFromWorker(world, { env = {}, project, board, tooOld, after } = {}
       ...env,
     },
   });
-  return { result, calls, accounts, programs: preload.programs() };
+  return { result, calls, programs: preload.programs() };
 }
 
 // The guard refuses Windows, and the fixture's programs are `#!` scripts.
@@ -1010,19 +995,10 @@ function cloneOf(world) {
 const REFUSED_CLAIMS = [
   ['a wrong login', 'login', () => ({ env: { FAKE_GH_LOGIN: 'mallory' } })],
   ['an unreadable login', 'login', () => ({ env: { FAKE_GH_LOGIN: '' } })],
-  ['an unreadable credential beside a readable login', 'login', () => {
-    const env = { FAKE_GH_NO_CREDENTIAL: '1' };
-    const [node, shim] = JSON.parse(/** @type {string} */ (fakeGh.env().BOARD_TOOLKIT_GH));
-    const calls = fakeGh.newCallsFile();
-    writeFileSync(calls, '');
-    const read = spawnSync(node, [shim, 'auth', 'token', '--hostname', 'github.com'], {
-      encoding: 'utf8',
-      env: fakeGh.env({ ...env, FAKE_GH_CALLS: calls, FAKE_GH_ACCOUNTS: `${calls}-accounts`, FAKE_GH_COMMENT: commentCreated(''), FAKE_GH_LOGIN: 'carol', GH_TOKEN: undefined }),
-    });
-    const printed = `${FAKE_CREDENTIAL}carol\n`;
-    assert.deepEqual([read.status, read.stdout, read.stderr], [1, printed, printed], 'the failed read printed the credential');
-    return { env };
-  }],
+  ['an account switch right after the last read before the move', 'login', () => ({ env: { FAKE_GH_SWITCH_TO: 'mallory' } })],
+  ['an account switch right after the last read, with the card already moved', 'login', () => ({
+    env: { FAKE_GH_SWITCH_TO: 'mallory', FAKE_GH_BOARD_ITEM: MOVED_ITEM_REPLY },
+  })],
   ['no login mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_LOGIN: undefined } })],
   ['all four Git version probes too old', 'platform', () => ({ tooOld: PROGRAM_FOLDERS })],
   ['a commit mark naming another commit', 'home-commit', (world) => ({ env: { FABRAIK_ADMITTED_HOME_COMMIT: world.git(['rev-parse', 'HEAD^']).stdout.trim() } })],
@@ -1112,8 +1088,8 @@ test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a c
     try {
       const options = arrange(world) ?? {};
       const { result, calls, programs } = claimFromWorker(world, options);
-      observed[name] = { status: result.status, stderr: result.stderr, writes: calls.filter(isWrite), credentialPrinted: (result.stdout + result.stderr).includes(FAKE_CREDENTIAL) };
-      expected[name] = { status: 1, stderr: `board-claim: this worker's claim was refused before any write: ${code}\n`, writes: [], credentialPrinted: false };
+      observed[name] = { status: result.status, stderr: result.stderr, writes: calls.filter(isWrite) };
+      expected[name] = { status: 1, stderr: `board-claim: this worker's claim was refused before any write: ${code}\n`, writes: [] };
       if (options.after) {
         observed[name].edit = stagedEdit(world, options.after.word, programs);
         expected[name].edit = EDITED_ONCE;
@@ -1134,13 +1110,13 @@ test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a c
 // A claim comment's body argument by its form, since a real process takes its machine name and time from the host.
 const byForm = (args) => args.map((arg) => (/^body=Claim: [A-Za-z0-9][A-Za-z0-9.-]*, Codex, \d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(arg) ? 'body=<claim>' : arg));
 
-// How often the signed-in login was read, whether before the first write, the writes made and the last call.
+// How often the signed-in login was read, whether right before the first write, the writes made and the last call.
 function claimCalls(calls) {
   const LOGIN_READ = ['api', 'user', '--jq', '.login'];
-  const loginAt = calls.findIndex((args) => isDeepStrictEqual(args, LOGIN_READ));
+  const firstWrite = calls.findIndex(isWrite);
   return {
     loginReads: calls.filter((args) => isDeepStrictEqual(args, LOGIN_READ)).length,
-    loginBeforeWrites: loginAt >= 0 && loginAt < calls.findIndex(isWrite),
+    loginRightBeforeWrites: firstWrite > 0 && isDeepStrictEqual(calls[firstWrite - 1], LOGIN_READ),
     writes: calls.filter(isWrite).map(byForm),
     last: calls.at(-1),
   };
@@ -1192,13 +1168,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
   });
   const otherBoards = new RegExp(`(^|[^\\w-])(${BOARD_OWNER}|${BOARD_REPOSITORY}|second-owner|second-repo)([^\\w-]|$)|projectV2\\(number:(${BOARD_PROJECT_NUMBER}|9)\\)|PVT_board|PVTI_card616`, 'i');
 
-  // Case 3: the active account switches to another login right after the login read.
-  const switched = claimFromWorker(workerHome(), { env: { FAKE_GH_SWITCH_TO: 'mallory' } });
-  const { stdout, stderr } = switched.result;
-  const isGh = ({ file }) => file === 'gh';
-  const tokenRead = switched.programs.findIndex((program) => isGh(program) && program.args[0] === 'auth');
-
-  // Case 4: a tracked file is edited right after the first write.
+  // Case 3: a tracked file is edited right after the first write.
   const started = workerHome();
   const midway = claimFromWorker(started, { after: editNoteAfter(started, 'item-edit') });
 
@@ -1221,16 +1191,6 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       strays: own.calls.filter((args) => otherBoards.test(args.join(' '))),
       ...claimCalls(own.calls),
     },
-    'every write as the account it checked': {
-      status: switched.result.status,
-      writes: switched.calls.filter(isWrite).map(byForm),
-      writers: switched.accounts.filter((_, i) => isWrite(switched.calls[i])),
-      credentialIn: Object.entries({ calls: switched.calls, programs: switched.programs, stdout, stderr })
-        .filter(([, seen]) => JSON.stringify(seen).includes(FAKE_CREDENTIAL)).map(([where]) => where),
-      givenCredential: [...new Set(switched.programs.filter(({ env }) => env.GH_TOKEN).map(({ file }) => file))],
-      ghWithoutCredential: switched.programs.filter((program) => isGh(program) && !program.env.GH_TOKEN).map(({ args }) => args),
-      otherProgramAfterTokenRead: tokenRead >= 0 && switched.programs.slice(tokenRead + 1).some((program) => !isGh(program)),
-    },
     'no check once the first write is made': {
       status: midway.result.status,
       writes: midway.calls.filter(isWrite).map(byForm),
@@ -1246,7 +1206,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       carried: [],
       otherFolders: [],
       loginReads: 1,
-      loginBeforeWrites: true,
+      loginRightBeforeWrites: true,
       writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))],
       last: CARD_READ,
     },
@@ -1257,22 +1217,13 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       typeReads: 1,
       strays: [],
       loginReads: 1,
-      loginBeforeWrites: true,
+      loginRightBeforeWrites: true,
       writes: [
         ['project', 'item-edit', '--id', 'PVTI_listed616', '--project-id', 'PVT_listed', '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-inprogress'],
         ['issue', 'edit', String(ISSUE), '--repo', LISTED_REPO, '--add-assignee', '@me'],
         ['api', '-X', 'POST', `repos/${LISTED_REPO}/issues/${ISSUE}/comments`, '-f', 'body=<claim>'],
       ],
       last: ['issue', 'view', String(ISSUE), '--repo', LISTED_REPO, '--json', 'state,assignees,comments'],
-    },
-    'every write as the account it checked': {
-      status: 0,
-      writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))],
-      writers: ['carol', 'carol', 'carol'],
-      credentialIn: [],
-      givenCredential: ['gh'],
-      ghWithoutCredential: [['auth', 'token', '--hostname', 'github.com']],
-      otherProgramAfterTokenRead: true,
     },
     'no check once the first write is made': {
       status: 0,
