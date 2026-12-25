@@ -97,8 +97,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   fabraik.role=job --json` and reads each with `hc get <address> --json`. A running place is a live job
   terminal of this machine running a program, even if just started or resumed. A blocked job or a working Codex
   job with a verified, active unanswered question frees its place; on a worker that question frees none. So does
-  `fabraik.stopped=<kind>` outside `working`, or a kept shell whose foreground is the terminal's own process and whose
-  `argv` is no longer the launch form. At the cap, `start` names the cards taking places. `cap` in
+  `fabraik.stopped=<kind>` outside `working`, or a kept shell, `resting` in `classifyTerminal`
+  (`scripts/lib/board-claim.mjs`), the one job-state classifier. At the cap, `start` names the cards taking places. `cap` in
   `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` sets it: 1 or more (5 if unset) or `"off"` to not count;
   `node scripts/settings.mjs machine cap=<n|off>` saves it.
 - **Confirm a start.** Fresh Claude Code prints `Card <N>'s job session <name> is starting in tab job <N> with session
