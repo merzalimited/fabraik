@@ -1,6 +1,8 @@
 Card #565: Final check: a reader completes the journey using only the site
 ==========================================================================
 
+Note: card #428 moved the local CI manual out of this repository. Its path in this record was replaced by its name.
+
 Criterion 1 of the card: the reader journey, with its record. Criteria 2 and 3 are in
 docs/evidence/565-quality-bar-review.txt.
 
@@ -448,7 +450,7 @@ Step 34
 Page: /docs/GETTING-STARTED, Complete the documents and merge
 Command: claude -p ... --resume <session> "confirm all"
 Exit: 0
-Outcome: A builder wrote the pages; doc lint rejected a link to the missing docs/LOCAL-CI.md, so the session brought
+Outcome: A builder wrote the pages; doc lint rejected a link to the missing the local CI manual, so the session brought
 back one changed sentence for re-confirmation, as the page says.
 Finding: none
 

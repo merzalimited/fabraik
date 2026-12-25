@@ -289,8 +289,8 @@ read confirms usable receipts for the selected commands and no unresolved curren
 A passing command receipt records the executed command's exit code and starting Git state. Review, hosted
 checks and Run-before-merge checks retain their own evidence and timing.
 
-The [local-suite allocation](LOCAL-CI.md#bound-ordinary-local-suites) owns worker limits, the `FABRAIK_TEST_CONCURRENCY` override, separation from occupied CI
-slots and representative resource verification. Changes to the
+[Local suite worker limit](#local-suite-worker-limit) owns how many test files run at once and the
+`FABRAIK_TEST_CONCURRENCY` override. Changes to the
 installer, manifest-listed shared files, Git-hook wiring or installed-proof fixtures run focused installed evidence
 locally before the first review: the narrowest existing observer of what they change. Installed bytes of a shared
 file are the claim of the contract tests, `scripts/lib/repo-invariants.test.mjs` and
@@ -363,8 +363,8 @@ source-specific run diagnostics and receipts establish observed results. Each sh
 `scripts/lib/test-file-timings.mjs`. A file the reporter identified from Node's events but for which it saw no
 whole-file completion prints `per-file duration unavailable: <path>`, never a blank. The reporter covers only the files
 it can identify from those events and never changes the exit status. A lane's slowest shard cannot finish faster than
-its slowest file, because a file is never split across shards, so each installed sample runs in a test file of its own. Which runner each job uses,
-and how the laptop, guest and Mac runners are operated, belong to [Local CI operations](LOCAL-CI.md#select-a-route). For
+its slowest file, because a file is never split across shards, so each installed sample runs in a test file of its own.
+[Runner route labels](#runner-route-labels) says which runner each job uses. For
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
 `site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, on `suites=notes` it covers `npm run lint:docs` and the trial builds, and on `suites=full` no workflow job runs `npm run
@@ -492,7 +492,7 @@ suite, the generated dependency-free npm command in `existing-manual`, and the d
 hook install. On Windows that install runs the profile-dependent tests of
 `workflow-contract.test.mjs` and `doc-lint-links.test.mjs` on their own, because the
 `existing-manual` suite has run the rest of the set. The installed suite runs two outer test files
-at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite; [Local CI operations](LOCAL-CI.md#resource-budget-and-shared-network) records the measurement behind that limit. All five Windows samples retain fresh init, settings and manifest
+at a time, and so does the generated `test:scripts` command inside the Windows `existing-manual` suite. All five Windows samples retain fresh init, settings and manifest
 witnesses and repeated-init refusal; the existing-manual sample runs the isolation proof against an empty installation it contaminates itself. All samples validate the
 generated package command before any full-suite omission diagnostic. It adds no application-suite run.
 For `npm run lint`, a changed Markdown file, a
@@ -524,8 +524,8 @@ without their results. `scripts/lib/ci-gate.test.mjs` holds each of these files 
 child-suite behaviour with a runtime absent, in the empty-repository sample, or with Greptile enabled without
 dependencies is not exercised on Windows; Linux retains those contexts. A successful installed run covers only its
 observed Windows version, account and actual symbolic-link capability. Every `installed_windows_shard_*` run reaches its
-temporary files through an 8.3 short name; [Local CI operations](LOCAL-CI.md#windows-installed-run-requirements) says
-how the job sets that up and what the runner's volume must provide. The laptop guest's account/capability results and
+temporary files through an 8.3 short name; [Windows 8.3 short names](#windows-83-short-names) says how the job sets that
+up and what the runner's volume must provide. A self-hosted Windows runner's account/capability results and
 same-candidate comparison remain unverified until executed; source checks and another repository's results cannot
 establish them. Full canonical script-suite runs and installed-suite runs under both accounts with and without
 permission to create symbolic links remain manual checks; their evidence applies only to the exact head tested. Track
@@ -537,6 +537,47 @@ checks the child archive needs (`child-dispatch-hook`, the tests that need the a
 the update records the executable bit through git's index. The PowerShell cases in `scripts/lib/static-checks.test.mjs`
 run only on Windows, the one place PSScriptAnalyzer runs, so `installed_windows_shard_2` runs that file and the static
 checks on every run, and `installed_macos_shard_1` runs the static checks.
+
+### Local suite worker limit
+
+`npm run test:scripts` and `npm run test:installed` run through `scripts/gates/candidate.mjs`, which limits how many
+test files run at once.
+
+| Suite | Test files at once |
+|---|---|
+| Script suite | A quarter of the logical processors, rounded down, never below 2 or above 6 |
+| Installed suite | Half the script suite's number, rounded down, never below 2; the `test:scripts` command it generates runs 2 |
+
+Set `FABRAIK_TEST_CONCURRENCY` to a whole number from 2 to 32 to replace the script suite's number; the installed suite
+still takes half. Any other value, an empty one included, is refused before a test runs. The runner prints the number
+it chose. The limit counts test files in one command. It does not cap processor use, and two commands running together
+each take their own number.
+
+### Windows 8.3 short names
+
+Every `installed_windows_shard_*` job, and the release candidate workflow, needs a temporary folder on a volume that
+creates 8.3 short names, the short aliases Windows can give long file names. Before any test, the job creates a
+long-named folder, points `TEMP` and `TMP` at its short path, and fails if the folder received no short name.
+`FABRAIK_REQUIRE_8DOT3=1` makes the short-name test fail where it would otherwise skip.
+
+On a self-hosted runner, check the volume with `fsutil 8dot3name query <volume>`. Where the registry setting is 2, which
+means each volume decides, `fsutil 8dot3name set <volume> 0` turns creation on for that volume. Setting 1 turns it off
+for every volume, so change that machine-wide setting only with its owner's agreement. Only folders created afterwards
+receive a short name.
+
+### Runner route labels
+
+The tests workflow reads these repository variables only for a pull request whose head and base are both the private
+repository named in `.github/workflows/tests.yml`. Every other run uses the GitHub-hosted runner and ignores them.
+
+| Variable | Unset, empty or `hosted` | Self-hosted value | Labels the runner must carry |
+|---|---|---|---|
+| `LINUX_TEST_RUNNER` | `ubuntu-latest` | `laptop` | `self-hosted`, `Linux`, `X64`, `fabraik-laptop-linux` |
+| `WINDOWS_TEST_RUNNER` | `windows-latest` | `laptop` | `self-hosted`, `Windows`, `X64`, `fabraik-laptop-windows` |
+| `MACOS_TEST_RUNNER` | `macos-latest` | `mac` | `self-hosted`, `macOS`, `ARM64`, `fabraik-mac-macos` |
+
+Any other value fails the `reach` job. Capitalization matters for the Windows and macOS values and not for the Linux
+one. A selected runner that is offline cannot supply a passing required check.
 
 ### macOS installed coverage
 

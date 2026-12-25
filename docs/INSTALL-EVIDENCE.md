@@ -37,11 +37,11 @@ No sample supplies the retired `workflowGuides` answer. Every sample checks that
 
 Linux jobs use `LINUX_TEST_RUNNER`. The Windows installed shards use the validated `WINDOWS_TEST_RUNNER` repository
 variable, and the macOS installed shards the validated `MACOS_TEST_RUNNER` repository variable. The
-[route selection contract](LOCAL-CI.md#select-a-route) owns their accepted values and exact runner labels; invalid
+[route selection contract](TESTING-STRATEGY.md#runner-route-labels) owns their accepted values and exact runner labels; invalid
 selections fail route selection. The Windows laptop selection deliberately changes the Windows coverage from hosted
-Windows Server to Windows 11. It does not add a second Windows platform. The [local CI manual](LOCAL-CI.md) describes
-the conditional route, activation prerequisites and recovery. Its service, entry-point and fence sources are prepared
-configuration, not proof of installed or activated runners. This is Fabraik's own CI arrangement: `init` and
+Windows Server to Windows 11. It does not add a second Windows platform. The self-hosted route's service, entry-point
+and fence sources are prepared configuration, not proof of installed or activated runners. This is Fabraik's own CI
+arrangement: `init` and
 named-release update do not provision a customer's runner or copy these templates.
 
 The [sample fixture](../scripts/integration/init-fixture.mjs) invokes the real `init` command into separate temporary

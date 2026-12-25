@@ -1,6 +1,8 @@
 Card #565: Final check: a reader completes the journey using only the site
 ==========================================================================
 
+Note: card #428 moved the local CI manual out of this repository. Its path in this record was replaced by its name.
+
 Criteria 2 and 3 of the card: the quality-bar review of the hosted site, and the filing of every gap. Criterion 1 is in
 docs/evidence/565-reader-journey.txt.
 
@@ -3310,94 +3312,94 @@ docs/DOCS-SITE.md                | S2     | pass         | site-measure.tsv:167;
 docs/DOCS-SITE.md                | S3     | fail         | site-measure.tsv:168; install results: page title=7,
                                  |        |              | section=5; seat results: page title=7, section=6. Reason:
                                  |        |              | Some shared search results omit their section context.
-docs/LOCAL-CI.md                 | W1     | pass         | docs/LOCAL-CI.md:303-337,485-500,731-808
-docs/LOCAL-CI.md                 | W2     | fail         | docs/LOCAL-CI.md:37. Reason: Main clauses include passive
+the local CI manual                 | W1     | pass         | the local CI manual:303-337,485-500,731-808
+the local CI manual                 | W2     | fail         | the local CI manual:37. Reason: Main clauses include passive
                                  |        |              | constructions such as 'Values are not trimmed'.
-docs/LOCAL-CI.md                 | W3     | fail         | docs/LOCAL-CI.md:3-5; read-only count: 37 words in the
+the local CI manual                 | W3     | fail         | the local CI manual:3-5; read-only count: 37 words in the
                                  |        |              | opening sentence. Reason: The opening sentence exceeds the
                                  |        |              | 25-word maximum.
-docs/LOCAL-CI.md                 | W4     | pass         | docs/LOCAL-CI.md:794; count: 1 standalone 'just', 0 other
+the local CI manual                 | W4     | pass         | the local CI manual:794; count: 1 standalone 'just', 0 other
                                  |        |              | listed words, 0 emoji
-docs/LOCAL-CI.md                 | W5     | pass         | docs/LOCAL-CI.md:16-20,70-95,116-128
-docs/LOCAL-CI.md                 | W6     | fail         | docs/LOCAL-CI.md:732,777,793,806; count: 6 listed-word
+the local CI manual                 | W5     | pass         | the local CI manual:16-20,70-95,116-128
+the local CI manual                 | W6     | fail         | the local CI manual:732,777,793,806; count: 6 listed-word
                                  |        |              | occurrences. Reason: The page contains four occurrences of
                                  |        |              | 'latest' and two of 'now'.
-docs/LOCAL-CI.md                 | W7     | fail         | docs/LOCAL-CI.md:11,197,305,499,601. Reason: Instructions
+the local CI manual                 | W7     | fail         | the local CI manual:11,197,305,499,601. Reason: Instructions
                                  |        |              | repeatedly locate material with 'above' and 'below'.
-docs/LOCAL-CI.md                 | W8     | fail         | docs/LOCAL-CI.md:716-717. Reason: The instruction to run the
+the local CI manual                 | W8     | fail         | the local CI manual:716-717. Reason: The instruction to run the
                                  |        |              | first command places its 'only when failed' condition after
                                  |        |              | the action.
-docs/LOCAL-CI.md                 | L1     | fail         | docs/LOCAL-CI.md:296-337,341-458,460-666,668-808. Reason:
+the local CI manual                 | L1     | fail         | the local CI manual:296-337,341-458,460-666,668-808. Reason:
                                  |        |              | Three substantial commissioning guides and routine runner
                                  |        |              | operation each warrant a separate task page.
-docs/LOCAL-CI.md                 | L2     | fail         | docs/LOCAL-CI.md:22-810; count: 11 h2 headings, longest
+the local CI manual                 | L2     | fail         | the local CI manual:22-810; count: 11 h2 headings, longest
                                  |        |              | numbered procedure 6 steps. Reason: The page exceeds the
                                  |        |              | limit of fewer than ten h2 headings.
-docs/LOCAL-CI.md                 | L3     | fail         | docs/LOCAL-CI.md:1; count: title 53 characters, description 0
+the local CI manual                 | L3     | fail         | the local CI manual:1; count: title 53 characters, description 0
                                  |        |              | sentences. Reason: The title exceeds 35 characters and the
                                  |        |              | description is absent.
-docs/LOCAL-CI.md                 | E1     | fail         | docs/LOCAL-CI.md:22-210,227. Reason: Route and service
+the local CI manual                 | E1     | fail         | the local CI manual:22-210,227. Reason: Route and service
                                  |        |              | background precede the first actionable numbered operator
                                  |        |              | procedure.
-docs/LOCAL-CI.md                 | E2     | pass         | docs/LOCAL-CI.md:519-557,613-626,653-664,677-727,734-753
-docs/LOCAL-CI.md                 | K1     | n/a          | docs/LOCAL-CI.md:16-20. Reason: This operating manual is not
+the local CI manual                 | E2     | pass         | the local CI manual:519-557,613-626,653-664,677-727,734-753
+the local CI manual                 | K1     | n/a          | the local CI manual:16-20. Reason: This operating manual is not
                                  |        |              | a bounded tutorial.
-docs/LOCAL-CI.md                 | K2     | fail         | docs/LOCAL-CI.md:3-20,66-210. Reason: The opening describes
+the local CI manual                 | K2     | fail         | the local CI manual:3-20,66-210. Reason: The opening describes
                                  |        |              | workflow machinery rather than the reader's outcome, and
                                  |        |              | extensive background precedes the tasks.
-docs/LOCAL-CI.md                 | K3     | n/a          | docs/LOCAL-CI.md:296-854. Reason: The page primarily directs
+the local CI manual                 | K3     | n/a          | the local CI manual:296-854. Reason: The page primarily directs
                                  |        |              | commissioning and operational tasks.
-docs/LOCAL-CI.md                 | K4     | n/a          | docs/LOCAL-CI.md:296-854. Reason: The page contains
+the local CI manual                 | K4     | n/a          | the local CI manual:296-854. Reason: The page contains
                                  |        |              | operational instructions rather than serving solely as
                                  |        |              | explanation.
-docs/LOCAL-CI.md                 | D1     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
+the local CI manual                 | D1     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
                                  |        |              | criterion applies only to the root README.
-docs/LOCAL-CI.md                 | D2     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
+the local CI manual                 | D2     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
                                  |        |              | criterion applies only to the root README.
-docs/LOCAL-CI.md                 | D3     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
+the local CI manual                 | D3     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
                                  |        |              | criterion applies only to the root README.
-docs/LOCAL-CI.md                 | D4     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
+the local CI manual                 | D4     | n/a          | .agents/DOCUMENTATION.md:65-67. Reason: This landing
                                  |        |              | criterion applies only to the root README.
-docs/LOCAL-CI.md                 | N1     | pass         | .claude/worklog/job_565-journey/site-measure.tsv:135;
+the local CI manual                 | N1     | pass         | .claude/worklog/job_565-journey/site-measure.tsv:135;
                                  |        |              | N1=pass, groups=10, visible page links=15
-docs/LOCAL-CI.md                 | N2     | pass (TSV)   | Measured in site-measure.tsv (column N2, page
-                                 |        |              | /docs/LOCAL-CI): pass. The review left it unjudged. Reason:
+the local CI manual                 | N2     | pass (TSV)   | Measured in site-measure.tsv (column N2, page
+                                 |        |              | the local CI manual page): pass. The review left it unjudged. Reason:
                                  |        |              | The supplied measurements omit heading-list visibility and
                                  |        |              | completeness.
-docs/LOCAL-CI.md                 | N3     | pass         | site-measure.tsv:135; N3=pass, previous='The documentation
+the local CI manual                 | N3     | pass         | site-measure.tsv:135; N3=pass, previous='The documentation
                                  |        |              | site', next='Git hooks (committed, deterministic gates)'
-docs/LOCAL-CI.md                 | N4     | fail         | docs/LOCAL-CI.md:845-854. Reason: The source ends with
+the local CI manual                 | N4     | fail         | the local CI manual:845-854. Reason: The source ends with
                                  |        |              | recovery constraints rather than links explaining the
                                  |        |              | reader's next useful pages.
-docs/LOCAL-CI.md                 | N5     | pass         | site-measure.tsv:135; N5=pass, source_paths includes
-                                 |        |              | docs/LOCAL-CI.md
-docs/LOCAL-CI.md                 | T1     | pass         | site-measure.tsv:135; T1=pass, width=65.97ch;
+the local CI manual                 | N5     | pass         | site-measure.tsv:135; N5=pass, source_paths includes
+                                 |        |              | the local CI manual
+the local CI manual                 | T1     | pass         | site-measure.tsv:135; T1=pass, width=65.97ch;
                                  |        |              | docs/DESIGN-SYSTEM.md:43
-docs/LOCAL-CI.md                 | T2     | pass         | site-measure.tsv:135; T2=pass, font_px=16
-docs/LOCAL-CI.md                 | T3     | pass         | docs/LOCAL-CI.md:1; count: 1 h1
-docs/LOCAL-CI.md                 | C1     | fail         | docs/LOCAL-CI.md:535-556. Reason: The invocation redirects
+the local CI manual                 | T2     | pass         | site-measure.tsv:135; T2=pass, font_px=16
+the local CI manual                 | T3     | pass         | the local CI manual:1; count: 1 h1
+the local CI manual                 | C1     | fail         | the local CI manual:535-556. Reason: The invocation redirects
                                  |        |              | from a file named probe without first instructing the reader
                                  |        |              | to save the supplied script into that file.
-docs/LOCAL-CI.md                 | C2     | fail         | docs/LOCAL-CI.md:535,603,616,653,681,701,719,734,760,780,789,
+the local CI manual                 | C2     | fail         | the local CI manual:535,603,616,653,681,701,719,734,760,780,789,
                                  |        |              | 801,823; count: 13 shell blocks without Terminal titles.
                                  |        |              | Reason: Every shell block lacks the required Terminal label.
-docs/LOCAL-CI.md                 | C3     | pass         | site-measure.tsv:135; C3=pass, code_blocks=13,
+the local CI manual                 | C3     | pass         | site-measure.tsv:135; C3=pass, code_blocks=13,
                                  |        |              | copy_controls=13
-docs/LOCAL-CI.md                 | C4     | fail         | docs/LOCAL-CI.md:492,519,556,638,716-738; count: 11 distinct
+the local CI manual                 | C4     | fail         | the local CI manual:492,519,556,638,716-738; count: 11 distinct
                                  |        |              | non-capital supplied placeholder forms. Reason: Placeholders
                                  |        |              | such as <your user>, <unit> and <run-id> do not use capital
                                  |        |              | names.
-docs/LOCAL-CI.md                 | C5     | pass         | docs/LOCAL-CI.md:68,97,130,296,341,460
-docs/LOCAL-CI.md                 | G1     | n/a          | docs/LOCAL-CI.md:1-854; count: 0 diagrams. Reason: The page
+the local CI manual                 | C5     | pass         | the local CI manual:68,97,130,296,341,460
+the local CI manual                 | G1     | n/a          | the local CI manual:1-854; count: 0 diagrams. Reason: The page
                                  |        |              | contains no diagram.
-docs/LOCAL-CI.md                 | G2     | n/a          | docs/LOCAL-CI.md:1-854; count: 0 diagrams. Reason: The page
+the local CI manual                 | G2     | n/a          | the local CI manual:1-854; count: 0 diagrams. Reason: The page
                                  |        |              | contains no diagram nodes.
-docs/LOCAL-CI.md                 | M1     | pass         | site-measure.tsv:164; M1=pass
-docs/LOCAL-CI.md                 | M2     | pass         | site-measure.tsv:165; M2=pass, light token colours=5, dark
+the local CI manual                 | M1     | pass         | site-measure.tsv:164; M1=pass
+the local CI manual                 | M2     | pass         | site-measure.tsv:165; M2=pass, light token colours=5, dark
                                  |        |              | token colours=7
-docs/LOCAL-CI.md                 | S1     | pass         | site-measure.tsv:135,166; S1_ctrl_k=pass, 160 of 160 pages
-docs/LOCAL-CI.md                 | S2     | pass         | site-measure.tsv:167; S2=pass, missing_from_index=0
-docs/LOCAL-CI.md                 | S3     | fail         | site-measure.tsv:168; install results: page title=7,
+the local CI manual                 | S1     | pass         | site-measure.tsv:135,166; S1_ctrl_k=pass, 160 of 160 pages
+the local CI manual                 | S2     | pass         | site-measure.tsv:167; S2=pass, missing_from_index=0
+the local CI manual                 | S3     | fail         | site-measure.tsv:168; install results: page title=7,
                                  |        |              | section=5; seat results: page title=7, section=6. Reason:
                                  |        |              | Some shared search results omit their section context.
 .githooks/README.md [outside     | N1     | pass         | .agents/DOCUMENTATION.md:13-18; docs/README.md:8-74;
@@ -8209,7 +8211,7 @@ the rendered blocks show the required labels.
 R5-14 (verify or measure only (C1 or C2), not a content fix). Pages (5): docs/ISSUE-TRACKER.md, docs/MARKDOWN-CARDS.md,
 docs/LINEAR-CARDS.md, docs/JIRA-CARDS.md, docs/AZURE-CARDS.md. Reviewer: Copy-and-paste execution remains unjudged
 because this review had no writable disposable repositories or authenticated provider execution evidence.
-R6-1 (site-wide search or sidebar (S3 or N1)). Pages (7): docs/HTML-RENDERING.md, docs/DOCS-SITE.md, docs/LOCAL-CI.md,
+R6-1 (site-wide search or sidebar (S3 or N1)). Pages (7): docs/HTML-RENDERING.md, docs/DOCS-SITE.md, the local CI manual,
 .githooks/README.md, docs/DOC-SWEEP.md, docs/SWEEP-TRIAGE.md, docs/WEEKLY-RETRO.md. Reviewer: The shared hosted search
 omits section context from some results, including two of seven measured install results and one of seven seat results.
 R6-2 (writing pass for R6). Pages (1): docs/HTML-RENDERING.md. Reviewer: Building, publishing, credential administration
@@ -8217,12 +8219,12 @@ and reader management share one page with extensive implementation background. C
 prerequisites after their actions.
 R6-3 (writing pass for R6). Pages (1): docs/DOCS-SITE.md. Reviewer: The explanation recounts renderer evaluation in
 past-tense main clauses and locates a banner by its position above the title.
-R6-4 (writing pass for R6). Pages (1): docs/LOCAL-CI.md. Reviewer: The runner manual combines three substantial
+R6-4 (writing pass for R6). Pages (1): the local CI manual. Reviewer: The runner manual combines three substantial
 commissioning tasks with routine operation, has eleven h2 headings and a 53-character title, and lacks a description.
 Background precedes actionable usage, and the source supplies no closing next-page reading route.
-R6-5 (writing pass for R6). Pages (1): docs/LOCAL-CI.md. Reviewer: The manual contains passive clauses, overlong
+R6-5 (writing pass for R6). Pages (1): the local CI manual. Reviewer: The manual contains passive clauses, overlong
 sentences, prohibited dating words, positional references and conditions placed after actions.
-R6-6 (writing pass for R6). Pages (1): docs/LOCAL-CI.md. Reviewer: The probe invocation requires an unsaved file, all
+R6-6 (writing pass for R6). Pages (1): the local CI manual. Reviewer: The probe invocation requires an unsaved file, all
 thirteen shell blocks lack Terminal labels, and eleven supplied placeholder forms lack capital names.
 R6-7 (writing pass for R6). Pages (3): docs/DOC-SWEEP.md, docs/SWEEP-TRIAGE.md, docs/WEEKLY-RETRO.md. Reviewer: The
 manuals lack descriptions, opening minimal usage, linked entry summaries and closing next-page routes. Their procedures
@@ -8233,7 +8235,7 @@ also uses an idiom, while triage and retro place some conditions after their act
 R6-9 (writing pass for R6). Pages (3): docs/DOC-SWEEP.md, docs/SWEEP-TRIAGE.md, docs/WEEKLY-RETRO.md. Reviewer: Sweep's
 shell example lacks a Terminal label and retro's template lacks any language or file label. Supplied placeholders use
 lowercase or mixed-case phrases across all three manuals.
-R6-10 (measured from site-measure.tsv). Pages (6): docs/HTML-RENDERING.md, docs/DOCS-SITE.md, docs/LOCAL-CI.md,
+R6-10 (measured from site-measure.tsv). Pages (6): docs/HTML-RENDERING.md, docs/DOCS-SITE.md, the local CI manual,
 docs/DOC-SWEEP.md, docs/SWEEP-TRIAGE.md, docs/WEEKLY-RETRO.md. Reviewer: The supplied measurement table does not record
 whether each long page displays a complete h2 and h3 heading list. These items remain unjudged.
 R6-11 (verify or measure only (C1 or C2), not a content fix). Pages (4): docs/HTML-RENDERING.md, docs/DOC-SWEEP.md,
