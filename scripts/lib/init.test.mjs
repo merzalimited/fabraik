@@ -1857,6 +1857,37 @@ test('init refuses a path its target ignores and a linked document its target ig
   assert.equal(existsSync(join(linking.target, 'docs/CODING-STANDARDS.md')), false);
 });
 
+// new behaviour: the oracle is git's own answer: a page the ignore rules hide is in no commit, so a committed index must not link it.
+test('init refuses an ignored documentation page that the index it writes would link', (t) => {
+  const answers = answersFor();
+  const PAGES = ['docs/THREAT-MODEL.md', 'docs/ARCHITECTURE.md'];
+  const holding = () => {
+    const fx = fixture(t);
+    for (const page of PAGES) write(fx.target, page, `# Ours: ${page}\n`);
+    write(fx.target, '.gitignore', '/docs/THREAT-MODEL.md\n/docs/ARCHITECTURE.md\n');
+    return fx;
+  };
+
+  const hiding = holding();
+  assert.deepEqual(check(hiding, answers).refusals.sort(), [
+    'docs/ARCHITECTURE.md: the ignore rules of the repository hide this path (.gitignore line 2: /docs/ARCHITECTURE.md), so a file written there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, and run again.',
+    'docs/THREAT-MODEL.md: the ignore rules of the repository hide this path (.gitignore line 1: /docs/THREAT-MODEL.md), so a file written there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, and run again.',
+  ]);
+  assert.equal(existsSync(join(hiding.target, 'docs/README.md')), false);
+  assert.equal(read(hiding.target, 'docs/THREAT-MODEL.md'), '# Ours: docs/THREAT-MODEL.md\n');
+
+  // With the customer's own index this command writes none, so it creates no link.
+  const indexed = holding();
+  write(indexed.target, 'docs/README.md', '# Our documents\n');
+  assert.deepEqual(check(indexed, answers).refusals, []);
+
+  // A page git already tracks is in every checkout, whatever the rules say.
+  const tracked = holding();
+  const added = spawnSync('git', ['-C', tracked.target, 'add', '-f', '--', ...PAGES], { encoding: 'utf8', env: tracked.env });
+  assert.equal(added.status, 0, added.stderr);
+  assert.deepEqual(check(tracked, answers).refusals, []);
+});
+
 test('init refuses a linked document under .claude/ that git does not track, and accepts it once it is tracked', (t) => {
   const LINKED = '.claude/rules/coding.md';
   const answers = answersFor({ codingStandards: LINKED });
