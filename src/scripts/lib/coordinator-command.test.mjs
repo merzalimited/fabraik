@@ -1,4 +1,4 @@
-// coordinator-command.test.mjs: the coordinator command's bind readback, its worker check's arguments, its chooser and its wake after a board move.
+// coordinator-command.test.mjs: the coordinator command's bind readback, its worker check's and worker preparation's arguments, its chooser and its wake after a board move.
 // Fixtures shared with the other coordinator test files are in coordinator-fixtures.mjs.
 
 import test from 'node:test';
@@ -215,6 +215,33 @@ test('check-worker recognises its arguments and refuses malformed ones before an
   assert.equal(refused.status, 2);
   assert.match(refused.stderr, /^usage: node scripts\/coordinator\.mjs .*\bcheck-worker --project\b/);
   assert.equal(refused.stdout, '');
+  assert.deepEqual(calls(), before, 'a refused command reaches neither git, gh, herdr-app nor hc');
+});
+
+// new behaviour: card #676. Oracle: the plan's exit codes and refusal code. The first run proves the arguments are recognised, and stops at the
+// lead file this account does not have, so each later shape is refused for the one thing it changes.
+test('676 prepare-worker recognises its arguments and refuses malformed ones before any call', (t) => {
+  const { calls, run } = wireFixture(t, { listing: () => ({ spaces: [] }) });
+  const recognised = run(['prepare-worker', '--project', 'enrolled', '676']);
+  assert.equal(recognised.status, 1, recognised.stdout + recognised.stderr);
+  assert.equal(recognised.stdout, '{"machine":null,"project":"enrolled","runtime":"claude","card":676,"ready":false,"code":"lead"}\n');
+  const before = calls();
+  assert.deepEqual(before.filter(({ tool }) => tool !== 'git'), []);
+  for (const words of [
+    ...['0', '-5', '6.5', 'five'].map((card) => ['--project', 'enrolled', card]),
+    ['--project', 'enrolled'],
+    ['--project', 'enrolled', '676', 'extra'],
+    ['676'],
+    ['--project', '676'],
+    ...['', '-x', 'enrolled\nother'].map((project) => ['--project', project, '676']),
+    ['676', '--project', 'enrolled'],
+  ]) {
+    const shape = JSON.stringify(words);
+    const refused = run(['prepare-worker', ...words]);
+    assert.equal(refused.status, 2, shape);
+    assert.match(refused.stderr, /^usage: node scripts\/coordinator\.mjs .*\bprepare-worker --project\b/, shape);
+    assert.equal(refused.stdout, '', shape);
+  }
   assert.deepEqual(calls(), before, 'a refused command reaches neither git, gh, herdr-app nor hc');
 });
 

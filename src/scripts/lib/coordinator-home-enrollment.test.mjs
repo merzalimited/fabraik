@@ -1,4 +1,4 @@
-// coordinator-home-enrollment.test.mjs: the Home enrollment check, its Herdr warnings, the card kinds a project declares and the worker check.
+// coordinator-home-enrollment.test.mjs: the Home enrollment check, its Herdr warnings, the card kinds a project declares, the worker check and worker preparation.
 // Fixtures shared with the other coordinator test files are in coordinator-fixtures.mjs.
 
 import test from 'node:test';
@@ -1185,6 +1185,151 @@ test('check-worker arguments: only the documented order, valid names and a norma
     ...['a/b', '-x'].map((machine) => words('enrolled', machine, '/srv/home')),
     ...['relative', '/', '/a/../b', '/a/', '/a\nb'].map((home) => words('enrolled', 'worker', home)),
   ]) assert.equal(coordinatorModule.parseWorkerCheck(malformed), undefined, JSON.stringify(malformed));
+});
+
+// The call that prepares a card on the worker, up to the text it runs, and what the reviewed Home of these tests holds.
+const PREPARE_EXEC = ['exec', '--on', 'worker', '--json', '--timeout', '90',
+  '--env', 'NODE_NO_WARNINGS=1', '--env', 'NODE_OPTIONS=', '--env', 'NODE_PATH=', '--env', 'NODE_COMPILE_CACHE=',
+  '--env', 'NODE_V8_COVERAGE=', '--env', 'NODE_REDIRECT_WARNINGS=',
+  '--', 'node', '--input-type=module', '--eval'];
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const PREPARED_HOME = '/Users/worker/Home';
+const PREPARED_ENTRY = { name: 'enrolled', path: `${PREPARED_HOME}/projects/enrolled`, repository: `${ENROLLED_OWNER}/enrolled`, repositoryId: 'R_enrolled',
+  board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true };
+const CLONE_MAIN = 'c'.repeat(40);
+
+/** @typedef {{ request?: string, ready: boolean, code?: string, commit?: string, homeMain?: string, cloneMain?: string, cause?: string }} PreparationReply */
+/** @typedef {{ platform?: NodeJS.Platform, project?: string, commit?: string, projects?: object[], settings?: object, readFleet?: () => object, readHome?: () => object, answer?: (request: string | undefined) => ReturnType<typeof hcRun> }} PreparationFacts */
+
+// A real Coordinator Home whose reviewed commit declares `worker-job` and whose `earlier` commit does not. `prepare` runs one preparation of
+// card 676 that is sound but for `facts`, its worker answering `answer`, a sound ready reply unless given, and returns what it printed and called.
+function preparationFixture(t) {
+  const { prepareWorker } = /** @type {{ prepareWorker: (options: object) => number }} */ (/** @type {unknown} */ (coordinatorModule));
+  const scratch = mkdtempSync(join(tmpdir(), 'prepare-worker-'));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  const home = committedRoot(join(scratch, 'home'), pinGit, { [WORKFLOW_CAPABILITIES]: BOUND_CAPABILITIES, 'scripts/lib/worker-home.mjs': '// the reviewed text\n' });
+  const earlier = pinGit(home, 'rev-parse', 'HEAD');
+  writeFileSync(join(home, WORKFLOW_CAPABILITIES), '{"capabilities":["settled-root-advance","project-bound-publish","worker-job"]}\n');
+  pinGit(home, 'commit', '-am', 'Declare worker jobs');
+  const reviewed = pinGit(home, 'rev-parse', 'HEAD');
+
+  /** @param {PreparationReply} reply */
+  const replying = (reply) => workerReply(`${JSON.stringify(reply)}\n`);
+  /** @param {string | undefined} request @returns {PreparationReply} */
+  const ready = (request) => ({ request, ready: true, commit: reviewed, homeMain: reviewed, cloneMain: CLONE_MAIN });
+  /** @param {PreparationFacts} [facts] */
+  const prepare = ({ platform = 'linux', project = 'enrolled', commit = reviewed, projects = [PREPARED_ENTRY], settings = {},
+    readFleet = () => ({ workers: new Map([['worker', 2]]), placement: new Map([[project, 'worker']]), homes: new Map([['worker', PREPARED_HOME]]) }),
+    readHome = () => ({ commit, projects, settings: readSettingsHeader(settingsText({ runtimes: ['claude'], ...settings }), 'the reviewed settings') }),
+    answer = (request) => replying(ready(request)) } = {}) => {
+    /** @type {string[]} */
+    const printed = [];
+    /** @type {string[][]} */
+    const hcCalls = [];
+    /** @type {string[][]} */
+    const gitCalls = [];
+    const requestOf = (args) => args.slice(PREPARE_EXEC.length + 1).find((word) => REQUEST_ID.test(word));
+    const status = prepareWorker({ readFleet, readHome, home, project, card: 676, platform, print: (line) => printed.push(line),
+      git: (args) => {
+        gitCalls.push(args);
+        return pinGit(home, ...args);
+      },
+      hc: (args) => {
+        hcCalls.push(args);
+        return answer(requestOf(args));
+      } });
+    return { status, printed, hcCalls, gitCalls, requests: hcCalls.map(requestOf) };
+  };
+  return { earlier, reviewed, replying, ready, prepare };
+}
+
+// The one line that refuses card 676 with `code`.
+const preparationRefusal = (code, { machine = /** @type {string | null} */ ('worker'), project = 'enrolled' } = {}) =>
+  JSON.stringify({ machine, project, runtime: 'claude', card: 676, ready: false, code });
+
+// new behaviour: card #676. Oracle: the plan's refusal codes and printed line. The first call proves the setup sound, so each row is refused for the
+// one thing it breaks. readReviewedHome leaves a project that is not coordinated out of its list, so that row lists only another project.
+test('ANTI-REGRESSION: 676 prepare-worker: each refusal the Coordinator makes itself has its own code and reaches no worker', (t) => {
+  assert.equal(typeof /** @type {{ prepareWorker?: unknown }} */ (coordinatorModule).prepareWorker, 'function');
+  const { earlier, prepare } = preparationFixture(t);
+  const sound = prepare();
+  assert.equal(sound.status, 0, sound.printed.join('\n'));
+  assert.equal(sound.hcCalls.length, 1);
+
+  const { repositoryId: _id, ...unidentified } = PREPARED_ENTRY;
+  const UNPORTABLE = 'Example Project';
+  const workers = new Map([['worker', 2]]);
+  const placement = new Map([['enrolled', 'worker']]);
+  const homes = new Map([['worker', PREPARED_HOME]]);
+  /** @type {[string, string, PreparationFacts, { machine?: string | null, project?: string }?][]} */
+  const rows = [
+    ['a Windows coordinator', 'platform', { platform: 'win32' }, { machine: null }],
+    ['an unreadable lead file', 'lead', { readFleet: () => { throw new Error('the fixture lead file is unreadable'); } }, { machine: null }],
+    ['a project placed on no worker', 'lead', { readFleet: () => ({ workers, placement: new Map(), homes }) }, { machine: null }],
+    ['a worker with no Home path', 'lead', { readFleet: () => ({ workers, placement, homes: new Map() }) }],
+    ['a reviewed commit that cannot be read', 'reviewed-home', { readHome: () => { throw new Error('wire-leak'); } }],
+    ['a project the reviewed list does not hold', 'reviewed-home', { projects: [] }],
+    ['a project the reviewed list does not coordinate', 'reviewed-home', { projects: [{ ...PREPARED_ENTRY, name: 'alias', path: `${PREPARED_HOME}/projects/alias` }] }],
+    ['an entry with no repositoryId', 'reviewed-home', { projects: [unidentified] }],
+    ['a name that is not portable', 'reviewed-home',
+      { project: UNPORTABLE, projects: [{ ...PREPARED_ENTRY, name: UNPORTABLE, path: `${PREPARED_HOME}/projects/${UNPORTABLE}` }] }, { project: UNPORTABLE }],
+    ['an entry at another path', 'reviewed-home', { projects: [{ ...PREPARED_ENTRY, path: '/home/owner/clones/enrolled' }] }],
+    ['settings with Herdr off', 'reviewed-home', { settings: { herdr: false } }],
+    ['settings without Claude Code', 'reviewed-home', { settings: { runtimes: ['codex'] } }],
+    ['a reviewed commit that declares no worker jobs', 'capability', { commit: earlier }],
+  ];
+  for (const [row, code, facts, subject] of rows) {
+    const { status, printed, hcCalls } = prepare(facts);
+    assert.deepEqual(printed, [preparationRefusal(code, subject)], row);
+    assert.equal(status, 1, row);
+    assert.deepEqual(hcCalls, [], `${row}: the worker is never called`);
+  }
+});
+
+// new behaviour: card #676. Oracle: the plan's literal call words, acceptance list and printed lines. Each refused reply breaks one thing in a
+// sound one. The calls are compared after the command returns, because a throw inside the fake would read as the refusal expected here.
+test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is refused and none of its text is printed', (t) => {
+  assert.equal(typeof /** @type {{ prepareWorker?: unknown }} */ (coordinatorModule).prepareWorker, 'function');
+  const { earlier, reviewed, replying, ready, prepare } = preparationFixture(t);
+  const SENTINEL = 'wire-leak';
+  const OTHER_REQUEST = '00000000-0000-4000-8000-000000000676';
+  const READY_LINE = JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card: 676, ready: true,
+    commit: reviewed, homeMain: reviewed, cloneMain: CLONE_MAIN });
+  const REFUSED = preparationRefusal('worker');
+  // A sound ready reply that also holds the sentinel, with `changes` made to it.
+  /** @param {string | undefined} request @param {Partial<PreparationReply>} [changes] */
+  const leaking = (request, changes) => ({ ...ready(request), cause: SENTINEL, ...changes });
+  /** @type {ReturnType<typeof hcRun> | undefined} */
+  let previous;
+
+  /** @type {[string, string, NonNullable<PreparationFacts['answer']>][]} */
+  const rows = [
+    ['a sound ready reply', READY_LINE, (request) => (previous = replying(ready(request)))],
+    ["the previous call's ready reply", REFUSED, () => {
+      assert.ok(previous);
+      return previous;
+    }],
+    ['a sound ready reply with an extra field', READY_LINE, (request) => replying(leaking(request))],
+    ['a sound refused reply with an extra field', preparationRefusal('pin-damaged'), (request) => replying({ request, ready: false, code: 'pin-damaged', cause: SENTINEL })],
+    ['a reply that is not JSON', REFUSED, () => workerReply(SENTINEL)],
+    ['a sound reply beside error output', REFUSED, (request) => workerReply(JSON.stringify(ready(request)), { stderr: SENTINEL })],
+    ['a refused reply to another request', REFUSED, () => replying({ request: OTHER_REQUEST, ready: false, code: 'pin-damaged', cause: SENTINEL })],
+    ['another commit', REFUSED, (request) => replying(leaking(request, { commit: earlier }))],
+    ['another Home main', REFUSED, (request) => replying(leaking(request, { homeMain: earlier }))],
+    ['a malformed clone main', REFUSED, (request) => replying(leaking(request, { cloneMain: `${CLONE_MAIN} ${SENTINEL}` }))],
+    ['an unknown code', REFUSED, (request) => replying({ request, ready: false, code: SENTINEL })],
+    ['a code only the Coordinator may give', REFUSED, (request) => replying({ request, ready: false, code: 'lead', cause: SENTINEL })],
+    ['a failed run', REFUSED, (request) => workerReply(JSON.stringify(leaking(request)), { code: 1 })],
+  ];
+  for (const [row, line, answer] of rows) {
+    const { status, printed, hcCalls, gitCalls, requests } = prepare({ answer });
+    assert.deepEqual(hcCalls.map((args) => args.slice(0, PREPARE_EXEC.length)), [PREPARE_EXEC], row);
+    assert.match(String(requests[0]), REQUEST_ID, `${row}: the worker is given a request identifier`);
+    assert.deepEqual(gitCalls, [['cat-file', 'blob', `${reviewed}:scripts/lib/worker-home.mjs`]], row);
+    assert.ok(!printed.join('\n').includes(SENTINEL), `${row}: prints the worker's text; ${printed.join('\n')}`);
+    assert.deepEqual(printed, [line], row);
+    assert.equal(status, line === READY_LINE ? 0 : 1, row);
+  }
 });
 
 // new behaviour: card #675, criterion 3. Oracle: the plan's lead file placement, its output line and its unknown cause. Wire proof:
