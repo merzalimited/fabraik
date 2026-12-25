@@ -28,7 +28,6 @@ One line per document, so you or an agent can find the right one without opening
 | [AI-WORKFLOW-evidence.md](../workflow/AI-WORKFLOW-evidence.md) | explanation | Guide topic page: how evidence is chosen for a change, construction modes, proving a check discriminates, recording each check and its receipt, checks before a merge, and review as evidence. |
 | [CODING-STANDARDS.md](CODING-STANDARDS.md) | instruction | How first-party code is written, and where a first-party skill's text is placed. |
 | [TESTING-STRATEGY.md](TESTING-STRATEGY.md) | instruction | Which evidence a claim needs and the executed bar it must clear. |
-| [LOCAL-CI.md](LOCAL-CI.md) | instruction | Fabraik's private and GitHub-hosted CI routes on Linux, Windows and macOS: singleton limits, image ownership, fresh containers, guest resets and disposable Mac machines, activation gates, native evidence, maintenance and hosted recovery. |
 | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | instruction | Tokens of the documentation's identity and the index of each surface's design system page. |
 | [DESIGN-SYSTEM-SITE.md](DESIGN-SYSTEM-SITE.md) | instruction | The theme mapping and component patterns of the repository documents site. |
 | [DESIGN-SYSTEM-HERDR.md](DESIGN-SYSTEM-HERDR.md) | instruction | The Agents delivery controls, queue panel and spaces list patterns of the Herdr add-on. |

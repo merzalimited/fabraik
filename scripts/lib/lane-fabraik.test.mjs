@@ -54,7 +54,6 @@ const FABRAIK_LIST = [
   'docs/DESIGN-SYSTEM-HERDR.md',
   'docs/DESIGN-SYSTEM-VIEWS.md',
   'docs/ISSUE-TRACKER.md',
-  'docs/LOCAL-CI.md',
   'docs/DOCS-CREDENTIAL.md',
 ];
 

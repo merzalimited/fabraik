@@ -392,8 +392,6 @@ test("the starter workflow runs on pull_request only, grants read-only contents,
   }
   const provision = readRoot('.github/ci-runner/windows/provision.ps1').match(/^\$nodeVersion = '([^']+)'$/m)?.[1];
   assert.equal(provision, reference, `.github/ci-runner/windows/provision.ps1 $nodeVersion is ${provision}`);
-  const archive = readRoot('docs/LOCAL-CI.md').match(/^\| `node-v([0-9.]+)-win-x64\.zip` \|/m)?.[1];
-  assert.equal(archive, reference, `docs/LOCAL-CI.md installer row names Node ${archive}`);
 });
 
 test('ANTI-REGRESSION: a draft run of the starter workflow never shares a concurrency group with a ready run, and a newer ready run of the same pull request replaces an older one', () => {
