@@ -738,6 +738,28 @@ test('ANTI-REGRESSION: 675 forwardNotes reports outcome unavailable only when a 
   ], run.said.join('\n'));
 });
 
+// new behaviour: what a gap or a replacement has already announced stays announced when the rest of it arrives late
+test('ANTI-REGRESSION: 675 forwardNotes announces one remote stop once when its status, turn or return arrives late', async () => {
+  const job = { ...nativeForwardJob('macbook/t7', '71'), turn: 1 };
+  const replaced = { ...job, created_ms: job.created_ms + 1 };
+  const unavailable = 'Fabraik job watch sp1: card #71 terminal macbook/t7: outcome unavailable.';
+  const traces = {
+    'gone in a gap, then removed': [[missed(11, []), nativeForwardEvent(12, 'removed', 'macbook/t7', {})], [unavailable]],
+    'gone in a gap, then replaced': [[missed(11, []), nativeForwardEvent(12, 'created', 'macbook/t7', replaced)], [unavailable]],
+    'replaced already stopped, then a status with no new turn': [
+      [nativeForwardEvent(11, 'created', 'macbook/t7', { ...replaced, turn: 2, status: { state: 'idle' } }),
+        nativeForwardStatus(12, 'macbook/t7', 'done')],
+      [unavailable, 'Fabraik job watch sp1: card #71 terminal macbook/t7: idle.']],
+    'stopped, then its turn seen only in a gap': [
+      [nativeForwardStatus(11, 'macbook/t7', 'blocked'), missed(12, [{ ...job, turn: 2, status: { state: 'idle' } }])],
+      ['Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.']],
+  };
+  for (const [name, [lines, expected]] of Object.entries(traces)) {
+    const run = await observeNativeForwarding([nativeForwardSnapshot([job]), ...lines]);
+    assert.deepEqual(sentNotices(run.sends), expected, `${name}: ${run.said.join('\n')}`);
+  }
+});
+
 // The forward-watch wire listing: the project space with its Coordinator tab holding t9.
 const forwardListing = (name, folder) => ({ spaces: [{ ...space('sp1', name, [], null, folder), tabs: [{ id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't9' }] }] }] });
 
