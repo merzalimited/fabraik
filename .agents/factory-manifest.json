@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "f475bdbaf7edd70f9b7cd1e35b706e13bd2e2a904e490c2fea34669ea35135b9"
+      "sha256": "049e9980df38785e3b58343279654406c62dfb8547a802c39d9793ece55d4a33"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",

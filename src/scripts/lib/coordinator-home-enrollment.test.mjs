@@ -1364,6 +1364,8 @@ function workerFixture(t) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
+  // The reviewed commit's own board-config.mjs may read it.
+  if (existsSync(join(scripts, '..', '.agents', 'card-kinds.json'))) cpSync(join(scripts, '..', '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
   mkdirSync(join(root, 'bin'));
   // The monitor fails so that Git still reads every file itself.
   for (const [name, then] of [['git', ''], ['gh-planted', 'exit 1\n'], ['monitor', 'exit 1\n'], ['filter', 'exec cat\n']]) {
