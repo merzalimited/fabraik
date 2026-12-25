@@ -396,6 +396,30 @@ test('PostToolUse ends a waiting ask the tab answered, and marks delivered only 
   assert.deepEqual(fx.json(tab.id, 'end.json'), { reason: 'answered in the job\'s tab' }, 'the earlier ask keeps its own end');
 });
 
+// existing behaviour: card #420's review repair R1. A question list that matches no waiting ask ends none.
+test('PostToolUse with malformed questions leaves a job\'s waiting ask open and prints nothing', async (t) => {
+  const fx = menuFixture(t);
+  const answers = { [COLOUR.question]: 'Red' };
+  const malformed = {
+    'missing': undefined,
+    'not a list': {},
+    'no options': [{ question: COLOUR.question }],
+    'a null option': [{ ...COLOUR, options: [null] }],
+  };
+  const outcomes = {};
+  await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [COLOUR] }), (ask) => [async () => {
+    for (const [name, questions] of Object.entries(malformed)) {
+      const printed = await ownerMenu(answered(fx.worktree, questions, answers), fx.seams(null)).catch((error) => `${error}`);
+      outcomes[name] = { printed, ended: existsSync(fx.file(ask.id, 'end.json')) };
+    }
+    await ownerMenu(answered(fx.worktree, [COLOUR], answers), fx.seams(null));
+    outcomes['well formed'] = fx.json(ask.id, 'end.json');
+  }]);
+  const open = { printed: undefined, ended: false };
+  assert.deepEqual(outcomes, { 'missing': open, 'not a list': open, 'no options': open, 'a null option': open,
+    'well formed': { reason: 'answered in the job\'s tab' } });
+});
+
 test('a deliver answer taken by a hook killed before it printed leaves no end signal', async (t) => {
   const fx = menuFixture(t);
   // The decision is returned but never printed, so Claude receives nothing and no PostToolUse follows. The queue's reading
