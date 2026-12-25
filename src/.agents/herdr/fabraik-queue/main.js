@@ -5467,7 +5467,7 @@ export default class Queue extends View {
       v_flex().id("fabraik-queue-settings").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll).bg(t.canvas).text_size(12.5).line_height(1.4).py(16)
         .children(parts.flat().map(({ key, node, start }, index) => column().id(`fabraik-queue-part:${key}`).when(start && index > 0, (el) => el.mt(12))
           .on_action(REVEAL, this.revealRow(this.scroll, index)).child(node))),
-      ...(footer === null ? [] : [v_flex().flex_none().bg(t.canvas).py(10).child(column().child(footer))]),
+      ...(footer === null ? [] : [v_flex().flex_none().bg(t.canvas).text_size(12.5).py(10).child(column().child(footer))]),
     ];
   }
 

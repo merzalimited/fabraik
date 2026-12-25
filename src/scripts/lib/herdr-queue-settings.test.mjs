@@ -2702,6 +2702,8 @@ test('Undo on a seat save puts the old values back as unsaved edits, and Save to
   assert.ok(footerLines(tree).includes(UNDO_LINE), `the receipt says what Undo does: ${footerLines(tree).join(' | ')}`);
   const [undo] = seatUndo(tree);
   assert.ok(undo && contains(footerOf(tree), undo), 'the receipt holds Undo');
+  const [[scroll]] = [...walk(tree)].filter(([node]) => called(node, 'overflow_y_scrollbar').length > 0);
+  assert.deepEqual(called(footerOf(tree), 'text_size'), called(scroll, 'text_size'), 'the footer, Undo included, reads at the size of the settings above it');
   await press(host, undo);
   tree = host.render();
   assert.ok(draws(tree, ORACLE_STAGED), 'the old value is staged');
