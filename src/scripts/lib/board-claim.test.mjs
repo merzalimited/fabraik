@@ -1484,3 +1484,39 @@ test('a claim leaves out a parent that is missing or not a positive whole number
     assert.equal('parent' in fields, false, JSON.stringify(parent));
   }
 });
+
+// new behaviour: card #675, criterion 2. Oracle: the plan's table of what a remote and a local exact read say. In process.
+test("ANTI-REGRESSION: 675 readRecord never repeats a worker's stderr and keeps a local one", async () => {
+  const { readRecord } = claimModule;
+  const replies = (code, stdout) => async () => ({ code, stdout, stderr: 'sk-SECRET' });
+  const rejects = (error) => async () => { throw error; };
+  const read = async (address, hc, thrown) => {
+    try {
+      await readRecord(hc, address, 'read a worker job', (record) => record);
+      return 'read';
+    } catch (caught) {
+      const error = /** @type {Error} */ (caught);
+      return { message: error.message, cause: error.cause, ...(thrown && { same: error === thrown }) };
+    }
+  };
+  const failed = new Error('Command failed: hc get macbook/t21 --json\nsk-SECRET timed out after 123456 ms');
+  const local = new Error('Command failed: hc get t21 --json\nsk-SECRET');
+  const outcomes = {
+    'remote, exit 3': await read('macbook/t21', replies(3, '')),
+    'remote, bad JSON': await read('macbook/t21', replies(0, 'not json')),
+    'remote, the command failed': await read('macbook/t21', rejects(failed)),
+    'remote, the command timed out': await read('macbook/t21', rejects(new Error('hc get macbook/t21 --json timed out after 50 ms'))),
+    'local, exit 3': await read('t21', replies(3, '')),
+    'local, bad JSON': await read('t21', replies(0, 'not json')),
+    'local, the command failed': await read('t21', rejects(local), local),
+  };
+  assert.deepEqual(outcomes, {
+    'remote, exit 3': { message: 'hc get macbook/t21 could not read a worker job: exit 3', cause: undefined },
+    'remote, bad JSON': { message: 'hc get macbook/t21 could not read a worker job: unreadable reply', cause: undefined },
+    'remote, the command failed': { message: 'hc get macbook/t21 could not read a worker job: the command did not complete', cause: undefined },
+    'remote, the command timed out': { message: 'hc get macbook/t21 --json timed out after 50 ms', cause: undefined },
+    'local, exit 3': { message: 'hc get t21 could not read a worker job: sk-SECRET', cause: undefined },
+    'local, bad JSON': { message: 'hc get t21 could not read a worker job: sk-SECRET', cause: undefined },
+    'local, the command failed': { message: 'Command failed: hc get t21 --json\nsk-SECRET', cause: undefined, same: true },
+  }, JSON.stringify(outcomes));
+});
