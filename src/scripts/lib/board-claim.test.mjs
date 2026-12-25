@@ -711,9 +711,10 @@ test('board-claim exits 5 when the card read after the claim lacks its own claim
 //
 // The active account is FAKE_GH_LOGIN, none where that is empty, and becomes FAKE_GH_SWITCH_TO, where
 // set, right after the first login read. `auth token` prints a made-up value that stands for an
-// account, and fails where FAKE_GH_NO_CREDENTIAL is set. As the real `gh` does, a call acts as the
-// account its GH_TOKEN stands for, and as the active one without it. Each call's acting account is
-// recorded in a file beside the call log; a GH_TOKEN the fake did not make stands for no account.
+// account, and where FAKE_GH_NO_CREDENTIAL is set prints it to both streams and fails. As the real
+// `gh` does, a call acts as the account its GH_TOKEN stands for, and as the active one without it.
+// Each call's acting account is recorded in a file beside the call log; a GH_TOKEN the fake did not
+// make stands for no account.
 const FAKE_CREDENTIAL = 'not-a-real-credential-for-';
 const fakeGh = installFakeGh('board-claim-', `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -731,8 +732,10 @@ const made = '${FAKE_CREDENTIAL}';
 const account = !token ? active : token.startsWith(made) ? token.slice(made.length) : '';
 fs.appendFileSync(process.env.FAKE_GH_ACCOUNTS, JSON.stringify(account) + '\\n');
 if (text === 'auth token --hostname github.com') {
-  if (account && !process.env.FAKE_GH_NO_CREDENTIAL) process.stdout.write(made + account + '\\n');
-  else { process.stderr.write('no oauth token found for github.com'); process.exitCode = 1; }
+  if (account) {
+    process.stdout.write(made + account + '\\n');
+    if (process.env.FAKE_GH_NO_CREDENTIAL) { process.stderr.write(made + account + '\\n'); process.exitCode = 1; }
+  } else { process.stderr.write('no oauth token found for github.com'); process.exitCode = 1; }
 } else if (isLoginRead(args)) {
   if (account) process.stdout.write(account + '\\n');
   else { process.stderr.write('gh: not signed in'); process.exitCode = 1; }
@@ -1007,7 +1010,19 @@ function cloneOf(world) {
 const REFUSED_CLAIMS = [
   ['a wrong login', 'login', () => ({ env: { FAKE_GH_LOGIN: 'mallory' } })],
   ['an unreadable login', 'login', () => ({ env: { FAKE_GH_LOGIN: '' } })],
-  ['an unreadable credential beside a readable login', 'login', () => ({ env: { FAKE_GH_NO_CREDENTIAL: '1' } })],
+  ['an unreadable credential beside a readable login', 'login', () => {
+    const env = { FAKE_GH_NO_CREDENTIAL: '1' };
+    const [node, shim] = JSON.parse(/** @type {string} */ (fakeGh.env().BOARD_TOOLKIT_GH));
+    const calls = fakeGh.newCallsFile();
+    writeFileSync(calls, '');
+    const read = spawnSync(node, [shim, 'auth', 'token', '--hostname', 'github.com'], {
+      encoding: 'utf8',
+      env: fakeGh.env({ ...env, FAKE_GH_CALLS: calls, FAKE_GH_ACCOUNTS: `${calls}-accounts`, FAKE_GH_COMMENT: commentCreated(''), FAKE_GH_LOGIN: 'carol', GH_TOKEN: undefined }),
+    });
+    const printed = `${FAKE_CREDENTIAL}carol\n`;
+    assert.deepEqual([read.status, read.stdout, read.stderr], [1, printed, printed], 'the failed read printed the credential');
+    return { env };
+  }],
   ['no login mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_LOGIN: undefined } })],
   ['all four Git version probes too old', 'platform', () => ({ tooOld: PROGRAM_FOLDERS })],
   ['a commit mark naming another commit', 'home-commit', (world) => ({ env: { FABRAIK_ADMITTED_HOME_COMMIT: world.git(['rev-parse', 'HEAD^']).stdout.trim() } })],
@@ -1097,8 +1112,8 @@ test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a c
     try {
       const options = arrange(world) ?? {};
       const { result, calls, programs } = claimFromWorker(world, options);
-      observed[name] = { status: result.status, stderr: result.stderr, writes: calls.filter(isWrite) };
-      expected[name] = { status: 1, stderr: `board-claim: this worker's claim was refused before any write: ${code}\n`, writes: [] };
+      observed[name] = { status: result.status, stderr: result.stderr, writes: calls.filter(isWrite), credentialPrinted: (result.stdout + result.stderr).includes(FAKE_CREDENTIAL) };
+      expected[name] = { status: 1, stderr: `board-claim: this worker's claim was refused before any write: ${code}\n`, writes: [], credentialPrinted: false };
       if (options.after) {
         observed[name].edit = stagedEdit(world, options.after.word, programs);
         expected[name].edit = EDITED_ONCE;
