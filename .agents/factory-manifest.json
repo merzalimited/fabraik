@@ -79,7 +79,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "b8558e1dd76d21bee92df6dfab469c81915cb990b8483f18da3507f6188c8103"
+      "sha256": "ad0a5fa1b0ad9479c7e22dbe11f868e4a20f3ebeee1cbb310c23936932358ddf"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -291,7 +291,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "5a05a0e73f33f1ce30e3c4e22261d01b0c389f2cf878b84f530f974f2dde5217"
+      "sha256": "9df6db190854c4728680c74345128924e9700e44b83498ae9dec50350eefc667"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "43b608d73d53d2ab0a844abfea81e437d16987ed783753ec3bb972b0becb8d51"
+      "sha256": "a74e95f21da79dd48d07fc33199fc5c3ba9bcbe578526b0a9e4cafca16ace9ba"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -759,7 +759,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "b8558e1dd76d21bee92df6dfab469c81915cb990b8483f18da3507f6188c8103"
+      "sha256": "ad0a5fa1b0ad9479c7e22dbe11f868e4a20f3ebeee1cbb310c23936932358ddf"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -971,7 +971,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "5a05a0e73f33f1ce30e3c4e22261d01b0c389f2cf878b84f530f974f2dde5217"
+      "sha256": "9df6db190854c4728680c74345128924e9700e44b83498ae9dec50350eefc667"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -979,7 +979,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "43b608d73d53d2ab0a844abfea81e437d16987ed783753ec3bb972b0becb8d51"
+      "sha256": "a74e95f21da79dd48d07fc33199fc5c3ba9bcbe578526b0a9e4cafca16ace9ba"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",

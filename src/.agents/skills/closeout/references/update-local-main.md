@@ -56,6 +56,9 @@ independent cleanup or work selection.
    reports its terminal, process, stage and error code. Any other live pinned job, a live Codex job on Windows and every
    live job on macOS holds, and the reason names what is missing. The pinned jobs this protects are described under
    [the guard and capability activation procedure](../../shared-files/SKILL.md#guard-and-capability-activation).
+   Where this machine's `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` configures `workers`, a home's `main`
+   advances only through the Coordinator's `follow-main` in step 3. The manual fast-forward and `update-ref` routes
+   cannot see a worker's jobs, so defer them.
    For the Coordinator, go to step 5 if `main` is checked out elsewhere or has no checkout.
 3. When `main` is checked out, corroborate a passive folder reference with native working-directory, open-file
    and process-tree observations. A runtime-spawned noninteractive helper with verified identity and runtime
