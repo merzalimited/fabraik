@@ -1817,7 +1817,7 @@
     },
     {
       "path": "scripts/lib/lane/classify.mjs",
-      "sha256": "58c1595ca9899b00b6bc0867a6e41d8aa7519220d1109c93dd9ee0a0b22ca9c8"
+      "sha256": "b0b767bb03c4c3ec79531345070528a4991e01f0cccac0a545fcf4c122d78580"
     },
     {
       "path": "scripts/lib/lane/command.mjs",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "e399defd304edccfb7557d0981070ba2752be9a57c5234499daf833eb656f117"
+      "sha256": "ecc592a7942ddb7a2348b6ad3a607d3010563d607857dc80ec8f5d6e941d638a"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

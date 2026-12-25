@@ -49,8 +49,9 @@ const BUILD_FILE = /^(?:setup|noxfile|fabfile|gulpfile|gruntfile)\.|\.config\.[^
 const TEST_FILES = [/\.(?:test|spec)\.[^./]+$/, /^test_.+\.py$/, /_test\.[^./]+$/];
 const TEST_FOLDERS = new Set(['test', 'tests', '__tests__', 'spec', 'specs']);
 
-// The guard floor, folded: the lane engine, its imports and its policy, the gates, the hooks and the workflows. A path
-// matches as written or with `src/` stripped.
+// The guard floor, folded: the lane engine, its imports and its policy, the gates, the hooks, the workflows and the
+// optional threat model, whose accepted risks decide what a security review reports. A path matches as written or with
+// `src/` stripped.
 const GUARD_PATHS = new Set([
   'scripts/lane.mjs',
   '.agents/lane-policy.json',
@@ -61,6 +62,7 @@ const GUARD_PATHS = new Set([
   'scripts/lib/posix-shell.mjs',
   'scripts/lib/check-agents.mjs',
   'scripts/lib/seat-settings.mjs',
+  'docs/threat-model.md',
 ]);
 const GUARD_FOLDERS = [
   'scripts/lib/lane/',
