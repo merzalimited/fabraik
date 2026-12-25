@@ -1637,7 +1637,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "c1635b0dd37bf67646016b90cb0f25bee90d6f08f05bfa4f37e19bdf226e0881"
+      "sha256": "db4726486843bc91b4e7747ddd5d047bb13ebc653175f3b03d7486c1510db0bc"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
