@@ -5,7 +5,7 @@
 # standard user `ci` and the startup task that runs one job as that user, checks the result and powers off. It
 # runs as the installation's administrator. Tool installers come from C:\OEM; Windows Update may contact
 # Microsoft. scripts/lib/ci-gate.test.mjs pins these
-# preparation inputs; docs/LOCAL-CI.md owns building the disk, checking hashes and reading the log this writes.
+# preparation inputs; the private manual owns building the disk, checking hashes and reading the log this writes.
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Its lines are the provisioning progress the transcript records, written for the person at the console.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingConvertToSecureStringWithPlainText', '', Justification = 'The password is random, generated here and never written anywhere; New-LocalUser and Set-LocalUser take only a SecureString.')]
 param()
@@ -112,9 +112,9 @@ function Test-Machine {
 # each must still be the tracked file, byte for byte, when the disk is sealed. The literals are the SHA-256 of the
 # tracked files as the guest receives them: the image copies run-job.ps1 unchanged and gives install.bat CRLF line
 # endings, which .gitattributes keeps in the checkout. -ne ignores the capitals Get-FileHash prints. A change to
-# either file changes its literal here, and this file's own digest is compared by hand (docs/LOCAL-CI.md).
-$runJobDigest = '9cbc3560ad441a8a7125c02918fc5447b9675bca0d6773fe808646bdcd9516a4'
-$installDigest = 'ccb486b2bc21381b9e9a92033f5e8c0188f1c4adf536c8fcd3eadd96518772c0'
+# either file changes its literal here, and this file's own digest is compared by hand (the private manual says how).
+$runJobDigest = 'a82348eb73995623c1b634ff6f7aeb37dbd8b2940f6117ff27fa1644531c48c1'
+$installDigest = '7a91414fbf000c3906fc9eab1c2f1fb8e01434b4ec073540cdb29aa2ba53f112'
 function Assert-GuestScripts {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseSingularNouns', '', Justification = 'It checks the two guest scripts together, so the plural names what it does.')]
     param()

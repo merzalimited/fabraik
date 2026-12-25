@@ -115,7 +115,7 @@ jobs:
           echo "hooks=$hooks"
           windows=true
           status=0
-          grep -qvE '^(README\.md$|GLOSSARY\.md$|docs/(CODING-STANDARDS|DESIGN-SYSTEM|EXTRACTION-RECORD|HTML-RENDERING|INSTALL|ISSUE-TRACKER|LOCAL-CI|README|RELEASE-NOTES-TEMPLATE|TESTING-STRATEGY)\.md$|\.agents/REPOSITORY\.md$|\.github/ci-runner/macos/(lifecycle\.sh|provision\.sh|run-macos\.sh|com\.fabraik\.ci-macos\.plist)$|\.github/ci-runner/run-linux\.sh$|\.github/ci-runner/fabraik-ci-linux\.service$)' <<<"$changed" || status=$?
+          grep -qvE '^(README\.md$|GLOSSARY\.md$|docs/(CODING-STANDARDS|DESIGN-SYSTEM|EXTRACTION-RECORD|HTML-RENDERING|INSTALL|ISSUE-TRACKER|README|RELEASE-NOTES-TEMPLATE|TESTING-STRATEGY)\.md$|\.agents/REPOSITORY\.md$|\.github/ci-runner/macos/(lifecycle\.sh|provision\.sh|run-macos\.sh|com\.fabraik\.ci-macos\.plist)$|\.github/ci-runner/run-linux\.sh$|\.github/ci-runner/fabraik-ci-linux\.service$)' <<<"$changed" || status=$?
           # 1 means every path matched; 0, or a grep error, keeps Windows on. A base other than main also
           # keeps it on, because changing a pull request's base starts no new run: a skip decided against
           # another base would otherwise carry over to main. A merge group always runs Windows, so only a
@@ -383,7 +383,7 @@ jobs:
           $probe = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "fabraik-short-temp-$([guid]::NewGuid().ToString('N'))")
           $folder = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($probe.FullName)
           if ($folder.ShortName -eq $probe.Name) {
-            Write-Output "::error::The volume holding $($probe.FullName) gave it no 8.3 short name; see docs/LOCAL-CI.md#install-and-seal-one-fabraik-machine."
+            Write-Output "::error::The volume holding $($probe.FullName) gave it no 8.3 short name; see docs/TESTING-STRATEGY.md#windows-83-short-names."
             exit 1
           }
           Write-Output "TEMP and TMP now $($folder.ShortPath) (long path $($probe.FullName))"
