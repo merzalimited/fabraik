@@ -97,10 +97,10 @@ recorded, that choice stays disabled in Inbox and Decisions and the footer shows
 Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the buttons Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
 merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
-waiting and running counts, and the Settings button counts the changes not saved while Settings is open. Under the
+waiting and running counts, and the Settings button counts the unsaved changes while Settings is open. Under the
 header, the Board has a project list with each project's waiting count, its Coordinator's state, a search box that
 filters its cards, "Open coordinator" while the Coordinator runs and a button that opens the Coordinator controls, and
-Settings says what is not saved. A card being built on the Floor or the Board shows its step, how long its job has run
+Settings says what is unsaved. A card being built on the Floor or the Board shows its step, how long its job has run
 and, where the job has an open tab, "Open tab". The side sheet of a merge awaiting you shows the job's test receipts and
 opens its full proof in Decisions. Decisions lists the waiting cards in a rail, split into "Holding up work"
 and "When you can" and grouped by project, with the selected card beside it: its text, which scrolls above its answers, and its saved proof in a column of its own.
@@ -173,15 +173,18 @@ project".
 Settings shows and changes the settings the project's own files hold, in five sections. This machine holds the cap on
 agents running at once, which saves at once and applies on this machine only. A project's scope holds the other four.
 Seats lists the project's seats by runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat
-edits its draft, and one Save commits every staged seat of the project to `main` in one commit. A seat's change applies
-to next jobs; running jobs stay pinned. Review routes (the supplemental reviewer and the Claude fallback) and Owner gates
+edits its draft, and one Save commits every staged seat of the project to `main` in one commit. A Claude seat
+names its model without a version, since Claude Code picks the version when a job starts. A seat's change applies
+to next jobs; running jobs stay pinned. Once Settings has read the save back from `main`, its receipt offers "Undo",
+which puts the old values back as unsaved edits for you to save and opens no pull request. Review routes (the
+supplemental reviewer and the Antigravity Claude fallback) and Owner gates
 (Wait for you and Plan approval) offer each value as a choice. A choice `main` takes directly saves with "Save to main":
-a tightening of Wait for you, Plan approval on, the Claude fallback Off, or any supplemental reviewer. Any other choice
-opens a protected pull request that waits for your approval of that exact change, and its option is marked "requires
-protected PR + owner approval" before you choose it. Where a group holds both, "Save to main" takes the first kind and
-the rest stay staged for the pull request. A
-saved tightening of Wait for you, Plan approval or the Claude fallback offers "Undo (opens protected PR)", which opens a
-pull request restoring only what it tightened. Add-ons (Runtimes, Herdr, Greptile, Docs site and
+a tightening of Wait for you, Plan approval on, the Antigravity Claude fallback Off, or any supplemental reviewer. Any
+other choice opens a protected pull request that waits for your approval of that exact change, and its option is marked
+"requires protected PR + owner approval" before you choose it. Where a group holds both, "Save to main" takes the first
+kind and the rest stay staged for the pull request. A
+saved tightening of Wait for you, Plan approval or the Antigravity Claude fallback offers "Undo (opens protected PR)",
+which opens a pull request restoring only what it tightened. Add-ons (Runtimes, Herdr, Greptile, Docs site and
 Cross-family review) always go by one pull request: "Open pull request" opens an editor, nothing is sent until you
 confirm, a project keeps at least one runtime, and with one runtime cross-family review is off. A runtime cannot be
 turned off while one of its seats has a saved change; reset those seats to their default first. A project's pull

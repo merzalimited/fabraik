@@ -36,7 +36,7 @@ for the left part, the names are cut short and the icons and pills keep their si
 | Decisions | The panel's own `inbox.svg` | Waiting, in `blocked`, outlined in its chip tint |
 | Floor | Herdr's `layers.svg` | Running, in `working` |
 | Board | Herdr's `panel-left.svg` | None |
-| Settings | Herdr's `settings.svg` | The drafts not saved, in `working`, only in the open Settings view |
+| Settings | Herdr's `settings.svg` | The unsaved drafts, in `working`, only in the open Settings view |
 
 A count pill is 18 high and at least 18 wide, 6 at its sides and of 9 radius, its count in monospace 11 semibold in its
 role's text shade on its chip tint. The tint stands on an opaque `surface` ground of the same radius, so the count keeps
@@ -56,7 +56,7 @@ A count not read says "waiting not read", "running not read" or "merged today no
 partial number. The pills of the Decisions and Floor buttons take the same waiting and running counts.
 
 The Board and Settings draw a slim row straight under the bar, on `surface` over a `border` lower edge with 12 at its
-sides. Settings' is 34 high with 10 between its parts and holds what Settings has not saved. The Board's is 51 high with
+sides. Settings' is 34 high with 10 between its parts and holds what is unsaved in Settings. The Board's is 51 high with
 8 between its parts, holds [the Board's own controls](#board-view) and scrolls sideways where they do not fit.
 
 At the right of the bar are the read time, "Read at 14:02", in monospace 11 `dim`, then the Refresh icon, the panel's
@@ -1009,7 +1009,7 @@ Owner gates and its Add-ons. Nothing in it is drawn for a value that was not rea
 
 | Role | Use |
 |---|---|
-| `surface` | The shared header's background, its slim row's, the scope bar's and a section's note row |
+| `surface` | The shared header's background, its slim row's, the scope bar's and a section's note row; the ground under an unsaved pill |
 | `canvas` | The view's ground under the scope bar |
 | `raised` | The machine card, a project's seat list, a row of it, a setting card and the Enrolled projects card |
 | `popover` | The open seat editor's background, the seats footer's and a group footer's parts |
@@ -1020,7 +1020,7 @@ Owner gates and its Add-ons. Nothing in it is drawn for a value that was not rea
 | `muted` | Secondary text: a section's 12 note, a helper line, a seat's model, effort and turns summary, an enrolled project's path, a pull line's changes and its note of more pull requests, a count at rest; the cap and turns boxes' outline at rest, as an answer box's; the dot of a closed pull request |
 | `dim` | A disabled control, Save included; the read time |
 | `border` | The outline of a card, a seat list, a toggle and an outlined control; the scope bar's and a seat row's lower edge; the footer's upper edge, a group footer part's and a setting's; the 3 wide left bar of a group footer's pull line part |
-| `working` | The text shade of "<n> not saved" and of the seats footer's naming line, the 3 wide left bar of the seats footer while it holds staged seats and of a group footer that saves or runs, the chip tint of Not saved yet, and the dot of an unconfirmed pull request and of one merged but not read back |
+| `working` | The text shade of the slim row's "<n> unsaved" and of the seats footer's naming line, the chip tint of an unsaved pill and of Unsaved, the 3 wide left bar of the seats footer while it holds staged seats and of a group footer that saves or runs, and the dot of an unconfirmed pull request and of one merged but not read back |
 | `ansi5` | The text shade of the pull request chip on its tint; the 3 wide left bar of a group footer that opens a pull request and of the Add-ons foot while a change is chosen; the dot of a pull request that is pending or approved |
 | `done` | The 3 wide left bar of a saved receipt, the seats' and a group's; the dot of an applied pull request |
 | `blocked` | The text shade of a failed save or pull request and its 3 wide left bar on the footer; a problem note's 2 wide left edge and, as its faint tint, its fill; the dot of a pull request that could not be read |
@@ -1032,7 +1032,8 @@ These take the panel's chip and receipt roles, so a state reads the same here as
 The tolerated literals are the spacing, the sizes and the widths.
 
 - Spacing:
-  - the column is 24 at its sides, at most 760 wide and centred, as the Decisions empty block;
+  - the column is 24 at its sides, at most 1008 wide and centred, so its content is at most 960 wide, and the
+    scope bar's content keeps the same edges;
   - a scope pill has 11 at its sides;
   - a seat row has 12 at its sides and a minimum height of 40;
   - an open editor's labels are 120 wide, with 10 between its rows and 12 between a label and its control;
@@ -1042,6 +1043,7 @@ The tolerated literals are the spacing, the sizes and the widths.
   - a pull line has 8 between its dot and its text and 2 between its lines.
 - Shapes:
   - a scope pill 28 high and of 14 radius;
+  - an unsaved pill, the panel's compact chip, 19 high and of 4 radius;
   - a seat row's name column 178 wide and the Add-ons facts' label column 166 wide;
   - the cap box 84 wide;
   - a 10 radius for a card, the seat list and the seats footer, the panel's card radius;
@@ -1053,21 +1055,23 @@ The tolerated literals are the spacing, the sizes and the widths.
   - 12.5 for the body;
   - 12 for a helper line and a problem note;
   - 11.5 semibold for a chip, the pull request chip included;
-  - 11 for a count.
+  - 11 for a count, and 10.5 semibold for an unsaved pill.
 
-Beyond what the shared header names, monospace sets only the count in "Changed only (<n>)" and in "<n> not saved", and
-the cap and turns boxes.
+Beyond what the shared header names, monospace sets only the count in "Changed only (<n>)" and in the slim row's
+"<n> unsaved in <names>", and the cap and turns boxes.
 Seat names, project paths, model names and commit hashes use Herdr's interface font.
 
 #### Component patterns
 
-- The [shared header](#the-shared-header), whose slim row reads "Settings", a `dim` bar and, while a draft is staged, "<n> not
-  saved in <names>" with the project folders in the text shade of `working`, else "Everything is saved".
+- The [shared header](#the-shared-header), whose slim row reads "Settings", a `dim` bar and, while a draft is staged,
+  "<n> unsaved in <names>" with the project folders in the text shade of `working`, else "Everything is saved".
 - The scope bar is pinned under the slim row, on `surface` over a `border` lower edge, and wraps. It reads "Settings
   for" and a scope pill for "This machine" and one for each project, named by its folder. A pill is a button of the
   segmented kind; the current one has `selected` fill under an `accent` outline and takes no press. A project's pill
-  carries "<n> not saved" while it holds a draft, staged seats and staged choices counted together, as the slim row's
-  count does. A project that could not be read keeps its pill.
+  carries an unsaved pill, "<n> unsaved", while it holds a draft, staged seats and staged choices counted together, as
+  the slim row's count does. The pill is a `working` chip on an opaque `surface` ground, so it keeps 4.5:1 on a current
+  or hovered button, and only the project and the runtime that hold the draft carry one. A project that could not be
+  read keeps its pill.
 - The intro line leads the scrolling column and says what Settings changes and where each change lands. A project's
   scope opens on it when Settings is opened for that project. A scope whose project a successful read no longer lists
   stays the chosen scope: no other pill is current, no footer is drawn, and the column holds only the problem note
@@ -1088,34 +1092,39 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   clone's clone path, else the repository's own, "Runs <Runtime> only." where it has one runtime, and an outlined
   "Open settings" at the right that switches the scope to that project.
 - A project's scope opens on "Seats" with its note, "Saves to main in one commit.". Under it a runtime control of
-  the project's runtimes, "Claude Code" and "Codex", is the pill's segmented pattern; each segment carries "<n> not
-  saved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At the
-  right, the outlined toggle "Changed only (<n>)" filters the list to the seats that differ from their release
+  the project's runtimes, "Claude Code" and "Codex", is the pill's segmented pattern; each segment carries "<n>
+  unsaved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At
+  the right, the outlined toggle "Changed only (<n>)" filters the list to the seats that differ from their release
   default. A project that could not be read has no scope of its own to edit: the scope shows its problem note alone.
 - Under the seat list a project's scope holds three groups, each a section heading with its note over one card, in
-  this order: "Review routes", "Running jobs read this at their next review.", holding Supplemental reviewer and Claude
-  fallback; "Owner gates", "Running jobs read this at delivery.", holding Wait for you and Plan approval; and
-  "Add-ons", "Changed by pull request with your sign-off.", described below. A
+  this order: "Review routes", "Running jobs read this at their next review.", holding Supplemental reviewer and
+  Antigravity Claude fallback; "Owner gates", "Running jobs read this at delivery.", holding Wait for you and Plan
+  approval; and "Add-ons", "Changed by pull request with your sign-off.", described below. A
   project whose Fabraik release cannot open settings pull requests from here shows, in place of all three groups, the problem
   note "<folder>'s Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home
   first." where an enrolled Home runs the project, else "<folder> runs a Fabraik release that cannot open settings pull
   requests from here. Update it first.", and its pull requests are not read.
 - A setting card is one `raised` card outlined in `border`, of 10 radius. Each of its settings is separated from the one
-  above by a `border` upper edge and holds its name in 13 semibold, the `Not saved yet` chip while its choice differs
+  above by a `border` upper edge and holds its name in 13 semibold, the `Unsaved` chip while its choice differs
   from what was read, its toggles and a 12 `muted` help line. Interface font throughout, sentence case, no monospace.
-  - Supplemental reviewer offers "Default seat" and "Gemini Neon on Antigravity", the second reading "<model> on
-    Antigravity" where the saved model is not `gemini-4-neon-high`.
-  - Claude fallback is two fields with 120 wide labels: Model, with "Off" and each model the project's schema offers,
-    then Effort, drawn only while a model is chosen, with each effort that model offers. Choosing a model starts at the
-    current effort, else Medium, or the model's first where it offers neither. It saves as "<model>-<effort>", which the
-    help line names.
+  - Supplemental reviewer offers "Default seat" and "<model> on Antigravity", which names the exact saved model,
+    `gemini-4-neon-high` where none is saved.
+  - Antigravity Claude fallback is two fields with 120 wide labels: Model, with "Off" and each model the project's
+    schema offers, then Effort, drawn only while a model is chosen, with each effort that model offers. Choosing a model
+    starts at the current effort, else Medium, or the model's first where it offers neither. It saves as
+    "<model>-<effort>". Its models keep their version, "Claude Opus 5.5", since the setting saves it. Under Off its help
+    line reads "No Claude pass runs on Antigravity. When a usage limit, a login failure or an outage stops Claude Code
+    from reviewing a job Codex built, a Codex reviewer takes over automatically." With a model chosen it reads "When a
+    usage limit, a login failure or an outage stops Claude Code from reviewing a job Codex built, <model> reviews it
+    through Antigravity first. If that does not finish, a Codex reviewer takes over automatically.", over "Saves as
+    <value>. Any change but Off requires protected PR + owner approval."
   - Wait for you offers "Always", "On screen" and "When needed"; where the project runs Herdr, its help line adds "Jobs a
     Herdr coordinator starts ignore this; Show me first holds those.". Plan approval offers "Required" and "Off".
 - The pull request chip, "requires protected PR + owner approval", ends each toggle whose value differs from main's and
   which the reader does not judge Tier 2, so main does not take it directly: the text shade of `ansi5` on its tint at 11.5
   semibold, `foreground` while the toggle is chosen. The toggle's accessible name carries it, "<group>, <label>, requires
-  protected PR + owner approval", with ", chosen" after it. Claude fallback's efforts carry no chip; its help line says
-  once that any change but Off requires it.
+  protected PR + owner approval", with ", chosen" after it. Antigravity Claude fallback's efforts carry no chip; its
+  last help line says once that any change but Off requires it.
 - A group's footer ends its card, below its settings, in parts that each take `popover` on a `border` upper edge with
   a 3 wide left bar in the part's role, in this order, a part drawn only while it has something to say:
   - the pull lines the group holds, each a part of its own on a `border` bar, then, in a part after them on the same
@@ -1209,24 +1218,27 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   panel's ten included.
 - The seat list is one `raised` card outlined in `border`. A seat row is at least 40 high: the seat's name in a 178 wide
   column, "<model>, <effort>, <n> turns" in `muted`, the `Changed` chip while the seat differs from its release default
-  and the `Not saved yet` chip while its draft differs from what was read, and at the right an outlined "Edit". A
+  and the `Unsaved` chip while its draft differs from what was read, and at the right an outlined "Edit". A
   Codex seat's summary has no turns.
 - One seat is open at a time. Its row takes the `popover` fill under a 3 wide `accent` bar, which is the one loud
   mark of the view, and its control reads "Collapse". The editor holds, in order:
   - the line "Release default: <model>, <effort>, <n> turns" with a ghost "Reset to default" at its right, off while the
     draft equals the default;
-  - Model, a toggle for each model its runtime offers;
+  - Model, a toggle for each model its runtime offers. A Claude seat saves an alias, so its models read "Claude Opus",
+    "Claude Sonnet", "Claude Haiku" and "fable", with no version, over the `muted` 12 line "Saves as <alias>. Claude
+    Code picks the version when a job starts, normally the newest your account offers.". A Codex seat's models read as
+    their exact names, with no line;
   - Effort, a toggle for each of Low, Medium, High, Extra high and Max on every model, none gated;
-  - Turns, a monospace box with "From 1 to <cap>." and a `muted` line that this seat may only lower its limit, where
-    the runtime has a turn limit. A Codex seat has no Turns row and reads "Codex seats carry no turn limit.". A value
-    above the seat's cap or below 1 shows an inline "Problem:" note, and Save is off while one stands.
+  - Turn limit, a monospace box with "From 1 to <cap>." and a `muted` line that this seat may only lower its limit,
+    where the runtime has a turn limit. A Codex seat has no Turn limit row and reads "Codex seats carry no turn limit.".
+    A value above the seat's cap or below 1 shows an inline "Problem:" note, and Save is off while one stands.
 - A toggle is 28 high, at 11 at its sides and of 6 radius, in a `border` outline on `background`; the chosen one takes
   `selected` fill under an `accent` outline and is labelled with its group, "Model, <name>, chosen". A group of toggles
   wraps with 6 between them.
 - The seats footer is fixed at the view's foot as a sibling below the scrolling column, never inside it, so no control,
   the open editor and its inline problem included, can sit beneath it. It is drawn only while a seat is staged, a seat
   save runs or a seat save's result stands, and not otherwise. It is `popover` on a `border` upper edge with a
-  3 wide left bar in the text shade of `working`. It names the staged seats, "<n> seat changes not saved: <seat> on
+  3 wide left bar in the text shade of `working`. It names the staged seats, "<n> seat changes unsaved: <seat> on
   <Runtime> and <seat> on <Runtime>.", with the pinning note "Applies to next jobs; running jobs stay pinned.", and
   holds a solid "Save <n> seat change(s) to main" and a ghost "Discard". One press of Save sends every staged seat of the
   project, across its runtimes, as one commit. Save and Retry are off while a read runs, and Save, Retry and Discard
@@ -1236,7 +1248,14 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   nothing of it. A read drops each staged setting main already holds, so a later move of main shows main's value and
   stages nothing. A staged setting back at the seat's release default is saved as `default`, clearing the override.
 - While a save runs the footer reads "Saving to main" with the spinner and both controls are off. A saved footer takes
-  the `done` bar and reads "Saved to main as <first 7 of the commit>", with neither control, and a read follows it. Where the writer
+  the `done` bar and reads "Saved to main as <first 7 of the commit>" over the pinning note, with neither Save nor
+  Discard, and a read follows it. Once the latest read shows main holding every value the save sent, the receipt adds
+  "Undo puts the old values back as unsaved edits." and an outlined "Undo", named "Undo the seat save, putting the old
+  values back as unsaved edits". Pressing it saves nothing and opens no pull request: it collapses the open seat, stages
+  the values main held before the save and draws the staged footer, whose Save sends them as any edit. An old turn limit
+  now above the seat's cap is staged and refused there as a typed one is. Undo is off while a read, a save or a pull
+  request runs, and is not drawn where main has moved off a saved value or no longer has the seat, nor after a save that
+  is not confirmed or changed nothing. An edit takes the receipt and its Undo away. Where the writer
   confirmed the save and then reported a problem, the problem stands under the receipt as a problem note, "Problem:
   <warning>", and the drafts it saved are cleared as for any save. A failed footer takes the `blocked` bar and reads
   "Save failed: <text>" with a solid "Retry", and keeps the drafts. A save the panel's command limit ends with no
@@ -1259,10 +1278,11 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   Project settings opened this view. Tab and Shift-Tab wrap inside the view and
   never reach the window behind it. When the overlay closes, the keyboard stays with Herdr. A press that disables or
   removes its own control, Refresh, Save, Retry, Discard, Undo, Open protected settings pull request, Reset to default
-  or Open settings, gives the keyboard to the view. Enter or Space presses the focused control. Edit gives the keyboard
-  to its seat's Collapse and Collapse gives it back to that seat's Edit. Tab and Shift-Tab scroll the column to the
-  part that holds the focused control, each seat, each choice setting, each pull line and each other part of a group
-  footer being a separate part of the column, so the focused control is in view.
+  or Open settings, gives the keyboard to the view; Undo on a seat save then
+  gives it to Save, or leaves it with the view where a staged turn limit is refused. Enter or Space presses the focused
+  control. Edit gives the keyboard to its seat's Collapse and Collapse gives it back to that seat's Edit. Tab and
+  Shift-Tab scroll the column to the part that holds the focused control, each seat, each choice setting, each pull line
+  and each other part of a group footer being a separate part of the column, so the focused control is in view.
 - No all-caps labels, eyebrows or arrow suffixes, no middle dots but the shared header's two, and no monospace beyond what this section
   names.
 
@@ -1280,7 +1300,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 | A read running | "Reading" before the read time, Refresh off and every Save, Retry, Undo and Open protected settings pull request off |
 | A fetch that failed after an earlier read | The last read kept, with "Refresh failed: <cause>" above the column, or "Refresh failed: <folder>: <cause>" for one project, and its drafts kept |
 | A save or a pull request running | "Saving to main" in the seats footer or the group's, or "Opening the pull request" in the group's, every Save, Retry, Undo, Open protected settings pull request and Discard off, and the header's Refresh off |
-| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar and with neither control in the seats footer, with "Problem: <warning>" under it where the writer reported a problem after confirming the save; a group's receipt adds "Undo (opens protected PR)" where the save can be undone |
+| A save done | The saved receipt, "Saved to main as <first 7 of the commit>", on the `done` bar, with "Undo" in the seats footer while the latest read shows main holding the save, with "Problem: <warning>" under it where the writer reported a problem after confirming the save; a group's receipt adds "Undo (opens protected PR)" where the save can be undone |
 | A save refused | "Save failed: <text>" on the `blocked` bar with Retry, the drafts kept |
 | Save not confirmed | "Save not confirmed: Refresh to see whether main changed before Retry." on the `blocked` bar with Retry, the drafts kept |
 | A pull request refused | "Pull request failed: <text>. Your choices are kept." on the group's `blocked` bar with Retry |
