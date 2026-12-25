@@ -956,12 +956,12 @@ test('513 ANTI-REGRESSION: a coordinator start given a finished record for a job
 });
 
 // new behaviour: card #513. Oracle: the plan's governing rule, that a misdirected or contradictory reply stops the action.
-// In process; recurring cost: three starts on three repositories, the untouched one showing the fixture can act.
+// In process; recurring cost: three starts on one repository, the untouched one last, showing the fixture can act.
 test("513 a coordinator start kills and launches nothing when a kept job's readable record names another terminal or has finished", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const main = pinGit(root, 'rev-parse', 'refs/heads/main');
   const startWith = async (fields) => {
-    const root = fabraikRepository(t);
-    const main = pinGit(root, 'rev-parse', 'refs/heads/main');
     const job = resumeFixture(root);
     addKept(job, 't11', 5, 'live');
     launchesReplacement(job, 't20', workflowLabels(main));
