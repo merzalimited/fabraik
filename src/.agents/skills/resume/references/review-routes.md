@@ -109,13 +109,14 @@ Give the prompt the seat's role and frozen inputs. For `reviewer` use the base,
 head, card, plan, pending list, settled list and any original context. For `security-reviewer` use the base, head,
 card, plan, pending list and settled list. For `plan-reviewer` use the card and plan. Direct it to read its charter,
 `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` and the Surfaces and standing security guarantees at the end
-of `AGENTS.md`. Give the reviewer no output path. Ask it to return its complete JSON verdict and
+of `AGENTS.md`. `security-reviewer` reads that strategy and `AGENTS.md` only as its charter's **Base-commit
+authorities** says. Give the reviewer no output path. Ask it to return its complete JSON verdict and
 completion line in its final message.
 
 Every seat's result needs the `result` event's `status` of `SUCCESS` and a nonblank `response`. Then each seat's own
 verdict: `reviewer` the [JSON review object](../../cross-review/SKILL.md#dispatch-barrier-and-validation) and the
 closing line `review delivered in full`; `plan-reviewer` its envelope and the closing line
-`plan review delivered in full`; `security-reviewer` `findings`, `dismissed`, an empty `open` array and the closing
+`plan review delivered in full`; `security-reviewer` the envelope [Security review](#security-review) validates and the closing
 line `security review delivered in full`. The session validates the seats whose result no command validates, as the
 charters say.
 
@@ -240,13 +241,22 @@ with the frozen base, head, card snapshot and plan below. For these routes and t
 save the validated envelope at `.claude/worklog/<branch>-security-review.md`. A cloud build keeps its route in
 [cloud-build.md](cloud-build.md).
 
+On every route the session validates the envelope before saving it: one JSON object with `findings`, `dismissed`, an
+empty `open` array and optionally `advisory`, an array of plain objects with nonblank `summary` and `reason` strings,
+then the closing line `security review delivered in full`. An advisory whose `reason` names neither an out-of-scope
+actor nor the primary control that holds, or that the **Finding bar**'s floor names, is malformed: rerun the seat on the
+same frozen inputs.
+
 Start an owed `security-reviewer` alongside the review pass the tier runs, on the same frozen inputs. Write the card
 snapshot with the command of `cross-review` section 1 once, to `.claude/worklog/<branch>-review-card.md`, outside any
 attempt folder, and pass that file to the review runner with `--card`, to a manual or single-seat route as its
 `<out>/card.md`, and to `security-reviewer`. Every `security-reviewer` route, a scoped repair pass included, also gets
 the approved plan at `.claude/worklog/<branch>-plan.md`, where the session first saves its own short plan; a cloud draft
 finished locally has none, so its review stops and goes to the owner, since a verdict without the plan's threat boundary
-judges against an assumed one. Once `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and
+judges against an assumed one. Each dispatch gives the job's base as a full commit of the reviewed repository and the
+route's worktree-qualified read forms, for a Home job those of [Job under a home](home-job.md). A scoped repair pass
+gets that base beside its two commits, and the settled list `cross-review` section 1 defines, every settled security
+advisory included, at `.claude/worklog/<branch>-security-settled.md`. Once `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and
 `--pending` text the runner will get, `--pending` naming `security-reviewer`, start `security-reviewer` on base `git
 merge-base origin/main HEAD` and head `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh
 attempt name, with no fetch or commit in between, so both freeze the same base and head. The pair's barrier does not
@@ -254,6 +264,11 @@ wait for it, but no repair, edit or commit starts in the job worktree while its 
 settled with the pair's. Its envelope is validated and saved on its own as this section says, its findings are settled
 as **Repair** in [review-and-push.md](review-and-push.md) says, its repair passes counting under the [Repair
 stop](repair-stop.md), and delivery still waits for its validated verdict.
+A security verdict, whichever route gave it, stands only while every base authority it relied on is unchanged on
+`main`, fetched and compared just before every step that submits the job to `main`, the first and each retry. This
+prevails over any rule that carries a review or lets a submission skip a fresh one. Where an authority changed, or the
+comparison cannot be proved, nothing is submitted: a pull request already ready returns to draft as its route says, and
+the security review runs again with that fetched `main` commit as its base.
 
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
 fallback](#antigravity-claude-fallback) first if eligible. When authorization is declined, an outage leaves no other

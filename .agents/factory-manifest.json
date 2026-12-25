@@ -275,7 +275,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "964d0657aee22ec35320ec3cc99992dd112ff30784e471e0b28af27bf8c15784"
+      "sha256": "7ced9beee896352c340ad119b0350a2f673d301794840c86c748d1274fff6309"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -315,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-recovery.md",
-      "sha256": "331b3c4f2660a266f8ce83d0ad9c09839e58e035cb81f8e3ac5843b548a8ed4b"
+      "sha256": "bd0b4aa7b2d93030c6526315aacf5612486f67538831ab0e9956a94cb7f30feb"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
@@ -387,11 +387,11 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "d9763b0b7c95419266fcf9c4a8d1a802e878cb122cf7cc9536f878489bc2f423"
+      "sha256": "3fe273dbee2fba606f161c54151a7fc3f1b050fafda1e74fc5fb6ae3cb104189"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "2ccf6fe5fee7e0f8ce3259d46b1e1cd5c4a1d71b6f37c0bfb12e0aa2295bb7a6"
+      "sha256": "833dba17c7ba40e434b53942e52d2989c907e3cdef9145480035d2f10c357bdd"
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
@@ -683,7 +683,7 @@
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "986fe6bef5e2b2bc6ee27c2e4e99af45ad35194ad4e5f604b4cdfb99c6bfeff2"
+      "sha256": "fa4ecac4da215918ed4a57e7311384d6a02ee2dc654a93618829487b6a99205d"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "964d0657aee22ec35320ec3cc99992dd112ff30784e471e0b28af27bf8c15784"
+      "sha256": "7ced9beee896352c340ad119b0350a2f673d301794840c86c748d1274fff6309"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-recovery.md",
-      "sha256": "331b3c4f2660a266f8ce83d0ad9c09839e58e035cb81f8e3ac5843b548a8ed4b"
+      "sha256": "bd0b4aa7b2d93030c6526315aacf5612486f67538831ab0e9956a94cb7f30feb"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",
@@ -1067,11 +1067,11 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "d9763b0b7c95419266fcf9c4a8d1a802e878cb122cf7cc9536f878489bc2f423"
+      "sha256": "3fe273dbee2fba606f161c54151a7fc3f1b050fafda1e74fc5fb6ae3cb104189"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "2ccf6fe5fee7e0f8ce3259d46b1e1cd5c4a1d71b6f37c0bfb12e0aa2295bb7a6"
+      "sha256": "833dba17c7ba40e434b53942e52d2989c907e3cdef9145480035d2f10c357bdd"
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",
@@ -1191,7 +1191,7 @@
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "8019a2c3cd25ac6d9c5304f97d7d3600dca9f6f607e06122dcdb6a7978a38882"
+      "sha256": "3db1b736290392faafe61c81fc741b61c9c8bedb13c6664756e8555f4b8e2a09"
     },
     {
       "path": ".codex/agents/tester.toml",

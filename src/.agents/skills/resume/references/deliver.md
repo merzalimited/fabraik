@@ -259,7 +259,8 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    reservation as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says, which orders its return to draft. Complete local repair evidence, settling the
    convergence checks under the Receipt reuse rule, and
    reassess the full pull-request diff against the section 6 tiers; repeat step 2 only when the external review is
-   required. An unchanged-head CI retry needs no new review. A CI repair is settled as **Repair** in
+   required. An unchanged-head CI retry needs no new review, except as
+   [Security review](review-routes.md#security-review) says. A CI repair is settled as **Repair** in
    [review-and-push.md](review-and-push.md) says, and any seat's check it needs is a pass under the **Repair stop** in
    [repair-stop.md](repair-stop.md).
 4. Watch it land. In an ordinary session, await the one owned watch command under the Waiting rule in "5. Build".

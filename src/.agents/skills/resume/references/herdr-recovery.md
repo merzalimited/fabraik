@@ -71,6 +71,7 @@ stop** in [repair-stop.md](repair-stop.md), only when all of these hold:
 - The pull request is open and ready on its reviewed head, GitHub reports no conflict with `main`, and no code edit,
   test change or rebase is needed.
 - The [route verdict](herdr-job.md#choose-the-delivery-route) prints `queue`.
+- Any security verdict still stands on this fetch, as [Security review](review-routes.md#security-review) says.
 - The worklog holds fewer than two such retries for the pull request, whatever its head was.
 
 Before submitting, record the retry's number with the failed run's link and cause in the worklog. Then take steps 3
