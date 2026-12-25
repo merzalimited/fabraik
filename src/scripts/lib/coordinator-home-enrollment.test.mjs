@@ -15,6 +15,8 @@ import * as coordinatorModule from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { writeProgramPreload } from './fake-gh.mjs';
 import { readSettingsHeader } from './runtimes.mjs';
+import { secureHomeGit } from './worker-home.mjs';
+import { prepareWorkerJob } from './worker-preparation.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
   NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
@@ -1738,6 +1740,112 @@ test('ANTI-REGRESSION: 676 prepare-worker: a pin path taken while the copy is be
       commit, homeMain: commit, cloneMain })), ...untouched };
   }
   assert.deepEqual(observed, expected);
+});
+
+/** @typedef {{ folder: string, home: string, clone: string, pin: string, config: string, worktrees: string }} ReadyWorker */
+
+const FETCHED_MAIN = 'refs/remotes/origin/main';
+// Puts `folder`'s fetched main one commit ahead of its main, leaving its checkout alone.
+const fetchAhead = (folder) => pinGit(folder, 'update-ref', FETCHED_MAIN, pinGit(folder, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Ahead'));
+const npmSwitch = (value) => JSON.stringify({ env: { npm_config_ignore_scripts: value } });
+const projectList = (repository) => JSON.stringify({ projects: [{ ...PREPARED_ENTRY, path: 'projects/enrolled', repository }] });
+
+// Each row breaks one precondition of an otherwise ready worker, and only the edited live list also changes the Home, so with its own check
+// gone a row reads ready, home-changed for that one, and an exception where a ref is missing.
+/** @type {[string, string, (worker: ReadyWorker) => void][]} */
+const UNREADY_PRECONDITIONS = [
+  ['a projects folder that is a link to a folder elsewhere holding a sound clone', 'clone', ({ folder, home }) => {
+    renameSync(join(home, 'projects'), join(folder, 'other-projects'));
+    symlinkSync(join(folder, 'other-projects'), join(home, 'projects'));
+  }],
+  ['a clone of another repository that only the live list names', 'clone', ({ home, clone }) => {
+    pinGit(clone, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other.git`);
+    writeFileSync(join(home, '.agents', 'home-projects.json'), projectList(`${ENROLLED_OWNER}/other`));
+  }],
+  ['an occupied destination', 'destination', ({ worktrees }) => { mkdirSync(join(worktrees, 'job-676')); }],
+  ['a destination whose parent is a link', 'destination', ({ folder, worktrees }) => {
+    renameSync(worktrees, join(folder, 'other-worktrees'));
+    symlinkSync(join(folder, 'other-worktrees'), worktrees);
+  }],
+  ["the job's own branch", 'branch', ({ clone }) => { pinGit(clone, 'branch', 'job/676'); }],
+  ["a branch below the job's own", 'branch', ({ clone }) => { pinGit(clone, 'branch', 'job/676/x'); }],
+  ['a branch named job', 'branch', ({ clone }) => {
+    // Git holds no branch `job` beside one below it.
+    pinGit(clone, 'branch', '-D', 'job/6760');
+    pinGit(clone, 'branch', 'job');
+  }],
+  ['no npm setting', 'npm-scripts', ({ config }) => writeFileSync(join(config, 'settings.json'), '{"env":{}}')],
+  ["a local file that turns the user's npm setting off", 'npm-scripts', ({ home }) => writeFileSync(join(home, '.claude', 'settings.local.json'), npmSwitch('false'))],
+  ['a malformed local file', 'npm-scripts', ({ home }) => writeFileSync(join(home, '.claude', 'settings.local.json'), '{"env":')],
+  ['a fetched Home main that is ahead', 'home-update', ({ home }) => { fetchAhead(home); }],
+  ['no fetched Home main', 'home-update', ({ home }) => { pinGit(home, 'update-ref', '-d', FETCHED_MAIN); }],
+  ['a fetched clone main that is ahead', 'clone-update', ({ clone }) => { fetchAhead(clone); }],
+  ['no fetched clone main', 'clone-update', ({ clone }) => { pinGit(clone, 'update-ref', '-d', FETCHED_MAIN); }],
+];
+
+// new behaviour: card #676. Oracle: the plan's refusal codes, written out above, the commits made here and the worker's disk before and after. Each case
+// has its own copy of one ready worker, which already holds the branch and folder of another job, 6760, that must not count as this one's.
+test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks refuses with its own code', { skip: NO_EXTENSIONLESS_FAKES }, async (t) => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'prepare-preconditions-')));
+  const cwd = process.cwd();
+  const env = { ...process.env };
+  t.after(() => {
+    process.chdir(cwd);
+    for (const name of Object.keys(process.env)) if (!Object.hasOwn(env, name)) delete process.env[name];
+    Object.assign(process.env, env);
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  // The account folder stays empty: each worker's user settings are in its own CLAUDE_CONFIG_DIR.
+  const account = join(scratch, 'account');
+  mkdirSync(account);
+  process.env.HOME = account;
+  delete process.env.XDG_CONFIG_HOME;
+  process.chdir(account);
+
+  /** @returns {ReadyWorker} */
+  const workerAt = (folder) => {
+    const home = join(folder, 'home');
+    return { folder, home, clone: join(home, 'projects', 'enrolled'), pin: join(folder, 'pin'), config: join(folder, 'config'), worktrees: join(home, 'worktrees', 'enrolled') };
+  };
+  const template = workerAt(join(scratch, 'worker'));
+  const reviewedList = projectList(PREPARED_ENTRY.repository);
+  committedRoot(template.home, pinGit, { '.gitignore': '/projects\n/worktrees\n/.claude/settings.local.json\n', '.claude/settings.json': '{}', '.agents/home-projects.json': reviewedList });
+  committedRoot(template.clone, pinGit, { 'README.md': 'enrolled\n' });
+  pinGit(template.clone, 'remote', 'add', 'origin', ENROLLED_ORIGIN);
+  pinGit(template.clone, 'branch', 'job/6760');
+  for (const folder of [join(template.worktrees, 'job-6760'), join(template.pin, '.agents'), template.config]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(template.pin, '.agents', 'home-projects.json'), reviewedList);
+  writeFileSync(join(template.config, 'settings.json'), npmSwitch('true'));
+  const commit = pinGit(template.home, 'rev-parse', 'HEAD');
+  const cloneMain = pinGit(template.clone, 'rev-parse', 'HEAD');
+  // As on a worker, where it runs before preparation and so sets the environment preparation runs in.
+  assert.equal(secureHomeGit(template.home), undefined);
+
+  let copies = 0;
+  /** @param {(worker: ReadyWorker) => void} [arrange] */
+  const prepared = async (arrange) => {
+    const worker = workerAt(join(scratch, `worker-${copies++}`));
+    cpSync(template.folder, worker.folder, { recursive: true });
+    arrange?.(worker);
+    process.env.CLAUDE_CONFIG_DIR = worker.config;
+    const before = diskState(worker.folder);
+    let verdict;
+    try {
+      verdict = await prepareWorkerJob({ home: worker.home, pin: worker.pin, project: 'enrolled', card: '676', commit });
+    } catch (error) {
+      verdict = { threw: /** @type {Error} */ (error).message };
+    }
+    return { verdict, changed: differences(before, diskState(worker.folder)) };
+  };
+
+  const observed = { 'a ready worker': await prepared() };
+  const expected = { 'a ready worker': { verdict: { ready: true, commit, homeMain: commit, cloneMain }, changed: [] } };
+  for (const [row, code, arrange] of UNREADY_PRECONDITIONS) {
+    observed[row] = await prepared(arrange);
+    expected[row] = { verdict: { ready: false, code }, changed: [] };
+  }
+  assert.deepEqual(observed, expected);
+  assert.deepEqual([...new Set(UNREADY_PRECONDITIONS.map(([, code]) => code))], ['clone', 'destination', 'branch', 'npm-scripts', 'home-update', 'clone-update']);
 });
 
 // new behaviour: card #675, criterion 3. Oracle: the plan's lead file placement, its output line and its unknown cause. Wire proof:
