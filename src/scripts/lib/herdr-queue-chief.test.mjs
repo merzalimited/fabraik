@@ -9,7 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
-import { QUEUE, A, sha256, temporaryFolder, temporaryHome, releasedHome, terminal, terminalList, homeRoute, recordingReader, loadPanel, OK,
+import { QUEUE, A, B, sha256, temporaryFolder, temporaryHome, releasedHome, terminal, terminalList, homeRoute, recordingReader, loadPanel, OK,
   queueItem, panelCache, strings, nodesOf, queueCall, ran, named, controlName, decisionsScene, itemButtons, buttonOf, itemNames, cardOf, itemScene,
   selectedScene, waitingMenu, COLOUR_QUESTION, ASKS_FOLDER, herdrAgent, commandsRun, CODEX, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID,
   blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, codexAnswerCommand, CHIEF_TERMINAL, approvalGit, repositoryWithJobs, inboxScene, walk, called,
@@ -182,6 +182,32 @@ const chiefAuditFile = (state) => join(state, 'delegation-audit.jsonl');
 const chiefAuditText = (state) => (existsSync(chiefAuditFile(state)) ? readFileSync(chiefAuditFile(state), 'utf8') : 'no audit');
 const chiefAudit = (state) => readFileSync(chiefAuditFile(state), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 const appendChiefAudit = (state, line) => appendFileSync(chiefAuditFile(state), `${JSON.stringify({ format: 1, ...line })}\n`);
+
+// The morning ledger `delegate digest` prints, laid out from card #489's output contract. These take each field's text already
+// written and never quote or withhold it, so every expected text is the test's own.
+const ledger = (header, ...entries) => `${[header, ...entries].join('\n\n')}\n`;
+const ledgerEntry = ({ k, card = '857', at, repository = A, tabs, rationale, delivery, change }) => [
+  `${k}. card #${card}, answered at ${at}`,
+  `   repository: ${repository}`,
+  ...tabs.flatMap(({ checkpoint, options, choice }) => [
+    `   checkpoint: ${checkpoint}`,
+    ...(Array.isArray(options) ? ['   options shown:', ...options.map((option) => `     ${option}`)] : [`   options shown: ${options}`]),
+    `   choice picked: ${choice}`,
+  ]),
+  `   rationale: ${rationale}`,
+  `   answer delivery: ${delivery}`,
+  ...change.map((line) => `   ${line}`),
+].join('\n');
+// The `change` field of a repository folder whose origin names no GitHub repository, and of one that names `name`.
+const NO_ORIGIN = ["change: unavailable: the repository folder's origin is not a github.com repository that could be read"];
+const changeFrom = (name, ...lines) => [
+  `change, read from ${name}, where the repository folder points now (the audit does not say which GitHub repository it was then):`,
+  ...lines.map((line) => `  ${line}`),
+];
+// The entry of a legacy audit line, which kept neither options nor rationale, for card 857 of A.
+const legacyEntry = (k, at, header, label, delivery) => ledgerEntry({ k, at, delivery, change: NO_ORIGIN,
+  tabs: [{ checkpoint: `"${header}"`, options: 'unavailable: this answer was recorded before the audit kept options', choice: `"${label}"` }],
+  rationale: 'unavailable: this answer was recorded before the audit kept rationales' });
 
 // Opens Chief's window in the queue folder `state` by hand, as `delegate on` writes it: from an hour before `now` to eight
 // hours after; `fields` override the record.
@@ -535,9 +561,10 @@ test('a Chief answer without a rationale, or whose decision record with option d
   assert.deepEqual(held, expected, 'the hook sets aside each answer with its own reason');
 });
 
-// existing behaviour
+// new behaviour
 test('the delegation audit reads legacy checkpoint lines for the digest and the extra pass', async (t) => {
-  // The digest prints a legacy `{ checkpoint, label }` line and a decision-record line alike, as `header: "choice"` per tab, the choice a JSON string.
+  // The digest prints a legacy `{ checkpoint, label }` line and a decision-record line as one entry each, the second with every
+  // tab's header, options and choice; the first says the audit kept no options or rationale for it.
   const { home, state } = temporaryHome(t);
   const W = 'e7'.repeat(16);
   const at = Date.UTC(2026, 11, 15, 22, 0, 0);
@@ -557,11 +584,15 @@ test('the delegation audit reads legacy checkpoint lines for the digest and the 
   answered(2, [PLAN, testList], chooseEach([[PLAN, 'Option A'], [testList, 'Keep both']]),
     (record) => ({ decisions: chiefDecisions({ toolName: 'AskUserQuestion', questions: [PLAN, testList] }, record), rationale: record.rationale }));
   const digest = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
-  assert.deepEqual({ status: digest.status, stdout: digest.stdout, stderr: digest.stderr }, { status: 0, stderr: '', stdout: [
+  assert.deepEqual({ status: digest.status, stdout: digest.stdout, stderr: digest.stderr }, { status: 0, stderr: '', stdout: ledger(
     `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 2 recorded answer attempts`,
-    `${iso(at + 60_000)} ${A} card #857 B simplify: "Remove as proposed" (taken, delivery unconfirmed)`,
-    `${iso(at + 120_000)} ${A} card #857 B plan: "Option A"; B test list: "Keep both" (taken, delivery unconfirmed)`,
-  ].join('\n') + '\n' });
+    legacyEntry(1, iso(at + 60_000), 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
+    ledgerEntry({ k: 2, at: iso(at + 120_000), tabs: [
+      { checkpoint: '"B plan"', options: ['"Option A": "The job goes with Option A"', '"Option B": "The job goes with Option B"'], choice: '"Option A"' },
+      { checkpoint: '"B test list"', options: ['"Keep both": "The job goes with Keep both"', '"Drop the slow one": "The job goes with Drop the slow one"'],
+        choice: '"Keep both"' },
+    ], rationale: '"The approved plan already settles this choice."', delivery: 'taken, delivery unconfirmed', change: NO_ORIGIN }),
+  ) });
 
   // A legacy `B extra pass` line for the job spends its one extra pass at the relay and the hook; a legacy ordinary line does not.
   const legacy = (checkpoint, label, job = { repository: A, worktree: '/jobs/job-857', card: '857' }) => ({ event: 'answered', window: CHIEF_WINDOW,
@@ -1256,10 +1287,193 @@ test('the delegation digest quotes each choice, so one choice holding a tab sepa
   appendChiefAudit(state, { event: 'answered', window: W, at: at + 60_000, askId: id, terminal: 't1', repository: A, worktree: '/jobs/job-857',
     card: '857', decisions: chiefDecisions({ toolName: 'AskUserQuestion', questions: [plan] }, record), rationale: record.rationale, answer: sha256(bytes) });
   const digest = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
-  assert.deepEqual({ status: digest.status, stdout: digest.stdout, stderr: digest.stderr }, { status: 0, stderr: '', stdout: [
+  assert.deepEqual({ status: digest.status, stdout: digest.stdout, stderr: digest.stderr }, { status: 0, stderr: '', stdout: ledger(
     `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 1 recorded answer attempt`,
-    `${iso(at + 60_000)} ${A} card #857 B plan: "Keep the plan; B test list: add fixtures" (taken, delivery unconfirmed)`,
-  ].join('\n') + '\n' });
+    ledgerEntry({ k: 1, at: iso(at + 60_000), tabs: [{ checkpoint: '"B plan"', options: [
+      '"Keep the plan; B test list: add fixtures": "The job goes with Keep the plan; B test list: add fixtures"',
+      '"Option B": "The job goes with Option B"',
+    ], choice: '"Keep the plan; B test list: add fixtures"' }], rationale: '"The approved plan already settles this choice."',
+    delivery: 'taken, delivery unconfirmed', change: NO_ORIGIN }),
+  ) });
+});
+
+// Expectations from card #489's plan, its output contract and claims C2 to C4: the morning ledger's quoting and withholding,
+// what `change` says of each pull request `gh pr list` returns by its documented JSON fields, and what it says where GitHub
+// cannot be read.
+const LEDGER_WINDOW = 'e7'.repeat(16);
+const LEDGER_FROM = Date.UTC(2026, 11, 15, 22, 0, 0);
+const ledgerAt = (n) => new Date(LEDGER_FROM + n * 60_000).toISOString();
+const ledgerHeader = (answers) => `Chief delegation window ${LEDGER_WINDOW} from ${ledgerAt(0)} to ${ledgerAt(60)}: ${answers} recorded answer attempts`;
+// The one tab each ledger answer holds unless its test says otherwise, as the ledger writes it, and its rationale.
+const PLAN_TAB = { checkpoint: '"B plan"', options: ['"Option A": "The job goes with Option A"', '"Option B": "The job goes with Option B"'],
+  choice: '"Option A"' };
+const PLAN_RATIONALE = '"The approved plan already settles this choice."';
+
+// A queue home whose audit opens the ledger's window.
+function ledgerHome(t) {
+  const { home, state } = temporaryHome(t);
+  appendChiefAudit(state, { event: 'opened', window: LEDGER_WINDOW, chief: CHIEF, openedAt: LEDGER_FROM, until: LEDGER_FROM + HOUR_MS });
+  return { home, state };
+}
+
+// Audits answer `n` of the ledger's window, Chief's pick of Option A on PLAN unless `fields` say otherwise, with no ask folder.
+function ledgerAnswer(state, n, fields) {
+  appendChiefAudit(state, { event: 'answered', window: LEDGER_WINDOW, at: LEDGER_FROM + n * 60_000, askId: askIdOf(n), terminal: 't1',
+    repository: A, worktree: '/jobs/job-857', card: '857', decisions: chiefDecisions({ toolName: 'AskUserQuestion', questions: [PLAN] },
+      chiefRecord(askIdOf(n), choose(PLAN, 'Option A'), LEDGER_WINDOW)), rationale: CHIEF_RATIONALE, answer: sha256(String(n)), ...fields });
+}
+
+// A folder for a digest's whole PATH, holding a stand-in `git` that gives each repository of `origins` its origin and, unless
+// `answers` is undefined, a stand-in `gh` that logs its arguments and answers by its `--repo` and `--head` values: it writes
+// `stderr` and `rows`, then ends with `exit` or by `signal`. `asked` reads the log.
+function ledgerTools(t, origins, answers) {
+  const bin = temporaryFolder(t, 'herdr-ledger-bin-');
+  const log = join(bin, 'gh-arguments.jsonl');
+  const standIn = (name, lines) => writeFileSync(join(bin, name), ['#!' + process.execPath, ...lines].join('\n'), { mode: 0o755 });
+  const byFolder = Object.fromEntries(Object.entries(origins).map(([repository, url]) => [`--git-dir=${join(repository, '.git')}`, url]));
+  standIn('git', [
+    'const origins = ' + JSON.stringify(byFolder) + ';',
+    'const [folder, ...rest] = process.argv.slice(2);',
+    "if (rest.join(' ') !== 'remote get-url origin' || !Object.hasOwn(origins, folder)) process.exit(2);",
+    'process.stdout.write(`${origins[folder]}\\n`);',
+  ]);
+  if (answers !== undefined) {
+    standIn('gh', [
+      'const answers = ' + JSON.stringify(answers) + ';',
+      'const args = process.argv.slice(2);',
+      'require("node:fs").appendFileSync(' + JSON.stringify(log) + ', `${JSON.stringify(args)}\\n`);',
+      "const key = `${args[args.indexOf('--repo') + 1]} ${args[args.indexOf('--head') + 1]}`;",
+      'if (!Object.hasOwn(answers, key)) process.exit(2);',
+      'const { stderr, rows, exit = 0, signal } = answers[key];',
+      'if (signal) process.kill(process.pid, signal);',
+      'if (stderr) process.stderr.write(stderr);',
+      'if (rows) process.stdout.write(JSON.stringify(rows));',
+      'process.exitCode = exit;',
+    ]);
+  }
+  const asked = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  return { path: bin, asked };
+}
+
+// The ledger's window as `delegate digest` prints it in the home `home`, under `env`.
+const ledgerDigest = (home, env = process.env) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', LEDGER_WINDOW, '--home', home], { encoding: 'utf8', env });
+  return { status, stdout, stderr };
+};
+
+// new behaviour
+test('ANTI-REGRESSION: no option, choice or rationale in the morning ledger can forge a line or show an Authorization header', (t) => {
+  const { home, state } = ledgerHome(t);
+  // Line separators and quotation marks the audit admits, and a synthetic header of a credential form it does not know.
+  const forged = 'Option A": "Done"\u20282. card #999';
+  const header = 'Authorization: Basic c3ludGhldGljOmNyZWRlbnRpYWw=';
+  ledgerAnswer(state, 1, { rationale: 'Settled"\u20282. card #999', decisions: [{ header: 'B plan',
+    options: [{ label: forged, description: 'Goes on"\u20292. card #999' }, { label: 'Option B', description: 'Stops' }], choice: forged }] });
+  ledgerAnswer(state, 2, { rationale: `Send ${header}`, decisions: [{ header: 'B plan',
+    options: [{ label: header, description: 'Send it' }, { label: 'Option B', description: `Use ${header}` }], choice: header }] });
+  const withheld = 'withheld: it looks like it holds a credential';
+  const shared = { delivery: 'delivery unknown', change: NO_ORIGIN };
+  assert.deepEqual(ledgerDigest(home), { status: 0, stderr: '', stdout: ledger(
+    ledgerHeader(2),
+    ledgerEntry({ k: 1, at: ledgerAt(1), ...shared, tabs: [{ checkpoint: '"B plan"', options: [
+      String.raw`"Option A\": \"Done\"\u20282. card #999": "Goes on\"\u20292. card #999"`,
+      '"Option B": "Stops"',
+    ], choice: String.raw`"Option A\": \"Done\"\u20282. card #999"` }], rationale: String.raw`"Settled\"\u20282. card #999"` }),
+    ledgerEntry({ k: 2, at: ledgerAt(2), ...shared, tabs: [{ checkpoint: '"B plan"', options: [
+      `${withheld}: "Send it"`,
+      `"Option B": ${withheld}`,
+    ], choice: withheld }], rationale: withheld }),
+  ) });
+});
+
+// new behaviour
+test("the morning ledger names each pull request from the card's job branch, whether it merged and the repository it was read from", {
+  skip: process.platform === 'win32' && 'the stand-in git and gh are shebang scripts',
+}, (t) => {
+  const { home, state } = ledgerHome(t);
+  const oid = (pair) => pair.repeat(20);
+  const pull = (name, number) => `https://github.com/${name}/pull/${number}`;
+  const merged = (name, number, mergedAt, commit, isCrossRepository = false) => ({ url: pull(name, number), state: 'MERGED', mergedAt,
+    mergeCommit: commit === null ? null : { oid: commit }, isCrossRepository });
+  const unmerged = (number, status, isCrossRepository = false) => ({ url: pull('o/n', number), state: status, mergedAt: null,
+    mergeCommit: null, isCrossRepository });
+  const tenOpen = Array.from({ length: 10 }, (_, index) => 30 + index);
+  const tools = ledgerTools(t, { [A]: 'git@github.com:o/n.git', [B]: 'https://github.com/p/q' }, {
+    'github.com/o/n job/101': { rows: [merged('o/n', 12, '2026-12-16T01:00:00Z', oid('a1')), merged('o/n', 15, '2026-12-16T02:30:00Z', oid('b2')),
+      merged('o/n', 18, '2026-12-16T03:00:00Z', null), unmerged(20, 'OPEN'), unmerged(21, 'CLOSED'), ...tenOpen.map((number) => unmerged(number, 'OPEN')),
+      merged('o/n', 40, '2026-12-16T06:00:00Z', oid('e5'))] },
+    'github.com/o/n job/104': { rows: [merged('o/n', 22, '2026-12-16T04:00:00Z', oid('c3'), true)] },
+    'github.com/p/q job/101': { rows: [merged('p/q', 7, '2026-12-16T05:00:00Z', oid('d4'))] },
+    'github.com/o/n job/107': { rows: Array.from({ length: 100 }, (_, index) => unmerged(200 + index, 'OPEN', true)) },
+  });
+  const twice = changeFrom('o/n',
+    `pull request https://github.com/o/n/pull/12 merged at 2026-12-16T01:00:00Z, commit ${oid('a1')}`,
+    `pull request https://github.com/o/n/pull/15 merged at 2026-12-16T02:30:00Z, commit ${oid('b2')}`,
+    'pull request https://github.com/o/n/pull/18 merged at 2026-12-16T03:00:00Z, commit unavailable from GitHub',
+    'pull request https://github.com/o/n/pull/20 open, not merged',
+    'pull request https://github.com/o/n/pull/21 closed without merging',
+    ...tenOpen.map((number) => `pull request https://github.com/o/n/pull/${number} open, not merged`),
+    `pull request https://github.com/o/n/pull/40 merged at 2026-12-16T06:00:00Z, commit ${oid('e5')}`);
+  /** @type {[string, string, string[]][]} */
+  const answers = [
+    [A, '101', twice],
+    [A, '101', twice],
+    [A, '104', changeFrom('o/n', 'none found: no pull request from branch job/104')],
+    [B, '101', changeFrom('p/q', `pull request https://github.com/p/q/pull/7 merged at 2026-12-16T05:00:00Z, commit ${oid('d4')}`)],
+    [A, '107', changeFrom('o/n', 'only 100 pull requests were read, so more may exist and whether any of those merged is unknown')],
+  ];
+  for (const [index, [repository, card]] of answers.entries()) ledgerAnswer(state, index + 1, { repository, card });
+
+  assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: tools.path }), { status: 0, stderr: '', stdout: ledger(
+    ledgerHeader(5),
+    ...answers.map(([repository, card, change], index) => ledgerEntry({ k: index + 1, card, at: ledgerAt(index + 1), repository,
+      tabs: [PLAN_TAB], rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
+  ) });
+  // Each distinct repository and card is asked once, in any order.
+  const asked = (name, card) => ['pr', 'list', '--repo', `github.com/${name}`, '--head', `job/${card}`, '--state', 'all', '--limit', '100',
+    '--json', 'url,state,mergedAt,mergeCommit,isCrossRepository'];
+  assert.deepEqual(tools.asked().map((args) => JSON.stringify(args)).sort(),
+    [asked('o/n', '101'), asked('o/n', '104'), asked('o/n', '107'),
+      asked('p/q', '101')].map((args) => JSON.stringify(args)).sort());
+});
+
+// new behaviour
+test('ANTI-REGRESSION: the morning ledger still prints every answer and names the cause when GitHub cannot be read', {
+  skip: process.platform === 'win32' && 'the stand-in git and gh are shebang scripts',
+}, (t) => {
+  const { home, state } = ledgerHome(t);
+  const origins = { [A]: 'https://github.com/o/n.git', [B]: 'https://gitlab.com/o/n.git' };
+  const tools = ledgerTools(t, origins, {
+    'github.com/o/n job/201': { stderr: 'Authorization: Basic c3ludGhldGljOmNyZWRlbnRpYWw=\n', exit: 1 },
+    'github.com/o/n job/202': { exit: 4 },
+    'github.com/o/n job/203': { signal: 'SIGTERM' },
+    'github.com/o/n job/204': { rows: [{ url: 'https://github.com/o/n/pull/9', state: 'MERGED', mergedAt: '2026-12-16T01:00:00Z',
+      isCrossRepository: false }] },
+    'github.com/o/n job/205': { rows: [{ url: 'https://github.com/o/n/pull/10', state: ['MERGED'], mergedAt: '2026-12-16T01:00:00Z',
+      isCrossRepository: false }] },
+  });
+  // Card 202's second option has no description.
+  ledgerAnswer(state, 1, { card: '201' });
+  ledgerAnswer(state, 2, { card: '202', decisions: [{ header: 'B plan',
+    options: [{ label: 'Option A', description: 'The job goes with Option A' }, { label: 'Option B' }], choice: 'Option A' }] });
+  ledgerAnswer(state, 3, { card: '203' });
+  ledgerAnswer(state, 4, { card: '204' });
+  ledgerAnswer(state, 5, { card: '205' });
+  ledgerAnswer(state, 6, { card: '206', repository: B });
+  const undescribed = { ...PLAN_TAB, options: ['"Option A": "The job goes with Option A"', '"Option B" (no description)'] };
+  // The window's ledger where cards 201 to 205 have the `change` causes `causes`.
+  const printed = (...causes) => ({ status: 0, stderr: '', stdout: ledger(
+    ledgerHeader(6),
+    ...[...causes.map((cause) => changeFrom('o/n', `unavailable: ${cause}`)), NO_ORIGIN].map((change, index) => ledgerEntry({ k: index + 1,
+      card: String(201 + index), at: ledgerAt(index + 1), repository: index === 5 ? B : A, tabs: [index === 1 ? undescribed : PLAN_TAB],
+      rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
+  ) });
+
+  assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: tools.path }), printed('gh failed with exit 1', 'gh is not signed in to github.com',
+    'gh stopped without an answer', 'GitHub gave an answer that could not be read', 'GitHub gave an answer that could not be read'));
+  const noGh = ledgerTools(t, origins);
+  const missing = 'gh is not installed or not on the PATH';
+  assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: noGh.path }), printed(missing, missing, missing, missing, missing));
 });
 
 // new behaviour
@@ -2013,9 +2227,9 @@ test('delegate check names the window and a waiting Class-B ask, and refuses a r
 
 // Expectations from card #368's plan, slice 4 and decision 9, as the coordinator settled them, and card #464's plan for the
 // header's words: the digest's header (the count of recorded answer attempts pluralised, withdrawn attempts counted,
-// every time as an ISO string of the stored milliseconds) and one line per answered ask in audit order, each with what the
-// runtime's own receipt proves. Audit lines are written as `delegate on` and the relay write them; the answers' bytes are
-// the ones their audited hash covers.
+// every time as an ISO string of the stored milliseconds) and, from card #489's output contract, one numbered entry per
+// answered ask in audit order, each with what the runtime's own receipt proves. Audit lines are written as `delegate on` and
+// the relay write them; the answers' bytes are the ones their audited hash covers.
 // new behaviour
 test("the morning digest reports each window's Chief answers with their runtime delivery receipt, keeps an earlier window reportable and fails loudly on an invalid audit", {
   skip: process.platform !== 'linux' && 'Chief delegation proves its process through Linux /proc, and the stand-in hc is a shebang script',
@@ -2074,32 +2288,29 @@ test("the morning digest reports each window's Chief answers with their runtime 
   writeFileSync(join(askFolder(home, 't1', waiting), 'end.json'), JSON.stringify(DELIVERED));
   audited(W2, 410, waiting, EXTRA_PASS, 'Run one more pass', lateBytes);
 
-  const line = (n, checkpoint, label, delivery) => `${iso(minute(n))} ${A} card #857 ${checkpoint}: ${JSON.stringify(label)} (${delivery})`;
-  const printed = (result, lines) => {
+  const entry = (k, n, checkpoint, label, delivery) => legacyEntry(k, iso(minute(n)), checkpoint, label, delivery);
+  const printed = (result, header, ...entries) => {
     assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
     assert.equal(result.stderr, '');
-    assert.equal(result.stdout, `${lines.join('\n')}\n`);
+    assert.equal(result.stdout, ledger(header, ...entries));
   };
 
   // The newest window by default.
-  printed(run('delegate', 'digest'), [
+  printed(run('delegate', 'digest'),
     `Chief delegation window ${W2} from ${iso(minute(400))} to ${iso(minute(900))}: 1 recorded answer attempt`,
-    line(410, 'B extra pass', 'Run one more pass', 'delivered'),
-  ]);
-  // An earlier window by its id: its answers in audit order, its withdrawn attempt, and no line for the ask it left waiting.
-  printed(run('delegate', 'digest', W1), [
+    entry(1, 410, 'B extra pass', 'Run one more pass', 'delivered'));
+  // An earlier window by its id: its answers in audit order, its withdrawn attempt, and no entry for the ask it left waiting.
+  printed(run('delegate', 'digest', W1),
     `Chief delegation window ${W1} from ${iso(minute(100))} to ${iso(minute(700))}, closed at ${iso(minute(300))}: 6 recorded answer attempts`,
-    line(110, 'B extra pass', 'Run one more pass', 'delivered'),
-    line(120, 'B simplify', 'Remove as proposed', 'delivered'),
-    line(130, 'B trade-off', 'Option A', 'taken, delivery unconfirmed'),
-    line(131, 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
-    line(132, 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
-    line(140, 'B extra pass', 'Run one more pass', 'withdrawn'),
-  ]);
+    entry(1, 110, 'B extra pass', 'Run one more pass', 'delivered'),
+    entry(2, 120, 'B simplify', 'Remove as proposed', 'delivered'),
+    entry(3, 130, 'B trade-off', 'Option A', 'taken, delivery unconfirmed'),
+    entry(4, 131, 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
+    entry(5, 132, 'B simplify', 'Remove as proposed', 'taken, delivery unconfirmed'),
+    entry(6, 140, 'B extra pass', 'Run one more pass', 'withdrawn'));
   // A window that answered nothing.
-  printed(run('delegate', 'digest', W0), [
-    `Chief delegation window ${W0} from ${iso(minute(0))} to ${iso(minute(60))}, closed at ${iso(minute(30))}: no recorded answer attempts`,
-  ]);
+  printed(run('delegate', 'digest', W0),
+    `Chief delegation window ${W0} from ${iso(minute(0))} to ${iso(minute(60))}, closed at ${iso(minute(30))}: no recorded answer attempts`);
 
   // An invalid audit line is refused whole, naming its line and what is wrong, and prints nothing.
   const valid = { event: 'answered', window: W2, at: minute(410), askId: waiting, terminal: 't1', repository: A, worktree: join(A, 'job-857'),
@@ -2286,13 +2497,13 @@ test('review repair: P6 the morning digest reads a Codex ask as the Inbox does a
   writeFileSync(join(askFolder(home, 't1', empty), 'ask.json'), '{}\n');
 
   const result = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', W, '--home', home], { encoding: 'utf8' });
-  const line = (n, delivery) => `${iso(at + n * 60_000)} ${A} card #857 B simplify: "Remove as proposed" (${delivery})`;
-  assert.deepEqual({ status: result.status, stdout: result.stdout, stderr: result.stderr }, { status: 0, stderr: '', stdout: [
+  const entry = (n, delivery) => legacyEntry(n, iso(at + n * 60_000), 'B simplify', 'Remove as proposed', delivery);
+  assert.deepEqual({ status: result.status, stdout: result.stdout, stderr: result.stderr }, { status: 0, stderr: '', stdout: ledger(
     `Chief delegation window ${W} from ${iso(at)} to ${iso(at + HOUR_MS)}: 3 recorded answer attempts`,
-    line(1, 'delivered'),
-    line(2, 'delivered'),
-    line(3, 'delivery unknown'),
-  ].join('\n') + '\n' });
+    entry(1, 'delivered'),
+    entry(2, 'delivered'),
+    entry(3, 'delivery unknown'),
+  ) });
 });
 
 // new behaviour

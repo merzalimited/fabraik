@@ -213,9 +213,9 @@ guard refuses a Herdr job's plain attempt with `a Herdr job never turns on Chief
 - `delegate off` closes the window at once and prints `{"on":false,"window":<id>,"closedAt":<iso>}`. `delegate status`
   prints `{"on":true,...}`, or `{"on":false,"why":...}` where it was never turned on, was turned off, has expired or its
   record cannot be read; every such case is off.
-- On the owner's message turning it on, where a window was already open, the Coordinator first runs `delegate digest
-  <window>` with the id its alarm noted and reports it, as **The digest** says. It then notes the new window id beside
-  `until` in its earliest-deadline alarm. On his message turning it off it reports the digest, as **The digest** says.
+- On the owner's message turning it on, where a window was already open, the Coordinator first gives him the command for
+  the id its alarm noted, as **The digest** says. It then notes the new window id beside
+  `until` in its earliest-deadline alarm. On his message turning it off it gives him the command, as **The digest** says.
 
 **Forwarding.** Nothing polls and no code forwards. On each wake the Coordinator already takes, while `delegate status`
 prints `"on":true`, it forwards each waiting Class-B ask. Those wakes are native notes, watcher `blocked` notices, the
@@ -234,11 +234,20 @@ Coordinator waits on an owner question, so the wake never arrives. After the own
 `t1`'s ask, `delegate check t1` prints it, and the Coordinator forwards it then. An ask still waiting when a window
 closes and another opens is a new pair: it is forwarded once in each window, never twice in one.
 
-**The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one. Its header is
-`Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]: <n> recorded answer attempt(s)`, with `attempt`
-plural unless `<n>` is 1, or `…: no recorded answer attempts`. Each attempt then has one line, `<at> <repository> card
-#<N> <header>: "<choice>"[; <header>: "<choice>"…] (<delivery>)`, one `header: "choice"` for each tab with the choice
-as a JSON string, so a choice that holds `; ` reads as one choice, where `<delivery>` is one of:
+**The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one, as the owner's
+morning ledger of Chief's answers. Its header is `Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]:
+<n> recorded answer attempt(s)`, with `attempt` plural unless `<n>` is 1, or `…: no recorded answer attempts`. Each
+attempt then has a numbered entry, `<k>. card #<N>, answered at <iso>`, with labelled lines for `repository`,
+`checkpoint`, `options shown`, `choice picked`, `rationale`, `answer delivery` and `change`; an ask of several tabs
+repeats `checkpoint` to `choice picked` for each. Text a job or Chief wrote is one JSON string, so it never reads as
+another line, or `withheld: <why>` where it holds an `Authorization` header. A field that cannot be shown reads
+`unavailable: <why>`, as `options shown` and `rationale` do for an answer recorded before the audit kept them.
+
+`change` names each pull request from the repository's own branch `job/<N>`, never a fork's: `merged at <iso>, commit
+<sha>`, `open, not merged` or `closed without merging`. It is read as the command runs, from the GitHub repository the
+folder points to now; the audit does not record which one that was then. Before reverting one, open it and check that it
+holds the decision. A change delivered any other way reads as none found. `answer delivery` is about the job receiving
+the answer, never the merge, and is one of:
 
 - `delivered`: the folder's `answer.json` still hashes to the audited answer and `end.json` is the runtime's own
   receipt, `{"reason":"delivered","via":"panel"}` for a Claude Code ask or `{"reason":"sent-to-codex","via":"chief"}`
@@ -249,8 +258,10 @@ as a JSON string, so a choice that holds `; ` reads as one choice, where `<deliv
 - `delivery unknown`: the ask's folder cannot be read.
 
 An invalid audit line fails the command with exit 1 and prints nothing. At the earliest-deadline alarm for `until`, or on
-`delegate off`, the Coordinator runs `delegate digest <window>` with the id the alarm noted or the one `off` printed,
-never the newest window, and reports its output in chat.
+`delegate off`, the Coordinator tells the owner the window ended and gives him this command for his own terminal, with
+absolute paths and the id the alarm noted or `off` printed, never the newest window:
+`node <root>/.agents/herdr/fabraik-queue/queue.mjs delegate digest <window> --home <dir>`. It never runs it, or reads
+or posts its output, which may hold a credential no check knows.
 
 **Chief's answer.** Chief answers from its own tab, because the relay checks that the answer comes from inside the
 Chief process that opened the window. It reads the ask with `waiting-menu <terminal>` and the window id with `delegate

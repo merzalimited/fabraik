@@ -43,8 +43,10 @@
 //                                                where, under the write lock, the audit holds the window's opening and its
 //                                                job's decisions stay within the window's cap
 //   node queue.mjs delegate digest [<window>] --home <dir>
-//                                                print the newest Chief delegation window, or `<window>`, with each Chief
-//                                                answer it audited and what the runtime's own receipt proves of its delivery
+//                                                print the morning ledger of the newest Chief delegation window, or `<window>`:
+//                                                each Chief answer it audited, what the runtime's own receipt proves of its
+//                                                delivery and the pull requests GitHub holds for its card's job branch; it
+//                                                still prints where GitHub cannot be read
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
 // read or write. 5: the project's Coordinator is already open. 6, 7 and 8 are ends of a `show-first` that names a version:
@@ -1251,22 +1253,29 @@ function realFolder(folder) {
 // its scheme and host are in lower case.
 const GITHUB_ORIGIN = /^(?:(?:https:\/\/|ssh:\/\/git@)github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?$/;
 
-// Where a board's pull request links go, never an address the reader gives: the registered clone's own origin, only where
-// it is the repository the reader says it read. The origin's text is never repeated, as it can hold a token. Git is given
-// the clone's Git folder and `home` to run in: a program in the clone must not run, and Git must not search upward.
-function pullsAddress(home, repository, { cards, pullsFrom }) {
-  if (!cards?.some((card) => card.pulls !== undefined)) return {};
-  if (pullsFrom === undefined) return { pullsAtUnread: 'the queue reader did not name its repository' };
+// The `<owner>/<name>` of the registered clone's own github.com origin, or undefined where it cannot be read or is not
+// one. The origin's text is never repeated, as it can hold a token. Git is given the clone's Git folder and `home` to run
+// in: a program in the clone must not run, and Git must not search upward.
+function githubOrigin(home, repository) {
   let origin = '';
   try {
     origin = execFileSync('git', [`--git-dir=${join(repository, '.git')}`, 'remote', 'get-url', 'origin'], { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: childEnvironment(), windowsHide: true }).trim();
   } catch {
-    // A clone whose origin cannot be read has no address, the cause given below.
+    // A clone whose origin cannot be read has no name.
   }
   const lowered = origin.replace(/^[a-z]+:\/\//i, (scheme) => scheme.toLowerCase()).replace(/github\.com/i, 'github.com');
   const named = GITHUB_ORIGIN.exec(lowered)?.[1];
-  // A `.` or `..` segment would lead the address to another page.
-  if (named === undefined || named.split('/').some((part) => part === '.' || part === '..')) return { pullsAtUnread: 'its clone\'s origin is not a github.com repository' };
+  // A `.` or `..` segment would lead an address built from the name to another page.
+  return named === undefined || named.split('/').some((part) => part === '.' || part === '..') ? undefined : named;
+}
+
+// Where a board's pull request links go, never an address the reader gives: the registered clone's own origin, only where
+// it is the repository the reader says it read.
+function pullsAddress(home, repository, { cards, pullsFrom }) {
+  if (!cards?.some((card) => card.pulls !== undefined)) return {};
+  if (pullsFrom === undefined) return { pullsAtUnread: 'the queue reader did not name its repository' };
+  const named = githubOrigin(home, repository);
+  if (named === undefined) return { pullsAtUnread: 'its clone\'s origin is not a github.com repository' };
   if (named.toLowerCase() !== pullsFrom.toLowerCase()) return { pullsAtUnread: 'its clone\'s origin is another repository' };
   return { pullsAt: `https://github.com/${named}` };
 }
@@ -1987,7 +1996,7 @@ async function mainSeats(folder, pair, settingsDeadlineMs) {
 
 // The value each seat change of `changes` replaced in the save `commit`, by its `seat.<runtime>.<seat>.<setting>`, as
 // `{ replaced }`; nothing where `before` is not the main that commit was made on, as another save landed in between. Git
-// runs as `pullsAddress` says.
+// runs as `githubOrigin` says.
 function replacedValues(home, repository, commit, changes, before) {
   if (before === undefined) return {};
   let parent = '';
@@ -3808,11 +3817,76 @@ function chiefDelivery(home, line, withdrawn) {
   }
 }
 
-// The morning digest of the Chief delegation window `window`, or the newest one in the audit: its header counting the
-// recorded answer attempts and one line per attempt in audit order, each tab's header and its choice as a JSON string, as
-// `header: "choice"`, joined by `; `, so a choice holding the separator still reads as one. The audit is
-// read whole first, so an invalid line prints nothing.
-function delegateDigest({ home, window }) {
+const CHANGES_MOST = 100;
+const CHANGE_TIMEOUT_MS = 30_000;
+const CHANGE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
+const MERGE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const CHANGE_STATES = {
+  MERGED: ({ mergedAt, mergeCommit }) => `merged at ${mergedAt}, commit ${mergeCommit === null ? 'unavailable from GitHub' : mergeCommit.oid}`,
+  OPEN: () => 'open, not merged',
+  CLOSED: () => 'closed without merging',
+};
+// A credential form CREDENTIALS does not know, so an audit line may hold it.
+const AUTHORIZATION_HEADER = /\bauthorization["']?\s*:/i;
+
+// An audited text as one JSON string, its two line separators escaped too, as the audit refuses every other control.
+const ledgerText = (text) => (AUTHORIZATION_HEADER.test(text) ? 'withheld: it looks like it holds a credential'
+  : JSON.stringify(text).replace(/[\u2028\u2029]/g, (separator) => `\\u${separator.charCodeAt(0).toString(16)}`));
+
+// Whether `pull` holds every field the ledger reads from it, a merged one its time and its commit or null.
+const isChange = (pull) => isObject(pull) && typeof pull.isCrossRepository === 'boolean' && isString(pull.url) && CHANGE_URL.test(pull.url)
+  && isString(pull.state) && Object.hasOwn(CHANGE_STATES, pull.state)
+  && (pull.state !== 'MERGED' || (isString(pull.mergedAt) && MERGE_TIME.test(pull.mergedAt)
+    && (pull.mergeCommit === null || (isString(pull.mergeCommit?.oid) && COMMIT_OPERAND.test(pull.mergeCommit.oid)))));
+
+// The lines of a ledger entry's `change` field: each pull request from the repository's own branch `job/<card>`, read now
+// from the GitHub repository `repository`'s origin names, or why they cannot be read, never with `gh`'s own text.
+async function cardChange(home, { repository, card }) {
+  const unavailable = (why) => [`change: unavailable: ${why}`];
+  const named = githubOrigin(home, repository);
+  if (named === undefined) return unavailable("the repository folder's origin is not a github.com repository that could be read");
+  const from = `change, read from ${named}, where the repository folder points now (the audit does not say which GitHub repository it was then):`;
+  const under = (...lines) => [from, ...lines.map((line) => `  ${line}`)];
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync('gh', ['pr', 'list', '--repo', `github.com/${named}`, '--head', `job/${card}`, '--state', 'all',
+      '--limit', String(CHANGES_MOST), '--json', 'url,state,mergedAt,mergeCommit,isCrossRepository'],
+    { cwd: home, env: childEnvironment(), timeout: CHANGE_TIMEOUT_MS, maxBuffer: COLLECTOR_MAX_BUFFER, windowsHide: true }));
+  } catch (error) {
+    const { code } = /** @type {{ code?: unknown }} */ (error);
+    if (code === 'ENOENT') return under('unavailable: gh is not installed or not on the PATH');
+    if (code === 4) return under('unavailable: gh is not signed in to github.com');
+    return under(typeof code === 'number' ? `unavailable: gh failed with exit ${code}` : 'unavailable: gh stopped without an answer');
+  }
+  let pulls;
+  try {
+    pulls = JSON.parse(stdout);
+    if (!Array.isArray(pulls) || pulls.length > CHANGES_MOST || !pulls.every(isChange)) throw new Error('a required field is broken');
+  } catch {
+    return under('unavailable: GitHub gave an answer that could not be read');
+  }
+  // `--head` matches the branch name alone, so a fork's branch of the same name is left out.
+  const lines = pulls.filter((pull) => !pull.isCrossRepository).map((pull) => `pull request ${pull.url} ${CHANGE_STATES[pull.state](pull)}`);
+  if (pulls.length === CHANGES_MOST) {
+    lines.push(`only ${CHANGES_MOST} pull requests were read, so more may exist and whether any of those merged is unknown`);
+  }
+  return under(...(lines.length === 0 ? [`none found: no pull request from branch job/${card}`] : lines));
+}
+
+// The lines of one audited decision in a ledger entry; a legacy line kept no options.
+const ledgerDecision = ({ header, options, choice }) => [
+  `checkpoint: ${ledgerText(header)}`,
+  ...(options === undefined ? ['options shown: unavailable: this answer was recorded before the audit kept options']
+    : ['options shown:', ...options.map(({ label, description }) => `  ${ledgerText(label)}${description === undefined
+      ? ' (no description)' : `: ${ledgerText(description)}`}`)]),
+  `choice picked: ${ledgerText(choice)}`,
+];
+
+// The morning ledger of the Chief delegation window `window`, or the newest one in the audit: its header counting the
+// recorded answer attempts, then one numbered entry per attempt in audit order, holding each tab's checkpoint, options and
+// choice, the rationale, the answer's delivery and the card's pull requests, asked once for each repository and card. The
+// audit is read whole first, so an invalid line prints nothing; an unreadable GitHub still prints every entry.
+async function delegateDigest({ home, window }) {
   const paths = delegationPaths(home);
   const lines = readAudit(paths.audit);
   const opened = window === undefined ? lines.findLast((line) => line.event === 'opened')
@@ -3825,11 +3899,25 @@ function delegateDigest({ home, window }) {
   const count = answers.length === 0 ? 'no recorded answer attempts' : `${answers.length} recorded answer attempt${answers.length === 1 ? '' : 's'}`;
   const header = `Chief delegation window ${opened.window} from ${isoTime(opened.openedAt)} to ${isoTime(opened.until)}`
     + `${closedAt === undefined ? '' : `, closed at ${isoTime(closedAt)}`}: ${count}`;
-  return [header, ...answers.map((line) => {
+  const reads = new Map();
+  const changes = await Promise.all(answers.map((line) => {
+    const key = JSON.stringify([line.repository, line.card]);
+    if (!reads.has(key)) reads.set(key, cardChange(home, line));
+    return reads.get(key);
+  }));
+  return [header, ...answers.map((line, index) => {
     const withdrawn = own.some((other) => other.event === 'withdrawn' && other.askId === line.askId);
-    const decided = line.decisions.map((decision) => `${decision.header}: ${JSON.stringify(decision.choice)}`).join('; ');
-    return `${isoTime(line.at)} ${line.repository} card #${line.card} ${decided} (${chiefDelivery(home, line, withdrawn)})`;
-  })].join('\n');
+    return [
+      `${index + 1}. card #${line.card}, answered at ${isoTime(line.at)}`,
+      ...[
+        `repository: ${line.repository}`,
+        ...line.decisions.flatMap(ledgerDecision),
+        `rationale: ${line.rationale === undefined ? 'unavailable: this answer was recorded before the audit kept rationales' : ledgerText(line.rationale)}`,
+        `answer delivery: ${chiefDelivery(home, line, withdrawn)}`,
+        ...changes[index],
+      ].map((field) => `   ${field}`),
+    ].join('\n');
+  })].join('\n\n');
 }
 
 const DELEGATE = {
