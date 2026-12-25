@@ -21,7 +21,7 @@ const UNSAFE_PATH = /(?:^|\/)(?:\.{0,2}|\.git)(?:\/|$)/i;
 // read that only warns may be incomplete.
 /** @param {string[]} args @param {NodeJS.ProcessEnv} [env] */
 export function runGit(args, env = process.env) {
-  const { status, stdout, stderr, error } = spawnSync('git', args, { encoding: 'utf8', env, timeout: PROGRAM_TIMEOUT_MS });
+  const { status, stdout, stderr, error } = spawnSync('git', args, { encoding: 'utf8', env, timeout: PROGRAM_TIMEOUT_MS, maxBuffer: Infinity });
   return error || stderr !== '' ? { status: null, stdout: '' } : { status, stdout };
 }
 
@@ -54,7 +54,8 @@ export function secureHomeGit(home) {
   for (const name of Object.keys(process.env)) {
     if (name.startsWith('GIT_') || name === 'BOARD_TOOLKIT_GH' || name === 'DEVELOPER_DIR') delete process.env[name];
   }
-  Object.assign(process.env, { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0' });
+  // PATH is set before the first probe, because an installed Git can be a wrapper that finds its own helpers through it.
+  Object.assign(process.env, { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', PATH: PROGRAM_FOLDERS.join(':') });
   // A Git older than 2.45 refuses --no-lazy-fetch.
   const chosen = PROGRAM_FOLDERS.find((folder) => spawnSync(join(folder, 'git'), ['--no-lazy-fetch', 'version'], { timeout: PROGRAM_TIMEOUT_MS }).status === 0);
   if (chosen === undefined) return 'platform';
@@ -66,7 +67,8 @@ export function secureHomeGit(home) {
 }
 
 /**
- * Whether `home` is on `main` at `commit` with no change. Call it only after secureHomeGit(home) passed.
+ * Whether `home` is on `main` at `commit` with no change and no index flag that could hide one. Call it only after
+ * secureHomeGit(home) passed.
  * @param {string} home
  * @param {string} commit
  * @returns {'home-commit' | 'home-changed' | undefined}
@@ -74,7 +76,7 @@ export function secureHomeGit(home) {
 export function reviewedHomeProblem(home, commit) {
   const head = runGit(['-C', home, 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']);
   if (head.status !== 0 || head.stdout !== `${commit}\nrefs/heads/main\n`) return 'home-commit';
-  // Status would run a configured filter or file monitor. They are overridden rather than refused, because Git Large
+  // These reads would run a configured filter or file monitor. They are overridden rather than refused, because Git Large
   // File Storage installs a filter for the whole account even where no file uses it.
   const filters = runGit(['-C', home, 'config', '--name-only', '-z', '--get-regexp', '^filter\\..*\\.(clean|process)$']);
   // Exit 1 means no filter is configured.
@@ -87,7 +89,11 @@ export function reviewedHomeProblem(home, commit) {
     ...Object.fromEntries(overrides.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
   };
   const state = runGit(['-C', home, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=dirty'], env);
-  return state.status === 0 && state.stdout === '' ? undefined : 'home-changed';
+  if (state.status !== 0 || state.stdout !== '') return 'home-changed';
+  // Status reports no edit to an entry marked assume-unchanged, a lower-case tag here, or skip-worktree, tag S.
+  const index = runGit(['-C', home, 'ls-files', '-v', '-z'], env);
+  const plain = index.status === 0 && index.stdout.split('\0').every((entry) => entry === '' || entry.startsWith('H '));
+  return plain ? undefined : 'home-changed';
 }
 
 // Writes the commit's tree into the empty folder `into` from Git's objects alone, and returns the folders it implies.
