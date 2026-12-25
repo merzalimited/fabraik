@@ -1809,6 +1809,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const secondGroup = mergeOnto(firstGroup, logoHead);
   const spoof = mergeOnto(base, commitOn(base, { 'src/scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
   const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
+  const malformedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': '{ not json\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
   const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
@@ -1825,6 +1826,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
     ['two groups, the first rewriting the classifier', { main: base, tested: secondGroup, ...mergeGroup }, NOT_INERT_VERDICT],
     ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
     ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a malformed policy in the tested commit', { main: base, tested: malformedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
     ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
     ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
     ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
