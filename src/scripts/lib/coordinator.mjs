@@ -889,11 +889,15 @@ function forwardLocalAddress(address) {
   if (typeof address === 'string') {
     if (LOCAL_HERDR_TERMINAL.test(address)) return true;
     const [machine, terminal, ...extra] = address.split('/');
-    if (extra.length === 0 && /^[a-z0-9][a-z0-9._-]{0,31}$/.test(machine)
+    if (extra.length === 0 && MACHINE.test(machine)
         && !LOCAL_HERDR_TERMINAL.test(machine) && LOCAL_HERDR_TERMINAL.test(terminal)) return false;
   }
   throw malformedForward('address');
 }
+
+// Whether the watch covers terminal `address`. Herdr shows a bare parent only for this machine's own child, so a remote terminal
+// with any other parent is foreign, and none of its other fields is read.
+const forwardAdmits = (address, parent) => forwardLocalAddress(address) || (typeof parent === 'string' && LOCAL_HERDR_TERMINAL.test(parent));
 
 const forwardScope = (labels, space) => labels?.['fabraik.role'] === 'job' && labels['fabraik.space'] === space;
 
@@ -951,7 +955,7 @@ function forwardSnapshot(snapshot, space) {
   const jobs = new Map();
   for (const record of snapshot.terminals) {
     const address = record?.address;
-    if (!forwardLocalAddress(address)) continue;
+    if (!forwardAdmits(address, record?.parent)) continue;
     if (jobs.has(address)) throw new Error(`duplicate address for ${address}.`);
     jobs.set(address, watchedJob(record, address, space));
   }
@@ -987,7 +991,8 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
     return;
   }
   if (!job || job.state === 'finished') return;
-  const inherited = job.parent !== coordinator;
+  const remote = remoteMachine(address) !== undefined;
+  const inherited = remote || job.parent !== coordinator;
   switch (type) {
     case 'keep':
       if (typeof data?.keep !== 'boolean') throw malformedForward('keep', address);
@@ -1023,7 +1028,8 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
       if (turn <= job.turn) return;
       job.turn = turn;
       job.quietSince = undefined;
-      if (state === 'idle' || state === 'done') return coverForwardTurn(job, state, turn);
+      // A remote blocked or error turn is still uncovered only where a gap hid its status event.
+      if (state === 'idle' || state === 'done' || (remote && (state === 'blocked' || state === 'error'))) return coverForwardTurn(job, state, turn);
     }
   }
 }
@@ -1031,20 +1037,23 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
 // Refreshes can prove a transition only for the same native generation.
 /** @param {WatchedJob} before @param {WatchedJob} after */
 function refreshedForwardFact(before, after, coordinator) {
-  const inherited = before.parent !== coordinator;
+  const remote = remoteMachine(after.address) !== undefined;
+  const inherited = remote || before.parent !== coordinator;
   if (after.state === 'finished') return inherited ? 'finished' : undefined;
   after.coveredTurn = before.coveredTurn;
   if (after.turn === before.turn && after.status === before.status && after.message === before.message) after.quietSince = before.quietSince;
   if (after.keep && after.lost && !before.lost) return 'lost';
+  // Herdr mirrors a remote status before its turn, so a stop that left working at the same turn still has that increment to come.
+  const stopTurn = after.turn + Number(remote && before.status === 'working' && after.turn === before.turn);
   if (after.status === 'blocked' || after.status === 'error') {
     if (!inherited) return;
     const changedStatus = after.status !== before.status;
     if (!changedStatus && after.turn <= before.turn) return;
-    const fact = coverForwardTurn(after, after.status, after.turn);
+    const fact = coverForwardTurn(after, after.status, stopTurn);
     return changedStatus ? after.status : fact;
   }
   if (after.turn < before.turn || (after.turn === before.turn && after.status === before.status)) return;
-  if (after.status === 'done') return coverForwardTurn(after, after.status, after.turn);
+  if (after.status === 'done') return coverForwardTurn(after, after.status, stopTurn);
   if (after.turn === before.turn) return;
   if (after.status === 'idle') return coverForwardTurn(after, after.status, after.turn);
   if (after.status === null || after.status === 'working') return coverForwardTurn(after, 'outcome unavailable', after.turn);
@@ -1108,6 +1117,9 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
   let hasSnapshot = false;
   /** @type {Map<string, WatchedJob>} */
   let jobs = new Map();
+  // The live remote jobs that left the watch, so one that returns after a dropped link repeats no stop.
+  /** @type {Map<string, WatchedJob>} */
+  const vanished = new Map();
   /** @param {WatchedJob} job */
   function enqueue({ address, card, generation }, stop, fact) {
     if (!fact || failed) return;
@@ -1122,6 +1134,26 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
     delivery ??= deliver();
   }
 
+  /** @param {string} address @param {WatchedJob | undefined} before @param {WatchedJob | undefined} after @param {number} stop */
+  function reconcileRemote(address, before, after, stop) {
+    const known = before ?? vanished.get(address);
+    vanished.delete(address);
+    if (known && after?.generation === known.generation) {
+      if (known.state === 'live') enqueue(after, stop, refreshedForwardFact(known, after, coordinator));
+      return;
+    }
+    if (before?.state === 'live') enqueue(before, stop, 'outcome unavailable');
+    if (!after) {
+      if (known?.state === 'live') vanished.set(address, known);
+      return;
+    }
+    if (after.state !== 'live') return;
+    if (after.status === 'blocked' || after.status === 'error' || after.status === 'done' || (after.status === 'idle' && after.turn > 0)) {
+      after.coveredTurn = after.turn;
+      enqueue(after, stop, after.status);
+    }
+  }
+
   function refresh(snapshot) {
     const refreshed = forwardSnapshot(snapshot, space);
     if (!hasSnapshot) {
@@ -1130,17 +1162,20 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
       return;
     }
     for (const [address, before] of jobs) {
-      if (before.state === 'finished') continue;
+      if (remoteMachine(address) !== undefined || before.state === 'finished') continue;
       const after = refreshed.get(address);
       if (!after || after.generation !== before.generation) enqueue(before, snapshot.seq, 'outcome unavailable');
       else enqueue(after, snapshot.seq, refreshedForwardFact(before, after, coordinator));
     }
     for (const after of refreshed.values()) {
-      if (after.state !== 'live' || after.parent !== coordinator || jobs.get(after.address)?.generation === after.generation) continue;
+      if (remoteMachine(after.address) !== undefined || after.state !== 'live' || after.parent !== coordinator || jobs.get(after.address)?.generation === after.generation) continue;
       if (after.status === 'done' || (after.status === 'idle' && after.turn > 0)) {
         after.coveredTurn = after.turn;
         enqueue(after, snapshot.seq, after.status);
       }
+    }
+    for (const address of new Set([...jobs.keys(), ...refreshed.keys()])) {
+      if (remoteMachine(address) !== undefined) reconcileRemote(address, jobs.get(address), refreshed.get(address), snapshot.seq);
     }
     jobs = refreshed;
   }
@@ -1176,9 +1211,19 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
       if (!Number.isSafeInteger(seq) || seq < 0) throw malformedForward('sequence');
       if (method !== 'heartbeat' && seq > floor) {
         if (method === 'missed') refresh(params);
-        else if (FORWARD_EVENTS.has(type) && forwardLocalAddress(address)) {
-          const fact = observeForwardEvent(jobs, type, address, data, coordinator, space);
-          if (fact) enqueue(/** @type {WatchedJob} */ (jobs.get(address)), seq, fact);
+        else if (FORWARD_EVENTS.has(type)) {
+          const before = jobs.get(address);
+          const record = type === 'labels' ? data?.record : data;
+          const carriesRecord = type === 'created' || type === 'restarted' || (type === 'labels' && record !== undefined);
+          const admitted = forwardAdmits(address, carriesRecord ? record?.parent : undefined);
+          if (carriesRecord && !admitted) jobs.delete(address);
+          else if (before || admitted) {
+            const fact = observeForwardEvent(jobs, type, address, data, coordinator, space);
+            if (fact) enqueue(/** @type {WatchedJob} */ (jobs.get(address)), seq, fact);
+          }
+          if (remoteMachine(address) !== undefined && (carriesRecord || type === 'removed')) {
+            reconcileRemote(address, before, jobs.get(address), seq);
+          }
         }
         floor = seq;
       }
@@ -1316,8 +1361,8 @@ async function observeForwarder({ candidate, parent, space, now, delay: wait, re
 async function forwardUnavailable(hc, space, cause, print) {
   const terminals = await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`]);
   let live = false;
-  for (const { address, state } of terminals) {
-    if (!forwardLocalAddress(address)) continue;
+  for (const { address, state, parent } of terminals) {
+    if (!forwardAdmits(address, parent)) continue;
     if (state !== 'live') throw new Error(`live inventory for space ${space} has no live state for ${address}.`);
     live = true;
   }
@@ -1333,7 +1378,7 @@ async function removeForwarder(hc, address, print) {
 }
 
 // Supervises one scoped child in the project notes tab, including when the scope starts empty.
-// Exit 0 verified ready or unavailable with no live local jobs, 4 unavailable with confirmed live jobs, 1 refusal or unreadable inventory.
+// Exit 0 verified ready or unavailable with no live watched jobs, 4 unavailable with confirmed live ones, 1 refusal or unreadable inventory.
 /** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined,
  *   project?: string, retry?: boolean, print: (line: string) => void, now?: () => number, delay?: ForwardDelay, readinessHc?: ReadinessHc }} options */
 export async function startForwarder({ root, coordinatorRoot = root, herdrApp, hc, parent, project, print,
