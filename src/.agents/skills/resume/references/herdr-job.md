@@ -182,11 +182,11 @@ the ordinary verdict.
    naming its head and `node scripts/board.mjs --waits <card> --herdr` prints `merges <card>` or the declared
    check clears the [Ready verdict](merge-on-evidence.md#before-ready). Settle a hold or failed command without
    the reservation. After the final rebase, rerun a pull request's [route verdict](#choose-the-delivery-route). Re-read the external review add-on setting on the `main` the
-   final rebase used, as section 6 says. The review stands only if the add-on's skill requires no unsettled attempt for
+   final rebase used, as section 6 says. The review stands only if any [security verdict](review-routes.md#security-review) does and the add-on's skill requires no unsettled attempt for
    the rebased head. Revalidate any owner-directed skip for that head under [Deliver step 2](deliver.md#delivery).
    If the head moved, the Receipt reuse rule's rebase comparisons in [Deliver](deliver.md#delivery) must also hold
    on either route. Use the head the review covered as `<receipt-head>`, taking the head in `Review carried from:`
-   where that line already stands. A review kept across a moved head settles its convergence checks under that
+   where that line stands. A review kept across a moved head settles its convergence checks under that
    rule and is saved again with its screenshots in the new head's
    review folder, the covered head's folder kept, its `Reviewed commit:` line naming the new head and, beside it under
    `## Evidence`, the line `Review carried from: <head the review covered>`. Where the final rebase leaves the head

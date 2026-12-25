@@ -27,9 +27,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   - **Wide reach** is a shared file, which is a file the manifest lists, or a file that directs every later session in
     the repository, which the `wide reach` row names.
   - **Find out first.** Not knowing what a change affects is settled by finding out, and is never itself a reason for
-    a heavier tier. The session works out what the change affects and acts in proportion to that, so the heavier
-    course is a conclusion from what it found and never a default for not having looked. For the two questions it
-    reads the diff, establishes what each changed file is and what depends on it, and answers from the two
+    a heavier tier. For the two questions the session reads the diff, establishes what each changed file is and what depends on it, and answers from the two
     definitions above, which decide where a row is silent.
   - **A mixed change** is one whose parts answer the two questions differently; a part is the changed files that
     answer both alike. The session lists the parts from the diff, answers both questions for each part on its own,
@@ -37,8 +35,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     takes the tier of the part that takes the heaviest, and a part the guard rule below names takes `sign-off` as
     that rule says. Answers are never added across parts: one part that is hard to undo and another that is wide in
     reach make a `sign-off` change only where a single part is both. The required reviews still cover the whole
-    final tree, at that tier, because a reviewer shown one part cannot see what the parts do to each other and
-    the external review, where the add-on is on, reads a whole pull request. The `document` tier keeps its anchor, the
+    final tree, at that tier. The `document` tier keeps its anchor, the
     lane route of the whole change, and line count never lowers a tier.
 - The two answers choose one of three tiers, each recorded in the review line under its name.
   - **`document`: the session reviews its own work.** The lightest tier is anchored, never judged: it is exactly a
@@ -59,12 +56,12 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     or `model_reasoning_effort` above a Codex seat's `developer_instructions`, changed in value only), and the manifest
     differs only in the hash recorded for each such file.
   - **`code`: cross-family review.** Every other change below the `sign-off` tier: one easy to undo but wide in reach,
-    one hard to undo but narrow in reach, and one easy to undo and narrow in reach whose route is not `inert` or `seat-only`, so a
-    small test in a file only one repository has is reviewed here. `AGENTS.md`, `CLAUDE.md`, `.agents/REPOSITORY.md`,
+    one hard to undo but narrow in reach, and one easy to undo and narrow in reach whose route is not `inert` or `seat-only`.
+    `AGENTS.md`, `CLAUDE.md`, `.agents/REPOSITORY.md`,
     the rules, skills and every other seat-file change (instructions, tools, permissions, or any other line) are
     included. On the normal authorized dual-runtime route, the other family's configured `reviewer` and
     `reviewer-supplemental` independently review the same frozen code and requirements through `cross-review`.
-    An instruction that misreads a gate has cost more than most code. When authorization is declined, the other
+    When authorization is declined, the other
     family's primary seat cannot be reached, only the supplemental pass is unavailable, or the repository's settings
     file names one runtime, read [references/review-routes.md](review-routes.md) whole before continuing.
     In a cloud build, read "Reviews in a cloud build" in [references/cloud-build.md](cloud-build.md) before
@@ -95,7 +92,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   `"greptile": true`. Read the setting on the fetched `main`, never from the files of the job, so a job cannot switch
   its own review off: the two commands Plan approval gives under "4. Plan" print the file. Read it again after the
   rebase in section 8, step 1, and after any later rebase there, each time on the `main` that rebase used, and deliver
-  under the latest reading: a setting turned on in `main` since an earlier reading then counts. The add-on is off where
+  under the latest reading. The add-on is off where
   the repository has no settings file, or where the file is one JSON object that holds no `greptile` key or holds
   `false`. It is on where the file holds `"greptile": true`. A command that fails, a file that is not one JSON object,
   any other value, or a key spelt nearly like it leaves the setting unknown, which is never off: open no pull request
@@ -107,7 +104,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 - A guard keeps the heaviest tier in both directions. The rule covers a guard, which is a hook, a permission rule or a
   ruleset that refuses an action, a gate a guard runs, and its classifier, with every surface in the Surfaces table's
   `sign-off` row: a change to any of them is `sign-off` tier whether it loosens or tightens and whatever the two
-  answers or the lane route give, so a one-line change there is `sign-off` tier, except that adding or removing a case an accident-catcher reads, where it guards none of the harms the first standing security guarantee in `AGENTS.md` keeps strict, takes the `code` tier. The manifest is in this rule by
+  answers or the lane route give, except that adding or removing a case an accident-catcher reads, where it guards none of the harms the first standing security guarantee in `AGENTS.md` keeps strict, takes the `code` tier. The manifest is in this rule by
   what an entry names: adding or removing the entry of a guard, a gate, a classifier or a hook configuration is a
   change to that guard, while a hash line re-recorded for a file the same change edits takes that file's tier;
   [shared-files](../../shared-files/SKILL.md#canonical-recording) owns recording. A guard that has no file, a ruleset or other
@@ -129,9 +126,13 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 - **Finding bar.** A candidate is true only where evidence shows the change causes a concrete wrong action, a wrong
   result or a broken written rule; a false one goes in `dismissed` with its reason. A true one is a finding where the
   floor or the materiality bar makes it one, or it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
-  - **Floor**, whatever the likelihood: security, authentication, authorization, privacy, secret custody, a guard
-    loosening, money, billing or payments, data loss, silent corruption, an honesty invariant (a wrong or uncomputed
-    number shown as real), a broken acceptance criterion, or a part whose `Undo:` is hard or on a `sign-off` surface.
+  - **Floor**, whatever the likelihood: reachable security harm, such as an authentication, authorization, privacy or
+    secret custody break; a broken standing security guarantee in `AGENTS.md`, which a guard loosening the owner has not
+    approved is; missing required security evidence; harm that is hard to undo; money, billing or payments; data loss;
+    silent corruption; an honesty invariant (a wrong or uncomputed number shown as real); or a broken acceptance
+    criterion. Security harm is reachable where ordinary use, an agent's own plain tool call, or an actor the plan's
+    `Threat boundary` or the base commit's threat model guards against can cause it past the controls that hold. A
+    security topic, a `sign-off` surface or a hard `Undo:` alone is no ground.
     Money and honesty grounds exclude only final-display rounding of non-transactional analytics or estimates with a
     demonstrably unrealistic trigger and no card precision breach.
   - **Materiality bar**, elsewhere: a realistic trigger in real use or a credible failure, and real harm; a wide
@@ -164,7 +165,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   corrected against its source. A true finding whose every fix costs more than it is worth goes to the owner as a
   plain-language decision, and the owner may set it aside as deferred where the **Repair stop** allows; a finding is
   dismissed, with a reason, only when it is false or when the first standing security guarantee in `AGENTS.md` calls it
-  a known limit of an accident-catcher. A repair pass by a reviewer seat, the
+  a known limit of an accident-catcher. An accepted risk is dismissed only in `security-reviewer`'s own verdict, as its
+  charter says; another seat's report of it blocks until fixed or sent to the owner. A repair pass by a reviewer seat, the
   same reviewer with its context intact where it can be reached, runs for a repair that adds behaviour no test covers,
   changes a guard the guard rule above names or a surface in the Surfaces table's `security review` row, or, in release
   notes, materially changes what the reader must run, what a guard requires or what safety or compatibility the notes
