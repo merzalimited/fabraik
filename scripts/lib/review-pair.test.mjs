@@ -5181,3 +5181,23 @@ test('review pair command: an invalid light review beside an Antigravity supplem
     light: savedOutcome({ out: shadow }, 'light').valid },
   { primary: true, supplemental: true, light: false }, run.stdout + run.stderr);
 });
+
+// new behaviour: a supplemental-only retry after a saved shadow is still denied the job's shadow folder.
+test('ANTI-REGRESSION: review pair command: a supplemental-only retry after a saved light shadow still denies Antigravity the shadow folder', () => {
+  const fixture = makeFixture('agy-shadow-retry');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  const first = runCommand(fixture, pairArgs(fixture, '--writer', 'claude', '--seats', 'both', '--shadow-light'), { FAKE_AGY_ERROR: '1' });
+  const worklog = join(longRealpath(fixture.repo), '.claude', 'worklog');
+  assert.deepEqual({ primary: savedOutcome(fixture, 'primary').valid, supplemental: savedOutcome(fixture, 'supplemental').valid,
+    light: savedOutcome({ out: join(worklog, 'job-77-light-shadow', 'a1') }, 'light').valid },
+  { primary: true, supplemental: false, light: true }, first.stdout + first.stderr);
+  rmSync(join(fixture.marks, 'supplemental.call.json'));
+  const retry = runCommand(fixture, pairArgs(fixture, '--writer', 'claude', '--seats', 'supplemental')
+    .map((arg) => (arg === 'a1' ? 'a2' : arg)), { FAKE_SOLO: '1' });
+  assert.equal(retry.status, 0, retry.stdout + retry.stderr);
+  const { args } = calls(fixture, 'supplemental');
+  assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]).permissions.deny, ['write_file(*)',
+    `read_file(${join(worklog, 'job-77-cross-review', 'a2', 'primary')})`,
+    `read_file(${join(worklog, 'job-77-light-shadow')})`, 'mcp(*)', 'execute_url(*)', 'download_url(*)']);
+});
