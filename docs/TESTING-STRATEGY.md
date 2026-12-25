@@ -328,7 +328,7 @@ or a checkout that is not its head fails `reach`, and so `test`, before any `sui
 or merge group targeting `main`, it then pins the fetched `main` commit, unpacks `src/scripts/lane.mjs` and `src/scripts/lib/`
 from that commit with `git archive`, outside the checkout. Where the first parent of the tested commit, the commit every
 job checks out, is not that pinned commit, it runs no engine and reports `suites=full` with the notice `main moved after the
-tested merge was built`; a merge group stacked on an earlier group not yet on `main` is such a commit. There it also writes `notes_base`, the merge-base of that `main` commit and the tested commit, so `docs_check` runs beside the shards, trial builds included; a merge-base it cannot read fails `reach`. Otherwise it runs that
+tested merge was built`; a merge group stacked on an earlier group not yet on `main` is such a commit. There it also writes `notes_base`, the merge-base of that `main` commit and the tested commit, so `docs_check` runs beside the shards, trial builds of each added or edited `docs/releases/v*.md` included; a merge-base it cannot read fails `reach`. Otherwise it runs that
 engine's `verdict --json` from the pinned commit to the tested commit; the engine reads its lane policy from the pinned commit
 and starts its whole-change comparison at its merge-base with the tested commit, which is then the pinned commit itself. The
 classifier and its lane policy therefore come from `main`. It reports `suites=inert`, with a notice, only for a verdict holding exactly its

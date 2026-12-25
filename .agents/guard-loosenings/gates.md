@@ -126,6 +126,7 @@ Guard test:
 - `ANTI-REGRESSION: the required test check passes the inert fast path only when docs_check succeeded and every shard was skipped` in `scripts/lib/ci-gate.test.mjs`
 - `ANTI-REGRESSION: no suite job or suite step masks a failure with continue-on-error` in `scripts/lib/ci-gate.test.mjs`
 - `ANTI-REGRESSION: the required test check refuses a full run whose owed documentation check did not succeed` in `scripts/lib/ci-gate.test.mjs`
+- `ANTI-REGRESSION: the lane step fails when main moved and the comparison base cannot be read` in `scripts/lib/ci-gate.test.mjs`
 
 ## L59
 
@@ -154,6 +155,7 @@ Guard test:
 - `ANTI-REGRESSION: docs_check excuses an older note edited to open with a rule of four or more hyphens` in `scripts/lib/ci-gate.test.mjs`
 - `ANTI-REGRESSION: the required test check passes the notes route only when docs_check succeeded and every shard was skipped` in `scripts/lib/ci-gate.test.mjs`
 - `ANTI-REGRESSION: the required test check refuses a full run whose owed documentation check did not succeed` in `scripts/lib/ci-gate.test.mjs`
+- `ANTI-REGRESSION: the lane step fails when main moved and the comparison base cannot be read` in `scripts/lib/ci-gate.test.mjs`
 
 ## L66
 

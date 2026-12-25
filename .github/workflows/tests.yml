@@ -159,10 +159,7 @@ jobs:
             elif [[ "$(git rev-parse "$MERGE_SHA^1" 2>/dev/null)" != "$pin" ]]; then
               decision='full: main moved after the tested merge was built'
               # No shard lints documents or trial-builds release notes, so docs_check stays required beside them.
-              if ! range_base=$(git merge-base "$pin" "$MERGE_SHA"); then
-                echo '::error::The base the documentation check compares the change against could not be read.' >&2
-                exit 1
-              fi
+              range_base=$(git merge-base "$pin" "$MERGE_SHA")
               echo "notes_base=$range_base" >> "$GITHUB_OUTPUT"
             elif ! verdict=$(node "$engine/src/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
               decision='full: the lane engine failed'
@@ -480,6 +477,7 @@ jobs:
       - run: npm run tree:lint:docs
       # A note the builder refuses fails the job unless its copies at NOTES_BASE and at the tested commit are both
       # in an older notes format, which the builder refuses as the older prose format.
+      # Only a v*.md file directly in docs/releases/ is a version note; any other file there owes no build.
       # Paths are read NUL-separated and passed only as quoted arguments.
       - name: Trial-build each release note the change adds or edits
         if: needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != ''
@@ -493,7 +491,7 @@ jobs:
           fi
           head=$(git rev-parse HEAD)
           work=$(mktemp -d "$RUNNER_TEMP/notes-trial.XXXXXX")
-          if ! git diff -z --no-renames --diff-filter=AM --name-only "$NOTES_BASE" HEAD -- docs/releases/ > "$work/paths"; then
+          if ! git diff -z --no-renames --diff-filter=AM --name-only "$NOTES_BASE" HEAD -- ':(glob)docs/releases/v*.md' > "$work/paths"; then
             echo '::error::The release notes the change adds or edits could not be listed.' >&2
             exit 1
           fi
