@@ -1375,6 +1375,34 @@ test('ANTI-REGRESSION: an update keeps the lane policy a Home holds and, once it
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).products), ['default']);
 });
 
+// new behaviour: the oracle is that a Home is what its committed project list says.
+test('ANTI-REGRESSION: an update writes the Home lane policy where the project list is committed but missing from the disk', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const LIST = '.agents/home-projects.json';
+  const f = updateInstallation(t);
+  f.put('scripts/gates/pre-push-main', '#!/bin/sh\nexec node scripts/lane.mjs gate "$1" "$2"\n');
+  f.put(LIST, '{"projects":[]}\n');
+  commitFixture(f.target);
+  rmSync(join(f.target, LIST));
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).products ?? {}), ['default']);
+});
+
+// existing behaviour: the oracle is that an update never touches what stands at a customer-owned path.
+test('ANTI-REGRESSION: an update of a Home without a push gate completes and leaves what stands at the lane policy path', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const f = updateInstallation(t);
+  f.put('.agents/home-projects.json', '{"projects":[]}\n');
+  commitFixture(f.target);
+  f.put(`${POLICY}/kept.txt`, 'Kept customer bytes.\n');
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.equal(readFileSync(join(f.target, POLICY, 'kept.txt'), 'utf8'), 'Kept customer bytes.\n');
+});
+
 const RETIRED_DEPLOY = '.github/workflows/docs-site-deploy.yml';
 test('ANTI-REGRESSION: update proves a retired docs site deploy workflow against the previous release, removing exact bytes and refusing an edited copy, an online installation that lacks it and a missing copy the requested release still lists, with zero writes', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
