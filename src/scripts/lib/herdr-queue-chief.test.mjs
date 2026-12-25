@@ -1399,34 +1399,33 @@ test("the morning ledger names each pull request from the card's job branch, whe
     mergeCommit: null, isCrossRepository });
   const tenOpen = Array.from({ length: 10 }, (_, index) => 30 + index);
   const tools = ledgerTools(t, { [A]: 'git@github.com:o/n.git', [B]: 'https://github.com/p/q' }, {
-    'github.com/o/n job/101': { rows: [merged('o/n', 12, '2026-12-16T01:00:00Z', oid('a1')), merged('o/n', 15, '2026-12-16T02:30:00Z', oid('b2'))] },
-    'github.com/o/n job/102': { rows: [merged('o/n', 18, '2026-12-16T03:00:00Z', null)] },
-    'github.com/o/n job/103': { rows: [unmerged(20, 'OPEN'), unmerged(21, 'CLOSED')] },
+    'github.com/o/n job/101': { rows: [merged('o/n', 12, '2026-12-16T01:00:00Z', oid('a1')), merged('o/n', 15, '2026-12-16T02:30:00Z', oid('b2')),
+      merged('o/n', 18, '2026-12-16T03:00:00Z', null), unmerged(20, 'OPEN'), unmerged(21, 'CLOSED'), ...tenOpen.map((number) => unmerged(number, 'OPEN')),
+      merged('o/n', 40, '2026-12-16T06:00:00Z', oid('e5'))] },
     'github.com/o/n job/104': { rows: [merged('o/n', 22, '2026-12-16T04:00:00Z', oid('c3'), true)] },
     'github.com/p/q job/101': { rows: [merged('p/q', 7, '2026-12-16T05:00:00Z', oid('d4'))] },
-    'github.com/o/n job/106': { rows: [...tenOpen.map((number) => unmerged(number, 'OPEN')), merged('o/n', 40, '2026-12-16T06:00:00Z', oid('e5'))] },
     'github.com/o/n job/107': { rows: Array.from({ length: 100 }, (_, index) => unmerged(200 + index, 'OPEN', true)) },
   });
   const twice = changeFrom('o/n',
     `pull request https://github.com/o/n/pull/12 merged at 2026-12-16T01:00:00Z, commit ${oid('a1')}`,
-    `pull request https://github.com/o/n/pull/15 merged at 2026-12-16T02:30:00Z, commit ${oid('b2')}`);
+    `pull request https://github.com/o/n/pull/15 merged at 2026-12-16T02:30:00Z, commit ${oid('b2')}`,
+    'pull request https://github.com/o/n/pull/18 merged at 2026-12-16T03:00:00Z, commit unavailable from GitHub',
+    'pull request https://github.com/o/n/pull/20 open, not merged',
+    'pull request https://github.com/o/n/pull/21 closed without merging',
+    ...tenOpen.map((number) => `pull request https://github.com/o/n/pull/${number} open, not merged`),
+    `pull request https://github.com/o/n/pull/40 merged at 2026-12-16T06:00:00Z, commit ${oid('e5')}`);
   /** @type {[string, string, string[]][]} */
   const answers = [
     [A, '101', twice],
     [A, '101', twice],
-    [A, '102', changeFrom('o/n', 'pull request https://github.com/o/n/pull/18 merged at 2026-12-16T03:00:00Z, commit unavailable from GitHub')],
-    [A, '103', changeFrom('o/n', 'pull request https://github.com/o/n/pull/20 open, not merged',
-      'pull request https://github.com/o/n/pull/21 closed without merging')],
     [A, '104', changeFrom('o/n', 'none found: no pull request from branch job/104')],
     [B, '101', changeFrom('p/q', `pull request https://github.com/p/q/pull/7 merged at 2026-12-16T05:00:00Z, commit ${oid('d4')}`)],
-    [A, '106', changeFrom('o/n', ...tenOpen.map((number) => `pull request https://github.com/o/n/pull/${number} open, not merged`),
-      `pull request https://github.com/o/n/pull/40 merged at 2026-12-16T06:00:00Z, commit ${oid('e5')}`)],
     [A, '107', changeFrom('o/n', 'only 100 pull requests were read, so more may exist and whether any of those merged is unknown')],
   ];
   for (const [index, [repository, card]] of answers.entries()) ledgerAnswer(state, index + 1, { repository, card });
 
   assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: tools.path }), { status: 0, stderr: '', stdout: ledger(
-    ledgerHeader(8),
+    ledgerHeader(5),
     ...answers.map(([repository, card, change], index) => ledgerEntry({ k: index + 1, card, at: ledgerAt(index + 1), repository,
       tabs: [PLAN_TAB], rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
   ) });
@@ -1434,7 +1433,7 @@ test("the morning ledger names each pull request from the card's job branch, whe
   const asked = (name, card) => ['pr', 'list', '--repo', `github.com/${name}`, '--head', `job/${card}`, '--state', 'all', '--limit', '100',
     '--json', 'url,state,mergedAt,mergeCommit,isCrossRepository'];
   assert.deepEqual(tools.asked().map((args) => JSON.stringify(args)).sort(),
-    [asked('o/n', '101'), asked('o/n', '102'), asked('o/n', '103'), asked('o/n', '104'), asked('o/n', '106'), asked('o/n', '107'),
+    [asked('o/n', '101'), asked('o/n', '104'), asked('o/n', '107'),
       asked('p/q', '101')].map((args) => JSON.stringify(args)).sort());
 });
 
@@ -1450,6 +1449,8 @@ test('ANTI-REGRESSION: the morning ledger still prints every answer and names th
     'github.com/o/n job/203': { signal: 'SIGTERM' },
     'github.com/o/n job/204': { rows: [{ url: 'https://github.com/o/n/pull/9', state: 'MERGED', mergedAt: '2026-12-16T01:00:00Z',
       isCrossRepository: false }] },
+    'github.com/o/n job/205': { rows: [{ url: 'https://github.com/o/n/pull/10', state: ['MERGED'], mergedAt: '2026-12-16T01:00:00Z',
+      isCrossRepository: false }] },
   });
   // Card 202's second option has no description.
   ledgerAnswer(state, 1, { card: '201' });
@@ -1457,21 +1458,22 @@ test('ANTI-REGRESSION: the morning ledger still prints every answer and names th
     options: [{ label: 'Option A', description: 'The job goes with Option A' }, { label: 'Option B' }], choice: 'Option A' }] });
   ledgerAnswer(state, 3, { card: '203' });
   ledgerAnswer(state, 4, { card: '204' });
-  ledgerAnswer(state, 5, { card: '205', repository: B });
+  ledgerAnswer(state, 5, { card: '205' });
+  ledgerAnswer(state, 6, { card: '206', repository: B });
   const undescribed = { ...PLAN_TAB, options: ['"Option A": "The job goes with Option A"', '"Option B" (no description)'] };
-  // The window's ledger where cards 201 to 204 have the `change` causes `causes`.
+  // The window's ledger where cards 201 to 205 have the `change` causes `causes`.
   const printed = (...causes) => ({ status: 0, stderr: '', stdout: ledger(
-    ledgerHeader(5),
+    ledgerHeader(6),
     ...[...causes.map((cause) => changeFrom('o/n', `unavailable: ${cause}`)), NO_ORIGIN].map((change, index) => ledgerEntry({ k: index + 1,
-      card: String(201 + index), at: ledgerAt(index + 1), repository: index === 4 ? B : A, tabs: [index === 1 ? undescribed : PLAN_TAB],
+      card: String(201 + index), at: ledgerAt(index + 1), repository: index === 5 ? B : A, tabs: [index === 1 ? undescribed : PLAN_TAB],
       rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
   ) });
 
   assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: tools.path }), printed('gh failed with exit 1', 'gh is not signed in to github.com',
-    'gh stopped without an answer', 'GitHub gave an answer that could not be read'));
+    'gh stopped without an answer', 'GitHub gave an answer that could not be read', 'GitHub gave an answer that could not be read'));
   const noGh = ledgerTools(t, origins);
   const missing = 'gh is not installed or not on the PATH';
-  assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: noGh.path }), printed(missing, missing, missing, missing));
+  assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: noGh.path }), printed(missing, missing, missing, missing, missing));
 });
 
 // new behaviour
