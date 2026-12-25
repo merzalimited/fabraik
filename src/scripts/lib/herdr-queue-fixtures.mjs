@@ -1403,9 +1403,9 @@ export function seatRows(tree) {
   return rows;
 }
 
-// A runtime's segment, which reads "<n> not saved" while it holds a draft.
+// A runtime's segment, which reads "<n> unsaved" while it holds a draft.
 export function runtimeControl(tree, name) {
-  const found = controlsIn(tree).filter((node) => spoken(node) === name || new RegExp(`^${name} \\d+ not saved$`).test(spoken(node)));
+  const found = controlsIn(tree).filter((node) => spoken(node) === name || new RegExp(`^${name} \\d+ unsaved$`).test(spoken(node)));
   assert.equal(found.length, 1, `exactly one ${name} runtime control is drawn, found ${found.length}`);
   return found[0];
 }
@@ -1724,3 +1724,16 @@ export function tabWindow(t) {
     return [...dispatched];
   };
 }
+
+// WCAG 2.1's relative luminance and contrast ratio, of a `#rrggbb` or `#rrggbbaa` colour laid over an opaque ground.
+export const over = (colour, ground) => {
+  const alpha = colour.length === 9 ? parseInt(colour.slice(7), 16) / 255 : 1;
+  return [1, 3, 5].map((at, index) => parseInt(colour.slice(at, at + 2), 16) * alpha + ground[index] * (1 - alpha));
+};
+const luminance = (rgb) => rgb.map((channel) => channel / 255)
+  .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+  .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+export const contrast = (text, ground) => {
+  const [light, dark] = [luminance(text), luminance(ground)].sort((a, b) => b - a);
+  return (light + 0.05) / (dark + 0.05);
+};

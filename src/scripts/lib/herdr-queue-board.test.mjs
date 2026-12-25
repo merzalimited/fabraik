@@ -21,7 +21,7 @@ import { QUEUE, QUEUE_USAGE, temporaryFolder, releasedHome, collectorDocument, t
   headerOf, slimRowOf, topCounts, herdrAgent, VIEW_TABS, settingsScene, seatRead, press, control, showRuntime,
   openSeat, FLOWGAUGE, choiceRead, choiceScene, optionsOf, ADD_MAIN, openEditor, collapsesIn, assertInOrder, readCache, jobTerminal, SPINNER,
   PASTE_KEYS, pasteWith, DELIVER_VERSION, NON_ZERO_NOTE, receiptLine, receiptsOf, bodyOf, resultsOf, badgeColoursOf, inDone, sheetHeadOf,
-  sheetFootOf, assertSheetControl, printed, refusedWith, nextTurn, decisionsScene, railRowOf } from './herdr-queue-fixtures.mjs';
+  sheetFootOf, assertSheetControl, printed, refusedWith, nextTurn, decisionsScene, railRowOf, over, contrast } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -2160,18 +2160,6 @@ test('the view buttons are bordered, each with its icon, the current one selecte
 // new behaviour: a count pill's tint is translucent, so what its figure is read against follows the button under it. WCAG 2.1
 // success criterion 1.4.3 asks 4.5:1 of text this size.
 test("a view button's count pill keeps 4.5:1 text contrast at rest, current and hovered, in every mockup theme", async () => {
-  // WCAG 2.1's relative luminance and contrast ratio, of a `#rrggbb` or `#rrggbbaa` colour laid over an opaque ground.
-  const over = (colour, ground) => {
-    const alpha = colour.length === 9 ? parseInt(colour.slice(7), 16) / 255 : 1;
-    return [1, 3, 5].map((at, index) => parseInt(colour.slice(at, at + 2), 16) * alpha + ground[index] * (1 - alpha));
-  };
-  const luminance = (rgb) => rgb.map((channel) => channel / 255)
-    .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
-    .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
-  const contrast = (text, ground) => {
-    const [light, dark] = [luminance(text), luminance(ground)].sort((a, b) => b - a);
-    return (light + 0.05) / (dark + 0.05);
-  };
   const hoverOf = (button) => called(button, 'hover').map(([declare]) => {
     const style = element('div');
     declare(style);
