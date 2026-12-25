@@ -101,18 +101,19 @@ const shellQuoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
 /**
  * Session-only permission policy for Antigravity reviews: allows read-only git inspection commands and a read-only
  * mount of the git common directory, which sandboxed git needs in a linked worktree, and denies file-write/edit
- * tools, external URL/MCP actuation and file reads of the peer folder. With `checkout`, a Home review's project
- * worktree, each read is allowed only as `git -C <checkout>`, its content reads with external diff and text
- * conversion off.
+ * tools, external URL/MCP actuation and file reads of the peer folder and, with `shadowDir`, of the Light shadow's
+ * folder: this run's attempt folder, or the job's saved shadow root. With `checkout`, a Home review's project
+ * worktree, each read is allowed only as `git -C <checkout>`, its content reads with external diff and text conversion off.
  * Known limit: sandboxed shell commands still have workspace access; this policy bounds Antigravity's
  * direct file/MCP/URL tools and unsandboxed command allowlist.
  * @param {string} gitCommonDir
  * @param {string} [peerDir]
  * @param {string} [checkout]
+ * @param {string} [shadowDir]
  */
-function antigravitySettings(gitCommonDir, peerDir, checkout) {
+function antigravitySettings(gitCommonDir, peerDir, checkout, shadowDir) {
   const deny = ['write_file(*)', 'mcp(*)', 'execute_url(*)', 'download_url(*)'];
-  if (peerDir) deny.splice(1, 0, `read_file(${peerDir})`);
+  deny.splice(1, 0, ...[peerDir, shadowDir].filter(Boolean).map((dir) => `read_file(${dir})`));
   const reads = ANTIGRAVITY_READS.map((read) => checkout
     ? `command(git -C ${shellQuoted(checkout)} ${read}${CONTENT_READS.has(read) ? ` ${CONTENT_FLAGS}` : ''})`
     : `command(git ${read})`);
@@ -122,12 +123,13 @@ function antigravitySettings(gitCommonDir, peerDir, checkout) {
 /**
  * Antigravity (`agy`) argv for a sandboxed, non-interactive review with tool-level write/peer denies and a
  * read-only mount of the git common directory.
- * @param {{ model: string, prompt: string, gitCommonDir: string, peerDir?: string, checkout?: string }} input
+ * @param {{ model: string, prompt: string, gitCommonDir: string, peerDir?: string, checkout?: string,
+ *   shadowDir?: string }} input
  */
-export function antigravityArgs({ model, prompt, gitCommonDir, peerDir, checkout }) {
+export function antigravityArgs({ model, prompt, gitCommonDir, peerDir, checkout, shadowDir }) {
   return [
     '--model', model, '--sandbox', '--disable-slash-commands',
-    '--settings', JSON.stringify(antigravitySettings(gitCommonDir, peerDir, checkout)),
+    '--settings', JSON.stringify(antigravitySettings(gitCommonDir, peerDir, checkout, shadowDir)),
     '--output-format', 'stream-json', '-p', prompt,
   ];
 }
@@ -1159,6 +1161,7 @@ function saveDirectExecReview(exit, seatDir, attempt, homeCheckout) {
 // killed, and its exit records that as its spawn error.
 function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd, gitCommonDir,
   homeCheckout = /** @type {string | undefined} */ (undefined),
+  shadowDir = /** @type {string | undefined} */ (undefined),
   deadlineMs = /** @type {number | undefined} */ (undefined),
   expectedDispatch = /** @type {string | undefined} */ (undefined),
   requested = /** @type {ReturnType<typeof seatSettings> | null | undefined} */ (undefined),
@@ -1172,7 +1175,7 @@ function launch({ seat, dir, runtime, settings, outDir, peerDir, promptText, cwd
   const promptOnStdin = runtime === 'codex' || (isWindows && runtime === 'claude');
   const args = direct ? [...direct.flags, 'exec', '-s', 'read-only', '--skip-git-repo-check', '--json', '-o', resultPath,
     '-C', homeCheckout ? '.' : direct.cwd, '-']
-    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, gitCommonDir, peerDir, checkout: homeCheckout })
+    : runtime === 'antigravity' ? antigravityArgs({ model: settings.model, prompt: promptText, gitCommonDir, peerDir, checkout: homeCheckout, shadowDir })
       : runtime === 'claude' ? claudeArgs({ seat, model: settings.model, prompt: promptOnStdin ? undefined : promptText })
         : launchArgs({ ...settings, resultPath });
   const fds = [
@@ -1279,9 +1282,6 @@ export async function main(args = process.argv.slice(2), {
     if (options.shadowLight) {
       if (options.seats !== 'both') throw new UsageError('--shadow-light needs --seats both');
       if (options.claudeFallback) throw new UsageError('--shadow-light cannot run with --claude-fallback');
-      if (configuredSupplemental?.runtime === 'antigravity') {
-        throw new UsageError('--shadow-light cannot run while an Antigravity reviewer-supplemental is configured');
-      }
     }
     /** @type {{ model: string } | null} */
     let claudeFallback = null;
@@ -1388,9 +1388,10 @@ export async function main(args = process.argv.slice(2), {
     const outDir = join(worklog, `${branch}-cross-review`, options.attempt);
     if (existsSync(outDir)) throw new UsageError(`the attempt folder ${outDir} exists: name a new attempt`);
     // The light seat writes only here, so the cross-review attempt's folders, outcomes and receipts stay the Full pair's.
-    const lightOutDir = options.shadowLight ? join(worklog, `${branch}-light-shadow`, options.attempt) : null;
-    if (lightOutDir && existsSync(dirname(lightOutDir))) {
-      throw new UsageError(`the light shadow folder ${dirname(lightOutDir)} exists: a job's Light shadow runs once`);
+    const lightShadowRoot = join(worklog, `${branch}-light-shadow`);
+    const lightOutDir = options.shadowLight ? join(lightShadowRoot, options.attempt) : null;
+    if (lightOutDir && existsSync(lightShadowRoot)) {
+      throw new UsageError(`the light shadow folder ${lightShadowRoot} exists: a job's Light shadow runs once`);
     }
     /** @type {string | null} */
     let claudeFallbackPeerDir = null;
@@ -1445,7 +1446,7 @@ export async function main(args = process.argv.slice(2), {
       requirePhysicalAttemptDirectory(seatDir);
     }
     if (lightOutDir) {
-      for (const path of [dirname(lightOutDir), lightOutDir, join(lightOutDir, 'light')]) {
+      for (const path of [lightShadowRoot, lightOutDir, join(lightOutDir, 'light')]) {
         try {
           mkdirSync(path, { mode: 0o700 });
         } catch (error) {
@@ -1525,7 +1526,7 @@ export async function main(args = process.argv.slice(2), {
       if (entry.dir === 'light') {
         writeFileSync(join(seatOutDir, 'light', 'light.json'), `${JSON.stringify({ runtime: entry.runtime, model: lightPin })}\n`);
       }
-      return { ...entry, outDir: seatOutDir, peerDir, ...prompt, owedExit: undefined, directContext, execContext };
+      return { ...entry, outDir: seatOutDir, peerDir, shadowDir: lightOutDir ?? (existsSync(lightShadowRoot) ? lightShadowRoot : undefined), ...prompt, owedExit: undefined, directContext, execContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
     // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing. A Home review
