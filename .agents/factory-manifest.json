@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "e7ebabd8ea7959b306ec4bf8f05b609e0d538dd894957fd7981de7315cf6ddd2"
+      "sha256": "b8f9021e669ffea97b1f9a1637910da2ede74369ead46c52fe4511843d3e9900"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -975,7 +975,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "e7ebabd8ea7959b306ec4bf8f05b609e0d538dd894957fd7981de7315cf6ddd2"
+      "sha256": "b8f9021e669ffea97b1f9a1637910da2ede74369ead46c52fe4511843d3e9900"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -2131,7 +2131,7 @@
     },
     {
       "path": ".agents/skills/resume/references/typing-an-answer.md",
-      "sha256": "b690cc9299b32457c35bf19812972126de765e0295bd2aecddf0fd1c1f8dba79"
+      "sha256": "242df73ca2cd70634c691170d3fc8eeaa159bd6e727d28201d9d5fe057761ec0"
     },
     {
       "path": ".claude/skills/create-verification-skill/references/feature-map.md",
@@ -2143,7 +2143,7 @@
     },
     {
       "path": ".claude/skills/resume/references/typing-an-answer.md",
-      "sha256": "b690cc9299b32457c35bf19812972126de765e0295bd2aecddf0fd1c1f8dba79"
+      "sha256": "242df73ca2cd70634c691170d3fc8eeaa159bd6e727d28201d9d5fe057761ec0"
     },
     {
       "path": "scripts/lib/repository-shape.mjs",

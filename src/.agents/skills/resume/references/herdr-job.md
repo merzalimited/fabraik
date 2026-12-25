@@ -233,11 +233,11 @@ status on a pushed commit. Every Herdr merge of a body that defers nothing needs
    [Deliver](deliver.md#delivery) says, without its opening verdict recheck, which cannot read an unpushed head.
 2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, or the disclosed lines of a review that defers nothing, is the only cause of `check`, or that the verdict names `settings`. Run `prepare-approval` as **Prepare the approval** in [A Herdr job](owner-answer.md#a-herdr-job) says, and ask that one question only on `ready-to-ask`. Do
    not mark the card or move it to `Awaiting push`, where a restart would pass it by.
-3. On the approving answer, judge again with `node scripts/board.mjs --waits <card> --herdr`, or, with a declared
-   check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, since the bare verdict
-   holds a declared check under `check` even once approved. Where only the other approval is still owed, ask its
+3. On the approving answer or the direction, judge again with `node scripts/board.mjs --waits <card> --herdr`, or,
+   with a declared check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, as the
+   bare verdict holds a declared check under `check` even once approved. Where only the other approval is owed, ask its
    question. Where the verdict clears, on `queue` fetch without rebasing and continue. On `reserved`, reserve, take the
-   final rebase, push it, update the body and judge again. Where that holds because the change is not identical, or a
+   final rebase, push it, update the body and judge again. Where that holds because the change differs, or a
    testing-gaps or settings approval no longer fits, release the reservation and return to step 1.
 4. With a declared check, record its result under `## Evidence` and require `--herdr --before-merge <number>` before
    submitting. Leave every byte from `## Review` down, and each disclosed `Failed:` or `Untested:` line, unchanged.
