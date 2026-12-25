@@ -39,6 +39,12 @@
 //   pin-damaged    what stands in the copy's place is not an intact read-only copy; run it again if another preparation was under way,
 //                  else a person must remove it
 //   pin-failed     no verified copy could be made
+//   clone          the project's clone in the worker's Home is not its own real folder, or fails the check a job's own startup makes of it
+//   destination    the job's folder worktrees/<project>/job-<card> is already there, or a folder above it is a link or no folder
+//   branch         the clone has a branch `job/<card>`, one below it, or one named `job`
+//   npm-scripts    the worker's Claude Code settings do not turn npm install scripts off, or one of those files cannot be read
+//   home-update    the Home's `main` is not at its fetched `origin/main`, or either is missing
+//   clone-update   the same, in the clone
 //   internal       the worker met an unexpected error
 // The other `--project <name>` commands select an enrolled project from that checkout.
 // `cards`, `unfinished` and `start` use that project's board under the home's own Coordinator. `start` refuses while the project's

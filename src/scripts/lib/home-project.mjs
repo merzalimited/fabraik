@@ -34,7 +34,8 @@ export function deliveryOriginSlug(origin) {
 // Job names and their wait timers share this project key.
 export const projectKey = (path) => basename(path).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 16);
 
-// A name `check-enrollment --project` and `check-worker --project` accept: not blank, not an option, and free of control and formatting characters.
+// A name `check-enrollment --project`, `check-worker --project` and `prepare-worker --project` accept: not blank, not an option, and free of control
+// and formatting characters.
 export const checkableProjectName = (name) => name.trim() !== '' && !name.startsWith('-') && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
 
 // A project name quoted on one line for a message, its control and formatting characters escaped.
@@ -56,7 +57,7 @@ function realPath(path) {
 
 // The list as the verify-green hook recognises a home: a regular file under a real `.agents` folder.
 function readList(home, listPath, refuse, parse = projectsFromListBytes) {
-  const agents = join(home, '.agents');
+  const agents = dirname(listPath);
   for (const [path, regular] of [[agents, 'isDirectory'], [listPath, 'isFile']]) {
     let stat;
     try {
@@ -402,14 +403,15 @@ export function homeProject({ home, name, git, gh = ghExec }) {
  * identity needs, the board owner's type, and refuses an owner that is neither a User nor an Organization.
  * `cardKinds(configured, identity)` gives, with no GitHub read, the kinds the project's epics are told by, `{ kinds }`, or
  * `{ unread }`, the refusal where a coordinated project declares none usable, as declaredCardKinds reads them; given the
- * board `identity`, declared types on a board whose owner is not an organization are refused too.
- * @param {{ home: string, name: string, git?: (args: string[]) => string, enrolledOnly?: boolean,
+ * board `identity`, declared types on a board whose owner is not an organization are refused too. The list is read from
+ * `listHome`, the home unless given; a clone's path is under `home` either way.
+ * @param {{ home: string, listHome?: string, name: string, git?: (args: string[]) => string, enrolledOnly?: boolean,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string }} options
  * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity,
  *   cardKinds: (configured: CardKinds, identity?: BoardIdentity) => { kinds: CardKinds, unread?: undefined } | { unread: string, kinds?: undefined } }}
  */
-export function localHomeProject({ home, name, git, enrolledOnly = true, startupOrigin }) {
-  const listPath = join(home, '.agents', 'home-projects.json');
+export function localHomeProject({ home, listHome = home, name, git, enrolledOnly = true, startupOrigin }) {
+  const listPath = join(listHome, '.agents', 'home-projects.json');
   const refuse = (cause) => new Error(`${listPath}: ${cause}`);
   const projects = readList(home, listPath, refuse);
 
