@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "b8f9021e669ffea97b1f9a1637910da2ede74369ead46c52fe4511843d3e9900"
+      "sha256": "e1b71879abee0599d0e4f25da3958f7516dd4c5e7d4d7d6e9adf37d77e88884f"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -975,7 +975,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "b8f9021e669ffea97b1f9a1637910da2ede74369ead46c52fe4511843d3e9900"
+      "sha256": "e1b71879abee0599d0e4f25da3958f7516dd4c5e7d4d7d6e9adf37d77e88884f"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -1857,7 +1857,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
-      "sha256": "6e21b6747eb57345b6c6ee3af5cc8ccd70afe4fb9b42a65516d2fb23226b7c6f"
+      "sha256": "482f68cd230dc0a8f978c027725be19c2f16a2e3314a49c4588e77f8cef013b7"
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
@@ -2050,7 +2050,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "db06db5592706d0c2694e448cfdc2a503bbf821f3e3940048592a4214c5543e0"
+      "sha256": "f74c798d6d2fce2d5f125e7b0ac5206c29eb65341312903d796907c4df1b6d98"
     },
     {
       "path": "scripts/owner-queue.mjs",

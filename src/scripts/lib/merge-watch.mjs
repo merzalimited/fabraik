@@ -176,13 +176,14 @@ async function readJobs(runId, ghExec) {
 // head commit. The no-run clock runs only while a required check is unreported and no counted run on the head commit
 // is unfinished. A new head commit starts both clocks over, and so does `clear`, which a draft pass and a settling pass call.
 // `nextDeadline` is the clock time at which the earlier limit runs out, or undefined while neither clock runs.
-// `hasUnfinishedRun` tells whether the last `check` counted an unfinished run on the head commit.
+// `awaitsFirstJob` tells whether the last `check` that read the jobs counted an unfinished run on the head commit
+// with no job of any such run started. A runner name marks a started job, since a skipped job is completed without one.
 function createStallWatch(pr, ghExec, now) {
   let head;
   let readyAt;
   let noRunSince;
   let queuedSince;
-  let unfinishedRun = false;
+  let awaitingFirstJob = false;
   const start = (nextHead) => {
     head = nextHead;
     readyAt = undefined;
@@ -199,7 +200,6 @@ function createStallWatch(pr, ghExec, now) {
       const unfinished = (await readRuns(head, ghExec))
         .filter((run) => readyAt === null || timeOf(run.created_at) >= readyAt)
         .filter((run) => UNFINISHED_RUN_STATUSES.has(run.status));
-      unfinishedRun = unfinished.length > 0;
       if (buckets.includes('unreported') && unfinished.length === 0) {
         noRunSince ??= time;
         if (time - noRunSince >= NO_RUN_LIMIT_MS) {
@@ -211,6 +211,7 @@ function createStallWatch(pr, ghExec, now) {
       // One read at a time, in the runs' order.
       const jobs = [];
       for (const run of unfinished) jobs.push(...await readJobs(run.id, ghExec));
+      awaitingFirstJob = unfinished.length > 0 && !jobs.some((job) => job.runner_name);
       const waiting = jobs.filter((job) => job.status === 'queued' && (job.runner_name === null || job.runner_name === ''));
       queuedSince = new Map(waiting.map((job) => [job.id, queuedSince.get(job.id) ?? time]));
       const stalled = waiting.find((job) => time - queuedSince.get(job.id) >= QUEUED_JOB_LIMIT_MS);
@@ -221,7 +222,7 @@ function createStallWatch(pr, ghExec, now) {
       }
       return undefined;
     },
-    hasUnfinishedRun: () => unfinishedRun,
+    awaitsFirstJob: () => awaitingFirstJob,
     nextDeadline() {
       const limits = [...queuedSince.values()].map((since) => since + QUEUED_JOB_LIMIT_MS);
       if (noRunSince !== undefined) limits.push(noRunSince + NO_RUN_LIMIT_MS);
@@ -446,7 +447,7 @@ async function waitForChecks({ pr, head, ready, deadline, gitExec, gitEnv, ghExe
         }
       }
       if (stalled !== undefined) return { exitCode: 1, reason: stalled };
-      if (!anyReported && stall.hasUnfinishedRun() && now() >= ready + REPORT_LIMIT_MS) {
+      if (!anyReported && stall.awaitsFirstJob() && now() >= ready + REPORT_LIMIT_MS) {
         return { exitCode: 1, reason: `no required check has reported for ${head} within 10 minutes of Ready` };
       }
       await sleep(Math.max(0, Math.min(WATCH_INTERVAL_MS, deadline - now())));

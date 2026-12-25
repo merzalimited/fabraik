@@ -289,7 +289,7 @@ route it pushes as [Deliver directly to main](deliver-direct.md#deliver-directly
    waited 15 minutes for if it can, then repeat step 2, keeping Ready. On no test run in 10 minutes act as
    **Merge watch results** in [Deliver](deliver.md#delivery) says, a queue job by its own step 3. At a declared
    check's deadline follow [Merge or return to draft](merge-on-evidence.md#merge-or-return-to-draft). Hold on no
-   report 10 minutes after Ready, any other result or none.
+   job started 10 minutes after Ready, another result or none.
 4. Revalidate the head, base, `Reviewed commit:` line, published review, saved decision, the scope of any recorded
    skip, the verdict and absence of queue and auto-merge. For a declared check, require the
    [merge verdict](merge-on-evidence.md#merge-or-return-to-draft). Run the standalone
