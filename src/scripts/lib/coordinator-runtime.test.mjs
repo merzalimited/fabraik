@@ -1168,13 +1168,14 @@ test('307 a coordinator start refuses a card whose live Codex job Herdr shows wi
   assert.match(codex.lines.join('\n'), /^Card 5 not started: .*\bt71\b.* is still running a program for it/);
   assert.deepEqual(codex.calls.filter(([kind]) => ['kill', 'run'].includes(kind)), [], 'a refused start kills and runs nothing');
 
-  // Any other live record with no foreground stays unreadable.
+  // Any other job Herdr shows with no foreground is refused by name.
   const hand = jobFixture({ spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)], pages: READY_BOARD() });
   hand.addJob('t70', 5, 'claude');
   delete hand.details.t70.foreground;
   assert.equal(await hand.start(5), 1, hand.lines.join('\n'));
-  assert.match(hand.lines.join('\n'), /^Card 5 not started: .*\bt70\b.*unreadable reply/);
   assert.deepEqual(hand.calls.filter(([kind]) => ['kill', 'run'].includes(kind)), [], 'a refused start kills and runs nothing');
+  assert.equal(hand.lines.at(-1),
+    'Card 5 not started: terminal t70 is live but Herdr does not show its process; hc get t70 --json shows its record');
 });
 
 // new behaviour

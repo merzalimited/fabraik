@@ -988,6 +988,25 @@ test('new behaviour: observeClaims reports a kept job terminal holding only its 
   assert.deepEqual(await world.run(), checked({ running: null }, CLAIMED_AT, 'no job worktree here'));
 });
 
+// new behaviour: card #513. Oracle: herdr-stale-claim.md, where a live record that lacks its foreground counts as running.
+test('513 observeClaims reads a live job terminal Herdr shows with no foreground as running', async () => {
+  const outcomes = {};
+  for (const [scene, recordAt] of /** @type {[string, (root: string) => object][]} */ ([
+    ['a launch form with a null foreground', (root) => ({ ...jobRecord('t5', root, 'claude'), foreground: null })],
+    ['a kept shell with no foreground key', (root) => {
+      const { foreground, ...record } = jobRecord('t5', root, 'bash');
+      return record;
+    }],
+  ])) {
+    const world = observing();
+    world.terminals.push(jobTerminal('t5', world.root));
+    world.records.t5 = recordAt(world.root);
+    outcomes[scene] = await world.run();
+  }
+  const running = checked({ running: 't5' }, CLAIMED_AT, 'no job worktree here');
+  assert.deepEqual(outcomes, { 'a launch form with a null foreground': running, 'a kept shell with no foreground key': running });
+});
+
 test('new behaviour: observeClaims ignores a labelled job terminal launched from another folder', async () => {
   const world = observing();
   const elsewhere = join(observeScratch, 'another-repository');

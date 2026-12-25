@@ -866,6 +866,41 @@ test('ANTI-REGRESSION: a coordinator start whose running places or cap cannot be
   }
 });
 
+// The line of a start of card 5 refused at the live terminal `address`, whose process Herdr does not show.
+const hiddenJobLine = (address) => `Card 5 not started: terminal ${address} is live but Herdr does not show its process; hc get ${address} --json shows its record`;
+
+// new behaviour: card #513. Oracle: its criterion that a terminal whose process Herdr does not show is named with its cause.
+// In process: seven starts on one repository.
+test('513 a coordinator start names a job Herdr shows with no foreground and starts nothing: any job of this machine under a cap, a job of its own space with the cap off', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const otherSpace = { 'fabraik.space': 'spother' };
+  const overloaded = { 'fabraik.stopped': 'overload' };
+  const capOff = { cap: () => 'off' };
+  const outcomes = {};
+  const expected = {};
+  for (const { scene, card = 11, status = 'working', labels = {}, options = {}, arrange = () => {} } of
+    /** @type {{ scene: string, card?: number, status?: string, labels?: Record<string, string>, options?: object, arrange?: (record: Record<string, any>) => void }[]} */ ([ // any because it is a fixture's Herdr record
+      { scene: 'under the cap, another card in another space', labels: otherSpace },
+      { scene: 'under the cap, this card blocked in another space', card: 5, status: 'blocked', labels: otherSpace },
+      { scene: 'under the cap, this card stopped in this space', card: 5, status: 'done', labels: overloaded },
+      { scene: 'under the cap, a labelled Codex job outside the launch form', labels: { 'fabraik.runtime': 'codex' },
+        arrange: (record) => Object.assign(record, { argv: ['codex'], status: { app: 'codex', state: 'working' } }) },
+      { scene: 'cap off, another card in this space', options: capOff },
+      { scene: 'cap off, this card stopped in this space', card: 5, status: 'done', labels: overloaded, options: capOff },
+      { scene: 'cap off, a job of this space with no card label', options: capOff, arrange: (record) => delete record.labels['fabraik.card'] },
+    ])) {
+    const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
+    job.addJob('t11', card, 'claude', status, labels);
+    delete job.details.t11.foreground;
+    arrange(job.details.t11);
+    const code = await job.start(5, options);
+    outcomes[scene] = { code, effects: job.calls.filter(([kind]) => ['run', 'kill'].includes(kind)), last: job.lines.at(-1) };
+    expected[scene] = { code: 1, effects: [], last: hiddenJobLine('t11') };
+  }
+  assert.deepEqual(outcomes, expected);
+});
+
 // The exact `hc run` that resumes card `card`'s kept session in its tab `tab`, under the recorded session and run start, from
 // the real repository `root` under the workflow version `commit`.
 const resumeRunArgs = (card, tab, root, commit) => ['run', '--bg', '--keep', '--parent', 't0', '--outlive-parent', '--name', `fabraik-job-${card}`, '--cwd', root,
@@ -1497,6 +1532,32 @@ test('1127 refuses conflicting stopped job runtime evidence', async (t) => {
     if (label) record.labels['fabraik.runtime'] = label;
     await assertStoppedRuntimeChoice(job, purpose, requested ? { git, runtimeOverride: requested } : { git }, continued);
   }
+
+  // Herdr stops showing the job's foreground after the last read under the cap lock, so only the runtime recheck meets it.
+  const { job, record } = stoppedRuntimeFixture(root, 'codex');
+  record.argv = launch.codex;
+  record.foreground.argv = [codexExecutable, '--no-daemon'];
+  record.status.app = 'codex';
+  record.labels['fabraik.runtime'] = 'codex';
+  let coordinatorRead = false;
+  let jobReads = 0;
+  const hc = async (args) => {
+    const reply = await job.hc(args);
+    const [verb, address] = args;
+    if (verb !== 'get') return reply;
+    if (address === 't0') coordinatorRead = true;
+    else if (address === 't15' && coordinatorRead) {
+      jobReads += 1;
+      if (jobReads === 2) delete job.details.t15.foreground;
+    }
+    return reply;
+  };
+  const lost = 'the foreground is lost before the runtime recheck';
+  assert.equal(await job.start(5, { git, runtimeOverride: 'codex', hc }), 1, job.lines.join('\n'));
+  assertStartReadsOnly(job, lost);
+  assert.equal(job.details.t15.labels['fabraik.stopped'], 'overload', lost);
+  assert.equal(jobReads - 2, 1, 'only the runtime recheck reads the record without its foreground');
+  assert.equal(job.lines.at(-1), hiddenJobLine('t15'));
 });
 
 // new behaviour
