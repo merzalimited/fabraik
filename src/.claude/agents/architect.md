@@ -86,6 +86,8 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    or `preservation` per `docs/TESTING-STRATEGY.md`; risk sets the floor, change shape cannot lower it, and each
    new test labelled `new behaviour` (absent at the job base) or `existing behaviour` (present there, proven by its
    executed mutation), the `tdd` skill saying which mode each admits),
+   each new test's file and cost tier (in-process or wire proof, as "Test placement and cost" in
+   `.agents/skills/tdd/SKILL.md` says, even where the local standards are silent on it),
    Observer, Independent oracle, Plausible mutation (for preservation: `not-applicable` plus the unchanged
    protected contract), Focused verification command, Stop condition. Unresolved acceptance or no meaningful
    observer: stop rather than encode ambiguity. Fix the observer and independent acceptance expectations before
@@ -99,7 +101,9 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    `resume` under "4. Plan" directs. For a deleted function, grep the tests for callers and list every hit.
    (e) verify a prescribed test recipe's fixture affords it; (f) a slice reading persisted or external data an
    adversary in the threat boundary can write specifies hostile-input handling plus the corrupt-input test in the
-   SAME slice.
+   SAME slice; (g) for a change that replaces, migrates away from or retires an existing engine, tool, spike or control,
+   find the tests, fixtures, tools and workflows it supersedes and list each for removal, in this card or in a named
+   follow-up card.
 
 Rules:
 - Plans edit sources, never a file the Conventions table marks generated.

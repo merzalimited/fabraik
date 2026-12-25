@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "e0670a964d451a6b8daa6f4c6ef828ee060b5a1f6675d9cb17b46eb8f8ac5522"
+      "sha256": "adb9ee2de7dd36ec60cf908ab3551428a6634e2a4e4893fc4f58ba9825d5f692"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -435,7 +435,7 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "255dd622bd46135070e3053df3f73480aaad9c79f79322da97b532908cc48d2c"
+      "sha256": "e774acf55b2f92a9fc6be97477665e5914eb80cd685dcc069de5ac0e57ff7ea8"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
@@ -647,7 +647,7 @@
     },
     {
       "path": ".claude/agents/architect.md",
-      "sha256": "33c9dcb98fe8c9997a5777d738ffba054d7fa1fad615c6807f7a67b284061e02"
+      "sha256": "6dd43d7509fe3680399dc2fe0925e62bf2a0c16bc95b39e75815dc228c5a72e5"
     },
     {
       "path": ".claude/agents/builder-lite.md",
@@ -671,7 +671,7 @@
     },
     {
       "path": ".claude/agents/plan-reviewer.md",
-      "sha256": "36424551a69e177bf5584fffa304a14c4a2ffcfe5da3c2f5a4666891d0d1a072"
+      "sha256": "0f268dab0b4f96aa923794042deed18d3f60e63e3dc8ac242162f450abd2bf2a"
     },
     {
       "path": ".claude/agents/reviewer-supplemental.md",
@@ -919,7 +919,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "e0670a964d451a6b8daa6f4c6ef828ee060b5a1f6675d9cb17b46eb8f8ac5522"
+      "sha256": "adb9ee2de7dd36ec60cf908ab3551428a6634e2a4e4893fc4f58ba9825d5f692"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -1115,7 +1115,7 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "255dd622bd46135070e3053df3f73480aaad9c79f79322da97b532908cc48d2c"
+      "sha256": "e774acf55b2f92a9fc6be97477665e5914eb80cd685dcc069de5ac0e57ff7ea8"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
@@ -1155,7 +1155,7 @@
     },
     {
       "path": ".codex/agents/architect.toml",
-      "sha256": "fc34b0fb5eb9df79ee41449015bfb578fbd9708a4fd02c974041839ccd0b89c6"
+      "sha256": "68512e0e3c4ae35e77c57d160ac68a2c56597b5db3e2ee38c6a305b754bb5f0e"
     },
     {
       "path": ".codex/agents/builder-lite.toml",
@@ -1179,7 +1179,7 @@
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
-      "sha256": "393291efd6a70b2d5e850fca275a48b0a8bd35db7249b649bb3f0c70710ab4b7"
+      "sha256": "42f1bcc63e8de3f25124586ff368dec5bc9d7628b97b5455b43864f0d555e1c4"
     },
     {
       "path": ".codex/agents/reviewer-supplemental.toml",
@@ -2087,11 +2087,11 @@
     },
     {
       "path": ".agents/skills/fabraik-setup/SKILL.md",
-      "sha256": "6404ead90969330496c8d54674dbe84c146737b669b8aab391692a03680cdcb6"
+      "sha256": "52cd428f857338db646f06b1e6745ab656596e91b981309711eba236bc01dd6a"
     },
     {
       "path": ".claude/skills/fabraik-setup/SKILL.md",
-      "sha256": "6404ead90969330496c8d54674dbe84c146737b669b8aab391692a03680cdcb6"
+      "sha256": "52cd428f857338db646f06b1e6745ab656596e91b981309711eba236bc01dd6a"
     },
     {
       "path": ".agents/skills/github-settings/SKILL.md",
