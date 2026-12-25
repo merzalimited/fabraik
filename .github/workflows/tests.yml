@@ -1,10 +1,10 @@
 # The required `test` check covers ready pull requests and synthetic merge groups. Both check the
 # proposed merge result so the required check catches failures introduced by combining changes.
 # When `reach` reports `suites=inert`, every shard is skipped and only `docs_check` runs; on
-# `suites=notes`, a change made only of Markdown release notes, `docs_check` also trial-builds them; when main
-# moved after the tested merge was built, every suite runs and `docs_check` runs beside them, trial build included;
-# otherwise Windows is skipped only on a pull request whose base is main and whose every changed path is on
-# the `reach` skip list; a merge group always runs Windows.
+# `suites=notes`, a change made only of Markdown release notes, `docs_check` also trial-builds them. On
+# `suites=full`, `docs_check` runs beside the shards, trial build included, only where main moved after the
+# tested merge was built, and Windows is skipped only on a pull request whose base is main and whose every
+# changed path is on the `reach` skip list; a merge group always runs Windows.
 #
 # A draft runs only the two-second gate job under its control name (see `test` below), so
 # marking the pull request ready (or pushing to a ready pull request) is what starts the suite;
@@ -526,9 +526,9 @@ jobs:
           done < "$work/paths"
 
   # Branch protection requires the stable `test` check. On `suites=inert` or `suites=notes` it passes
-  # only when reach and `docs_check` succeeded and all eight shards were skipped; on `suites=full` with a
-  # `notes_base`, `docs_check` must have succeeded too; otherwise it passes only when
-  # reach, both quality shards and both Linux and both macOS installed shards succeeded, and the two
+  # only when reach and `docs_check` succeeded and all eight shards were skipped; otherwise it passes only when
+  # `docs_check` succeeded where `reach` names a `notes_base`, and reach, both quality shards and both Linux and
+  # both macOS installed shards succeeded, and the two
   # Windows shards either both succeeded with `reach` saying Windows was reached or, on a pull
   # request only, were both skipped with `reach` saying it was not; a merge group on `suites=full`
   # always requires Windows. Windows shard 2/2's hook step runs exactly when `reach` says the change
