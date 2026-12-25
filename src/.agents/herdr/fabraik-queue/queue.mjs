@@ -3835,7 +3835,7 @@ const ledgerText = (text) => (AUTHORIZATION_HEADER.test(text) ? 'withheld: it lo
 
 // Whether `pull` holds every field the ledger reads from it, a merged one its time and its commit or null.
 const isChange = (pull) => isObject(pull) && typeof pull.isCrossRepository === 'boolean' && isString(pull.url) && CHANGE_URL.test(pull.url)
-  && Object.hasOwn(CHANGE_STATES, pull.state)
+  && isString(pull.state) && Object.hasOwn(CHANGE_STATES, pull.state)
   && (pull.state !== 'MERGED' || (isString(pull.mergedAt) && MERGE_TIME.test(pull.mergedAt)
     && (pull.mergeCommit === null || (isString(pull.mergeCommit?.oid) && COMMIT_OPERAND.test(pull.mergeCommit.oid)))));
 
