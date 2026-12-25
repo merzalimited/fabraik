@@ -205,10 +205,12 @@
 // by a crashed command and is removed.
 //
 // The Chief delegation window is the record `<home>/fabraik-queue/delegation.json` and the append-only audit
-// `delegation-audit.jsonl` beside it. A record that is linked, oversized, malformed or in a linked folder reads as off,
+// `delegation-audit.jsonl` beside it. A record that is linked, oversized or malformed reads as off,
 // and the command fails naming its cause. `on` appends `opened` before it writes the record, and `off` writes the record
 // off before it appends `closed`, so no window is ever on without its audit line. Linux only: the window binds to the
-// Chief process through /proc, so elsewhere `on` refuses and delegation stays off.
+// Chief process through /proc, so elsewhere `on` refuses and delegation stays off. Every `delegate` command, and a Chief
+// `answer-menu`, refuses a home inside a Git checkout, or without an installed queue panel, writing nothing, so a refused
+// `off` leaves its window as it was. A `.git` folder with no `HEAD` is no checkout.
 //
 // `answer-menu` relays a Chief answer, `"by": "chief"` with the open window's id and Chief's rationale, only to a Class-B
 // checkpoint (`checkpointQuestions`) and only from inside the window's own Chief process. Under the write lock it rechecks
@@ -3213,14 +3215,27 @@ export function answerMenu({ home, terminal, askId, payload, covers, shown, call
   readProcess: processOf = readProcess, now = Date.now, seams = {} }) {
   const folder = menuFolder(home, terminal, askId);
   const refuse = (why) => new Error(`${terminal}/${askId}: ${why}`);
-  let ask = waitingAsk(home, terminal, askId);
-  if (Buffer.byteLength(payload) > MENU_ANSWER_MAX) throw refuse(`the answer is over ${MENU_ANSWER_MAX} bytes`);
+  const oversized = Buffer.byteLength(payload) > MENU_ANSWER_MAX;
   let record;
-  try {
-    record = JSON.parse(payload);
-  } catch (error) {
-    throw refuse(`the answer is not JSON: ${/** @type {NodeJS.ErrnoException} */ (error).message}`);
+  let unparsed;
+  if (!oversized) {
+    try {
+      record = JSON.parse(payload);
+    } catch (error) {
+      unparsed = error;
+    }
   }
+  // Before the ask lookup, so a Chief answer to a wrong folder is refused as that and not as a missing ask.
+  if (record?.by === 'chief') {
+    try {
+      requireQueueHome(home);
+    } catch (error) {
+      throw refuse(/** @type {NodeJS.ErrnoException} */ (error).message);
+    }
+  }
+  let ask = waitingAsk(home, terminal, askId);
+  if (oversized) throw refuse(`the answer is over ${MENU_ANSWER_MAX} bytes`);
+  if (unparsed) throw refuse(`the answer is not JSON: ${/** @type {NodeJS.ErrnoException} */ (unparsed).message}`);
   if (isHeldMenu(ask)) {
     const live = checkCurrentHeldMenu(ask);
     // The native read can overlap a new ask or a waiter ending, so admit only the still-current record.
@@ -3284,6 +3299,7 @@ const DELEGATION_KEYS = ['format', 'window', 'state', 'chief', 'openedAt', 'unti
 const CHIEF_KEYS = ['address', 'createdMs', 'pid', 'start'];
 const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 const NEEDS_LINUX = 'Chief delegation needs Linux, where the Chief process can be proved; delegation stays off';
+const NOT_A_QUEUE_HOME_ADVICE = 'Chief delegation takes the Herdr app config directory, ${HERDR_APP_HOME:-$HOME/.config/herdr-app}, with the queue panel installed and outside any Git checkout, never a Fabraik Home checkout. Nothing was written, and a window already open here was not closed';
 // Mirrors INTERACTIVE_SHELLS in scripts/lib/herdr-roster.mjs; queue.mjs is standalone. A shell in the foreground means no
 // runtime is running in the terminal.
 const INTERACTIVE_SHELLS = new Set(['bash', 'dash', 'fish', 'ksh', 'sh', 'zsh']);
@@ -3397,15 +3413,50 @@ function provenChief(address) {
   return { address, createdMs, pid: foreground.pid, start };
 }
 
-// The paths of the delegation record and audit, refusing a queue folder that is a link or a file.
-function delegationPaths(home) {
+// The first folder, from `path` up to the root, that holds a `.git` git would read, or undefined. Git reads a `.git`
+// folder without `HEAD` as no repository; one that cannot be looked into throws, so it is refused rather than guessed.
+function gitCheckoutAbove(path) {
+  let folder = resolve(path);
+  for (;;) {
+    const marker = join(folder, '.git');
+    const stats = lstatSync(marker, { throwIfNoEntry: false });
+    if (stats !== undefined && (!stats.isDirectory() || lstatSync(join(marker, 'HEAD'), { throwIfNoEntry: false }) !== undefined)) return folder;
+    if (dirname(folder) === folder) return undefined;
+    folder = dirname(folder);
+  }
+}
+
+// Refuses a `home` inside a Git checkout or without an installed queue panel: a window opened there is one no panel reads.
+// A refusal quotes only paths, never a caught error or the machine record's problem, which may repeat a credential.
+function requireQueueHome(home) {
+  const refuse = (fault) => new Error(`${home} ${fault}. ${NOT_A_QUEUE_HOME_ADVICE}`);
+  let checkout;
+  try {
+    // The supplied path and its real one, so a link into or out of a checkout is refused.
+    checkout = gitCheckoutAbove(home) ?? gitCheckoutAbove(pathIdentity(home));
+  } catch {
+    throw refuse('is not a folder that can be checked for a Git checkout');
+  }
+  if (checkout !== undefined) throw refuse(`is inside a Git checkout: ${checkout} holds .git`);
   const paths = statePaths(home);
   try {
     requireRealFolder(paths.folder);
-  } catch (error) {
-    throw new Error(delegationUnread(/** @type {NodeJS.ErrnoException} */ (error).message));
+  } catch {
+    throw refuse('has a fabraik-queue that is not a real folder');
   }
-  return paths;
+  let tag;
+  try {
+    if (statSync(join(home, 'mods', 'fabraik-queue'), { throwIfNoEntry: false })?.isDirectory()) ({ tag } = readRecord(paths, home));
+  } catch {
+    // A panel that cannot be read is not an installed one, and `tag` stays unset.
+  }
+  if (!tag) throw refuse('has no installed queue panel: its mods/fabraik-queue folder is missing, or its fabraik-queue/machine.json is missing or damaged');
+}
+
+// The paths of the delegation record and audit, refusing a home that `requireQueueHome` refuses.
+function delegationPaths(home) {
+  requireQueueHome(home);
+  return statePaths(home);
 }
 
 // The delegation record: undefined where none was ever written, or throws why it cannot be read, which reads as off.
@@ -3670,7 +3721,7 @@ function requireWithinCap(lines, window, ask, ordinary) {
 function relayChief({ home, folder, ask, record, caller, readTerminal, processOf, now, seams }) {
   const { beforeLock = () => {}, beforeAppend = () => {}, beforeLink = () => {} } = seams;
   const verdict = chiefCheckpoint(ask, record);
-  const paths = delegationPaths(home);
+  const paths = statePaths(home);
   proveChiefCaller(openWindow(readDelegation(paths.delegation), record, now).chief, caller, readTerminal, processOf);
   beforeLock();
   requireRealFolder(paths.folder);
@@ -3724,6 +3775,7 @@ function closeWindow(paths, record) {
 
 // Opens a window for the Chief process in `terminal` until `end`; a window already open is closed first.
 function delegateOn({ home, terminal, end }) {
+  const paths = delegationPaths(home);
   if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
   const until = ISO_WITH_OFFSET.test(end) ? Date.parse(end) : NaN;
   if (Number.isNaN(until)) throw new Error(`the window's end ${end} is not an ISO 8601 time with an offset, such as 2026-12-15T07:00:00+00:00`);
@@ -3731,13 +3783,6 @@ function delegateOn({ home, terminal, end }) {
   if (until <= now) throw new Error(`the window's end ${isoTime(until)} is not in the future`);
   if (until - now > DELEGATION_WINDOW_MAX_MS) throw new Error(`the window's end ${isoTime(until)} is more than 24 hours ahead`);
   const chief = provenChief(terminal);
-  // A Herdr home whose queue never ran has no queue folder yet; the window makes it, then proves it real.
-  try {
-    mkdirSync(statePaths(home).folder);
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
-  }
-  const paths = delegationPaths(home);
   return withWriteLock(paths.lock, () => {
     const current = readDelegation(paths.delegation);
     if (current?.state === 'on') closeWindow(paths, current);
@@ -3757,8 +3802,6 @@ function delegateOn({ home, terminal, end }) {
 /** Turns Chief's delegation window off under the write lock, printing the window and when it closed. */
 export function delegateOff({ home }) {
   const paths = delegationPaths(home);
-  // A home with no queue folder never had a window, nor a lock to take.
-  if (lstatSync(paths.folder, { throwIfNoEntry: false }) === undefined) return JSON.stringify(delegationStatus(undefined));
   return withWriteLock(paths.lock, () => {
     const record = readDelegation(paths.delegation);
     if (record === undefined) return JSON.stringify(delegationStatus(record));
@@ -3773,8 +3816,8 @@ export function delegateOff({ home }) {
 // cap in the window, as the audit reads, the window read again once the lock is held; it throws why not, so a Class-A ask, a closed window, a replaced Chief, a window the
 // audit never opened, a job at its cap or a lock held past its wait forwards nothing.
 function delegateCheck({ home, terminal }) {
-  if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
   const paths = delegationPaths(home);
+  if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
   const current = readDelegation(paths.delegation);
   const { window, chief } = openWindow(current, { window: current?.window }, Date.now);
   const chiefTerminal = liveChiefTerminal(chief, hcTerminal);
