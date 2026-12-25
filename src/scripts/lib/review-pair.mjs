@@ -102,8 +102,8 @@ const shellQuoted = (path) => `'${path.replaceAll("'", "'\\''")}'`;
  * Session-only permission policy for Antigravity reviews: allows read-only git inspection commands and a read-only
  * mount of the git common directory, which sandboxed git needs in a linked worktree, and denies file-write/edit
  * tools, external URL/MCP actuation and file reads of the peer folder and, with `shadowDir`, of the Light shadow's
- * attempt folder. With `checkout`, a Home review's project worktree, each read is allowed only as
- * `git -C <checkout>`, its content reads with external diff and text conversion off.
+ * folder: this run's attempt folder, or the job's saved shadow root. With `checkout`, a Home review's project
+ * worktree, each read is allowed only as `git -C <checkout>`, its content reads with external diff and text conversion off.
  * Known limit: sandboxed shell commands still have workspace access; this policy bounds Antigravity's
  * direct file/MCP/URL tools and unsandboxed command allowlist.
  * @param {string} gitCommonDir
@@ -1388,9 +1388,10 @@ export async function main(args = process.argv.slice(2), {
     const outDir = join(worklog, `${branch}-cross-review`, options.attempt);
     if (existsSync(outDir)) throw new UsageError(`the attempt folder ${outDir} exists: name a new attempt`);
     // The light seat writes only here, so the cross-review attempt's folders, outcomes and receipts stay the Full pair's.
-    const lightOutDir = options.shadowLight ? join(worklog, `${branch}-light-shadow`, options.attempt) : null;
-    if (lightOutDir && existsSync(dirname(lightOutDir))) {
-      throw new UsageError(`the light shadow folder ${dirname(lightOutDir)} exists: a job's Light shadow runs once`);
+    const lightShadowRoot = join(worklog, `${branch}-light-shadow`);
+    const lightOutDir = options.shadowLight ? join(lightShadowRoot, options.attempt) : null;
+    if (lightOutDir && existsSync(lightShadowRoot)) {
+      throw new UsageError(`the light shadow folder ${lightShadowRoot} exists: a job's Light shadow runs once`);
     }
     /** @type {string | null} */
     let claudeFallbackPeerDir = null;
@@ -1445,7 +1446,7 @@ export async function main(args = process.argv.slice(2), {
       requirePhysicalAttemptDirectory(seatDir);
     }
     if (lightOutDir) {
-      for (const path of [dirname(lightOutDir), lightOutDir, join(lightOutDir, 'light')]) {
+      for (const path of [lightShadowRoot, lightOutDir, join(lightOutDir, 'light')]) {
         try {
           mkdirSync(path, { mode: 0o700 });
         } catch (error) {
@@ -1525,7 +1526,7 @@ export async function main(args = process.argv.slice(2), {
       if (entry.dir === 'light') {
         writeFileSync(join(seatOutDir, 'light', 'light.json'), `${JSON.stringify({ runtime: entry.runtime, model: lightPin })}\n`);
       }
-      return { ...entry, outDir: seatOutDir, peerDir, shadowDir: lightOutDir ?? undefined, ...prompt, owedExit: undefined, directContext, execContext };
+      return { ...entry, outDir: seatOutDir, peerDir, shadowDir: lightOutDir ?? (existsSync(lightShadowRoot) ? lightShadowRoot : undefined), ...prompt, owedExit: undefined, directContext, execContext };
     });
     if (supplementalFallback) output.log(supplementalFallback);
     // The job's review begins with its first seat launch, so a run whose every seat is owed records nothing. A Home review
