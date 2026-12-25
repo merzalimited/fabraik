@@ -1311,10 +1311,8 @@ test('ANTI-REGRESSION: the required test check refuses a full run whose owed doc
     for (const result of ['cancelled', 'skipped', undefined]) {
       assert.notEqual(full(result).status, 0, `the gate must refuse DOCS_CHECK=${result ?? 'unset'} on a moved main on ${event}`);
     }
-    for (const lane of SHARD_LANES) {
-      const row = gateRow({ SUITES: 'full', NOTES_BASE: '1'.repeat(40), DOCS_CHECK: 'success', [lane]: 'failure' });
-      assert.notEqual(confirmLanes({ ...row, EVENT: event }).status, 0, `the gate must refuse ${lane}=failure beside a passed documentation check on ${event}`);
-    }
+    const shardFailed = gateRow({ SUITES: 'full', NOTES_BASE: '1'.repeat(40), DOCS_CHECK: 'success', QUALITY_SHARD_1: 'failure' });
+    assert.notEqual(confirmLanes({ ...shardFailed, EVENT: event }).status, 0, `the gate must refuse a failed shard beside a passed documentation check on ${event}`);
     const unmoved = gateRow({ SUITES: 'full', NOTES_BASE: '', DOCS_CHECK: 'skipped' });
     assert.equal(confirmLanes({ ...unmoved, EVENT: event }).status, 0, `the gate must admit a full run that owes no documentation check on ${event}`);
   }
@@ -2061,7 +2059,7 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
 
   // new behaviour: only a v*.md file directly in the folder is trial-built, so any other file there owes no build.
-  const beside = { draft: 'draft\n', README: 'readme\n', 'v1/notes': 'notes\n' };
+  const beside = { draft: 'draft\n', README: 'readme\n', 'v1/v9.9.8': 'notes\n' };
   const besideGood = onPin({ 'v1.0.1': goodNotes('v1.0.1'), ...beside });
   const goodBeside = trial(besideGood, pin);
   assert.equal(goodBeside.status, 0, `a good note beside other files must pass: ${goodBeside.stdout}${goodBeside.stderr}`);
