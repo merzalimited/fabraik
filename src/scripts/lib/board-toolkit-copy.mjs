@@ -70,6 +70,8 @@ export const TOOLKIT_LIB = [
   'pre-approved-run.mjs',
   // The home's resolver for the board of a project the home lists, behind --project.
   'home-project.mjs',
+  // The claim's guard for a claim on a worker.
+  'worker-home.mjs',
 ];
 
 // Not part of the toolkit an adopter ships: a test helper, copied only so it builds fixtures

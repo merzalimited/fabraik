@@ -1517,7 +1517,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "42ffd43b28a8f931391604395e9505199add1c172ac6f21ced41da2a693d517a"
+      "sha256": "8c136f833b86aec2a76534bd97a13e1ee30bcd2fd1a4ad4f8ea20acca8d74b28"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1557,7 +1557,7 @@
     },
     {
       "path": "scripts/lib/board-toolkit-copy.mjs",
-      "sha256": "e502bd148e92f5b7d425de4fb766734cffbd413c68938d7f82b292996c70cce8"
+      "sha256": "4554a6d4b6cddb84529e4abaada64ef19f1ec97a0bbd2f074098bcd6592f89b1"
     },
     {
       "path": "scripts/lib/board.mjs",
@@ -2022,6 +2022,10 @@
     {
       "path": "scripts/lib/verify-green.test.mjs",
       "sha256": "fc4a963fcddca4c4a4a18deb9edcc6c5403ad022c885df221e3de1245c933afc"
+    },
+    {
+      "path": "scripts/lib/worker-home.mjs",
+      "sha256": "75da9462e838636a1bd9f26e14a9cbd73feae4725385b69b5f8c73fd55ab691b"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",
