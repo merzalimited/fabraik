@@ -788,7 +788,7 @@ test('settings state: turning autoReviewFallback on is tier 3 and off is tier 2'
   assert.deepEqual(settingsChangeTiers(settingsText({ autoReviewFallback: true }), settingsText({ autoReviewFallback: false })), [{ key: 'autoReviewFallback', tier: 2, direction: 'tighten' }]);
 });
 
-// new behaviour: card #609. Oracle: the rules docs/INSTALL-WORKFLOW.md gives for lead.json under "Place projects on worker
+// new behaviour: card #609. Oracle: the rules the install manual gives for lead.json under "Place projects on worker
 // machines", in the words of fleetOf's refusals, each written out here after the file's path. In process: one lead file,
 // rewritten for each row.
 test('609 settings state: readLead names the setting to fix for each misconfigured fleet', () => {
