@@ -3,7 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync,
+  rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
@@ -121,13 +122,6 @@ test("ANTI-REGRESSION: Chief delegation is off until the owner opens a window bo
     'a linked record': () => { rmSync(recordFile); symlinkSync(elsewhere, recordFile); },
     // Over a mebibyte, the most the queue reads of any menu file.
     'an oversized record': () => { rmSync(recordFile); writeFileSync(recordFile, JSON.stringify(onRecord) + ' '.repeat(1024 * 1024)); },
-    'a linked folder': () => {
-      const real = join(home, 'queue-real');
-      mkdirSync(real);
-      writeFileSync(join(real, 'delegation.json'), JSON.stringify(onRecord));
-      rmSync(state, { recursive: true });
-      symlinkSync(real, state);
-    },
   };
   for (const [name, make] of Object.entries(corrupt)) {
     make();
@@ -2559,4 +2553,184 @@ test("a working session's undelivered question waits under Needs you with its Di
   assert.ok(strings(card).some((line) => line.startsWith('Not delivered: the job did not read it.')), 'and says why');
   assert.ok(!strings(tree).includes('Running'), 'it is not drawn again under Running');
   await host.panel.close();
+});
+
+// --- Chief delegation: the wrong home ---
+//
+// Expectations from card #556's first acceptance criterion and its plan's frozen messages: every delegation command and
+// Chief's answer refuse a home inside a Git checkout, or with no installed queue panel, writing nothing.
+
+const WRONG_HOME_ADVICE = 'Chief delegation takes the Herdr app config directory, ${HERDR_APP_HOME:-$HOME/.config/herdr-app}, '
+  + 'with the queue panel installed and outside any Git checkout, never a Fabraik Home checkout. Nothing was written, and a '
+  + 'window already open here was not closed';
+const homeRefusal = (home, fault) => `${home} ${fault}. ${WRONG_HOME_ADVICE}`;
+const insideCheckout = (folder) => `is inside a Git checkout: ${folder} holds .git`;
+const UNCHECKABLE = 'is not a folder that can be checked for a Git checkout';
+const NOT_A_REAL_QUEUE_FOLDER = 'has a fabraik-queue that is not a real folder';
+const NO_PANEL = 'has no installed queue panel: its mods/fabraik-queue folder is missing, or its fabraik-queue/machine.json is '
+  + 'missing or damaged';
+
+const realFolder = (t) => realpathSync.native(temporaryFolder(t, 'herdr-wrong-home-'));
+function realRepository(t) {
+  const folder = realFolder(t);
+  approvalGit(folder, 'init', '-q');
+  return folder;
+}
+
+// Every path under `folder` with what it is: a folder, a link's target or a file's bytes.
+const bytesUnder = (folder) => Object.fromEntries(readdirSync(folder, { recursive: true, encoding: 'utf8' }).map((name) => {
+  const path = join(folder, name);
+  const stats = lstatSync(path);
+  if (stats.isSymbolicLink()) return [name, { link: readlinkSync(path) }];
+  return [name, stats.isDirectory() ? 'folder' : { file: readFileSync(path, 'base64') }];
+}));
+
+// A command that takes the queue's write lock deletes a stale one, so a sentinel still there shows none was taken.
+function plantStaleLock(state) {
+  const lock = join(state, 'write.lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, 'sentinel'), 'held\n');
+  // Set after the sentinel is written, which would otherwise renew the folder's age.
+  const stale = new Date(Date.now() - 2 * 60_000);
+  utimesSync(lock, stale, stale);
+}
+
+// Installs a release in `home`, with Chief's window open and a stale write lock.
+function installOpenHome(home) {
+  installRelease(home, [A]);
+  openChiefWindow(join(home, 'fabraik-queue'));
+  plantStaleLock(join(home, 'fabraik-queue'));
+}
+
+// Asserts that `delegate off` on the path `given` refuses it for `fault` and leaves every byte of `folder` as it was.
+function refusesDelegateOff(row, { given, folder = given, fault }) {
+  const before = bytesUnder(folder);
+  assert.throws(() => queueExports.delegateOff({ home: given }), { message: homeRefusal(given, fault) }, row);
+  assert.deepEqual(bytesUnder(folder), before, `${row}: nothing is written, opened or closed`);
+}
+
+// Asserts the same of the command line `run` against the home `home`.
+function refusedOnTheWire(row, home, fault, run) {
+  const before = bytesUnder(home);
+  const { status, stdout, stderr } = run();
+  assert.deepEqual({ status, stdout, stderr }, { status: 1, stdout: '', stderr: `queue: ${homeRefusal(home, fault)}\n` }, row);
+  assert.deepEqual(bytesUnder(home), before, `${row}: nothing is written, opened or closed`);
+}
+
+// new behaviour
+test('ANTI-REGRESSION: Chief delegation refuses a Herdr home inside a Git checkout, opening, closing and writing nothing', (t) => {
+  // A mode denies nothing on Windows or to root.
+  const modesDeny = process.platform !== 'win32' && process.getuid?.() !== 0;
+  const rows = {
+    'a folder below a repository': () => {
+      const repository = realRepository(t);
+      const home = join(repository, 'herdr-app');
+      installOpenHome(home);
+      return { given: home, fault: insideCheckout(repository) };
+    },
+    'a link outside to a home inside a repository': () => {
+      const repository = realRepository(t);
+      const home = join(repository, 'herdr-app');
+      installOpenHome(home);
+      const link = join(realFolder(t), 'link');
+      symlinkSync(home, link, 'junction');
+      return { given: link, fault: insideCheckout(repository) };
+    },
+    'a link inside a repository to a home outside': () => {
+      const repository = realRepository(t);
+      const home = realFolder(t);
+      installOpenHome(home);
+      const link = join(repository, 'link');
+      symlinkSync(home, link, 'junction');
+      return { given: link, fault: insideCheckout(repository) };
+    },
+    ...(modesDeny && {
+      'a home below a .git folder that cannot be looked into': () => {
+        const repository = realRepository(t);
+        const home = join(repository, 'herdr-app');
+        installOpenHome(home);
+        chmodSync(join(repository, '.git'), 0);
+        return { given: home, fault: UNCHECKABLE, restore: () => chmodSync(join(repository, '.git'), 0o700) };
+      },
+    }),
+    'a linked worktree whose fabraik-queue is a file': () => {
+      const worktree = repositoryWithJobs(join(realFolder(t), 'main'), ['857'])['857'];
+      writeFileSync(join(worktree, 'fabraik-queue'), 'not a folder\n');
+      return { given: worktree, fault: insideCheckout(worktree) };
+    },
+  };
+  for (const [row, make] of Object.entries(rows)) {
+    const { restore, ...made } = make();
+    try {
+      refusesDelegateOff(row, made);
+    } finally {
+      restore?.();
+    }
+  }
+
+  const checkout = realRepository(t);
+  const { run } = codexAnswerCommand(t, checkout);
+  const until = new Date(Date.now() + 8 * HOUR_MS).toISOString();
+  for (const args of [['on', 't3', until], ['status'], ['digest']]) {
+    refusedOnTheWire(`delegate ${args[0]} on a checkout`, checkout, insideCheckout(checkout), () => run('delegate', ...args));
+  }
+});
+
+// new behaviour
+test('ANTI-REGRESSION: Chief delegation refuses a Herdr home with no installed queue panel, opening, closing and writing nothing', (t) => {
+  // Each row damages an installed home with an open window, and returns any other path to give in its place.
+  const rows = {
+    'a panel file that is a folder': { fault: NO_PANEL, damage: (home) => {
+      const panel = join(home, 'mods', 'fabraik-queue', 'main.js');
+      rmSync(panel);
+      mkdirSync(panel);
+    } },
+    'a machine record holding a credential, not JSON': { fault: NO_PANEL, damage: (home) => {
+      writeFileSync(join(home, 'fabraik-queue', 'machine.json'), `${SYNTHETIC_CREDENTIAL} is not JSON`);
+    } },
+    'no panel folder': { fault: NO_PANEL, damage: (home) => rmSync(join(home, 'mods', 'fabraik-queue'), { recursive: true }) },
+    'no machine record': { fault: NO_PANEL, damage: (home) => rmSync(join(home, 'fabraik-queue', 'machine.json')) },
+    'a machine record with a null release': { fault: NO_PANEL, damage: (home) => installRelease(home, [A], { release: null }) },
+    'a linked queue folder': { fault: NOT_A_REAL_QUEUE_FOLDER, damage: (home) => {
+      const real = join(home, 'queue-real');
+      renameSync(join(home, 'fabraik-queue'), real);
+      symlinkSync(real, join(home, 'fabraik-queue'), 'junction');
+    } },
+    // Windows reads a path below a file as missing, so the panel check refuses it there.
+    'a home that is a file': { fault: process.platform === 'win32' ? NO_PANEL : UNCHECKABLE, damage: (home) => join(home, 'fabraik-queue', 'machine.json') },
+  };
+  for (const [row, { fault, damage }] of Object.entries(rows)) {
+    const home = realFolder(t);
+    installOpenHome(home);
+    refusesDelegateOff(row, { given: damage(home) ?? home, folder: home, fault });
+  }
+
+  const empty = realFolder(t);
+  for (const args of [['off'], ['check', 't1']]) {
+    refusedOnTheWire(`delegate ${args[0]} on an empty folder`, empty, NO_PANEL,
+      () => spawnSync(process.execPath, [QUEUE, 'delegate', ...args, '--home', empty], { encoding: 'utf8' }));
+  }
+});
+
+// new behaviour
+test("ANTI-REGRESSION: Chief's answer to a waiting ask is refused while its Herdr home is inside a Git checkout or has no installed queue panel", (t) => {
+  const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [PLAN] });
+  plantStaleLock(at.state);
+  const pick = choose(PLAN, 'Option A');
+  const refusesRelay = (row, home, fault) => {
+    const before = bytesUnder(home);
+    refusesUnwritten(at, homeRefusal(home, fault), () => relay({ home, askId: at.id, record: chiefRecord(at.id, pick) }), row);
+    assert.deepEqual(bytesUnder(home), before, `${row}: nothing is written and the stale lock stays`);
+  };
+
+  approvalGit(at.home, 'init', '-q');
+  refusesRelay('a home inside a checkout', at.home, insideCheckout(at.home));
+  rmSync(join(at.home, '.git'), { recursive: true });
+  rmSync(join(at.state, 'machine.json'));
+  refusesRelay('a home with no machine record', at.home, NO_PANEL);
+  // The folder holds no ask, so the home is named as wrong before the ask is looked for.
+  refusesRelay('an empty folder', realFolder(t), NO_PANEL);
+
+  installRelease(at.home, [A]);
+  relaysChief(at, pick);
 });
