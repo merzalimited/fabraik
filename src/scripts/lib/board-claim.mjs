@@ -447,28 +447,38 @@ export function isLive(address, state) {
   return state === 'live';
 }
 
-// What `hc get` reads of terminal `address`: whether it is `running` a program, its status and its labels. A live terminal
-// is running when its foreground is a known runtime, is a different process from the terminal or uses the job launch form.
-// A live record whose foreground is omitted or null is running only as a labelled Codex job in the launch form, which Herdr
-// shows so while the process cannot be dumped. A finished record is stopped. Throws when a field a live record needs
-// cannot be read.
-export function interpretTerminal(record, live) {
-  if (!live) return { running: false, status: undefined, labels: record.labels };
-  const { pid, argv, foreground, status, labels } = record;
-  if (!Number.isInteger(pid)) throw new Error();
-  if (!Array.isArray(argv) || typeof argv[0] !== 'string') throw new Error();
-  if (status !== null && typeof status.state !== 'string') throw new Error();
-  if (foreground == null) {
-    if (labels?.['fabraik.role'] !== 'job' || labels['fabraik.runtime'] !== 'codex' || argv[0] !== LAUNCH_PROGRAM) throw new Error();
-    return { running: true, status: status?.state, labels };
-  }
-  if (!Number.isInteger(foreground.pid)) throw new Error();
+/** @typedef {'finished' | 'running' | 'hidden' | 'resting' | 'unknown'} Activity */
+
+// The one job state of `record`, an `hc get --json` terminal record, decided by the record's own `state`. `finished`: its
+// program has ended. `running`: its foreground is a known runtime or a different process from the terminal, or it keeps the
+// job launch form. `hidden`: it is live but Herdr shows no foreground, so it cannot be shown stopped; it counts as in use,
+// and never permits an action or names a runtime. `resting`: its foreground is the terminal's own process and none of
+// the above, as a kept shell's is. `unknown`: its state or a field a live record needs cannot be read, so the caller must refuse.
+/** @param {any} record any because it is Herdr's parsed JSON terminal record. @returns {{ activity: Activity, running: boolean, status: string | undefined, labels: any }} */
+export function classifyTerminal(record) {
+  const labels = record?.labels;
+  const as = (activity, status) => ({ activity, running: activity === 'running' || activity === 'hidden', status, labels });
+  if (record?.state === 'finished') return as('finished');
+  if (record?.state !== 'live') return as('unknown');
+  const { pid, argv, foreground, status } = record;
+  if (!Number.isInteger(pid) || !Array.isArray(argv) || typeof argv[0] !== 'string'
+    || (status !== null && typeof status?.state !== 'string')) return as('unknown');
+  if (foreground == null) return as('hidden', status?.state);
+  if (!Number.isInteger(foreground.pid)) return as('unknown');
   const runtime = foreground.name === 'claude' || foreground.name === 'codex';
-  return { running: runtime || foreground.pid !== pid || argv[0] === LAUNCH_PROGRAM, status: status?.state, labels: record.labels };
+  return as(runtime || foreground.pid !== pid || argv[0] === LAUNCH_PROGRAM ? 'running' : 'resting', status?.state);
 }
 
-// `interpretTerminal` over the `hc get --json` record of terminal `address`, or throws, naming the cause, when `hc get` cannot be read.
-export const readTerminal = (hc, address, live) => readRecord(hc, address, 'tell whether it is running and its status', (record) => interpretTerminal(record, live));
+// The classification of a record, or a throw where it is `unknown`: for `readRecord` callbacks, which name the refusal.
+export function readableTerminal(record) {
+  const terminal = classifyTerminal(record);
+  if (terminal.activity === 'unknown') throw new Error();
+  return terminal;
+}
+
+// Why a read that comes before an action refuses a `hidden` terminal. Thrown outside a `readRecord` callback, which would
+// replace it with `unreadable reply`.
+export const hiddenCause = (address) => `terminal ${address} is live but Herdr does not show its process; hc get ${address} --json shows its record`;
 
 /** @typedef {import('./board-rules.mjs').Observation} Observation */
 /** @typedef {(args: string[]) => { status: number | null, stdout: string, stderr: string }} GitRunner */
@@ -491,10 +501,10 @@ function claimCheck(detail, hostname) {
   return { claimedAt };
 }
 
-// Whether a live Herdr job terminal of `card`, launched from the integration checkout `checkout`, is running its job. Its
-// foreground counts only where its `hc get` record names the same terminal and is live by its own state. Every listed terminal
-// is judged: a running one answers at once, and one that cannot be judged (a live local one with no launch folder, a record of
-// another terminal or one in a state other than Herdr's live or finished) leaves the card unavailable only when none runs.
+// Whether a live Herdr job terminal of `card`, launched from the integration checkout `checkout`, is running its job, as
+// `classifyTerminal` judges its `hc get` record, which must name the same terminal. Every listed terminal is judged: a running
+// one answers at once, and one that cannot be judged (a live local one with no launch folder, a record of another terminal or
+// an `unknown` one) leaves the card unavailable only when none runs.
 /** @param {HerdrCommand} hc */
 async function jobLiveness(hc, card, checkout) {
   try {
@@ -504,11 +514,8 @@ async function jobLiveness(hc, card, checkout) {
       try {
         if (!LOCAL_HERDR_TERMINAL.test(address) || (typeof cwd === 'string' && cwd !== checkout) || !isLive(address, state)) continue;
         if (typeof cwd !== 'string') throw new Error(`hc ls gave job terminal ${address} no launch folder`);
-        const read = await readRecord(hc, address, 'tell whether it is running and its status', (record) => {
-          if (record.address !== address) return null;
-          if (record.state !== 'live' && record.state !== 'finished') throw new Error();
-          return interpretTerminal(record, record.state === 'live');
-        });
+        const read = await readRecord(hc, address, 'tell whether it is running and its status',
+          (record) => (record.address !== address ? null : readableTerminal(record)));
         if (read === null) throw new Error(`hc get ${address} returned another terminal`);
         if (read.running) return { running: address };
       } catch (error) {

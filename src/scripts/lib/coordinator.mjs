@@ -13,7 +13,7 @@ import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { herdrCommand, jobTerminalListing, jobTerminals, interpretTerminal, isLive, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
+import { classifyTerminal, herdrCommand, hiddenCause, isLive, jobTerminalListing, jobTerminals, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
@@ -175,7 +175,7 @@ async function verifySoleCoordinatorReplacement({ root, herdrApp, hc, platform, 
 
 // Opens the coordinator in the project's space as a Coordinator tab, or in a new space named for the folder, using the installed
 // runtime chosen for this open or the one saved on fetched main. The listing and the opening share `capLock`, so two opens
-// cannot both create a tab. A Coordinator tab with a running or starting program is kept; one in which every terminal is positively
+// cannot both create a tab. A Coordinator tab with a running or starting program, or one whose process Herdr does not show, is kept; one in which every terminal is positively
 // stopped (finished, or a kept shell) is replaced. On `platform` win32 the tab runs `node` on this project's
 // `coordinator.mjs launch`, since Herdr wraps a Windows tab's argv in single-quoted PowerShell, which can pass neither
 // `/usr/bin/env` nor the prompt's double quotes; a `node` or `root` holding a single quote is refused before any call. Exit 0
@@ -213,7 +213,7 @@ export async function openCoordinator({ root, login, runtimeOverride, git, herdr
     return await capLock(async () => {
       let found;
       try {
-        found = await coordinatorTerminals({ root, herdrApp, hc, platform });
+        found = await coordinatorTerminals({ root, herdrApp, hc, platform, occupancy: true });
       } catch (error) {
         print(/** @type {Error} */ (error).message);
         return 1;
@@ -692,6 +692,7 @@ async function verifySweepCoordinator({ root, herdrApp, hc, parent }) {
         if (record?.address !== address || typeof record.cwd !== 'string') throw refuse();
         return sameLaunchFolder(record.cwd, root, process.platform) ? interpretCoordinatorTerminal(address, record) : undefined;
       });
+      if (terminal?.hidden) throw new Error(hiddenCause(address));
       if (terminal?.running) running.push({ terminal, tab, space });
     }
   }
@@ -716,7 +717,7 @@ export function sweepStopAllowed(raw, witness, selector, proveCodexProcess) {
   try {
     if (raw.foreground == null) {
       if (selector?.cls !== 'merged-pr') return undefined;
-      interpretTerminal(raw, true);
+      if (classifyTerminal(raw).activity !== 'hidden' || !hiddenCodexJob(raw)) return undefined;
       if (runtime !== 'codex') return undefined;
       if (raw.status?.app !== 'codex') return undefined;
       if (!['idle', 'done'].includes(raw.status.state)) return undefined;
@@ -1434,14 +1435,14 @@ export async function startForwarder({ root, coordinatorRoot = root, herdrApp, h
   }
 }
 
-// Every job terminal record of card `card` in space `space`, finished ones included: its native record and interpreted state.
+// Every job terminal record of card `card` in space `space`, finished ones included: its native record and its state, or a
+// throw where `readJob` refuses one.
 async function jobRecords({ hc, space, card }) {
   const records = [];
   for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`, `fabraik.card=${card}`], true)) {
     const live = isLive(address, state);
-    records.push(await readRecord(hc, address, 'tell whether it is running and its status', (native) => ({
-      address, live, native, ...interpretTerminal(native, live),
-    })));
+    const { record: native, job } = await readJob(hc, address, live);
+    records.push({ address, live, native, ...job });
   }
   return records;
 }
@@ -1453,11 +1454,24 @@ const stoppedKind = ({ labels, status }) => (status === 'working' ? undefined : 
 // The machine a terminal address names, the text before its first `/`, or undefined for a terminal of this machine.
 const remoteMachine = (address) => (address.includes('/') ? address.slice(0, address.indexOf('/')) : undefined);
 
-// `interpretTerminal` over the record `hc get` gave for terminal `address`, whose own state decides whether it is live, or
-// throws where it is another terminal's or its state is neither live nor finished.
+// `readableTerminal` over the record `hc get` gave for terminal `address`, or throws where it is another terminal's.
 function interpretExact(record, address) {
-  if (record.address !== address || (record.state !== 'live' && record.state !== 'finished')) throw new Error();
-  return interpretTerminal(record, record.state === 'live');
+  if (record.address !== address) throw new Error();
+  return readableTerminal(record);
+}
+
+// Whether a record with no foreground is a labelled Codex job in the launch form, the only one a process proof can settle.
+const hiddenCodexJob = ({ labels, argv }) => labels?.['fabraik.role'] === 'job' && labels['fabraik.runtime'] === 'codex' && argv[0] === LAUNCH_PROGRAM;
+const unprovenHidden = (job, record) => job.activity === 'hidden' && !hiddenCodexJob(record);
+
+// Job terminal `address` as `{ record, job }`, for a caller that may act on it. Throws, naming the terminal, where Herdr
+// shows no process for a job no process proof can settle, or where one listed live (`live`) is not live by its own record.
+async function readJob(hc, address, live = false) {
+  const read = await readRecord(hc, address, 'tell whether it is running and its status',
+    (record) => ({ record, job: interpretExact(record, address) }));
+  if (live && read.record.state !== 'live') throw new Error(`hc ls listed terminal ${address} live, but its record is ${read.record.state}`);
+  if (unprovenHidden(read.job, read.record)) throw new Error(hiddenCause(address));
+  return read;
 }
 
 // Whether a job terminal takes a running place: running a program, not `blocked` on the owner and not stopped (see stoppedKind).
@@ -1498,6 +1512,7 @@ async function workerJobs(names, { hc, clock }) {
     if (left < 1) throw tooLate;
     return readRecord(hc(left), address, 'read a worker job', (record) => {
       const job = interpretExact(record, address);
+      if (unprovenHidden(job, record)) throw new Error();
       const { 'fabraik.role': role, 'fabraik.repository': repository, 'fabraik.card': card } = job.labels;
       if (role !== 'job' || (state === 'finished' && record.state === 'live')) throw new Error();
       if (repository !== undefined && (typeof repository !== 'string' || !repository.trim())) throw new Error();
@@ -1547,8 +1562,7 @@ async function placesTaken(hc, now, proveCodexProcess) {
   const taken = [];
   for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job'])) {
     if (remoteMachine(address) !== undefined || !isLive(address, state)) continue;
-    const { record, job } = await readRecord(hc, address, 'tell whether it is running and its status',
-      (record) => ({ record, job: interpretExact(record, address) }));
+    const { record, job } = await readJob(hc, address);
     if (takesPlace(job) && !codexQuestionFreesPlace(record, address, now, proveCodexProcess)) {
       taken.push(job.labels?.['fabraik.card'] ?? address);
     }
@@ -1639,8 +1653,8 @@ function jobSources({ worktrees, git, gh, repository }) {
 // The address of a live terminal running a program for each card of `worktrees` (card → its job worktree): one labelled as
 // the card's job in space `space`, where there is one, or one of this machine whose folder is the card's job worktree or inside it. Each is
 // judged by their native activity, with marked Windows launchers also considered for explicit runtime verification.
-// A running holder wins over a stopped job; `hidden` marks one Herdr shows with no foreground. Throws when a listing or the
-// record of a listed or matched terminal cannot be read.
+// A running holder wins over a stopped job; `hidden` marks a labelled Codex job Herdr shows with no foreground. Throws when a
+// listing cannot be read or `readJob` refuses a listed or matched terminal.
 /** @param {{ hc: HerdrCommand, space: string | undefined, worktrees: Map<number, string | undefined>, except?: string, platform?: NodeJS.Platform, stoppedWindowsLaunchers?: boolean }} options */
 async function runningTerminals({ hc, space, worktrees, except, platform = process.platform, stoppedWindowsLaunchers = false }) {
   /** @type {Map<number, { address: string, stopped: string | undefined, hidden: boolean }>} */
@@ -1649,14 +1663,11 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
   const judge = async (address, card) => {
     if (address === except && except !== undefined) return;
     if (!read.has(address)) {
-      read.set(address, await readRecord(hc, address, 'tell whether it is running and its status', (record) => {
-        const state = interpretTerminal(record, true);
-        // Classify the marked launcher before checking its foreground so an ambiguous record cannot fall through to replacement.
-        const launcher = stoppedWindowsLaunchers && stoppedKind(state) && isLaunchCommand(record.argv, 'launch-job')
-          && windowsAbsolutePath(record.argv[0]);
-        // Only a labelled Codex job in the launch form runs with no foreground (see interpretTerminal).
-        return { ...state, running: state.running || Boolean(launcher), hidden: record.foreground == null };
-      }));
+      const { record, job } = await readJob(hc, address, true);
+      // Classify the marked launcher before checking its foreground so an ambiguous record cannot fall through to replacement.
+      const launcher = stoppedWindowsLaunchers && stoppedKind(job) && isLaunchCommand(record.argv, 'launch-job')
+        && windowsAbsolutePath(record.argv[0]);
+      read.set(address, { ...job, running: job.running || Boolean(launcher), hidden: job.activity === 'hidden' });
     }
     const state = read.get(address);
     const owner = card ?? Number(state.labels?.['fabraik.card']);
@@ -3779,9 +3790,11 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
         }
         if (!live) return;
         if (job) {
-          const { running } = interpretTerminal(record, true);
+          const terminal = readableTerminal(record);
+          if (unprovenHidden(terminal, record)) throw new Error();
+          const { running } = terminal;
           // Herdr can show a live Codex job with no foreground; then only its proven process shows it is the job.
-          if (record.foreground == null && !codexJobProven(record, address, proveCodexProcess)) {
+          if (terminal.activity === 'hidden' && !codexJobProven(record, address, proveCodexProcess)) {
             unproven = true;
             return;
           }
@@ -4752,9 +4765,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
         if (runtimeOverride !== undefined) {
           const address = stopped.address;
-          const native = await readRecord(hc, address, 'verify the stopped job runtime', (record) => record);
-          const jobRuntime = native?.address === address && native.state === 'live' && holder
-            && stoppedKind(interpretTerminal(native, true)) === holder.stopped && stoppedJobRuntime(native, root, platform, node);
+          const { record: native, job } = await readJob(hc, address);
+          // No process proof runs here, so this recheck refuses a hidden Codex job too.
+          if (job.activity === 'hidden') throw new Error(hiddenCause(address));
+          const jobRuntime = native.state === 'live' && holder
+            && stoppedKind(job) === holder.stopped && stoppedJobRuntime(native, root, platform, node);
           if (!jobRuntime) throw new Error(`the recorded job runtime at ${address} could not be verified`);
           requireJobRuntime(jobRuntime);
         }

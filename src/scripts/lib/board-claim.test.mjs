@@ -1007,6 +1007,34 @@ test('513 observeClaims reads a live job terminal Herdr shows with no foreground
   assert.deepEqual(outcomes, { 'a launch form with a null foreground': running, 'a kept shell with no foreground key': running });
 });
 
+// Supplemental to the test above. Oracle: the meaning of each state in the comment above classifyTerminal.
+test('513 classifyTerminal gives every record exactly one job state and never throws', () => {
+  const launch = ['/usr/bin/env', 'claude'];
+  const shell = ['/usr/bin/bash'];
+  const status = { app: 'claude-code', state: 'working' };
+  const live = (fields) => ({ state: 'live', pid: 7, argv: shell, status: null, foreground: { pid: 7, name: 'bash' }, ...fields });
+  const without = (field, record) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== field));
+  const hidden = (fields) => live({ foreground: null, ...fields });
+  const records = {
+    finished: [{ state: 'finished' }],
+    running: [live({ foreground: { pid: 7, name: 'claude' } }), live({ foreground: { pid: 7, name: 'codex' } }),
+      live({ foreground: { pid: 8, name: 'bash' } }), live({ argv: launch })],
+    hidden: [hidden({ argv: launch, status }), without('foreground', live({ argv: launch, status })), hidden({}), without('foreground', live({}))],
+    resting: [live({}), live({ argv: ['agy'], foreground: { pid: 7, name: 'agy' } })],
+    unknown: [null, undefined, 7, 'x', [], {}, live({ state: '' }), live({ state: 'starting' }),
+      ...[false, 0, '', {}].map((foreground) => live({ foreground })),
+      hidden({ pid: 7.5 }), hidden({ pid: '7' }), without('argv', hidden({})), hidden({ argv: [] }), hidden({ argv: '/usr/bin/bash' }),
+      without('status', hidden({})), hidden({ status: {} }), hidden({ status: { state: 7 } })],
+  };
+  for (const [activity, cases] of Object.entries(records)) {
+    for (const record of cases) {
+      const terminal = claimModule.classifyTerminal(record);
+      assert.deepEqual({ activity: terminal.activity, running: terminal.running },
+        { activity, running: ['running', 'hidden'].includes(activity) }, JSON.stringify(record));
+    }
+  }
+});
+
 test('new behaviour: observeClaims ignores a labelled job terminal launched from another folder', async () => {
   const world = observing();
   const elsewhere = join(observeScratch, 'another-repository');

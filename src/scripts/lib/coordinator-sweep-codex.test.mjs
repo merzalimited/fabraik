@@ -6,7 +6,7 @@ import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync
 import { dirname, join } from 'node:path';
 import * as coordinator from './coordinator.mjs';
 import { wakeRetirement } from './herdr-cleanup.mjs';
-import { interpretTerminal } from './board-claim.mjs';
+import { classifyTerminal } from './board-claim.mjs';
 import { COMMAND, OFF_LINUX, SESSION, KEPT_RUN, DELIVERY_REPO, codexProcessProof, CAPTURED_RECORDS, capturedName,
   CAPTURED_CODEX_0177_IDLE, CAPTURED_HOOK_RECORDS, hookName, WAKE_PARENT, wakeHash, wakeBytes, wakeIdentity, wakeSweepFixture,
   wakeAbsent, wakeClose, wakeAppList, wakeCoreList, wakePane, wakeGitEffect, wakeSameArgs, wakeOutcome, wakeChangeNative,
@@ -258,7 +258,7 @@ test("443 coordinator sweep keeps a merged enrolled Codex job's live working tab
     assigned.add(slot);
   }
   for (const entry of CAPTURED_RECORDS.filter((captured) => captured.runtime === 'claude')) {
-    assert.deepEqual(interpretTerminal(entry.detail, true), { running: true, status: entry.detail.status.state, labels: entry.detail.labels }, capturedName(entry));
+    assert.deepEqual(classifyTerminal(entry.detail), { activity: 'running', running: true, status: entry.detail.status.state, labels: entry.detail.labels }, capturedName(entry));
   }
   for (const entry of CAPTURED_RECORDS) {
     const { f, observed, name } = sweepCaptured(entry);

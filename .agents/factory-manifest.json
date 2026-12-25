@@ -1513,11 +1513,11 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "d4fc41268679aa1034c75f1af5ae954eb035685cd7bc4969dc313034ce2a471b"
+      "sha256": "ee9ccbd52cf15b27a1cd48390629d9f883eecbd84e9358064d903eb182085ceb"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "2cdd86bc7556792fb81658f3aa84952740bfea98e0f032cb8b01ed820b632dcc"
+      "sha256": "4286b108548316319fccd9d882a0150ce6831f83e7c1c5ded6c9a4282c08af3c"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1661,7 +1661,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
-      "sha256": "fa04b33a6ad26430dc8759bf001a664613223f9aadf8a3ea881222719c777843"
+      "sha256": "63f25d4ac8bf7767f7d6c43d1fbe4c9d430edf4799b457ee60cd6442466e7e2f"
     },
     {
       "path": "scripts/lib/coordinator-sweep-generation.test.mjs",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "abebbe515073dcb859871e354db3e21eab9a98b67e74fe8cb9b0baf1b71eefb7"
+      "sha256": "9b28ef4a523c509185a34bdcecdee065b403c78d95b61a77a5d90197d14fffa4"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
-      "sha256": "ad9e06f60f5e97b055d0eedb768c4a87fc444ae97685d24e9d33d0b435e08e15"
+      "sha256": "e3d278b5d03e2f8ef820a1d4db8e8e2b66e64078170262f56b01ef0f3805a8a5"
     },
     {
       "path": "scripts/lib/home-project.mjs",
