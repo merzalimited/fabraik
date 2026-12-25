@@ -3502,6 +3502,7 @@ const ADOPTER_PATHS = {
   'src/.githooks/pre-push': 'a guard-floor location the lane engine holds at sign-off',
   'src/.claude/settings.json': 'a guard-floor location the lane engine holds at sign-off',
   '.agents/lane-policy.json': 'a guard-floor location the lane engine holds at sign-off',
+  'docs/THREAT-MODEL.md': 'an optional threat model a repository may keep, a guard-floor location the lane engine holds at sign-off',
 };
 const PATH_TOKEN = /[A-Za-z0-9_.@/*<>{}|$-]+/g;
 const PLACEHOLDER = /[*<>{}|$]/;

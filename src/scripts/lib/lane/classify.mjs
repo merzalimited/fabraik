@@ -74,6 +74,9 @@ const GUARD_FOLDERS = [
 ];
 const GUARD_TEST_PREFIX = 'scripts/lib/lane-';
 const GUARD_TEST_SUFFIX = '.test.mjs';
+// The optional threat model, whose accepted risks decide what a security review reports. It matches at the repository
+// root only: it is a repository's own page, with no shared source copy under `src/`.
+const THREAT_MODEL_PATH = 'docs/threat-model.md';
 
 const fold = (path) => path.normalize('NFC').toLowerCase();
 
@@ -138,6 +141,7 @@ function unclaimedReason(entry) {
 }
 
 function guarded(folded) {
+  if (folded === THREAT_MODEL_PATH) return true;
   const forms = folded.startsWith(SOURCE_PREFIX) ? [folded, folded.slice(SOURCE_PREFIX.length)] : [folded];
   return forms.some(
     (form) =>

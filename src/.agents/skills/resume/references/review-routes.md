@@ -229,6 +229,19 @@ Read [owner-approved-fallback.md](owner-approved-fallback.md) whole before takin
 
 ### Security review
 
+**Trigger.** `security-reviewer` is owed when a change, a review repair included, does any of these:
+
+- widens a surface in the Surfaces table's `security review` row;
+- adds or widens a threat model entry: an accepted risk, a non-goal or a trusted actor; or
+- links a threat model from that row for the first time, or points the row at another one. Every entry in the newly
+  linked model then counts as added.
+
+For each added or widened entry the dispatch quotes the entry whole and cites one of three things: the words of the
+job's card that approve it, the rule in force at the base commit that it restates, or "no approval". With the card's
+words goes what shows the owner picked the card with them in it. The job leaves an entry with no approval out of the
+change; it goes on a card of its own, for the owner to approve there.
+`show-me-first` holds delivery and approves no entry.
+
 On the authorized dual-runtime route `security-reviewer` runs on the other family from the session that wrote the diff.
 A Claude session uses the [named read-only seat launcher](codex.md#named-read-only-seat-launcher). A Codex session runs
 

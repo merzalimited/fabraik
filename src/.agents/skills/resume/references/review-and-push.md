@@ -111,9 +111,9 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   GitHub setting, is changed only with its read-back: before the change the owner signs off the planned state; after it, the commit that records the
   applied state in the repository's record carries the setting read through `gh api`, bypass list included, and that
   commit is the diff the `sign-off` tier reviews, whatever the gate says of its paths.
-- `security-reviewer` only when a change widens a surface in the Surfaces table's `security review` row; in a release
+- `security-reviewer` only when the trigger in [Security review](review-routes.md#security-review) holds; in a release
   update only an adopter part counts, as **Release update in an adopting repository** below says. Follow
-  [Security review](review-routes.md#security-review) for its start beside the review pass, the cross-family dispatch,
+  that section for its start beside the review pass, the cross-family dispatch,
   fallback and result record.
   The seat owns bounded location lookups.
 - Under `## Merge Danger`, the pull request body records both answers and why: a line beginning `Undo:` that reads
@@ -128,7 +128,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   floor or the materiality bar makes it one, or it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
   - **Floor**, whatever the likelihood: reachable security harm, such as an authentication, authorization, privacy or
     secret custody break; a broken standing security guarantee in `AGENTS.md`, which a guard loosening the owner has not
-    approved is; missing required security evidence; harm that is hard to undo; money, billing or payments; data loss;
+    approved is; an unapproved new, wider or newly linked threat model entry; missing required security evidence; harm that is hard to undo; money, billing or payments; data loss;
     silent corruption; an honesty invariant (a wrong or uncomputed number shown as real); or a broken acceptance
     criterion. Security harm is reachable where ordinary use, an agent's own plain tool call, or an actor the plan's
     `Threat boundary` or the base commit's threat model guards against can cause it past the controls that hold. A
@@ -145,7 +145,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     telling its reader what to do is no such summary. Support for a record shape the changed code never writes is work
     beyond the card unless the card or local coding standards name it; accepting one as valid is a true finding.
 - **Repair.** For paired dispatches, wait for the `cross-review` barrier before settling findings. Deduplicate and prove or refute
-  the findings. A false item in any bucket is dismissed with its reason, as below. A true item keeps its seat's bucket, so the session never downgrades a finding itself: a verdict that files a true item in the wrong bucket against the **Finding bar** is malformed and rerun on the same frozen inputs. An advisory item starts no repair, pass, plan revision or deferral, counts in no review-line field and is not **Not done**; the pull request Summary lists it under `**Accepted trade-offs**`, or a `Backlog` card takes it. A finding the floor names is never deferred, as the **Repair stop** says. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
+  the findings. A false item in any bucket is dismissed with its reason, as below. A true item keeps its seat's bucket, so the session never downgrades a finding itself: a verdict that files a true item in the wrong bucket against the **Finding bar** is malformed and rerun on the same frozen inputs. An advisory item starts no repair, pass, plan revision or deferral, counts in no review-line field and is not **Not done**; the pull request Summary lists it under `**Accepted trade-offs**`, or a `Backlog` card takes it. In a repository other than the canonical one the manifest names, a true finding whose only fix changes
   a shared file's released bytes, never a seat value the seat settings file names or `AGENTS.md` outside its shared
   region, is filed in the canonical repository where the session can file it, as `to-tickets` step 6 says for a card
   for another repository, or matched to an open card there that already holds it, and what the session writes there
@@ -168,7 +168,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   a known limit of an accident-catcher. An accepted risk is dismissed only in `security-reviewer`'s own verdict, as its
   charter says; another seat's report of it blocks until fixed or sent to the owner. A repair pass by a reviewer seat, the
   same reviewer with its context intact where it can be reached, runs for a repair that adds behaviour no test covers,
-  changes a guard the guard rule above names or a surface in the Surfaces table's `security review` row, or, in release
+  changes a guard the guard rule above names, a threat model entry or link, or a surface in the Surfaces table's `security review` row, or, in release
   notes, materially changes what the reader must run, what a guard requires or what safety or compatibility the notes
   promise, removing the sole statement of a required step included, and for no other repair; a passing test or a
   checked source never settles such a repair without that pass. That pass is given the last reviewed commit, the repair's head commit

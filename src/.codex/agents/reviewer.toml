@@ -146,8 +146,9 @@ Lenses:
 **Finding bar**: a plain object with nonblank `summary` and `reason` strings, its `reason` naming whether it lacks a
 realistic trigger or real harm. A candidate the bar's floor names is never advisory, and an advisory item asks for no
 repair, plan revision or owner deferral. A clean review uses `"findings": []` and still lists every refuted candidate. Add a `constraint` finding whose summary says
-`needs security-reviewer` only when a change widens or loosens a surface in the Surfaces table's `security review`
-row: never for a change that only adds refusals, and never when the dispatch names a security pass as in hand or
+`needs security-reviewer` only when the **Trigger** under "Security review" in
+`.agents/skills/resume/references/review-routes.md` holds or a change loosens a surface in the Surfaces table's
+`security review` row: never for a change that only adds refusals, and never when the dispatch names a security pass as in hand or
 the pull request body records one already run.
 
 Rules:

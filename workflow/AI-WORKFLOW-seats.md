@@ -29,7 +29,7 @@ every other edit to a builder seat, settles reviews and delivers.
 | `tester` | Where a slice changes a protected invariant or a test's discrimination is in doubt, breaks each named behaviour on purpose in an isolated clone under the job's ignored worklog and reports every break its tests left green | Its private clone and test-run temporary files | No set line |
 | `reviewer` | Challenges the final diff and traces a material failure path through callers and tests | No | `review delivered in full` |
 | `reviewer-supplemental` | Applies the same charter independently and picks its own failure path | No | `review delivered in full` |
-| `security-reviewer` | Reviews a change that widens a surface the `security review` row of the Surfaces table names | No | `security review delivered in full` |
+| `security-reviewer` | Reviews a change that meets the [security review trigger](../src/.agents/skills/resume/references/review-routes.md#security-review) | No | `security review delivered in full` |
 | `oracle` | Reasons through one named unresolved problem: a novel design, an independent derivation or a stalled diagnosis | No | `brief delivered in full` |
 
 The seat defaults and owner overrides follow [`AGENTS.md`](../AGENTS.md#runtime-notes) under "Runtime notes". A builder's higher
@@ -52,7 +52,7 @@ flowchart LR
     R -->|findings| O
     O -.->|normal authorized dual-runtime route: same frozen tree| RS[reviewer-supplemental]
     RS -.->|independent findings| O
-    O -.->|trust perimeter widened| S[security-reviewer]
+    O -.->|security review trigger holds| S[security-reviewer]
     O -.->|locate only| E[explorer]
     O -.->|named escalation| X[oracle]
     A -.->|bounded lookup| E
@@ -79,7 +79,8 @@ returns its diff with focused evidence. The [reviewer](../src/.claude/agents/rev
 findings rather than fixes. On the normal authorized dual-runtime route, the
 [supplemental reviewer](../src/.claude/agents/reviewer-supplemental.md) independently reads the same frozen tree and returns findings.
 [The review route](../src/.agents/skills/cross-review/SKILL.md#1-dispatch-the-required-seats-as-configured) owns how both passes stay independent.
-A dotted arrow carries a dispatch only when its condition holds. A widened trust perimeter
+A dotted arrow carries a dispatch only when its condition holds. The
+[security review trigger](../src/.agents/skills/resume/references/review-routes.md#security-review)
 calls the [security reviewer](../src/.claude/agents/security-reviewer.md), started alongside the reviewers on the same
 frozen tree, and a named escalation calls the
 [oracle](../src/.claude/agents/oracle.md). The session, architect, oracle, security reviewer and each reviewer ask
