@@ -2438,6 +2438,23 @@ test('review repair: Sp4 delegate off on an installed Herdr home never turned on
     'delegate off on a home never turned on prints the off status');
 });
 
+// existing behaviour
+test('delegation still runs on an installed Herdr home whose panel files differ from its release or that sits below an empty .git folder', (t) => {
+  const edited = releasedHome(t, [A]);
+  writeFileSync(join(edited.home, 'mods', 'fabraik-queue', 'main.js'), 'edited by hand\n');
+  const parent = realpathSync(temporaryFolder(t, 'herdr-empty-git-'));
+  mkdirSync(join(parent, '.git'));
+  const below = { home: join(parent, 'herdr-app') };
+  installRelease(below.home, [A]);
+  const rows = { 'panel files edited by hand': edited, 'below an empty .git folder': below };
+  for (const { home } of Object.values(rows)) openChiefWindow(join(home, 'fabraik-queue'));
+  for (const [row, { home }] of Object.entries(rows)) {
+    const closed = JSON.parse(String(queueExports.delegateOff({ home })));
+    assert.deepEqual(closed, { on: false, window: CHIEF_WINDOW, closedAt: closed.closedAt }, `${row}: delegate off closes the window`);
+    assert.equal(JSON.parse(readFileSync(join(home, 'fabraik-queue', 'delegation.json'), 'utf8')).state, 'off', `${row}: the record reads off`);
+  }
+});
+
 // new behaviour
 test('review repair: P4 an ask whose Chief answer was set aside stays answerable by the owner and shows why', (t) => {
   const reason = 'delegation is off';
