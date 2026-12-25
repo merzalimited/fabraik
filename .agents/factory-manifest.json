@@ -307,7 +307,7 @@
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
-      "sha256": "a4ea0ec602f0e2d5b1948d0295ba6f39fc5f14a7ce3a40d270af7ff84991ff8a"
+      "sha256": "ffd7317da0cc184cbd713b10e1e795a2168a5995337395a938b70a6490aeda02"
     },
     {
       "path": ".agents/skills/resume/references/herdr-rate-limit.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
-      "sha256": "a4ea0ec602f0e2d5b1948d0295ba6f39fc5f14a7ce3a40d270af7ff84991ff8a"
+      "sha256": "ffd7317da0cc184cbd713b10e1e795a2168a5995337395a938b70a6490aeda02"
     },
     {
       "path": ".claude/skills/resume/references/herdr-rate-limit.md",
@@ -1929,7 +1929,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "3c7b9f8499e5ba6268ca1cc11f5b08663b776ed6cc13bdce2d8ac436337c5157"
+      "sha256": "122444621714ba0345d73ebc36be1300e18d6fcd52f472a57661ea912e6141d3"
     },
     {
       "path": "scripts/lib/review-result.mjs",
