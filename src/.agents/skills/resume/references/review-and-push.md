@@ -128,7 +128,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   floor or the materiality bar makes it one, or it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
   - **Floor**, whatever the likelihood: reachable security harm, such as an authentication, authorization, privacy or
     secret custody break; a broken standing security guarantee in `AGENTS.md`, which a guard loosening the owner has not
-    approved is; an unapproved new or wider accepted risk or non-goal; missing required security evidence; harm that is hard to undo; money, billing or payments; data loss;
+    approved is; an unapproved new, wider or newly linked threat model entry; missing required security evidence; harm that is hard to undo; money, billing or payments; data loss;
     silent corruption; an honesty invariant (a wrong or uncomputed number shown as real); or a broken acceptance
     criterion. Security harm is reachable where ordinary use, an agent's own plain tool call, or an actor the plan's
     `Threat boundary` or the base commit's threat model guards against can cause it past the controls that hold. A
