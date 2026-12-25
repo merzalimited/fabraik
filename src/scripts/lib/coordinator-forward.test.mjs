@@ -760,6 +760,43 @@ test('ANTI-REGRESSION: 675 forwardNotes announces one remote stop once when its 
   }
 });
 
+// new behaviour: card #675, criterion 1. Oracle: review r1's finding that a stop first seen in a refresh is sent again by its
+// own turn event. The last three traces are controls that keep a later stop.
+test('ANTI-REGRESSION: 675 forwardNotes sends a stop first seen in a refresh once and still sends the next one', async () => {
+  const job = { ...nativeForwardJob('macbook/t7', '71'), turn: 1, status: { state: 'idle' } };
+  const showing = (state) => ({ ...job, status: { state } });
+  const replaced = { ...showing('blocked'), created_ms: job.created_ms + 1 };
+  const turn = (state) => nativeForwardEvent(14, 'turn', 'macbook/t7', { turn: 2, state });
+  const nextStop = (state) => [missed(11, [showing('blocked')]), nativeForwardStatus(12, 'macbook/t7', 'working'),
+    nativeForwardStatus(13, 'macbook/t7', state), turn(state)];
+  const blocked = 'Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.';
+  const error = 'Fabraik job watch sp1: card #71 terminal macbook/t7: error.';
+  const done = 'Fabraik job watch sp1: card #71 terminal macbook/t7: done.';
+  const idle = 'Fabraik job watch sp1: card #71 terminal macbook/t7: idle.';
+  const unavailable = 'Fabraik job watch sp1: card #71 terminal macbook/t7: outcome unavailable.';
+  /** @type {Record<string, [object[], string[], string[]]>} */
+  const traces = {
+    'blocked in a gap, then its turn': [[job], [missed(11, [showing('blocked')]), turn('blocked')], [blocked]],
+    'error in a gap, then its turn': [[job], [missed(11, [showing('error')]), turn('error')], [error]],
+    'done in a gap, then its turn': [[job], [missed(11, [showing('done')]), turn('done')], [done]],
+    'replaced already blocked, then its turn': [[job], [nativeForwardEvent(11, 'created', 'macbook/t7', replaced), turn('blocked')],
+      [unavailable, blocked]],
+    'first seen already blocked, then its turn': [[], [missed(11, [showing('blocked')]), turn('blocked')], [blocked]],
+    'blocked in a gap, then working and done': [[job], nextStop('done'), [blocked, done]],
+    'blocked in a gap, then working and idle': [[job], nextStop('idle'), [blocked, idle]],
+    'blocked in a gap, then a second gap and a turn': [[job],
+      [missed(11, [showing('blocked')]), missed(12, [showing('blocked')]), turn('blocked')], [blocked, blocked]],
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [name, [opening, lines, notices]] of Object.entries(traces)) {
+    const run = await observeNativeForwarding([nativeForwardSnapshot(opening), ...lines]);
+    outcomes[name] = sentNotices(run.sends);
+    expected[name] = notices;
+  }
+  assert.deepEqual(outcomes, expected, JSON.stringify(outcomes));
+});
+
 // The forward-watch wire listing: the project space with its Coordinator tab holding t9.
 const forwardListing = (name, folder) => ({ spaces: [{ ...space('sp1', name, [], null, folder), tabs: [{ id: 'tbc', name: 'Coordinator', terminals: [{ terminal: 't9' }] }] }] });
 

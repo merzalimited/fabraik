@@ -2357,6 +2357,9 @@ test('ANTI-REGRESSION: 675 unfinished tells a remote Claude job from a kept shel
     'bash running sleep': [shell('/usr/bin/bash', 'sleep', 3021), kept],
     'an idle zsh': [shell('/bin/zsh', 'zsh', 1021), kept],
     'zsh running sleep': [shell('/bin/zsh', 'sleep', 3021), kept],
+    'Linux, the launch form with foreground PID 0': [{ foreground: { name: 'claude', pid: 0 } }, unshown],
+    'Linux, the launch form with terminal PID 0': [{ pid: 0 }, unshown],
+    'an idle bash with terminal PID 0': [{ ...shell('/usr/bin/bash', 'bash', 1021), pid: 0 }, unshown],
     'the launch form running node': [{ foreground: { name: 'node', pid: 1021 } }, unshown],
     'a shell running node with a claude-code status': [{ argv: ['/usr/bin/bash'], foreground: { name: 'node', pid: 3021 } }, unshown],
     'a version name without that status': [mac(['/bin/zsh', '-lic', 'claude'], { state: 'done' }), unshown],
@@ -2447,6 +2450,18 @@ test('ANTI-REGRESSION: 675 unfinished is unknown whenever the placed worker cann
       'terminal macbook/t21 on worker macbook has no valid card label'],
     'a stopped label of no supported kind': [(job) => {
       job.details['macbook/t21'].labels['fabraik.stopped'] = 'skSECRET';
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'an empty stopped label': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = '';
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'a false stopped label': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = false;
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'a null stopped label': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = null;
       job.details['macbook/t21'].status.state = 'done';
     }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
     'a lead file that cannot be read': [() => ({ fleet: () => { throw new Error('lead.json is not JSON'); } }), 'lead.json is not JSON'],
