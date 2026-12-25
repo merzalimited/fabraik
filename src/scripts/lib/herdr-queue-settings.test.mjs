@@ -2684,3 +2684,140 @@ test('a Claude seat names its model with no version and says Claude Code picks i
   assert.ok(isCurrent(control(tree, 'gpt-6.2-sol')), 'a Codex seat reads its exact model');
   assert.ok(!flatText(tree).includes('Claude Code picks the version'), 'a Codex seat has no alias line');
 });
+
+const SEAT_UNDO = 'Undo the seat save, putting the old values back as unsaved edits';
+const UNDO_LINE = 'Applies to next jobs; running jobs stay pinned. Undo puts the old values back as unsaved edits.';
+const seatUndo = (tree) => controlsIn(tree).filter((node) => labelOf(node) === SEAT_UNDO);
+const MEDIUM = { override: { maxTurns: 60, effort: 'medium' }, changed: ['maxTurns', 'effort'] };
+
+// new behaviour
+test('Undo on a seat save puts the old values back as unsaved edits, and Save to main sends them with no pull request', async () => {
+  let main = seatRead();
+  const host = await settingsScene(() => readReply(main), undefined, () => { main = withOracle({ override: { maxTurns: 75, effort: 'medium' }, changed: ['maxTurns', 'effort'] }); return savedReply(); });
+  await stageOracle(host);
+  host.type(turnsBox(host.render()), '75');
+  await press(host, saveControl(host.render()));
+  await settleTurns();
+  let tree = host.render();
+  assert.ok(footerLines(tree).includes(UNDO_LINE), `the receipt says what Undo does: ${footerLines(tree).join(' | ')}`);
+  const [undo] = seatUndo(tree);
+  assert.ok(undo && contains(footerOf(tree), undo), 'the receipt holds Undo');
+  await press(host, undo);
+  tree = host.render();
+  assert.ok(draws(tree, ORACLE_STAGED), 'the old value is staged');
+  assert.equal(seatSummaryOf(host, 'oracle'), 'fable, high, 60 turns', 'the seat reads its old values');
+  assert.deepEqual(collapsesIn(tree), [], 'the open seat is collapsed');
+  assert.deepEqual(seatUndo(tree), [], 'the receipt is gone');
+  assert.ok(trackedFocused(saveControl(tree)), 'Save holds the keyboard');
+  assert.equal(commandsOf(host, 'settings-save').length, 1, 'Undo itself saves nothing');
+  await press(host, saveControl(tree));
+  assert.deepEqual(commandsOf(host, 'settings-save').at(-1).args.slice(3, -2), ['seat.claude.oracle.effort=default', 'seat.claude.oracle.maxTurns=60'], 'the values main held go back, the shipped one as default');
+  assert.deepEqual([...commandsOf(host, 'settings-pull'), ...commandsOf(host, 'settings-undo')], [], 'no pull request is opened');
+});
+
+// new behaviour
+test('Undo on a seat save shows only while the latest read of main holds every value it saved', async () => {
+  const saved = async (/** @type {() => object} */ after, reply = savedReply()) => {
+    let main = seatRead();
+    const host = await settingsScene(() => readReply(main), undefined, () => { main = after(); return reply; });
+    await stageOracle(host);
+    await press(host, saveControl(host.render()));
+    await settleTurns();
+    return { host, move: (next) => { main = next; } };
+  };
+  const offered = ({ host }) => seatUndo(host.render()).length === 1;
+  const warned = { code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT, warning: 'cleanup failed' })}\n`, stderr: '' };
+  assert.ok(offered(await saved(() => withOracle(MEDIUM), warned)), 'a save that landed with a warning can be undone');
+
+  const unread = await saved(() => seatRead([{ repository: '/repos/flowgauge', folder: 'flowgauge', problem: 'main could not be fetched' }]));
+  assert.ok(footerLines(unread.host.render()).includes('Applies to next jobs; running jobs stay pinned.'), 'with no Undo the line does not name it');
+  assert.ok(!offered(unread), 'a read that failed after the save confirms nothing');
+  unread.move(withOracle(MEDIUM));
+  await press(unread.host, refreshControl(unread.host.render()));
+  assert.ok(offered(unread), 'a later read that confirms the save offers it');
+
+  const moved = await saved(() => withOracle(MEDIUM));
+  assert.ok(offered(moved), 'offered before main moves');
+  moved.move(seatRead());
+  await press(moved.host, refreshControl(moved.host.render()));
+  assert.ok(!offered(moved), 'main holds another value');
+  const gone = await saved(() => withOracle(MEDIUM));
+  gone.move(seatRead([seatProject('flowgauge', { seats: [...CLAUDE_SEATS.filter(({ seat }) => seat !== 'oracle'), ...CODEX_SEATS] })]));
+  await press(gone.host, refreshControl(gone.host.render()));
+  assert.ok(!offered(gone), 'main no longer has the seat');
+
+  const edited = await saved(() => withOracle(MEDIUM));
+  await openSeat(edited.host, 'architect');
+  await press(edited.host, control(edited.host.render(), 'Low'));
+  assert.ok(!offered(edited), 'a new edit clears the receipt');
+});
+
+// new behaviour
+test('Undo on a seat save is off while main is read or another write runs', async () => {
+  const isOff = (host) => {
+    const [undo] = seatUndo(host.render());
+    assert.ok(undo, 'Undo is drawn');
+    return isDisabled(undo);
+  };
+  const withEffort = () => choiceRead({}, {}, { seats: [...CLAUDE_SEATS.map((seat) => (seat.seat === 'oracle' ? { ...seat, ...MEDIUM } : seat)), ...CODEX_SEATS] });
+  let main = choiceRead();
+  /** @type {() => void} */
+  let open = () => {};
+  const gate = new Promise((resolve) => { open = () => resolve(undefined); });
+  const writing = await projectScene(() => main, {
+    'settings-save': async (operands) => {
+      if (operands.includes('waitForOwner=always')) await gate;
+      else main = withEffort();
+      return printed({ saved: REPAIR_COMMIT });
+    },
+  });
+  await showRuntime(writing, 'Claude Code');
+  await openSeat(writing, 'oracle');
+  await press(writing, control(writing.render(), 'Medium'));
+  await press(writing, saveControl(writing.render()));
+  await settleTurns();
+  assert.ok(!isOff(writing), 'on at rest');
+  await pick(writing, 'Wait for you', 'Always');
+  const saving = press(writing, action(writing.render(), SAVE));
+  await nextTurn();
+  assert.ok(isOff(writing), 'off while the gate saves');
+  open();
+  await saving;
+
+  let seats = seatRead();
+  /** @type {Promise<void> | null} */
+  let readGate = null;
+  const reading = await settingsScene(async () => {
+    if (readGate !== null) await readGate;
+    return readReply(seats);
+  }, undefined, () => { seats = withOracle(MEDIUM); return savedReply(); });
+  await stageOracle(reading);
+  await press(reading, saveControl(reading.render()));
+  await settleTurns();
+  assert.ok(!isOff(reading), 'on once the read confirms the save');
+  readGate = new Promise((resolve) => { open = () => resolve(undefined); });
+  const refreshing = press(reading, refreshControl(reading.render()));
+  await nextTurn();
+  assert.ok(isOff(reading), 'off while main is read');
+  open();
+  await refreshing;
+});
+
+// new behaviour
+test('Undo to a turn limit now above the cap stages it refused, with Save off and the keyboard in the view', async () => {
+  let main = withOracle({ override: { maxTurns: 80 } });
+  const host = await settingsScene(() => readReply(main), undefined, () => { main = withOracle({ override: { maxTurns: 60 }, turnCap: 70 }); return savedReply(); }, SETTINGS_OVERLAY);
+  await openProject(host, 'flowgauge');
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  host.type(turnsBox(host.render()), '60');
+  await press(host, saveControl(host.render()));
+  await settleTurns();
+  const [undo] = seatUndo(host.render());
+  assert.ok(undo, 'the receipt offers Undo');
+  await press(host, undo);
+  const tree = host.render();
+  assert.ok(footerLines(tree).includes('Save is off until the turns on oracle on Claude Code are fixed.'), 'the refusal names the seat');
+  assert.ok(isDisabled(saveControl(tree)), 'Save is off');
+  assert.ok(trackedFocused(nodeWithId(tree, SETTINGS_TRAP_ID)), 'the view holds the keyboard');
+});
