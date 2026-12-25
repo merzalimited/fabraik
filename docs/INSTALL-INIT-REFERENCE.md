@@ -346,7 +346,7 @@ in the order shown. The command refuses a key that is not listed.
 | Does the project have a user interface? | `userInterface` | Yes | `true` or `false` | `docs/DESIGN-SYSTEM.md` is a starter page for `true` and a page recording that there is none for `false`; also the `visual verification` row of the profile |
 | Is it a web interface, driven in a browser? | `webInterface` | Yes, in an answers file even where `userInterface` is `false` | `true` or `false`; `false` where `userInterface` is `false`. Asked only where there is a user interface | The `visual verification` row of the profile and, where Codex runs, `.codex/rules/playwright.rules`. No program reads this answer back |
 | Coding standards, testing strategy and (with a user interface) design system: the path of your existing document, or `starter` | `codingStandards`, `testingStrategy`, `designSystem` | `codingStandards` and `testingStrategy`: yes. `designSystem`: where `userInterface` is `true`; refused where it is `false` | `starter` or a repository-relative path of letters, digits, dots, hyphens, underscores and forward slashes, with no empty, `.`, `..` or `.git` segment, `.git` in any letter case | The page at `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` or `docs/DESIGN-SYSTEM.md`: a starter page, a page that points to the named document, or the named document itself where the answer is that fixed path |
-| Which packs apply? Each adds a short rules page read only for that kind of work. Asked last | `packs` | No | A list of `cli-infra`, `ui-web`, `api-data`, `typescript` and `python`, each at most once. Left out or empty, it means none. Refused with its cause: a value that is not a list, a name outside the five, a repeated name, and `ui-web` where `webInterface` is `false`. At the terminal: names separated by commas, or `none`. Enter takes `typescript` where the target root holds a `tsconfig.json` file, `python` where it holds a `pyproject.toml`, `setup.py`, `setup.cfg` or `requirements.txt` file, and `ui-web` for a yes to the web interface question; it takes `none` where none of them applies. A refused reply is asked again with its cause | `docs/packs/<name>.md` for each pack named, and one row for it in `docs/README.md`. No settings key |
+| Which packs apply? Each adds a short rules page read only for that kind of work. Asked last | `packs` | No | A list of `cli-infra`, `ui-web`, `api-data`, `typescript` and `python`, each at most once. Left out or empty, it means none. Refused with its cause: a value that is not a list, a name outside the five, a repeated name, and `ui-web` where `webInterface` is `false`. At the terminal: names separated by commas, or `none`. Enter takes `typescript` where the target root holds a `tsconfig.json` file, `python` where it holds a `pyproject.toml`, `setup.py`, `setup.cfg` or `requirements.txt` file, and `ui-web` for a yes to the web interface question; it takes `none` where none of them applies. A refused reply is asked again with its cause | `docs/packs/<name>.md` for each pack named, and one row for it in `docs/README.md`. The packs also choose the proposed defaults in a new docs/THREAT-MODEL.md, as [The threat model starter](#the-threat-model-starter) says. No settings key |
 
 Every answers file holds `version`, which must be `1`. A key the file leaves out takes the recommended value for what this
 machine's PATH shows, as the table gives it; only `runtimes` is then required, and only where no settings file is held and neither `claude` nor
@@ -479,6 +479,7 @@ absent, in their rows.
 | `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`, `docs/DESIGN-SYSTEM.md` | A starter page, a page pointing to the document the answer names, or the no-interface page | Kept, with a notice, unless it contradicts the answers; [What it refuses](#what-it-refuses) says which do |
 | `docs/packs/<name>.md` | Written only for each pack the answers select, from the distribution's template for that pack | Customer-owned and never overwritten; a link or a file in the path refuses with nothing written |
 | docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md | Starter pages | Kept, with a notice |
+| docs/THREAT-MODEL.md | Starter page, with proposed defaults for the selected packs | Kept, with a notice |
 | `package.json` | Written with the `lint`, `lint:docs`, `prepare`, `test` and `test:scripts` scripts, the Node version, and `eslint`, `@eslint/js` and `globals` | Init adds each missing script, version and package and leaves the rest as it is. It adds a missing `@eslint/js` at the version of the kept `eslint`, and keeps a value that differs, with a notice. |
 | `.github/workflows/tests.yml` | The starter workflow, which reports the check named `test`; for a ready pull request to `main` that the lane engine on `main` judges route `inert`, `npm run lint:docs` replaces lint and the script tests | Kept, with a notice |
 | `.gitignore` | Written with the ignore block of the workflow | Init adds the block at the end, once |
@@ -628,6 +629,25 @@ Every install writes the documentation standard and three starter pages.
 - **Filling the pages.** The `fabraik-setup` skill fills the three starter pages from the product sources.
   `fabraik check` reports a page that still holds the starter marker as a blank wherever the page exists.
 
+## The threat model starter
+
+Every install writes docs/THREAT-MODEL.md where it is absent, and its row in a document index it writes. No answer key
+controls it, so an older answers file works unchanged. The page belongs to the project: no update touches it, and a later
+run with other packs keeps it as it is.
+
+| Packs selected | Proposed defaults |
+|---|---|
+| None, `typescript` or `python` | The base entries, with no non-goal proposed |
+| `cli-infra` | The base entries, and the trusted account and non-goals of a workstation with one developer |
+| `api-data` or `ui-web` | The base entries, and the untrusted client, tenant separation and webhook entries |
+| `cli-infra` with `api-data` or `ui-web` | Both sets |
+
+Accepted risks always start empty. Every default is a proposal: init does not link the page from `AGENTS.md`, so no
+security review uses it until the `fabraik-setup` skill has confirmed it with the owner and linked it from the
+`security review` row. `fabraik check` reports a page that still holds the starter marker, and passes a repository that
+has no such page. The page is optional: setup can delete an unedited starter and its index row once the owner confirms.
+Running init again writes the page back where it is absent.
+
 ## What it keeps
 
 Init names each kept file on its own line, `<path>: <notice>`, and does not touch the file. The notices are:
@@ -666,8 +686,8 @@ project instructions it loads. [The check's manual report](INSTALL-CHECK.md) mak
 
 A refusal exits 1, with nothing written or, where activation fails, with every changed file put back; before it, init asks GitHub nothing but reads. Init prints the refusals of the
 target together, except two. A target that is the copy itself stops the run alone, with its own line, before init
-checks anything else. So does a target that is not the root of a git work tree. Init judges a path the target's ignore rules hide, written or named
-by an answer, only where nothing else refused. So it can appear on the run after you put the others right.
+checks anything else. So does a target that is not the root of a git work tree. Init judges a path the target's ignore rules hide, written, named
+by an answer or linked by the index it writes, only where nothing else refused. So it can appear on the run after you put the others right.
 
 | Refusal | Way out |
 |---|---|
@@ -694,7 +714,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | A hooks path other than `.githooks` is in effect, set in the repository, the user or the system configuration | Unset it there, or move those hooks into `.githooks`, and run again |
 | The file system does not support hard links | Install on a file system that does, and run again |
 | A file the install reads or writes changed, appeared or became a link or a hard link after init read it, a staged file or the installed manifest failed its check, an index row or `core.hooksPath` changed since it was read, the index records another mode than the plan gives, or the run was interrupted. The message reads `The install was refused and the previous files were restored: <cause>.` | Read the cause, such as `<path> changed since it was read, so it was not overwritten`, `<path> appeared since the preflight, so it was not overwritten; move it aside`, `<path> is a symlink that appeared since the preflight, so nothing was written through it; remove the link`, `<path> is hard-linked, so it was not overwritten; replace the link with an independent file` or `interrupted by <signal>`. Put it right and run again |
-| The ignore rules of the target hide a path this install writes | Take that rule out, or narrow it, and run again |
+| The ignore rules of the target hide a path this install writes, or a documentation page of yours that the `docs/README.md` it writes links | Take that rule out, or narrow it, and run again. For such a page, you can instead supply your own `docs/README.md` |
 | The ignore rules of the target hide a document an answer names, so it would stay out of every commit | Take that rule out, or narrow it, or answer with a document the repository commits, and run again |
 | An answer names a document under `.claude/` that git does not track, and the ignore rules this install adds for `.claude/` can hide it | Commit the document, or move it out of `.claude/`, and run again |
 | The check does not accept the board, or the project does not exist | Fix the board, or answer with another project number |

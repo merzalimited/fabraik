@@ -789,7 +789,7 @@ test('ANTI-REGRESSION: a public install and check use only public release proofs
   assert.equal(installedManifest.canonical, PUBLIC);
   assert.deepEqual(installedManifest.release, release.receipt);
 
-  for (const path of ['AGENTS.md', '.agents/REPOSITORY.md', 'GLOSSARY.md', 'docs/ISSUE-TRACKER.md', 'docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md', 'docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md']) {
+  for (const path of ['AGENTS.md', '.agents/REPOSITORY.md', 'GLOSSARY.md', 'docs/ISSUE-TRACKER.md', 'docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md', 'docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md', 'docs/THREAT-MODEL.md']) {
     const file = join(fx.target, path);
     writeFileSync(file, readFileSync(file, 'utf8').replace('<!-- fabraik-starter:blank -->', 'Completed consumer instructions.'));
   }

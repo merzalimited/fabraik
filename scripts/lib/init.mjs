@@ -578,14 +578,16 @@ function judgeHooksPath(target, env, refusals) {
 // documents the answers link, which a pointer page or the workflow itself reads and which must therefore reach a
 // commit; only the paths are read, so the project number, which may not be known yet, is not needed. git answers by
 // the rules as they stand, before this install adds its own to the ignore file, and it leaves out a path the
-// repository tracks. A rule that begins with "!" shows a path again, and git reports it like one that hides. The
-// rules this install adds begin with ".claude/*", so a linked document there that git does not track is judged too,
-// once nothing is hidden by the rules as they stand; where git ignores case, a rule also hides the other spellings of
-// its folder.
+// repository tracks. The format pages are judged too when this run writes the index that links them, since a kept one
+// git ignores would leave that link broken in every other checkout. A rule that begins with "!" shows a path again,
+// and git reports it like one that hides. The rules this install adds begin with ".claude/*", so a linked document
+// there that git does not track is judged too, once nothing is hidden by the rules as they stand; where git ignores
+// case, a rule also hides the other spellings of its folder.
 function judgeIgnored({ source, read, manifest, target, answers, state, env }, refusals) {
   const linked = linkedDocuments(answers);
   const written = renderInstall({ source, read, manifest, target, answers, board: answers.board, state }).writes.map(({ path }) => path);
-  judgeHidden(target, env, [...new Set([...written, ...linked])], linked, refusals);
+  const indexed = written.includes(INDEX_PATH) ? FORMAT_PAGES : [];
+  judgeHidden(target, env, [...new Set([...written, ...linked, ...indexed])], linked, refusals);
   if (refusals.length === 0) judgeUntracked(target, env, linked, refusals);
 }
 
@@ -755,7 +757,7 @@ export function renderInstall({ source, manifest, target, answers, board, state,
     else whole(document.path, text);
   }
   whole(TRACKER_PATH, starterTracker(board, state.configuredBoard?.configuration));
-  for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter());
+  for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter(answers));
   for (const { path, template } of packPages(answers)) whole(path, read(template).toString('utf8'));
 
   const heldPackage = capture(target, PACKAGE_PATH);

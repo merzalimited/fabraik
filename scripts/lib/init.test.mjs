@@ -27,7 +27,7 @@ import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.m
 import { sourcePath } from './factory-commit.mjs';
 import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit, withoutRepositoryVariables } from './init.mjs';
 import { askAnswers, parseAnswers, validateAnswers } from './init-answers.mjs';
-import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile } from './init-documents.mjs';
+import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile, starterThreatModel } from './init-documents.mjs';
 import { buildTrackedSet, checkPathRefs, extractPathRefs, pathExists } from './doc-lint.mjs';
 import { profileShapeProblem } from './repository-shape.mjs';
 import { ATTRIBUTES_LINE, BROWSER_RULES, STARTER_WORKFLOW, starterBoardConfig, starterBrowserRule, starterIgnore } from './init-project-files.mjs';
@@ -1083,7 +1083,7 @@ test('init turns the hooks on, leaves a hooks path that is already right, and re
 });
 
 test('preflight refuses a path whose parent folder is a link or a file, and plans no write beneath it', (t) => {
-  const beneath = ['docs/AI-WORKFLOW.md', 'docs/ARCHITECTURE.md', 'docs/CODING-STANDARDS.md', 'docs/DESIGN-SYSTEM.md', 'docs/DIAGRAMS.md', 'docs/ISSUE-TRACKER.md', 'docs/README.md', 'docs/TESTING-STRATEGY.md', 'docs/TOURS.md'];
+  const beneath = ['docs/AI-WORKFLOW.md', 'docs/ARCHITECTURE.md', 'docs/CODING-STANDARDS.md', 'docs/DESIGN-SYSTEM.md', 'docs/DIAGRAMS.md', 'docs/ISSUE-TRACKER.md', 'docs/README.md', 'docs/TESTING-STRATEGY.md', 'docs/THREAT-MODEL.md', 'docs/TOURS.md'];
   const judge = (fx, what) => {
     const { refusals, state } = check(fx, answersFor());
     assert.deepEqual(refusals.map((refusal) => refusal.slice(0, refusal.indexOf(':'))).sort(), beneath, what);
@@ -1113,6 +1113,10 @@ test('preflight refuses a path whose parent folder is a link or a file, and plan
     [SETTINGS, 'a symlink', (fx, held) => {
       mkdirSync(join(fx.target, '.agents'));
       symlinkSync(held, join(fx.target, SETTINGS));
+    }],
+    ['docs/THREAT-MODEL.md', 'a symlink', (fx, held) => {
+      mkdirSync(join(fx.target, 'docs'));
+      symlinkSync(held, join(fx.target, 'docs/THREAT-MODEL.md'));
     }],
   ]);
   const standing = /** @type {[string, string, (fx: Fixture, held: string) => void][]} */ ([
@@ -1660,6 +1664,93 @@ const PACK_TRIGGERS = {
 };
 const packRow = (name) => `| [packs/${name}.md](packs/${name}.md) | instruction | Read before ${PACK_TRIGGERS[name]}. |`;
 
+const THREAT_MODEL = 'docs/THREAT-MODEL.md';
+// The body of each `## ` section of a page, by heading.
+const sectionsOf = (page) => Object.fromEntries(page.split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1)]));
+const proposalsOf = (section) => section.split('\n').filter((line) => line.startsWith('- Starter: '));
+const tableLinesOf = (section) => section.split('\n').filter((line) => line.startsWith('|'));
+
+// new behaviour: the oracle is the card's words: proposed defaults that follow the repository's selected packs.
+test('init writes a threat model starter whose proposed defaults follow the selected packs', async (t) => {
+  // An older answers file, with no packs and no threat model key, still installs.
+  const older = fixture(t);
+  const { code, lines } = await command(older, answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.ok(existsSync(join(older.target, THREAT_MODEL)), `${THREAT_MODEL} is written`);
+  const base = read(older.target, THREAT_MODEL);
+  assert.equal(read(older.target, 'docs/README.md').split('\n').filter((line) => line.startsWith('| [THREAT-MODEL.md](THREAT-MODEL.md) | instruction |')).length, 1, 'one index row');
+
+  const planned = (packs, changes = {}) => starterThreatModel(answersFor({ ...changes, packs }));
+  const proposals = (page, heading) => proposalsOf(sectionsOf(page)[heading] ?? '');
+  const matching = (page, heading, ...patterns) => proposals(page, heading).filter((line) => patterns.every((pattern) => pattern.test(line)));
+
+  assert.equal(planned(['typescript', 'python']), base, 'the language packs add no default');
+  assert.doesNotMatch(base, /workstation|untrusted client|tenant|webhook/i);
+  assert.equal(proposals(base, 'Non-goals').length, 1);
+  assert.equal(matching(base, 'Non-goals', /none proposed/i).length, 1);
+
+  const local = planned(['cli-infra']);
+  assert.equal(matching(local, 'Who is trusted', /one developer/i, /workstation/i).length, 1);
+  assert.equal(proposals(local, 'Non-goals').length, 2);
+  const limits = [/no credential/i, /workstation with one developer/i];
+  assert.equal(matching(local, 'Non-goals', /scratch/i, /never covers a server, a deployed service or customer data/i, ...limits).length, 1);
+  assert.equal(matching(local, 'Non-goals', /diagnostics/i, ...limits).length, 1);
+  assert.doesNotMatch(local, /untrusted client|tenant|webhook/i);
+
+  const service = planned(['api-data']);
+  assert.equal(planned(['ui-web'], WEB), service, 'either service pack gives the same page');
+  assert.equal(matching(service, 'Realistic attackers and mistakes', /untrusted client/i, /server checks/i).length, 1);
+  assert.equal(matching(service, 'Realistic attackers and mistakes', /tenant/i, /separate data/i).length, 1);
+  assert.equal(matching(service, 'Realistic attackers and mistakes', /webhook/i, /verifies the sender/i, /once/i).length, 1);
+  assert.equal(matching(service, 'What must stay protected', /customer data/i, /tenants/i).length, 1);
+  assert.doesNotMatch(service, /workstation/i);
+
+  const both = planned(['cli-infra', 'api-data']);
+  assert.equal(planned(['api-data', 'cli-infra']), both, 'the order of the answers changes nothing');
+  const held = both.split('\n');
+  for (const line of [local, service].flatMap((page) => proposalsOf(page))) {
+    if (!/none proposed/i.test(line)) assert.ok(held.includes(line), line);
+  }
+
+  const risks = tableLinesOf(sectionsOf(base)['Accepted risks'] ?? '');
+  assert.equal(risks.length, 2, 'a header and a separator, no risk');
+  assert.deepEqual(risks[0].split('|').slice(1, -1).map((cell) => cell.trim()), ['Risk', 'Does not cover', 'Reconsider if']);
+  for (const page of [local, service, both]) assert.deepEqual(tableLinesOf(sectionsOf(page)['Accepted risks'] ?? ''), risks);
+});
+
+// new behaviour: the oracle is the card's words: a proposed default is never an authority until the owner confirms it.
+test('ANTI-REGRESSION: a fresh install proposes its threat model without making it an authority', async (t) => {
+  const fx = packFixture(t);
+  await install(fx, answersFor({ packs: ['cli-infra', 'api-data'] }));
+  assert.ok(existsSync(join(fx.target, THREAT_MODEL)), `${THREAT_MODEL} is written`);
+  const page = read(fx.target, THREAT_MODEL);
+  assert.ok(page.split('\n').includes(STARTER_MARKER), 'the page is a starter');
+  assert.doesNotMatch(read(fx.target, 'AGENTS.md'), /THREAT-MODEL/, 'the manual links no threat model');
+  const entries = page.split('\n').filter((line) => line.startsWith('- '));
+  assert.ok(entries.length > 0, 'the page proposes entries');
+  assert.deepEqual(entries.filter((line) => !line.startsWith('- Starter: ')), [], 'every entry is a proposal');
+  const matching = (heading, ...patterns) => proposalsOf(sectionsOf(page)[heading] ?? '').filter((line) => patterns.every((pattern) => pattern.test(line)));
+  assert.equal(matching('Who is trusted', /one developer/i, /workstation/i).length, 1);
+  assert.equal(matching('Realistic attackers and mistakes', /untrusted client/i, /server checks/i).length, 1);
+  const risks = tableLinesOf(sectionsOf(page)['Accepted risks'] ?? '');
+  assert.equal(risks.length, 2, 'a header and a separator, no accepted risk');
+  assert.match(risks[1], /^\|(\s*:?-+:?\s*\|)+$/);
+});
+
+// new behaviour: the oracle is the customer's own bytes.
+test('init keeps an existing threat model and document index byte for byte', async (t) => {
+  const fx = fixture(t);
+  const model = '# Our threat model\n\nWe trust the two of us.\n';
+  const index = '# Our documents\n\nThe threat model.\n';
+  write(fx.target, THREAT_MODEL, model);
+  write(fx.target, 'docs/README.md', index);
+  const { code, lines } = await command(fx, answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.deepEqual(readFileSync(join(fx.target, THREAT_MODEL)), Buffer.from(model), 'the threat model is unchanged');
+  assert.deepEqual(readFileSync(join(fx.target, 'docs/README.md')), Buffer.from(index), 'the document index is unchanged');
+  assert.ok(lines.includes(`${THREAT_MODEL}: kept, it is your own file.`), JSON.stringify(lines));
+});
+
 // new behaviour: the oracle is the plan's selection rule and index rows, and the bytes of the real templates.
 test('init writes only the packs the answers select, each byte-equal to its template and named by one index row, and a repository answered without a web interface or TypeScript receives no ui-web or typescript bytes and no TypeScript guidance', async (t) => {
   const installed = async (changes, packs) => {
@@ -1767,6 +1858,37 @@ test('init refuses a path its target ignores and a linked document its target ig
     `${LINKED}: the ignore rules of the repository hide this path (.gitignore line 1: policy/), so the document the answers name there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, or answer with a document the repository commits, and run again.`,
   ]);
   assert.equal(existsSync(join(linking.target, 'docs/CODING-STANDARDS.md')), false);
+});
+
+// new behaviour: the oracle is git's own answer: a page the ignore rules hide is in no commit, so a committed index must not link it.
+test('init refuses an ignored documentation page that the index it writes would link', (t) => {
+  const answers = answersFor();
+  const PAGES = ['docs/THREAT-MODEL.md', 'docs/ARCHITECTURE.md'];
+  const holding = () => {
+    const fx = fixture(t);
+    for (const page of PAGES) write(fx.target, page, `# Ours: ${page}\n`);
+    write(fx.target, '.gitignore', '/docs/THREAT-MODEL.md\n/docs/ARCHITECTURE.md\n');
+    return fx;
+  };
+
+  const hiding = holding();
+  assert.deepEqual(check(hiding, answers).refusals.sort(), [
+    'docs/ARCHITECTURE.md: the ignore rules of the repository hide this path (.gitignore line 2: /docs/ARCHITECTURE.md), so a file written there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, and run again.',
+    'docs/THREAT-MODEL.md: the ignore rules of the repository hide this path (.gitignore line 1: /docs/THREAT-MODEL.md), so a file written there would stay out of every commit. Nothing was written. Take that rule out, or narrow it, and run again.',
+  ]);
+  assert.equal(existsSync(join(hiding.target, 'docs/README.md')), false);
+  assert.equal(read(hiding.target, 'docs/THREAT-MODEL.md'), '# Ours: docs/THREAT-MODEL.md\n');
+
+  // With the customer's own index this command writes none, so it creates no link.
+  const indexed = holding();
+  write(indexed.target, 'docs/README.md', '# Our documents\n');
+  assert.deepEqual(check(indexed, answers).refusals, []);
+
+  // A page git already tracks is in every checkout, whatever the rules say.
+  const tracked = holding();
+  const added = spawnSync('git', ['-C', tracked.target, 'add', '-f', '--', ...PAGES], { encoding: 'utf8', env: tracked.env });
+  assert.equal(added.status, 0, added.stderr);
+  assert.deepEqual(check(tracked, answers).refusals, []);
 });
 
 test('init refuses a linked document under .claude/ that git does not track, and accepts it once it is tracked', (t) => {
@@ -3284,7 +3406,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
     'Have each runtime trust the hooks.',
     'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
   ];
-  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.';
+  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md, docs/THREAT-MODEL.md.';
   const THEIR_CHECK = 'Mark the pull request ready and look for a check named `test` from your own workflow; if none is reported, add a job named `test` to it before any ruleset requires `test`.';
   const LINT = 'Run `npm run lint`, and if it reports files this install wrote, leave those folders out of what your lint reads.';
   const numbered = (steps) => steps.map((step, at) => `${at + 1}. ${step}`);
@@ -3307,7 +3429,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
     '5. Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
     '6. Have each runtime trust the hooks.',
     '7. Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.',
+    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md, docs/THREAT-MODEL.md.',
   ]);
 
   assert.deepEqual(
@@ -3350,7 +3472,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
   // repository already holds with its own text, is not named as one to fill.
   assert.equal(
     (await stepsOf((fx) => write(fx.target, 'GLOSSARY.md', '# Our words\n'))).at(-1),
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.',
+    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md, docs/THREAT-MODEL.md.',
   );
 });
 
@@ -3359,7 +3481,7 @@ test('the next steps name exactly the starter pages check reports blank after th
   const RULESETS = 'Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".';
   const AUTO_MERGE = 'Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.';
   const SEVEN = ['AGENTS.md', '.agents/REPOSITORY.md', 'GLOSSARY.md', 'docs/ISSUE-TRACKER.md', 'docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md'];
-  const FORMAT_PAGES = ['docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md'];
+  const FORMAT_PAGES = ['docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md', 'docs/THREAT-MODEL.md'];
   const INTERFACE = { userInterface: true, webInterface: true, designSystem: 'starter' };
   const filled = (lines) => lines.filter((line) => /^\d+\. Fill the starter pages: /.test(line)).map((line) => line.replace(/^\d+\. Fill the starter pages: /, '').replace(/\.$/, '').split(', '));
   // The paths check reports blank, read from its own lines for the installed target.

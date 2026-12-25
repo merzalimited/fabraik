@@ -184,9 +184,13 @@ For a release the public site's [Releases menu](HTML-RENDERING.md#release-addres
    blanks: "docs/ISSUE-TRACKER.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
    blanks: "docs/CODING-STANDARDS.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
    blanks: "docs/TESTING-STRATEGY.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
+   blanks: "docs/ARCHITECTURE.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
+   blanks: "docs/TOURS.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
+   blanks: "docs/DIAGRAMS.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
+   blanks: "docs/THREAT-MODEL.md" is still a blank starter; complete its repository-specific instructions and remove the starter marker
    ```
 
-   Init's eighth step names these same pages. With a user interface, a seventh line names `docs/DESIGN-SYSTEM.md`.
+   Init's eighth step names these same pages. With a user interface, another line names `docs/DESIGN-SYSTEM.md`.
    Expect these findings at this point: the setup card in Phase 5 clears the safety floor, and the follow-up cards it
    files clear the rest. Because of them, check exits 1 when it observes every category. A line that says `unavailable` is a different result, which [Read the
    report](INSTALL-CHECK.md#read-the-report) explains.

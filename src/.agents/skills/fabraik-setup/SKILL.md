@@ -115,9 +115,10 @@ The follow-up run starts here. Read all the starter paths, including completed p
 - `docs/TESTING-STRATEGY.md`
 - `docs/DESIGN-SYSTEM.md`
 
-Also read `docs/DOCUMENTATION-STANDARD.md`, and each of docs/ARCHITECTURE.md, docs/TOURS.md and docs/DIAGRAMS.md that
-is present; an absent format page is not missing, and each format page that holds the starter marker is a starter
-document of this setup.
+Also read `docs/DOCUMENTATION-STANDARD.md`, and each of docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md and
+docs/THREAT-MODEL.md that is present; an absent one is not missing, and each one that holds the starter marker is a
+starter document of this setup. Before reading docs/THREAT-MODEL.md or any other threat model the repository holds, apply
+the authority-pointer checks under "Both runs keep these checks" to its path; leave one that fails unread and report it.
 
 Identify each marked starter, partially completed section, existing customer sentence and pointer authority.
 `docs/packs/<name>.md` pages are not starters: read them and edit none unless the owner explicitly confirms an exact
@@ -157,6 +158,7 @@ edits is not a reviewable proposal. Cover every starter section:
 | `docs/TESTING-STRATEGY.md` | Evidence admissions proposed below, independent expectations and discrimination, actual suite commands and where they run, or the existing pointer authority |
 | `docs/DESIGN-SYSTEM.md` | For an interface: token locations/values, tolerated literals and reusable component patterns derived from real styles/components, or the existing pointer authority. Otherwise preserve the true no-interface page |
 | The documentation format pages | Each starter section, written to `docs/DOCUMENTATION-STANDARD.md` from the product sources: the architecture's goals, context, parts and interfaces, runtime scenarios, deployment and decisions; the tours' worked steps; the diagrams. An architecture section the sources cannot answer stays a named gap; a tour or diagram the project does not need is left out |
+| The threat model, docs/THREAT-MODEL.md | Who is trusted, realistic attackers and mistakes, what must stay protected, non-goals, accepted risks and how the page changes, as "The threat model" below says |
 
 For the customer-owned testing strategy, propose meaningful logged pre-implementation failure for reproducible
 bugs and consequential executable rules observable on a runnable baseline. Distinguish ordinary-feature flexibility,
@@ -192,6 +194,25 @@ and suites:
 - For the coding standards: before adding a helper, fixture or repeated assertion, reuse one the touched files have.
 - For the coding standards: a change corrects or deletes every comment its edit made untrue in the functions and test
   headers it edits.
+
+**The threat model.** A threat model is an authority only where the `security review` row of `AGENTS.md` on fetched
+`main` already links it. Any other one, wherever it stands, is a draft to confirm. Tailor each entry to what the
+repository shows: who runs it, where it is deployed, which clients call it, whose data it holds and which webhooks it
+receives. The owner confirms each trusted actor, non-goal and accepted risk by itself, with its limits. Accepted risks
+stay empty until the owner names one, with what it does not cover and when to reconsider it.
+
+[Security review](../resume/references/review-routes.md#security-review) says which entries a change may carry. Where it
+asks for an approval the picked card's body does not give, leave the page and the row unchanged and propose a card
+through to-tickets that quotes the confirmed entries whole. Once every entry may be carried, one change completes the
+page, removes its marker, adds its `docs/README.md` row where missing and links it from the `security review` row. Never
+link a page that holds the marker: a review would take its unconfirmed proposals as settled.
+
+Where the repository has no threat model, offer to propose a card for one. Its page has the headings Who is trusted,
+Realistic attackers and mistakes, What must stay protected, Non-goals, Accepted risks (a table with the columns Risk,
+Does not cover and Reconsider if) and Changing this page. Where the owner wants none, or the row already links another
+one, and the page is still exactly the starter init wrote, propose deleting it with its `docs/README.md` row and any
+link to it in the `security review` row; a builder makes that change only after the owner confirms it. Keep a page
+anyone has edited, so setup never discards the owner's own text: removing it needs a card of its own.
 
 An observed value or pattern can support a recommendation; it does not silently become customer policy. Unknown
 facts stay questions. Propose proportionate rules for confirmation rather than inventing services, deployment,

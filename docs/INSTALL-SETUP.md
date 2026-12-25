@@ -80,10 +80,11 @@ the blocked cards stay unpicked.
 
 A later run starts from a follow-up card's own job worktree and completes that card's documents. It first shows the
 three gating rows and asks you to confirm them again. By default it proposes only the starter part of a section that
-is still open. Where the sweep is on, the three documentation format pages are
-among those documents. For a repository with a screen, setup also proposes the verification skill and feature map,
-and drives every feature page once you confirm them. It also points out code checks your repository lacks, for you to
-decide on. The [setup skill's proposal
+is still open. The three documentation format pages and the threat model are among those documents, where they exist.
+Setup asks you to confirm each threat model entry by itself, and links the page from the `security review` row only when
+your card approves the entries that need it. If you want no threat model, setup can remove the unedited starter.
+For a repository with a screen, setup also proposes the verification skill and feature map, and drives every feature page
+once you confirm them. It also points out code checks your repository lacks, for you to decide on. The [setup skill's proposal
 step](../src/.agents/skills/fabraik-setup/SKILL.md#2-propose-and-confirm-substantive-documents) says what that list holds.
 Pack pages are not starters: by default setup reads them and leaves them as they are.
 
