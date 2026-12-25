@@ -709,6 +709,9 @@ test("ANTI-REGRESSION: 609 a coordinator start counts only this machine's jobs, 
       delete job.details.t11.foreground;
     },
     'a live job of this machine': () => {},
+    'a finished reply for another terminal': (job) => {
+      job.replies.t11 = { code: 0, stdout: JSON.stringify({ ...job.details.t11, address: 't12', state: 'finished', foreground: null }), stderr: '' };
+    },
   })) {
     const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
     job.addJob('t11', 11, 'claude', 'working', { 'fabraik.space': 'spother' });
@@ -720,6 +723,8 @@ test("ANTI-REGRESSION: 609 a coordinator start counts only this machine's jobs, 
     "another machine's unreadable job and a job that ended": { code: 0, launches: 1, refusal: undefined },
     'a live job of this machine': { code: 1, launches: 0,
       refusal: 'Card 5 not started: 1 of 1 running places are taken (cards 11); a job waiting on the owner takes none.' },
+    'a finished reply for another terminal': { code: 1, launches: 0,
+      refusal: 'Card 5 not started: hc get t11 could not tell whether it is running and its status: unreadable reply' },
   });
 });
 
@@ -807,6 +812,29 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   assert.equal(await unlabelled.start(11, { cap: () => 1 }), 0, unlabelled.lines.join('\n'));
   assert.deepEqual(changes(unlabelled), [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
   assert.deepEqual(unlabelled.app.filter((args) => args[1] === 'tab.new'), [], 'no tab opens');
+
+  // Herdr stops showing the job's foreground after the start has judged it under the cap lock: refused, and nothing changes.
+  const lost = arrange();
+  let coordinatorRead = false;
+  let foregroundLost = false;
+  let readsSince = 0;
+  const hc = async (args) => {
+    const reply = await lost.hc(args);
+    const [verb, address] = args;
+    if (verb !== 'get') return reply;
+    if (address === 't0') coordinatorRead = true;
+    else if (address === 't11' && foregroundLost) readsSince += 1;
+    else if (address === 't11' && coordinatorRead) {
+      delete lost.details.t11.foreground;
+      foregroundLost = true;
+    }
+    return reply;
+  };
+  assert.equal(await lost.start(11, { cap: () => 1, hc }), 1, lost.lines.join('\n'));
+  assert.match(lost.lines.join('\n'), /^Card 11 not started: .*\bt11\b/);
+  assert.deepEqual(changes(lost), []);
+  assert.equal(lost.details.t11.labels['fabraik.stopped'], 'context');
+  assert.equal(readsSince, 1);
 });
 
 test('ANTI-REGRESSION: a coordinator start whose running places or cap cannot be read starts nothing and says why', async (t) => {
@@ -873,6 +901,23 @@ test('a coordinator start resumes a job whose kept terminal lost its session, un
   assert.match(said, /resuming/i);
   assert.match(said, /not yet confirmed/i);
   assert.doesNotMatch(said, /\bresumed\b/i);
+});
+
+// existing behaviour: card #513 pins that a record which contradicts its live listing starts nothing. Oracle: the plan's
+// governing rule. In process: one start on one repository.
+test('513 ANTI-REGRESSION: a coordinator start given a finished record for a job Herdr lists live kills and launches nothing', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const main = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const job = resumeFixture(root);
+  addKept(job, 't11', 5, 'live');
+  launchesReplacement(job, 't20', workflowLabels(main));
+  Object.assign(job.details.t11, { state: 'finished', foreground: null });
+  const status = await job.start(5, { cap: () => 1, transcript: (id) => (id === KEPT_SESSION ? 'file' : undefined) });
+  const said = job.lines.join('\n');
+  assert.equal(status, 1, said);
+  assert.match(said, /^Card 5 not started: .*\bt11\b/m);
+  assert.deepEqual(job.calls.filter(([kind]) => ['kill', 'run', 'rm'].includes(kind)), [], said);
 });
 
 // On macOS Herdr names a native Claude Code process after its version; the shell that started it is the terminal's own process.

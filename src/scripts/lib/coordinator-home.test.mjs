@@ -1006,6 +1006,22 @@ test('ANTI-REGRESSION: 89 a Home Codex replacement in a tab its start opened is 
   assert.ok(job.lines.some((line) => line.includes('the Codex binding at t20 does not preserve the original repository, run, thread, project, space, tab and workflow version')
     && line.includes('the previous record t11 was kept')), said);
   assert.ok(!job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), 'the predecessor is kept');
+
+  // A second Coordinator tab terminal with no foreground, listed only once the replacement's binding is first asked for.
+  const late = enrolledCodexJob(t, { jobTab: null, tab: null });
+  const lateStatus = await late.start({ readCodexBinding: ({ root, address }) => {
+    if (address === 't20' && !late.job.details.t2) {
+      late.job.coordinatorAddresses = ['t1', 't2'];
+      const { foreground: _foreground, ...record } = late.job.details.t1;
+      late.job.details.t2 = { ...record, address: 't2' };
+    }
+    return root === late.home ? late.receipts.get(address) ?? null : null;
+  } });
+  const lateSaid = late.job.lines.join('\n');
+  assert.equal(lateStatus, 1, lateSaid);
+  assert.equal(late.job.runs().length, 1, lateSaid);
+  assert.match(lateSaid, /^Card 5's Codex replacement t20 could not be confirmed: .*\bt2\b.*; the previous record t11 was kept\.$/m);
+  assert.ok(!late.job.calls.some(([kind, address]) => kind === 'rm' && address === 't11'), 'the predecessor is kept');
 });
 
 // existing behaviour: a home's enrolled Codex resume or continue is held unless the Home's hooks report ready with a verifiable Codex
@@ -1312,6 +1328,10 @@ test('ANTI-REGRESSION: 609 coordinator home: a project placed on a worker never 
     'a record of another address': { said: UNKNOWN, arrange: (job) => {
       remoteJob(job);
       job.details['worker/t21'].address = 'worker/t22';
+    } },
+    'a live Claude record with no foreground': { said: UNKNOWN, arrange: (job) => {
+      remoteJob(job);
+      delete job.details['worker/t21'].foreground;
     } },
     'a read that stalls after a listing of 1.5 seconds': { said: TIMED_OUT, arrange: remoteJob, listingMs: 1_500, stalls: true, limits: [2_000, 500] },
     'a listing that uses all 2 seconds': { said: UNKNOWN, arrange: remoteJob, listingMs: 2_000, limits: [2_000] },

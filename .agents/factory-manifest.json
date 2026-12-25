@@ -1649,7 +1649,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "ea4c789d79f2037c6882ce9f9bbefdbfa6ce4a755c0f388976266f10bd4e1fb4"
+      "sha256": "f408ac22863633dea9a36dce06c50d78f3937a731201424cbeb4552c2fd1bf60"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
@@ -1657,11 +1657,11 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "73e2197fedcad75f30145a70d36d2f6993a47a402e43a176e10aa2ff7d565c5a"
+      "sha256": "4a0bcc38a4a098d74b19a1665ae1289d21d57e08332a503aaa74a5dd322bf1d5"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
-      "sha256": "0dd162a06d5c37f4c88285a6c4b97f1242ab61839e16b8ddacd0e943f6acf482"
+      "sha256": "fa04b33a6ad26430dc8759bf001a664613223f9aadf8a3ea881222719c777843"
     },
     {
       "path": "scripts/lib/coordinator-sweep-generation.test.mjs",

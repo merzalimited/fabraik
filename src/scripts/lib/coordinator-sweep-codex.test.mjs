@@ -148,6 +148,24 @@ test('445 sweep keeps and reports a live Codex tab Herdr shows with no foregroun
   }
 });
 
+// existing behaviour: card #513 pins that the sweep's stop rule admits a job with no foreground only as a labelled Codex job
+// in the launch form. Oracle: the comment above sweepStopAllowed and the `445` tests. In process, no subprocess.
+test('513 ANTI-REGRESSION: the sweep admits no stop of a job with no foreground unless its labels and launch form make it a Codex job', () => {
+  const { labels, argv } = codexStopRecord();
+  const { 'fabraik.runtime': _runtime, ...noRuntime } = labels;
+  const { 'fabraik.role': _role, ...noRole } = labels;
+  const allowed = (record) => coordinator.sweepStopAllowed(record, CODEX_STOP_WITNESS, { cls: 'merged-pr' }, () => () => {});
+  assert.equal(typeof allowed(codexStopRecord()), 'function');
+  const refused = {
+    'fabraik.runtime absent': { labels: noRuntime },
+    'fabraik.runtime claude': { labels: { ...labels, 'fabraik.runtime': 'claude' } },
+    'fabraik.role absent': { labels: noRole },
+    'argv[0] codex': { argv: ['codex', ...argv.slice(1)] },
+  };
+  assert.deepEqual(Object.fromEntries(Object.entries(refused).map(([row, record]) => [row, allowed({ ...codexStopRecord(), ...record })])),
+    Object.fromEntries(Object.keys(refused).map((row) => [row, undefined])));
+});
+
 // existing behaviour: card #445 keeps a merged Codex job's live tab whose persisted binding names another run, even with
 // its process proven. Oracle: the binding comparison at herdr-cleanup.mjs's native generation read and the card's
 // acceptance criterion 2. Recurring cost: one disposable Home fixture with real Git and native command doubles, one sweep
