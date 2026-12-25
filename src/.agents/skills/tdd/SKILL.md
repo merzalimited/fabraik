@@ -8,7 +8,10 @@ discrimination proof and receipts. The local `docs/TESTING-STRATEGY.md` owns WHI
 construction modes, observers, suites and subject floors, such as trust, security, privacy, honesty or a local
 tripwire. A local subject floor wins and keeps its stricter mode or mutation. A local sentence that restates a rule
 below without tying it to a subject floor is stale: the rule here applies, and the local document is not edited for
-it. In PLANNING it is a design lens: pick the seam, name the failing test and where its expected value comes from
+it. A local rule that mandates duplicate tests across a boundary, or a full local suite rerun after each repair, without
+tying the mandate to a distinct boundary risk or a protected invariant is stale drift too: file it on the repository's
+board, and never treat it as a binding subject floor. The convergence run on the review head is no such mandate.
+In PLANNING it is a design lens: pick the seam, name the failing test and where its expected value comes from
 independently, name each new test's file and cost tier as "Test placement and cost" below says, and treat hard-to-test
 as a design smell. In BUILDING it is the loop below. In REVIEW it is an adversarial audit: attack each new test against
 the anti-patterns and check the discrimination proof
@@ -61,7 +64,7 @@ evidence does not change the strict test-first learning cycle below.
   or its claim's proof rests on it and "Throwaway proof" below does not admit deleting it. Delete or inline any helper,
   fixture or option the remaining assertions do not need.
 
-## Anti-patterns (the three ways a test lies)
+## Anti-patterns (the four ways a test lies)
 
 - **Implementation-coupled:** asserts internals or a side channel; tell: breaks on a refactor with behaviour
   unchanged.
@@ -69,6 +72,9 @@ evidence does not change the strict test-first learning cycle below.
   INDEPENDENT source: a hand-computed literal, a worked example, the spec.
 - **Horizontal slicing:** batching tests for unrelated claims, or for the claims of more than one coherent slice,
   before implementing any of them, instead of completing one coherent slice's red-then-green cycle.
+- **Vacuous:** exercises a copy of the production logic, or asserts an absence with no positive control showing that the
+  same check finds the thing when it is present; tell: stays green when the production code breaks. The proving mutation
+  modifies the production code the claim covers, never the test, its fixture or a copy of that code.
 
 ## Mocking
 

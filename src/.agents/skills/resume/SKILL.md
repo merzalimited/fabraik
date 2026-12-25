@@ -282,7 +282,9 @@ the other startable cards build meanwhile. Where the testing strategy on the fet
 - Every plan, the architect's and the session's own short plan alike, first considers doing less or a native feature,
   then weighs a mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any new
   or extended test or tooling, names each new test's file and cost tier as the `tdd` skill's "Test placement and cost"
-  says, and names existing machinery the change makes unnecessary. A plan that sets the doing-less option aside quotes
+  says, and names existing machinery the change makes unnecessary. A plan that replaces, migrates away from or retires
+  an existing engine, tool, spike or control lists every test, fixture, tool and workflow it supersedes for removal, in
+  this card or in a named follow-up card. A plan that sets the doing-less option aside quotes
   the card's words that require the extra it keeps, or asks the owner that trade-off with the **Owner ask** below. The
   build-seat choice keeps its own rule: cost and latency break only equal-reliability ties. Use `builder` for bounded
   substantive implementation, `builder-max` from the outset when uncertainty or failure consequence warrants deeper

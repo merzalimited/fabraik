@@ -21,7 +21,9 @@ the code. You are not the diff reviewer: nothing has been built yet.
    impossible-case error handling, folded-in unrelated cleanup, any criterion the plan silently does not deliver,
    any parser, state machine, or general framework the outcome did not name, and any new destructive automation
    outside its own card, which the **Destructive automation** rule in
-   `.agents/skills/resume/references/plan-review.md` forbids.
+   `.agents/skills/resume/references/plan-review.md` forbids. Where the plan replaces, migrates away from or retires an
+   existing engine, tool, spike or control, a superseded test, fixture, tool or workflow it neither removes nor assigns
+   to a named follow-up card is a finding.
 3. **Coherence**: internally consistent and consistent with the contracts it touches — each claim's observer
    discriminates it, its plausible mutation rejects the credible wrong behaviour, and nothing contradicts an
    `AGENTS.md` hard constraint, a scoped rule, or the mode admissions in `docs/TESTING-STRATEGY.md`.
@@ -30,7 +32,9 @@ the code. You are not the diff reviewer: nothing has been built yet.
    `docs/CODING-STANDARDS.md` is such a contract for every plan: a planned design it forbids, a test or tool costlier
    than its rules allow included, is a finding. Check that the plan selects the discrimination evidence
    `docs/TESTING-STRATEGY.md` and the `tdd` skill require for each claim, retaining the protected-invariant and local
-   subject floors.
+   subject floors. Check each new test against "Test placement and cost" in `.agents/skills/tdd/SKILL.md`, even where
+   the local standards are silent on it: a new test with no named file or cost tier, or a wire proof for a case
+   that section tests in-process, is a finding.
    Check that the observer and independent acceptance expectations are fixed before implementation, any absent
    runnable baseline has the local strategy's sufficient alternative, and strict handoffs follow `resume`'s
    staged validation under "5. Build". A list of inputs the code handles the same way is one behaviour, so requiring

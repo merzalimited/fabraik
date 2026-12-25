@@ -169,9 +169,10 @@ unless a named sufficient alternative applies. Difficulty or model reputation ch
 mutations and existing authorities; shared guidance never silently replaces customer policy. `resume` owns the
 strict test-only stage, coordinator validation and implementation sequence.
 
-The shared `tdd` skill holds the test labels, the declared-failure route, the discrimination proof and the receipt
-rules, and `resume`'s review reference holds the finding bar. Propose a pointer to them, never a copy, with only the
-local subject floors beside it. Also propose each principle below, fitted to this repository's code and suites:
+The shared `tdd` skill holds the test labels, test placement and cost, the declared-failure route, the discrimination
+proof and the receipt rules, and `resume`'s review reference holds the finding bar. Propose a pointer to them, never a
+copy, with only the local subject floors beside it. Also propose each principle below, fitted to this repository's code
+and suites:
 
 - For the testing strategy: a list of inputs the code handles the same way is one behaviour, not one proof per input.
 - For the testing strategy: a test that reads a file as text follows three rules. Behaviour is tested by running the
@@ -181,6 +182,8 @@ local subject floors beside it. Also propose each principle below, fitted to thi
 - For the testing strategy: a trivial change needs only the proportionate evidence its actual claim requires.
 - For the testing strategy: the `| Convergence check | What reruns it |` table under "Which suites run where", one row
   per check naming the paths that rerun it, so a commit added after convergence reruns only what it affects.
+- For the coding standards, test economics: every plan names each new test's file and its cost tier, in-process or wire
+  proof, before building, by a pointer to the `tdd` skill's "Test placement and cost".
 - For the coding standards, test economics: reuse an expensive fixture through cloning where isolation and semantic
   equivalence are proven, keeping fresh fixtures for tests of construction or origin; split a test file expected to
   dominate the suite's critical path at birth; and, as an advisory budget measured on each lane's runner, keep a
