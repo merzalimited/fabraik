@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "8b1d0a176ecdd13b243ef9143c9477f082106c715af58750c7470f90b1f07160"
+      "sha256": "83dda148680d3c46e8036482df71bdbe9bf78b02dd556c03b128cbd0ec7a8129"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -319,7 +319,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
-      "sha256": "15079ee1ec6397173504e4f609bc675f492cdd38f15e5ef5daa611e79cce5a9e"
+      "sha256": "876456f5a28929d3fcddcc24119339a19a2e5491ec619b4bc74a30270b85cc26"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
@@ -979,7 +979,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "8b1d0a176ecdd13b243ef9143c9477f082106c715af58750c7470f90b1f07160"
+      "sha256": "83dda148680d3c46e8036482df71bdbe9bf78b02dd556c03b128cbd0ec7a8129"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -999,7 +999,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",
-      "sha256": "15079ee1ec6397173504e4f609bc675f492cdd38f15e5ef5daa611e79cce5a9e"
+      "sha256": "876456f5a28929d3fcddcc24119339a19a2e5491ec619b4bc74a30270b85cc26"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
@@ -1513,11 +1513,11 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "d4fc41268679aa1034c75f1af5ae954eb035685cd7bc4969dc313034ce2a471b"
+      "sha256": "503b22adba10e1c13bb4504fb8d198038e6d39b1d448ba4a046beb7e919d1602"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "0b0f60c63ea929e9728d9aafeebcb9c46dea3d0cfc4ada627027dbdb319bfd1d"
+      "sha256": "ff3e9ac27b2b8ca06f2360c47759bda0922eddc8370dffe4cb743e795ec5f621"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1649,19 +1649,19 @@
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "ea4c789d79f2037c6882ce9f9bbefdbfa6ce4a755c0f388976266f10bd4e1fb4"
+      "sha256": "f408ac22863633dea9a36dce06c50d78f3937a731201424cbeb4552c2fd1bf60"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
-      "sha256": "7a9f491062545e2cbfeb2cd88ef9bd5b8b3129faf2a17931a0674d616fffd7a5"
+      "sha256": "920094938a336dd26579c6dd2265d1320ed08c2572b1af048a1ce75451e5cc3b"
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "73e2197fedcad75f30145a70d36d2f6993a47a402e43a176e10aa2ff7d565c5a"
+      "sha256": "344d256f5ad0b3309d03f99838648a00f27e9e878ed580e4ad89cf620337a69f"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
-      "sha256": "0dd162a06d5c37f4c88285a6c4b97f1242ab61839e16b8ddacd0e943f6acf482"
+      "sha256": "63f25d4ac8bf7767f7d6c43d1fbe4c9d430edf4799b457ee60cd6442466e7e2f"
     },
     {
       "path": "scripts/lib/coordinator-sweep-generation.test.mjs",
@@ -1681,15 +1681,15 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep.test.mjs",
-      "sha256": "c6c97907ce94cec0c9136a66bd8c93546f6080c9d1cbe44d0da0ee4a58ec0984"
+      "sha256": "d7ec243f949bf41523554d844464f4a8df435be4beeac66d8215611e9e1b8e7a"
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "abebbe515073dcb859871e354db3e21eab9a98b67e74fe8cb9b0baf1b71eefb7"
+      "sha256": "9b28ef4a523c509185a34bdcecdee065b403c78d95b61a77a5d90197d14fffa4"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "f1de443eab11a278c9decfbe91c9d2cfc7db08a1b8f9784a6f066903935d3d6a"
+      "sha256": "b6cb9a1b3759a3b44f2bb7d454d50ec0901c6b552b4b75b58d4edb71629dc47f"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
-      "sha256": "ad9e06f60f5e97b055d0eedb768c4a87fc444ae97685d24e9d33d0b435e08e15"
+      "sha256": "e3d278b5d03e2f8ef820a1d4db8e8e2b66e64078170262f56b01ef0f3805a8a5"
     },
     {
       "path": "scripts/lib/home-project.mjs",

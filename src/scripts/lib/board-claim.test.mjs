@@ -988,6 +988,71 @@ test('new behaviour: observeClaims reports a kept job terminal holding only its 
   assert.deepEqual(await world.run(), checked({ running: null }, CLAIMED_AT, 'no job worktree here'));
 });
 
+// new behaviour: card #513. Oracle: herdr-stale-claim.md, where a live record that lacks its foreground counts as running.
+test('513 observeClaims reads a live job terminal Herdr shows with no foreground as running', async () => {
+  const outcomes = {};
+  for (const [scene, recordAt] of /** @type {[string, (root: string) => object][]} */ ([
+    ['a launch form with a null foreground', (root) => ({ ...jobRecord('t5', root, 'claude'), foreground: null })],
+    ['a kept shell with no foreground key', (root) => {
+      const { foreground, ...record } = jobRecord('t5', root, 'bash');
+      return record;
+    }],
+  ])) {
+    const world = observing();
+    world.terminals.push(jobTerminal('t5', world.root));
+    world.records.t5 = recordAt(world.root);
+    outcomes[scene] = await world.run();
+  }
+  const running = checked({ running: 't5' }, CLAIMED_AT, 'no job worktree here');
+  assert.deepEqual(outcomes, { 'a launch form with a null foreground': running, 'a kept shell with no foreground key': running });
+});
+
+// existing behaviour: card #513. Oracle: the job base, which refuses each of these records, and the roster, which still does.
+test('513 observeClaims reports a job terminal with no foreground and a malformed process as unavailable', async () => {
+  const outcomes = {};
+  for (const [scene, fields] of /** @type {[string, object][]} */ ([
+    ['pid 0', { pid: 0 }],
+    ['an empty argument', { argv: [''] }],
+    ['an argument that is no string', { argv: ['/usr/bin/bash', false] }],
+  ])) {
+    const world = observing();
+    world.terminals.push(jobTerminal('t5', world.root));
+    world.records.t5 = { ...jobRecord('t5', world.root, 'bash'), foreground: null, ...fields };
+    outcomes[scene] = await world.run();
+  }
+  const unavailable = checked({ unavailable: 'hc get t5 could not tell whether it is running and its status: unreadable reply' }, CLAIMED_AT, 'no job worktree here');
+  assert.deepEqual(outcomes, { 'pid 0': unavailable, 'an empty argument': unavailable, 'an argument that is no string': unavailable });
+});
+
+// Supplemental to the test above. Oracle: the meaning of each state in the comment above classifyTerminal.
+test('513 classifyTerminal gives every record exactly one job state and never throws', () => {
+  const launch = ['/usr/bin/env', 'claude'];
+  const shell = ['/usr/bin/bash'];
+  const status = { app: 'claude-code', state: 'working' };
+  const live = (fields) => ({ state: 'live', pid: 7, argv: shell, status: null, foreground: { pid: 7, name: 'bash' }, ...fields });
+  const without = (field, record) => Object.fromEntries(Object.entries(record).filter(([key]) => key !== field));
+  const hidden = (fields) => live({ foreground: null, ...fields });
+  const records = {
+    finished: [{ state: 'finished' }],
+    running: [live({ foreground: { pid: 7, name: 'claude' } }), live({ foreground: { pid: 7, name: 'codex' } }),
+      live({ foreground: { pid: 8, name: 'bash' } }), live({ argv: launch })],
+    hidden: [hidden({ argv: launch, status }), without('foreground', live({ argv: launch, status })), hidden({}), without('foreground', live({}))],
+    resting: [live({}), live({ argv: ['agy'], foreground: { pid: 7, name: 'agy' } })],
+    unknown: [null, undefined, 7, 'x', [], {}, live({ state: '' }), live({ state: 'starting' }),
+      ...[false, 0, '', {}].map((foreground) => live({ foreground })),
+      hidden({ pid: 7.5 }), hidden({ pid: '7' }), without('argv', hidden({})), hidden({ argv: [] }), hidden({ argv: '/usr/bin/bash' }),
+      without('status', hidden({})), hidden({ status: {} }), hidden({ status: { state: 7 } }),
+      hidden({ pid: 0 }), hidden({ pid: -1 }), hidden({ argv: [''] }), hidden({ argv: ['/usr/bin/bash', false] })],
+  };
+  for (const [activity, cases] of Object.entries(records)) {
+    for (const record of cases) {
+      const terminal = claimModule.classifyTerminal(record);
+      assert.deepEqual({ activity: terminal.activity, running: terminal.running },
+        { activity, running: ['running', 'hidden'].includes(activity) }, JSON.stringify(record));
+    }
+  }
+});
+
 test('new behaviour: observeClaims ignores a labelled job terminal launched from another folder', async () => {
   const world = observing();
   const elsewhere = join(observeScratch, 'another-repository');

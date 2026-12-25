@@ -22,8 +22,9 @@ The coordinator repairs card N's claim without asking only when all of these hol
   result shares, whose last `outcome:` line confirms that address, matches, so the claim is that job's;
 - that terminal listing shows the terminal not `live`, or `hc get <address> --json` shows it holding only its kept
   shell: an integer `pid`, an integer `foreground.pid` the same as `pid`, an `argv` whose first item is a string other
-  than `/usr/bin/env`, and a `status` that is null or has a string `state`, the test `start` uses to tell a kept shell
-  from a running program. A record that lacks any of these counts as running.
+  than `/usr/bin/env`, and a `status` that is null or has a string `state`. A record that lacks any of these counts as
+  running, and so does one whose `foreground.name` is `claude` or `codex`, as `start` judges it with
+  `classifyTerminal` in `scripts/lib/board-claim.mjs`, the one job-state classifier.
 
 A comment begins `Needs owner:` or `Claim:` when its text does after any leading whitespace, tabs and blank lines
 included, as `board-claim` reads it.

@@ -3,7 +3,7 @@
 // cleanup and the identity callers read the roster without the whole coordinator.
 
 import { posix as posixPath, win32 } from 'node:path';
-import { interpretTerminal, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
+import { hiddenCause, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
 import { sameFolder } from './job-cards.mjs';
 
 /** @typedef {import('./board-claim.mjs').HerdrCommand} HerdrCommand */
@@ -63,19 +63,21 @@ const isPowerShellWrapper = ([program, noExit, command]) => win32.basename(progr
 // The Windows launcher puts the command verb immediately after the coordinator script.
 export const isLaunchCommand = (argv, verb = 'launch') => Array.isArray(argv) && typeof argv[1] === 'string' && !argv[1].startsWith('-') && win32.basename(argv[1]).toLowerCase() === 'coordinator.mjs'
   && argv[2] === verb;
+// The Coordinator terminal `record` describes, or a throw where it cannot be read as running or stopped. `hidden` marks a live
+// one Herdr shows with no foreground (see classifyTerminal): it reads as running, and the caller refuses it before an action.
 /** @param {string} address @param {any} record @param {string} [platform] any because the record is Herdr's parsed JSON terminal record. */
 export function interpretCoordinatorTerminal(address, record, platform = process.platform) {
-  if (record.state !== 'live' && record.state !== 'finished') throw new Error();
-  const state = interpretTerminal(record, record.state === 'live');
+  const { activity, ...state } = readableTerminal(record);
+  const hidden = activity === 'hidden';
   const foregroundName = record.foreground?.name;
   // A status gated coordinator whose Herdr status names another program has no readable status, as a null one has none.
   const own = COORDINATOR_PROGRAMS.get(foregroundName ?? '');
   if (record.state === 'live' && own && STATUS_GATED.has(own) && typeof record.status?.app === 'string' && record.status.app !== own) state.status = undefined;
   if (record.state === 'live') {
-    if (record.pid <= 0 || record.foreground.pid <= 0 || typeof foregroundName !== 'string' || !foregroundName || !record.argv[0]
-      || !record.argv.every((arg) => typeof arg === 'string')) {
-      throw new Error();
-    }
+    if (record.pid <= 0 || !record.argv[0] || !record.argv.every((arg) => typeof arg === 'string')) throw new Error();
+  }
+  if (record.state === 'live' && !hidden) {
+    if (record.foreground.pid <= 0 || typeof foregroundName !== 'string' || !foregroundName) throw new Error();
     const [program] = record.argv;
     if (platform === 'win32' && isPowerShellWrapper(record.argv)) {
       // Running is only Node on this project's launch command in the wrapper's foreground; another program the shell started is neither a coordinator nor a stopped tab.
@@ -90,14 +92,16 @@ export function interpretCoordinatorTerminal(address, record, platform = process
       }
     }
   }
-  const launched = platform === 'win32' && state.running && isPowerShellWrapper(record.argv) ? record.foreground.argv[record.foreground.argv.indexOf('--runtime') + 1] : undefined;
+  const launched = !hidden && platform === 'win32' && state.running && isPowerShellWrapper(record.argv) ? record.foreground.argv[record.foreground.argv.indexOf('--runtime') + 1] : undefined;
   // A live coordinator program runs even as the terminal's own process, as a directly started agy is.
   return { address, state: record.state, foregroundName, program: foregroundProgram(record, platform), pid: record.pid, createdMs: record.created_ms,
-    ...(launched && { runtime: launched }), ...state, ...(record.state === 'live' && COORDINATOR_PROGRAMS.has(foregroundName) && { running: true }) };
+    ...(launched && { runtime: launched }), ...state, ...(hidden && { hidden: true }), ...(record.state === 'live' && COORDINATOR_PROGRAMS.has(foregroundName) && { running: true }) };
 }
 
-/** @param {HerdrCommand} hc @param {string} address @param {string} [platform] */
-export const readCoordinatorTerminal = async (hc, address, platform = process.platform) => {
+// Coordinator terminal `address` (see interpretCoordinatorTerminal), or a throw naming the cause. A hidden terminal is refused
+// by name unless `occupancy`, which is only for a caller that takes no action on a running terminal.
+/** @param {HerdrCommand} hc @param {string} address @param {string} [platform] @param {boolean} [occupancy] */
+export const readCoordinatorTerminal = async (hc, address, platform = process.platform, occupancy = false) => {
   const result = await readRecord(hc, address, 'tell whether the Coordinator terminal is running',
     (record) => record.address === address
       ? { terminal: interpretCoordinatorTerminal(address, record, platform) }
@@ -109,6 +113,7 @@ export const readCoordinatorTerminal = async (hc, address, platform = process.pl
     }
     throw new Error(`hc get ${address} returned a record for terminal ${JSON.stringify(returned)}`);
   }
+  if (result.terminal.hidden && !occupancy) throw new Error(hiddenCause(address));
   return result.terminal;
 };
 
@@ -127,8 +132,10 @@ export function coordinatorTabAddresses(tab) {
 // either space is ambiguous, the coordinator's space holds more than one Coordinator tab, a tab or terminal identity is ambiguous,
 // or a record cannot prove that the terminal is running or stopped on `platform`. The coordinator's space is the one whose
 // folder is `coordinatorRoot`: the project's own unless a home coordinates the project at `root`, whose space still holds its tabs.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, platform?: string }} options */
-export async function coordinatorTerminals({ root, coordinatorRoot = root, herdrApp, hc, platform = process.platform }) {
+// A live terminal Herdr shows with no foreground throws unless `occupancy`, where it reads as running; that is only for a
+// caller that takes no action on a running terminal.
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, platform?: string, occupancy?: boolean }} options */
+export async function coordinatorTerminals({ root, coordinatorRoot = root, herdrApp, hc, platform = process.platform, occupancy = false }) {
   const spaces = await listSpaces(herdrApp);
   const soleSpace = (folder) => {
     const here = localProjectSpaces(spaces, folder, platform);
@@ -137,11 +144,12 @@ export async function coordinatorTerminals({ root, coordinatorRoot = root, herdr
   };
   const coordinatorSpace = soleSpace(coordinatorRoot);
   const space = coordinatorRoot === root ? coordinatorSpace : soleSpace(root);
-  return { space, ...await coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform }) };
+  return { space, ...await coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform, occupancy }) };
 }
 
-/** @param {{ spaces: Awaited<ReturnType<typeof listSpaces>>, coordinatorSpace: Awaited<ReturnType<typeof listSpaces>>[number] | undefined, hc: HerdrCommand, platform: string }} options */
-export async function coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform }) {
+// The tab half of `coordinatorTerminals`, with the same `occupancy`.
+/** @param {{ spaces: Awaited<ReturnType<typeof listSpaces>>, coordinatorSpace: Awaited<ReturnType<typeof listSpaces>>[number] | undefined, hc: HerdrCommand, platform: string, occupancy?: boolean }} options */
+export async function coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform, occupancy = false }) {
   const tabs = coordinatorSpace?.tabs.filter(({ name }) => name === COORDINATOR_TAB) ?? [];
   if (tabs.length > 1) {
     throw new Error(`herdr-app ls lists ${tabs.length} ${COORDINATOR_TAB} tabs (${tabs.map(({ id }) => id).join(', ')}) in space ${coordinatorSpace.id}; close all but one`);
@@ -153,7 +161,7 @@ export async function coordinatorTabTerminals({ spaces, coordinatorSpace, hc, pl
   }
   const terminals = [];
   for (const address of coordinatorTabAddresses(tab)) {
-    terminals.push(await readCoordinatorTerminal(hc, address, platform));
+    terminals.push(await readCoordinatorTerminal(hc, address, platform, occupancy));
   }
   return { tab, terminals };
 }

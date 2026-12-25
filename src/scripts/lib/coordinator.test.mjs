@@ -2266,6 +2266,29 @@ test('coordinator wake exits 1 and sends nothing where the Coordinator tab lists
   assert.match(woken.said, /terminals this command does not read/);
 });
 
+// new behaviour: card #513. Oracle: its criterion that a terminal whose process Herdr does not show is named with its cause.
+test('513 coordinator wake sends nothing past a Coordinator Herdr shows with no foreground and names it', async () => {
+  const hidden = { ...liveRecord(), foreground: null };
+  const outcomes = {};
+  for (const [scene, addresses, records] of /** @type {[string, string[], Record<string, unknown>][]} */ ([
+    ['alone', ['t9'], { t9: hidden }],
+    ['beside a readable Claude', ['t9', 't8'], { t9: hidden, t8: liveRecord() }],
+  ])) {
+    for (const jobQuestion of [false, true]) {
+      const { code, sends, said } = await woke({ listing: coordinatorListing(listed(...addresses)), records, jobQuestion });
+      outcomes[`${scene}, job question ${jobQuestion}`] = { code, sends, said };
+    }
+  }
+  const refused = { code: 1, sends: [],
+    said: 'The coordinator is not woken: terminal t9 is live but Herdr does not show its process; hc get t9 --json shows its record' };
+  assert.deepEqual(outcomes, {
+    'alone, job question false': refused,
+    'alone, job question true': refused,
+    'beside a readable Claude, job question false': refused,
+    'beside a readable Claude, job question true': refused,
+  });
+});
+
 // One relay of the panel line over `listing` and the `hc get` records `records` by address: its result and the sends.
 /** @param {{ listing: object, records?: Record<string, unknown> }} scene */
 async function relayed({ listing, records = {} }) {
@@ -2318,6 +2341,18 @@ test('relay refuses a record for a different coordinator terminal', async () => 
   assert.equal(result.code, 1);
   assert.match(result.message, /\bt9\b/);
   assert.match(result.message, /\bt8\b/);
+});
+
+// new behaviour: card #513. Oracle: its criterion that a terminal whose process Herdr does not show is named with its cause.
+test('513 relay sends no answer past a Coordinator Herdr shows with no foreground and names it', async () => {
+  const hidden = { ...liveRecord(), foreground: null };
+  const outcomes = {
+    alone: await relayed({ listing: coordinatorListing(listed('t9')), records: { t9: hidden } }),
+    'beside a readable Claude': await relayed({ listing: coordinatorListing(listed('t9', 't8')), records: { t9: hidden, t8: liveRecord() } }),
+  };
+  const refused = { code: 1, sends: [],
+    message: 'the answer is not sent: terminal t9 is live but Herdr does not show its process; hc get t9 --json shows its record' };
+  assert.deepEqual(outcomes, { alone: refused, 'beside a readable Claude': refused });
 });
 
 // new behaviour: an agy started directly, whose foreground is the terminal's own process, is a running Coordinator
@@ -2617,6 +2652,25 @@ test('on Windows a Coordinator tab whose wrapper runs the coordinator is kept', 
   assert.equal(kept.code, 5, kept.said);
   assert.equal(kept.said, 'The Coordinator tab tbc is already open in space spproject1; use it.');
   assert.deepEqual(kept.app, [['ls']]);
+});
+
+// new behaviour: card #513. Oracle: the plan's governing rule, that a live terminal with no foreground is in use.
+test('513 coordinator open reads a Coordinator Herdr shows with no foreground as running and opens no second tab', async () => {
+  const bash = '/usr/bin/bash';
+  const { foreground: wrapperForeground, ...wrapper } = liveRecord({ foreground: 'bash', status: null, foregroundPid: 100,
+    argv: [bash, '-ic', '"$@"; exec "$0" -i', bash, ...argvFor('opus', 'medium', 'owner')] });
+  const { foreground: windowsForeground, ...windows } = WINDOWS_RUNNING;
+  const outcomes = {};
+  for (const [scene, options] of /** @type {[string, Parameters<typeof opened>[0]][]} */ ([
+    ['a launch form', { listing: coordinatorListing(listed('t9')), records: { t9: { ...liveRecord(), foreground: null } } }],
+    ['the native POSIX wrapper', { listing: coordinatorListing(listed('t9')), records: { t9: wrapper } }],
+    ['the Windows wrapper', { listing: windowsListing(listed('t5')), records: { t5: windows }, root: WINDOWS_ROOT, platform: 'win32', node: WINDOWS_NODE }],
+  ])) {
+    const { code, app } = await opened(options);
+    outcomes[scene] = { code, closes: closes(app), newTabs: newTabs(app) };
+  }
+  const kept = { code: 5, closes: [], newTabs: [] };
+  assert.deepEqual(outcomes, { 'a launch form': kept, 'the native POSIX wrapper': kept, 'the Windows wrapper': kept });
 });
 
 // new behaviour: the wrapper's -NoExit shell left after the coordinator exits, and a tab Herdr restored after a restart, are stopped

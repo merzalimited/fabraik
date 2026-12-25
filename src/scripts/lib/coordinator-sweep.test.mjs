@@ -12,7 +12,7 @@ import * as coordinator from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { OFF_LINUX, pinGit, pinnedRoot, settledProcessOps, fixtureHolders, externalLockProbe, wireFixture,
   DELIVERY_REPO, READY, deliveryWorld, WIRE_COORDINATOR_GET, homeListing, writeHomeList, NO_TERMINALS, WAKE_REPORT,
-  WAKE_PARENT, wakeBytes, wakeCoordinatorTab, wakeCoordinatorRecord, wakeIdentity, wakeSweepFixture } from './coordinator-fixtures.mjs';
+  WAKE_PARENT, wakeBytes, wakeCoordinatorTab, wakeCoordinatorRecord, wakeIdentity, wakeSweepFixture, wakeChangeNative } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledProcess} SettledProcess */
 
 // new behaviour: a wake sweeps the job its merge finished, then follow-main advances root past the settled surviving job,
@@ -385,4 +385,22 @@ test("ANTI-REGRESSION: coordinator sweep: a wake closes the tab and record of a 
     assert.match(held[1], /^sweep record t6: held: \S/);
     assert.equal(cleanupLines(said).at(-1), 'cleanup sweep: incomplete, 1 finished job(s) left; native cleanup held for 2 job(s): t5, t6');
   });
+});
+
+// existing behaviour: card #513 pins that the sweep refuses beside a second Coordinator Herdr cannot read. Oracle: the job
+// base's sweep, which refuses on this record. Recurring cost: one fixture and one sweep subprocess.
+test('513 ANTI-REGRESSION: coordinator sweep refuses and changes nothing while a second Coordinator is live with no foreground', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const f = wakeSweepFixture(t);
+  wakeChangeNative(f, ({ listings, records }) => {
+    const space = listings.spaces.find(({ tabs }) => tabs.some(({ terminals }) => terminals.some(({ terminal }) => terminal === WAKE_PARENT)));
+    space.tabs.push({ id: 'tb2', name: 'Coordinator', terminals: [{ terminal: 't98', pane: 'p-t98' }] });
+    records.t98 = { ...records[WAKE_PARENT], address: 't98', created_ms: records[WAKE_PARENT].created_ms + 1, foreground: null };
+  });
+  const { result, said, writes, after } = f.effect();
+  assert.notEqual(result.status, 0, said);
+  assert.match(said, /^sweep #5 unknown: held: .*\bt98\b/m);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(f.targets(5), f.before.get(5));
+  assert.deepEqual(after.records.t5, f.records.t5);
 });
