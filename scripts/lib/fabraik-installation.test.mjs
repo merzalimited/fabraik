@@ -344,6 +344,7 @@ test('check judges a documentation format page wherever the page exists', async 
   const { target, put, fixture } = installation(t);
   for (const path of ['docs/ARCHITECTURE.md', 'docs/TOURS.md']) put(path, '# Completed customer document\n');
   put('docs/DIAGRAMS.md', `# Diagrams\n${STARTER_MARKER}\n`);
+  put('docs/THREAT-MODEL.md', `# Threat model\n${STARTER_MARKER}\n`);
   // The retired docSweep false no longer turns the format-page judgment off.
   put('.agents/factory-settings.json', '{"version":1,"docSweep":false,"seats":{}}');
   const run = async () => {
@@ -352,10 +353,11 @@ test('check judges a documentation format page wherever the page exists', async 
     return { status, blanks: lines.filter((line) => line.startsWith('blanks:')).join('\n') };
   };
   const removePages = () => { for (const path of FORMAT_PAGES) rmSync(join(target, path), { force: true }); };
-  // The one blank page is reported and the completed pages are not.
+  // The two blank pages are reported and the completed pages are not.
   let seen = await run();
   assert.equal(seen.status, 1);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" is still a blank starter; complete/);
+  assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" is still a blank starter; complete/m);
   assert.doesNotMatch(seen.blanks, /ARCHITECTURE|TOURS/);
   // An absent page is not a blank and does not make the check unavailable.
   removePages();
@@ -364,18 +366,24 @@ test('check judges a documentation format page wherever the page exists', async 
   assert.match(seen.blanks, /^blanks: healthy/);
   // A completed page is healthy.
   put('docs/DIAGRAMS.md', '# Completed customer document\n');
+  put('docs/THREAT-MODEL.md', '# Completed customer document\n');
   seen = await run();
   assert.equal(seen.status, 0);
   assert.match(seen.blanks, /^blanks: healthy/);
   // A dangling link at a page's path is an entry, not an absent page: it is reported unavailable, never skipped as healthy.
   rmSync(join(target, 'docs/DIAGRAMS.md'));
   symlinkSync(join(target, 'docs/MISSING-TARGET.md'), join(target, 'docs/DIAGRAMS.md'));
+  rmSync(join(target, 'docs/THREAT-MODEL.md'));
+  symlinkSync(join(target, 'docs/MISSING-TARGET.md'), join(target, 'docs/THREAT-MODEL.md'));
   seen = await run();
   assert.equal(seen.status, 4);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" missing or unreadable \(.*not a regular file.*\); restore or complete this customer-owned document/);
+  assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" missing or unreadable \(.*not a regular file.*\); restore or complete this customer-owned document/m);
   assert.doesNotMatch(seen.blanks, /healthy/);
   rmSync(join(target, 'docs/DIAGRAMS.md'));
   put('docs/DIAGRAMS.md', '# Completed customer document\n');
+  rmSync(join(target, 'docs/THREAT-MODEL.md'));
+  put('docs/THREAT-MODEL.md', '# Completed customer document\n');
   // A page that cannot be inspected is reported under its own path with the true cause, never blamed on the settings file.
   renameSync(join(target, 'docs'), join(target, 'docs-aside'));
   writeFileSync(join(target, 'docs'), 'not a directory\n');
@@ -386,30 +394,8 @@ test('check judges a documentation format page wherever the page exists', async 
   assert.match(seen.blanks, /^blanks: "docs\/ARCHITECTURE\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.match(seen.blanks, /^blanks: "docs\/TOURS\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
+  assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" missing or unreadable \(.*(ENOTDIR|not a directory).*\); restore or complete this customer-owned document/m);
   assert.doesNotMatch(seen.blanks, /factory-settings|could not be judged/);
-});
-
-// new behaviour: the oracle is the card's words: the page is optional, and one left as the starter is reported.
-test('check passes without a threat model and reports one that still holds the starter marker', async (t) => {
-  const { runCheck } = await import('./fabraik-check.mjs');
-  const { target, put, fixture } = installation(t);
-  // The same run as the format-page test above, kept local so that test stays as it is.
-  const run = async () => {
-    const lines = [];
-    const status = await runCheck({ target, exec: checkTransport(fixture, [[fixture.metadata]]), log: (line) => lines.push(line) });
-    return { status, blanks: lines.filter((line) => line.startsWith('blanks:')).join('\n') };
-  };
-  let seen = await run();
-  assert.equal(seen.status, 0, seen.blanks);
-  assert.match(seen.blanks, /^blanks: healthy/);
-  put('docs/THREAT-MODEL.md', `# Threat model\n${STARTER_MARKER}\n`);
-  seen = await run();
-  assert.equal(seen.status, 1, seen.blanks);
-  assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" is still a blank starter/);
-  put('docs/THREAT-MODEL.md', '# Completed customer document\n');
-  seen = await run();
-  assert.equal(seen.status, 0, seen.blanks);
-  assert.match(seen.blanks, /^blanks: healthy/);
 });
 
 test('check never reports unavailable release lag as zero', async (t) => {

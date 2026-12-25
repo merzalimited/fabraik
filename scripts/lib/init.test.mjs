@@ -27,7 +27,7 @@ import { ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } from './board-config.m
 import { sourcePath } from './factory-commit.mjs';
 import { applyInstall, preflight, proveSource, readConfiguredBoard, renderInstall, runInit, withoutRepositoryVariables } from './init.mjs';
 import { askAnswers, parseAnswers, validateAnswers } from './init-answers.mjs';
-import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile } from './init-documents.mjs';
+import { STARTER_MARKER, manualTail, noInterfacePage, starterProfile, starterThreatModel } from './init-documents.mjs';
 import { buildTrackedSet, checkPathRefs, extractPathRefs, pathExists } from './doc-lint.mjs';
 import { profileShapeProblem } from './repository-shape.mjs';
 import { ATTRIBUTES_LINE, BROWSER_RULES, STARTER_WORKFLOW, starterBoardConfig, starterBrowserRule, starterIgnore } from './init-project-files.mjs';
@@ -1114,6 +1114,10 @@ test('preflight refuses a path whose parent folder is a link or a file, and plan
       mkdirSync(join(fx.target, '.agents'));
       symlinkSync(held, join(fx.target, SETTINGS));
     }],
+    ['docs/THREAT-MODEL.md', 'a symlink', (fx, held) => {
+      mkdirSync(join(fx.target, 'docs'));
+      symlinkSync(held, join(fx.target, 'docs/THREAT-MODEL.md'));
+    }],
   ]);
   const standing = /** @type {[string, string, (fx: Fixture, held: string) => void][]} */ ([
     ...(FILE_SYMLINKS ? linkedFiles : []),
@@ -1676,12 +1680,7 @@ test('init writes a threat model starter whose proposed defaults follow the sele
   const base = read(older.target, THREAT_MODEL);
   assert.equal(read(older.target, 'docs/README.md').split('\n').filter((line) => line.startsWith('| [THREAT-MODEL.md](THREAT-MODEL.md) | instruction |')).length, 1, 'one index row');
 
-  const fx = packFixture(t);
-  const planned = (packs, changes = {}) => {
-    const written = plan(fx, answersFor({ ...changes, packs })).writes.find(({ path }) => path === THREAT_MODEL);
-    assert.ok(written, `${THREAT_MODEL} is planned for ${packs.join(', ')}`);
-    return String(written.data);
-  };
+  const planned = (packs, changes = {}) => starterThreatModel(answersFor({ ...changes, packs }));
   const proposals = (page, heading) => proposalsOf(sectionsOf(page)[heading] ?? '');
   const matching = (page, heading, ...patterns) => proposals(page, heading).filter((line) => patterns.every((pattern) => pattern.test(line)));
 
@@ -1715,6 +1714,7 @@ test('init writes a threat model starter whose proposed defaults follow the sele
 
   const risks = tableLinesOf(sectionsOf(base)['Accepted risks'] ?? '');
   assert.equal(risks.length, 2, 'a header and a separator, no risk');
+  assert.deepEqual(risks[0].split('|').slice(1, -1).map((cell) => cell.trim()), ['Risk', 'Does not cover', 'Reconsider if']);
   for (const page of [local, service, both]) assert.deepEqual(tableLinesOf(sectionsOf(page)['Accepted risks'] ?? ''), risks);
 });
 
@@ -1729,6 +1729,9 @@ test('ANTI-REGRESSION: a fresh install proposes its threat model without making 
   const entries = page.split('\n').filter((line) => line.startsWith('- '));
   assert.ok(entries.length > 0, 'the page proposes entries');
   assert.deepEqual(entries.filter((line) => !line.startsWith('- Starter: ')), [], 'every entry is a proposal');
+  const matching = (heading, ...patterns) => proposalsOf(sectionsOf(page)[heading] ?? '').filter((line) => patterns.every((pattern) => pattern.test(line)));
+  assert.equal(matching('Who is trusted', /one developer/i, /workstation/i).length, 1);
+  assert.equal(matching('Realistic attackers and mistakes', /untrusted client/i, /server checks/i).length, 1);
   const risks = tableLinesOf(sectionsOf(page)['Accepted risks'] ?? '');
   assert.equal(risks.length, 2, 'a header and a separator, no accepted risk');
   assert.match(risks[1], /^\|(\s*:?-+:?\s*\|)+$/);
