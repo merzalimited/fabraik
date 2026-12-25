@@ -23,7 +23,8 @@ non-executable `png`, `jpg`, `jpeg`, `gif`, `webp` and `svg` files under `docs/`
 only from a static allowlist; and a Tier 2 settings save equal to the full render. `pdf`, `mp4`, `mov`, `webm` and
 every other file type go through a pull request, and so does a Herdr logo under `.agents/`. Instruction files are every
 path with a dot-folder segment, every `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` or `SKILL.md`, `docs/TESTING-STRATEGY.md`,
-every manifest-listed file, each path in the policy's `instructionRoots`, which init fills with `docs/LOCAL-CI.md` and
+every manifest-listed file, each path in the policy's `instructionRoots`, which init fills with a default path for a
+local CI manual of your own and
 the standards paths your answers name, and every page they reach, a page a workflow names included; `docs/README.md`
 rows of kind `explanation` or `record` are not followed. Path matching ignores letter case.
 

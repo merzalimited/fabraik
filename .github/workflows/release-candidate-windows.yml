@@ -49,7 +49,7 @@ jobs:
           $probe = New-Item -ItemType Directory -Path (Join-Path $env:TEMP "fabraik-short-temp-$([guid]::NewGuid().ToString('N'))")
           $folder = (New-Object -ComObject Scripting.FileSystemObject).GetFolder($probe.FullName)
           if ($folder.ShortName -eq $probe.Name) {
-            Write-Output "::error::The volume holding $($probe.FullName) gave it no 8.3 short name; see docs/LOCAL-CI.md#install-and-seal-one-fabraik-machine."
+            Write-Output "::error::The volume holding $($probe.FullName) gave it no 8.3 short name; see docs/TESTING-STRATEGY.md#windows-83-short-names."
             exit 1
           }
           Write-Output "TEMP and TMP now $($folder.ShortPath) (long path $($probe.FullName))"

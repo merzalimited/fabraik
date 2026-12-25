@@ -1906,7 +1906,7 @@ test('the release notes template lists exactly the six adoptable kinds', () => {
 });
 
 test('every Operations manual and the edited records end with a list of links', async () => {
-  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', 'docs/LOCAL-CI', '.githooks/README', 'docs/WEEKLY-RETRO'];
+  const operations = ['docs/HTML-RENDERING', 'docs/DOCS-CREDENTIAL', 'docs/DOCS-SITE', '.githooks/README', 'docs/WEEKLY-RETRO'];
   const pages = [...operations, 'docs/EXTRACTION-RECORD', 'docs/RELEASE-NOTES-TEMPLATE'].map((id) => `${id}.md`);
   const unended = pages.filter((file) => {
     const last = markdownTree(file).children.at(-1);
@@ -1914,19 +1914,6 @@ test('every Operations manual and the edited records end with a list of links', 
   });
 
   assert.deepEqual(unended, [], `each page needs to end with a list of links to its next pages:\n${unended.join('\n')}`);
-});
-
-test('the runner probe block saves the probe file that the send command reads', () => {
-  const { children } = markdownTree('docs/LOCAL-CI.md');
-  const send = children.findIndex((node) => node.type === 'paragraph'
-    && node.children.some((child) => child.type === 'inlineCode' && child.value.endsWith(' < probe')));
-  const block = children[send - 1];
-  const lines = block?.type === 'code' && block.lang === 'sh' ? block.value.split('\n') : [];
-
-  assert.ok(send > 0, 'the send command is found');
-  assert.equal(lines[0], "cat > probe <<'PROBE'", 'the block opens by saving the probe file');
-  assert.equal(lines.at(-1), 'PROBE', 'the block closes the probe file');
-  assert.equal(lines.filter((line) => line === 'PROBE').length, 1, 'nothing inside the probe ends the file early');
 });
 
 const MANIFEST_FILE = '.agents/factory-manifest.json';

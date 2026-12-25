@@ -126,8 +126,8 @@ the rule and `close` when the extraction added it.
     every script, hook, skill and workflow file, and any other change to a seat file or to the manifest. It also
     includes the seven instruction documents (`docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md`,
     `docs/DESIGN-SYSTEM.md`, `docs/ISSUE-TRACKER.md`, `docs/DOC-SWEEP.md` (git history), `docs/SWEEP-TRIAGE.md` (git history),
-    `docs/LOCAL-CI.md`). It also includes the canonical `workflow/` guides outside `docs/` and the shared file
-    `docs/WEEKLY-RETRO.md`.
+    and the local CI manual, since moved out of this repository). It also includes the canonical `workflow/` guides
+    outside `docs/` and the shared file `docs/WEEKLY-RETRO.md`.
   - Bounded by: the owner being the only identity able to use the required checks' bypass. The required-check
     ruleset's bypass list names the administrator role, which the owner alone holds, and the repository has no other
     collaborator and no deploy key. The owner chose this over a hosted check on pushes to `main` and over dropping the

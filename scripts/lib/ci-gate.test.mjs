@@ -596,9 +596,9 @@ test('ANTI-REGRESSION: the Mac key runs only the lifecycle commands', macosSkip,
 
 test('ANTI-REGRESSION: the Windows golden preparation retains its reviewed inputs', () => {
   for (const [path, expected] of [
-    ['.github/ci-runner/windows/provision.ps1', '39636a2a89b4b58528a94ee88b9de99f1f17768f825ac7499947f9eeeb457669'],
-    ['.github/ci-runner/windows/run-job.ps1', '9cbc3560ad441a8a7125c02918fc5447b9675bca0d6773fe808646bdcd9516a4'],
-    ['.github/ci-runner/windows/install.bat', 'ccb486b2bc21381b9e9a92033f5e8c0188f1c4adf536c8fcd3eadd96518772c0'],
+    ['.github/ci-runner/windows/provision.ps1', '1da2933fba0040187d3a035d30155e5616040bd5cfcbc4b235b14f27934380e3'],
+    ['.github/ci-runner/windows/run-job.ps1', 'a82348eb73995623c1b634ff6f7aeb37dbd8b2940f6117ff27fa1644531c48c1'],
+    ['.github/ci-runner/windows/install.bat', '7a91414fbf000c3906fc9eab1c2f1fb8e01434b4ec073540cdb29aa2ba53f112'],
     ['.github/ci-runner/windows/.gitattributes', '6e8f93fd2f46dd3dfc57332c5d633da0b2de8a889d21843fb226b76158bb2c7c'],
   ]) {
     const bytes = readFileSync(new URL('../../' + path, import.meta.url));
@@ -1369,7 +1369,7 @@ test('ANTI-REGRESSION: the Windows lane is skipped only when every changed path 
     'GLOSSARY.md',
     ...[
       'CODING-STANDARDS', 'DESIGN-SYSTEM', 'EXTRACTION-RECORD',
-      'HTML-RENDERING', 'INSTALL', 'ISSUE-TRACKER', 'LOCAL-CI', 'README', 'RELEASE-NOTES-TEMPLATE',
+      'HTML-RENDERING', 'INSTALL', 'ISSUE-TRACKER', 'README', 'RELEASE-NOTES-TEMPLATE',
       'TESTING-STRATEGY',
     ].map((name) => `docs/${name}.md`),
     '.agents/REPOSITORY.md',
@@ -1400,6 +1400,7 @@ test('ANTI-REGRESSION: the Windows lane is skipped only when every changed path 
     '.github/ci-runner/fabraik-ci-windows.service',
     'AGENTS.md',
     'docs/NEW-PAGE.md',
+    'docs/LOCAL-CI.md',
     'docs/README.md.bak',
     'docs/DOCUMENTATION-COVERAGE.md',
     'docs/DOCUMENTATION-ASSESSMENT.md',

@@ -224,9 +224,6 @@ The publisher `.github/workflows/fabraik-docs-deploy.yml` runs only on `main` pu
 pushes skip pull-request checks; [How deployment works](docs/DOCS-SITE.md#how-deployment-works) and
 [Publish and verify an update](docs/HTML-RENDERING.md#publish-and-verify-an-update) own the rest.
 
-For private Fabraik sessions on the laptop, [Runner lifecycle](docs/LOCAL-CI.md#runner-lifecycle) assigns
-`node scripts/ci-runners.mjs recover` at session start and owns the start and stop steps around a merge.
-
 ## Surfaces
 
 | Surface | Fabraik |

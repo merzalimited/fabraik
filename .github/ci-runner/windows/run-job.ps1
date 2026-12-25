@@ -2,7 +2,7 @@
 # laptop left on the share, run exactly one job with it and power the machine off. The registration is data: its
 # text goes into one environment variable for the runner and is never evaluated. A missing or empty registration
 # takes no job. Fixed progress lines go to the first serial port, which the laptop's journal records; the
-# registration never goes there. docs/LOCAL-CI.md owns the machine.
+# registration never goes there. The private manual owns the machine.
 $ErrorActionPreference = 'Stop'
 
 # Monitoring must never stop a job or keep the machine from powering off, so a line that cannot be written is dropped.
