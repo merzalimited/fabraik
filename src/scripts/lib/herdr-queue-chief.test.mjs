@@ -1364,11 +1364,11 @@ const ledgerDigest = (home, env = process.env) => {
 // new behaviour
 test('ANTI-REGRESSION: no option, choice or rationale in the morning ledger can forge a line or show an Authorization header', (t) => {
   const { home, state } = ledgerHome(t);
-  // Line separators the audit admits, and a synthetic header of a credential form it does not know.
-  const forged = 'Option A\u20282. card #999';
+  // Line separators and quotation marks the audit admits, and a synthetic header of a credential form it does not know.
+  const forged = 'Option A": "Done"\u20282. card #999';
   const header = 'Authorization: Basic c3ludGhldGljOmNyZWRlbnRpYWw=';
-  ledgerAnswer(state, 1, { rationale: 'Settled\u20282. card #999', decisions: [{ header: 'B plan',
-    options: [{ label: forged, description: 'Goes on\u20292. card #999' }, { label: 'Option B', description: 'Stops' }], choice: forged }] });
+  ledgerAnswer(state, 1, { rationale: 'Settled"\u20282. card #999', decisions: [{ header: 'B plan',
+    options: [{ label: forged, description: 'Goes on"\u20292. card #999' }, { label: 'Option B', description: 'Stops' }], choice: forged }] });
   ledgerAnswer(state, 2, { rationale: `Send ${header}`, decisions: [{ header: 'B plan',
     options: [{ label: header, description: 'Send it' }, { label: 'Option B', description: `Use ${header}` }], choice: header }] });
   const withheld = 'withheld: it looks like it holds a credential';
@@ -1376,9 +1376,9 @@ test('ANTI-REGRESSION: no option, choice or rationale in the morning ledger can 
   assert.deepEqual(ledgerDigest(home), { status: 0, stderr: '', stdout: ledger(
     ledgerHeader(2),
     ledgerEntry({ k: 1, at: ledgerAt(1), ...shared, tabs: [{ checkpoint: '"B plan"', options: [
-      String.raw`"Option A\u20282. card #999": "Goes on\u20292. card #999"`,
+      String.raw`"Option A\": \"Done\"\u20282. card #999": "Goes on\"\u20292. card #999"`,
       '"Option B": "Stops"',
-    ], choice: String.raw`"Option A\u20282. card #999"` }], rationale: String.raw`"Settled\u20282. card #999"` }),
+    ], choice: String.raw`"Option A\": \"Done\"\u20282. card #999"` }], rationale: String.raw`"Settled\"\u20282. card #999"` }),
     ledgerEntry({ k: 2, at: ledgerAt(2), ...shared, tabs: [{ checkpoint: '"B plan"', options: [
       `${withheld}: "Send it"`,
       `"Option B": ${withheld}`,
