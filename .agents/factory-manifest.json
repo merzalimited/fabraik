@@ -1513,7 +1513,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "ee9ccbd52cf15b27a1cd48390629d9f883eecbd84e9358064d903eb182085ceb"
+      "sha256": "503b22adba10e1c13bb4504fb8d198038e6d39b1d448ba4a046beb7e919d1602"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",

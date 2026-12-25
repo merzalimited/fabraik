@@ -463,7 +463,7 @@ export function classifyTerminal(record) {
   const { pid, argv, foreground, status } = record;
   if (!Number.isInteger(pid) || !Array.isArray(argv) || typeof argv[0] !== 'string'
     || (status !== null && typeof status?.state !== 'string')) return as('unknown');
-  if (foreground == null) return as('hidden', status?.state);
+  if (foreground == null) return pid > 0 && argv[0] !== '' && argv.every((arg) => typeof arg === 'string') ? as('hidden', status?.state) : as('unknown');
   if (!Number.isInteger(foreground.pid)) return as('unknown');
   const runtime = foreground.name === 'claude' || foreground.name === 'codex';
   return as(runtime || foreground.pid !== pid || argv[0] === LAUNCH_PROGRAM ? 'running' : 'resting', status?.state);
