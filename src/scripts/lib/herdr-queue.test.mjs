@@ -2150,8 +2150,8 @@ const stubSeats = (oracleTurns) => [
   claudeStubSeat('oracle', { model: 'opus', effort: 'high', maxTurns: 90 }, { maxTurns: oracleTurns }, ['maxTurns'], 90),
   codexStubSeat('builder', { model: 'gpt-6.1-sol', model_reasoning_effort: 'medium' }, {}, []),
 ];
-const stubState = ({ cap, seats = stubSeats(60), runtimes = ['claude', 'codex'], schema = STUB_SCHEMA }) => JSON.stringify({
-  readAt: '2026-11-09T12:00:00.000Z', cap, schema, project: { oid: 'a'.repeat(40), runtimes, settings: { planApproval: false }, seats },
+const stubState = ({ cap, seats = stubSeats(60), runtimes = ['claude', 'codex'], schema = STUB_SCHEMA, oid = 'a'.repeat(40) }) => JSON.stringify({
+  readAt: '2026-11-09T12:00:00.000Z', cap, schema, project: { oid, runtimes, settings: { planApproval: false }, seats },
 });
 
 function settingsReader(record, replies) {
@@ -2433,12 +2433,15 @@ test('queue settings-save runs only in a listed repository, routes an enrolled c
 
   const enrolled = save(route.clone, OPUS);
   assert.deepEqual(outcome(enrolled), { status: 0, saved: { saved: LONG_COMMIT } }, enrolled.stderr);
+  const pair = [`--project=${ENROLLED}`, `--clone=${route.clone}`];
   assert.deepEqual(settingsCalls(record), [
     settingsCall(['main', OPUS, 'seat.claude.oracle.effort=default'], listed),
     settingsCall(['main', HIGH], listed),
     settingsCall(['main', TURNS], listed),
-    settingsCall(['main', OPUS, `--project=${ENROLLED}`, `--clone=${route.clone}`], route.homeRepository),
-  ].sort());
+    settingsCall(['main', OPUS, ...pair], route.homeRepository),
+    ...Array(3).fill(settingsCall(['state'], listed)),
+    settingsCall(['state', ...pair], route.homeRepository),
+  ].sort(), 'each seat save reads main first, and a reader that prints no settings stops none');
   assert.deepEqual(recordedCalls(productRecord), [], "the enrolled product's own script is never run");
 
   const before = recordedCalls(record).length;
@@ -2466,6 +2469,47 @@ test('queue settings-save reports a save the writer confirmed before a cleanup f
   const saved = spawnSync(process.execPath, [QUEUE, 'settings-save', listed, 'seat.claude.oracle.model=opus', '--home', home], { encoding: 'utf8' });
   assert.deepEqual({ status: saved.status, saved: saved.stdout === '' ? undefined : JSON.parse(saved.stdout) },
     { status: 0, saved: { saved: COMMIT, warning: WARNING } }, saved.stderr);
+});
+
+// The clone's `.git` is real, as the commit saved says there which main it replaced; the reader is the Home's stub.
+// new behaviour
+test('queue settings-save names the values a seat save replaced only where the main read before it is the one it replaced', (t) => {
+  const route = homeRoute(t);
+  const { git } = isolatedGit(route.base);
+  git('init', '-q', route.clone);
+  const commit = () => git('-C', route.clone, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--allow-empty', '-m', 'main');
+  const head = () => git('-C', route.clone, 'rev-parse', 'HEAD').trim();
+  commit();
+  const older = head();
+  commit();
+  const replacedMain = head();
+  commit();
+  const saved = head();
+  writeFileSync(join(route.homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(route.base, 'owner-calls.jsonl'), { projects: route.roster }));
+  const { home } = releasedHome(t, [route.homeRepository]);
+  const LANDED = { stdout: `Saved to main as ${saved}\n` };
+  const save = (state, main = LANDED) => {
+    installSettingsReader(route.homeRepository, join(route.base, 'settings.jsonl'), [{ command: 'state', ...state }, { command: 'main', ...main }]);
+    const done = spawnSync(process.execPath, [QUEUE, 'settings-save', route.clone, 'seat.claude.oracle.effort=low', 'seat.claude.oracle.maxTurns=70',
+      'seat.codex.builder.model_reasoning_effort=high', '--home', home], { encoding: 'utf8' });
+    assert.equal(done.status, 0, done.stderr);
+    return JSON.parse(done.stdout);
+  };
+  const replaced = { 'seat.claude.oracle.effort': 'high', 'seat.claude.oracle.maxTurns': 60, 'seat.codex.builder.model_reasoning_effort': 'medium' };
+  const read = { stdout: stubState({ cap: 3, oid: replacedMain }) };
+  assert.deepEqual({
+    replacedMain: save(read),
+    landedWithWarning: save(read, { ...LANDED, status: 1, stderr: 'settings: cleanup failed\n' }),
+    movedBetween: save({ stdout: stubState({ cap: 3, oid: older }) }),
+    unread: save({ status: 1, stderr: 'settings: main could not be fetched\n' }),
+    nothingSaved: save(read, { stdout: 'Nothing to save\n' }),
+  }, {
+    replacedMain: { saved, replaced },
+    landedWithWarning: { saved, replaced, warning: 'settings: cleanup failed' },
+    movedBetween: { saved },
+    unread: { saved },
+    nothingSaved: { saved: null },
+  });
 });
 
 // Card #104 claim B, queue half: a settings read is cut off at the settings deadline, so one that outruns it is that
@@ -2778,6 +2822,7 @@ test('queue settings-save and settings-pull map each project choice and refuse a
       const done = queue(command, listed, ...typed);
       assert.equal(done.status, 0, `${command} ${typed.join(' ')}: ${done.stderr}`);
       expected.push(settingsCall([command === 'settings-save' ? 'main' : 'pull', ...sent], listed));
+      if (command === 'settings-save' && typed.includes(SEAT)) expected.push(settingsCall(['state'], listed));
     }
   }
   assert.deepEqual(settingsCalls(record), expected.sort(), 'each operand is sent as the table says');
@@ -4282,6 +4327,7 @@ function isolatedGit(root) {
   const git = (...args) => {
     const done = spawnSync('git', args, { encoding: 'utf8', env });
     assert.equal(done.status, 0, `git ${args.join(' ')}: ${done.stderr}`);
+    return done.stdout;
   };
   return { env, git };
 }

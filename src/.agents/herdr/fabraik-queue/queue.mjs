@@ -153,7 +153,8 @@
 // prints `choices`, and no other setting; such a reader must print all eight stored panel keys with values they can have and
 // no choice twice, or its project is one problem line. `settings-save` takes seat changes and project operands of the first four panel
 // keys, `settings-pull` project operands of all nine, each `<key>=<value>` mapped by one table, anything else exiting 2
-// before a reader runs. A save prints `"undo":true` only where its writer names the undo of that commit. `settings-pull`
+// before a reader runs. A save prints `"undo":true` only where its writer names the undo of that commit, and `"replaced"`,
+// the values its seat changes replaced, only where they are known. `settings-pull`
 // and `settings-undo` print `{"pull":<n>}`, `{"pull":<n>,"unconfirmed":true}`, `{"pull":null}` or `{"pull":null,"unsure":true}`
 // where a push may have landed, with `warning` and `branchWork` as `settingsPull` says; `settings-pulls <repository> [<number>...]`
 // prints the named pull requests, then the newest open ones, at most 12 in batches of four, each a checked
@@ -1973,31 +1974,63 @@ async function settingsCap({ home, value, settingsDeadlineMs }) {
   return run.stdout.trim();
 }
 
+// The main that `state` reads, by its commit, and the seats it holds, or undefined where they cannot be read.
+async function mainSeats(folder, pair, settingsDeadlineMs) {
+  try {
+    const { stdout } = await runSettings(folder, ['state', ...pair], { timeout: settingsDeadlineMs, env: process.env });
+    const seats = settingsDocument(stdout)?.seats;
+    return seats && { oid: jsonObject(stdout)?.project.oid, seats };
+  } catch {
+    return undefined;
+  }
+}
+
+// The value each seat change of `changes` replaced in the save `commit`, by its `seat.<runtime>.<seat>.<setting>`, as
+// `{ replaced }`; nothing where `before` is not the main that commit was made on, as another save landed in between. Git
+// runs as `pullsAddress` says.
+function replacedValues(home, repository, commit, changes, before) {
+  if (before === undefined) return {};
+  let parent = '';
+  try {
+    parent = execFileSync('git', [`--git-dir=${join(repository, '.git')}`, 'rev-parse', `${commit}^`], { cwd: home, encoding: 'utf8', timeout: COLLECTOR_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'], env: childEnvironment(), windowsHide: true }).trim();
+  } catch {
+    // A commit whose parent cannot be read leaves what it replaced unknown.
+  }
+  if (parent !== before.oid) return {};
+  return { replaced: Object.fromEntries(changes.filter((change) => CHANGE.test(change)).map((change) => {
+    const [, runtime, name, setting] = /** @type {RegExpExecArray} */ (CHANGE.exec(change));
+    const seat = before.seats.find((entry) => entry.runtime === runtime && entry.seat === name);
+    return [`seat.${runtime}.${name}.${setting}`, { ...seat?.shipped, ...seat?.override }[setting]];
+  })) };
+}
+
 /**
  * Saves the seat and project `changes` to main through the `scripts/settings.mjs main` that serves `repository` (a clone a
  * registered Home enrolls through that Home with `--project` and `--clone`, as `readerSource` says), and prints
  * `{"saved":"<commit>"}`, or `{"saved":null}` where nothing changed, with `"undo":true` only where the writer named the
- * undo of that same commit on stderr. A writer that printed its save receipt and then failed, as a cleanup after
- * the push, landed the save, so it prints `{"saved":"<commit>","warning":"<first line of its stderr>"}`. It throws,
- * running no settings reader but the registered Homes' roster reads, where the machine record does not list the
+ * undo of that same commit on stderr. A save with a seat change first reads main through the same script's `state`, and
+ * adds `"replaced"` as `replacedValues` says; a read that fails stops no save. A writer that printed its save
+ * receipt and then failed, as a cleanup after the push, landed the save, so it adds `"warning":"<first line of its stderr>"`.
+ * It throws, running no settings reader but the registered Homes' roster reads, where the machine record does not list the
  * repository, as `readerSource` says, and throws the reader's `settings:` lines where it refuses or fails otherwise.
  */
-async function settingsSave({ home, repository, changes }) {
+async function settingsSave({ home, repository, changes, settingsDeadlineMs }) {
   const { folder, pair } = await readerSource(home, 'settings-save', repository, { write: true });
+  const before = changes.some((change) => CHANGE.test(change)) ? await mainSeats(folder, pair, settingsDeadlineMs) : undefined;
   // No deadline: the writer confirms its push and cleans up after itself, so cutting it off could leave a landed save
   // unconfirmed and its worktree behind.
   const run = await runSettings(folder, ['main', ...changes, ...pair], { timeout: 0 });
   const line = run.stdout.trim();
-  // The undo line of exactly this commit: it ends there or goes on after a space, as the pair does.
-  const undoable = (commit) => run.stderr.split('\n').some((hint) => hint === `${UNDO_HINT}${commit}` || hint.startsWith(`${UNDO_HINT}${commit} `));
-  if (run.status !== 0) {
-    const landed = SAVED.exec(line);
-    if (landed === null) throw new Error(settingsFailure(run));
-    return JSON.stringify({ saved: landed[1], ...(undoable(landed[1]) ? { undo: true } : {}), warning: oneLine(run.stderr.trim().split('\n')[0]) });
+  const commit = SAVED.exec(line)?.[1];
+  if (commit === undefined) {
+    if (run.status !== 0) throw new Error(settingsFailure(run));
+    if (line !== 'Nothing to save') throw new Error(`its settings reader printed no save receipt: ${oneLine(line)}`);
+    return JSON.stringify({ saved: null });
   }
-  const saved = SAVED.exec(line);
-  if (saved === null && line !== 'Nothing to save') throw new Error(`its settings reader printed no save receipt: ${oneLine(line)}`);
-  return JSON.stringify({ saved: saved === null ? null : saved[1], ...(saved !== null && undoable(saved[1]) ? { undo: true } : {}) });
+  // The undo line of exactly this commit: it ends there or goes on after a space, as the pair does.
+  const undoable = run.stderr.split('\n').some((hint) => hint === `${UNDO_HINT}${commit}` || hint.startsWith(`${UNDO_HINT}${commit} `));
+  return JSON.stringify({ saved: commit, ...(undoable ? { undo: true } : {}), ...replacedValues(home, repository, commit, changes, before),
+    ...(run.status === 0 ? {} : { warning: oneLine(run.stderr.trim().split('\n')[0]) }) });
 }
 
 // The outcome a `pull` or `undo` printed on one stdout line, or undefined where the line is none.
@@ -3826,7 +3859,8 @@ const COMMANDS = {
   delegate: ({ home, operands: [verb, ...rest] }) => DELEGATE[verb]({ home, operands: rest }),
   'settings-read': settingsRead,
   'settings-cap': ({ home, operands: [value], settingsDeadlineMs }) => settingsCap({ home, value, settingsDeadlineMs }),
-  'settings-save': ({ home, operands: [repository, ...changes] }) => settingsSave({ home, repository, changes: sentChanges(changes, SAVE_KEYS) }),
+  'settings-save': ({ home, operands: [repository, ...changes], settingsDeadlineMs }) => settingsSave({
+    home, repository, changes: sentChanges(changes, SAVE_KEYS), settingsDeadlineMs }),
   'settings-pull': ({ home, operands: [repository, ...changes] }) => settingsPull({
     home, key: 'settings-pull', repository, args: ['pull', ...sentChanges(changes, PANEL_KEYS)] }),
   'settings-undo': ({ home, operands: [repository, commit] }) => settingsPull({ home, key: 'settings-undo', repository, args: ['undo', commit] }),

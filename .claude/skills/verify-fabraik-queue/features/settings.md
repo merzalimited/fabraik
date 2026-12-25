@@ -9,16 +9,18 @@ scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-vi
 
 ## Sub-features
 
-- `settings.scope`: the scope bar, one pill for "This machine" and one for each project, with "<n> not saved" on a pill
-  that holds a draft.
-- `settings.unsaved`: the slim row under the header, "Settings" and then "Everything is saved" or "<n> not saved in
+- `settings.scope`: the scope bar, one pill for "This machine" and one for each project, with an amber "<n> unsaved"
+  pill on a scope that holds a draft and on no other.
+- `settings.unsaved`: the slim row under the header, "Settings" and then "Everything is saved" or "<n> unsaved in
   <names>", and the header's Settings button, which carries the same count as an amber pill while a draft stands.
 - `settings.cap`: the machine scope's cap box, which saves on Enter with its receipt, and the Enrolled projects card.
 - `settings.seats`: a runtime's seat list, its `Changed` chip, the "Changed only (<n>)" filter and the one open seat
   editor with its 3 `accent` bar.
 - `settings.save`: the seats footer, drawn only with a staged seat, a running save or a result, its batch save, its
-  "Saving to main", saved and failed forms and Retry.
-- `settings.routes`: Review routes, the supplemental reviewer and the Claude fallback with its Model and Effort.
+  "Saving to main", saved and failed forms, Retry, and the Undo that puts the old values
+  back as unsaved edits.
+- `settings.routes`: Review routes, the supplemental reviewer and the Antigravity Claude fallback with its Model and
+  Effort.
 - `settings.gates`: Owner gates, Wait for you and Plan approval, with the direct save, its Undo and the held choice.
 - `settings.addons`: Add-ons, its five facts and the editor that opens one pull request.
 - `settings.pulls`: a project's settings pull request lines, from Pending to Applied.
@@ -117,7 +119,8 @@ Reporting the merge before step 3 reads "merged, but main does not hold this cha
 Preconditions: the Inbox shows, as in [inbox.md](inbox.md), and the fixture above is built and running. These save real
 state, so the window starts only with the fixture's `$R/env.sh`.
 
-The views, each taken in Graphite as the [Board page](board.md) sets the theme, each followed by the accessibility audit
+The views, each taken in Graphite, and the project, oracle, seat receipt, seat Undo and routes views in Ink and Paper
+too, as the [Board page](board.md) sets the theme, each followed by the accessibility audit
 as [the visual reference](../../../../src/.agents/skills/resume/references/visual.md#driving-visual-work-and-the-accessibility-audit) says:
 
 - Open Settings: take a fresh `shot`, find the Settings icon, the last of the four view icons in the Inbox header, and press it with `swaymsg -s $SWAYSOCK seat -
@@ -126,25 +129,36 @@ as [the visual reference](../../../../src/.agents/skills/resume/references/visua
   capture the project view with
   `node scripts/run-log.mjs <slice>-settings-project -- herdr-app shot $R/settings/project.png`.
 - Expanded Claude oracle: choose the Claude Code runtime, press Edit on oracle. Its row takes the `popover` fill under a 3
-  wide `accent` bar and reads Collapse; the editor shows the release default, Reset to default, Model, Effort with all
-  five levels and Turns with its cap of 90. Capture as `<slice>-settings-oracle`.
-- Expanded Codex builder: choose Codex, press Edit on builder. The editor has no Turns row and reads "Codex seats carry
+  wide `accent` bar and reads Collapse; the editor shows the release default, Reset to default, Model with
+  "Claude Opus", "Claude Sonnet", "Claude Haiku" and "fable" over "Saves as fable. Claude Code picks the version when a
+  job starts, normally the newest your account offers.", Effort with all five levels and Turn limit with its cap of 90.
+  Capture as `<slice>-settings-oracle`.
+- Expanded Codex builder: choose Codex, press Edit on builder. The editor names exact models, such as
+  "gpt-6.1-terra", has no Turn limit row and reads "Codex seats carry
   no turn limit." Capture as `<slice>-settings-builder`.
 - Machine view with a cap save: press the "This machine" pill, type a number in the cap box and send Enter. The receipt
   reads "Saved on this machine. Applies at once.", and `$P/config` holds the cap while the owner's own config is
   untouched. Check the Enrolled projects card names `client` with its path and "Open settings". Capture as
   `<slice>-settings-machine`.
-- Batch save: in the stand-in's scope change a seat on each runtime. The footer names both seats with "Applies to next jobs;
+- Batch save: in the stand-in's scope change a seat on each runtime. Its scope pill reads "2 unsaved", each runtime
+  "1 unsaved", and no other scope carries a pill. The footer names both seats with "Applies to next jobs;
   running jobs stay pinned." and the saved count on Save. Press it: "Saving to main", then "Saved to main as <7
   characters>", and the stand-in's bare origin holds one new commit on `main`, read with a plain `git log`. Capture as
-  `<slice>-settings-save`. With no seat staged, no save running and no result the footer is not drawn.
+  `<slice>-settings-save`. Once "Read at" moves, the receipt adds "Undo puts the old values back as unsaved edits." and
+  "Undo". Capture as `<slice>-settings-seat-receipt`. Press Undo: the footer stages both old values, the keyboard
+  outline is on Save, and the bare origin and `$R/gh-calls.log` hold nothing new. Capture as
+  `<slice>-settings-seat-undo`. Press Save: one more commit lands on `main` with the old values. A failed Refresh takes
+  Undo and its line away until a read succeeds. With no seat staged, no save running and no result the footer is not
+  drawn. An Undo that writes to `main` itself or opens a pull request fails the proof.
 - Failure and Retry: stage a seat change, move the stand-in's bare origin aside and press Save. The footer reads "Save
   failed: <text>" on the `blocked` bar with Retry and keeps the draft. Restore the bare origin and press Retry; it
   saves. Capture each as `<slice>-settings-failed` and `<slice>-settings-retry`.
 - Routes (`settings.routes`): in the stand-in's scope, below the seats, find the heading "Review routes" and its note
-  "Running jobs read this at their next review." Supplemental reviewer offers "Default seat" and "Gemini Neon on
-  Antigravity". Press Claude Sonnet 5.5 under Claude fallback Model: an Effort row of Low, Medium and High appears, the
-  help line reads "Saves as claude-sonnet-5-5-<effort>", the setting carries "Not saved yet" and each option whose
+  "Running jobs read this at their next review." Supplemental reviewer offers "Default seat" and "gemini-4-neon-high
+  on Antigravity". Under Antigravity Claude fallback, Off reads "No Claude pass runs on Antigravity." and what takes
+  over. Capture as `<slice>-settings-fallback-off`. Press Claude Sonnet 5.5 under its Model: an Effort row of Low,
+  Medium and High appears, the help says Claude Sonnet 5.5 reviews through Antigravity first, then "Saves as
+  claude-sonnet-5-5-<effort>", the setting carries "Unsaved" and each option whose
   choice would change the saved model carries the chip "requires protected PR + owner approval". Press Off: the Effort
   row goes. The footer for a model reads "Changes the fallback: requires your approval" over "Open protected settings
   pull request", with a ghost control named "Discard changes to Review routes". Press the supplemental reviewer's second
