@@ -1520,3 +1520,58 @@ test("ANTI-REGRESSION: 675 readRecord never repeats a worker's stderr and keeps 
     'local, the command failed': { message: 'Command failed: hc get t21 --json\nsk-SECRET', cause: undefined, same: true },
   }, JSON.stringify(outcomes));
 });
+
+// existing behaviour: card #676. Oracle: the calls, their order and the output that the claim's header comment and the
+// hand claim steps give, written out. The claim runs in a folder with no settings file, so it records no job history.
+test('676 board-claim: an unmarked claim makes exactly the calls and output it makes today', () => {
+  const names = ['FABRAIK_ADMITTED_LOGIN', 'FABRAIK_ADMITTED_HOME_COMMIT', 'GH_HOST'];
+  const saved = names.map((name) => [name, process.env[name]]);
+  const set = (name, value) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const h = historyFixture(null);
+  try {
+    for (const host of [undefined, 'github.com']) {
+      const row = `GH_HOST ${host ?? 'unset'}`;
+      set('FABRAIK_ADMITTED_LOGIN', undefined);
+      set('FABRAIK_ADMITTED_HOME_COMMIT', undefined);
+      set('GH_HOST', host);
+      const { status, calls, stdout, stderr } = inFolder(h.checkout, () => judge({}, 'Codex'));
+      assert.deepEqual(calls, [
+        CARD_READ,
+        ['api', 'graphql', '-f', 'owner=example-owner', '-f', 'repo=example-repo', '-F', 'issue=616', '-f', 'query=query($owner: String! $repo: String! $issue: Int!) { repository(owner: $owner name: $repo) { issue(number: $issue) { parent { number } projectItems(first: 20) { totalCount nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
+        ['api', 'graphql', '-f', 'query={ user(login:"example-owner") { projectV2(number:2) { id field(name:"Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }'],
+        ['api', 'graphql', '-f', 'query={ repository(owner:"example-owner", name:"example-repo") { issue(number:616) { id projectItems(first:20) { totalCount nodes { id isArchived project { number owner { ... on User { login } ... on Organization { login } } } value: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
+        ITEM_EDIT,
+        ASSIGN,
+        postClaim('Codex'),
+        CARD_READ,
+      ], row);
+      assert.equal(status, 0, row);
+      assert.equal(stdout, [
+        'before: ["state","OPEN"]',
+        'before: ["assignees",[]]',
+        'before: ["comments",0]',
+        'before: ["board","example-owner",9,null]',
+        'before: ["board","example-owner",2,"Ready"]',
+        'before: ["boards",2]',
+        'intake: ["column","Ready"]',
+        'intake: ["assignees",[]]',
+        'intake: ["claim","none"]',
+        'wrote: ["column","In progress"]',
+        'wrote: ["assignee","@me"]',
+        'wrote: ["claim","Claim: omarchy, Codex, 2026-11-10T21:38Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789"]',
+        'after: ["state","OPEN"]',
+        'after: ["assignees",["carol"]]',
+        'after: ["claim",1,"carol","2026-11-10T21:38:59Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789","Claim: omarchy, Codex, 2026-11-10T21:38Z"]',
+        'after: ["comments",1]',
+        'outcome: Free: the session\'s own claim, comment 1 at https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789, is the first new claim, so it holds the card',
+        '',
+      ].join('\n'), row);
+      assert.equal(stderr, '', row);
+    }
+  } finally {
+    for (const [name, value] of saved) set(name, value);
+  }
+});
