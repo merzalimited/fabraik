@@ -712,7 +712,7 @@ test("a merge's sheet shows each command receipt with its recorded result, and s
     ['none recorded', reportOf({ noScreen: true, receipts: { unread: 'the saved write-up has no test receipts' } }), ['Test receipts not recorded']],
     ['no receipt line', reportOf({ noScreen: true, receipts: receiptsOf(['| label | exit |', 'Prose.']) }), ['No command receipt in the saved test receipts']],
     ['not read', reportOf({ noScreen: true, receipts: { unread: cause } }), [`Test receipts not read: ${cause}`]],
-    ['a reader without the field', without, ["Test receipts not read: this project's queue reader predates them"]],
+    ['a report without the field', without, ["Test receipts not read: this merge's report does not hold them"]],
     ['one line not read', reportOf({ noScreen: true, receipts: receiptsOf([lines[0], bad]) }), [...good, '1 receipt line not read']],
     ['two lines not read', reportOf({ noScreen: true, receipts: receiptsOf([bad, lines[0], bad]) }), [...good, '2 receipt lines not read']],
     ['text cut by the reader', reportOf({ noScreen: true, receipts: { text: lines[0], lines: 90, shown: 40 } }), [...good, 'First 40 of 90 lines shown.']],
@@ -722,12 +722,14 @@ test("a merge's sheet shows each command receipt with its recorded result, and s
   }
 
   // A field of no known shape is named, and the rest of the report is still drawn.
-  for (const receipts of ['receipts', null, {}, { text: 7, lines: 1, shown: 1 }, { unread: 7 }]) {
+  // A part's counts hold 0 <= shown <= lines and its cause is not empty, as queue.mjs checks them.
+  for (const receipts of ['receipts', null, {}, { text: 7, lines: 1, shown: 1 }, { unread: 7 }, { text: '', lines: 2, shown: -1 },
+    { text: '', lines: 1, shown: 2 }, { unread: '' }]) {
     host = await openedReport(reportOf({ noScreen: true, receipts }));
     const results = resultsOf(host);
     const name = JSON.stringify(receipts);
     assert.deepEqual(results.slice(0, 4), ['Test results', ...CHECKS], `${name}: the check lines stay`);
-    assert.ok(results.length === 5 && results[4].startsWith('Test receipts not read: '), `${name}: the field is named as not read: ${JSON.stringify(results)}`);
+    assert.deepEqual(results.slice(4), ['Test receipts not read: the queue printed test receipts this panel cannot read'], `${name}: the field is named as not read`);
     assertInOrder(flowOf(bodyOf(host)), ['What changed', 'Why it did not wait'], `${name}: the rest of the report is drawn`);
   }
 

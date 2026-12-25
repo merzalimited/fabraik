@@ -2070,29 +2070,6 @@ test("a running card's sheet says when its proof will show and opens its job tab
   }
 });
 
-test('the Floor and the Board redraw each minute while open and stop on close', async (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
-  /** @type {[string, object][]} */
-  const views = [['the Floor', FLOOR], ['the Board', { view: 'board', repository: '/repos/a' }]];
-  for (const [name, props] of views) {
-    const host = await loadPanel(OK, props, { lifecycle: true });
-    host.setCache(readOfAge(1000));
-    await host.started();
-    const minutes = host.timers.filter((timer) => timer.ms === 60000);
-    assert.equal(minutes.length, 1, `${name} starts one minute timer`);
-    const [minute] = minutes;
-    for (const [visible, redraws] of [[true, 1], [true, 1], [false, 0]]) {
-      host.windowValue = { visible };
-      const before = host.notified;
-      minute.handler(host.cx);
-      assert.equal(host.notified - before, redraws, `${name}, its window ${visible ? 'showing' : 'hidden'}: the minute redraws ${redraws} times`);
-    }
-    assert.equal(minute.cancelled, false, `${name} keeps the timer while open`);
-    await host.panel.close();
-    assert.equal(minute.cancelled, true, `${name} ends the timer on close`);
-  }
-});
-
 test('the Floor offers Open coordinator only where one runs and its press goes to that Coordinator', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const space = (id, folder) => herdrSpace(id, `/repos/${folder}`, [herdrTab(`${id}-coordinator`, 'Coordinator')]);

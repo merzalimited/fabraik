@@ -3652,6 +3652,20 @@ test("an In progress Board card shows its job's step and time, and Open tab goes
   gone.agentList = [];
   await gone.click(stale);
   assert.deepEqual(gone.runs, [], 'with its session gone since the drawing, the press runs nothing');
+
+  // A helper with no job labels works in card 11's worktree beside its job, after it in Herdr's list.
+  const helped = await scene();
+  const helper = { ...jobOn('t7', 11, 1), labels: {} };
+  helped.terminalList = [...terminalsOf, helper];
+  helped.agentList = [...helped.agentList, herdrAgent('t7', 'working', 7)];
+  const [left] = openTabs(helped.render(), 11);
+  helped.terminalList = helped.terminalList.filter((terminal) => terminal.address !== 't2');
+  helped.agentList = helped.agentList.filter((agent) => agent.address !== 't2');
+  const redrawn = boardCardOf(helped.render(), 11);
+  assert.deepEqual([nodesOf(redrawn, 'svg').filter((node) => node.path === SPINNER).length, strings(redrawn).includes('42m')], [1, false],
+    "with its job gone, the card's spinner is the helper's and no job's time is drawn");
+  await helped.click(left);
+  assert.deepEqual(helped.runs, [], "with its job gone since the drawing and a helper left in its worktree, the press runs nothing");
 });
 
 // new behaviour
