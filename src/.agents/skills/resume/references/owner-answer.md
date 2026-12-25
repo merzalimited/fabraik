@@ -72,12 +72,14 @@ the head.
   | | Deferral | Testing gaps | Settings change past Tier 2 |
   |---|---|---|---|
   | Header | `Deferral` | `Testing gaps` | `Settings` |
-  | Options, in order | `Merge and defer these findings`, `Run one more pass`, `Park the card` | `Merge and accept these testing gaps`, `Park the card` | `Approve this settings change`, `Park the card` |
+  | Options, in order | `Deferral: use the Queue panel`, `Run one more pass`, `Park the card` | `Testing gaps: use Queue panel`, `Park the card` | `Settings: use the Queue panel`, `Park the card` |
   | Text names | The card, each finding in plain words, its follow-up card, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
   | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
 
-  The URL is the one `gh pr view --json url` prints. Before the last line, each says: `Answer in the Queue panel or tell
-  the Coordinator. An answer in this tab cannot record your approval.`
+  The first option approves nothing. Its description is `This tab records nothing. Approve in the Queue panel or tell the
+  Coordinator; then this question closes.` The Queue panel shows that kind's approving choice in its place, which is then
+  the job's answer. The URL is the one `gh pr view --json url` prints. Before the last line, each says: `Answer in the
+  Queue panel or tell the Coordinator. An answer in this tab cannot record your approval.`
 - **The deferral approval.** The review value is the fingerprint in the `covers` line `prepare-approval` prints:
   the lowercase 64 hex SHA-256 of those copied lines, and then the body's lines from its one `## Review` line through its last non-empty line, each followed by a line feed; empty lines ending the body change nothing, a body disclosing nothing keeps the digest of its Review alone, a blank line is never cleared, and a line an HTML comment changes or that follows a line break other than a line feed cannot be approved. Nothing checks that the question copied every disclosed line, so a question leaving one out is a review finding. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
   [herdr-lead.md](herdr-lead.md) says under **A job that needs the owner**, records the approval and then answers the
@@ -100,16 +102,13 @@ the head.
   `fabraik/owner-deferral` status `Owner accepted disclosed testing gaps at review <64 hex>`. The guard refuses a job's
   own plainly written attempt with `a Herdr job never approves its own deferred findings: the owner does`, and the Queue
   panel refuses a job's own pick with `a Herdr job never approves its own testing gaps: the owner does`; Chief and the
-  job never answer it. For an enrolled project under a Home, the coordinator adds `--project=<name> --clone=<path>`, as
-  [herdr-home.md](herdr-home.md) gives.
+  job never answer it.
 - **The settings approval.** The job reads the policy from the `covers` line `prepare-approval` prints, as **Prepare the
   approval** says. The owner's pick in the Queue panel records the approval with no permission prompt and then answers
   the job. Through the coordinator, on the owner's own message,
   `node scripts/settings.mjs approve-settings --pull=<n> --head=<40 hex> --base=<64 hex>` runs first with the values of
   the question he answered, never of the current draft, and he allows it at the runtime's permission prompt in the
-  coordinator's pane; the relay, which records nothing itself, follows only after exit 0. For an enrolled project under a
-  Home, the Queue panel and the Home coordinator pass `--project=<name> --clone=<path>` to the Home's `scripts/settings.mjs`,
-  as [herdr-home.md](herdr-home.md) gives. Each route writes the
+  coordinator's pane; the relay, which records nothing itself, follows only after exit 0. Each route writes the
   `fabraik/owner-settings` status on that head and refuses a stale head, a moved policy, a pull request that is not open,
   from this repository and based on `main`, and one holding no such change; a repeat prints `already approved` and
   writes nothing. The guard refuses a job's own plainly written approval with `a Herdr job never approves its own

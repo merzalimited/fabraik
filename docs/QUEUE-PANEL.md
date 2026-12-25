@@ -17,7 +17,8 @@ offers Dismiss where it can no longer be answered. After the sessions, Needs you
 answer it. The remaining working sessions appear under
 Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
-reads "Answer in its tab". A native fallback opens the question in the original tab. The Inbox reads waiting menus with
+reads "Answer in its tab". A native fallback opens the question in the original tab. For a deferral, testing-gaps or settings question, a job's own tab
+shows a direction to this panel or the Coordinator in place of the approving choice. The Inbox reads waiting menus with
 `queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker when you press Refresh, and once by
 itself for each answerable review question: a deliver question or a Show me first marker question. It does so for one that arrives,
 or is already waiting as the Inbox starts. Questions found together share one read, and those that arrive during a read

@@ -7,9 +7,12 @@ The Herdr coordinator reads this section whole where [herdr-lead.md](herdr-lead.
 that this file does not hold names a part of that file's "Coordinator" section.
 
 - **Typing an answer into a job.** Carry the owner's answer to the ask reported to him, or `I removed the marker`
-  after **Releasing a marked job** rechecks the card. A typed option records no approval: never type `Merge and defer
-  these findings`, `Merge and accept these testing gaps` or `Approve this settings change` before its writer under [A Herdr job](owner-answer.md#a-herdr-job), run by hand on
-  the owner's own message, has exited 0. Type one offered option in a single-select menu with one
+  after **Releasing a marked job** rechecks the card. A typed option records no approval. To relay his approval of a deferral, testing gaps or a settings change, first run its
+  writer by hand, on the owner's own message, to exit 0: the command under [A Herdr job](owner-answer.md#a-herdr-job), or, for
+  an enrolled project's job, the one in the route table of [herdr-home.md](herdr-home.md). Then type the question's
+  first option, its direction to the Queue panel: in the steps below that exact label stands for his pick, in the prompt
+  and in the recorded answer. Report the approval he gave and that it was recorded, never the typed label as his words. A
+  decline, such as `Park the card`, is typed as the option he picked. Type one offered option in a single-select menu with one
   question, or the owner's `No` in a Claude Code permission prompt. The owner answers all other prompts in the original tab, including an
   allow, a plan or a Codex permission prompt. Enter submits the highlight, so use `hc keys` for each key.
   1. Record `status_ms` and `turn` from `hc get <address> --json` when reporting the ask or first reading the marker

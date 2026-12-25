@@ -396,6 +396,30 @@ test('PostToolUse ends a waiting ask the tab answered, and marks delivered only 
   assert.deepEqual(fx.json(tab.id, 'end.json'), { reason: 'answered in the job\'s tab' }, 'the earlier ask keeps its own end');
 });
 
+// existing behaviour: card #420's review repair R1. A question list that matches no waiting ask ends none.
+test('PostToolUse with malformed questions leaves a job\'s waiting ask open and prints nothing', async (t) => {
+  const fx = menuFixture(t);
+  const answers = { [COLOUR.question]: 'Red' };
+  const malformed = {
+    'missing': undefined,
+    'not a list': {},
+    'no options': [{ question: COLOUR.question }],
+    'a null option': [{ ...COLOUR, options: [null] }],
+  };
+  const outcomes = {};
+  await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [COLOUR] }), (ask) => [async () => {
+    for (const [name, questions] of Object.entries(malformed)) {
+      const printed = await ownerMenu(answered(fx.worktree, questions, answers), fx.seams(null)).catch((error) => `${error}`);
+      outcomes[name] = { printed, ended: existsSync(fx.file(ask.id, 'end.json')) };
+    }
+    await ownerMenu(answered(fx.worktree, [COLOUR], answers), fx.seams(null));
+    outcomes['well formed'] = fx.json(ask.id, 'end.json');
+  }]);
+  const open = { printed: undefined, ended: false };
+  assert.deepEqual(outcomes, { 'missing': open, 'not a list': open, 'no options': open, 'a null option': open,
+    'well formed': { reason: 'answered in the job\'s tab' } });
+});
+
 test('a deliver answer taken by a hook killed before it printed leaves no end signal', async (t) => {
   const fx = menuFixture(t);
   // The decision is returned but never printed, so Claude receives nothing and no PostToolUse follows. The queue's reading
@@ -509,6 +533,75 @@ const APPROVAL_QUESTIONS = {
   'the settings question': { question: `Card 857 changes a setting.\n${APPROVAL_LINE} settings policy ${'d2'.repeat(32)}.`, header: 'Settings', multiSelect: false,
     options: ['Approve this settings change', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })) },
 };
+
+// A job's tab offers a direction where the Queue panel shows the approving choice: the card #420 plan's design table.
+const DIRECTIONS = [
+  { header: 'Deferral', tab: 'Deferral: use the Queue panel', stored: 'Merge and defer these findings', declines: ['Run one more pass', 'Park the card'] },
+  { header: 'Testing gaps', tab: 'Testing gaps: use Queue panel', stored: 'Merge and accept these testing gaps', declines: ['Park the card'] },
+  { header: 'Settings', tab: 'Settings: use the Queue panel', stored: 'Approve this settings change', declines: ['Park the card'] },
+];
+const TAB_DESCRIPTION = 'This tab records nothing. Approve in the Queue panel or tell the Coordinator; then this question closes.';
+const PANEL_DESCRIPTION = 'Records your approval of exactly what this question names, then answers the job.';
+const choice = (label, description = `Choose ${label}`) => ({ label, description });
+const directionOptions = ({ tab, declines }) => [choice(tab, TAB_DESCRIPTION), ...declines.map((label) => choice(label))];
+const panelPick = (askId, key, label) => ({ format: 1, askId, by: 'panel', answers: { [key]: { choices: [label] } } });
+const heldReply = (id, label) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny',
+  permissionDecisionReason: `Owner answered in Fabraik Queue: {"answers":{"${id}":{"answers":["${label}"]}}}` } });
+
+// new behaviour: card #420 acceptance criteria 2 and 3. A job's direction option is stored as its approving choice, so the
+// panel's pick of it answers the job on either runtime; a Coordinator's question, and a question offering both labels,
+// are stored as asked. Oracle: the plan's design table.
+test("ANTI-REGRESSION: a job's direction option is stored as its approving choice and the owner's pick answers the job", async (t) => {
+  for (const direction of DIRECTIONS) {
+    const { header, stored, declines } = direction;
+    const question = { question: `Card ${CARD}: ${header}?`, header, multiSelect: false, options: directionOptions(direction) };
+    const restored = { ...question, options: [choice(stored, PANEL_DESCRIPTION), ...declines.map((label) => choice(label))] };
+
+    const claude = menuFixture(t);
+    const asked = await waitOn(claude, permissionRequest(claude.worktree, 'AskUserQuestion', { questions: [question] }), (ask) => [() => {
+      assert.deepEqual(claude.json(ask.id, 'ask.json').questions, [restored], `${header} on Claude Code`);
+      claude.answer(ask.id, panelPick(ask.id, question.question, stored));
+    }]);
+    assert.deepEqual(asked.result, decided({ behavior: 'allow',
+      updatedInput: { questions: [question], answers: { [question.question]: stored } } }), `${header} on Claude Code`);
+
+    const codex = codexMenuFixture(t, 'job');
+    const held = { id: 'approval', header, question: question.question, options: question.options };
+    await waitOn(codex, codexInput(codex.cwd, [held]), (ask) => [() => {
+      assert.deepEqual(codex.json(ask.id, 'ask.json').questions, [{ ...restored, id: 'approval' }], `${header} on Codex`);
+      codex.answer(ask.id, panelPick(ask.id, 'approval', stored));
+    }]);
+    assert.deepEqual(codex.writes, [heldReply('approval', stored)], `${header} on Codex`);
+
+    if (withoutCoordinator) continue;
+    const coordinator = coordinatorFixture(t);
+    await waitOn(coordinator, permissionRequest(coordinator.main, 'AskUserQuestion', { questions: [question] }), (ask) => [() => {
+      assert.deepEqual(coordinator.json(ask.id, 'ask.json').questions, [question], `the Coordinator's ${header} question`);
+      coordinator.answer(ask.id, panelPick(ask.id, question.question, 'Park the card'));
+    }]);
+  }
+
+  // Restoring here would give the question two identical labels, which the Queue refuses.
+  const [{ tab, stored }] = DIRECTIONS;
+  const mixed = { id: 'approval', header: 'Deferral', question: `Card ${CARD}: both labels?`,
+    options: [choice(tab, TAB_DESCRIPTION), choice(stored), choice('Park the card')] };
+  const fx = codexMenuFixture(t, 'job');
+  await waitOn(fx, codexInput(fx.cwd, [mixed]), (ask) => [() => {
+    assert.deepEqual(fx.json(ask.id, 'ask.json').questions, [{ ...mixed, multiSelect: false }], 'a question offering both labels is stored as asked');
+    fx.answer(ask.id, panelPick(ask.id, 'approval', 'Park the card'));
+  }]);
+  assert.deepEqual(fx.writes, [heldReply('approval', 'Park the card')]);
+});
+
+// new behaviour: card #420 acceptance criterion 2. The job asks with the options its reference lists, so each kind's first
+// option there is the direction the hook restores, and no cell offers an approving label. Oracle: the plan's design table.
+test('the owner-answer reference offers exactly the direction options the owner-menu hook restores', () => {
+  const reference = readFileSync(join(ROOT, '.agents', 'skills', 'resume', 'references', 'owner-answer.md'), 'utf8');
+  const row = reference.split('\n').find((line) => line.trim().startsWith('| Options, in order |')) ?? '';
+  const offered = row.trim().split('|').slice(2, -1).map((cell) => [...cell.matchAll(/`([^`]+)`/g)].map(([, label]) => label));
+  assert.deepEqual(offered.map(([first]) => first), DIRECTIONS.map(({ tab }) => tab));
+  assert.deepEqual(offered.flat().filter((label) => DIRECTIONS.some(({ stored }) => stored === label)), []);
+});
 
 test("ANTI-REGRESSION: a Home-root job's approval question records its product worktree, never the Home's", async (t) => {
   const actual = {};
@@ -940,13 +1033,15 @@ if (reply === undefined) {
 // Card 857's approval journey in a Home job, with only GitHub faked. homeJobFixture's Home and enrolled clone, the clone's
 // origin the enrolled repository; the saved write-up deferring one finding in the Home worklog at the head, ending in two
 // empty lines its published copy lacks; the Home's scripts copied without tests, with the card kinds they read; the
-// owner-menu hook staged in the Home's pinned workflow store; and the Herdr home's machine record listing the Home. It
+// owner-menu hook staged in the Home's pinned workflow store; the Herdr home's machine record listing the Home; and
+// stand-ins for hc and gh on the hook's PATH. It
 // gives the pull request URL, the review fingerprint and the Approval covers line, computed here by hand;
 // `publish(section)`, which publishes the write-up with another Review; `prepare(cwd)`, the Home's `prepare-approval`
-// run from `cwd` naming the enrolled project; `ask(question)`, the real hook asking `question`, resolving once its ask is
-// stored; `answer(id, question, label)`, the Queue's `answer-menu` picking `label` with the covers line; `merge()`, the
-// guard's judgement of the pinned merge; `statuses()`, the status writes GitHub holds; and `callsOf(run)`, every gh call
-// a run made.
+// run from `cwd` naming the enrolled project; `ask(question)`, the real hook asking `question`, resolving once its new ask
+// is stored; `tab(question, label)`, the real hook told after the tool that the job's tab answered `label`;
+// `answer(id, question, label, extra)`, the Queue's `answer-menu` picking `label` with the covers line, in an environment
+// also holding `extra`; `merge()`, the guard's judgement of the pinned merge; `statuses()`, the status writes GitHub holds;
+// and `callsOf(run)`, every gh call a run made.
 function approvalJourney(t) {
   const fx = menuFixture(t);
   const { home, clone, worktree, head, realGit } = homeJobFixture(t);
@@ -989,16 +1084,25 @@ function approvalJourney(t) {
     .filter(([name, value]) => value !== undefined && !/^(GIT_|GH_)/.test(name)));
   const lines = (path) => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
   // A command run with a fresh calls file, as its exit code, output and that file.
-  const command = (argv, cwd) => {
+  const command = (argv, cwd, extra = {}) => {
     const calls = fake.newCallsFile();
-    const done = spawnSync(process.execPath, argv, { cwd, encoding: 'utf8', env: environment(calls), timeout: 60_000 });
+    const done = spawnSync(process.execPath, argv, { cwd, encoding: 'utf8', env: { ...environment(calls), ...extra }, timeout: 60_000 });
     return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls };
   };
   const prepare = (cwd) => command([join(home, 'scripts', 'owner-queue.mjs'), 'prepare-approval', `--card=${CARD}`, '--kind=deferral', '--project=enrolled', `--clone=${clone}`], cwd);
 
+  // A plain `gh` run by the hook reaches the same fake, never GitHub.
+  const [, shim] = JSON.parse(/** @type {string} */ (fake.env().BOARD_TOOLKIT_GH));
+  writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nrequire(${JSON.stringify(shim)});\n`, { mode: 0o755 });
+  const hookCwd = join(home, '.claude', 'worklog', 'enrolled');
+  // The job's marks follow `environment`, which strips them.
+  const hookEnv = (calls) => ({ ...environment(calls), ...fx.seams(null).env, PRE_APPROVED_RUN_REPO: 'R_enrolled',
+    PATH: `${bin}${delimiter}${process.env.PATH}` });
+
   const ask = async (question) => {
-    const env = { ...fx.seams(null).env, PRE_APPROVED_RUN_REPO: 'R_enrolled', PATH: `${bin}${delimiter}${process.env.PATH}` };
-    const child = spawn(process.execPath, [hook], { env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)) });
+    const before = new Set(fx.asks());
+    const calls = fake.newCallsFile();
+    const child = spawn(process.execPath, [hook], { env: hookEnv(calls) });
     // A hook that never takes an answer is stopped, so the test fails instead of hanging.
     const timer = setTimeout(() => child.kill(), 120_000);
     t.after(() => { clearTimeout(timer); child.kill(); });
@@ -1006,16 +1110,22 @@ function approvalJourney(t) {
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
     const exited = new Promise((resolve) => { child.on('close', resolve); });
-    child.stdin.end(JSON.stringify(permissionRequest(join(home, '.claude', 'worklog', 'enrolled'), 'AskUserQuestion', { questions: [question] })));
+    child.stdin.end(JSON.stringify(permissionRequest(hookCwd, 'AskUserQuestion', { questions: [question] })));
     let id;
-    while ((id = fx.asks().find((name) => existsSync(fx.file(name, 'ask.json')))) === undefined) {
+    while ((id = fx.asks().find((name) => !before.has(name) && existsSync(fx.file(name, 'ask.json')))) === undefined) {
       assert.ok(child.exitCode === null && child.signalCode === null, `the hook ended without publishing an ask: ${output}`);
       await new Promise((resolve) => { setTimeout(resolve, 50); });
     }
-    return { id, exited, output: () => output };
+    return { id, exited, output: () => output, calls };
   };
-  const answer = (id, question, label) => command([QUEUE, 'answer-menu', TERMINAL, id, '--answer',
-    JSON.stringify({ format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: [label] } } }), `--covers=${covers}`, '--home', fx.home], dirname(fx.home));
+  const tab = (question, label) => {
+    const calls = fake.newCallsFile();
+    const done = spawnSync(process.execPath, [hook], { input: JSON.stringify(answered(hookCwd, [question], { [question.question]: label })),
+      encoding: 'utf8', env: hookEnv(calls), timeout: 20_000 });
+    return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls };
+  };
+  const answer = (id, question, label, extra) => command([QUEUE, 'answer-menu', TERMINAL, id, '--answer',
+    JSON.stringify(panelPick(id, question.question, label)), `--covers=${covers}`, '--home', fx.home], dirname(fx.home), extra);
   const merge = () => {
     const calls = fake.newCallsFile();
     const env = environment(calls);
@@ -1028,12 +1138,13 @@ function approvalJourney(t) {
     return publishCheck('merge', `gh pr merge --squash --delete-branch --match-head-commit ${head} ${JOURNEY_PULL}`,
       { cwd: worktree, coordinated: true, pinnedPull: { number: String(JOURNEY_PULL), head }, repository: JOURNEY_REPOSITORY, exec, env });
   };
-  return { fx, clone, worktree, pullUrl, review, covers, publish, prepare, ask, answer, merge,
+  return { fx, clone, worktree, pullUrl, review, covers, publish, prepare, ask, tab, answer, merge,
     statuses: () => lines(join(state, 'statuses.jsonl')), callsOf: (run) => lines(run.calls) };
 }
 
-// The deferral question card 857 asks, ending on the Approval covers line `covers`.
-const journeyQuestion = (covers) => ({ ...APPROVAL_QUESTIONS['the deferral question'], question: `Card ${CARD} merges with one deferred finding.\n${covers}` });
+// The deferral question card 857 asks, offering the tab's direction and ending on the Approval covers line `covers`.
+const journeyQuestion = (covers) => ({ ...APPROVAL_QUESTIONS['the deferral question'], question: `Card ${CARD} merges with one deferred finding.\n${covers}`,
+  options: directionOptions(DIRECTIONS[0]) });
 
 // What one `prepare-approval` run printed: its exit code, stderr, the number of output lines, and the verdict and covers
 // line, or the causes, of its one JSON line.
@@ -1055,7 +1166,8 @@ const prepared = ({ code, stdout, stderr }) => {
 // panel runs it, records the owner's approval through the Home's approve-deferral and publishes the answer, which the
 // hook takes; and the guard admits the pinned merge. The saved write-up ends in empty lines its published copy lacks.
 // Only GitHub is faked. Oracle: the plan's C6 journey, the Design's verdicts and the Approval covers line of
-// merge-on-evidence.md.
+// merge-on-evidence.md. Before that pick, nothing the job supplies records an approval (card #420 acceptance criteria 2
+// and 3, new behaviour): not its tab answering the direction or the approving label, nor its own answer-menu command.
 test("ANTI-REGRESSION: a Home job's deferral approval journey runs from prepare-approval through the owner-menu hook, answer-menu and approve-deferral to a publishCheck merge, from a Home subfolder and the enrolled clone", {
   skip: withoutClaude || withoutQueue ||
     (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
@@ -1066,8 +1178,32 @@ test("ANTI-REGRESSION: a Home job's deferral approval journey runs from prepare-
   assert.deepEqual(prepared(journey.prepare(journey.clone)), ready, 'prepare-approval from the enrolled clone');
 
   const question = journeyQuestion(journey.covers);
+  const [{ tab: direction, stored }] = DIRECTIONS;
+  const unapproved = (asked, run, attempt) => {
+    const calls = [asked, run].flatMap((each) => journey.callsOf(each));
+    assert.deepEqual({ statuses: journey.statuses(), writes: calls.filter((args) => args.some((arg) => String(arg).includes('/statuses/'))),
+      files: ['answer.json', 'taken.json'].filter((name) => existsSync(journey.fx.file(asked.id, name))) },
+    { statuses: [], writes: [], files: [] }, attempt);
+    assert.match(journey.merge(), /merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD$/, attempt);
+  };
+
+  for (const [attempt, label] of [["the tab's direction pick", direction], ['a synthetic approving result', stored]]) {
+    const pending = await journey.ask(question);
+    const tabbed = journey.tab(question, label);
+    assert.deepEqual({ code: tabbed.code, stdout: tabbed.stdout, stderr: tabbed.stderr }, { code: 0, stdout: '', stderr: '' }, attempt);
+    assert.deepEqual(journey.fx.json(pending.id, 'end.json'), { reason: "answered in the job's tab" }, attempt);
+    assert.equal(await pending.exited, 0, pending.output());
+    assert.equal(pending.output(), '', attempt);
+    unapproved(pending, tabbed, attempt);
+  }
+
   const asked = await journey.ask(question);
-  const answered = journey.answer(asked.id, question, 'Merge and defer these findings');
+  const own = journey.answer(asked.id, question, stored, { FABRAIK_COORDINATED_JOB: '1' });
+  assert.notEqual(own.code, 0);
+  assert.ok(own.stderr.includes('a Herdr job never approves its own deferred findings: the owner does'), own.stderr);
+  unapproved(asked, own, "the job's own answer-menu command");
+
+  const answered = journey.answer(asked.id, question, stored);
   assert.deepEqual({ code: answered.code, stderr: answered.stderr }, { code: 0, stderr: '' });
   assert.deepEqual(journey.statuses(), [{ context: 'fabraik/owner-deferral', state: 'success',
     description: `Owner approved 1 deferred finding at review ${journey.review}`, target_url: journey.pullUrl }], 'the approval is recorded at the head');
