@@ -55,7 +55,8 @@ export function secureHomeGit(home) {
     if (name.startsWith('GIT_') || name === 'BOARD_TOOLKIT_GH' || name === 'DEVELOPER_DIR') delete process.env[name];
   }
   // PATH is set before the first probe, because an installed Git can be a wrapper that finds its own helpers through it.
-  Object.assign(process.env, { GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', PATH: PROGRAM_FOLDERS.join(':') });
+  // gh starts the pager an inherited setting names; GH_PAGER outranks PAGER and gh's own configuration file.
+  Object.assign(process.env, { GH_PAGER: 'cat', GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', PATH: PROGRAM_FOLDERS.join(':') });
   // A Git older than 2.45 refuses --no-lazy-fetch.
   const chosen = PROGRAM_FOLDERS.find((folder) => spawnSync(join(folder, 'git'), ['--no-lazy-fetch', 'version'], { timeout: PROGRAM_TIMEOUT_MS }).status === 0);
   if (chosen === undefined) return 'platform';

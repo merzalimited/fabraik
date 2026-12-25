@@ -17,7 +17,8 @@
 // defined, writes only where both and `GH_HOST=github.com` are valid, gh is signed in as that login and the
 // working folder is a Home on `main` at that commit with no change (worker-home.mjs). It reads the active account's
 // credential once, before any other `gh` call, and every later call uses it, so a later account switch cannot
-// change who writes. The Home is checked once, right before the first write. `--check` is not guarded.
+// change who writes. Only each of those calls' own environment holds it. The Home is checked once, right before the
+// first write. `--check` is not guarded.
 //
 // `main(args, deps)` takes its `gh` executor, hostname, clock and output from `deps`, so a
 // test needs no process and no `gh`.
@@ -30,7 +31,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './board.mjs';
 import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
-import { ghExec, isGitHubLogin, readGitHubLogin } from './gh-exec.mjs';
+import { ghExec, isGitHubLogin, readGitHubLogin, runGh } from './gh-exec.mjs';
 import { homeJobOf, workingHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
@@ -353,15 +354,14 @@ function workerMarks() {
   return isGitHubLogin(login) && COMMIT.test(commit ?? '') && host === 'github.com' ? { login, commit } : null;
 }
 
-// Makes the active account's credential the one every later `gh` call of this process uses, and returns whether it could.
-// Neither the credential nor the failed read's error, which could hold it, is reported.
-function holdCredential(exec) {
+// The active account's credential, or undefined where it cannot be read. Neither it nor the failed read's error, which
+// could hold it, is reported.
+function readCredential(exec) {
   try {
-    process.env.GH_TOKEN = exec(['auth', 'token', '--hostname', 'github.com']).trim();
+    return exec(['auth', 'token', '--hostname', 'github.com']).trim() || undefined;
   } catch {
-    return false;
+    return undefined;
   }
-  return process.env.GH_TOKEN !== '';
 }
 
 export function main(args = process.argv.slice(2), deps = {}) {
@@ -398,7 +398,8 @@ export function main(args = process.argv.slice(2), deps = {}) {
     return refuse(/** @type {Error} */ (err).message);
   }
   const refuseWorker = (code) => refuse(`this worker's claim was refused before any write: ${code}`);
-  const exec = deps.ghExec ?? ghExec;
+  const gh = deps.ghExec ?? ghExec;
+  let exec = gh;
   // A worker's claim secures Git and holds its credential before the project lookup, which starts both programs.
   let worker;
   const marks = call.check ? undefined : workerMarks();
@@ -408,7 +409,10 @@ export function main(args = process.argv.slice(2), deps = {}) {
     const home = realpathSync(process.cwd());
     const problem = secureHomeGit(home);
     if (problem) return refuseWorker(problem);
-    if (!holdCredential(exec)) return refuseWorker('login');
+    const credential = readCredential(gh);
+    if (credential === undefined) return refuseWorker('login');
+    const run = (args) => runGh(args, { ...process.env, GH_TOKEN: credential });
+    exec = (args) => gh(args, run);
     worker = { ...marks, home };
   }
   // The board and repository every read and write uses: the configured ones, or with --project the listed entry's,
