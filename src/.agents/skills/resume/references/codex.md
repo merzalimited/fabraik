@@ -49,9 +49,10 @@ The normal paired code review uses [the review runner](../../cross-review/SKILL.
 [Codex review routes](#codex-review-routes) say when a `reviewer` or `reviewer-supplemental` seat reaches this
 launcher. It also serves specialist, single-seat, focused and manual fallback routes.
 
-Run from the job worktree using the [shell command form in Start the job](#3-start-the-job). An owner-requested
-opinion asked outside a card runs from the checkout the session is in. Verify the installed matching hooks are active
-and trusted before dispatch.
+Run from the job worktree using the [shell command form in Start the job](#3-start-the-job). A Home job runs it from
+the Home root instead, as the Codex seat row in [Job under a home](home-job.md) says. An owner-requested opinion asked
+outside a card runs from the checkout the session is in. Verify the installed matching hooks are active and trusted
+before dispatch.
 Read `<seat>`'s model and effort from `.codex/agents/<seat>.toml` for the native child. Use the same values for the
 launcher unless the seat's model is Astra. For an Astra seat, use the installed primary reviewer's model and effort for
 the launcher, so the relay turn does not spend the costliest model by default; where the owner's settings put Astra on
@@ -97,9 +98,11 @@ with a nonblank cause and no success receipt. The command's result file holds th
 ### Private attempt reservation
 
 Before writing any frozen input, prompt, events or result, reserve a fresh attempt directory exclusively below the
-verified job checkout. Verify that each component below the checkout, the attempt and each separate seat directory
-is physical and not a symlink or junction. If reservation or containment cannot be verified, stop before writing,
-report the reason and leave the review owed. Freeze the inputs and use separate seat directories for paired reviews.
+verified job checkout. A Home job reserves it below the Home's `.claude/worklog/<name>/` instead, never in the
+project's worktree, and verifies each component below the Home root. Verify that each component below the checkout, the
+attempt and each separate seat directory is physical and not a symlink or junction. If reservation or containment cannot
+be verified, stop before writing, report the reason and leave the review owed. Freeze the inputs and use separate seat
+directories for paired reviews.
 Privacy means withholding each seat's output and findings from its peer, preserving review independence.
 
 For manual Antigravity on native Windows, verify effective terminal sandboxing before launch to limit terminal
