@@ -25,9 +25,9 @@ never in closing chat text, which skips the Inbox. Exact labels:
 | A follow-up card to file after parking or closeout | `File the card`, `Close out without it` |
 
 Give the whole command in the question, runnable from any terminal, with absolute paths and any needed folder change. Use the
-tab-only `!` form, saying so, only where no ordinary shell command does the work. Put no credential in it, since the
-hook keeps credential-shaped text out of the Inbox. After `Done, continue`, verify the result before carrying on. A
-merged job asks its follow-up before it sends `Card <N> merged.`, its last act.
+tab-only `!` form, saying so, only where no ordinary shell command does the work. Put no credential in it.
+After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up before it sends
+`Card <N> merged.`, its last act.
 
 Each owner decision has one menu, the job's own. In Herdr that menu replaces the message route **Coordinated
 sessions** under "5. Build" gives an owner question. A job never sends a decision to the Coordinator as a message,

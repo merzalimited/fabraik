@@ -50,9 +50,9 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   then read and reconcile the scoped job inventories with [watcher notices](#job-watch-notices) and native notes. Report pending questions as **A job that needs the owner** says. Then follow this order.
 
   1. Read [herdr-stopped-job.md](herdr-stopped-job.md) whole, run `unfinished` when board reads can proceed, and inspect stopped and earlier-parent jobs as needed to verify merges. Reconcile observed merges under [A merged job](#a-merged-job), which reports each once.
-  2. Run the [root check](#root-check) once, including when board reads are unavailable; it holds the sweep.
-     Every job start or continuation, an alarm recovery or a retry of `start` included, follows it. A
-     home also runs [the scoped project sweeps](herdr-home.md) here. Report results under
+  2. Run the [root check](#root-check) once, including when board reads are unavailable; it holds the sweep, which a
+     chat-only ask can defer. Every job start or continuation, an alarm recovery or a retry of `start` included,
+     follows it. A home also runs [the scoped project sweeps](herdr-home.md) here. Report results under
      [A merged job](#a-merged-job), then end the wake if board reads remain unavailable.
   3. Handle **A stale claim** and eligible stopped jobs.
   4. Run `start` for the next startable card from `cards` and repeat until a start refuses or no card is startable.

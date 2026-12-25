@@ -3131,17 +3131,12 @@ test('a coordinated job\'s owner stops name every native question tool, and a ch
     assert.ok(questions.includes(`\`${tool}\``), `herdr-job.md "Owner questions" does not name \`${tool}\``);
   }
 
-  const lines = questions.split('\n').map((line) => line.trim());
-  const headers = lines.flatMap((line, at) => (/^\|\s*Stop\s*\|\s*Options\s*\|$/.test(line) ? [at] : []));
-  assert.equal(headers.length, 1, 'herdr-job.md "Owner questions" needs one table headed "| Stop | Options |"');
-  const body = lines.slice(headers[0] + 2);
-  const end = body.findIndex((line) => !line.startsWith('|'));
-  const options = body.slice(0, end < 0 ? body.length : end)
+  const options = tableRows(questions).slice(2)
     .map((row) => [...(cells(row)[1] ?? '').matchAll(/`([^`]+)`/g)].map((match) => match[1]));
   assert.deepEqual(
     options,
     [['Done, continue', 'I cannot do this'], ['File the card', 'Close out without it']],
-    'herdr-job.md "Stop | Options" table does not hold exactly the two option sets',
+    'herdr-job.md "Owner questions" options table does not hold exactly the two option sets',
   );
 
   const stopped = read('herdr-stopped-job.md');

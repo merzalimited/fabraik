@@ -59,13 +59,17 @@ A chat-only ask is closing text, from a live job whose status is `done`, that as
 follow-up after parking or closeout, or requests a manual action. A closing report, `Card <N> merged.` and a job saying
 it waits for the Coordinator are no ask. At step 1 of **Moments to read the board**, check every live `done` job in the
 scoped job inventories for one, including a job `unfinished` does not list because closeout already removed its branch
-and worktree. Do so before the root check's sweep, which can retire a closed card's `done` job and lose its question. A
-redirected job that is working or asking is neither `idle` nor `done`, so the sweep holds it.
+and worktree.
 
 The Coordinator reads the job as **A job that needs the owner** in [herdr-lead.md](herdr-lead.md#coordinator) says.
 It redirects only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 ending `the relay allows typing into the job`:
 `hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
 Any other result follows that procedure.
+
+Do so before any sweep, which can retire a closed card's `done` job and lose its question. After any redirect, read
+`hc get <address> --json` again. While a closed card's job with such an ask still shows `status.state` as `idle` or
+`done`, skip only that repository's sweep on this wake, take the rest of the wake's order, tell the owner what the job
+asks, and check again on the next wake. A job that is working or asking shows neither, so the sweep holds it.
 
 Worked examples, one per runtime:
 
