@@ -686,8 +686,8 @@ project instructions it loads. [The check's manual report](INSTALL-CHECK.md) mak
 
 A refusal exits 1, with nothing written or, where activation fails, with every changed file put back; before it, init asks GitHub nothing but reads. Init prints the refusals of the
 target together, except two. A target that is the copy itself stops the run alone, with its own line, before init
-checks anything else. So does a target that is not the root of a git work tree. Init judges a path the target's ignore rules hide, written or named
-by an answer, only where nothing else refused. So it can appear on the run after you put the others right.
+checks anything else. So does a target that is not the root of a git work tree. Init judges a path the target's ignore rules hide, written, named
+by an answer or linked by the index it writes, only where nothing else refused. So it can appear on the run after you put the others right.
 
 | Refusal | Way out |
 |---|---|
@@ -714,7 +714,7 @@ by an answer, only where nothing else refused. So it can appear on the run after
 | A hooks path other than `.githooks` is in effect, set in the repository, the user or the system configuration | Unset it there, or move those hooks into `.githooks`, and run again |
 | The file system does not support hard links | Install on a file system that does, and run again |
 | A file the install reads or writes changed, appeared or became a link or a hard link after init read it, a staged file or the installed manifest failed its check, an index row or `core.hooksPath` changed since it was read, the index records another mode than the plan gives, or the run was interrupted. The message reads `The install was refused and the previous files were restored: <cause>.` | Read the cause, such as `<path> changed since it was read, so it was not overwritten`, `<path> appeared since the preflight, so it was not overwritten; move it aside`, `<path> is a symlink that appeared since the preflight, so nothing was written through it; remove the link`, `<path> is hard-linked, so it was not overwritten; replace the link with an independent file` or `interrupted by <signal>`. Put it right and run again |
-| The ignore rules of the target hide a path this install writes | Take that rule out, or narrow it, and run again |
+| The ignore rules of the target hide a path this install writes, or a documentation page of yours that the `docs/README.md` it writes links | Take that rule out, or narrow it, and run again. For such a page, you can instead supply your own `docs/README.md` |
 | The ignore rules of the target hide a document an answer names, so it would stay out of every commit | Take that rule out, or narrow it, or answer with a document the repository commits, and run again |
 | An answer names a document under `.claude/` that git does not track, and the ignore rules this install adds for `.claude/` can hide it | Commit the document, or move it out of `.claude/`, and run again |
 | The check does not accept the board, or the project does not exist | Fix the board, or answer with another project number |
