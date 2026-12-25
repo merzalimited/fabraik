@@ -4,7 +4,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -3182,6 +3182,17 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, cwd: process.cw
 if (!args.includes('exec')) process.exit(1);
 if (process.env.FAKE_EXEC_EXITS) process.exit(Number(process.env.FAKE_EXEC_EXITS));
 const option = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+// Each seat marks its start, and the primary exits 9 unless the light shadow starts while the primary still runs.
+if (process.env.FAKE_AWAIT_LIGHT) {
+  const seatDir = path.basename(path.dirname(option('-o')));
+  const mark = (name) => path.join(process.env.FAKE_MARKS, name + '.started');
+  fs.writeFileSync(mark(seatDir), '');
+  const end = Date.now() + 8000;
+  while (seatDir === 'primary' && !fs.existsSync(mark('light'))) {
+    if (Date.now() > end) process.exit(9);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+}
 const config = {};
 args.forEach((arg, index) => {
   if (args[index - 1] === '-c') Object.assign(config, parse(arg));
@@ -4028,9 +4039,9 @@ const launchRecord = ({ argv = ['codex'] } = {}) => JSON.stringify({ address: 't
  * status Codex reports for the handoff hook.
  * Both preflights' hook probes pass only where their environment names the snapshot `workflowRoot`, or none where null.
  * @param {ReturnType<typeof directPreflightFixture>} prepared
- * @param {{ attempt: string, env: NodeJS.ProcessEnv, cwd?: string, project?: string, workflowRoot?: string | null }} options
+ * @param {{ attempt: string, env: NodeJS.ProcessEnv, cwd?: string, project?: string, workflowRoot?: string | null, extra?: string[] }} options
  */
-function pinnedPairRun({ fixture, root, cwd: job, hookPath, command }, { attempt, env, cwd = job, project, workflowRoot = null }) {
+function pinnedPairRun({ fixture, root, cwd: job, hookPath, command }, { attempt, env, cwd = job, project, workflowRoot = null, extra = [] }) {
   const moduleUrl = new URL('./review-pair.mjs', import.meta.url).href;
   const evaluate = `
 import { createRequire } from 'node:module';
@@ -4054,7 +4065,7 @@ process.exitCode = await main(args, { cwd, output: console,
 `;
   const result = spawnSync(process.execPath, ['--input-type=module', '--eval', evaluate, '--', cwd, join(root, hookPath), command,
     ...(project ? ['--project', project] : []), '--issue', '1190', '--attempt', attempt, '--plan', fixture.plan,
-    '--pending', 'the full suite', '--settled', 'none', '--evidence', 'none'], { cwd, encoding: 'utf8', env });
+    '--pending', 'the full suite', '--settled', 'none', '--evidence', 'none', ...extra], { cwd, encoding: 'utf8', env });
   assert.ifError(result.error);
   const out = join(cwd, '.claude', 'worklog', ...(project ? [project] : []), 'job', '1190-cross-review', attempt);
   const output = result.stdout + result.stderr;
@@ -5113,4 +5124,60 @@ test('review pair command: the Claude fallback exits 1 when agy is absent, fails
     assert.ok(!marked(fixture, 'log.txt'), `${name}: a seat was launched`);
     assert.ok(!existsSync(fixture.out), `${name}: an attempt folder exists`);
   }
+});
+
+// new behaviour: an Antigravity supplemental no longer refuses the shadow, and is denied the shadow's attempt folder.
+test("ANTI-REGRESSION: review pair command: --shadow-light beside a Home's Antigravity supplemental starts before the Full pair ends, adds only the shadow folder to its denials, and renders one measured line", { skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables' }, () => {
+  const prepared = homeReviewFixture('home shadow');
+  const { fixture, home, gitIn, clone, worktree, env, base } = prepared;
+  // The fixture's own change is a .txt file, which the light-code recognizer never claims.
+  gitIn(worktree, 'reset', '-q', '--hard', base);
+  writeFileSync(join(worktree, 'a.css'), 'a {}\n');
+  gitIn(worktree, 'add', 'a.css');
+  gitIn(worktree, 'commit', '-q', '-m', 'style');
+  const head = gitIn(worktree, 'rev-parse', 'HEAD');
+  const codexLog = useDirectExecCodex(prepared);
+  installFakeAgy(fixture);
+  const run = pinnedPairRun(prepared, { attempt: 'a1', cwd: home, project: 'proj', extra: ['--seats', 'both', '--shadow-light'],
+    env: { ...env, ...SEEDED_JOB_IDENTITY, FAKE_MARKS: fixture.marks, FAKE_AWAIT_LIGHT: '1' } });
+  assert.equal(run.status, 0, run.output);
+  assert.deepEqual(launchFacts(codexLog).map(({ seat, model }) => ({ seat, model })), [
+    { seat: 'reviewer', model: ['"gpt-6.2-sol"'] }, { seat: 'reviewer-supplemental', model: ['"gpt-6.1-terra"'] }], run.output);
+  const { args } = JSON.parse(readFileSync(join(fixture.marks, 'supplemental.call.json'), 'utf8'));
+  const allowed = (read) => `command(git -C '${worktree}' ${read})`;
+  const worklog = join(home, '.claude', 'worklog', 'proj', 'job');
+  assert.deepEqual(JSON.parse(args[args.indexOf('--settings') + 1]), { permissions: {
+    allow: [allowed('diff --no-ext-diff --no-textconv'), allowed('show --no-ext-diff --no-textconv'),
+      allowed('log --no-ext-diff --no-textconv'), allowed('status'), allowed('rev-parse'), allowed('merge-base'),
+      allowed('ls-files'), allowed('ls-tree'), `read_file(${longRealpath(join(clone, '.git'))})`],
+    deny: ['write_file(*)', `read_file(${join(worklog, '1190-cross-review', 'a1', 'primary')})`,
+      `read_file(${join(worklog, '1190-light-shadow', 'a1')})`, 'mcp(*)', 'execute_url(*)', 'download_url(*)'],
+  } });
+  const lib = dirname(fileURLToPath(import.meta.url));
+  cpSync(join(lib, '..', 'lane.mjs'), join(home, 'scripts', 'lane.mjs'));
+  cpSync(lib, join(home, 'scripts', 'lib'), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+  const lists = { assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [] };
+  const lightCode = { paths: ['a.css'], tests: [], surfaces: [] };
+  writeFileSync(join(home, '.agents', 'lane-policy.json'), JSON.stringify({ schema: 1, direct: [], settingsSave: 'render', ...lists,
+    products: { default: lists, proj: { ...lists, lightCode } } }));
+  gitIn(home, 'add', 'scripts', '.agents/lane-policy.json');
+  gitIn(home, 'commit', '-q', '-m', 'lane engine and policy');
+  gitIn(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const evidence = spawnSync(process.execPath, [join(lib, '..', 'job-evidence.mjs'), '--render-evidence', '--no-checks'],
+    { cwd: worktree, encoding: 'utf8', env: cleanEnv() });
+  assert.deepEqual(evidence.stdout.split('\n').filter((line) => line.startsWith('Light shadow:')),
+    [`Light shadow: head=${head} runtime=codex model=gpt-6.1-terra full=0 light=0 caught=0`], evidence.stdout + evidence.stderr);
+});
+
+// new behaviour: the Full result stays valid when the shadow beside an Antigravity supplemental is invalid.
+test('review pair command: an invalid light review beside an Antigravity supplemental leaves the Full pair valid', () => {
+  const fixture = makeFixture('agy-bad-light');
+  enableAntigravity(fixture);
+  installFakeAgy(fixture);
+  const run = runCommand(fixture, pairArgs(fixture, '--writer', 'claude', '--seats', 'both', '--shadow-light'), { FAKE_BAD: 'light' });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  const shadow = join(fixture.repo, '.claude', 'worklog', 'job-77-light-shadow', 'a1');
+  assert.deepEqual({ primary: savedOutcome(fixture, 'primary').valid, supplemental: savedOutcome(fixture, 'supplemental').valid,
+    light: savedOutcome({ out: shadow }, 'light').valid },
+  { primary: true, supplemental: true, light: false }, run.stdout + run.stderr);
 });
