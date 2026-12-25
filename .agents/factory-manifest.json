@@ -295,11 +295,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "831097e2f6fa2139e1fa5f6d660f7e31fe1a108cdd238289bbf53ed8fb9148b9"
+      "sha256": "9e1ff9e22850c1d1d1c1ade9d1a792779ed9fd7d6af55f739c3b5047904c9378"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "1e6cff0f2ed083306ee4c584b39a777c5d96f824086c622b2cad2a770f823504"
+      "sha256": "43b608d73d53d2ab0a844abfea81e437d16987ed783753ec3bb972b0becb8d51"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -323,7 +323,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "da1e98e799133f0cbaa421c0f81cc62fa4fe42c72d6f0a6255498829a37a6d85"
+      "sha256": "d63571f293146c480bc02a9f766b0fb66af91b9eed3a275af2b88219673dc09c"
     },
     {
       "path": ".agents/skills/resume/references/machinery.md",
@@ -975,11 +975,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "831097e2f6fa2139e1fa5f6d660f7e31fe1a108cdd238289bbf53ed8fb9148b9"
+      "sha256": "9e1ff9e22850c1d1d1c1ade9d1a792779ed9fd7d6af55f739c3b5047904c9378"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "1e6cff0f2ed083306ee4c584b39a777c5d96f824086c622b2cad2a770f823504"
+      "sha256": "43b608d73d53d2ab0a844abfea81e437d16987ed783753ec3bb972b0becb8d51"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1003,7 +1003,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "da1e98e799133f0cbaa421c0f81cc62fa4fe42c72d6f0a6255498829a37a6d85"
+      "sha256": "d63571f293146c480bc02a9f766b0fb66af91b9eed3a275af2b88219673dc09c"
     },
     {
       "path": ".claude/skills/resume/references/machinery.md",
