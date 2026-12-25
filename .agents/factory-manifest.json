@@ -1424,7 +1424,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "fe1588d51272b0e14faafb369787806ae4a329eea29a07bc2d9d92c953c175e6",
+      "sha256": "367670ffde9e184cf2ea758ea196f2613f0488499ffee79f457116d144abea56",
       "executable": true
     },
     {
@@ -1513,7 +1513,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "239bc9d2c76f0f45208271fd065dffbb01fc093925d005f4d6eb1802986447d6"
+      "sha256": "d4fc41268679aa1034c75f1af5ae954eb035685cd7bc4969dc313034ce2a471b"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "ae8d905b2fac43e4417ad9b2771e256c25a1a7dc10a13a41156f65ba7738bc4b"
+      "sha256": "f4e7e409d6b03254cc310874bf2af447a65cf62c0e43cd4d18cf99191beb2dbc"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1981,7 +1981,7 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "aa6e137f6f22b3ea560465270726524d443b19b2ab21a522509b0ec65bf4dd7b"
+      "sha256": "e7795ae0092a071c7ca9b5815b44b8ee2e207fd4cc049647d9ef5547d4eab126"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",

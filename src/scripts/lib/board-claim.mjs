@@ -410,14 +410,14 @@ export const herdrCommand = (executable, timeout = 0) => (commandArgs) => new Pr
 });
 
 // The `hc ls` listing with the labels `labels` (`key=value` words), including finished records where `all`.
-// Throws when the list cannot be read or a row has no nonblank address.
+// Throws when the list cannot be read or a row has no nonblank address. `machines` is as Herdr gave it, unvalidated.
 export async function jobTerminalListing(hc, labels, all = false) {
   const listing = await hc(['ls', ...labels.flatMap((label) => ['--label', label]), ...(all ? ['--all'] : []), '--json']);
   try {
     if (listing.code !== 0) throw new Error();
-    const { terminals, hidden_finished: hiddenFinished } = JSON.parse(listing.stdout);
+    const { terminals, machines, hidden_finished: hiddenFinished } = JSON.parse(listing.stdout);
     if (!Array.isArray(terminals) || terminals.some((terminal) => !nonblank(terminal?.address))) throw new Error();
-    return { terminals, hiddenFinished };
+    return { terminals, machines, hiddenFinished };
   } catch {
     throw new Error(`hc ls could not list the job terminals: ${listing.stderr.trim() || (listing.code === 0 ? 'unreadable reply' : `exit ${listing.code}`)}`);
   }

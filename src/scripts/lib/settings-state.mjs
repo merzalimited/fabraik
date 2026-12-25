@@ -1,4 +1,4 @@
-// settings-state.mjs — the settings schema, the cap reader, the machine and project snapshot, the classifier of a proposed
+// settings-state.mjs — the settings schema, the readers of the lead file's cap, workers and placement, the machine and project snapshot, the classifier of a proposed
 // change, the judged choices the Queue panel offers, and the reader of the change a settings pull request proposes. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
 // is the lead file's cap and a home's enrolled projects.
 //
@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
-import { coordinatedHomeProjects } from './home-project.mjs';
+import { checkableProjectName, coordinatedHomeProjects } from './home-project.mjs';
 import { CLASSIFIER_PATH, defaultRunner, readSettingsApproval, settingsVerdict } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { change, CLAUDE_FALLBACK_MODELS, CLAUDE_MODELS, CODEX_MODELS, effectiveSettings, EFFORT_LEVELS, isRecord, judge, kindOf, readSettingsHeader, RUNTIMES, SEATS, SETTINGS_KEYS, SETTINGS_PATH, settingsChangeTiers, SUPPLEMENTAL_REVIEWER_RUNTIMES, UNTIERED, WAIT_LEVELS } from './runtimes.mjs';
@@ -21,7 +21,10 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 
 const DEFAULT_CAP = 5;
 
-// The machine's lead file, which holds the shared cap: <XDG_CONFIG_HOME or ~/.config>/fabraik/lead.json.
+// A name Herdr can give a machine.
+export const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+// The machine's lead file, which holds this machine's cap, its worker machines and where each project runs: <XDG_CONFIG_HOME or ~/.config>/fabraik/lead.json.
 export const leadFilePath = (env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', 'lead.json');
 
 // Why `value` is not an accepted cap, or undefined when it is: `'off'`, or a whole number from 1 to the largest exact one.
@@ -33,8 +36,9 @@ function capProblem(value) {
   return undefined;
 }
 
-// The shared cap from the file at `path`: a whole number or 'off', DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
-export function readCap(path) {
+// The settings the lead file at `path` holds, empty when there is no file; throws, naming the cause, when it cannot be read.
+/** @returns {Record<string, any>} */ // any because it is the parsed lead file, an untrusted object
+function readLeadFile(path) {
   let entry;
   let regular;
   try {
@@ -43,7 +47,7 @@ export function readCap(path) {
     regular = entry.isSymbolicLink() ? statSync(path, { throwIfNoEntry: false })?.isFile() : entry.isFile();
   } catch (error) {
     const { code, message } = /** @type {NodeJS.ErrnoException} */ (error);
-    if (code === 'ENOENT') return DEFAULT_CAP;
+    if (code === 'ENOENT') return {};
     throw new Error(`${path} cannot be read: ${code ?? message}`);
   }
   if (!regular) throw new Error(`${path} is not a regular file (${kindOf(entry)})`);
@@ -61,10 +65,62 @@ export function readCap(path) {
     throw new Error(`${path} is not JSON`);
   }
   if (!isRecord(settings)) throw new Error(`${path} must hold a JSON object`);
+  return settings;
+}
+
+// This machine's cap in the settings of the lead file at `path`: a whole number or 'off', DEFAULT_CAP when there is none; throws where it is not one.
+/** @returns {number | 'off'} */
+function capOf(path, settings) {
   if (!('cap' in settings)) return DEFAULT_CAP;
   const problem = capProblem(settings.cap);
   if (problem) throw new Error(`${path} ${problem.replace(/^cap must be /, 'must set cap to ').replace(/^cap is too large/, 'sets cap too large')}`);
   return settings.cap;
+}
+
+// The shared cap from the file at `path`: a whole number or 'off', DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
+export const readCap = (path) => capOf(path, readLeadFile(path));
+
+/** @typedef {{ workers: Map<string, number | 'off'>, placement: Map<string, string> }} Fleet */
+/** @typedef {() => readonly string[] | null} ListedNames */
+
+// The worker machines, each with its cap, and the machine each placed project runs on, 'local' being this one, in the settings of
+// the lead file at `path`. It throws, naming the file and the rule, on any other shape and on a placed project missing from the
+// names `listed` gives, since a misspelt name would run that project here. It quotes only a checked name, never another value.
+/** @param {string} path @param {Record<string, any>} settings @param {ListedNames | null} listed @returns {Fleet} */ // any because it is the parsed lead file, an untrusted object
+function fleetOf(path, { workers = {}, placement = {} }, listed) {
+  const refuse = (rule) => new Error(`${path} ${rule}`);
+  if (!isRecord(workers)) throw refuse('must set workers to a JSON object');
+  if (!isRecord(placement)) throw refuse('must set placement to a JSON object');
+  /** @type {Fleet} */
+  const fleet = { workers: new Map(), placement: new Map() };
+  for (const [name, worker] of Object.entries(workers)) {
+    if (!MACHINE.test(name)) throw refuse('names a worker that is not a machine name');
+    if (name === 'local') throw refuse('names a worker local, which means this machine');
+    if (!isRecord(worker)) throw refuse(`must set worker ${name} to a JSON object`);
+    const cap = 'cap' in worker ? worker.cap : DEFAULT_CAP;
+    if (capProblem(cap)) throw refuse(`must set the cap of worker ${name} to a whole number from 1 to ${Number.MAX_SAFE_INTEGER}, or "off"`);
+    fleet.workers.set(name, cap);
+  }
+  const placed = Object.entries(placement);
+  const names = placed.length > 0 ? listed?.() : undefined;
+  for (const [project, machine] of placed) {
+    const named = checkableProjectName(project) ? `project ${project}` : 'a project';
+    if (machine !== 'local' && !fleet.workers.has(machine)) throw refuse(`places ${named} on a machine that is neither local nor one of its workers`);
+    if (names && !names.includes(project)) throw refuse(`places ${named}, which the Home's project list does not hold`);
+    fleet.placement.set(project, machine);
+  }
+  return fleet;
+}
+
+// The workers and placement of the lead file at `path`, as fleetOf reads them, both empty when there is no file.
+/** @param {string} path @param {ListedNames | null} [listed] @returns {Fleet} */
+export const readFleet = (path, listed = null) => fleetOf(path, readLeadFile(path), listed);
+
+// What readFleet gives and this machine's cap, from one read of the file.
+/** @param {string} path @param {ListedNames | null} [listed] @returns {Fleet & { cap: number | 'off' }} */
+export function readLead(path, listed = null) {
+  const settings = readLeadFile(path);
+  return { cap: capOf(path, settings), ...fleetOf(path, settings, listed) };
 }
 
 // The cap a command-line token names: a whole number from 1 written without a sign, zeros or exponent, or 'off'. Never rounds.
