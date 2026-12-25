@@ -1318,6 +1318,63 @@ test('update writes the starter lane policy only where it is absent and the gate
   assert.equal(await update({ gate: false }), undefined, 'no policy is written where the gate is absent');
 });
 
+// new behaviour: the oracle is the card's outcome, observed through the real lane command; home-release.test.mjs pins the
+// Home policy's full value.
+test('ANTI-REGRESSION: an update writes the Home lane policy into a Home and the lane command judges an enrolled project by it', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const product = mkdtempSync(join(tmpdir(), 'fabraik-product-'));
+  t.after(() => rmSync(product, { recursive: true, force: true }));
+  gitAt(product, 'init', '--quiet');
+  const commitGuide = (text) => {
+    mkdirSync(join(product, 'docs'), { recursive: true });
+    writeFileSync(join(product, 'docs/guide.md'), text);
+    commitFixture(product);
+    return gitAt(product, 'rev-parse', 'HEAD').trim();
+  };
+  const main = commitGuide('# Guide\n');
+  const head = commitGuide('# Guide\n\nOne more line.\n');
+
+  const f = updateInstallation(t);
+  f.put('scripts/gates/pre-push-main', '#!/bin/sh\nexec node scripts/lane.mjs gate "$1" "$2"\n');
+  f.put('.agents/home-projects.json', JSON.stringify({ projects: [{ name: 'widgets', path: product, repository: 'octocat/widgets', board: { tracker: 'github', owner: 'octocat', project: 17 } }] }));
+  commitFixture(f.target);
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.ok(lstatSync(join(f.target, POLICY), { throwIfNoEntry: false }), 'the update writes the absent policy');
+  commitFixture(f.target);
+
+  const verdict = spawnSync(process.execPath, [join(REPOSITORY, 'scripts/lane.mjs'), 'verdict', '--json', '--repo', product, '--main', main, '--head', head,
+    '--policy-repo', f.target, '--policy-main', gitAt(f.target, 'rev-parse', 'HEAD').trim(), '--product', 'widgets'], { encoding: 'utf8', env: gitEnvironment() });
+  assert.equal(verdict.status, 0, `the lane command refuses an enrolled project: ${verdict.stderr}`);
+  assert.equal(JSON.parse(verdict.stdout).route, 'inert', 'the default product policy admits a page under docs/');
+  assert.deepEqual(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).direct, [], 'the Home itself takes no direct route');
+});
+
+// new behaviour: the oracle is the ownership table's row, its repair for a Home that holds the project starter included.
+test('ANTI-REGRESSION: an update keeps the lane policy a Home holds and, once its removal is committed, writes the Home policy without a push gate', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const f = updateInstallation(t);
+  f.put('.agents/home-projects.json', '{"projects":[]}\n');
+  f.put(POLICY, starterLanePolicy([]));
+  commitFixture(f.target);
+  const update = async () => {
+    const lines = [];
+    const status = await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) });
+    return { status, text: lines.join('\n') };
+  };
+  const first = await update();
+  assert.equal(first.status, 0, first.text);
+  assert.equal(readFileSync(join(f.target, POLICY), 'utf8'), starterLanePolicy([]), 'a present policy is never changed');
+
+  rmSync(join(f.target, POLICY));
+  commitFixture(f.target);
+  const again = await update();
+  assert.equal(again.status, 0, `a Home without the push gate gets no policy: ${again.text}`);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).products), ['default']);
+});
+
 const RETIRED_DEPLOY = '.github/workflows/docs-site-deploy.yml';
 test('ANTI-REGRESSION: update proves a retired docs site deploy workflow against the previous release, removing exact bytes and refusing an edited copy, an online installation that lacks it and a missing copy the requested release still lists, with zero writes', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');

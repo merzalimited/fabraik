@@ -25,6 +25,7 @@ const CUSTOMER_ORIGIN = 'https://github.com/octocat/widgets.git';
 const REPO_VIEW = ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', CUSTOMER_ORIGIN];
 const LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
 const SHARED_EDIT = '.agents/skills/resume/SKILL.md';
+const LANE_POLICY = '.agents/lane-policy.json';
 const DOCS_SITE_WORKFLOW = '.github/workflows/docs-site-build.yml';
 const NOTICE_ROOT = '.agents/licenses/fabraik/';
 const NOTICE_PATHS = ['LICENSE', 'COPYRIGHT', 'prism-react-renderer-2.4.1.LICENSE', '.gitattributes'].map((file) => NOTICE_ROOT + file);
@@ -361,7 +362,12 @@ export async function assertReleaseUpgrade(t, kase) {
   const upgraded = readManifest(target);
   assert.deepEqual(upgraded.release, releases.candidateReceipt);
   assert.deepEqual({ canonical: upgraded.canonical, entries: upgraded.entries }, releases.candidateManifest);
-  assert.deepEqual(customerFiles(target, managed), before);
+  const after = customerFiles(target, managed);
+  if (kase.home) {
+    assert.ok(Object.hasOwn(after, LANE_POLICY), 'the update writes the absent Home lane policy');
+    delete after[LANE_POLICY];
+  }
+  assert.deepEqual(after, before);
   assert.equal(customerIndex(), indexedBefore);
   assert.deepEqual(manualOutside(readFileSync(join(target, 'AGENTS.md'), 'utf8')), manualOutside(manual));
 
