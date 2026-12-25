@@ -399,7 +399,7 @@ test('513 ANTI-REGRESSION: coordinator sweep refuses and changes nothing while a
   });
   const { result, said, writes, after } = f.effect();
   assert.notEqual(result.status, 0, said);
-  assert.ok(said.includes('terminal t98 is live but Herdr does not show its process'), said);
+  assert.match(said, /^sweep #5 unknown: held: .*\bt98\b/m);
   assert.deepEqual(writes, []);
   assert.deepEqual(f.targets(5), f.before.get(5));
   assert.deepEqual(after.records.t5, f.records.t5);
