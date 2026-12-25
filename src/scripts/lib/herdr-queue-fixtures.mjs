@@ -101,6 +101,7 @@ export const reportDocument = (fields) => ({
   card: { number: 9, title: 'Merged work shows its report' },
   changed: 'The queue panel shows a report.',
   checks: ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'],
+  receipts: { unread: 'the saved write-up has no test receipts' },
   noScreen: false,
   outcome: 'nothing',
   level: 'when-needed',
@@ -543,6 +544,20 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   return host;
 }
 
+// A press of a paste shortcut reaches the view's root as the action its binding names, in the context the root draws; with no
+// binding for it the press does nothing, as the host's own Input takes it.
+export const PASTE_KEYS = ['ctrl-shift-v', 'shift-insert'];
+export function pasteWith(host, keystroke) {
+  const binding = host.bindings.find((found) => found.keystroke === keystroke);
+  if (!binding) return;
+  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
+  assert.ok(root, 'the panel root handles key presses');
+  assert.equal(called(root, 'key_context').at(-1)?.[0], binding.context, `${keystroke}: the root is the context its binding names`);
+  const handler = called(root, 'on_action').find(([action]) => action === binding.action)?.[1];
+  assert.ok(handler, `${keystroke}: the root handles ${binding.action}`);
+  handler({ action: binding.action }, host.cx);
+}
+
 // What a read of the cache does for a view with no queue command: loads the cache the test set, then reads the Board's
 // merge reports, as the end of a refresh does.
 export const readCache = (host) => host.task((cx) => cx.spawn(async (cx) => { await host.panel.load(); host.panel.readMerges(cx); }));
@@ -616,13 +631,14 @@ export const RETRO_DRAFT = { n: 1, repository: 'example-owner/a', title: 'Shorte
 export const RETRO_WRITE_UP = '## Proposals\n\n### Proposal 1 for example-owner/a\n\nSummary: Refusals are too long to read.';
 export const retroItem = (fields) => queueItem('suggested', 60, { reason: '1 proposal and 0 places I think you were wrong', writeUp: RETRO_WRITE_UP, proposals: [RETRO_DRAFT], ...fields });
 
-// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view reads on a timer and no overlay view starts one. The panel
-// reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts, over a
-// saved read that is not young and clean, and one more at each press of its Refresh control.
+// Card #858, criterion 5: the queue reads its tracker only when opened or refreshed, so no view reads on a timer. The
+// panel reads only the waiting menus and runs no `refresh` or `report`; an overlay view runs one `refresh` as it starts,
+// over a saved read that is not young and clean, and one more at each press of its Refresh control. `minute` marks an
+// overlay view that starts the timer that redraws it each minute, which reads nothing.
 export const LIFECYCLE_VIEWS = [
   { name: 'Decisions', props: { view: 'decisions' } },
-  { name: 'the Floor', props: { view: 'floor' } },
-  { name: 'the Board', props: { view: 'board', repository: '/repos/a' } },
+  { name: 'the Floor', props: { view: 'floor' }, minute: true },
+  { name: 'the Board', props: { view: 'board', repository: '/repos/a' }, minute: true },
 ];
 export const refreshesOf = (host) => ran(host).filter(({ args }) => args[1] === 'refresh');
 
@@ -717,11 +733,11 @@ export function topCounts(tree) {
     return { group, dot, text: textOf(group).replace(/\s+/g, ' ').trim(), role: lastCall(dot, 'bg') };
   });
 }
-// The slim row of the Board and Settings views, the one 34 high element, drawn straight after the top bar.
+// The row drawn straight after the top bar: the Board's, 51 high, or the Settings view's, 34 high.
 export function slimRowOf(tree) {
   const bar = headerOf(tree);
-  const rows = [...walk(tree)].filter(([node]) => lastCall(node, 'h') === 34);
-  assert.equal(rows.length, 1, `one 34 high row is drawn, found ${rows.length}`);
+  const rows = [...walk(tree)].filter(([node]) => [34, 51].includes(lastCall(node, 'h')));
+  assert.equal(rows.length, 1, `one 34 or 51 high row is drawn, found ${rows.length}`);
   const [[row, parent]] = rows;
   assert.equal(parent.kids.indexOf(row), parent.kids.indexOf(bar) + 1, 'the row is drawn straight under the top bar');
   return row;
@@ -1230,6 +1246,36 @@ export const mergeCache = (merges = MERGES, items = []) => ({
 export const mergeKey = (merge) => `/repos/a@${merge.sha}`;
 
 export const reportRead = (merge) => ({ code: 0, stdout: `${JSON.stringify(reportDocument({ sha: merge.sha }))}\n`, stderr: '' });
+// Card #415: the receipt lines a saved write-up holds, and what a merge's or a waiting card's sheet draws of them. The words
+// are written by hand from the card's criterion 3 and the plan's "Test results row" table.
+export const NON_ZERO_NOTE = 'A non-zero exit can be a test broken on purpose; the receipt does not say.';
+export const receiptLine = ({ label, command = '["node","--test"]', outcome = 'exit 0', elapsed = '1000', reason = 'null', extra = '', scope = 'root' }) =>
+  `- 2026-12-12T08:00:00.000Z | ${label} | \`${command}\` | ${outcome} | completed=2026-12-12T08:00:01.000Z | elapsedMs=${elapsed} | rerunReason=\`${reason}\` | ${extra}scope=${scope} | head=abc123 tree=def456 diff=0a1b2c`;
+export const receiptsOf = (lines) => ({ text: lines.join('\n'), lines: lines.length, shown: lines.length });
+export const bodyOf = (host) => nodeWithId(host.render(), SHEET_BODY_ID);
+// What the sheet's body draws from the "Test results" heading down, the group being the body's last.
+export const resultsOf = (host) => {
+  const flow = flowOf(bodyOf(host));
+  assert.ok(flow.includes('Test results'), `the Test results group is drawn: ${JSON.stringify(flow)}`);
+  return flow.slice(flow.indexOf('Test results'));
+};
+// A badge's colours: the innermost of each set on the path from `node` to its word.
+export const badgeColoursOf = (node, word) => {
+  const path = pathTo(node, word);
+  return ['text_color', 'bg', 'border_color'].map((name) => path.flatMap((found) => called(found, name)).at(-1)?.[0] ?? '');
+};
+export const inDone = (colour) => /^(ansi2|done)/.test(colour);
+// The sheet's head and its foot, the rows of its panel ruled off below and above.
+const ruledRow = (tree, rule) => nodeWithId(tree, SHEET_PANEL_ID).kids.find((kid) => typeof kid !== 'string' && called(kid, rule).length > 0);
+export const sheetHeadOf = (tree) => ruledRow(tree, 'border_b');
+export const sheetFootOf = (tree) => ruledRow(tree, 'border_t');
+// Card #415, criterion 6: an outlined control of the sheet, `muted` at rest and `foreground` while it has the keyboard.
+export function assertSheetControl(button, what) {
+  assertControl(button, what);
+  assert.equal(lastCall(button, 'border_color'), 'muted', `${what} is outlined in muted at rest`);
+  assert.deepEqual(declared(button).filter(([name]) => name === 'border_color').at(-1), ['border_color', ['foreground']], `${what} is outlined in foreground on focus`);
+}
+
 // Card #414, claim 9.1: a chip of the Merged today bar, or its row once the bar is open, keeps the digest line's element id.
 export const DIGEST_ID = 'fabraik-queue-digest-';
 export const digestOpener = (tree, merge) => buttonsIn(tree).find((button) => button.elementId === `${DIGEST_ID}${mergeKey(merge)}`);

@@ -344,36 +344,45 @@ test("a handled item becomes a receipt whose Undo takes back the panel's own rec
   assert.ok(!hasCard(tree, 5) && !hasCard(tree, 6), 'the other marks are kept');
 });
 
-// new behaviour (card #413): the panel's "elapsed duration" needs one redraw a minute, which reads nothing.
-test('only the panel starts a timer, which redraws each minute while the window shows, reads nothing and ends with the panel', async () => {
+// The elapsed durations the Inbox (card #413), the Floor and the Board (card #415) draw need one redraw a minute, which
+// reads nothing: card #858 keeps every view from reading on a timer.
+const timersOf = (host) => host.timers.map(({ ms, cancelled }) => [ms, cancelled]);
+const startedTimers = (view) => (view.minute ? [[60000, false]] : []);
+
+async function redrawsEachMinute(host, name) {
+  const started = [ran(host), [...host.runs]];
+  const [timer] = host.timers;
+  const redraws = () => {
+    const before = host.notified;
+    timer.handler(host.cx);
+    return host.notified - before;
+  };
+  const shown = redraws();
+  host.windowValue = { visible: false };
+  const hidden = redraws();
+  host.windowValue = null;
+  assert.deepEqual([shown, hidden, redraws()], [1, 0, 0], `${name}: a tick redraws only while the window shows`);
+  assert.deepEqual([ran(host), host.runs], started, `${name}: a tick runs no command and no read`);
+  await host.panel.close();
+  assert.equal(timer.cancelled, true, `closing ${name} cancels the timer`);
+}
+
+test('the Inbox, the Floor and the Board each start one timer, which redraws each minute while the window shows, reads nothing and ends with the view, and Decisions starts none', async () => {
   for (const view of LIFECYCLE_VIEWS) {
     const host = await loadPanel(OK, view.props, { lifecycle: true });
     host.setCache(panelCache([queueItem('merge', 5)]));
     await host.started();
-    assert.deepEqual(host.timers, [], `${view.name} starts no timer`);
+    assert.deepEqual(timersOf(host), startedTimers(view), `${view.name} starts ${view.minute ? 'one timer, of a minute' : 'no timer'}`);
     assert.equal(refreshesOf(host).length, 1, `${view.name} runs one refresh as it starts`);
     assert.ok(ran(host).every(({ args }) => args[1] !== 'report'), `${view.name} runs no report as it starts`);
+    if (view.minute) await redrawsEachMinute(host, view.name);
   }
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.deepEqual(panel.timers.map(({ ms, cancelled }) => [ms, cancelled]), [[60000, false]], 'the panel starts one timer, of a minute');
-  assert.deepEqual(ran(panel), [queueCall('menus', '[]')], 'the panel runs only its read of the waiting menus as it starts');
-
-  const [timer] = panel.timers;
-  const redraws = () => {
-    const before = panel.notified;
-    timer.handler(panel.cx);
-    return panel.notified - before;
-  };
-  const shown = redraws();
-  panel.windowValue = { visible: false };
-  const hidden = redraws();
-  panel.windowValue = null;
-  assert.deepEqual([shown, hidden, redraws()], [1, 0, 0], 'a tick redraws only while the window shows');
-  assert.deepEqual([ran(panel), panel.runs], [[queueCall('menus', '[]')], []], 'and runs no command and no read');
-  await panel.panel.close();
-  assert.equal(timer.cancelled, true, 'closing the panel cancels the timer');
+  assert.deepEqual(timersOf(panel), [[60000, false]], 'the panel starts one timer, of a minute');
+  assert.deepEqual([ran(panel), panel.runs], [[queueCall('menus', '[]')], []], 'the panel runs only its read of the waiting menus as it starts');
+  await redrawsEachMinute(panel, 'the panel');
 });
 
 // new behaviour: Refresh is never off for a running read; a press while one runs queues one more in that view, which
@@ -416,7 +425,7 @@ test('Refresh stays on during a read, shows it at once, and any number of presse
     await Promise.all(presses);
     assert.equal(begun(), 2, `${view.name}: three presses during one read queue exactly one more`);
     assert.equal(readHeader(host.render()).off, false, `${view.name}: Refresh is on once the reads end`);
-    assert.deepEqual(host.timers, [], `${view.name} starts no timer`);
+    assert.deepEqual(timersOf(host), startedTimers(view), `${view.name}: Refresh adds no timer`);
 
     // A view closed while its read runs and one more is queued starts the queued read never.
     /** @type {PanelHost} */

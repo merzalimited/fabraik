@@ -32,8 +32,8 @@ for one view.
 
 - [Inbox](inbox.md): the panel's home view, its Needs you list and the controls that open the other views.
 - [Floor](floor.md): every project as a row of stage columns, and a card's side sheet.
-- [Board](board.md): one project's five-column board, opened from the Floor, its Coordinator line and controls, and the
-  Project settings shortcut among them.
+- [Board](board.md): one project's five-column board, opened from the Floor, its project dropdown, search box,
+  Coordinator line and controls, and the Project settings shortcut among them.
 - [Decisions](decisions.md): the rail of waiting cards beside the selected card's reading and proof columns, Handled
   today, the parked cards, a delivery failure, the Lightbox and the Merged today bar.
 - [Settings](settings.md): the cap, saved on this machine, and each project's seats, Review routes, Owner gates and

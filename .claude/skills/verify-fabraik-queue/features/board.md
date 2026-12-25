@@ -1,9 +1,9 @@
 # Board
 
 The Board is an overlay that shows one project's board in five columns: "Needs you", "Backlog", "Ready to build", "In
-progress" and "Merged". Its header holds the view buttons, the waiting, running and merged today counts, the "Read
-at" time, Refresh and the close control, an x with "Esc". A slim row under the header holds the project, its
-Coordinator line and the Coordinator controls button.
+progress" and "Merged (24h)". Its header holds the view buttons, the waiting, running and merged today counts, the "Read
+at" time, Refresh and the close control, an x with "Esc". A slim row under the header holds the project dropdown, the
+Coordinator line, the search box, Open coordinator where the Coordinator runs and the Coordinator controls button.
 
 ## Sub-features
 
@@ -13,7 +13,14 @@ Coordinator line and the Coordinator controls button.
 - `board.settings`: the controls' "Project settings", which opens Settings for that project and which Close and Esc there
   return from.
 - `board.card`: each open card under its column; In progress, In review and Awaiting push cards sit under "In progress".
-- `board.strip`: the "Also waiting on you" strip under the slim row: a count chip, up to three pills for other projects' waiting items and "<n> more →".
+- `board.projects`: the project dropdown, each project with the count of its waiting cards or "not read"; picking one
+  opens its Board.
+- `board.search`: the search box, which filters cards, Needs you entries and merges, counts "<shown> of <all>", says how
+  many cards are hidden beside Clear and stops dragging.
+- `board.open-tab`: a card being built carries Open tab where its job has an open tab.
+- `board.sheet-moves`: a card's sheet on the Board holds its move controls above the Show me first switch.
+- `board.receipts`: a waiting merge's sheet lists the job's test receipts under "Test results".
+- `board.full-proof`: that sheet's "Open full proof in Decisions" opens Decisions at that card.
 - `board.needs-actions`: a Needs you entry's footer and excerpt: Review merge on a merge, the scope excerpt with "Full scope" and Accept on a suggestion.
 - `board.missing`: "No board read for this project" where the read holds no board for the project.
 - `board.show-first`: a card sheet's Show me first switch, and the outcome line of an off press that answers its job's
@@ -43,7 +50,7 @@ progress on the board.
   `node scripts/run-log.mjs <slice>-board-<theme> -- herdr-app shot $R/board/view-<theme>.png`. Set the appearance
   and theme the run started in back afterwards.
 - Frozen observation: the five column heads in capitals, "NEEDS YOU", "BACKLOG", "READY TO BUILD", "IN PROGRESS" and
-  "MERGED", each followed by its count except that, while a problem line shows, such as the expected "files differ from
+  "MERGED (24H)", each followed by its count except that, while a problem line shows, such as the expected "files differ from
   release <tag>", NEEDS YOU shows "Not every card was read, so more may be waiting on you" in place of its count, card
   `<n>` under "IN PROGRESS", found by its `#<n>` reference, no "No board read for this project", and no "Reading" word before the read time.
 - Failed read: "No board read for this project", or a fresh "Read at" with a problem line naming the board as
@@ -68,7 +75,7 @@ progress on the board.
     job's wake and merge are not driven: the private core runs no agent.
 - Coordinator line and controls (`board.coordinator`): the slim row holds the whole line "No Herdr space for this
   project", not cut, since the private window has no space for the worktree, and a chevron button named "Coordinator
-  controls, closed". Press it: it reads "Coordinator controls, open" and a second row shows. Capture as
+  controls, closed"; the row scrolls sideways where the window is too narrow for it. Press it: it reads "Coordinator controls, open" and a second row shows. Capture as
   `<slice>-board-coordinator-controls`. A cut line, a missing button or a row that does not open fails the proof.
 - Project settings (`board.settings`): with the fixture in [settings.md](settings.md) running, since the shortcut opens
   Settings and its saves write real state. Open each project's Board and press "Coordinator controls". The open row holds
@@ -87,8 +94,8 @@ progress on the board.
 
 ## The combined scene, with read-only stand-in boards
 
-The combined scene shows the strip, the proposal, the Needs you entries, the blocker box, the Merged column and the long
-name on one Board, with no live write. The private Herdr reads two stand-in boards in place of the live board, each one
+The combined scene shows the project dropdown, the search box, the proposal, the Needs you entries, the blocker box,
+the Merged column and the long name on one Board, with no live write. The private Herdr reads two stand-in boards in place of the live board, each one
 `scripts/owner-queue.mjs` that prints one fixed queue document and refuses every write. The recipes are written into the
 drive's private run folder `$R` and deleted at Cleanup; they are never committed code. A stand-in that drifts from the
 queue document fails loudly as "the queue reader failed: its output is not a queue document".
@@ -128,7 +135,7 @@ process.stdout.write(JSON.stringify({
 }));
 ```
 
-Recipe B, for the strip's waiting pills, is `$R/standin-b/scripts/owner-queue.mjs`. It is the same text with `card` and
+Recipe B, for the dropdown's second project, is `$R/standin-b/scripts/owner-queue.mjs`. It is the same text with `card` and
 `scope` kept, its items 911 to 915 and its digest empty:
 
 ```js
@@ -161,56 +168,66 @@ process.stdout.write(JSON.stringify({
 
 Enrol both folders in the private window with `node scripts/fabraik.mjs herdr <tag> --repository
 $R/standin-a-long-project-name-for-the-header --repository $R/standin-b`, then copy the panel per
-[SKILL.md](../SKILL.md) Launch step 8. Where the launch also enrols the worktree's repository, its live items may join
-the strip, and the observed pills are recorded.
+[SKILL.md](../SKILL.md) Launch step 8. Where the launch also enrols the worktree's repository, the dropdown lists it
+too, and the observed list is recorded.
 
 Expected omissions: "files differ from release <tag>" holds throughout. The Decisions button shows no count,
-the header reads "waiting not read", and Needs you shows "Not every card was read, so more may be waiting on you". A
-populated count in any of them fails the proof. The strip's count is drawn.
+the header reads "waiting not read", the dropdown reads "not read" in place of each project's count, and Needs you shows
+"Not every card was read, so more may be waiting on you". A populated count in any of them fails the proof.
 
 On A's Board, opened from its Floor row, in each of Graphite, Ink and Paper, the scene shows:
 
-- The strip: a count of at least 5, three pills that include B's cards, and "<count - 3> more →".
+- The slim row: the dropdown, reading A's folder name and "(not read)" or cut short, the Coordinator words, the search
+  box and the controls button.
 - On the same screen:
   - Proposal 905, dashed.
   - Needs you 901, with Review merge.
   - Needs you 905, with its excerpt of three single lines, the long first one clipped with "…" and the third ending "…",
     and "Full scope".
   - Ready 906: badge 1, Next, and the box naming "#908" with its second line.
-  - Ready 907, with ↑ then ↶.
+  - Ready 907, with "Backlog" then "Move up".
   - In review 908, with its note.
 - The Merged column collapsed: "4 new", three New entries and "Show all 4 merges".
-- The long name stands in the slim row, whole or clipped short of the Coordinator line.
+- The long name stands in the dropdown, whole or cut short.
 
 Steps, each capture through `node scripts/run-log.mjs`:
 
 1. In each theme, capture the scene, then:
    - Floor: the header, the 901 tile lit green, the 902 tile purple and the merged tiles' green rule.
-   - Press a strip pill, a Board card title and a merged entry in turn. Each opens its corresponding
+   - Press a Needs you title, a Board card title and a merged entry in turn. Each opens its corresponding
      [shared sheet](../../../../docs/DESIGN-SYSTEM-VIEWS.md#shared-side-sheet) with real facts and evidence. Scroll each
      sheet with actions and check that its footer stays visible. Dismiss each and check that focus returns to its opener.
      Exercise Escape, Close and a press outside across the openings; dismissal slides out with inert controls. Reopen
      during exit and check the transition reverses without losing the new content or focus.
-   - Press the strip's "more": Decisions shows a `surface` rail, `raised` rows with rules, and the Merged today bar with its
-     green dots.
+   - Press 901's title, then "Open full proof in Decisions" in the sheet's footer: Decisions shows a `surface` rail,
+     `raised` rows with rules, 901 selected, and the Merged today bar with its green dots.
 2. In Graphite only:
+   - Open the dropdown: it lists both stand-in folders. Pick B's: B's Board shows. Pick A's again.
+   - Type `907` in the search box: only Ready 907 stays, the other columns read "No card here matches", the counts read
+     "<shown> of <all>" and a line says how many cards are hidden. Press "Clear".
+   - Press 901's title: its sheet's "Test results" reads "Test receipts not read: the saved queue does not name its
+     version". Press 902's: it reads "Screenshots and test results show once this job's proof is ready." Press Esc after
+     each.
+   - Press 907's title: the footer holds "Backlog", "Move up" and the Show me first switch. Press "Move up": the sheet
+     shows the refusal "stand-in: refuses every write". Press Esc.
    - Press "Full scope" on 905: the sheet shows the whole scope. Press Esc.
    - Press Review merge on 901, then Esc.
    - Press Accept on 905: it shows the refusal "stand-in: refuses every write".
    - Press "Show all 4 merges": the fourth entry and "Show fewer" appear. Press it again.
 3. In Moss, run `herdr-app do app.theme --name moss` and capture the Board once: it shows the fallback with green merges.
    Set the starting theme back afterwards.
-4. Last, in Paper, press the check named "Mark as seen" on one merge: it shows "merged at hh:mm" and a muted title. This
+4. Last, in Paper, press "Mark seen" on one merge: it shows "merged at hh:mm" and a muted title. This
    writes only the private seen store, which Cleanup removes with the run folder.
-5. In Graphite, Tab to a strip pill, "Full scope", Move to Ready on 909, ↑ on 907 and the switch on 907. Each shows the
+5. In Graphite, Tab to the project dropdown, the search box, "Full scope", Move to Ready on 909, "Move up" on 907 and
+   the switch on 907. Each shows the
    `foreground` outline and acts on Enter or Space, a write meeting the stand-in's refusal, and each sheet returns focus
    to its opener. A name or pressed state the drive cannot read is recorded as Untested.
 6. In all three themes, audit per `.agents/skills/resume/references/visual.md` "Driving visual work and the accessibility
    audit":
    - WCAG 2.1 AA contrast for each shaded text, chip, the excerpt, the proposal line and the blocker box.
    - Non-text contrast (3:1) of the switch's track, knob and focus outline, in both states.
-   - 24 by 24 targets for the strip pills, the suggestion title, "Full scope", ↑, ↶, the Mark as seen check, Show all,
-     Refresh, Close and the switch.
+   - 24 by 24 targets for the dropdown, the suggestion title, "Full scope", "Move up", "Backlog", "Mark seen", Show all,
+     Clear, Refresh, Close and the switch.
    - A text shade under 4.5:1 returns to the planner with the measured pair. A switch-state failure under the mockup
      colours goes to the owner, because fixing it changes a mockup colour.
 7. The private launch has no native agent, so the Inbox draws no ask ([inbox.md](inbox.md)). Its populated view and live
@@ -220,8 +237,8 @@ The drive stops if either stand-in is unread, a write reaches anything but a sta
 
 ## Gotchas
 
-- Move to Ready, Back to Backlog, Move up, a drag between columns and the Show me first switch write to the live
-  board. They are unverified against it: the run cannot safely write to live data. Against the stand-in boards a write
+- Move to Ready, Back to Backlog, Move up, on a card or in its sheet, a drag between columns and the Show me first switch
+  write to the live board. They are unverified against it: the run cannot safely write to live data. Against the stand-in boards a write
   meets the stand-in's refusal and changes nothing. The Show me first scene of [decisions.md](decisions.md) is the
   exception: its stand-in records the switch's write in the run folder.
 - The "Open Claude Code once", "Open Codex once" and "Open Antigravity once" controls start a coordinator session. Do

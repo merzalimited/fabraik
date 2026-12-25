@@ -11,7 +11,8 @@ import { terminalList, element, called, isDisabled, loadPanel, flatText, walk, b
   sheetCache, nodeWithId, iconPaths, cardTileOf, hasShade, trackedFocused, onlyRefreshes, pressOutsideSheet, sheetLines, assertLines, SHEET_END_ID, CLAUDE,
   CODEX, KNOWN_AGENTS, decisionsAgentScene, boardCard, titleOf, boardScene, lastCall, declared, MOVED_TO_READY, moveCache, MOCKUP, MOCKUP_SHADES,
   GRAPHITE_SCENE, SHOW_CARDS, switchOf, sheetSwitchOf, MERGES, mergeCache, reportRead, digestOpener, SHEET_BODY_ID, SPINNER, marksIn, agentMarksIn,
-  markOf, openHandled, openWaiting } from './herdr-queue-fixtures.mjs';
+  markOf, openHandled, openWaiting, handlerOf, pathTo, PASTE_KEYS, pasteWith,
+  BOARD_ID, sheetFootOf, assertSheetControl } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -60,14 +61,14 @@ test('the Floor places every card of every project in the cell of its stage', as
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
     [
-      ['a', '4 need you', 'Open board →'],
+      ['a', 'No Herdr space for this project', '4 need you', 'Open board →'],
       ['Suggested card', '#1', 'Add a thing'],
       ['#2', 'Build it', 'Blocked: waits for 1', '#8', 'Ready two'],
-      ['Stopped at a usage limit', '#3', 'Running', '#4', 'Merging one', 'Merging', 'Blocking question', '#9', 'Asked', 'Blocked: waits for 2, 3'],
+      ['Stopped at a usage limit', '#3', 'Running', 'Building', '#4', 'Merging one', 'Merging', 'Blocking question', '#9', 'Asked', 'Building', 'Blocked: waits for 2, 3'],
       ['Merge awaiting your yes', '#5', 'Ship it'],
       ['New', '00:01', 'Merged one (#10)'],
     ],
-    [['b', 'Nothing for you', 'Open board →'], [], ['#4', 'Keyed', 'Blocked: waits for 2'], [], [], []],
+    [['b', 'No Herdr space for this project', 'Nothing for you', 'Open board →'], [], ['#4', 'Keyed', 'Blocked: waits for 2'], [], [], []],
   ], "each card in its project's row and its stage's cell in board order; Backlog, a null column and yesterday's merge are not drawn");
 
   const tiles = floorTiles(tree);
@@ -97,7 +98,7 @@ test('the Floor places every card of every project in the cell of its stage', as
   const heads = floorHeads(tree);
   assert.deepEqual(heads.map((head) => head.index), [1, 2, 3, 4, 5, 6], 'six header columns');
   assert.equal(labelOf(heads[0]), 'Project', 'column 1 is labelled Project');
-  assert.deepEqual(heads.slice(1).map((head) => strings(head)[0]), STAGE_NAMES.map((name) => name.toUpperCase()),
+  assert.deepEqual(heads.slice(1).map((head) => strings(head)[0]), STAGE_NAMES,
     'columns 2 to 6 hold the five stage names');
   assert.deepEqual(buttonsIn(tree).map((button) => button.elementId).sort(),
     [...ids.map((id) => `${FLOOR_ID}${id}`), `${FLOOR_ID}open-0`, `${FLOOR_ID}open-1`, 'fabraik-queue-view-refresh',
@@ -584,6 +585,9 @@ test('ANTI-REGRESSION: a question names its holding computer when readable and r
   }
 });
 
+// The open sheet's Blockers fact: its label, then what it says.
+const blockersFact = (host) => strings(pathTo(nodeWithId(host.render(), SHEET_ID), 'Blockers').at(-2));
+
 test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and what it waits on from the latest read', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const boards = [
@@ -608,14 +612,15 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
     { key: sheetKey(5), lines: ['Ship it', 'Outcome not read: a code fence is left open', 'Awaiting your yes', 'No open blockers',
       'No Herdr space for this project', 'Not claimed', 'Merge awaiting your yes'], absent: ['Nothing here waits on you'] },
     { key: sheetKey(9), lines: ['Plain card', predates, 'Building', 'No open blockers', 'No Herdr space for this project', 'Not claimed', 'Nothing here waits on you'] },
-    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No open blockers', 'No Herdr space for this project'],
-      absent: [predates, 'Not claimed', 'Nothing here waits on you'] },
+    { key: sheetKey(4), lines: ['Unsure', 'Details not read: comments unavailable', 'Ready to build', 'No Herdr space for this project'],
+      absent: [predates, 'Not claimed', 'Nothing here waits on you', 'No open blockers'] },
     { key: sheetKey(7, 'b'), lines: ['Partly read', 'Building', 'What cards wait on not read: worktrees', 'Agent not matched: the worktree list was not read'],
       absent: ['Nothing here waits on you'] },
   ]) {
     await host.click(sheetTileOf(host, key));
     assertLines(sheetLines(host), lines, absent, key);
     if (key === sheetKey(5)) buttonOf(host.render(), keyOf(5), 'Put aside');
+    if (key === sheetKey(4)) assert.deepEqual(blockersFact(host), ['Blockers', 'Not read'], 'a card not read says its blockers were not read');
     await host.press('escape');
   }
 
@@ -624,6 +629,26 @@ test('a Floor sheet shows its card outcome, stage, blockers, lead, agent and wha
     [agentTerminal('t1', { live: worktree, state: 'working' })]);
   await working.click(sheetTileOf(working, sheetKey(6)));
   assertLines(sheetLines(working), ['Building card', 'Building', 'Claude: Building now', 'Nothing here waits on you'], ['Not claimed'], 'card 6');
+});
+
+// new behaviour: card #415 claim 4.2. Oracle: the card's criterion 5 and the Visual direction's Blockers fact.
+test('a card sheet says its blockers were not read where its details were not', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const cache = moveCache([
+    boardCard(4, 'Unsure', 'Ready', 1, { unread: 'comments unavailable' }),
+    boardCard(6, 'Free', 'Ready', 2),
+    boardCard(7, 'Held', 'Ready', 3, { blockers: [6] }),
+  ]);
+  for (const [name, host, opener] of /** @type {[string, PanelHost, (tree: any, card: number) => any][]} any because an element is the stub's own untyped record */ ([
+    ['the Floor', await floorScene(cache), cardTileOf], ['the Board', await boardScene('/repos/a', cache), titleOf],
+  ])) {
+    for (const [card, says] of /** @type {[number, string][]} */ ([[4, 'Not read'], [6, 'No open blockers'], [7, 'Blocked: waits for 6']])) {
+      await host.click(opener(host.render(), card));
+      assert.deepEqual(blockersFact(host), ['Blockers', says], `${name}: card ${card}'s blockers`);
+      assert.equal(sheetLines(host).includes('No open blockers'), says === 'No open blockers', `${name}: card ${card} says it has no blocker only where that was read`);
+      await host.press('escape');
+    }
+  }
 });
 
 test('a Floor sheet follows its card to the latest read and names a card that left the Floor or the board', async (t) => {
@@ -848,20 +873,6 @@ test('the open Floor sheet keeps Tab and Shift-Tab inside itself, wrapping at it
     assert.deepEqual(press(close, end, 'tab'), { moves: [['next', 'Close']], focused: 'Close' }, `${why}: Tab from Close`);
   }
 });
-
-// A press of a paste shortcut reaches the view's root as the action its binding names, in the context the root draws; with no
-// binding for it the press does nothing, as the host's own Input takes it.
-const PASTE_KEYS = ['ctrl-shift-v', 'shift-insert'];
-function pasteWith(host, keystroke) {
-  const binding = host.bindings.find((found) => found.keystroke === keystroke);
-  if (!binding) return;
-  const root = [...walk(host.render())].find(([node]) => node.keyDown)?.[0];
-  assert.ok(root, 'the panel root handles key presses');
-  assert.equal(called(root, 'key_context').at(-1)?.[0], binding.context, `${keystroke}: the root is the context its binding names`);
-  const handler = called(root, 'on_action').find(([action]) => action === binding.action)?.[1];
-  assert.ok(handler, `${keystroke}: the root handles ${binding.action}`);
-  handler({ action: binding.action }, host.cx);
-}
 
 // The steps and strings are written by hand from card #334's criteria: a paste shortcut puts the clipboard's text where the
 // cursor or selection of the box holding the keyboard is, as typing would, and is taken so Herdr does nothing else with it.
@@ -1186,6 +1197,34 @@ test('a focused tile or outlined control gains a foreground border and a focused
   }
 });
 
+// new behaviour: card #415: a tile under the pointer keeps its resting fill, on which its small text passes WCAG 1.4.3;
+// the 1 px lift and the `muted` outline are its hover signal.
+test('a Floor tile under the pointer lifts with a muted outline and keeps its resting fill', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const asks = (card) => floorCard(card, `Card ${card}`, 'In progress', { waitsOn: 'question' });
+  const host = await matrixScene([floorBoard('a', { cards: [floorCard(5, 'Card 5', 'In progress'), asks(7), asks(9)] })], {
+    items: [queueItem('question', 7, { elsewhere: 'studio' }), queueItem('question', 9)],
+  });
+  const tile = (card) => tileIn(host.render(), `/repos/a#${card}`);
+  const look = (card) => {
+    const face = floorTileFace(tile(card));
+    return [lastCall(face, 'top'), lastCall(face, 'border_color'), lastCall(face, 'bg')];
+  };
+  const hover = (card, over) => host.task((cx) => handlerOf(tile(card), 'on_hover')(over, cx));
+
+  for (const [card, outline, fill, why] of [
+    [5, GRAPHITE.border, GRAPHITE.raised, 'a plain tile'],
+    [7, GRAPHITE.muted, GRAPHITE.canvas, 'a parked tile'],
+    [9, GRAPHITE.ansi5, `${GRAPHITE.ansi5}1f`, 'a lit tile'],
+  ]) {
+    assert.deepEqual(look(card), [undefined, outline, fill], `${why} at rest`);
+    await hover(card, true);
+    assert.deepEqual(look(card), [-1, GRAPHITE.muted, fill], `${why} under the pointer`);
+    await hover(card, false);
+    assert.deepEqual(look(card), [undefined, outline, fill], `${why} once the pointer leaves`);
+  }
+});
+
 test('the Floor draws an unreadable project as its own row with its cause, never an empty row, and names each part it could not read', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const boards = [
@@ -1214,30 +1253,30 @@ test('the Floor draws an unreadable project as its own row with its cause, never
   const host = await floorScene({ ...panelCache([]), boards });
   const tree = host.render();
   assert.deepEqual(floorGrid(tree), [
-    [['c', 'Open board →'], ['Board unreadable: the board read failed']],
-    [['d', 'Open board →'], [UNREADABLE_ENTRY]],
-    [['e', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['c', 'No Herdr space for this project', 'Open board →'], ['Board unreadable: the board read failed']],
+    [['d', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['e', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
     [
-      ['f', 'At least 1 need you', 'Order not read: a card was recovered from the issue list', 'What cards wait on not read: approvals',
+      ['f', 'No Herdr space for this project', 'At least 1 need you', 'Order not read: a card was recovered from the issue list', 'What cards wait on not read: approvals',
         'Details not read: cards #2', 'Card #1 is in Triage, which has no stage here', 'Open board →'],
       [],
       ['#2', 'Half'],
-      ['Blocking question', '#3', 'Asked'],
+      ['Blocking question', '#3', 'Asked', 'Building'],
       [],
       ['Merges not read'],
     ],
-    [['g', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges not in this read']],
-    [['h', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
-    [['i', 'Open board →'], [UNREADABLE_ENTRY]],
-    [['j', 'Open board →'], [UNREADABLE_ENTRY]],
-    [['k', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['g', 'No Herdr space for this project', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges not in this read']],
+    [['h', 'No Herdr space for this project', 'Nothing for you', 'Open board →'], [], [], [], [], ['Merges unreadable: an entry is not one this view can read']],
+    [['i', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['j', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['k', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
   ], 'an unreadable project is its name and its cause, and a readable one names each part it could not read');
   const entryProblem = 'Problem: board entry 4 is not one this view can read';
   assert.ok(strings(tree).includes(entryProblem), `an entry with no project is a problem line: ${strings(tree).join(' | ')}`);
   assert.ok(!nodesOf(tree, 'table').some((table) => strings(table).includes(entryProblem)), 'the problem line is above the grid, not in it');
 
   const stale = await floorScene(staleFloorCache());
-  assert.deepEqual(floorGrid(stale.render()), [[['k', 'Nothing for you', 'Open board →'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
+  assert.deepEqual(floorGrid(stale.render()), [[['k', 'No Herdr space for this project', 'Nothing for you', 'Open board →'], [], [], [], [], ['Not read today']]], 'a read from another day does not say what merged today');
   const none = await floorScene({ ...panelCache([]), boards: [] });
   assert.ok(strings(none.render()).includes('No projects in this read'), 'a read with no projects says so');
   for (const [why, shape] of [['absent', undefined], ['null', null], ['text', 'boards']]) {
@@ -1248,7 +1287,7 @@ test('the Floor draws an unreadable project as its own row with its cause, never
   assert.ok(strings(formatOne.render()).some((line) => line.startsWith('Queue cache unreadable:')), 'a format 1 cache is unreadable');
 });
 
-test("the Floor names a project's Coordinator only where its state is not read", async () => {
+test("the Floor names every project's Coordinator", async () => {
   const boards = [
     floorBoard('p1'),
     // Two of Herdr's spaces open p6's folder, so whose Coordinator it is cannot be read.
@@ -1260,9 +1299,9 @@ test("the Floor names a project's Coordinator only where its state is not read",
   const tree = host.render();
   const unread = 'Coordinator state unread: two spaces open this folder';
   assert.deepEqual(floorGrid(tree).map(([project]) => project), [
-    ['p1', 'Nothing for you', 'Open board →'],
+    ['p1', 'No Herdr space for this project', 'Nothing for you', 'Open board →'],
     ['p6', unread, 'Nothing for you', 'Open board →'],
-  ], 'a project with no Herdr space has no line; a Coordinator not read has one, between the name and the count');
+  ], 'every project has its Coordinator line between the name and the count, one with no Herdr space and one not read included');
   const [project] = floorRows(tree)[1];
   assert.equal(colourOf(project, unread), 'muted', 'a Coordinator line not read is muted');
 });
@@ -1271,7 +1310,7 @@ test("a board card's answered is ignored whatever its value, and nothing draws Y
   const answered = (value) => floorBoard('a', { cards: [floorCard(1, 'Answered merge', 'Awaiting push', { waitsOn: 'merge', answered: value })] });
   for (const value of [true, 'yes', false]) {
     const tree = (await floorScene({ ...panelCache([]), boards: [answered(value)] })).render();
-    assert.deepEqual(floorGrid(tree), [[['a', '1 need you', 'Open board →'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
+    assert.deepEqual(floorGrid(tree), [[['a', 'No Herdr space for this project', '1 need you', 'Open board →'], [], [], [], ['Merge awaiting your yes', '#1', 'Answered merge'], []]],
       `answered: ${JSON.stringify(value)} is ignored and the merge still awaits the owner's yes`);
     assert.ok(!strings(tree).includes('You answered this version'), `answered: ${JSON.stringify(value)} draws no answered line`);
   }
@@ -1515,19 +1554,19 @@ test('each Floor card shows the agent Herdr shows on it and whether it works now
   const tree = host.render();
   const shows = (lines, marks, spins, lit) => ({ strings: lines, marks, spins, lit });
   for (const [id, expected, why] of [
-    ['/repos/p#20', shows(['#20', 'Card 20', 'Building now'], [CLAUDE_MARK], [900], PLAIN), "its live folder under the worktree ties t1 before its launch folder in #21's, and Herdr beats the claim"],
+    ['/repos/p#20', shows(['#20', 'Card 20', 'Building'], [CLAUDE_MARK], [900], PLAIN), "its live folder under the worktree ties t1 before its launch folder in #21's, and Herdr beats the claim"],
     ['/repos/p#21', shows(['Merge awaiting your yes', '#21', 'Card 21', 'Agent idle'], [CODEX_MARK], [], litIn('ansi2')), 'its launch folder ties t2 where its live folder does not'],
-    ['/repos/p#22', shows(['Agent waiting on you', '#22', 'Card 22'], [CLAUDE_MARK], [], litIn('blocked')), 'its live folder in the worktree ties t3'],
-    ['/repos/p#23', shows(['#23', 'Card 23', 'Building now'], [CLAUDE_MARK], [900], PLAIN), 'working outranks done and error'],
+    ['/repos/p#22', shows(['Agent waiting on you', '#22', 'Card 22', 'Building'], [CLAUDE_MARK], [], litIn('blocked')), 'its live folder in the worktree ties t3'],
+    ['/repos/p#23', shows(['#23', 'Card 23', 'Building'], [CLAUDE_MARK], [900], PLAIN), 'working outranks done and error'],
     ['/repos/p#24', shows(['#24', 'Card 24'], [CODEX_MARK], [], PLAIN), "no terminal is in its worktree, so its claim names Codex"],
     ['/repos/p#25', shows(['#25', 'Card 25'], [CLAUDE_MARK], [], PLAIN), 'Claude Code cloud is the Claude program'],
-    ['/repos/p#26', shows(['#26', 'Card 26'], [], [], PLAIN), 'a claim without a runtime names no agent'],
-    ['/repos/p#27', shows(['#27', 'Card 27'], [], [], PLAIN), "a shell, another machine's terminal and a folder beside the worktree tie nothing"],
-    ['/repos/p#28', shows(['#28', 'Card 28'], [], [], PLAIN), 'an unread card shows no agent'],
+    ['/repos/p#26', shows(['#26', 'Card 26', 'Building'], [], [], PLAIN), 'a claim without a runtime names no agent'],
+    ['/repos/p#27', shows(['#27', 'Card 27', 'Building'], [], [], PLAIN), "a shell, another machine's terminal and a folder beside the worktree tie nothing"],
+    ['/repos/p#28', shows(['#28', 'Card 28', 'Building'], [], [], PLAIN), 'an unread card shows no agent'],
     ['/repos/p#29', shows(['#29', 'Card 29', 'Merging', 'Agent state not reported'], [CLAUDE_MARK], [], PLAIN), 'a terminal with no report'],
-    ['/repos/p#30', shows(['Gemini CLI', '#30', 'Card 30'], [], [], PLAIN), 'a runtime Herdr has no program for is its name'],
+    ['/repos/p#30', shows(['Gemini CLI', '#30', 'Card 30', 'Building'], [], [], PLAIN), 'a runtime Herdr has no program for is its name'],
     ['/repos/p#31', shows(['Suggested card', '#31', 'Idea'], [], [], litIn('accent')), 'a Suggested card shows no agent'],
-    ['/repos/q#22', shows(['#22', 'Card 22', 'Building now'], [CLAUDE_MARK], [900], PLAIN), "its launch folder in q's worktree ties t10, never t3 in p's"],
+    ['/repos/q#22', shows(['#22', 'Card 22', 'Building'], [CLAUDE_MARK], [900], PLAIN), "its launch folder in q's worktree ties t10, never t3 in p's"],
   ]) {
     assert.deepEqual(tileView(tree, id), expected, `${id}: ${why}`);
   }
@@ -1544,7 +1583,7 @@ test('the Floor names every agent fact it could not read instead of showing a ca
   ]) {
     const tree = (await agentScene(boards, list)).render();
     assertProblemLine(tree, line);
-    assert.deepEqual(tileView(tree, '/repos/p#20'), { strings: ['#20', 'Card 20'], marks: [CODEX_MARK], spins: [], lit: PLAIN }, `${why}: #20 falls back to its claim`);
+    assert.deepEqual(tileView(tree, '/repos/p#20'), { strings: ['#20', 'Card 20', 'Building'], marks: [CODEX_MARK], spins: [], lit: PLAIN }, `${why}: #20 falls back to its claim`);
   }
   for (const [why, programs, line] of [
     ['a program table that rejects', new Error('shell timed out'), 'Agent icons not read: shell timed out'],
@@ -1558,7 +1597,7 @@ test('the Floor names every agent fact it could not read instead of showing a ca
   const odd = { ...agentTerminal('t14', { live: '/srv/o', state: 'idle' }), report: { state: 'idle', app: 7 } };
   const oddTree = (await agentScene(boards, [...terminals, odd])).render();
   assert.ok(!strings(oddTree).some((line) => line.startsWith('Agent state not read')), `a malformed app is not an unread terminal list: ${strings(oddTree).join(' | ')}`);
-  assert.deepEqual(tileView(oddTree, '/repos/p#20'), { strings: ['#20', 'Card 20', 'Building now'], marks: [CLAUDE_MARK], spins: [900], lit: PLAIN },
+  assert.deepEqual(tileView(oddTree, '/repos/p#20'), { strings: ['#20', 'Card 20', 'Building'], marks: [CLAUDE_MARK], spins: [900], lit: PLAIN },
     "a sibling's malformed app leaves #20 tied to t1");
 
   const asked = (card, fields) => [floorCard(card, 'Asks', 'In progress', { waitsOn: 'question', ...fields })];
@@ -1570,12 +1609,12 @@ test('the Floor names every agent fact it could not read instead of showing a ca
     floorBoard('x2', { cards: [floorCard(54, 'Odd', 'In progress', { claim: 'omarchy' })] }),
   ];
   const tree = (await agentScene(rows, [])).render();
-  const building = (card) => [[], [], ['Blocking question', `#${card}`, 'Asks'], [], []];
+  const building = (card) => [[], [], ['Blocking question', `#${card}`, 'Asks', 'Building'], [], []];
   assert.deepEqual(floorGrid(tree), [
-    [['w1', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board →'], ...building(51)],
-    [['w2', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board →'], ...building(52)],
-    [['x1', 'Open board →'], [UNREADABLE_ENTRY]],
-    [['x2', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['w1', 'No Herdr space for this project', 'At least 1 need you', 'What cards wait on not read: worktrees', 'Agents in job worktrees not matched to cards: the worktree list was not read', 'Open board →'], ...building(51)],
+    [['w2', 'No Herdr space for this project', 'At least 1 need you', "Agents in job worktrees not matched to cards: its queue reader's release predates worktree reading", 'Open board →'], ...building(52)],
+    [['x1', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
+    [['x2', 'No Herdr space for this project', 'Open board →'], [UNREADABLE_ENTRY]],
   ], 'a worktree list not read is named and makes the count a floor; a worktree or claim the view cannot read makes the board unreadable');
 });
 
@@ -1598,29 +1637,29 @@ test('the Floor lights a card whose agent waits on you and counts it once', asyn
   const tilesOf = (tree) => [40, 41, 42, 43].map((card) => tileView(tree, `/repos/r#${card}`));
   const view = (lines, spins, lit, marks) => ({ strings: lines, marks, spins, lit });
   const read = [
-    view(['Agent waiting on you', '#40', 'Waits alone'], [], litIn('blocked'), [CLAUDE_MARK]),
-    view(['Blocking question', '#41', 'Asks too', 'Agent waiting on you'], [], litIn('ansi5'), [CLAUDE_MARK]),
-    view(['#42', 'Builds', 'Building now'], [900], PLAIN, [CLAUDE_MARK]),
-    view(['Stopped at a usage limit', '#43', 'Paused', 'Agent waiting on you'], [], litIn('working'), [CLAUDE_MARK]),
+    view(['Agent waiting on you', '#40', 'Waits alone', 'Building'], [], litIn('blocked'), [CLAUDE_MARK]),
+    view(['Blocking question', '#41', 'Asks too', 'Building', 'Agent waiting on you'], [], litIn('ansi5'), [CLAUDE_MARK]),
+    view(['#42', 'Builds', 'Building'], [900], PLAIN, [CLAUDE_MARK]),
+    view(['Stopped at a usage limit', '#43', 'Paused', 'Building', 'Agent waiting on you'], [], litIn('working'), [CLAUDE_MARK]),
   ];
   const projectCell = (tree) => floorGrid(tree)[0][0];
 
   const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
   assert.deepEqual(tilesOf(tree), read, 'blocked outranks working; an agent waiting lights an unlit card in blocked and adds its line to a lit one, which keeps its kind');
-  assert.deepEqual(projectCell(tree), ['r', '3 need you', 'Open board →'], 'three lit tiles, each counted once');
+  assert.deepEqual(projectCell(tree), ['r', 'No Herdr space for this project', '3 need you', 'Open board →'], 'three lit tiles, each counted once');
 
   const unread = (await agentScene([floorBoard('r', { cards })], new Error('herdr is starting'))).render();
   assert.deepEqual(tilesOf(unread), [
-    view(['#40', 'Waits alone'], [], PLAIN, []),
-    view(['Blocking question', '#41', 'Asks too'], [], litIn('ansi5'), []),
-    view(['#42', 'Builds'], [], PLAIN, []),
-    view(['Stopped at a usage limit', '#43', 'Paused'], [], litIn('working'), []),
+    view(['#40', 'Waits alone', 'Building'], [], PLAIN, []),
+    view(['Blocking question', '#41', 'Asks too', 'Building'], [], litIn('ansi5'), []),
+    view(['#42', 'Builds', 'Building'], [], PLAIN, []),
+    view(['Stopped at a usage limit', '#43', 'Paused', 'Building'], [], litIn('working'), []),
   ], 'with no terminal list each card shows only its own kind, and no claim names an agent');
-  assert.deepEqual(projectCell(unread), ['r', 'At least 2 need you', 'Open board →'], 'a terminal list not read makes the count a floor');
+  assert.deepEqual(projectCell(unread), ['r', 'No Herdr space for this project', 'At least 2 need you', 'Open board →'], 'a terminal list not read makes the count a floor');
 
   const folderless = (await agentScene([floorBoard('r', { folder: null, cards })], terminals)).render();
   assert.deepEqual(tilesOf(folderless), read, 'the worktree ties hold without the folder');
-  assert.deepEqual(projectCell(folderless), ['r', '3 need you', 'Open board →'],
+  assert.deepEqual(projectCell(folderless), ['r', 'No Herdr space for this project', '3 need you', 'Open board →'],
     'no tie rule reads the folder, so a folder not read leaves the count exact and adds no line');
 });
 
@@ -1634,7 +1673,7 @@ test('the Floor lights and counts a waiting merge whose answer was relayed', asy
   const terminals = [agentTerminal('t1', { live: worktreeIn('r', 60), state: 'working' })];
   const tree = (await agentScene([floorBoard('r', { cards })], terminals)).render();
   assert.deepEqual(floorGrid(tree), [[
-    ['r', '2 need you', 'Open board →'],
+    ['r', 'No Herdr space for this project', '2 need you', 'Open board →'],
     [],
     [],
     [],
@@ -1647,4 +1686,475 @@ test('the Floor lights and counts a waiting merge whose answer was relayed', asy
   assert.deepEqual(tileView(tree, '/repos/r#61'), {
     strings: ['Merge awaiting your yes', '#61', 'Waiting merge'], marks: [], spins: [], lit: litIn('ansi2'),
   }, 'the other merge is lit as before');
+});
+
+// Card #415's Floor matrix. The expected lines, roles, sizes and commands are worked by hand from the plan's Visual
+// direction for each fixture, never read off the panel. The roles are read on the graphite theme, where a role's colour and
+// its text shade differ from every other role's.
+const GRAPHITE = MOCKUP.graphite;
+
+// The Floor over `boards` on the graphite theme, with Herdr's terminals and sessions beside it.
+async function matrixScene(boards, /** @type {{ items?: object[], terminalList?: object[], agentList?: object[] }} */ { items = [], terminalList = [], agentList = [] } = {}) {
+  const host = await loadPanel(OK, FLOOR);
+  Object.assign(host, GRAPHITE_SCENE, { settingsValue: { font_family: 'Fira Code' }, terminalList, agentList, agentPrograms: KNOWN_AGENTS });
+  host.setCache({ ...panelCache(items), boards });
+  await host.panel.load();
+  return host;
+}
+
+const tileIn = (tree, id) => {
+  const tile = floorTiles(tree).find((found) => found.elementId === `${FLOOR_ID}${id}`);
+  assert.ok(tile, `${id} is drawn`);
+  return tile;
+};
+
+// How far right of the left edge of `from` the content holding `to` starts: the left margins, paddings and borders of every
+// element from `from` down to `to`, `to`'s own only where `own`.
+function leftInset(from, to, own) {
+  const parents = new Map(walk(from));
+  const path = [];
+  for (let node = to; node; node = parents.get(node)) path.unshift(node);
+  assert.equal(path[0], from, 'the element lies under the one measured from');
+  return (own ? path : path.slice(0, -1)).reduce((sum, node) => sum
+    + ['m', 'mx', 'ml', 'p', 'px', 'pl'].reduce((total, name) => total + (lastCall(node, name) ?? 0), 0)
+    + (lastCall(node, 'border_l') ?? (called(node, 'border_1').length > 0 ? 1 : 0)), 0);
+}
+
+// new behaviour: card #415 criterion 2: one left edge down a project cell. A text's edge is where its words are drawn, the
+// Coordinator pill's where its box is, and a ghost control's where its words are, its own padding and outline counted.
+test("every line and control of a Floor project cell starts at the name's left edge", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const host = await loadPanel(OK, FLOOR);
+  Object.assign(host, { spaceList: [herdrSpace('s1', '/repos/r1', [herdrTab('s1-coordinator', 'Coordinator')])],
+    paneList: [herdrPane('p1', 's1-coordinator', 'working')] });
+  host.setCache({ ...panelCache([]), boards: [floorBoard('r1', { cards: [floorCard(5, 'Ship it', 'Ready')] }), floorBoard('r2')] });
+  await host.panel.load();
+  const rows = floorRows(host.render());
+  for (const [row, lines] of /** @type {[number, [string, boolean][]][]} */ ([
+    [0, [['Coordinator working', false], ['Nothing for you', true], ['Open coordinator', true], ['Open board →', true]]],
+    [1, [['No Herdr space for this project', true], ['Nothing for you', true], ['Open board →', true]]],
+  ])) {
+    const cell = rows[row][0];
+    const insetOf = (text, own) => {
+      const node = pathTo(cell, text).at(-1);
+      assert.ok(node, `r${row + 1} draws ${text}: ${strings(cell).join(' | ')}`);
+      return leftInset(cell, node, own);
+    };
+    assert.deepEqual(lines.map(([text, own]) => [text, insetOf(text, own)]), lines.map(([text]) => [text, insetOf(`r${row + 1}`, true)]),
+      `r${row + 1}: every line and control starts at the name's left edge`);
+  }
+});
+
+test("the Floor's headings and cards share one left inset in every column", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const tree = (await matrixScene(floorStageBoards())).render();
+  const [table] = nodesOf(tree, 'table');
+  const heads = floorHeads(tree);
+  const cells = floorRows(tree)[0];
+  const counts = ['1', '3', '3', '1', '1'];
+  for (const [index, name] of STAGE_NAMES.entries()) {
+    const head = heads[index + 1];
+    const cell = cells[index + 1];
+    for (const [what, column] of [['heading', head], ['cell', cell]]) {
+      assert.ok(called(column, 'flex_1').length > 0, `${name}: the ${what} grows`);
+      assert.deepEqual([lastCall(column, 'flex_basis'), lastCall(column, 'min_w')], [0, 0], `${name}: the ${what} grows equally from nothing`);
+    }
+    const path = pathTo(head, strings(head)[0]);
+    const label = path.at(-1);
+    const [card] = floorTiles(cell);
+    assert.deepEqual([leftInset(head, label, true) - (lastCall(head, 'border_l') ?? 0), leftInset(cell, card, false) - (lastCall(cell, 'border_l') ?? 0)], [8, 8],
+      `${name}: the heading and its cards start 8 inside the column`);
+    assert.equal(leftInset(table, label, true), leftInset(table, card, false), `${name}: the heading and its cards share one left edge`);
+    for (const node of path) {
+      for (const pushed of ['justify_center', 'justify_end', 'justify_between', 'text_center', 'ml_auto']) {
+        assert.equal(called(node, pushed).length, 0, `${name}: nothing centres the heading or pushes it right (${pushed})`);
+      }
+    }
+    assert.equal(strings(head)[0], name, `${name}: the heading is drawn in sentence case`);
+    const row = path.at(-2);
+    const chip = row.kids[row.kids.indexOf(label) + 1];
+    assert.deepEqual(chip && strings(chip), [counts[index]], `${name}: the count chip comes straight after the heading`);
+    assert.equal(called(chip, 'ml_auto').length, 0, `${name}: the count chip is not pushed right`);
+    assert.equal(sizeOf(head, strings(head)[0]), 11.5, `${name}: the heading is 11.5`);
+    assert.ok(path.some((node) => called(node, 'font_semibold').length > 0), `${name}: the heading is semibold`);
+    assert.equal(colourOf(head, strings(head)[0]), GRAPHITE.muted, `${name}: the heading is muted`);
+  }
+  assert.deepEqual([lastCall(heads[0], 'w'), lastCall(cells[0], 'w')], [205, 205], 'the project column is 205 wide in the heading row and the project row');
+});
+
+test("the Floor marks 1 Next on each project's first ready card and on none where the build order is not read", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const ready = (card, title, order, fields) => floorCard(card, title, 'Ready', { order, ...fields });
+  const tree = (await matrixScene([
+    // A proposal holds the first place of the column and takes no badge; the first card after it does, though blocked.
+    floorBoard('a', { cards: [ready(2, 'Proposed: Idea', 1, { waitsOn: 'suggested' }), ready(4, 'Top', 2, { blockers: [9] }), ready(6, 'Second', 3, { blockers: [4] })] }),
+    floorBoard('b', { cards: [ready(3, 'First', 1), ready(5, 'Then', 2)] }),
+    floorBoard('c', { orderUnread: 'the order file was not readable', cards: [ready(7, 'Unordered', 1)] }),
+    floorBoard('d', { cards: [ready(8, 'Out of place', 2), ready(10, 'Also', 1)] }),
+  ])).render();
+  /** @type {[string, string[]][]} */
+  const tiles = [
+    ['/repos/a#2', ['Suggested card', '#2', 'Idea']],
+    ['/repos/a#4', ['#4', '1', 'Next', 'Top', 'Blocked: waits for 9']],
+    ['/repos/a#6', ['#6', 'Second', 'Blocked: waits for 4']],
+    ['/repos/b#3', ['#3', '1', 'Next', 'First']],
+    ['/repos/b#5', ['#5', 'Then']],
+    ['/repos/c#7', ['#7', 'Unordered']],
+    ['/repos/d#8', ['#8', 'Out of place']],
+    ['/repos/d#10', ['#10', 'Also']],
+  ];
+  for (const [id, lines] of tiles) {
+    assert.deepEqual(strings(tileIn(tree, id)), lines, id);
+  }
+  const first = tileIn(tree, '/repos/b#3');
+  assert.deepEqual([sizeOf(first, 'Next'), colourOf(first, 'Next')], [10, MOCKUP_SHADES.graphite.ansi5], 'Next is 10 in ansi5');
+  assert.ok(pathTo(first, 'Next').some((node) => called(node, 'font_bold').length > 0), 'Next is bold');
+});
+
+test('a parked Floor card names the machine that holds it and stays out of the need you count', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const asks = (card, fields) => floorCard(card, `Card ${card}`, 'In progress', { waitsOn: 'question', ...fields });
+  const elsewhere = { elsewhere: 'studio' };
+  const tree = (await matrixScene([
+    floorBoard('a', { cards: [
+      floorCard(5, 'Card 5', 'Awaiting push', { waitsOn: 'merge' }),
+      asks(7),
+      asks(8, { worktree: worktreeIn('a', 8) }),
+      asks(9),
+      asks(10, { waitsOn: 'failure' }),
+    ] }),
+    // Another project's card of a parked card's number is not parked.
+    floorBoard('b', { cards: [asks(7)] }),
+  ], {
+    items: [queueItem('merge', 5, elsewhere), queueItem('question', 7, elsewhere), queueItem('question', 8, elsewhere), queueItem('question', 9),
+      queueItem('question', 10, elsewhere)],
+    terminalList: [agentTerminal('t1', { live: worktreeIn('a', 8), state: 'blocked' })],
+  })).render();
+  const faceOf = (id) => floorTileFace(tileIn(tree, id));
+  const look = (id) => [called(faceOf(id), 'border_dashed').length > 0, lastCall(faceOf(id), 'border_color'), lastCall(faceOf(id), 'bg')];
+  for (const [id, kind] of [['/repos/a#5', 'Merge awaiting your yes'], ['/repos/a#7', 'Blocking question']]) {
+    const lines = strings(tileIn(tree, id));
+    assert.ok(lines.includes('Parked on studio'), `${id} names the machine that holds it: ${lines.join(' | ')}`);
+    assert.ok(!lines.includes(kind), `${id} draws no kind line: ${lines.join(' | ')}`);
+    assert.deepEqual(look(id), [true, GRAPHITE.muted, GRAPHITE.canvas], `${id} has a dashed muted outline on canvas, with no tint`);
+    assert.equal(colourOf(faceOf(id), 'Parked on studio'), MOCKUP_SHADES.graphite.idle, `${id}: the chip is in idle`);
+    // existing behaviour
+    assert.ok(tooltipOf(tileIn(tree, id)).includes('Parked on studio'), `${id}: the tooltip names the machine: ${tooltipOf(tileIn(tree, id))}`);
+  }
+  // existing behaviour: a failure is no parked kind, so a parked card's own failure stays lit.
+  const failed = strings(tileIn(tree, '/repos/a#10'));
+  assert.ok(failed.includes('Parked on studio') && failed.includes('Run failed'), `a parked card that failed names both: ${failed.join(' | ')}`);
+  assert.deepEqual([lastCall(faceOf('/repos/a#10'), 'border_color'), lastCall(faceOf('/repos/a#10'), 'bg')], [GRAPHITE.blocked, `${GRAPHITE.blocked}1f`],
+    'its failure lights it');
+  const local = strings(tileIn(tree, '/repos/a#8'));
+  assert.ok(local.includes('Parked on studio') && local.includes('Agent waiting on you') && !local.includes('Blocking question'),
+    `a parked card with a local agent waiting names both: ${local.join(' | ')}`);
+  assert.deepEqual([lastCall(faceOf('/repos/a#8'), 'border_color'), lastCall(faceOf('/repos/a#8'), 'bg')], [GRAPHITE.blocked, `${GRAPHITE.blocked}1f`],
+    'the local agent waiting lights it');
+  for (const id of ['/repos/a#9', '/repos/b#7']) {
+    assert.ok(strings(tileIn(tree, id)).includes('Blocking question'), `${id} is held here and is lit`);
+    assert.deepEqual(look(id), [false, GRAPHITE.ansi5, `${GRAPHITE.ansi5}1f`], `${id} keeps its own light`);
+  }
+  assert.deepEqual(floorGrid(tree).map(([project]) => project.filter((line) => line.endsWith('need you'))), [['3 need you'], ['1 need you']],
+    'a counts the local agent, the question held here and the failure, never the two parked cards with no agent');
+  const pills = [...walk(nodeWithId(tree, 'fabraik-queue-view-tab-decisions'))].map(([node]) => node).filter((node) => lastCall(node, 'h') === 18);
+  assert.deepEqual(pills.map(flatText), ['1'], "the header's count leaves out the four parked items");
+});
+
+// A coordinated job's terminal in `card`'s worktree of project r, with the job labels the coordinator writes for `named`, a
+// run `minutes` old.
+const cardJob = (address, card, minutes, { named = card, state = 'working', fields = {} } = {}) => ({
+  ...agentTerminal(address, { live: worktreeIn('r', card), state }),
+  labels: { 'fabraik.role': 'job', 'fabraik.card': String(named), 'fabraik.runstart': new Date(Date.now() - minutes * 60000).toISOString().replace('.000Z', 'Z'), ...fields },
+});
+const delivery = (phase) => ({ 'fabraik.delivery': JSON.stringify({ phase }) });
+const jobCard = (card, column = 'In progress', fields) => floorCard(card, `Card ${card}`, column, { worktree: worktreeIn('r', card), ...fields });
+const sessions = (count) => Array.from({ length: count }, (_, index) => herdrAgent(`t${index + 1}`, 'working', index + 1));
+
+// The element that holds a card's tile and whatever is drawn beside its button: the button's parent, or the button itself
+// where that parent is the stage cell.
+function tileBox(tree, id) {
+  const tile = tileIn(tree, id);
+  const parent = new Map(walk(tree)).get(tile);
+  return parent.kind === 'table-cell' ? tile : parent;
+}
+const openTabs = (tree, id) => buttonsIn(tileBox(tree, id)).filter((button) => nameOf(button) === 'Open tab');
+
+test('a Building card shows its step, how long its job has run and Open tab, and leaves out what no job on this computer gives', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const cards = [
+    jobCard(10), jobCard(11), jobCard(12, 'In review'), jobCard(13), jobCard(14),
+    floorCard(15, 'Card 15', 'In progress', { claim: { machine: 'vps', runtime: 'Claude Code' } }),
+    jobCard(16, 'In progress', { showFirst: true }), jobCard(17), jobCard(18), jobCard(19),
+  ];
+  const unlabelled = { ...agentTerminal('t4', { live: worktreeIn('r', 13), state: 'working' }), labels: {} };
+  const tree = (await matrixScene([floorBoard('r', { moves: true, cards })], {
+    terminalList: [
+      cardJob('t1', 10, 192),
+      cardJob('t2', 11, 42, { fields: delivery('waiting') }),
+      cardJob('t3', 12, 5, { state: 'idle' }),
+      unlabelled,
+      cardJob('t5', 14, 77, { named: 99 }),
+      cardJob('t6', 16, 7, { state: 'blocked' }),
+      cardJob('t7', 17, 9, { fields: { 'fabraik.runstart': 'yesterday' } }),
+      cardJob('t8', 18, 60, { fields: delivery('open') }),
+      // existing behaviour: Herdr lists no session for this terminal, so its job has no tab to open.
+      cardJob('t9', 19, 8),
+    ],
+    agentList: sessions(8),
+  })).render();
+  /** @type {[number, string[], number, boolean, boolean, string][]} */
+  const expected = [
+    [10, ['#10', '3h 12m', 'Card 10', 'Building'], 2, true, true, 'a working job'],
+    [11, ['#11', '42m', 'Card 11', 'Proof ready'], 3, true, true, 'a job that reached its proof'],
+    [12, ['#12', '5m', 'Card 12', 'Merging', 'Agent idle'], 4, false, true, 'an idle job on a card in review'],
+    [13, ['#13', 'Card 13', 'Building'], 2, true, false, 'a terminal with no job labels'],
+    [14, ['#14', 'Card 14', 'Building'], 2, true, false, "a job that names another card"],
+    [15, ['#15', 'Card 15', 'Building'], 2, false, false, 'no terminal on this computer'],
+    [16, ['Agent waiting on you', '#16', '7m', 'Card 16', 'Building', 'Show me first'], 2, false, true, 'a marked card whose job waits'],
+    [17, ['#17', 'Card 17', 'Building'], 2, true, false, "a job whose run start cannot be read"],
+    [18, ['#18', '1h 0m', 'Card 18', 'Merging'], 4, true, true, 'a job whose pull request is open'],
+    [19, ['#19', '8m', 'Card 19', 'Building'], 2, true, false, 'a job that names this card and has no tab to open'],
+  ];
+  for (const [card, lines, step, spins, tab, why] of expected) {
+    const id = `/repos/r#${card}`;
+    const tile = tileIn(tree, id);
+    assert.deepEqual(strings(tile), lines, `${why}: card ${card}'s lines`);
+    assert.deepEqual(nodesOf(tile, 'progress').map(labelOf), [`Step ${step} of 4, ${['Started', 'Building', 'Proof ready', 'Merging'][step - 1]}`],
+      `${why}: card ${card}'s four-step bar`);
+    const spinners = nodesOf(tile, 'svg').filter((node) => node.path === SPINNER);
+    assert.equal(spinners.length, spins ? 1 : 0, `${why}: card ${card} draws the spinner only while its agent works`);
+    for (const spinner of spinners) {
+      assert.deepEqual([lastCall(spinner, 'size'), lastCall(spinner, 'text_color'), lastCall(spinner, 'spin')], [12, GRAPHITE.working, 900],
+        `card ${card}: the spinner is 12 in working`);
+      const parents = new Map(walk(tile));
+      let named = spinner;
+      while (named !== tile && labelOf(named) === undefined) named = parents.get(named);
+      assert.ok(named !== tile && labelOf(named) === 'Building now', `card ${card}: the spinner is named Building now`);
+    }
+    assert.equal(openTabs(tree, id).length, tab ? 1 : 0, `${why}: card ${card} ${tab ? 'offers' : 'offers no'} Open tab`);
+  }
+  const face = tileIn(tree, '/repos/r#10');
+  assert.deepEqual([sizeOf(face, '3h 12m'), colourOf(face, '3h 12m')], [11, GRAPHITE.dim], 'the elapsed time is 11 in dim');
+  assert.deepEqual(pathTo(face, '3h 12m').flatMap((node) => called(node, 'font_family')).at(-1), ['Fira Code'], 'the elapsed time is monospace');
+  assert.deepEqual([sizeOf(face, 'Building'), colourOf(face, 'Building')], [11, GRAPHITE.muted], 'the step name is 11 muted');
+  assert.equal(colourOf(tileIn(tree, '/repos/r#16'), 'Show me first'), MOCKUP_SHADES.graphite.blocked, 'the Show me first chip is in blocked');
+  const [open] = openTabs(tree, '/repos/r#10');
+  assert.deepEqual([lastCall(open, 'h'), lastCall(open, 'bg'), lastCall(open, 'border_color')], [24, GRAPHITE.raised, GRAPHITE.muted],
+    'Open tab is 24 high, raised, outlined in muted');
+  assert.equal(sizeOf(open, 'Open tab'), 11.5, 'Open tab is 11.5');
+  assert.ok(pathTo(open, 'Open tab').some((node) => called(node, 'font_medium').length > 0), 'Open tab is medium');
+});
+
+// new behaviour: card #415: in a narrow tile Open tab covers no chip and the elapsed time is not cut. Oracle: Open tab's
+// measured 67 by 24 and WCAG 1.4.4, no loss of content at 200%.
+test('a Building tile keeps an empty place for Open tab after its chips and lets the elapsed time wrap', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const cards = [jobCard(30, 'In progress', { showFirst: true }), jobCard(31, 'In progress', { showFirst: true }), jobCard(32)];
+  const tree = (await matrixScene([floorBoard('r', { cards })], {
+    terminalList: [cardJob('t1', 30, 3), cardJob('t2', 32, 4)],
+    agentList: sessions(2),
+  })).render();
+  // The last child of a tile's face: the row of its chips and of Open tab's place.
+  const foot = (card) => tileIn(tree, `/repos/r#${card}`).kids[0].kids.at(-1);
+  const isPlace = (node) => node.kind === 'div' && node.kids.length === 0 && called(node, 'flex_none').length > 0
+    && called(node, 'ml_auto').length > 0 && lastCall(node, 'w') >= 67 && lastCall(node, 'h') === 24;
+
+  for (const [card, chip, tab, why] of [[30, true, true, 'a chip and Open tab'], [31, true, false, 'a chip and no Open tab'], [32, false, true, 'Open tab and no chip']]) {
+    const row = foot(card);
+    assert.equal(openTabs(tree, `/repos/r#${card}`).length, tab ? 1 : 0, `${why}: card ${card} ${tab ? 'offers' : 'offers no'} Open tab`);
+    assert.deepEqual(strings(row), chip ? ['Show me first'] : [], `${why}: card ${card}'s last row holds its chips`);
+    assert.ok(called(row, 'flex_wrap').length > 0, `${why}: card ${card}'s chips' row wraps`);
+    assert.equal(row.kids.filter(isPlace).length, tab ? 1 : 0, `${why}: card ${card} ${tab ? 'keeps' : 'keeps no'} place for Open tab`);
+    if (tab) assert.ok(isPlace(row.kids.at(-1)), `${why}: card ${card}'s place comes after its chips`);
+  }
+  const timeRow = pathTo(tileIn(tree, '/repos/r#30'), '3m').at(-2);
+  assert.ok(strings(timeRow).includes('#30') && called(timeRow, 'flex_wrap').length > 0, 'the row of the reference and the elapsed time wraps');
+});
+
+// A press on a control drawn over a tile, as the kit delivers it: the control's own handlers run, and the press then
+// reaches the tile beneath unless one of them stopped it.
+async function pressOverTile(host, control, tile) {
+  const stopped = host.stopped;
+  await host.task((cx) => handlerOf(control, 'on_mouse_down')?.({ button: 'left', click_count: 1, position: { x: 0, y: 0 } }, cx));
+  if (control.click) await host.click(control);
+  if (host.stopped === stopped) await host.click(tile);
+}
+
+test("Open tab on a Floor card goes to its job's tab and never opens the sheet", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  // A fresh Floor for each press, so that nothing the first one did to its view keeps the second from running.
+  const press = async (gone) => {
+    const host = await matrixScene([floorBoard('r', { cards: [jobCard(20), jobCard(21)] })], {
+      terminalList: [cardJob('t1', 20, 3), cardJob('t2', 21, 4)],
+      agentList: sessions(2),
+    });
+    const tree = host.render();
+    const tile = tileIn(tree, '/repos/r#21');
+    const [open] = openTabs(tree, '/repos/r#21');
+    assert.ok(open, 'card 21 offers Open tab');
+    assert.ok(called(tileBox(tree, '/repos/r#21'), 'relative').length > 0, 'Open tab and its tile share one relative wrapper');
+    assert.ok(!buttonsIn(tile).includes(open), "Open tab is beside the tile's button, not inside it");
+    if (gone) host.agentList = [];
+    await pressOverTile(host, open, tile);
+    assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, `the press opens no sheet${gone ? ', its session gone since the drawing' : ''}`);
+    return host.runs;
+  };
+  assert.deepEqual(await press(false), [['space.select', { id: 'space-2' }], ['tab.select', { id: 'tab-2' }], ['pane.focus', { terminal: 't2' }]],
+    "the press goes to card 21's job tab");
+  assert.deepEqual(await press(true), [], 'a session gone since the drawing runs nothing');
+});
+
+// new behaviour: card #415 claim 4.5. Oracle: the card's criteria 3 and 5 and the Visual direction's "Foot, running job" row: the
+// sheet offers its tab where the tile's own Open tab stands.
+test("a running card's sheet says when its proof will show and opens its job tab", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const later = "Screenshots and test results show once this job's proof is ready.";
+  const goes = [['space.select', { id: 'space-2' }], ['tab.select', { id: 'tab-2' }], ['pane.focus', { terminal: 't2' }]];
+  const cards = [jobCard(10), jobCard(12, 'In review'), jobCard(13), jobCard(14), jobCard(15), jobCard(19), jobCard(5, 'Awaiting push', { waitsOn: 'merge' }),
+    floorCard(4, 'Card 4', 'Ready')];
+  const scene = async (props) => {
+    const host = await loadPanel(OK, props);
+    Object.assign(host, { agentPrograms: KNOWN_AGENTS, agentList: sessions(5), terminalList: [cardJob('t1', 12, 5, { state: 'idle' }), cardJob('t2', 10, 192),
+      { ...cardJob('t3', 13, 1), labels: {} }, cardJob('t4', 14, 77, { named: 99 }), cardJob('t5', 5, 9), cardJob('t9', 19, 8)] });
+    host.setCache({ ...panelCache([]), boards: [floorBoard('r', { cards })] });
+    await host.panel.load();
+    return host;
+  };
+  for (const [name, props, opener] of /** @type {[string, object, (card: number) => string][]} */ ([
+    ['the Floor', FLOOR, (card) => `${FLOOR_ID}/repos/r#${card}`],
+    ['the Board', { view: 'board', repository: '/repos/r' }, (card) => `${BOARD_ID}title-${card}`],
+  ])) {
+    const open = async (card) => {
+      const host = await scene(props);
+      await host.click(nodeWithId(host.render(), opener(card)));
+      return host;
+    };
+    const jobTabs = (host) => buttonsIn(nodeWithId(host.render(), SHEET_ID)).filter((button) => nameOf(button) === 'Open job tab');
+    for (const [card, running, tab, why] of /** @type {[number, boolean, boolean, string][]} */ ([
+      [10, true, true, 'a working job'],
+      [12, true, true, 'an idle job on a card in review'],
+      [13, true, false, 'a terminal with no job labels'],
+      [14, true, false, "another card's job"],
+      [15, true, false, 'no terminal on this computer'],
+      [19, true, false, 'a job with no tab to open'],
+      [5, false, false, 'a card awaiting a yes, whose tile offers no tab'],
+      [4, false, false, 'a card not started'],
+    ])) {
+      const host = await open(card);
+      if (running) {
+        assert.equal(sheetLines(host).filter((line) => line === later).length, 1, `${name}, ${why}: the sheet says when its proof will show: ${sheetLines(host).join(' | ')}`);
+      } else if (card === 4) assert.ok(!sheetLines(host).includes(later), `${name}, ${why}: the sheet promises no proof`);
+      assert.equal(jobTabs(host).length, tab ? 1 : 0, `${name}, ${why}: the sheet ${tab ? 'offers' : 'offers no'} Open job tab`);
+      assert.deepEqual(commandsRun(host).filter((command) => command === 'proof'), [], `${name}, ${why}: no proof is read`);
+    }
+
+    const host = await open(10);
+    const [button] = jobTabs(host);
+    assertSheetControl(button, `${name}: Open job tab`);
+    assert.ok(buttonsIn(sheetFootOf(host.render())).some((found) => nameOf(found) === 'Open job tab'), `${name}: Open job tab is in the foot`);
+    await host.click(button);
+    assert.deepEqual(host.runs, goes, `${name}: the press goes to its job's tab`);
+
+    const gone = await open(10);
+    const [stale] = jobTabs(gone);
+    gone.agentList = [];
+    await gone.click(stale);
+    assert.deepEqual(gone.runs, [], `${name}: with its session gone since the drawing, the press runs nothing`);
+
+    const closed = await open(10);
+    const [left] = jobTabs(closed);
+    await closed.press('escape');
+    await closed.click(left);
+    assert.deepEqual(closed.runs, [], `${name}: once the sheet closed, its control runs nothing`);
+  }
+});
+
+test('the Floor offers Open coordinator only where one runs and its press goes to that Coordinator', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const space = (id, folder) => herdrSpace(id, `/repos/${folder}`, [herdrTab(`${id}-coordinator`, 'Coordinator')]);
+  const shell = /** @type {any} any because herdrPane types a full agent, and a shell pane holds none */ ({ name: 'bash', key: 'bash', shell: true, agent: false });
+  // r1's Coordinator works, r2's waits on you, r3 has no Herdr space, r4's is stopped and two spaces open r5's folder.
+  const floor = async () => {
+    const host = await loadPanel(OK, { ...FLOOR, overlay: 'overlay-7' });
+    host.spaceList = [space('s1', 'r1'), space('s2', 'r2'), space('s4', 'r4'), space('s5', 'r5'), herdrSpace('s6', '/repos/r5', [])];
+    host.paneList = [herdrPane('p1', 's1-coordinator', 'working'), herdrPane('p2', 's2-coordinator', 'blocked'),
+      herdrPane('p4', 's4-coordinator', null, shell), herdrPane('p5', 's5-coordinator', 'working')];
+    host.setCache({ ...panelCache([]), boards: [floorBoard('r1', { cards: [floorCard(5, 'Ship it', 'Ready')] }), ...['r2', 'r3', 'r4', 'r5'].map((folder) => floorBoard(folder))] });
+    await host.panel.load();
+    return host;
+  };
+  const projectCell = (host, row) => floorRows(host.render())[row][0];
+  const openersIn = (host, row) => buttonsIn(projectCell(host, row)).filter((button) => nameOf(button) === 'Open coordinator');
+  const openerIn = (host, row) => {
+    const [open] = openersIn(host, row);
+    assert.ok(open, `r${row + 1}, whose Coordinator runs, offers Open coordinator`);
+    return open;
+  };
+
+  const drawn = await floor();
+  for (const [row, line] of /** @type {[number, string][]} */ ([[0, 'Coordinator working'], [1, 'Coordinator waiting on you']])) {
+    openerIn(drawn, row);
+    assert.equal(openersIn(drawn, row).length, 1, `r${row + 1} offers it once`);
+    assert.deepEqual(strings(projectCell(drawn, row)), [`r${row + 1}`, line, 'Nothing for you', 'Open coordinator', 'Open board →'],
+      `r${row + 1}: the pill, the need line, Open coordinator, then Open board`);
+  }
+  for (const [row, why] of [[2, 'no Herdr space'], [3, 'a stopped Coordinator'], [4, 'a Coordinator not read']]) {
+    assert.equal(openersIn(drawn, Number(row)).length, 0, `${why} offers no Open coordinator`);
+  }
+
+  // A fresh Floor for each press, so that nothing an earlier one did to its view keeps a later one from running.
+  for (const [row, id, pane] of /** @type {[number, string, string][]} */ ([[0, 's1', 'p1'], [1, 's2', 'p2']])) {
+    const host = await floor();
+    await host.click(openerIn(host, row));
+    assert.deepEqual(host.runs, [['space.select', { id }], ['tab.select', { id: `${id}-coordinator` }], ['pane.focus', { terminal: `term-${pane}` }]],
+      `r${row + 1}'s press goes to its own Coordinator`);
+    assert.deepEqual(host.closedOverlays, ['overlay-7'], `r${row + 1}'s press closes the view`);
+  }
+
+  for (const [why, gone] of /** @type {[string, (host: PanelHost) => void][]} */ ([
+    ['its tab gone', (host) => { host.spaceList = [herdrSpace('s1', '/repos/r1', [])]; }],
+    ['its pane gone', (host) => { host.paneList = []; }],
+    ['its space gone', (host) => { host.spaceList = []; }],
+  ])) {
+    const host = await floor();
+    const open = openerIn(host, 0);
+    gone(host);
+    await host.click(open);
+    assert.deepEqual([host.runs, host.closedOverlays], [[], []], `${why} since the drawing, the press runs nothing and keeps the view`);
+  }
+
+  const covered = await floor();
+  await covered.click(tileIn(covered.render(), '/repos/r1#5'));
+  assert.ok(nodeWithId(covered.render(), SHEET_ID), 'the side sheet is open');
+  for (const button of [openerIn(covered, 0), named(projectCell(covered, 0), 'Open the r1 board')]) {
+    assert.equal(isDisabled(button), true, `${nameOf(button)} is off under the sheet`);
+    await covered.click(button);
+  }
+  assert.deepEqual([covered.runs, covered.overlays, covered.closedOverlays], [[], [], []], 'and neither takes a press');
+});
+
+test("a view's Close and the sheet's Close are outlined in muted, and the Inbox's Close keeps the border role", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const scene = async (props) => {
+    const host = await loadPanel(OK, props);
+    Object.assign(host, GRAPHITE_SCENE);
+    host.setCache(sheetCache(SHEET_CARDS));
+    await host.panel.load();
+    return host;
+  };
+  const outlined = (tree, id, role, what) => {
+    const close = nodeWithId(tree, id);
+    assert.ok(close, `${what} is drawn`);
+    assert.equal(lastCall(close, 'border_color'), MOCKUP.graphite[role], `${what} is outlined in ${role}`);
+    assert.equal(lastCall(pathTo(close, 'Esc').at(-1), 'border_color'), MOCKUP.graphite.border, `${what}: its Esc keycap keeps border`);
+  };
+  const floor = await scene({ ...FLOOR, overlay: 'overlay-7' });
+  outlined(floor.render(), 'fabraik-queue-view-close', 'muted', "the Floor's view Close");
+  const board = await scene({ view: 'board', repository: '/repos/a', overlay: 'overlay-7' });
+  outlined(board.render(), 'fabraik-queue-view-close', 'muted', "the Board's view Close");
+  await floor.click(cardTileOf(floor.render(), 2));
+  outlined(floor.render(), SHEET_CLOSE_ID, 'muted', "the card sheet's Close");
+  const inbox = await scene({});
+  outlined(inbox.render(), 'fabraik-queue-panel-close', 'border', "the Inbox's Close");
 });

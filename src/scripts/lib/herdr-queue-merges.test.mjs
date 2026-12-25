@@ -2,13 +2,16 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { parseReceipt } from './run-receipt.mjs';
 import { reportDocument, keptNameOf, called, isDisabled, loadPanel, readCache, walk, buttonsIn, labelOf, OK, HOME, keyOf, queueItem, nameOf, strings,
   nodesOf, queueCall, ran, named, controlName, sendName, MERGE_PLACEHOLDER, DECISIONS, decisionsScene, itemButtons, buttonOf, selectCard, FLOOR_ID,
   NOON_12TH, floorScene, pathTo, SHEET_ID, SHEET_CLOSE_ID, SHEET_PANEL_ID, SHEET_CARDS, sheetCache, nodeWithId, cardTileOf, hasShade, trackedFocused,
   pressOutsideSheet, sheetLines, SHEET_END_ID, BOARD_ID, boardColumnOf, titleOf, boardScene, moveCache, SHOW_CARDS, switchesIn, sheetSwitchOf,
   mergeOf, MERGES, mergeCache, mergeKey, reportRead, digestOpener, floorTileOf, keyIn, flowOf, assertInOrder, SEEN_KEY, SEEN_NOW, MERGE_VIEW_PROPS,
   seenScene, SHEET_BODY_ID, SHEET_PULL_ID, drawnIn, lastCall, inboxScene, herdrAgent, waitingMenu, panelCache, cardOf, selectedScene, DELIVER_VERSION,
-  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar } from './herdr-queue-fixtures.mjs';
+  storedShot, pressesOf, sideOf, declared, assertControl, assertImagePress, flatText, DIGEST_ID, pressMergedBar, tooltipOf, NON_ZERO_NOTE, receiptLine,
+  receiptsOf, bodyOf, resultsOf, badgeColoursOf, inDone, sheetHeadOf, floorBoard, floorCard, sizeOf, colourOf, MOCKUP,
+  GRAPHITE_SCENE } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').Exec} Exec */
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
@@ -402,8 +405,8 @@ test("the Board's background read runs a merge again on a new read when its repo
 });
 
 // The merge report's body is written by hand from the order the owner set on card #759 and the plan's Visual direction:
-// the outcome chip, the card's title, "What changed", "Why it did not wait" (or "Why it waited"), the screenshots, or with
-// no screen the test results, then the muted word Seen (the report is read, so it is seen) and the pull request link; a field the reader sent as `{unread}` says
+// the outcome chip, the card's title, "What changed", "Why it did not wait" (or "Why it waited"), the screenshots, or "No
+// visual change", the test results (card #415), then the muted word Seen (the report is read, so it is seen) and the pull request link; a field the reader sent as `{unread}` says
 // "<group heading> not read: <why>", and a report the panel cannot read says so, never an empty sheet (criterion 1).
 const REPORT_MERGE = MERGES[0];
 const reportOf = (fields) => reportDocument({ sha: REPORT_MERGE.sha, ...fields });
@@ -459,9 +462,13 @@ test('the merge report shows its chip, title, what changed, why it did not wait,
     'Open pull request #12',
   ], "the report is laid out in the owner's order");
   assert.equal(chipRole(host, 'Merged, nothing needed you'), 'ansi226', 'the chip is outlined in done');
+  // new behaviour: card #415: the chip stands in the sheet's head, and its body does not repeat it.
+  assert.ok(strings(sheetHeadOf(host.render())).includes('Merged, nothing needed you'), 'the chip is in the head');
+  assert.ok(!strings(bodyOf(host)).includes('Merged, nothing needed you'), 'the chip is not in the body');
   const text = flow.join('\n');
   assert.ok(!text.includes('Show the report'), "the card was read, so its title leads, not the pull request's");
-  assert.ok(!text.includes('Test results') && !text.includes('No visual change'), 'a merge with a screen shows no test results');
+  assertInOrder(flow, [`image ${second.path}`, 'Test results', 'Passed: the focused tests', 'Failed: none', 'Untested: nothing', 'Seen'], 'the test results follow the screenshots');
+  assert.ok(!text.includes('No visual change'), 'a merge with a screen is not said to have no visual change');
   assert.ok(!text.includes('Why it waited'), 'a merge that did not wait is not told why it waited');
   assertSeenWord(host, 'a report that loaded');
   assert.equal(sheetButtons(host, 'Open pull request #12').length, 1, 'the pull request link is a control of the sheet');
@@ -544,7 +551,8 @@ test('a merge with no screen shows its test results, and each report state says 
         assert.ok(!flow.some((line) => line.startsWith('image ')) && !/Screenshot \d/.test(text), `${name}: no screenshot is drawn`);
       } else {
         assertInOrder(flow, ['Why it did not wait', ...NOTHING_NEEDED, 'Screenshot 1', `image ${path}`, 'Seen'], `${name}: the screenshot follows the reasons`);
-        assert.ok(!text.includes('Test results') && !text.includes('No visual change'), `${name}: a merge with a screen shows no test results`);
+        assertInOrder(flow, [`image ${path}`, 'Test results', ...checks, 'Seen'], `${name}: the test results follow the screenshot`);
+        assert.ok(!text.includes('No visual change'), `${name}: a merge with a screen is not said to have no visual change`);
       }
     }
   }
@@ -592,6 +600,202 @@ test('a merge with no screen shows its test results, and each report state says 
   flow = sheetFlow(host);
   assert.ok(flow.includes('No report: this change went to main without a pull request.'), `a direct push says so: ${JSON.stringify(flow)}`);
   assert.ok(!flow.join('\n').includes('What changed'), 'a direct push draws no report body');
+});
+
+// The receipt tests' words are card #415's, written by hand from its criterion 3 and the plan's "Test results row" table.
+const CHECKS = ['Passed: the focused tests', 'Failed: none', 'Untested: nothing'];
+const testsField = (summary) => `tests=\`${encodeURIComponent(JSON.stringify(summary))}\` | `;
+
+// new behaviour: card #415 claim 1.2. Oracle: the repository's `parseReceipt` over the lines this test writes.
+test("the panel reads each receipt line as the repository's parser does and counts the ones it cannot read", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const counts = { pass: 1, skip: 0, todo: 0, cancelled: 0, fail: 0, nested: 0, notPassed: [] };
+  const readable = [
+    receiptLine({ label: 'passes' }),
+    receiptLine({ label: 'fails', outcome: 'exit 1', reason: '"after the fix"' }),
+    receiptLine({ label: 'hangs', outcome: 'timed out after 60s', extra: 'tests=unread | ' }),
+    receiptLine({ label: 'is killed', outcome: 'killed by SIGKILL' }),
+    receiptLine({ label: 'never starts', outcome: 'spawn failed (ENOENT)' }),
+    receiptLine({ label: '<b>bold</b> **x** [link](https://attacker.example)' }),
+    receiptLine({ label: 'build | exit 1 | `check` | scope=root', command: '["bash","-c","a | b"]' }),
+    receiptLine({ label: 'build | `["x"]` | spawn failed (b', outcome: 'spawn failed (ENOENT)' }),
+    receiptLine({ label: 'counted', extra: `temp=abc_1 | ${testsField(counts)}` }),
+  ];
+  const valid = receiptLine({ label: 'cut short' });
+  const refused = [
+    receiptLine({ label: 'a broken command list', command: '["node",' }),
+    receiptLine({ label: 'a command that is not text', command: '[1]' }),
+    receiptLine({ label: 'an empty command', command: '[]' }),
+    receiptLine({ label: 'a broken rerun reason', reason: '{oops' }),
+    receiptLine({ label: 'a number as rerun reason', reason: '5' }),
+    valid.slice(0, valid.indexOf(' | completed=')),
+    receiptLine({ label: 'timed out with no tests field', outcome: 'timed out after 60s' }),
+    receiptLine({ label: 'timed out with read tests', outcome: 'timed out after 60s', extra: testsField(counts) }),
+    receiptLine({ label: 'timed out after no time', outcome: 'timed out after 0s', extra: 'tests=unread | ' }),
+    receiptLine({ label: 'an elapsed time that is no number', elapsed: '1e999' }),
+    receiptLine({ label: 'tests that do not decode', extra: 'tests=`%E0%A4%A` | ' }),
+    receiptLine({ label: 'tests that are not JSON', extra: 'tests=`%7B` | ' }),
+    receiptLine({ label: 'oversized tests', extra: testsField({ ...counts, pass: 0, skip: 1, notPassed: [['a.test.mjs', 'x'.repeat(9000), 0, 'skip']] }) }),
+    receiptLine({ label: 'an unknown scope', scope: 'unknown' }),
+    receiptLine({ label: 'a time with no milliseconds' }).replace('08:00:00.000Z', '08:00:00Z'),
+  ];
+  const passedOver = ['## Focused runs', '', '| label | exit |', '|---|---|', '| passes | exit 0 |', 'Prose about the runs.', '- a bullet with no date'];
+  const lines = [...passedOver, ...refused.slice(0, 3), ...readable, ...refused.slice(3)];
+  const parsed = [...readable, ...refused].map(parseReceipt);
+  assert.deepEqual(parsed.map((receipt) => receipt !== null), [...readable.map(() => true), ...refused.map(() => false)], 'the parser reads and refuses the lines this test means it to');
+
+  const host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf(lines) }));
+  const decoded = readable.map((line) => /** @type {NonNullable<ReturnType<typeof parseReceipt>>} */ (parseReceipt(line)));
+  const rows = decoded.flatMap(({ label, command, outcome }) => [label, outcome, command.join(' ')]);
+  assert.deepEqual(resultsOf(host).filter((line) => line !== NON_ZERO_NOTE), ['Test results', ...CHECKS, ...rows, `${refused.length} receipt lines not read`],
+    "the rows are the decoded label, outcome and command in order, and the count is the parser's refusals");
+});
+
+// new behaviour: card #415 claim 1.3. Oracle: the card's criterion 3 and the plan's "Test results row" table.
+test("a merge's sheet shows each command receipt with its recorded result, and says when receipts are absent, unread or partly read", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const lines = [
+    receiptLine({ label: 'lint', command: '["npm","run","lint"]' }),
+    receiptLine({ label: 'red run', command: '["node","--test","a.test.mjs"]', outcome: 'exit 1' }),
+    receiptLine({ label: 'slow run', command: '["node","slow.mjs"]', outcome: 'timed out after 60s', extra: 'tests=unread | ' }),
+  ];
+  const rows = ['lint', 'exit 0', 'npm run lint', 'red run', 'exit 1', 'node --test a.test.mjs', 'slow run', 'timed out after 60s', 'node slow.mjs'];
+
+  // Every merge with a pull request shows the lines and the rows, with a screen or with none, however it merged.
+  const shot = shotOf(1, storedShot('a'));
+  for (const [name, fields] of /** @type {[string, object][]} */ ([
+    ['no screen', { noScreen: true }],
+    ['a screen', { screenshots: [shot] }],
+    ['a merge that waited', { noScreen: true, outcome: 'waited', level: undefined, waiting: 'Waiting for you: check' }],
+  ])) {
+    const host = await openedReport(reportOf({ ...fields, receipts: receiptsOf(lines) }));
+    const results = resultsOf(host);
+    assert.deepEqual(results.filter((line) => line !== NON_ZERO_NOTE), ['Test results', ...CHECKS, ...rows], `${name}: the check lines, then one row per receipt`);
+    assert.ok(results.includes(NON_ZERO_NOTE), `${name}: a non-zero exit is explained`);
+    assert.deepEqual(results.filter((line) => /passed/i.test(line)), [CHECKS[0]], `${name}: only the report's own line says passed`);
+    const body = bodyOf(host);
+    for (const command of ['npm run lint', 'node --test a.test.mjs', 'node slow.mjs']) {
+      assert.ok([...walk(body)].some(([node]) => tooltipOf(node) === command), `${name}: ${command} is whole in its tooltip`);
+    }
+    assert.ok(badgeColoursOf(body, 'exit 0').some(inDone), `${name}: exit 0 is in done: ${badgeColoursOf(body, 'exit 0')}`);
+    for (const word of ['exit 1', 'timed out after 60s']) {
+      const colours = badgeColoursOf(body, word);
+      assert.ok(!colours.some(inDone) && colours.some((colour) => colour.startsWith('muted')), `${name}: ${word} is neutral, never done: ${colours}`);
+    }
+  }
+
+  // Hostile label and command text is drawn as it is written, never through markdown, a link or a press.
+  const label = '![x](https://attacker.example/x.png) [open](https://attacker.example)';
+  const command = '<img src="https://attacker.example/y.png"> https://attacker.example/z';
+  let host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf([receiptLine({ label, command: JSON.stringify([command]) })]) }));
+  assert.deepEqual(resultsOf(host), ['Test results', ...CHECKS, label, 'exit 0', command], 'the text is drawn whole, and a run of exit 0 alone adds no note');
+  const sheet = nodeWithId(host.render(), SHEET_ID);
+  assert.deepEqual(nodesOf(sheet, 'markdown').map((node) => node.elementId), [`queue-report-changed-${REPORT_MERGE.sha}`], 'no receipt text is drawn as markdown');
+  assert.deepEqual(nodesOf(sheet, 'image'), [], 'no receipt text is drawn as an image');
+  assert.equal([...walk(bodyOf(host))].filter(([node]) => node.linkClick !== null && node.kind !== 'markdown').length, 0, 'no receipt text handles a link');
+  assert.deepEqual(buttonsIn(bodyOf(host)).filter((button) => strings(button).some((text) => text === label || text === command)), [], 'no receipt text is a button');
+
+  // A timed-out receipt alone is a non-zero one, and a long command is whole in its tooltip.
+  host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf([lines[2]]) }));
+  assert.deepEqual(resultsOf(host).filter((line) => line !== NON_ZERO_NOTE), ['Test results', ...CHECKS, ...rows.slice(-3)], 'a timed-out receipt alone has its row');
+  assert.ok(resultsOf(host).includes(NON_ZERO_NOTE), 'a timed-out receipt alone is explained');
+  const long = ['node', '--test', `src/${'a'.repeat(200)}.test.mjs`, '--the-ending'];
+  host = await openedReport(reportOf({ noScreen: true, receipts: receiptsOf([receiptLine({ label: 'long run', command: JSON.stringify(long) })]) }));
+  assert.ok([...walk(bodyOf(host))].some(([node]) => tooltipOf(node) === long.join(' ')), 'a long command is whole in its tooltip');
+
+  // Each absent or partial state, in its own words, under the check lines.
+  const without = Object.fromEntries(Object.entries(reportOf({ noScreen: true })).filter(([name]) => name !== 'receipts'));
+  const cause = "the saved write-up's test receipts cannot be told from its other text";
+  const bad = receiptLine({ label: 'broken', command: '[' });
+  const good = ['lint', 'exit 0', 'npm run lint'];
+  for (const [name, reply, expected] of /** @type {[string, object, string[]][]} */ ([
+    ['none recorded', reportOf({ noScreen: true, receipts: { unread: 'the saved write-up has no test receipts' } }), ['Test receipts not recorded']],
+    ['no receipt line', reportOf({ noScreen: true, receipts: receiptsOf(['| label | exit |', 'Prose.']) }), ['No command receipt in the saved test receipts']],
+    ['not read', reportOf({ noScreen: true, receipts: { unread: cause } }), [`Test receipts not read: ${cause}`]],
+    ['a report without the field', without, ["Test receipts not read: this merge's report does not hold them"]],
+    ['one line not read', reportOf({ noScreen: true, receipts: receiptsOf([lines[0], bad]) }), [...good, '1 receipt line not read']],
+    ['two lines not read', reportOf({ noScreen: true, receipts: receiptsOf([bad, lines[0], bad]) }), [...good, '2 receipt lines not read']],
+    ['text cut by the reader', reportOf({ noScreen: true, receipts: { text: lines[0], lines: 90, shown: 40 } }), [...good, 'First 40 of 90 lines shown.']],
+  ])) {
+    host = await openedReport(reply);
+    assert.deepEqual(resultsOf(host), ['Test results', ...CHECKS, ...expected], `${name}: the group says so`);
+  }
+
+  // A field of no known shape is named, and the rest of the report is still drawn.
+  // A part's counts hold 0 <= shown <= lines and its cause is not empty, as queue.mjs checks them.
+  for (const receipts of ['receipts', null, {}, { text: 7, lines: 1, shown: 1 }, { unread: 7 }, { text: '', lines: 2, shown: -1 },
+    { text: '', lines: 1, shown: 2 }, { unread: '' }]) {
+    host = await openedReport(reportOf({ noScreen: true, receipts }));
+    const results = resultsOf(host);
+    const name = JSON.stringify(receipts);
+    assert.deepEqual(results.slice(0, 4), ['Test results', ...CHECKS], `${name}: the check lines stay`);
+    assert.deepEqual(results.slice(4), ['Test receipts not read: the queue printed test receipts this panel cannot read'], `${name}: the field is named as not read`);
+    assertInOrder(flowOf(bodyOf(host)), ['What changed', 'Why it did not wait'], `${name}: the rest of the report is drawn`);
+  }
+
+  // A change with no pull request has no receipts to show.
+  host = await openedReport({ format: 1, sha: REPORT_MERGE.sha, direct: true });
+  assert.ok(!flowOf(bodyOf(host)).includes('Test results'), 'a direct push draws no Test results group');
+});
+
+// new behaviour: card #415 claim 4.1. Oracle: the card's criterion 5 and the Visual direction's Side Sheet head. The stub lays
+// nothing out, so this holds the head to declaring nothing that cuts, and a picture proves the wrap itself.
+test("the side sheet's head wraps a long project name, its reference and its time and cuts none of them", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const CUTS = ['truncate', 'text_ellipsis', 'line_clamp', 'whitespace_nowrap', 'overflow_hidden', 'overflow_x_hidden', 'overflow_y_hidden'];
+  const FIXED = ['h', 'max_h', 'size'];
+  const mockup = MOCKUP.graphite;
+  const machine = 'studio-machine-beside-the-long-shelf-of-older-computers';
+  const [merge] = MERGES;
+  const waiting = (folder, fields) => ({ ...panelCache([queueItem('merge', 10327, { repository: `/repos/${folder}`, key: `/repos/${folder}#10327`, ...fields })]),
+    boards: [floorBoard(folder, { cards: [floorCard(10327, 'Ship it', 'Awaiting push', { waitsOn: 'merge' })] })] });
+  const mergedIn = (folder) => ({ ...panelCache([]), boards: [floorBoard(folder, { merged: [{ sha: merge.sha, at: merge.at, subject: merge.subject }] })] });
+  for (const folder of ['a project whose name runs on for far more words than one line of the sheet can ever hold', 'unbroken'.repeat(12)]) {
+    for (const [what, cache, id, chip, reference, times] of /** @type {[string, object, string, string, string, string[]][]} */ ([
+      ['a waiting card', waiting(folder), '#10327', 'Merge awaiting your yes', '#10327', ['Wait time not recorded', 'Read at ', '12:00']],
+      ['a parked card', waiting(folder, { elsewhere: machine }), '#10327', `Parked on ${machine}`, '#10327', ['Read at ', '12:00']],
+      ['a merge', mergedIn(folder), `@${merge.sha}`, 'Merged, nothing needed you', merge.sha.slice(0, 7), ['merged at ', '09:05']],
+    ])) {
+      const why = `${what} of ${folder.slice(0, 20)}`;
+      const host = await floorScene(cache, (_program, args) => (args[1] === 'report' ? reportRead(merge) : OK));
+      Object.assign(host, GRAPHITE_SCENE);
+      await host.panel.load();
+      await host.click(nodeWithId(host.render(), `${FLOOR_ID}/repos/${folder}${id}`));
+      const head = sheetHeadOf(host.render());
+      const named = strings(head).filter((text) => text.includes(folder));
+      assert.equal(named.length, 1, `${why}: the whole project name is drawn once: ${strings(head).join(' | ')}`);
+
+      const texts = [chip, named[0], reference, ...times];
+      const rows = [...walk(head)].map(([node]) => node).filter((node) => called(node, 'flex_wrap').length > 0 && texts.every((text) => strings(node).includes(text)));
+      assert.equal(rows.length, 1, `${why}: one wrapping row holds the chip, the name, the reference and the time: ${strings(head).join(' | ')}`);
+      const [row] = rows;
+      assert.equal(lastCall(row, 'gap'), 6, `${why}: the row's gap is 6`);
+      for (const time of times) assertInOrder(strings(row), [chip, named[0], reference, time], `${why}: the row's order`);
+      for (const text of texts) {
+        const path = pathTo(head, text);
+        for (const cut of CUTS) assert.ok(path.every((node) => called(node, cut).length === 0), `${why}: no ${cut} on ${text} or what holds it`);
+        // The chip keeps the box every view's chip has.
+        if (text === chip) continue;
+        for (const fixed of FIXED) assert.ok(path.every((node) => called(node, fixed).length === 0), `${why}: no fixed ${fixed} on ${text} or what holds it`);
+        const parts = path.slice(path.indexOf(row) + 1);
+        assert.ok(lastCall(parts[0], 'min_w') === 0 || called(parts[0], 'min_w_0').length > 0, `${why}: ${text} may shrink below its own width`);
+        for (const kept of ['flex_none', 'flex_shrink_0']) assert.ok(parts.every((node) => called(node, kept).length === 0), `${why}: ${text} is able to shrink (${kept})`);
+      }
+
+      assert.deepEqual([sizeOf(head, named[0]), sizeOf(head, reference), colourOf(head, reference)], [13, 11.5, mockup.muted], `${why}: the name is 13 and the reference 11.5 in muted`);
+      assert.ok(pathTo(head, named[0]).some((node) => called(node, 'font_semibold').length > 0), `${why}: the name is semibold`);
+      for (const time of times) assert.deepEqual([sizeOf(head, time), colourOf(head, time)], [11, mockup.dim], `${why}: ${time} is 11 in dim`);
+
+      assert.deepEqual([lastCall(head, 'px'), lastCall(head, 'py')], [16, 12], `${why}: the head is padded 12 by 16`);
+      assert.ok(lastCall(head, 'min_h') >= 53, `${why}: the head is at least 53 high`);
+      const close = nodeWithId(head, SHEET_CLOSE_ID);
+      assert.ok(close, `${why}: Close is in the head`);
+      assert.equal(nodeWithId(row, SHEET_CLOSE_ID), undefined, `${why}: Close stands outside the wrapping row`);
+      assert.ok(called(close, 'flex_none').length > 0, `${why}: Close is never squeezed`);
+      const aligned = new Map(walk(head)).get(close).calls.map(([name]) => name).findLast((name) => name.startsWith('items_'));
+      assert.ok(aligned === 'items_start' || called(close, 'self_start').length > 0, `${why}: Close stays on the first line: ${aligned}`);
+    }
+  }
 });
 
 test('a merge report with neither screenshots nor a no-visual-change line names its missing screenshots', async (t) => {
@@ -1019,7 +1223,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(title, 'w_full').length, 1, `${drawn.subject}: the title takes the entry's full width`);
     assert.deepEqual(strings(title), [drawn.subject], `${drawn.subject}: the title holds the subject alone`);
     assert.equal(labelOf(title), `New, ${drawn.subject}, merged at ${drawn.time}`, `${drawn.subject}: the title is named for the screen reader, New first`);
-    assert.deepEqual(flowOf(line), ['New', drawn.time, '✓'], `${drawn.subject}: the bottom line reads chip, time, control`);
+    assert.deepEqual(flowOf(line), ['New', drawn.time, 'Record not checked yet', 'Mark seen'], `${drawn.subject}: the bottom line reads chip, time, badge, control`);
     assert.equal(called(line, 'flex_wrap').length, 1, `${drawn.subject}: the bottom line wraps on a narrow column`);
     const chip = [...walk(line)].map(([node]) => node).find((node) => node.kids.includes('New'));
     assert.equal(called(chip, 'flex_none').length, 1, `${drawn.subject}: the chip keeps its size`);
@@ -1027,7 +1231,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
     assert.equal(called(seen, 'min_w').at(-1)?.[0], 24, `${drawn.subject}: Mark as seen is 24 wide at least`);
     assert.equal(labelOf(seen), `Mark ${drawn.subject} as seen`, `${drawn.subject}: Mark as seen names its merge`);
   }
-  assert.deepEqual(header(host), ['MERGED', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
+  assert.deepEqual(header(host), ['MERGED (24H)', '2 new', '✓✓ Mark all'], 'the header counts the merges still New and offers Mark all seen');
   assert.equal(called(all(host), 'h').at(-1)?.[0], 24, 'Mark all seen is 24 high');
   assert.equal(called(all(host), 'min_w').at(-1)?.[0], 24, 'Mark all seen is 24 wide at least');
 
@@ -1040,10 +1244,10 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.ok(trackedFocused(openerOf(view, host, other)), 'focus moves to that merge title');
   assertNew(chipRowOf(view, host, other), false, 'the merge marked seen');
   assertNew(chipRowOf(view, host, merge), true, 'the merge beside it');
-  assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`], 'a seen merge keeps its time alone');
+  assert.deepEqual(flowOf(chipRowOf(view, host, other)), [`merged at ${other.time}`, 'Record not checked yet'], 'a seen merge keeps its time and its badge');
   assert.equal(nodeWithId(host.render(), idOf('seen', other)), undefined, 'a seen merge offers no Mark as seen');
   assert.equal(labelOf(openerOf(view, host, other)), `${other.subject}, merged at ${other.time}`, 'a seen merge title no longer leads with New');
-  assert.deepEqual(header(host), ['MERGED', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
+  assert.deepEqual(header(host), ['MERGED (24H)', '1 new', '✓✓ Mark all'], 'the count falls to the merges still New');
 
   // 3. Mark all seen: one write for the unseen merge, focus on the first title, then no New and no control remain.
   await host.click(all(host));
@@ -1052,7 +1256,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   assert.equal(nodeWithId(host.render(), SHEET_ID), undefined, 'Mark all seen opens no sheet');
   assert.deepEqual(ran(host), [], 'Mark all seen runs no command');
   assert.ok(trackedFocused(openerOf(view, host, merge)), 'focus moves to the first title');
-  assert.deepEqual(header(host), ['MERGED', '0 new'], 'the header counts none and offers no Mark all seen');
+  assert.deepEqual(header(host), ['MERGED (24H)', '0 new'], 'the header counts none and offers no Mark all seen');
   assert.deepEqual(controls(host), [], 'no Mark as seen is drawn once every merge is seen');
   for (const drawn of MERGES) assertNew(chipRowOf(view, host, drawn), false, `${drawn.subject} after Mark all seen`);
 
@@ -1060,7 +1264,7 @@ test('a Board merged entry and the Merged column mark merges seen without openin
   const restarted = await seenScene(props, mergeCache(), OK, JSON.parse(JSON.stringify(host.sharedState)));
   for (const drawn of MERGES) assertNew(chipRowOf(view, restarted, drawn), false, `${drawn.subject} after a restart`);
   assert.deepEqual(controls(restarted), [], 'a restarted copy draws no control');
-  assert.deepEqual(header(restarted), ['MERGED', '0 new'], 'a restarted copy counts none');
+  assert.deepEqual(header(restarted), ['MERGED (24H)', '0 new'], 'a restarted copy counts none');
 
   // 5. Mark all seen writes once, marks every unseen listed merge, drops a mark of 49 hours and keeps one of 47.
   const aged = await seenScene(props, mergeCache(), OK, { [SEEN_KEY]: { [stale]: hoursBefore(49), [recent]: hoursBefore(47) } });
@@ -1110,6 +1314,10 @@ test('the Merged column shows the newest three and every merge whose record does
   };
   const more = (host) => nodeWithId(host.render(), `${BOARD_ID}merged-more`);
   const noticed = (host) => strings(boardColumnOf(host.render(), 'merged')).includes(NOTICE);
+  // The record badges a listed merge's entry draws.
+  const BADGES = ['Disagrees', 'Record not read', 'Record not checked yet'];
+  const badgesOf = (host, merge) => strings(nodeWithId(host.render(), `${BOARD_ID}merged-entry-${merge.sha}`))
+    .filter((text) => BADGES.includes(text));
   const subjects = (...shown) => shown.map((merge) => merge.subject);
 
   // 1. Before any background read has landed nothing is noted, so the newest three show and the notice says so.
@@ -1117,6 +1325,7 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.deepEqual(titles(host), subjects(m1, m2, m3), 'collapsed, the column lists the newest three');
   assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control names the whole count');
   assert.ok(noticed(host), 'a hidden merge not yet checked is named in the notice');
+  assert.deepEqual(badgesOf(host, m1), ['Record not checked yet'], 'a merge no read has noted says so');
 
   // 2. Once the read has noted all five, the one that disagrees shows beside the newest three and no notice remains.
   await readCache(host);
@@ -1124,6 +1333,8 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.deepEqual(titles(host), subjects(m1, m2, m3, m5), 'the merge whose record does not add up shows with the newest three, in list order');
   assert.equal(nameOf(more(host)), 'Show all 5 merges', 'the control still names the whole count');
   assert.ok(!noticed(host), 'every hidden merge was checked, so there is no notice');
+  assert.deepEqual([badgesOf(host, m5), badgesOf(host, m1)], [['Disagrees'], []],
+    'the merge whose record does not add up says so, and one that adds up carries no badge');
 
   // 3. Show all lists every merge and reads Show fewer, with no notice; Show fewer restores the collapsed column.
   await host.click(more(host));
@@ -1157,6 +1368,8 @@ test('the Merged column shows the newest three and every merge whose record does
   assert.deepEqual(ran(unread), [], 'every report was the kept one, so no report was run');
   assert.deepEqual(titles(unread), subjects(m1, m2, m3, m5), 'a merge noted unread is hidden, and the one that disagrees shows');
   assert.ok(noticed(unread), 'a hidden merge noted unread is named in the notice');
+  await unread.click(more(unread));
+  assert.deepEqual(badgesOf(unread, m4), ['Record not read'], 'a merge whose record could not be read says so');
 
   // 7. While a merge's sheet is open the control takes no press and no Tab, and the column keeps its merges.
   const open = await sceneOf(merges, () => UNREACHABLE, merges);

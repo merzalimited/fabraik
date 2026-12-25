@@ -1,8 +1,9 @@
 # Floor
 
 The Floor is an overlay that shows every project the panel reads as one row. Each row has the project's name, its
-Coordinator line and its Open board control, then its cards as tiles under the stage columns "Suggested", "Ready to
-build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens its side sheet.
+Coordinator line, Open coordinator where the Coordinator runs and its Open board control, then its cards as tiles under
+the stage columns "Suggested", "Ready to build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens
+its side sheet.
 
 ## Sub-features
 
@@ -10,9 +11,16 @@ build", "Building", "Awaiting your yes" and "Merged today". A card's tile opens 
 - `floor.counts`: the header's view buttons and its waiting, running and merged today counts, as in
   [decisions.md](decisions.md). Merged today equals the count over the "Merged today" stage, or reads "merged today not
   read" where that stage shows no count or the read may be missing or repeating a project's merges.
-- `floor.row`: one row per project, named by its folder, with Open board.
-- `floor.tile`: a card's tile under its stage; an In progress card sits under "Building".
+- `floor.row`: one row per project, named by its folder, with its Coordinator pill, Open board and, where the
+  Coordinator runs, Open coordinator.
+- `floor.tile`: a card's tile under its stage; an In progress card sits under "Building" with its step bar, and "1 Next"
+  marks each project's first Ready card. A card whose question or merge another computer holds is dashed, reads "Parked
+  on <machine>" and is left out of "need you" and the waiting count.
+- `floor.open-tab`: a Building card's Open tab, and Open job tab in its sheet, each drawn only where the job has an open
+  tab.
 - `floor.sheet`: a tile opens the card's side sheet, and Esc closes it.
+- `floor.receipts`: a waiting merge's sheet lists the job's test receipts under "Test results".
+- `floor.full-proof`: a waiting merge's sheet's "Open full proof in Decisions" opens Decisions at that card.
 
 A tile that shows its agent draws the program's icon alone before the card's number, with the program's name as its
 tooltip, or the name as a word where Herdr gives no icon.
@@ -38,7 +46,7 @@ this page was proved.
   content and focus after the earlier exit would have finished.
 - Open a merged tile and check its real report facts, evidence and fixed action footer in the same way.
 - Capture: run the identity read-back, then `node scripts/run-log.mjs <slice>-floor -- herdr-app shot $R/floor/view.png`.
-- Observation: the shared header, project bands and stage headers match the [Floor design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#floor-view). The row named `<folder>` holds card `<n>` under "Building", with no "Reading" word before the read time and no `Problem:` line. Check stage counts against the visible tiles; a known empty stage shows 0, and an incomplete read omits any unsupported total. An unseen merge under "Merged today" has a 3 px `done` rule; a seen merge has a 2 px `border` rule. Where a merge waits on the owner, its tile under "Awaiting your yes" is lit green. The stand-in
+- Observation: the shared header, project rows and stage headings match the [Floor design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#floor-view). The row named `<folder>` holds card `<n>` under "Building", with no "Reading" word before the read time and no `Problem:` line. Check stage counts against the visible tiles; a known empty stage shows 0, and an incomplete read omits any unsupported total. An unseen merge under "Merged today" has a 3 px `done` rule; a seen merge has a 2 px `border` rule. Where a merge waits on the owner, its tile under "Awaiting your yes" is lit green. The stand-in
   scene in [board.md](board.md) shows both.
 - Failed read: a fresh "Read at" with a `Problem:` line, or a `<folder>` row whose stage cell is a problem line such as
   "Board unreadable: ...". That fails the proof even with the grid drawn.
@@ -58,6 +66,8 @@ this page was proved.
   it are unpublished, so the session covers them on a copy before a capture leaves the worklog.
 - The sheet's answer, put aside, Show me first and open coordinator controls write to the live board or start a
   session. They are unverified here: the run cannot safely write to live data.
+- Open tab, Open job tab and Open coordinator show only where the job or the Coordinator runs in the window, and the
+  private core runs no agent. Where none shows, record each as Untested.
 - Press positions come from the latest `shot` only; the row height changes with the board's cards.
 - Esc reached the panel through `wtype -k Escape` only while the input probe held its own virtual keyboard. Without
   it, the headless seat has no keyboard and the sheet stays open.
