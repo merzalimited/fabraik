@@ -66,10 +66,9 @@ It redirects only a live job whose screen shows no prompt and whose `waiting-men
 `hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
 Any other result follows that procedure.
 
-Do so before any sweep, which can retire a closed card's `done` job and lose its question. After any redirect, read
-`hc get <address> --json` again. While a closed card's job with such an ask still shows `status.state` as `idle` or
-`done`, skip only that repository's sweep on this wake, take the rest of the wake's order, tell the owner what the job
-asks, and check again on the next wake. A job that is working or asking shows neither, so the sweep holds it.
+Do this before any sweep, which can retire a closed card's `done` job. Where that job has such an ask, redirected
+or not, also tell the owner the card and the whole question in the Coordinator's chat, and act on his answer there if
+the sweep has retired the job.
 
 Worked examples, one per runtime:
 
