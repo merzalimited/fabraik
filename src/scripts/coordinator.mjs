@@ -111,7 +111,7 @@ import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { proveCodexRecord } from './lib/process-inspection.mjs';
-import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, pinCodexExecutable, prepareWorker, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, parseWorkerPreparation, pinCodexExecutable, prepareWorker, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { observeCodexBinding, readLiveCodexBinding } from './lib/herdr-binding.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readFleet, readLead } from './lib/settings-state.mjs';
@@ -342,11 +342,8 @@ function parse(args) {
     return request && { command, ...request };
   }
   if (command === 'prepare-worker') {
-    const [flag, project, card] = words;
-    if (words.length === 3 && flag === '--project' && checkableProjectName(project) && CARD.test(card) && Number.isSafeInteger(Number(card))) {
-      return { command, project, card: Number(card) };
-    }
-    return undefined;
+    const request = parseWorkerPreparation(words);
+    return request && { command, ...request };
   }
   if (PROJECT_COMMANDS.includes(command) && words[0] === '--project') {
     const project = words[1];

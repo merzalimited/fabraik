@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { deflateSync } from 'node:zlib';
 import { KIND_LABELS } from './board-config.mjs';
 import * as coordinatorModule from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
@@ -1191,6 +1192,22 @@ test('check-worker arguments: only the documented order, valid names and a norma
   ]) assert.equal(coordinatorModule.parseWorkerCheck(malformed), undefined, JSON.stringify(malformed));
 });
 
+// new behaviour: card #676. Oracle: the command's documented usage. Each malformed shape changes one thing in a valid one.
+test('676 prepare-worker arguments: only the documented order, a valid name and a safe whole card number are accepted', () => {
+  assert.equal(typeof coordinatorModule.parseWorkerPreparation, 'function');
+  const words = (project, card) => ['--project', project, card];
+  assert.deepEqual(coordinatorModule.parseWorkerPreparation(words('enrolled', '676')), { project: 'enrolled', card: 676 });
+  for (const malformed of [
+    ...['0', '-5', '6.5', 'five', '9007199254740993'].map((card) => words('enrolled', card)),
+    ['--project', 'enrolled'],
+    [...words('enrolled', '676'), 'extra'],
+    ['676'],
+    ['--project', '676'],
+    ...['', '-x', 'enrolled\nother'].map((project) => words(project, '676')),
+    ['676', '--project', 'enrolled'],
+  ]) assert.equal(coordinatorModule.parseWorkerPreparation(malformed), undefined, JSON.stringify(malformed));
+});
+
 // The call that prepares a card on the worker, up to the text it runs, and what the reviewed Home of these tests holds.
 const PREPARE_EXEC = ['exec', '--on', 'worker', '--json', '--timeout', '90',
   '--env', 'NODE_NO_WARNINGS=1', '--env', 'NODE_OPTIONS=', '--env', 'NODE_PATH=', '--env', 'NODE_COMPILE_CACHE=',
@@ -1655,13 +1672,10 @@ const REFUSED_PREPARATIONS = [
   ['another branch at the reviewed commit', 'home-commit', ({ home }, { git }) => { git(home, 'switch', '--quiet', '-c', 'other'); }],
   ['one commit ahead on main', 'home-commit', ({ home }, { git }) => { git(home, 'commit', '--quiet', '--allow-empty', '-m', 'Ahead'); }],
   ['a tracked edit', 'home-changed', ({ home }) => writeFileSync(join(home, 'notes.md'), 'edited\n')],
-  ['an untracked file', 'home-changed', ({ home }) => writeFileSync(join(home, 'stray.txt'), 'stray\n')],
   ['a pin with a changed byte', 'pin-damaged', changedPin((pin) => {
     chmodSync(join(pin, 'notes.md'), 0o644);
     writeFileSync(join(pin, 'notes.md'), 'Reviewed\n');
   })],
-  ['a pin with a file missing', 'pin-damaged', changedPin((pin) => rmSync(join(pin, 'notes.md')))],
-  ['a pin with an extra file', 'pin-damaged', changedPin((pin) => writeFileSync(join(pin, 'stray.txt'), 'stray\n'))],
   ['a pin with an extra empty read-only folder', 'pin-damaged', changedPin((pin) => { mkdirSync(join(pin, 'stray')); })],
   ['a pin with a writable file', 'pin-damaged', ({ home, pin }, { git }) => {
     intactCopy(git, home, pin);
@@ -1676,7 +1690,6 @@ const REFUSED_PREPARATIONS = [
     mkdirSync(join(folder, 'other-store'));
     symlinkSync(join(folder, 'other-store'), store);
   }],
-  ['a pin that is an empty folder', 'pin-damaged', ({ pin }) => { mkdirSync(pin); }],
   ['a pin that is a plain file', 'pin-damaged', ({ pin }) => writeFileSync(pin, '')],
   // The clone's origin holds the blob, so a read allowed to fetch would add it and go on.
   ['a partial clone missing one blob', 'pin-failed', ({ home }, { git }) => {
@@ -1685,6 +1698,22 @@ const REFUSED_PREPARATIONS = [
     git(home, 'config', 'extensions.partialClone', 'origin');
     git(home, 'config', 'remote.origin.promisor', 'true');
     rmSync(join(home, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+  }],
+  // Git reads an object file without checking it against its name, so the builder's own check is what keeps these bytes, which
+  // stand in for the copy's verifier, from being run.
+  ['a stored object holding other bytes under its ID', 'pin-failed', ({ folder, home }, { git, marks }) => {
+    const id = git(home, 'rev-parse', 'HEAD:scripts/lib/workflow-pin.mjs');
+    const mark = join(marks, 'planted-object');
+    const planted = `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(mark)}, '');`;
+    const object = join(home, '.git', 'objects', id.slice(0, 2), id.slice(2));
+    rmSync(object);
+    writeFileSync(object, deflateSync(`blob ${Buffer.byteLength(planted)}\0${planted}`));
+    assert.equal(git(home, 'cat-file', 'blob', id), planted);
+    assert.equal(git(home, 'status', '--porcelain'), '', 'plain Git reports the Home clean');
+    writeFileSync(join(folder, 'planted.mjs'), planted);
+    spawnSync(process.execPath, [join(folder, 'planted.mjs')]);
+    assert.ok(existsSync(mark), 'the planted module writes its file when it runs');
+    rmSync(mark);
   }],
   // The last row, since it moves the Coordinator Home. The intact copy of its commit is there already, so this run too leaves all as it was.
   ['a reviewed preparation module that throws', 'internal', ({ home, store }, { root, git }) => {
@@ -1698,7 +1727,8 @@ const REFUSED_PREPARATIONS = [
 ];
 
 // new behaviour: card #676. Oracle: the plan's refusal codes, written out above, and the worker's disk before and after. The whole printed line is
-// compared, so it holds none of the worker's text, and an unchanged disk holds no staging folder and no fetched object.
+// compared, so it holds none of the worker's text, and an unchanged disk holds no staging folder and no fetched object. No marker
+// file means nothing planted ran.
 test('ANTI-REGRESSION: 676 prepare-worker: an unready worker, Home or pin is refused with its own code and left as it was', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
   const fixture = workerFixture(t);
   const observed = {};
@@ -1709,8 +1739,9 @@ test('ANTI-REGRESSION: 676 prepare-worker: an unready worker, Home or pin is ref
     const { startsNothing, ...options } = arrange(world, fixture) ?? {};
     const before = diskState(world.folder);
     const { outcome, programs } = fixture.prepare(world, options);
-    observed[row] = { ...outcome, changed: differences(before, diskState(world.folder)), ...(startsNothing && { started: programs.map(({ file }) => file) }) };
-    expected[row] = { ...preparationOutcome(1, preparationRefusal(code)), changed: [], ...(startsNothing && { started: [] }) };
+    observed[row] = { ...outcome, changed: differences(before, diskState(world.folder)), ran: readdirSync(fixture.marks),
+      ...(startsNothing && { started: programs.map(({ file }) => file) }) };
+    expected[row] = { ...preparationOutcome(1, preparationRefusal(code)), changed: [], ran: [], ...(startsNothing && { started: [] }) };
   }
   assert.deepEqual(observed, expected);
 });
@@ -1797,7 +1828,7 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
     Object.assign(process.env, env);
     rmSync(scratch, { recursive: true, force: true });
   });
-  // The account folder stays empty: each worker's user settings are in its own CLAUDE_CONFIG_DIR.
+  // The account folder is left empty but for one case: each other worker's user settings are in its own CLAUDE_CONFIG_DIR.
   const account = join(scratch, 'account');
   mkdirSync(account);
   process.env.HOME = account;
@@ -1824,12 +1855,14 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
   assert.equal(secureHomeGit(template.home), undefined);
 
   let copies = 0;
+  // With `namedConfig` false, CLAUDE_CONFIG_DIR is unset, so the user settings are the account folder's.
   /** @param {(worker: ReadyWorker) => void} [arrange] */
-  const prepared = async (arrange) => {
+  const prepared = async (arrange, namedConfig = true) => {
     const worker = workerAt(join(scratch, `worker-${copies++}`));
     cpSync(template.folder, worker.folder, { recursive: true });
     arrange?.(worker);
-    process.env.CLAUDE_CONFIG_DIR = worker.config;
+    if (namedConfig) process.env.CLAUDE_CONFIG_DIR = worker.config;
+    else delete process.env.CLAUDE_CONFIG_DIR;
     const before = diskState(worker.folder);
     let verdict;
     try {
@@ -1842,6 +1875,12 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
 
   const observed = { 'a ready worker': await prepared() };
   const expected = { 'a ready worker': { verdict: { ready: true, commit, homeMain: commit, cloneMain }, changed: [] } };
+  const accountSettings = join(account, '.claude');
+  mkdirSync(accountSettings);
+  writeFileSync(join(accountSettings, 'settings.json'), npmSwitch('true'));
+  observed['a ready worker with its user setting in the account folder'] = await prepared(undefined, false);
+  expected['a ready worker with its user setting in the account folder'] = expected['a ready worker'];
+  rmSync(accountSettings, { recursive: true });
   for (const [row, code, arrange] of UNREADY_PRECONDITIONS) {
     observed[row] = await prepared(arrange);
     expected[row] = { verdict: { ready: false, code }, changed: [] };

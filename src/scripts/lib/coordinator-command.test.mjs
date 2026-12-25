@@ -219,7 +219,8 @@ test('check-worker recognises its arguments and refuses malformed ones before an
 });
 
 // new behaviour: card #676. Oracle: the plan's exit codes and refusal code. The first run proves the arguments are recognised, and stops at the
-// lead file this account does not have, so each later shape is refused for the one thing it changes.
+// lead file this account does not have, so the later shape is refused for the one thing it changes. The other malformed shapes are tested
+// in process.
 test('676 prepare-worker recognises its arguments and refuses malformed ones before any call', (t) => {
   const { calls, run } = wireFixture(t, { listing: () => ({ spaces: [] }) });
   const recognised = run(['prepare-worker', '--project', 'enrolled', '676']);
@@ -227,21 +228,10 @@ test('676 prepare-worker recognises its arguments and refuses malformed ones bef
   assert.equal(recognised.stdout, '{"machine":null,"project":"enrolled","runtime":"claude","card":676,"ready":false,"code":"lead"}\n');
   const before = calls();
   assert.deepEqual(before.filter(({ tool }) => tool !== 'git'), []);
-  for (const words of [
-    ...['0', '-5', '6.5', 'five'].map((card) => ['--project', 'enrolled', card]),
-    ['--project', 'enrolled'],
-    ['--project', 'enrolled', '676', 'extra'],
-    ['676'],
-    ['--project', '676'],
-    ...['', '-x', 'enrolled\nother'].map((project) => ['--project', project, '676']),
-    ['676', '--project', 'enrolled'],
-  ]) {
-    const shape = JSON.stringify(words);
-    const refused = run(['prepare-worker', ...words]);
-    assert.equal(refused.status, 2, shape);
-    assert.match(refused.stderr, /^usage: node scripts\/coordinator\.mjs .*\bprepare-worker --project\b/, shape);
-    assert.equal(refused.stdout, '', shape);
-  }
+  const refused = run(['prepare-worker', '--project', 'enrolled', '0']);
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /^usage: node scripts\/coordinator\.mjs .*\bprepare-worker --project\b/);
+  assert.equal(refused.stdout, '');
   assert.deepEqual(calls(), before, 'a refused command reaches neither git, gh, herdr-app nor hc');
 });
 

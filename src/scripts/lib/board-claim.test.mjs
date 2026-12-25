@@ -1009,11 +1009,6 @@ const REFUSED_CLAIMS = [
   ['an unreadable login', 'login', () => ({ env: { FAKE_GH_LOGIN: '' } })],
   ['an unreadable credential beside a readable login', 'login', () => ({ env: { FAKE_GH_NO_CREDENTIAL: '1' } })],
   ['no login mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_LOGIN: undefined } })],
-  ['an empty login mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_LOGIN: '' } })],
-  ['no commit mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_HOME_COMMIT: undefined } })],
-  ['an empty commit mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_HOME_COMMIT: '' } })],
-  ['GH_HOST naming another host', 'marks', () => ({ env: { GH_HOST: 'github.example.com' } })],
-  ['GH_HOST unset', 'marks', () => ({ env: { GH_HOST: undefined } })],
   ['all four Git version probes too old', 'platform', () => ({ tooOld: PROGRAM_FOLDERS })],
   ['a commit mark naming another commit', 'home-commit', (world) => ({ env: { FABRAIK_ADMITTED_HOME_COMMIT: world.git(['rev-parse', 'HEAD^']).stdout.trim() } })],
   ['another branch at the reviewed commit', 'home-commit', (world) => { world.git(['checkout', '-q', '-b', 'other']); }],
@@ -1062,6 +1057,33 @@ const REFUSED_CLAIMS = [
   }],
 ];
 
+// Marks that are not all valid are refused before any program is started, so these are judged in-process, each changing
+// one of three valid marks. The `no login mark` row above keeps that refusal on a real process.
+/** @type {[string, NodeJS.ProcessEnv][]} */
+const REFUSED_MARKS = [
+  ['an empty login mark', { FABRAIK_ADMITTED_LOGIN: '' }],
+  ['no commit mark', { FABRAIK_ADMITTED_HOME_COMMIT: undefined }],
+  ['an empty commit mark', { FABRAIK_ADMITTED_HOME_COMMIT: '' }],
+  ['GH_HOST naming another host', { GH_HOST: 'github.example.com' }],
+  ['GH_HOST unset', { GH_HOST: undefined }],
+];
+
+// What `run` returns with this process's environment holding `marks`, an `undefined` value leaving that name out.
+/** @template T @param {NodeJS.ProcessEnv} marks @param {() => T} run @returns {T} */
+function withMarks(marks, run) {
+  const set = (name, value) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const saved = Object.keys(marks).map((name) => [name, process.env[name]]);
+  try {
+    for (const [name, value] of Object.entries(marks)) set(name, value);
+    return run();
+  } finally {
+    for (const [name, value] of saved) set(name, value);
+  }
+}
+
 // new behaviour: card #676. Oracle: the card's words and the plan's refusal codes, written out above.
 test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a changed Home writes nothing', { skip: NO_CLAIM_GUARD }, (t) => {
   const observed = {};
@@ -1085,6 +1107,11 @@ test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a c
       // The unreadable folder is made readable again, so the scratch folder can be removed.
       if (existsSync(join(world.home, 'locked'))) chmodSync(join(world.home, 'locked'), 0o755);
     }
+  }
+  const valid = { FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: 'a'.repeat(40), GH_HOST: 'github.com' };
+  for (const [name, broken] of REFUSED_MARKS) {
+    observed[name] = withMarks({ ...valid, ...broken }, () => run(GOOD));
+    expected[name] = { status: 1, calls: [], stdout: '', stderr: 'board-claim: this worker\'s claim was refused before any write: marks\n' };
   }
   assert.deepEqual(observed, expected);
 });
@@ -1860,54 +1887,42 @@ test("ANTI-REGRESSION: 675 readRecord never repeats a worker's stderr and keeps 
 // existing behaviour: card #676. Oracle: the calls, their order and the output that the claim's header comment and the
 // hand claim steps give, written out. The claim runs in a folder with no settings file, so it records no job history.
 test('676 board-claim: an unmarked claim makes exactly the calls and output it makes today', () => {
-  const names = ['FABRAIK_ADMITTED_LOGIN', 'FABRAIK_ADMITTED_HOME_COMMIT', 'GH_HOST'];
-  const saved = names.map((name) => [name, process.env[name]]);
-  const set = (name, value) => {
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-  };
   const h = historyFixture(null);
-  try {
-    for (const host of [undefined, 'github.com']) {
-      const row = `GH_HOST ${host ?? 'unset'}`;
-      set('FABRAIK_ADMITTED_LOGIN', undefined);
-      set('FABRAIK_ADMITTED_HOME_COMMIT', undefined);
-      set('GH_HOST', host);
-      const { status, calls, stdout, stderr } = inFolder(h.checkout, () => judge({}, 'Codex'));
-      assert.deepEqual(calls, [
-        CARD_READ,
-        ['api', 'graphql', '-f', 'owner=example-owner', '-f', 'repo=example-repo', '-F', 'issue=616', '-f', 'query=query($owner: String! $repo: String! $issue: Int!) { repository(owner: $owner name: $repo) { issue(number: $issue) { parent { number } projectItems(first: 20) { totalCount nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
-        ['api', 'graphql', '-f', 'query={ user(login:"example-owner") { projectV2(number:2) { id field(name:"Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }'],
-        ['api', 'graphql', '-f', 'query={ repository(owner:"example-owner", name:"example-repo") { issue(number:616) { id projectItems(first:20) { totalCount nodes { id isArchived project { number owner { ... on User { login } ... on Organization { login } } } value: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
-        ITEM_EDIT,
-        ASSIGN,
-        postClaim('Codex'),
-        CARD_READ,
-      ], row);
-      assert.equal(status, 0, row);
-      assert.equal(stdout, [
-        'before: ["state","OPEN"]',
-        'before: ["assignees",[]]',
-        'before: ["comments",0]',
-        'before: ["board","example-owner",9,null]',
-        'before: ["board","example-owner",2,"Ready"]',
-        'before: ["boards",2]',
-        'intake: ["column","Ready"]',
-        'intake: ["assignees",[]]',
-        'intake: ["claim","none"]',
-        'wrote: ["column","In progress"]',
-        'wrote: ["assignee","@me"]',
-        'wrote: ["claim","Claim: omarchy, Codex, 2026-11-10T21:38Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789"]',
-        'after: ["state","OPEN"]',
-        'after: ["assignees",["carol"]]',
-        'after: ["claim",1,"carol","2026-11-10T21:38:59Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789","Claim: omarchy, Codex, 2026-11-10T21:38Z"]',
-        'after: ["comments",1]',
-        'outcome: Free: the session\'s own claim, comment 1 at https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789, is the first new claim, so it holds the card',
-        '',
-      ].join('\n'), row);
-      assert.equal(stderr, '', row);
-    }
-  } finally {
-    for (const [name, value] of saved) set(name, value);
+  for (const host of [undefined, 'github.com']) {
+    const row = `GH_HOST ${host ?? 'unset'}`;
+    const unmarked = { FABRAIK_ADMITTED_LOGIN: undefined, FABRAIK_ADMITTED_HOME_COMMIT: undefined, GH_HOST: host };
+    const { status, calls, stdout, stderr } = withMarks(unmarked, () => inFolder(h.checkout, () => judge({}, 'Codex')));
+    assert.deepEqual(calls, [
+      CARD_READ,
+      ['api', 'graphql', '-f', 'owner=example-owner', '-f', 'repo=example-repo', '-F', 'issue=616', '-f', 'query=query($owner: String! $repo: String! $issue: Int!) { repository(owner: $owner name: $repo) { issue(number: $issue) { parent { number } projectItems(first: 20) { totalCount nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
+      ['api', 'graphql', '-f', 'query={ user(login:"example-owner") { projectV2(number:2) { id field(name:"Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }'],
+      ['api', 'graphql', '-f', 'query={ repository(owner:"example-owner", name:"example-repo") { issue(number:616) { id projectItems(first:20) { totalCount nodes { id isArchived project { number owner { ... on User { login } ... on Organization { login } } } value: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
+      ITEM_EDIT,
+      ASSIGN,
+      postClaim('Codex'),
+      CARD_READ,
+    ], row);
+    assert.equal(status, 0, row);
+    assert.equal(stdout, [
+      'before: ["state","OPEN"]',
+      'before: ["assignees",[]]',
+      'before: ["comments",0]',
+      'before: ["board","example-owner",9,null]',
+      'before: ["board","example-owner",2,"Ready"]',
+      'before: ["boards",2]',
+      'intake: ["column","Ready"]',
+      'intake: ["assignees",[]]',
+      'intake: ["claim","none"]',
+      'wrote: ["column","In progress"]',
+      'wrote: ["assignee","@me"]',
+      'wrote: ["claim","Claim: omarchy, Codex, 2026-11-10T21:38Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789"]',
+      'after: ["state","OPEN"]',
+      'after: ["assignees",["carol"]]',
+      'after: ["claim",1,"carol","2026-11-10T21:38:59Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789","Claim: omarchy, Codex, 2026-11-10T21:38Z"]',
+      'after: ["comments",1]',
+      'outcome: Free: the session\'s own claim, comment 1 at https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789, is the first new claim, so it holds the card',
+      '',
+    ].join('\n'), row);
+    assert.equal(stderr, '', row);
   }
 });

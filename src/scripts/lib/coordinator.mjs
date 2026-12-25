@@ -600,6 +600,16 @@ export function parseWorkerCheck(words) {
   return undefined;
 }
 
+// What the words after `prepare-worker` ask for, or undefined for any other shape.
+/** @param {string[]} words @returns {{ project: string, card: number } | undefined} */
+export function parseWorkerPreparation(words) {
+  const [projectFlag, project, card] = words;
+  if (words.length === 3 && projectFlag === '--project' && checkableProjectName(project) && /^[1-9]\d*$/.test(card) && Number.isSafeInteger(Number(card))) {
+    return { project, card: Number(card) };
+  }
+  return undefined;
+}
+
 // Whether `machine`, whose Home is at `workerHome`, can take a Claude Code job of `project`. It prints one JSON line and returns 0
 // when ready, else 1 with the first `check` that failed and its `cause`, which never holds the worker's text. `readHome` gives
 // readReviewedHome's result, and `gh` reads GitHub on this machine. Everything it runs on the worker is a read.
