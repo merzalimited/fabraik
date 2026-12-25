@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync,
+  writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -52,11 +53,18 @@ export function temporaryHome(t, record) {
   return { home, state, cache: () => JSON.parse(readFileSync(join(state, 'queue.json'), 'utf8')) };
 }
 
-// A temporary home installed from a release: the record lists `repositories` and its receipt matches the panel files
-// written there; `fields` override the record.
+// Installs a release in `home`: the record lists `repositories` and its receipt matches the panel files written there;
+// `fields` override the record.
+export function installRelease(home, repositories, fields) {
+  mkdirSync(join(home, 'fabraik-queue'), { recursive: true });
+  writeFileSync(join(home, 'fabraik-queue', 'machine.json'), JSON.stringify({ ...releaseReceipt(), repositories, ...fields }));
+  writePanelFiles(home);
+}
+
+// A temporary home installed from a release.
 export function releasedHome(t, repositories, fields) {
-  const made = temporaryHome(t, { ...releaseReceipt(), repositories, ...fields });
-  writePanelFiles(made.home);
+  const made = temporaryHome(t);
+  installRelease(made.home, repositories, fields);
   return made;
 }
 
@@ -1737,3 +1745,51 @@ export const contrast = (text, ground) => {
   const [light, dark] = [luminance(text), luminance(ground)].sort((a, b) => b - a);
   return (light + 0.05) / (dark + 0.05);
 };
+
+// Chief's delegation window opened by hand, and its audit.
+export const CHIEF = { address: 't3', createdMs: CHIEF_TERMINAL.created_ms, pid: 4242, start: '777' };
+export const CHIEF_WINDOW = 'c4'.repeat(16);
+export const HOUR_MS = 60 * 60 * 1000;
+export const chiefAuditFile = (state) => join(state, 'delegation-audit.jsonl');
+export const appendChiefAudit = (state, line) => appendFileSync(chiefAuditFile(state), `${JSON.stringify({ format: 1, ...line })}\n`);
+
+// Opens Chief's window in the queue folder `state` by hand, as `delegate on` writes it: from an hour before `now` to eight
+// hours after; `fields` override the record.
+export function openChiefWindow(state, { now = Date.now(), ...fields } = {}) {
+  const record = { format: 1, window: CHIEF_WINDOW, state: 'on', chief: CHIEF, openedAt: now - HOUR_MS, until: now + 8 * HOUR_MS, ...fields };
+  writeFileSync(join(state, 'delegation.json'), JSON.stringify(record));
+  appendChiefAudit(state, { event: 'opened', window: record.window, chief: CHIEF, openedAt: record.openedAt, until: record.until });
+  return record;
+}
+
+// A synthetic credential of a shape `redact` replaces, test data only.
+export const SYNTHETIC_CREDENTIAL = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
+
+// Card #556's frozen refusal of a home Chief delegation does not accept, its reasons and what the refusal leaves alone.
+const WRONG_HOME_ADVICE = 'Chief delegation takes the Herdr app config directory, ${HERDR_APP_HOME:-$HOME/.config/herdr-app}, '
+  + 'with the queue panel installed and outside any Git checkout, never a Fabraik Home checkout. Nothing was written, and a '
+  + 'window already open here was not closed';
+export const homeRefusal = (home, fault) => `${home} ${fault}. ${WRONG_HOME_ADVICE}`;
+export const insideCheckout = (folder) => `is inside a Git checkout: ${folder} holds .git`;
+export const NO_PANEL = 'has no installed queue panel: its mods/fabraik-queue folder is missing, or its fabraik-queue/machine.json is '
+  + 'missing or damaged';
+
+export const realFolder = (t) => realpathSync.native(temporaryFolder(t, 'herdr-wrong-home-'));
+
+// Every path under `folder` with what it is: a folder, a link's target or a file's bytes.
+export const bytesUnder = (folder) => Object.fromEntries(readdirSync(folder, { recursive: true, encoding: 'utf8' }).map((name) => {
+  const path = join(folder, name);
+  const stats = lstatSync(path);
+  if (stats.isSymbolicLink()) return [name, { link: readlinkSync(path) }];
+  return [name, stats.isDirectory() ? 'folder' : { file: readFileSync(path, 'base64') }];
+}));
+
+// A command that takes the queue's write lock deletes a stale one, so a sentinel still there shows none was taken.
+export function plantStaleLock(state) {
+  const lock = join(state, 'write.lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, 'sentinel'), 'held\n');
+  // Set after the sentinel is written, which would otherwise renew the folder's age.
+  const stale = new Date(Date.now() - 2 * 60_000);
+  utimesSync(lock, stale, stale);
+}

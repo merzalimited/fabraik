@@ -1993,6 +1993,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/lib/workflow-capabilities.json',
     'scripts/lib/herdr-queue-approvals.test.mjs',
     'scripts/lib/herdr-queue-board.test.mjs',
+    'scripts/lib/herdr-queue-chief-home.test.mjs',
     'scripts/lib/herdr-queue-chief.test.mjs',
     'scripts/lib/herdr-queue-decisions.test.mjs',
     'scripts/lib/herdr-queue-fixtures.mjs',

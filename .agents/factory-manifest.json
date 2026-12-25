@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "b1f114780fae972c1cfeaf8e99f081375a17c382ccebc17f0d75db29125f5aa1"
+      "sha256": "dbbaf9c061a1baa3f9c744240574974d57ff9ba6d27a29e7ea566463a7a1f40e"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -335,7 +335,7 @@
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "e059fa8b660038caf3f0d2455642e0d408229d7a03cc00c410ac0979afa128f0"
+      "sha256": "178763200094ef604880d0c9567cc019cb0c044c54dbb9dc03b2002b7af16a5e"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -1015,7 +1015,7 @@
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "e059fa8b660038caf3f0d2455642e0d408229d7a03cc00c410ac0979afa128f0"
+      "sha256": "178763200094ef604880d0c9567cc019cb0c044c54dbb9dc03b2002b7af16a5e"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1456,8 +1456,12 @@
       "sha256": "859f01743ba5a2f6255df6f972a2835efb35d243e3b12abab243462f6b5a25fd"
     },
     {
+      "path": "scripts/lib/herdr-queue-chief-home.test.mjs",
+      "sha256": "68b886f3790318627746b2658899fa8be805c3ed2261cc115d24bb043f153735"
+    },
+    {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
-      "sha256": "9b4167f421f02930ba981a0a621c61b2b16920ab8c97843fb6c2e1ddb2f86b84"
+      "sha256": "cf1a9823cf34bafa6f5a261d2cf53f575d8051c5db486dab0241d3279a6670c0"
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
@@ -1465,7 +1469,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "b04745b0a4da419a206da3040d7cd94e32487d065b5a1b82886a17cb96bf4b34"
+      "sha256": "a9d54f372e3a924809011102f266b44d83b24b3664cc4c849b0eeb99af78b3fa"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
@@ -1957,11 +1961,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "0d34db18d58711a4f78bed7cfd3aef62ac320c7e13d1d4d02d880a348a6e1ae7"
+      "sha256": "8a4b3ce035bc93e43ca7a250aad82535eea90abad44b23324d185473971fa800"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "e8ed04dcf3b113d9258ac17bd53259fafea5cd2050f81f34707946fcbb1ab323"
+      "sha256": "c3fe7e82832fae0d712ea3a8ed435d2a8b98fa5b842ced8d5a9354f01f3e3d32"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",

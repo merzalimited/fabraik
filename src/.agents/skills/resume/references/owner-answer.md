@@ -202,20 +202,22 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
   says, parking the card or the smallest design that meets the card.
 
 **Turning delegation on and off.** Only the owner's own message turns it on, and the Coordinator runs the command with
-`--home "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"` as the other queue commands take it. A job never turns it on: the
-guard refuses a Herdr job's plain attempt with `a Herdr job never turns on Chief delegation: the owner does`.
+`--home "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"`. That is `<dir>` below: the Herdr app config directory, never a
+Fabraik Home repository checkout. Every `delegate` command and Chief's `answer-menu` refuse a home inside a Git checkout
+or without an installed queue panel. A job never turns it on: the guard refuses a Herdr job's plain attempt with
+`a Herdr job never turns on Chief delegation: the owner does`.
 
 - `node .agents/herdr/fabraik-queue/queue.mjs delegate on <terminal> <until> --home <dir>` opens a window bound to the
   Chief process running in `<terminal>`, which must be live with a runtime running, not a shell. `<until>` is ISO 8601
   with an offset, in the future and at most 24 hours ahead. It prints `{"on":true,"window":<id>,"chief":...,"until":...}`.
   A window already open is closed first. Off Linux it refuses with `Chief delegation needs Linux, where the Chief process
-  can be proved; delegation stays off`, and every question stays with the owner as without it.
+  can be proved; delegation stays off`.
 - `delegate off` closes the window at once and prints `{"on":false,"window":<id>,"closedAt":<iso>}`. `delegate status`
-  prints `{"on":true,...}`, or `{"on":false,"why":...}` where it was never turned on, was turned off, has expired or its
-  record cannot be read; every such case is off.
-- On the owner's message turning it on, where a window was already open, the Coordinator first gives him the command for
-  the id its alarm noted, as **The digest** says. It then notes the new window id beside
-  `until` in its earliest-deadline alarm. On his message turning it off it gives him the command, as **The digest** says.
+  prints `{"on":true,...}`, or `{"on":false,"why":...}` where it was never turned on, was turned off or has expired.
+- Exit 1 from `on`, `off` or `status` never proves a window closed: the Coordinator reports the refusal to the owner.
+  After a refused `off` it forwards nothing until a later `off` or `on` succeeds.
+- Once `on` has replaced a window already open, the Coordinator first gives the owner the command for the id its alarm
+  noted, as **The digest** says. It then notes the new window id beside `until` in its earliest-deadline alarm.
 
 **Forwarding.** Nothing polls and no code forwards. On each wake the Coordinator already takes, while `delegate status`
 prints `"on":true`, it forwards each waiting Class-B ask. Those wakes are native notes, watcher `blocked` notices, the
@@ -229,10 +231,8 @@ that waits on an ask:
 2. Send `hc send <chief> "Delegated checkpoint: terminal <t> ask <askId>, card #<N>, <checkpoint>."`, once for each
    (window, askId) pair. It keeps the pairs it has sent.
 
-A wake skipped while the Coordinator was blocked is not lost. A Codex job at `t1` asks a `B extra pass` while the
-Coordinator waits on an owner question, so the wake never arrives. After the owner answers, the reconciliation reads
-`t1`'s ask, `delegate check t1` prints it, and the Coordinator forwards it then. An ask still waiting when a window
-closes and another opens is a new pair: it is forwarded once in each window, never twice in one.
+A wake skipped while the Coordinator waits on an owner question is not lost: the reconciliation after the answer checks
+and forwards the ask. An ask still waiting when another window opens is a new pair.
 
 **The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one, as the owner's
 morning ledger of Chief's answers. Its header is `Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]:
@@ -257,9 +257,10 @@ the answer, never the merge, and is one of:
 - `not delivered`: no job took it;
 - `delivery unknown`: the ask's folder cannot be read.
 
-An invalid audit line fails the command with exit 1 and prints nothing. At the earliest-deadline alarm for `until`, or on
-`delegate off`, the Coordinator tells the owner the window ended and gives him this command for his own terminal, with
-absolute paths and the id the alarm noted or `off` printed, never the newest window:
+An invalid audit line fails the command with exit 1 and prints nothing. At the earliest-deadline alarm for `until` the
+Coordinator runs `delegate status`, and on the owner's message turning it off, `delegate off`. Only once that prints
+`"on":false` does it tell him the window ended and give him this command for his own terminal, with absolute paths and
+the id the alarm noted or `off` printed, never the newest window:
 `node <root>/.agents/herdr/fabraik-queue/queue.mjs delegate digest <window> --home <dir>`. It never runs it, or reads
 or posts its output, which may hold a credential no check knows.
 

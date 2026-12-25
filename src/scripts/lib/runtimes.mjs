@@ -106,6 +106,7 @@ const HERDR_PATHS = [
   'scripts/lib/owner-queue.test.mjs',
   'scripts/lib/herdr-queue-approvals.test.mjs',
   'scripts/lib/herdr-queue-board.test.mjs',
+  'scripts/lib/herdr-queue-chief-home.test.mjs',
   'scripts/lib/herdr-queue-chief.test.mjs',
   'scripts/lib/herdr-queue-decisions.test.mjs',
   'scripts/lib/herdr-queue-fixtures.mjs',
