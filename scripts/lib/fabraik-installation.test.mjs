@@ -389,6 +389,29 @@ test('check judges a documentation format page wherever the page exists', async 
   assert.doesNotMatch(seen.blanks, /factory-settings|could not be judged/);
 });
 
+// new behaviour: the oracle is the card's words: the page is optional, and one left as the starter is reported.
+test('check passes without a threat model and reports one that still holds the starter marker', async (t) => {
+  const { runCheck } = await import('./fabraik-check.mjs');
+  const { target, put, fixture } = installation(t);
+  // The same run as the format-page test above, kept local so that test stays as it is.
+  const run = async () => {
+    const lines = [];
+    const status = await runCheck({ target, exec: checkTransport(fixture, [[fixture.metadata]]), log: (line) => lines.push(line) });
+    return { status, blanks: lines.filter((line) => line.startsWith('blanks:')).join('\n') };
+  };
+  let seen = await run();
+  assert.equal(seen.status, 0, seen.blanks);
+  assert.match(seen.blanks, /^blanks: healthy/);
+  put('docs/THREAT-MODEL.md', `# Threat model\n${STARTER_MARKER}\n`);
+  seen = await run();
+  assert.equal(seen.status, 1, seen.blanks);
+  assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" is still a blank starter/);
+  put('docs/THREAT-MODEL.md', '# Completed customer document\n');
+  seen = await run();
+  assert.equal(seen.status, 0, seen.blanks);
+  assert.match(seen.blanks, /^blanks: healthy/);
+});
+
 test('check never reports unavailable release lag as zero', async (t) => {
   const { runCheck } = await import('./fabraik-check.mjs');
   const { target, put, fixture, receipt } = installation(t);

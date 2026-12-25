@@ -1083,7 +1083,7 @@ test('init turns the hooks on, leaves a hooks path that is already right, and re
 });
 
 test('preflight refuses a path whose parent folder is a link or a file, and plans no write beneath it', (t) => {
-  const beneath = ['docs/AI-WORKFLOW.md', 'docs/ARCHITECTURE.md', 'docs/CODING-STANDARDS.md', 'docs/DESIGN-SYSTEM.md', 'docs/DIAGRAMS.md', 'docs/ISSUE-TRACKER.md', 'docs/README.md', 'docs/TESTING-STRATEGY.md', 'docs/TOURS.md'];
+  const beneath = ['docs/AI-WORKFLOW.md', 'docs/ARCHITECTURE.md', 'docs/CODING-STANDARDS.md', 'docs/DESIGN-SYSTEM.md', 'docs/DIAGRAMS.md', 'docs/ISSUE-TRACKER.md', 'docs/README.md', 'docs/TESTING-STRATEGY.md', 'docs/THREAT-MODEL.md', 'docs/TOURS.md'];
   const judge = (fx, what) => {
     const { refusals, state } = check(fx, answersFor());
     assert.deepEqual(refusals.map((refusal) => refusal.slice(0, refusal.indexOf(':'))).sort(), beneath, what);
@@ -1659,6 +1659,94 @@ const PACK_TRIGGERS = {
   python: 'writing or changing Python',
 };
 const packRow = (name) => `| [packs/${name}.md](packs/${name}.md) | instruction | Read before ${PACK_TRIGGERS[name]}. |`;
+
+const THREAT_MODEL = 'docs/THREAT-MODEL.md';
+// The body of each `## ` section of a page, by heading.
+const sectionsOf = (page) => Object.fromEntries(page.split(/^## /m).slice(1).map((part) => [part.slice(0, part.indexOf('\n')), part.slice(part.indexOf('\n') + 1)]));
+const proposalsOf = (section) => section.split('\n').filter((line) => line.startsWith('- Starter: '));
+const tableLinesOf = (section) => section.split('\n').filter((line) => line.startsWith('|'));
+
+// new behaviour: the oracle is the card's words: proposed defaults that follow the repository's selected packs.
+test('init writes a threat model starter whose proposed defaults follow the selected packs', async (t) => {
+  // An older answers file, with no packs and no threat model key, still installs.
+  const older = fixture(t);
+  const { code, lines } = await command(older, answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.ok(existsSync(join(older.target, THREAT_MODEL)), `${THREAT_MODEL} is written`);
+  const base = read(older.target, THREAT_MODEL);
+  assert.equal(read(older.target, 'docs/README.md').split('\n').filter((line) => line.startsWith('| [THREAT-MODEL.md](THREAT-MODEL.md) | instruction |')).length, 1, 'one index row');
+
+  const fx = packFixture(t);
+  const planned = (packs, changes = {}) => {
+    const written = plan(fx, answersFor({ ...changes, packs })).writes.find(({ path }) => path === THREAT_MODEL);
+    assert.ok(written, `${THREAT_MODEL} is planned for ${packs.join(', ')}`);
+    return String(written.data);
+  };
+  const proposals = (page, heading) => proposalsOf(sectionsOf(page)[heading] ?? '');
+  const matching = (page, heading, ...patterns) => proposals(page, heading).filter((line) => patterns.every((pattern) => pattern.test(line)));
+
+  assert.equal(planned(['typescript', 'python']), base, 'the language packs add no default');
+  assert.doesNotMatch(base, /workstation|untrusted client|tenant|webhook/i);
+  assert.equal(proposals(base, 'Non-goals').length, 1);
+  assert.equal(matching(base, 'Non-goals', /none proposed/i).length, 1);
+
+  const local = planned(['cli-infra']);
+  assert.equal(matching(local, 'Who is trusted', /one developer/i, /workstation/i).length, 1);
+  assert.equal(proposals(local, 'Non-goals').length, 2);
+  const limits = [/no credential/i, /workstation with one developer/i];
+  assert.equal(matching(local, 'Non-goals', /scratch/i, /never covers a server, a deployed service or customer data/i, ...limits).length, 1);
+  assert.equal(matching(local, 'Non-goals', /diagnostics/i, ...limits).length, 1);
+  assert.doesNotMatch(local, /untrusted client|tenant|webhook/i);
+
+  const service = planned(['api-data']);
+  assert.equal(planned(['ui-web'], WEB), service, 'either service pack gives the same page');
+  assert.equal(matching(service, 'Realistic attackers and mistakes', /untrusted client/i, /server checks/i).length, 1);
+  assert.equal(matching(service, 'Realistic attackers and mistakes', /tenant/i, /separate data/i).length, 1);
+  assert.equal(matching(service, 'Realistic attackers and mistakes', /webhook/i, /verifies the sender/i, /once/i).length, 1);
+  assert.equal(matching(service, 'What must stay protected', /customer data/i, /tenants/i).length, 1);
+  assert.doesNotMatch(service, /workstation/i);
+
+  const both = planned(['cli-infra', 'api-data']);
+  assert.equal(planned(['api-data', 'cli-infra']), both, 'the order of the answers changes nothing');
+  const held = both.split('\n');
+  for (const line of [local, service].flatMap((page) => proposalsOf(page))) {
+    if (!/none proposed/i.test(line)) assert.ok(held.includes(line), line);
+  }
+
+  const risks = tableLinesOf(sectionsOf(base)['Accepted risks'] ?? '');
+  assert.equal(risks.length, 2, 'a header and a separator, no risk');
+  for (const page of [local, service, both]) assert.deepEqual(tableLinesOf(sectionsOf(page)['Accepted risks'] ?? ''), risks);
+});
+
+// new behaviour: the oracle is the card's words: a proposed default is never an authority until the owner confirms it.
+test('ANTI-REGRESSION: a fresh install proposes its threat model without making it an authority', async (t) => {
+  const fx = packFixture(t);
+  await install(fx, answersFor({ packs: ['cli-infra', 'api-data'] }));
+  assert.ok(existsSync(join(fx.target, THREAT_MODEL)), `${THREAT_MODEL} is written`);
+  const page = read(fx.target, THREAT_MODEL);
+  assert.ok(page.split('\n').includes(STARTER_MARKER), 'the page is a starter');
+  assert.doesNotMatch(read(fx.target, 'AGENTS.md'), /THREAT-MODEL/, 'the manual links no threat model');
+  const entries = page.split('\n').filter((line) => line.startsWith('- '));
+  assert.ok(entries.length > 0, 'the page proposes entries');
+  assert.deepEqual(entries.filter((line) => !line.startsWith('- Starter: ')), [], 'every entry is a proposal');
+  const risks = tableLinesOf(sectionsOf(page)['Accepted risks'] ?? '');
+  assert.equal(risks.length, 2, 'a header and a separator, no accepted risk');
+  assert.match(risks[1], /^\|(\s*:?-+:?\s*\|)+$/);
+});
+
+// new behaviour: the oracle is the customer's own bytes.
+test('init keeps an existing threat model and document index byte for byte', async (t) => {
+  const fx = fixture(t);
+  const model = '# Our threat model\n\nWe trust the two of us.\n';
+  const index = '# Our documents\n\nThe threat model.\n';
+  write(fx.target, THREAT_MODEL, model);
+  write(fx.target, 'docs/README.md', index);
+  const { code, lines } = await command(fx, answersFor(), [projectReply(BOARD.project)]);
+  assert.equal(code, 0, JSON.stringify(lines));
+  assert.deepEqual(readFileSync(join(fx.target, THREAT_MODEL)), Buffer.from(model), 'the threat model is unchanged');
+  assert.deepEqual(readFileSync(join(fx.target, 'docs/README.md')), Buffer.from(index), 'the document index is unchanged');
+  assert.ok(lines.includes(`${THREAT_MODEL}: kept, it is your own file.`), JSON.stringify(lines));
+});
 
 // new behaviour: the oracle is the plan's selection rule and index rows, and the bytes of the real templates.
 test('init writes only the packs the answers select, each byte-equal to its template and named by one index row, and a repository answered without a web interface or TypeScript receives no ui-web or typescript bytes and no TypeScript guidance', async (t) => {
@@ -3284,7 +3372,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
     'Have each runtime trust the hooks.',
     'Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
   ];
-  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.';
+  const FILL = 'Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md, docs/THREAT-MODEL.md.';
   const THEIR_CHECK = 'Mark the pull request ready and look for a check named `test` from your own workflow; if none is reported, add a job named `test` to it before any ruleset requires `test`.';
   const LINT = 'Run `npm run lint`, and if it reports files this install wrote, leave those folders out of what your lint reads.';
   const numbered = (steps) => steps.map((step, at) => `${at + 1}. ${step}`);
@@ -3307,7 +3395,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
     '5. Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.',
     '6. Have each runtime trust the hooks.',
     '7. Create any missing GitHub issue-kind labels named by `KIND_LABELS` in `scripts/lib/board-config.mjs`.',
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.',
+    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, GLOSSARY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md, docs/THREAT-MODEL.md.',
   ]);
 
   assert.deepEqual(
@@ -3350,7 +3438,7 @@ test('the next steps follow what was kept: a kept workflow file changes the step
   // repository already holds with its own text, is not named as one to fill.
   assert.equal(
     (await stepsOf((fx) => write(fx.target, 'GLOSSARY.md', '# Our words\n'))).at(-1),
-    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md.',
+    '8. Fill the starter pages: AGENTS.md, .agents/REPOSITORY.md, docs/ISSUE-TRACKER.md, docs/CODING-STANDARDS.md, docs/TESTING-STRATEGY.md, docs/ARCHITECTURE.md, docs/TOURS.md, docs/DIAGRAMS.md, docs/THREAT-MODEL.md.',
   );
 });
 
@@ -3359,7 +3447,7 @@ test('the next steps name exactly the starter pages check reports blank after th
   const RULESETS = 'Only then set up the two branch rulesets and require `test`, as the `shared-files` skill says under "What a repository needs".';
   const AUTO_MERGE = 'Turn on the repository\'s "Allow auto-merge" setting, for example with `gh repo edit --enable-auto-merge` run from the repository root: delivery queues GitHub auto-merge, which GitHub refuses while the setting is off.';
   const SEVEN = ['AGENTS.md', '.agents/REPOSITORY.md', 'GLOSSARY.md', 'docs/ISSUE-TRACKER.md', 'docs/CODING-STANDARDS.md', 'docs/TESTING-STRATEGY.md', 'docs/DESIGN-SYSTEM.md'];
-  const FORMAT_PAGES = ['docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md'];
+  const FORMAT_PAGES = ['docs/ARCHITECTURE.md', 'docs/TOURS.md', 'docs/DIAGRAMS.md', 'docs/THREAT-MODEL.md'];
   const INTERFACE = { userInterface: true, webInterface: true, designSystem: 'starter' };
   const filled = (lines) => lines.filter((line) => /^\d+\. Fill the starter pages: /.test(line)).map((line) => line.replace(/^\d+\. Fill the starter pages: /, '').replace(/\.$/, '').split(', '));
   // The paths check reports blank, read from its own lines for the installed target.

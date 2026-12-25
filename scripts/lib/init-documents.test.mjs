@@ -91,9 +91,9 @@ test('a starter page holds the marker line, and the index, the pointer page and 
   const hasMarker = (page) => page.split('\n').includes(STARTER_MARKER);
   const starters = [manualTail(), starterProfile(WEB), starterGlossary(), starterCodingStandards(), starterTestingStrategy(), starterDesignSystem(), starterTracker(BOARD), starterArchitecture(), starterTours(), starterDiagrams()];
   for (const page of starters) assert.ok(hasMarker(page), `a starter holds the marker line: ${page.split('\n')[0]}`);
-  const sectionOf = { 'docs/ARCHITECTURE.md': '## Parts and interfaces', 'docs/TOURS.md': '## First tour', 'docs/DIAGRAMS.md': '## System context' };
+  const sectionOf = { 'docs/ARCHITECTURE.md': '## Parts and interfaces', 'docs/TOURS.md': '## First tour', 'docs/DIAGRAMS.md': '## System context', 'docs/THREAT-MODEL.md': '## Accepted risks' };
   assert.deepEqual(FORMAT_DOCUMENTS.map(({ path }) => path), Object.keys(sectionOf));
-  for (const { path, starter } of FORMAT_DOCUMENTS) assert.ok(starter().split('\n').includes(sectionOf[path]), `${path} is paired with its own starter`);
+  for (const { path, starter } of FORMAT_DOCUMENTS) assert.ok(/** @type {(answers: typeof WEB) => string} */ (starter)(WEB).split('\n').includes(sectionOf[path]), `${path} is paired with its own starter`);
   const settled = [starterIndex(WEB), starterIndex(NO_INTERFACE), pointerPage('Coding standards', 'docs/CODING-STANDARDS.md', 'docs/standards.md'), noInterfacePage()];
   for (const page of settled) assert.ok(!hasMarker(page), `a settled page holds no marker line: ${page.split('\n')[0]}`);
 });
