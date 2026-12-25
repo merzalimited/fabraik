@@ -1424,7 +1424,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "2a55a85c85e7deca1de65377d2daec924b5fac7f23dbe0542ab6f5c7de6b8160",
+      "sha256": "21d19786e3115f128380ed3c5a358ec6df0cc5a99bf40a9acf36de62ad5b93ea",
       "executable": true
     },
     {
@@ -1513,11 +1513,11 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "503b22adba10e1c13bb4504fb8d198038e6d39b1d448ba4a046beb7e919d1602"
+      "sha256": "42ffd43b28a8f931391604395e9505199add1c172ac6f21ced41da2a693d517a"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "ff3e9ac27b2b8ca06f2360c47759bda0922eddc8370dffe4cb743e795ec5f621"
+      "sha256": "79eb991f70df54859f50996b4b91f336284ebdbfe0c541c57013ba38439661b6"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1637,11 +1637,11 @@
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
-      "sha256": "e0809ae5d9f0764ab854d5f897521f58134308530d0bb4d7b3e3b7d174defd27"
+      "sha256": "f0d66e9a053e28d0a8ca5f460a66aa124605b64d3f18d7abc0b9c2788245dfe4"
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "eb462b67838b19c115d00c2727bbc19697fea10b01f6660f903f093f1786a117"
+      "sha256": "42694119233113205b0c9c620f05b98eebf4753f4ba2ed8ff9852bf98c17e466"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
@@ -1657,7 +1657,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "344d256f5ad0b3309d03f99838648a00f27e9e878ed580e4ad89cf620337a69f"
+      "sha256": "bab410c90f303ba7d5e532cb9403e49c9365534c67d09ba8bd4ba6fbeebb855f"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "9b28ef4a523c509185a34bdcecdee065b403c78d95b61a77a5d90197d14fffa4"
+      "sha256": "971bae317ac1bcf574429557201de4af0518b30f29eee39e150417bc43b442bc"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",

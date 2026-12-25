@@ -1186,3 +1186,39 @@ test('check-worker arguments: only the documented order, valid names and a norma
     ...['relative', '/', '/a/../b', '/a/', '/a\nb'].map((home) => words('enrolled', 'worker', home)),
   ]) assert.equal(coordinatorModule.parseWorkerCheck(malformed), undefined, JSON.stringify(malformed));
 });
+
+// new behaviour: card #675, criterion 3. Oracle: the plan's lead file placement, its output line and its unknown cause. Wire proof:
+// three launches of the real command on one fixture.
+test("675 coordinator home: unfinished reads placement from the machine's lead file", (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const listing = (state) => JSON.stringify({ hidden_finished: 0, machines: [{ name: 'worker', state }], terminals: [{ address: 'worker/t21', state: 'live' }] });
+  const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true,
+    hc: { ls: NO_TERMINALS,
+      // The first worker listing shows the worker connected, the second that it needs a login.
+      'ls:--label:fabraik.role=job:--all:--json': [listing('connected'), listing('needs_login')],
+      'get:worker/t21:--json': JSON.stringify({ ...liveRecord({ status: { app: 'claude-code', state: 'working' } }), address: 'worker/t21',
+        labels: { 'fabraik.role': 'job', 'fabraik.space': 'spworker', 'fabraik.card': '5', 'fabraik.repository': 'R_enrolled' } }) },
+    tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
+  // With `enrolled`, the entry records repositoryId R_enrolled.
+  writeHomeList(root, true);
+  const leadFile = join(dirname(root), '.config', 'fabraik', 'lead.json');
+  mkdirSync(dirname(leadFile), { recursive: true });
+  writeFileSync(leadFile, JSON.stringify({ workers: { worker: { cap: 2 } }, placement: { enrolled: 'worker' } }));
+  const outcomes = {};
+  for (const [row, args] of Object.entries({
+    'a live job on the worker': ['unfinished', '--project', 'enrolled', '--login', 'owner'],
+    'a worker needing a login': ['unfinished', '--project', 'enrolled', '--login', 'owner'],
+    'no project': ['unfinished', '--login', 'owner'],
+  })) {
+    const before = calls().length;
+    const ran = run(args, { HC_TERMINAL_ID: 't0' });
+    outcomes[row] = { status: ran.status, stdout: ran.stdout, stderr: ran.stderr,
+      workerListings: calls().slice(before).filter(({ tool, args: made }) => tool === 'hc' && made[0] === 'ls' && made.includes('--all')).length };
+  }
+  assert.deepEqual(outcomes, {
+    'a live job on the worker': { status: 0, stdout: '#5 running: terminal worker/t21\n', stderr: '', workerListings: 1 },
+    'a worker needing a login': { status: 1, stdout: 'Unfinished jobs unknown: worker worker is unknown: Herdr does not show it connected\n',
+      stderr: '', workerListings: 1 },
+    'no project': { status: 0, stdout: 'There is no unfinished job.\n', stderr: '', workerListings: 0 },
+  }, JSON.stringify(outcomes));
+});

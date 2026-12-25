@@ -2320,3 +2320,178 @@ test('ANTI-REGRESSION: unfinished reports a closed draft-only card as unknown wi
   assert.deepEqual(job.lines, ['#13 held: its card is closed, sweep class unknown']);
   assert.deepEqual(classified, []);
 });
+
+// The label that makes a worker's job this project's.
+const OWN_REPOSITORY = { 'fabraik.repository': 'R_enrolled' };
+
+// An unfinished fixture whose card 21 is In progress, with the worker `macbook` connected.
+function placedFixture(rest) {
+  const job = unfinishedFixture([issue(21, { status: 'In progress' })], rest);
+  job.machines.push({ name: 'macbook', state: 'connected' });
+  return job;
+}
+
+// What the command hands listUnfinished for the project `enrolled`, placed on `machine` where one is given.
+const placedOptions = (job, machine) => ({
+  fleet: () => ({ workers: new Map([['macbook', 2]]), placement: new Map(machine === undefined ? [] : [['enrolled', machine]]) }),
+  project: { name: 'enrolled', repositoryId: 'R_enrolled' }, workerReads: { hc: () => job.hc, clock: () => 0 },
+});
+
+// new behaviour: card #675, criterion 2. Oracle: the plan's classification table. The record shapes are built here; no macOS worker
+// record was captured. In process.
+test('ANTI-REGRESSION: 675 unfinished tells a remote Claude job from a kept shell on Linux and macOS', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const done = { app: 'claude-code', state: 'done' };
+  const mac = (argv, status) => ({ argv, pid: 100, status, foreground: { name: '2.1.356', pid: 101, argv: ['claude', '--permission-mode', 'auto'] } });
+  const shell = (program, name, pid) => ({ argv: [program], status: null, foreground: { name, pid } });
+  const running = [0, '#21 running: terminal macbook/t21'];
+  const kept = [0, '#21 continue: terminal macbook/t21 no longer runs its job'];
+  const unshown = [1, 'Unfinished jobs unknown: terminal macbook/t21 on worker macbook cannot be shown running or stopped'];
+  // Each row's changes to the Linux launch form's record, its answer, and further labels. The record's own pid is 1021.
+  /** @type {Record<string, [object, (string | number)[], Record<string, string>?]>} */
+  const rows = {
+    'Linux, the launch form running claude': [{}, running],
+    'macOS, a version-named Claude Code under a shell': [mac(['/bin/zsh', '-lic', 'claude'], done), running],
+    'macOS, a version-named Claude Code under the launch form': [mac(['/usr/bin/env', 'claude'], done), running],
+    'an idle bash': [shell('/usr/bin/bash', 'bash', 1021), kept],
+    'bash running sleep': [shell('/usr/bin/bash', 'sleep', 3021), kept],
+    'an idle zsh': [shell('/bin/zsh', 'zsh', 1021), kept],
+    'zsh running sleep': [shell('/bin/zsh', 'sleep', 3021), kept],
+    'Linux, the launch form with foreground PID 0': [{ foreground: { name: 'claude', pid: 0 } }, unshown],
+    'Linux, the launch form with terminal PID 0': [{ pid: 0 }, unshown],
+    'an idle bash with terminal PID 0': [{ ...shell('/usr/bin/bash', 'bash', 1021), pid: 0 }, unshown],
+    'the launch form running node': [{ foreground: { name: 'node', pid: 1021 } }, unshown],
+    'a shell running node with a claude-code status': [{ argv: ['/usr/bin/bash'], foreground: { name: 'node', pid: 3021 } }, unshown],
+    'a version name without that status': [mac(['/bin/zsh', '-lic', 'claude'], { state: 'done' }), unshown],
+    'a Codex foreground': [{ argv: ['/usr/bin/env', 'codex'], foreground: { name: 'codex', pid: 1021 }, status: { app: 'codex', state: 'working' } },
+      unshown, { 'fabraik.runtime': 'codex' }],
+    'no foreground': [{ foreground: undefined },
+      [1, 'Unfinished jobs unknown: worker macbook is unknown: one of its job records could not be read or is not valid']],
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, [record, [code, line], labels]] of Object.entries(rows)) {
+    const job = placedFixture();
+    job.addJob('macbook/t21', 21, 'claude', 'done', { ...OWN_REPOSITORY, ...labels });
+    Object.assign(job.details['macbook/t21'], record);
+    outcomes[row] = { code: await job.unfinished(placedOptions(job, 'macbook')), lines: job.lines };
+    expected[row] = { code, lines: [line] };
+  }
+  assert.deepEqual(outcomes, expected, JSON.stringify(outcomes));
+});
+
+// new behaviour: card #675, criterion 3. Oracle: the plan's output table. In process.
+test("ANTI-REGRESSION: 675 unfinished lists a placed project's live remote jobs beside local ones", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const held = { details: { 21: ['Needs owner: Pick the panel colours.'] } };
+  const claude = (job, address = 'macbook/t10') => job.addJob(address, 21, 'claude', 'working', OWN_REPOSITORY);
+  const stopped = (kind) => (job) => job.addJob('macbook/t10', 21, 'claude', 'done', { ...OWN_REPOSITORY, 'fabraik.stopped': kind });
+  const kept = (job) => job.addJob('macbook/t10', 21, 'bash', null, OWN_REPOSITORY);
+  // Jobs that are not listed and make nothing unknown, though none has a valid card label: a finished one, another repository's
+  // and one with no repository label, none in this project's space.
+  const skipped = (job) => {
+    const labels = { 'fabraik.space': 'spworker', 'fabraik.card': '04' };
+    job.addJob('macbook/t31', 31, 'claude', 'done', { ...OWN_REPOSITORY, ...labels });
+    Object.assign(job.details['macbook/t31'], { state: 'finished', foreground: null, status: null });
+    Object.assign(job.terminals.at(-1), { state: 'finished' });
+    job.addJob('macbook/t32', 32, 'claude', 'working', { 'fabraik.repository': 'R_other', ...labels });
+    job.addJob('macbook/t33', 33, 'claude', 'working', labels);
+  };
+  /** @type {Record<string, [Record<string, unknown>, (job: ReturnType<typeof jobFixture>) => void, string]>} */
+  const rows = {
+    'a remote Claude job beside jobs that are not listed': [{}, (job) => { claude(job); skipped(job); }, '#21 running: terminal macbook/t10'],
+    'a local running job and two remote ones': [{ branches: [21] },
+      (job) => { job.addJob('t10', 21, 'claude', 'working'); claude(job, 'macbook/t11'); claude(job); },
+      '#21 running: terminal t10, terminal macbook/t10, terminal macbook/t11'],
+    'a labelled stopped job': [{}, stopped('limit'), '#21 stopped: limit, terminal macbook/t10'],
+    'a job stopped at the tracker': [{}, stopped('tracker'), '#21 stopped: tracker, terminal macbook/t10'],
+    'a job stopped by overload': [{}, stopped('overload'), '#21 stopped: overload, terminal macbook/t10'],
+    'a job stopped at its report': [{}, stopped('report'), '#21 stopped: report, terminal macbook/t10'],
+    'a job stopped at a question': [{}, stopped('question'), '#21 stopped: question, terminal macbook/t10'],
+    'a kept shell with no other source': [{}, kept, '#21 continue: terminal macbook/t10 no longer runs its job'],
+    'a kept shell and a local branch': [{ branches: [21] }, kept, '#21 continue: branch job/21, terminal macbook/t10 no longer runs its job'],
+    'a held card with a kept shell': [held, kept, '#21 held: its card has a Needs owner: comment, terminal macbook/t10 no longer runs its job'],
+    'a held card with a stopped job': [held, stopped('limit'), '#21 held: its card has a Needs owner: comment, terminal macbook/t10 stopped: limit'],
+    "another worker's kept shell in this project's space": [{ branches: [21] }, (job) => {
+      job.addJob('peer/t12', 21, 'bash', null, OWN_REPOSITORY);
+      job.details['peer/t12'].foreground = { name: 'sleep', pid: 3012 };
+    }, '#21 continue: branch job/21'],
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, [rest, arrange, line]] of Object.entries(rows)) {
+    const job = placedFixture(rest);
+    arrange(job);
+    outcomes[row] = { code: await job.unfinished(placedOptions(job, 'macbook')), lines: job.lines };
+    expected[row] = { code: 0, lines: [line] };
+  }
+  assert.deepEqual(outcomes, expected, JSON.stringify(outcomes));
+});
+
+// new behaviour: card #675, criterion 3. Oracle: the plan's fail-closed causes, in its own words for a worker. Nothing is
+// unfinished on this machine, and no tracker read precedes the worker's. In process.
+test('ANTI-REGRESSION: 675 unfinished is unknown whenever the placed worker cannot be read', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const SECRET = { code: 1, stdout: '', stderr: 'sk-SECRET timed out after 5 ms' };
+  const listingAnswers = (job, listing) => ({ workerReads: { clock: () => 0, hc: () => (args) => (args[0] === 'ls' ? listing() : job.hc(args)) } });
+  const unknown = 'worker macbook is unknown: ';
+  /** @type {Record<string, [(job: ReturnType<typeof jobFixture>) => object | void, string]>} */
+  const rows = {
+    'a disconnected worker': [(job) => { job.machines[0].state = 'needs_login'; }, `${unknown}Herdr does not show it connected`],
+    'a worker with no machine row': [(job) => { job.machines.length = 0; }, `${unknown}Herdr does not list that machine exactly once`],
+    'a failed listing': [(job) => listingAnswers(job, async () => SECRET), `${unknown}Herdr could not list its jobs`],
+    'a failed record': [(job) => { job.replies['macbook/t21'] = SECRET; }, `${unknown}one of its job records could not be read or is not valid`],
+    'a listing that ran out of time': [(job) => listingAnswers(job, async () => {
+      throw new Error('hc ls --label fabraik.role=job --all --json timed out after 2000 ms');
+    }), `${unknown}it did not answer in time`],
+    'a project with no repository ID': [() => ({ project: { name: 'enrolled' } }),
+      'project enrolled records no repository ID, so its jobs on worker macbook cannot be told apart'],
+    'a bad card label': [(job) => { job.details['macbook/t21'].labels['fabraik.card'] = '04'; },
+      'terminal macbook/t21 on worker macbook has no valid card label'],
+    'a stopped label of no supported kind': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = 'skSECRET';
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'an empty stopped label': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = '';
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'a false stopped label': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = false;
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'a null stopped label': [(job) => {
+      job.details['macbook/t21'].labels['fabraik.stopped'] = null;
+      job.details['macbook/t21'].status.state = 'done';
+    }, 'terminal macbook/t21 on worker macbook cannot be shown running or stopped'],
+    'a lead file that cannot be read': [() => ({ fleet: () => { throw new Error('lead.json is not JSON'); } }), 'lead.json is not JSON'],
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, [arrange, cause]] of Object.entries(rows)) {
+    const job = placedFixture();
+    job.addJob('macbook/t21', 21, 'claude', 'working', OWN_REPOSITORY);
+    const changed = arrange(job);
+    outcomes[row] = { code: await job.unfinished({ ...placedOptions(job, 'macbook'), ...changed }), lines: job.lines, tracker: job.tracker.log.gh };
+    expected[row] = { code: 1, lines: [`Unfinished jobs unknown: ${cause}`], tracker: [] };
+  }
+  assert.deepEqual(outcomes, expected, JSON.stringify(outcomes));
+});
+
+// new behaviour: card #675, criterion 3. Oracle: the plan's rule that only a project placed on a worker reads one. The control on
+// `macbook` shows the count finds a worker listing. In process.
+test('675 unfinished makes no worker read for a project that is not placed', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const run = async (options) => {
+    const job = placedFixture({ branches: [21] });
+    job.addJob('t10', 21, 'claude', 'working');
+    return { code: await job.unfinished(options(job)), lines: job.lines, calls: job.calls };
+  };
+  const unplaced = await run(() => ({}));
+  const listings = ({ calls }) => calls.filter((args) => args.join(' ') === 'ls --label fabraik.role=job --all --json').length;
+  assert.deepEqual([unplaced.code, unplaced.lines, listings(unplaced)], [0, ['#21 running: terminal t10'], 0]);
+  assert.deepEqual(await run((job) => placedOptions(job)), unplaced, 'no placement');
+  assert.deepEqual(await run((job) => placedOptions(job, 'local')), unplaced, 'placed on this machine');
+  const placed = await run((job) => placedOptions(job, 'macbook'));
+  assert.equal(listings(placed), 1, `a project placed on a worker: ${JSON.stringify(placed)}`);
+});

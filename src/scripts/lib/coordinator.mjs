@@ -13,7 +13,7 @@ import { userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { classifyTerminal, herdrCommand, hiddenCause, isLive, jobTerminalListing, jobTerminals, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
+import { classifyTerminal, herdrCommand, hiddenCause, isHerdrTimeout, isLive, jobTerminalListing, jobTerminals, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
 import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
@@ -876,7 +876,7 @@ const FORWARD_QUIET_MS = FORWARD_QUIET_MINUTES * 60_000;
 const forwardDelay = (ms, signal) => delay(ms, undefined, { signal });
 
 /** @typedef {{ address: string, generation: number, parent: string, card: string, state: 'live' | 'finished',
- *   status: string | null, turn: number, coveredTurn: number, keep: boolean, lost: boolean, quietSince?: number, message?: string }} WatchedJob */
+ *   status: string | null, turn: number, coveredTurn: number, keep: boolean, lost: boolean, quietSince?: number, message?: string, announcedTurn?: number }} WatchedJob */
 // quietSince: undefined opens the quiet window at the next heartbeat, a finite value is when it opened, Infinity means this
 // window's notice was sent. A status event counts as activity even when the state is unchanged: Herdr sends one when the
 // status message or a background record changes, as a healthy long turn does. The message is kept only to see whether a
@@ -889,11 +889,15 @@ function forwardLocalAddress(address) {
   if (typeof address === 'string') {
     if (LOCAL_HERDR_TERMINAL.test(address)) return true;
     const [machine, terminal, ...extra] = address.split('/');
-    if (extra.length === 0 && /^[a-z0-9][a-z0-9._-]{0,31}$/.test(machine)
+    if (extra.length === 0 && MACHINE.test(machine)
         && !LOCAL_HERDR_TERMINAL.test(machine) && LOCAL_HERDR_TERMINAL.test(terminal)) return false;
   }
   throw malformedForward('address');
 }
+
+// Whether the watch covers terminal `address`. Herdr shows a bare parent only for this machine's own child, so a remote terminal
+// with any other parent is foreign, and none of its other fields is read.
+const forwardAdmits = (address, parent) => forwardLocalAddress(address) || (typeof parent === 'string' && LOCAL_HERDR_TERMINAL.test(parent));
 
 const forwardScope = (labels, space) => labels?.['fabraik.role'] === 'job' && labels['fabraik.space'] === space;
 
@@ -951,7 +955,7 @@ function forwardSnapshot(snapshot, space) {
   const jobs = new Map();
   for (const record of snapshot.terminals) {
     const address = record?.address;
-    if (!forwardLocalAddress(address)) continue;
+    if (!forwardAdmits(address, record?.parent)) continue;
     if (jobs.has(address)) throw new Error(`duplicate address for ${address}.`);
     jobs.set(address, watchedJob(record, address, space));
   }
@@ -987,7 +991,8 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
     return;
   }
   if (!job || job.state === 'finished') return;
-  const inherited = job.parent !== coordinator;
+  const remote = remoteMachine(address) !== undefined;
+  const inherited = remote || job.parent !== coordinator;
   switch (type) {
     case 'keep':
       if (typeof data?.keep !== 'boolean') throw malformedForward('keep', address);
@@ -1007,6 +1012,7 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
       const before = job.status;
       job.quietSince = undefined;
       job.message = data.status?.msg;
+      if (status === 'working') job.announcedTurn = undefined;
       if (status === before) return;
       job.status = status;
       if (status === 'done' || (inherited && (status === 'blocked' || status === 'error'))) {
@@ -1023,7 +1029,9 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
       if (turn <= job.turn) return;
       job.turn = turn;
       job.quietSince = undefined;
-      if (state === 'idle' || state === 'done') return coverForwardTurn(job, state, turn);
+      if (turn === job.announcedTurn) job.coveredTurn = turn;
+      // A remote blocked or error turn is still uncovered only where a gap hid its status event.
+      if (state === 'idle' || state === 'done' || (remote && (state === 'blocked' || state === 'error'))) return coverForwardTurn(job, state, turn);
     }
   }
 }
@@ -1031,20 +1039,23 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
 // Refreshes can prove a transition only for the same native generation.
 /** @param {WatchedJob} before @param {WatchedJob} after */
 function refreshedForwardFact(before, after, coordinator) {
-  const inherited = before.parent !== coordinator;
+  const remote = remoteMachine(after.address) !== undefined;
+  const inherited = remote || before.parent !== coordinator;
   if (after.state === 'finished') return inherited ? 'finished' : undefined;
   after.coveredTurn = before.coveredTurn;
   if (after.turn === before.turn && after.status === before.status && after.message === before.message) after.quietSince = before.quietSince;
   if (after.keep && after.lost && !before.lost) return 'lost';
+  // Herdr mirrors a remote status before its turn, so a stop that left working at the same turn still has that increment to come.
+  const stopTurn = after.turn + Number(remote && before.status === 'working' && after.turn === before.turn);
   if (after.status === 'blocked' || after.status === 'error') {
     if (!inherited) return;
     const changedStatus = after.status !== before.status;
     if (!changedStatus && after.turn <= before.turn) return;
-    const fact = coverForwardTurn(after, after.status, after.turn);
+    const fact = coverForwardTurn(after, after.status, stopTurn);
     return changedStatus ? after.status : fact;
   }
   if (after.turn < before.turn || (after.turn === before.turn && after.status === before.status)) return;
-  if (after.status === 'done') return coverForwardTurn(after, after.status, after.turn);
+  if (after.status === 'done') return coverForwardTurn(after, after.status, stopTurn);
   if (after.turn === before.turn) return;
   if (after.status === 'idle') return coverForwardTurn(after, after.status, after.turn);
   if (after.status === null || after.status === 'working') return coverForwardTurn(after, 'outcome unavailable', after.turn);
@@ -1108,6 +1119,9 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
   let hasSnapshot = false;
   /** @type {Map<string, WatchedJob>} */
   let jobs = new Map();
+  // The live remote jobs that left the watch, so one that returns after a dropped link repeats no stop.
+  /** @type {Map<string, WatchedJob>} */
+  const vanished = new Map();
   /** @param {WatchedJob} job */
   function enqueue({ address, card, generation }, stop, fact) {
     if (!fact || failed) return;
@@ -1122,6 +1136,31 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
     delivery ??= deliver();
   }
 
+  /** @param {string} address @param {WatchedJob | undefined} before @param {WatchedJob | undefined} after @param {number} stop */
+  function reconcileRemote(address, before, after, stop) {
+    const known = before ?? vanished.get(address);
+    vanished.delete(address);
+    if (known && after?.generation === known.generation) {
+      if (known.state !== 'live') return;
+      const fact = refreshedForwardFact(known, after, coordinator);
+      // Herdr mirrors a status before its turn, so the next turn event belongs to a stop a refresh announced.
+      if (fact === after.status) after.announcedTurn = after.turn + 1;
+      enqueue(after, stop, fact);
+      return;
+    }
+    if (before?.state === 'live') enqueue(before, stop, 'outcome unavailable');
+    if (!after) {
+      if (known?.state === 'live') vanished.set(address, known);
+      return;
+    }
+    if (after.state !== 'live') return;
+    if (after.status === 'blocked' || after.status === 'error' || after.status === 'done' || (after.status === 'idle' && after.turn > 0)) {
+      after.coveredTurn = after.turn;
+      after.announcedTurn = after.turn + 1;
+      enqueue(after, stop, after.status);
+    }
+  }
+
   function refresh(snapshot) {
     const refreshed = forwardSnapshot(snapshot, space);
     if (!hasSnapshot) {
@@ -1130,17 +1169,20 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
       return;
     }
     for (const [address, before] of jobs) {
-      if (before.state === 'finished') continue;
+      if (remoteMachine(address) !== undefined || before.state === 'finished') continue;
       const after = refreshed.get(address);
       if (!after || after.generation !== before.generation) enqueue(before, snapshot.seq, 'outcome unavailable');
       else enqueue(after, snapshot.seq, refreshedForwardFact(before, after, coordinator));
     }
     for (const after of refreshed.values()) {
-      if (after.state !== 'live' || after.parent !== coordinator || jobs.get(after.address)?.generation === after.generation) continue;
+      if (remoteMachine(after.address) !== undefined || after.state !== 'live' || after.parent !== coordinator || jobs.get(after.address)?.generation === after.generation) continue;
       if (after.status === 'done' || (after.status === 'idle' && after.turn > 0)) {
         after.coveredTurn = after.turn;
         enqueue(after, snapshot.seq, after.status);
       }
+    }
+    for (const address of new Set([...jobs.keys(), ...refreshed.keys()])) {
+      if (remoteMachine(address) !== undefined) reconcileRemote(address, jobs.get(address), refreshed.get(address), snapshot.seq);
     }
     jobs = refreshed;
   }
@@ -1176,9 +1218,19 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
       if (!Number.isSafeInteger(seq) || seq < 0) throw malformedForward('sequence');
       if (method !== 'heartbeat' && seq > floor) {
         if (method === 'missed') refresh(params);
-        else if (FORWARD_EVENTS.has(type) && forwardLocalAddress(address)) {
-          const fact = observeForwardEvent(jobs, type, address, data, coordinator, space);
-          if (fact) enqueue(/** @type {WatchedJob} */ (jobs.get(address)), seq, fact);
+        else if (FORWARD_EVENTS.has(type)) {
+          const before = jobs.get(address);
+          const record = type === 'labels' ? data?.record : data;
+          const carriesRecord = type === 'created' || type === 'restarted' || (type === 'labels' && record !== undefined);
+          const admitted = forwardAdmits(address, carriesRecord ? record?.parent : undefined);
+          if (carriesRecord && !admitted) jobs.delete(address);
+          else if (before || admitted) {
+            const fact = observeForwardEvent(jobs, type, address, data, coordinator, space);
+            if (fact) enqueue(/** @type {WatchedJob} */ (jobs.get(address)), seq, fact);
+          }
+          if (remoteMachine(address) !== undefined && (carriesRecord || type === 'removed')) {
+            reconcileRemote(address, before, jobs.get(address), seq);
+          }
         }
         floor = seq;
       }
@@ -1316,8 +1368,8 @@ async function observeForwarder({ candidate, parent, space, now, delay: wait, re
 async function forwardUnavailable(hc, space, cause, print) {
   const terminals = await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`]);
   let live = false;
-  for (const { address, state } of terminals) {
-    if (!forwardLocalAddress(address)) continue;
+  for (const { address, state, parent } of terminals) {
+    if (!forwardAdmits(address, parent)) continue;
     if (state !== 'live') throw new Error(`live inventory for space ${space} has no live state for ${address}.`);
     live = true;
   }
@@ -1333,7 +1385,7 @@ async function removeForwarder(hc, address, print) {
 }
 
 // Supervises one scoped child in the project notes tab, including when the scope starts empty.
-// Exit 0 verified ready or unavailable with no live local jobs, 4 unavailable with confirmed live jobs, 1 refusal or unreadable inventory.
+// Exit 0 verified ready or unavailable with no live watched jobs, 4 unavailable with confirmed live ones, 1 refusal or unreadable inventory.
 /** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined,
  *   project?: string, retry?: boolean, print: (line: string) => void, now?: () => number, delay?: ForwardDelay, readinessHc?: ReadinessHc }} options */
 export async function startForwarder({ root, coordinatorRoot = root, herdrApp, hc, parent, project, print,
@@ -1484,18 +1536,31 @@ const WORKER_READ_MS = 2_000;
 const cutList = (list, room) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
 
 /** @typedef {{ hc: (ms: number) => HerdrCommand, clock: () => number }} WorkerReads */
-/** @typedef {{ jobs: { address: string, name: string, repository?: string, takesPlace: boolean }[], unknown?: undefined } | { jobs?: undefined, unknown: string }} WorkerState */
+/** @typedef {{ address: string, name: string, repository?: string, takesPlace: boolean, live: boolean, program?: 'claude' | 'shell', stopped?: unknown }} WorkerJob */
+/** @typedef {{ jobs: WorkerJob[], unknown?: undefined } | { jobs?: undefined, unknown: string }} WorkerState */
+
+// What the live record of a worker's job shows: 'claude' running, or the 'shell' kept once its program is gone, whatever command
+// that shell now runs; undefined where it shows neither or lacks a positive terminal or foreground process ID. The worker may
+// run Linux or macOS, so both forms are read.
+/** @returns {'claude' | 'shell' | undefined} */
+function workerProgram(record) {
+  if (!positiveNumber(record.pid) || !positiveNumber(record.foreground?.pid)) return;
+  if (foregroundProgram(record, 'darwin') === 'claude') return 'claude';
+  const { argv, status } = record;
+  return status === null && isIdleInteractiveShell(interactiveShellName(argv[0], 'linux'), argv, 'linux') ? 'shell' : undefined;
+}
 
 // The job records, live and finished, of each worker machine of `names`, each job named by its card or, with no valid card label,
-// its address, and with the repository its record names, or why that worker is unknown, in fixed words because nothing a worker supplies is printed unchecked. One listing
-// serves every worker, then every exact read starts together, each with the time left as its command is created, so a stalled one
+// its address, and with the repository its record names, its `program` where it is `live` (see workerProgram) and, unless it is
+// `working`, its `stopped` label as supplied and unchecked, or why that worker is unknown, in fixed words because nothing a
+// worker supplies is printed unchecked. One listing serves every worker, then every exact read starts together, each with the time left as its command is created, so a stalled one
 // costs only its own worker. A reply counts only when it is received before the one deadline of the observation.
 /** @param {readonly string[]} names @param {WorkerReads} reads @returns {Promise<Map<string, WorkerState>>} */
 async function workerJobs(names, { hc, clock }) {
   const deadline = clock() + WORKER_READ_MS;
   const tooLate = new Error('it did not answer in time');
   const inTime = () => { if (clock() >= deadline) throw tooLate; };
-  const causeOf = (error, cause) => (error === tooLate || / timed out after \d+ ms$/.test(reasonOf(error)) ? tooLate.message : cause);
+  const causeOf = (error, cause) => (error === tooLate || isHerdrTimeout(error) ? tooLate.message : cause);
   const all = (unknown) => new Map(names.map((name) => [name, { unknown }]));
   let listing;
   try {
@@ -1516,7 +1581,10 @@ async function workerJobs(names, { hc, clock }) {
       const { 'fabraik.role': role, 'fabraik.repository': repository, 'fabraik.card': card } = job.labels;
       if (role !== 'job' || (state === 'finished' && record.state === 'live')) throw new Error();
       if (repository !== undefined && (typeof repository !== 'string' || !repository.trim())) throw new Error();
-      return { address, name: typeof card === 'string' && /^[1-9][0-9]*$/.test(card) ? card : address, repository, takesPlace: takesPlace(job) };
+      const live = record.state === 'live';
+      return { address, name: typeof card === 'string' && /^[1-9][0-9]*$/.test(card) ? card : address, repository, takesPlace: takesPlace(job),
+        live, program: live ? workerProgram(record) : undefined,
+        stopped: job.status === 'working' ? undefined : job.labels['fabraik.stopped'] };
     }).finally(inTime);
   };
   /** @returns {Promise<WorkerState>} */
@@ -1552,6 +1620,40 @@ function firstWorkerJob(workers, projects) {
     }
   }
   return undefined;
+}
+
+// The stopped kinds herdr-stopped-job.md defines, the only ones a worker's label is printed for.
+/** @type {Set<unknown>} */
+const STOPPED_KINDS = new Set(['limit', 'tracker', 'overload', 'report', 'question']);
+
+/** @typedef {{ address: string, program: 'claude' | 'shell', stopped: unknown }} RemoteJob */
+
+// The live jobs of `project` on the worker `fleet` places it on, card -> its jobs in terminal order, or undefined, with no worker
+// read, where there is no project or it is not placed on a worker. Throws, in words that repeat no worker text, where the worker
+// is unknown or one of those jobs has no valid card or cannot be shown running or stopped.
+/** @param {{ fleet?: () => import('./settings-state.mjs').Fleet, workerReads: WorkerReads, project?: DependentProject }} options */
+async function placedJobs({ fleet, workerReads, project }) {
+  if (!project) return undefined;
+  const machine = fleet?.().placement.get(project.name);
+  if (machine === undefined || machine === 'local') return undefined;
+  const { name, repositoryId } = project;
+  if (repositoryId === undefined) throw new Error(`project ${name} records no repository ID, so its jobs on worker ${machine} cannot be told apart`);
+  const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
+  if (unknown !== undefined) throw new Error(`worker ${machine} is unknown: ${unknown}`);
+  /** @type {Map<number, RemoteJob[]>} */
+  const remote = new Map();
+  // Herdr numbers terminals in digits that sort as text, so of two addresses the longer is the later one.
+  const own = jobs.filter(({ live, repository }) => live && repository === repositoryId)
+    .sort((a, b) => a.address.length - b.address.length || (a.address < b.address ? -1 : 1));
+  for (const { address, name: label, program, stopped } of own) {
+    const card = Number(label);
+    if (!Number.isSafeInteger(card)) throw new Error(`terminal ${address} on worker ${machine} has no valid card label`);
+    if (program === undefined || (program === 'claude' && stopped !== undefined && !STOPPED_KINDS.has(stopped))) {
+      throw new Error(`terminal ${address} on worker ${machine} cannot be shown running or stopped`);
+    }
+    remote.set(card, [...(remote.get(card) ?? []), { address, program, stopped }]);
+  }
+  return remote;
 }
 
 // The cards of this machine's job terminals that take a running place (see takesPlace). A job's exact record decides, so one that
@@ -1624,11 +1726,11 @@ const AWAITING_PUSH = 'Awaiting push';
 // A second copy of owner-queue.mjs's, whose import graph this tool does not take on.
 const CLOUD_RUNTIME = 'Claude Code cloud';
 
-// The cards with a local branch job/N, a registered job worktree or an open draft pull request from a branch job/N, in card
-// order: card → `{ branch, worktree, draft }`, with the worktree's registered path and the pull request's number. Given
+// The cards with a local branch job/N, a registered job worktree or an open draft pull request from a branch job/N, and those of
+// `remoteCards`, in card order: card → `{ branch, worktree, draft }`, with the worktree's registered path and the pull request's number. Given
 // `repository`, the draft read names that github.com repository instead of the one gh infers from the checkout.
-/** @param {{ worktrees: Map<number, string>, git: (args: string[]) => string, gh: (args: string[]) => string, repository?: string }} reads */
-function jobSources({ worktrees, git, gh, repository }) {
+/** @param {{ worktrees: Map<number, string>, git: (args: string[]) => string, gh: (args: string[]) => string, repository?: string, remoteCards?: Iterable<number> }} reads */
+function jobSources({ worktrees, git, gh, repository, remoteCards = [] }) {
   /** @type {Map<number, { branch: boolean, worktree: string | undefined, draft: number | undefined }>} */
   const sources = new Map();
   const of = (card) => {
@@ -1638,6 +1740,7 @@ function jobSources({ worktrees, git, gh, repository }) {
   };
   for (const card of jobBranchCards(git)) of(card).branch = true;
   for (const [card, path] of worktrees) of(card).worktree = path;
+  for (const card of remoteCards) of(card);
   const drafts = readOf('the open draft pull requests', () => JSON.parse(gh(repository ? [...DRAFT_READ, '--repo', `github.com/${repository}`] : DRAFT_READ)));
   if (!Array.isArray(drafts) || !drafts.every((pull) => Number.isInteger(pull?.number) && typeof pull.headRefName === 'string')) {
     throw new Error('the open draft pull requests could not be read: gh pr list printed no list of pull requests');
@@ -1651,12 +1754,12 @@ function jobSources({ worktrees, git, gh, repository }) {
 }
 
 // The address of a live terminal running a program for each card of `worktrees` (card → its job worktree): one labelled as
-// the card's job in space `space`, where there is one, or one of this machine whose folder is the card's job worktree or inside it. Each is
+// the card's job in space `space`, where there is one, on any machine or with `localOnly` on this one, or one of this machine whose folder is the card's job worktree or inside it. Each is
 // judged by their native activity, with marked Windows launchers also considered for explicit runtime verification.
 // A running holder wins over a stopped job; `hidden` marks a labelled Codex job Herdr shows with no foreground. Throws when a
 // listing cannot be read or `readJob` refuses a listed or matched terminal.
-/** @param {{ hc: HerdrCommand, space: string | undefined, worktrees: Map<number, string | undefined>, except?: string, platform?: NodeJS.Platform, stoppedWindowsLaunchers?: boolean }} options */
-async function runningTerminals({ hc, space, worktrees, except, platform = process.platform, stoppedWindowsLaunchers = false }) {
+/** @param {{ hc: HerdrCommand, space: string | undefined, worktrees: Map<number, string | undefined>, except?: string, platform?: NodeJS.Platform, stoppedWindowsLaunchers?: boolean, localOnly?: boolean }} options */
+async function runningTerminals({ hc, space, worktrees, except, platform = process.platform, stoppedWindowsLaunchers = false, localOnly = false }) {
   /** @type {Map<number, { address: string, stopped: string | undefined, hidden: boolean }>} */
   const running = new Map();
   const read = new Map();
@@ -1678,6 +1781,7 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
   };
   if (space) {
     for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`])) {
+      if (localOnly && remoteMachine(address) !== undefined) continue;
       if (isLive(address, state)) await judge(address, undefined);
     }
   }
@@ -1692,24 +1796,33 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
   return running;
 }
 
-// The verdict on each card of `sources` (see jobSources), in card order, as `{ card, verdict, detail }` and, on `stopped`, the
-// terminal's `address`, the first that applies after the card is known and its comments were read: `running` where
-// `running` (see runningTerminals) names a terminal that is not stopped; `held` where its board card in `cards`
+// The verdict on each card of `sources` (see jobSources), in card order, as `{ card, verdict, detail }` and, on `stopped`,
+// the terminal's `address`, the first that applies after the card is known and its comments were read: `running` where
+// `running` (see runningTerminals) or a Claude job of `remote` (see placedJobs) names a terminal that is not stopped; `held` where its board card in `cards`
 // is closed or a proposal, its comments in `details` (fetchCardDetails) hold one whose first line starts `Needs owner:`, its
-// column is not one of UNDERWAY_STATUSES, or it is in AWAITING_PUSH without the show-me-first marker; `stopped` where `running` names a terminal the coordinator has stopped, with its kind,
+// column is not one of UNDERWAY_STATUSES, or it is in AWAITING_PUSH without the show-me-first marker; `stopped` where one of them names a terminal the coordinator has stopped, with its kind,
 // and no hold applies; `elsewhere` where it has only a draft pull request and its newest claim names no claim, another
-// machine than `hostname` or a cloud build; else `continue`, naming its sources. An open card is in `cards` only
+// machine than `hostname` or a cloud build; else `continue`, naming its sources. A terminal of this machine is named before a
+// remote one, and every remote terminal the verdict does not name ends its detail. An open card is in `cards` only
 // from the board read, so one absent from it throws, as does one whose comments could not be read, whose older comments
 // were not read and the answer depends on them, or a card in AWAITING_PUSH with a label that is not text.
-function unfinishedVerdicts({ root, sources, cards, details, running, hostname, classify }) {
+function unfinishedVerdicts({ root, sources, cards, details, running, remote, hostname, classify }) {
   return [...sources].map(([card, { branch, worktree, draft }]) => {
-    const verdict = (kind, detail, address) => ({ card, verdict: kind, detail, ...(address && { address }) });
-    const terminal = running.get(card);
+    /** @type {RemoteJob[]} */
+    const remoteJobs = remote?.get(card) ?? [];
+    const verdict = (kind, detail, address) => {
+      const others = remoteJobs.filter((job) => job.address !== address).map(({ address: other, program, stopped }) =>
+        `terminal ${other}${program === 'shell' ? ' no longer runs its job' : stopped ? ` stopped: ${stopped}` : ''}`);
+      return { card, verdict: kind, detail: [detail, ...others].filter(Boolean).join(', '), ...(kind === 'stopped' && { address }) };
+    };
+    const local = running.get(card);
+    const terminals = [...(local ? [local] : []), ...remoteJobs.filter(({ program }) => program === 'claude')];
+    const terminal = terminals.find(({ stopped }) => !stopped) ?? terminals[0];
     const board = cards.get(card);
     if (!board) throw new Error(`card ${cardRef(card)} is open but not on the board read`);
     const read = details.get(card);
     if (read.unavailable !== undefined) throw new Error(`card ${cardRef(card)}'s comments could not be read: ${read.unavailable}`);
-    if (terminal && !terminal.stopped) return verdict('running', `terminal ${terminal.address}`);
+    if (terminal && !terminal.stopped) return verdict('running', `terminal ${terminal.address}`, terminal.address);
     if (board.state !== 'OPEN') {
       if (!classify) return verdict('held', 'its card is closed');
       const classed = branch || worktree ? classify(card, { branch }) : undefined;
@@ -1722,7 +1835,7 @@ function unfinishedVerdicts({ root, sources, cards, details, running, hostname, 
     if (!UNDERWAY_STATUSES.includes(board.status)) return verdict('held', `its card is in ${board.status}`);
     if (board.status === AWAITING_PUSH && !showFirstAmong(card, board.labels)) return verdict('held', `its card is in ${AWAITING_PUSH} without show-me-first`);
     if (terminal) return verdict('stopped', `${terminal.stopped}, terminal ${terminal.address}`, terminal.address);
-    if (!branch && !worktree) {
+    if (!branch && !worktree && remoteJobs.length === 0) {
       const { machine, runtime } = newestClaim(read.comments);
       const pull = `draft pull request ${cardRef(draft)}`;
       if (machine === undefined) return verdict('elsewhere', `${pull}, no claim names this machine`);
@@ -1737,12 +1850,13 @@ function unfinishedVerdicts({ root, sources, cards, details, running, hostname, 
 // there is none. It reads the repository's job branches and worktrees through `git`, the open draft pull requests, the board
 // and the comments of each card found through the gated `gh`, and Herdr through `hc`. A card missing from the board read is
 // read from its issue: a closed one enters `cards` as closed, an open one throws in unfinishedVerdicts, and one whose issue cannot
-// be read throws here, naming the card and the cause; it throws, naming the cause, where any read fails.
-/** @param {{ root: string, git: (args: string[]) => string, gate: ReturnType<typeof trackerGate>, board?: import('./board.mjs').BoardIdentity, hc: HerdrCommand, space: string | undefined, hostname: string, only?: number, platform?: NodeJS.Platform, worktrees: Map<number, string>, repository?: string, except?: string, stoppedWindowsLaunchers?: boolean, classify?: (card: number, source: { branch: boolean }) => { cls: string } | undefined }} reads */
+// be read throws here, naming the card and the cause; it throws, naming the cause, where any read fails. `remote` is the
+// project's jobs on its worker (see placedJobs); where it is given, no other remote terminal is judged.
+/** @param {{ root: string, git: (args: string[]) => string, gate: ReturnType<typeof trackerGate>, board?: import('./board.mjs').BoardIdentity, hc: HerdrCommand, space: string | undefined, hostname: string, only?: number, platform?: NodeJS.Platform, worktrees: Map<number, string>, repository?: string, except?: string, stoppedWindowsLaunchers?: boolean, classify?: (card: number, source: { branch: boolean }) => { cls: string } | undefined, remote?: Map<number, RemoteJob[]> }} reads */
 async function unfinishedJobs({ root, git, gate, board, hc, space, hostname, only, platform = process.platform,
-  worktrees, repository, except, stoppedWindowsLaunchers, classify }) {
+  worktrees, repository, except, stoppedWindowsLaunchers, classify, remote }) {
   const { gh } = gate;
-  const sources = jobSources({ worktrees, git, gh, repository });
+  const sources = jobSources({ worktrees, git, gh, repository, remoteCards: remote?.keys() });
   if (only !== undefined) for (const card of sources.keys()) if (card !== only) sources.delete(card);
   if (sources.size === 0) return [];
   const numbers = [...sources.keys()];
@@ -1754,28 +1868,30 @@ async function unfinishedJobs({ root, git, gate, board, hc, space, hostname, onl
   }
   const details = fetchCardDetails(gh, numbers, undefined, board);
   gate.check();
-  const running = await runningTerminals({ hc, space, except, platform, stoppedWindowsLaunchers,
+  const running = await runningTerminals({ hc, space, except, platform, stoppedWindowsLaunchers, localOnly: remote !== undefined,
     worktrees: new Map([...sources].map(([card, { worktree }]) => [card, worktree])) });
-  return unfinishedVerdicts({ root, sources, cards, details, running, hostname, classify });
+  return unfinishedVerdicts({ root, sources, cards, details, running, remote, hostname, classify });
 }
 
 const verdictLine = ({ card, verdict, detail }) => `${cardRef(card)} ${verdict}: ${detail}`;
 
 // Prints one line per unfinished job in card order, `#N <verdict>: <detail>` (see unfinishedVerdicts), or that there is none.
-// A job is unfinished where its card has a local branch job/N, a job worktree or an open draft pull request. A held closed card
+// A job is unfinished where its card has a local branch job/N, a job worktree or an open draft pull request, or where `fleet`
+// places `project` on a worker that holds a live job of it, read through `workerReads` (see placedJobs). A held closed card
 // includes its sweep class, or unknown when there is no local proof. Exit 0 complete;
 // 1 where any read fails or answers what it does not read: it prints `Unfinished jobs unknown: <cause>` and no verdict, since
 // a job that cannot be seen is not gone.
-/** @param {TrackerTools & { root: string, herdrApp: HerdrCommand, hc: HerdrCommand, git: (args: string[]) => string, hostname: string, platform?: NodeJS.Platform, classify?: (card: number, source: { branch: boolean, head?: string, gh: ReturnType<typeof trackerGate>['gh'] }) => { cls: string } }} options */
-export async function listUnfinished({ root, herdrApp, hc, git, hostname, print, platform = process.platform, classify, ...tracker }) {
+/** @param {TrackerTools & { root: string, herdrApp: HerdrCommand, hc: HerdrCommand, git: (args: string[]) => string, hostname: string, platform?: NodeJS.Platform, classify?: (card: number, source: { branch: boolean, head?: string, gh: ReturnType<typeof trackerGate>['gh'] }) => { cls: string }, fleet?: () => import('./settings-state.mjs').Fleet, workerReads?: WorkerReads, project?: DependentProject }} options */
+export async function listUnfinished({ root, herdrApp, hc, git, hostname, print, platform = process.platform, classify, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, project, ...tracker }) {
   const gate = trackerGate(tracker.rawGh);
   let verdicts;
   try {
     const here = localProjectSpaces(await listSpaces(herdrApp), root, platform);
     if (here.length > 1) throw new Error(manySpaces(here, root));
+    const remote = await placedJobs({ fleet, workerReads, project });
     const board = tracker.readBoard?.(gate.gh);
     const registered = registeredJobWorktrees(root, git, platform);
-    verdicts = await unfinishedJobs({ root, git, gate, board, hc, space: here[0]?.id, hostname, platform,
+    verdicts = await unfinishedJobs({ root, git, gate, board, hc, space: here[0]?.id, hostname, platform, remote,
       worktrees: jobWorktreePaths(registered),
       classify: (card, { branch }) => classify?.(card, { branch, head: registered.get(card)?.head, gh: gate.gh }) });
   } catch (error) {

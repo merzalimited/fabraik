@@ -306,6 +306,79 @@ test('forwardNotes refuses malformed lifecycle data without sending it', async (
   }
 });
 
+// Runs the watcher over `attempts`, one entry per subscription: its lines, each at once or [clock in ms, line], or null to
+// hold Herdr's snapshot back.
+/** @param {string} scope @param {(Array<string | readonly [number, string]> | null)[]} attempts */
+async function observeAttempts(scope, attempts) {
+  let now = 0;
+  let ended = false;
+  const subscriptions = [];
+  const timeline = [];
+  /** @type {string[][]} */
+  const calls = [];
+  /** @type {{ at: number, line: string }[]} */
+  const said = [];
+  /** @type {{ at: number, wake: () => void }[]} */
+  const timers = [];
+  /** @type {Set<() => void>} */
+  const closePending = new Set();
+  const at = (time) => new Promise((resolve) => timers.push({ at: time, wake: () => resolve(undefined) }));
+  const delay = (ms) => {
+    timeline.push(['delay', now, ms]);
+    return at(now + ms);
+  };
+  const sendTimes = [];
+  const hc = forwardHc({}, calls, [], new Set());
+  const options = {
+    hc: (args) => {
+      if (args[0] === 'send') sendTimes.push(now);
+      return hc(args);
+    },
+    coordinator: 't9', space: scope, authenticate: async () => true,
+    now: () => now, delay, print: (line) => said.push({ at: now, line }),
+    events(args) {
+      const attempt = subscriptions.push(args);
+      timeline.push(['subscribe', now]);
+      const lines = (attempts[attempt - 1] ?? []).slice();
+      const closed = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+      const close = () => closed.resolve();
+      closePending.add(close);
+      let first = true;
+      return {
+        [Symbol.asyncIterator]() { return this; },
+        async next() {
+          if (first && attempts[attempt - 1] === null) await closed.promise;
+          first = false;
+          const line = lines.shift();
+          if (typeof line === 'string' || line === undefined) return { done: line === undefined, value: line };
+          await at(line[0]);
+          return { done: false, value: line[1] };
+        },
+        async return() {
+          timeline.push(['close', now]);
+          closePending.delete(close);
+          close();
+          return { done: true, value: undefined };
+        },
+      };
+    },
+  };
+  const completion = forwardNotes(options).finally(() => { ended = true; });
+  while (!ended) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (ended) break;
+    const next = timers.sort((a, b) => a.at - b.at).shift();
+    if (!next) {
+      // The one-subscription baseline ignores the clock; release its pending read to observe its exit.
+      for (const close of closePending) close();
+      break;
+    }
+    now = next.at;
+    next.wake();
+  }
+  return { code: await completion, subscriptions, timeline, calls, said, sendTimes };
+}
+
 // new behaviour: native reconnect and miss recovery preserve observed facts and close each stalled subscription
 test('forwardNotes reconciles missed and reconnected snapshots without repeating stops', async (t) => {
   const scope = 'spenrolled';
@@ -324,78 +397,7 @@ test('forwardNotes reconciles missed and reconnected snapshots without repeating
   const retained = [{ ...t6, turn: 1, status: { state: 'done' } }, { ...t7, turn: 1, status: { state: 'blocked' } },
     { ...t11, turn: 1, status: { state: 'error' } }, lost];
 
-  /** @param {(Array<string | readonly [number, string]> | null)[]} attempts */
-  async function observe(attempts) {
-    let now = 0;
-    let ended = false;
-    const subscriptions = [];
-    const timeline = [];
-    /** @type {string[][]} */
-    const calls = [];
-    /** @type {{ at: number, line: string }[]} */
-    const said = [];
-    /** @type {{ at: number, wake: () => void }[]} */
-    const timers = [];
-    /** @type {Set<() => void>} */
-    const closePending = new Set();
-    const at = (time) => new Promise((resolve) => timers.push({ at: time, wake: () => resolve(undefined) }));
-    const delay = (ms) => {
-      timeline.push(['delay', now, ms]);
-      return at(now + ms);
-    };
-    const sendTimes = [];
-    const hc = forwardHc({}, calls, [], new Set());
-    const options = {
-      hc: (args) => {
-        if (args[0] === 'send') sendTimes.push(now);
-        return hc(args);
-      },
-      coordinator: 't9', space: scope, authenticate: async () => true,
-      now: () => now, delay, print: (line) => said.push({ at: now, line }),
-      events(args) {
-        const attempt = subscriptions.push(args);
-        timeline.push(['subscribe', now]);
-        const lines = (attempts[attempt - 1] ?? []).slice();
-        const closed = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
-        const close = () => closed.resolve();
-        closePending.add(close);
-        let first = true;
-        return {
-          [Symbol.asyncIterator]() { return this; },
-          async next() {
-            if (first && attempts[attempt - 1] === null) await closed.promise;
-            first = false;
-            const line = lines.shift();
-            if (typeof line === 'string' || line === undefined) return { done: line === undefined, value: line };
-            await at(line[0]);
-            return { done: false, value: line[1] };
-          },
-          async return() {
-            timeline.push(['close', now]);
-            closePending.delete(close);
-            close();
-            return { done: true, value: undefined };
-          },
-        };
-      },
-    };
-    const completion = forwardNotes(options).finally(() => { ended = true; });
-    while (!ended) {
-      await new Promise((resolve) => setImmediate(resolve));
-      if (ended) break;
-      const next = timers.sort((a, b) => a.at - b.at).shift();
-      if (!next) {
-        // The one-subscription baseline ignores the clock; release its pending read to observe its exit.
-        for (const close of closePending) close();
-        break;
-      }
-      now = next.at;
-      next.wake();
-    }
-    return { code: await completion, subscriptions, timeline, calls, said, sendTimes };
-  }
-
-  const recovered = await observe([
+  const recovered = await observeAttempts(scope, [
     [snapshot(10, [t5, job('t8', '43')]), nativeForwardEvent(11, 'finished', 't8', NATIVE_FORWARD_FINISH),
       nativeForwardEvent(12, 'removed', 't8', {}), missed(40, []), nativeForwardEvent(39, 'created', 't5', t5),
       nativeForwardStatus(40, 't5', 'blocked'), missed(40, [])],
@@ -417,7 +419,7 @@ test('forwardNotes reconciles missed and reconnected snapshots without repeating
   ]);
 
   for (const snapshotAt of [10_200, undefined]) {
-    const attempt = await observe([null, null, snapshotAt === undefined ? null : [[snapshotAt, snapshot(3, [])]]]);
+    const attempt = await observeAttempts(scope, [null, null, snapshotAt === undefined ? null : [[snapshotAt, snapshot(3, [])]]]);
     assert.equal(attempt.code, 1);
     assert.deepEqual(attempt.subscriptions, [subscribe, subscribe, subscribe]);
     assert.deepEqual(attempt.timeline.filter(([action, , ms]) => action !== 'delay' || ms === 250 || ms === 1_000), [
@@ -439,7 +441,7 @@ test('forwardNotes reconciles missed and reconnected snapshots without repeating
     assert.deepEqual(attempt.calls, []);
   }
   const heartbeat = JSON.stringify({ jsonrpc: '2.0', method: 'heartbeat', params: { seq: 10 } });
-  const healthy = await observe([null, null, [snapshot(10, []), [22_250, heartbeat], [37_250, heartbeat]], [], []]);
+  const healthy = await observeAttempts(scope, [null, null, [snapshot(10, []), [22_250, heartbeat], [37_250, heartbeat]], [], []]);
   assert.equal(healthy.code, 1);
   assert.deepEqual(healthy.subscriptions, Array.from({ length: 5 }, () => subscribe));
   assert.deepEqual(healthy.timeline.filter(([action]) => action !== 'delay'), [
@@ -455,7 +457,7 @@ test('forwardNotes reconciles missed and reconnected snapshots without repeating
       { ...own('t20', '57', 'working', 1), ...NATIVE_FORWARD_FINISH, state: 'finished', pid: null, status: null },
       own('t21', '58', 'working', 1)];
     const reconnectedJobs = [...missedJobs, own('t15', '52', 'idle', 1), own('t16', '53', 'done', 0)];
-    const result = await observe([
+    const result = await observeAttempts(scope, [
       [snapshot(10, [baseline]), missed(11, missedJobs), missed(12, missedJobs)],
       [snapshot(3, reconnectedJobs), missed(4, reconnectedJobs)],
     ]);
@@ -472,7 +474,7 @@ test('forwardNotes reconciles missed and reconnected snapshots without repeating
     const stopped = [{ ...idleBlocked, status: { state: 'blocked' } }, { ...idleError, status: { state: 'error' } }];
     const stoppedAt = (turn) => [...stopped, { ...t7, turn, status: { state: 'blocked' } },
       { ...t11, turn, status: { state: 'error' } }];
-    const result = await observe([[
+    const result = await observeAttempts(scope, [[
       snapshot(10, [idleBlocked, idleError, t7, t11]),
       nativeForwardStatus(11, 't13', 'blocked'), nativeForwardStatus(12, 't14', 'error'),
       nativeForwardStatus(13, 't7', 'blocked'), nativeForwardStatus(14, 't11', 'error'),
@@ -578,6 +580,221 @@ test('forwardNotes restarts the quiet window when a snapshot shows a new status 
   assert.deepEqual(await observeStallNotices([...start, [1_800_000, event], stallBeat(1_800_000),
     [3_000_000, missed(20, [linking])], stallBeat(4_500_000)]), [stallNotice(42, 't5')],
   'A snapshot that shows the same message as the status event changes nothing.');
+});
+
+// The notices in `calls`, every one a `hc send`, in order; one send may join several.
+const sentNotices = (calls) => calls.flatMap(([, , line]) => line.split(' | '));
+
+// new behaviour: a remote job's stops reach the Coordinator once each, whether its parent is this Coordinator or an earlier one
+test('ANTI-REGRESSION: 675 forwardNotes sends each remote stop once for its own and inherited children', async () => {
+  for (const parent of ['t2', 't9']) {
+    const job = nativeForwardJob('macbook/t7', '71', parent);
+    const turn = (seq, number, state) => nativeForwardEvent(seq, 'turn', 'macbook/t7', { turn: number, state });
+    const status = (seq, state) => nativeForwardStatus(seq, 'macbook/t7', state);
+    const run = await observeNativeForwarding([
+      nativeForwardSnapshot([job]),
+      status(11, 'blocked'), turn(12, 1, 'blocked'), status(13, 'working'),
+      status(14, 'error'), turn(15, 2, 'error'), status(16, 'working'),
+      status(17, 'done'), turn(18, 3, 'done'),
+      status(19, 'idle'), status(20, 'blocked'),
+      nativeForwardEvent(21, 'status', 'macbook/t7',
+        { status: { state: 'blocked', msg: 'Still at the question' }, records: {}, reported: true }),
+      nativeForwardEvent(22, 'finished', 'macbook/t7', NATIVE_FORWARD_FINISH),
+      nativeForwardEvent(23, 'created', 'macbook/t7',
+        { ...job, ...NATIVE_FORWARD_FINISH, state: 'finished', pid: null, status: null, status_ms: null, turn: 3 }),
+      nativeForwardEvent(24, 'removed', 'macbook/t7', {}),
+    ]);
+    assert.deepEqual(sentNotices(run.sends), [
+      'Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.',
+      'Fabraik job watch sp1: card #71 terminal macbook/t7: error.',
+      'Fabraik job watch sp1: card #71 terminal macbook/t7: done.',
+      'Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.',
+      'Fabraik job watch sp1: card #71 terminal macbook/t7: finished.',
+    ], `parent ${parent}: ${run.said.join('\n')}`);
+  }
+  const capital = await observeNativeForwarding([
+    nativeForwardSnapshot([nativeForwardJob('Mac-Mini/t8', '72')]), nativeForwardStatus(11, 'Mac-Mini/t8', 'blocked'),
+  ]);
+  assert.deepEqual(sentNotices(capital.sends), ['Fabraik job watch sp1: card #72 terminal Mac-Mini/t8: blocked.'],
+    capital.said.join('\n'));
+});
+
+// new behaviour: a remote terminal that no local parent claims is passed over unread, and the jobs beside it still report
+test('ANTI-REGRESSION: 675 forwardNotes skips foreign remote terminals without pausing local jobs', async () => {
+  // A parent left undefined is absent from the wire record.
+  const foreign = (first) => ['macbook/t2', null, undefined, 7].map((parent, index) =>
+    ({ ...nativeForwardJob(`macbook/t${first + index}`, '04'), parent }));
+  const run = await observeNativeForwarding([
+    nativeForwardSnapshot([nativeForwardJob('t5', '42'), nativeForwardJob('macbook/t7', '71'), ...foreign(20)]),
+    ...foreign(30).map((record, index) => nativeForwardEvent(11 + index, 'created', record.address, record)),
+    ...foreign(40).map((record, index) => nativeForwardEvent(15 + index, 'labels', record.address,
+      { labels: record.labels, record })),
+    nativeForwardStatus(19, 't5', 'blocked'),
+    nativeForwardStatus(20, 'macbook/t7', 'blocked'),
+  ]);
+  assert.deepEqual(sentNotices(run.sends), [
+    'Fabraik job watch sp1: card #42 terminal t5: blocked.',
+    'Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.',
+  ], run.said.join('\n'));
+});
+
+// new behaviour: a remote record that claims a local parent is this machine's child, so a bad one pauses the watch visibly
+test('ANTI-REGRESSION: 675 forwardNotes refuses a malformed remote record that claims a local parent', async () => {
+  const record = nativeForwardJob('macbook/t7', '04');
+  for (const lines of [[nativeForwardSnapshot([record])],
+    [nativeForwardSnapshot(), nativeForwardEvent(11, 'created', 'macbook/t7', record)]]) {
+    const run = await observeNativeForwarding(lines);
+    assert.ok(run.said.includes('forward-recovering: malformed card for macbook/t7.'), run.said.join('\n'));
+    assert.deepEqual(run.sends, []);
+    assert.equal(run.code, 1);
+  }
+});
+
+// new behaviour: a same-generation record, a gap or a reconnect neither repeats a remote stop nor loses one
+test('ANTI-REGRESSION: 675 forwardNotes reconciles remote replacements, gaps and reconnects without repeating a stop', async () => {
+  const sent = nativeForwardJob('macbook/t7', '71');
+  const recreated = await observeNativeForwarding([
+    nativeForwardSnapshot([sent]), nativeForwardStatus(11, 'macbook/t7', 'blocked'),
+    nativeForwardEvent(12, 'created', 'macbook/t7', { ...sent, status: { state: 'blocked' } }),
+  ]);
+  assert.deepEqual(sentNotices(recreated.sends), ['Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.'],
+    recreated.said.join('\n'));
+
+  const stops = /** @type {const} */ ([['macbook/t21', '81', 'blocked'], ['macbook/t22', '82', 'error'],
+    ['macbook/t23', '83', 'done'], ['macbook/t24', '84', 'idle']]);
+  const working = stops.map(([address, card]) => ({ ...nativeForwardJob(address, card), turn: 1 }));
+  const stopped = working.map((job, index) => ({ ...job, status: { state: stops[index][2] } }));
+  const turned = stopped.map((job) => ({ ...job, turn: 2 }));
+  const turns = (first) => stops.map(([address, , state], index) =>
+    nativeForwardEvent(first + index, 'turn', address, { turn: 2, state }));
+  const expected = [
+    'Fabraik job watch sp1: card #81 terminal macbook/t21: blocked.',
+    'Fabraik job watch sp1: card #82 terminal macbook/t22: error.',
+    'Fabraik job watch sp1: card #83 terminal macbook/t23: done.',
+    'Fabraik job watch sp1: card #84 terminal macbook/t24: idle.',
+  ];
+  const created = await observeNativeForwarding([nativeForwardSnapshot(working),
+    ...stopped.map((job, index) => nativeForwardEvent(11 + index, 'created', job.address, job)), ...turns(15)]);
+  assert.deepEqual(sentNotices(created.sends), expected, `created, then turn events: ${created.said.join('\n')}`);
+  const gap = await observeNativeForwarding([nativeForwardSnapshot(working), missed(20, stopped), ...turns(21)]);
+  assert.deepEqual(sentNotices(gap.sends), expected, `missed, then turn events: ${gap.said.join('\n')}`);
+  const reconnected = await observeAttempts('sp1', [[nativeForwardSnapshot(working)],
+    [nativeForwardSnapshot(stopped), ...turns(11)]]);
+  assert.deepEqual(sentNotices(reconnected.calls), expected, 'second subscription, then turn events');
+  const twice = await observeNativeForwarding([nativeForwardSnapshot(working), missed(20, stopped), missed(30, turned)]);
+  assert.deepEqual(sentNotices(twice.sends), expected, `missed, then missed: ${twice.said.join('\n')}`);
+
+  // The record at turn 8 hides a whole second working phase, which its turn event then reports.
+  for (const state of ['blocked', 'error']) {
+    const job = { ...nativeForwardJob('macbook/t25', '85'), turn: 7 };
+    const hidden = await observeNativeForwarding([nativeForwardSnapshot([job]),
+      nativeForwardStatus(11, 'macbook/t25', state),
+      nativeForwardEvent(12, 'created', 'macbook/t25', { ...job, turn: 8, status: { state } }),
+      nativeForwardEvent(13, 'turn', 'macbook/t25', { turn: 9, state })]);
+    assert.deepEqual(sentNotices(hidden.sends), [
+      `Fabraik job watch sp1: card #85 terminal macbook/t25: ${state}.`,
+      `Fabraik job watch sp1: card #85 terminal macbook/t25: ${state}.`,
+    ], hidden.said.join('\n'));
+  }
+
+  const job = { ...nativeForwardJob('macbook/t26', '86'), turn: 1 };
+  const reported = { ...job, turn: 2, status: { state: 'blocked' } };
+  const unchanged = await observeNativeForwarding([nativeForwardSnapshot([job]),
+    nativeForwardStatus(11, 'macbook/t26', 'blocked'),
+    nativeForwardEvent(12, 'turn', 'macbook/t26', { turn: 2, state: 'blocked' }),
+    missed(13, []), missed(14, []), missed(15, [reported]), missed(16, [reported])]);
+  assert.deepEqual(sentNotices(unchanged.sends), [
+    'Fabraik job watch sp1: card #86 terminal macbook/t26: blocked.',
+    'Fabraik job watch sp1: card #86 terminal macbook/t26: outcome unavailable.',
+  ], `absent, then back unchanged: ${unchanged.said.join('\n')}`);
+  const newly = await observeNativeForwarding([nativeForwardSnapshot([job]), missed(11, []),
+    missed(12, [{ ...job, status: { state: 'blocked' } }]),
+    nativeForwardEvent(13, 'turn', 'macbook/t26', { turn: 2, state: 'blocked' })]);
+  assert.deepEqual(sentNotices(newly.sends), [
+    'Fabraik job watch sp1: card #86 terminal macbook/t26: outcome unavailable.',
+    'Fabraik job watch sp1: card #86 terminal macbook/t26: blocked.',
+  ], `absent, then back newly blocked: ${newly.said.join('\n')}`);
+});
+
+// new behaviour: only a live remote job that leaves unfinished has an unknown outcome; a local removal stays silent
+test('ANTI-REGRESSION: 675 forwardNotes reports outcome unavailable only when a live remote job is removed or replaced', async () => {
+  const [removed, replaced, lostParent, done] = [['macbook/t21', '81'], ['macbook/t22', '82'], ['macbook/t23', '83'],
+    ['macbook/t24', '84']].map(([address, card]) => nativeForwardJob(address, card));
+  const run = await observeNativeForwarding([
+    nativeForwardSnapshot([removed, replaced, lostParent, done, nativeForwardJob('t5', '42')]),
+    nativeForwardEvent(11, 'removed', 't5', {}),
+    nativeForwardEvent(12, 'removed', 'macbook/t21', {}),
+    nativeForwardEvent(13, 'created', 'macbook/t22', { ...replaced, created_ms: replaced.created_ms + 1 }),
+    nativeForwardEvent(14, 'created', 'macbook/t23',
+      { ...lostParent, parent: 'macbook/t2', created_ms: lostParent.created_ms + 1 }),
+    nativeForwardEvent(15, 'finished', 'macbook/t24', NATIVE_FORWARD_FINISH),
+    nativeForwardEvent(16, 'removed', 'macbook/t24', {}),
+  ]);
+  assert.deepEqual(sentNotices(run.sends), [
+    'Fabraik job watch sp1: card #81 terminal macbook/t21: outcome unavailable.',
+    'Fabraik job watch sp1: card #82 terminal macbook/t22: outcome unavailable.',
+    'Fabraik job watch sp1: card #83 terminal macbook/t23: outcome unavailable.',
+    'Fabraik job watch sp1: card #84 terminal macbook/t24: finished.',
+  ], run.said.join('\n'));
+});
+
+// new behaviour: what a gap or a replacement has already announced stays announced when the rest of it arrives late
+test('ANTI-REGRESSION: 675 forwardNotes announces one remote stop once when its status, turn or return arrives late', async () => {
+  const job = { ...nativeForwardJob('macbook/t7', '71'), turn: 1 };
+  const replaced = { ...job, created_ms: job.created_ms + 1 };
+  const unavailable = 'Fabraik job watch sp1: card #71 terminal macbook/t7: outcome unavailable.';
+  const traces = {
+    'gone in a gap, then removed': [[missed(11, []), nativeForwardEvent(12, 'removed', 'macbook/t7', {})], [unavailable]],
+    'gone in a gap, then replaced': [[missed(11, []), nativeForwardEvent(12, 'created', 'macbook/t7', replaced)], [unavailable]],
+    'replaced already stopped, then a status with no new turn': [
+      [nativeForwardEvent(11, 'created', 'macbook/t7', { ...replaced, turn: 2, status: { state: 'idle' } }),
+        nativeForwardStatus(12, 'macbook/t7', 'done')],
+      [unavailable, 'Fabraik job watch sp1: card #71 terminal macbook/t7: idle.']],
+    'stopped, then its turn seen only in a gap': [
+      [nativeForwardStatus(11, 'macbook/t7', 'blocked'), missed(12, [{ ...job, turn: 2, status: { state: 'idle' } }])],
+      ['Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.']],
+  };
+  for (const [name, [lines, expected]] of Object.entries(traces)) {
+    const run = await observeNativeForwarding([nativeForwardSnapshot([job]), ...lines]);
+    assert.deepEqual(sentNotices(run.sends), expected, `${name}: ${run.said.join('\n')}`);
+  }
+});
+
+// new behaviour: card #675, criterion 1. Oracle: review r1's finding that a stop first seen in a refresh is sent again by its
+// own turn event. The last three traces are controls that keep a later stop.
+test('ANTI-REGRESSION: 675 forwardNotes sends a stop first seen in a refresh once and still sends the next one', async () => {
+  const job = { ...nativeForwardJob('macbook/t7', '71'), turn: 1, status: { state: 'idle' } };
+  const showing = (state) => ({ ...job, status: { state } });
+  const replaced = { ...showing('blocked'), created_ms: job.created_ms + 1 };
+  const turn = (state) => nativeForwardEvent(14, 'turn', 'macbook/t7', { turn: 2, state });
+  const nextStop = (state) => [missed(11, [showing('blocked')]), nativeForwardStatus(12, 'macbook/t7', 'working'),
+    nativeForwardStatus(13, 'macbook/t7', state), turn(state)];
+  const blocked = 'Fabraik job watch sp1: card #71 terminal macbook/t7: blocked.';
+  const error = 'Fabraik job watch sp1: card #71 terminal macbook/t7: error.';
+  const done = 'Fabraik job watch sp1: card #71 terminal macbook/t7: done.';
+  const idle = 'Fabraik job watch sp1: card #71 terminal macbook/t7: idle.';
+  const unavailable = 'Fabraik job watch sp1: card #71 terminal macbook/t7: outcome unavailable.';
+  /** @type {Record<string, [object[], string[], string[]]>} */
+  const traces = {
+    'blocked in a gap, then its turn': [[job], [missed(11, [showing('blocked')]), turn('blocked')], [blocked]],
+    'error in a gap, then its turn': [[job], [missed(11, [showing('error')]), turn('error')], [error]],
+    'done in a gap, then its turn': [[job], [missed(11, [showing('done')]), turn('done')], [done]],
+    'replaced already blocked, then its turn': [[job], [nativeForwardEvent(11, 'created', 'macbook/t7', replaced), turn('blocked')],
+      [unavailable, blocked]],
+    'first seen already blocked, then its turn': [[], [missed(11, [showing('blocked')]), turn('blocked')], [blocked]],
+    'blocked in a gap, then working and done': [[job], nextStop('done'), [blocked, done]],
+    'blocked in a gap, then working and idle': [[job], nextStop('idle'), [blocked, idle]],
+    'blocked in a gap, then a second gap and a turn': [[job],
+      [missed(11, [showing('blocked')]), missed(12, [showing('blocked')]), turn('blocked')], [blocked, blocked]],
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [name, [opening, lines, notices]] of Object.entries(traces)) {
+    const run = await observeNativeForwarding([nativeForwardSnapshot(opening), ...lines]);
+    outcomes[name] = sentNotices(run.sends);
+    expected[name] = notices;
+  }
+  assert.deepEqual(outcomes, expected, JSON.stringify(outcomes));
 });
 
 // The forward-watch wire listing: the project space with its Coordinator tab holding t9.
@@ -990,4 +1207,24 @@ test('forward launches a forward-watch the real command accepts', async (t) => {
   assert.deepEqual(calls().filter(({ tool, args }) => tool === 'git' && args[0] === 'fetch'), [], 'no fetch');
   assert.deepEqual(calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'events').map(({ args }) => args),
     Array.from({ length: 3 }, () => ['events', '--label', 'fabraik.role=job', '--label', 'fabraik.space=spenrolled', '--json']));
+});
+
+// new behaviour: an exhausted watch is paused for a live remote job a local terminal parents, and empty for a foreign one
+test('675 forward counts only admitted remote jobs when recovery is exhausted', async () => {
+  const scope = 'spproject1';
+  const name = 'watch-69de693fe527f11db8c61a54f2';
+  const paused = 'forward-paused: hc events ended before Herdr subscribed.';
+  /** @param {string} parent */
+  async function supervise(parent) {
+    const fixture = forwardFixture({ tabs: [['tb1', '1'], ['tb-job-notes', 'job notes']],
+      jobs: [{ address: 'macbook/t7', card: 43, parent }], forwarders: [{ address: 't6', parent: 't1', state: 'live', exit: null }] });
+    Object.assign(fixture.details.t6, forwardWatcherRecord('t6', 't1', ROOT, scope, ['forward-watch', '--coordinator', 't1', '--space', scope]),
+      { name, state: 'live', exit_code: null });
+    fixture.replies[name] = { code: 0, stdout: JSON.stringify(fixture.details.t6), stderr: '' };
+    fixture.replies['read t6'] = { code: 0, stdout: paused, stderr: '' };
+    const code = await fixture.forward();
+    return { code, lines: fixture.lines };
+  }
+  assert.deepEqual(await supervise('t3'), { code: 4, lines: [`forward-paused in space spproject1: ${paused}`] });
+  assert.deepEqual(await supervise('macbook/t2'), { code: 0, lines: [`forward-empty in space spproject1: ${paused}`] });
 });
