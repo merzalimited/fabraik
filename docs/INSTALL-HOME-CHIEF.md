@@ -71,8 +71,12 @@ says. Every Class-A question, as that reference defines it, is never delegated. 
    ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
 2. Confirm it. Ask the Coordinator for `delegate status`. It prints `"on":true`, the window and its end, or says why it is
    off. A window that expires, is turned off or cannot be read is off.
-3. Read the digest. At the end of the window, or when you turn it off, the Coordinator reports each Chief answer with the
-   job, the checkpoint, the choice and whether the job's runtime confirmed delivery.
+3. Read the ledger. At the end of the window, or when you turn it off, the Coordinator gives you one command to run in
+   your own terminal. It prints an entry for each Chief answer: the project folder and card, the checkpoint, its options,
+   the choice and Chief's reason, whether the job received the answer, and the pull request from the card's job branch
+   with whether it has merged. The Coordinator never posts the ledger in chat, because its free text could hold a
+   credential no check knows. Before you revert a change, open it and check that it holds the decision. Anything the
+   ledger cannot show says why, and it still prints when GitHub cannot be reached.
 4. Turn it off any time by telling the Coordinator, which closes the window at once.
 
 Chief answers from its own tab, because the queue checks that the answer comes from the Chief process that opened the
