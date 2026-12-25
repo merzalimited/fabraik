@@ -694,6 +694,53 @@ test('a coordinator start counts running places from Herdr, and a job waiting on
   assert.deepEqual(shell.runs(), [jobRunArgs('fabraik-job-5', 5, 'tb-job-5', root)]);
 });
 
+// new behaviour: card #609. Oracle: its criterion that a per-machine cap counts only the jobs of its machine, and the plan's rule
+// that a job's exact record decides. In process: two starts on one repository.
+test("ANTI-REGRESSION: 609 a coordinator start counts only this machine's jobs, and a job that ends between the listing and its record takes no place", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const outcomes = {};
+  for (const [row, arrange] of Object.entries({
+    "another machine's unreadable job and a job that ended": (job) => {
+      job.addJob('worker/t21', 21, 'claude', 'working', { 'fabraik.space': 'spremote' });
+      job.replies['worker/t21'] = { code: 1, stdout: '', stderr: 'worker did not answer' };
+      // Listed live, but its record is finished and shows no foreground.
+      Object.assign(job.details.t11, { state: 'finished', reason: 'exited', exit_code: 0, status: null });
+      delete job.details.t11.foreground;
+    },
+    'a live job of this machine': () => {},
+  })) {
+    const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
+    job.addJob('t11', 11, 'claude', 'working', { 'fabraik.space': 'spother' });
+    arrange(job);
+    const code = await job.start(5, { cap: () => 1 });
+    outcomes[row] = { code, launches: job.runs().length, refusal: code === 0 ? undefined : job.lines.join('\n') };
+  }
+  assert.deepEqual(outcomes, {
+    "another machine's unreadable job and a job that ended": { code: 0, launches: 1, refusal: undefined },
+    'a live job of this machine': { code: 1, launches: 0,
+      refusal: 'Card 5 not started: 1 of 1 running places are taken (cards 11); a job waiting on the owner takes none.' },
+  });
+});
+
+// new behaviour: card #609. Oracle: its criterion that jobs belong to their machine, so a folder path another machine shows says
+// nothing of this machine's folder of that path. In process: two starts on one repository.
+test("609 a coordinator start ignores another machine's terminal in the same folder path", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const outcomes = {};
+  for (const [row, cwd] of Object.entries({ "the card's worktree path": `${root}/.claude/worktrees/job-5`, 'no folder': undefined })) {
+    const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD(), branches: [5], worktrees: [5] });
+    job.addJob('worker/t21', 21, 'claude', 'working');
+    Object.assign(job.terminals[0], { cwd });
+    job.details['worker/t21'].labels = {};
+    const code = await job.start(5);
+    outcomes[row] = { code, launches: job.runs().length, refusal: code === 0 ? undefined : job.lines.join('\n') };
+  }
+  const launched = { code: 0, launches: 1, refusal: undefined };
+  assert.deepEqual(outcomes, { "the card's worktree path": launched, 'no folder': launched });
+});
+
 test('a coordinator start with the cap off admits a job however many running places are taken', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const root = fabraikRepository(t);

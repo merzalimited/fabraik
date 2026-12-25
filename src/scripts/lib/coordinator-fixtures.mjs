@@ -1671,6 +1671,7 @@ export const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
   const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
   const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
+    machines: /** @type {{ name: string, state: string }[]} */ ([]),
     details: /** @type {Record<string, any>} */ ({ t0: { ...liveRecord({ foregroundPid: 100 }), address: 't0', cwd: root } }), // any because a typed record fails tsc where tests read `details.t7.labels` (TS18048 at 680, 1045 and 1051 if optional) and the liveRecord and listing builders set `labels` on none or `status` to null (TS2322 at 1640 and 1776 if required)
     coordinatorAddresses: ['t0'], app: /** @type {string[][]} */ ([]), helpPanes: new Set(),
     paneCloses: /** @type {{ pane: string, listed: { id: string, tabs: { id: string, terminals?: unknown }[] }[] }[]} */ ([]),
@@ -1716,7 +1717,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
       const wanted = args.flatMap((arg, i) => (args[i - 1] === '--label' ? [arg.split('=')] : []));
       const listed = fixture.terminals.filter(({ address, state = fixture.details[address]?.state, labels = fixture.details[address]?.labels }) =>
         (state === 'live' || args.includes('--all')) && wanted.every(([key, value]) => labels?.[key] === value));
-      return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, machines: [], terminals: listed }), stderr: '' };
+      return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, machines: fixture.machines, terminals: listed }), stderr: '' };
     }
     const record = fixture.details[args[1]];
     const missing = { code: 1, stdout: '', stderr: `no terminal ${args[1]}` };
@@ -1768,6 +1769,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
     ...options, print: (line) => fixture.lines.push(line) }));
   fixture.forward = (options = {}) => startForwarder(/** @type {Parameters<typeof startForwarder>[0]} */ ({ root, herdrApp, hc, parent: 't0', ...options, print: (line) => fixture.lines.push(line) }));
   fixture.runs = () => fixture.calls.filter((args) => args[0] === 'run');
+  // `machines` holds the machine rows `hc ls --json` lists. An `address` of `<machine>/<terminal>` is another machine's.
   // A live job terminal of card `card` as `hc ls --json` lists it (no labels, as a real Herdr lists) and `hc get --json` reads it
   // (with its labels), running `foreground`: 'bash' is the shell a kept terminal holds once its program is gone, any other name a
   // program started by the launch form `/usr/bin/env ...`, which keeps the terminal's pid.
@@ -1777,7 +1779,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
   // `hc label <address> k=v` (or `k=`) sets that label on the record.
   fixture.addJob = (address, card, foreground, status = 'done', labels = {}) => {
     const name = `fabraik-job-${card}`;
-    const pid = 1000 + Number(address.slice(1));
+    const pid = 1000 + Number(address.slice(address.lastIndexOf('/') + 2));
     fixture.terminals.push({ address, agent: 'claude', cwd: ROOT, name, parent: 't0', state: 'live', turn: 1 });
     fixture.details[address] = { address, name, state: 'live', keep: true, pid, argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
       foreground: { name: foreground, pid }, status: status === null ? null : { app: 'claude-code', state: status },
@@ -1841,6 +1843,16 @@ export function addKept(job, address, card, state, labels) {
   const { entry, record } = keptTerminal(address, card, state, labels);
   job.terminals.push(entry);
   job.details[address] = record;
+}
+
+// Adds a job of card 21 on another machine at `address`, `<machine>/<terminal>`, retained unless `state` is 'live', whose record
+// names the repository `repositoryId`, or none where undefined.
+/** @param {any} job @param {string} address @param {string} [repositoryId] @param {'live' | 'finished'} [state] */ // any because jobFixture assigns addJob after its declaration, so its inferred type lacks it
+export function addWorkerJob(job, address, repositoryId, state = 'finished') {
+  job.addJob(address, 21, 'claude', 'working', { 'fabraik.space': 'spworker', ...(repositoryId !== undefined && { 'fabraik.repository': repositoryId }) });
+  if (state === 'live') return;
+  job.terminals.at(-1).state = state;
+  Object.assign(job.details[address], { state, foreground: null, status: null });
 }
 
 // Makes the fixture's `hc run` launch the replacement `address`, live and running Claude, which `hc get` reads with `labels`.
@@ -2007,10 +2019,14 @@ export const CODE_MODE_HOST_PID = 4111;
  * With `home` and `followProject`, follow-main runs for the project instead, as `follow-main --project` calls it: the
  * project's git and commits, the home as `coordinatorRoot` and no `enrolledProjects`; the tip is then the project's, and
  * `retained.from` is committed in the project before its local main is read.
+ * `contract`, for a run without `home` or `retained`, leaves t5 as it otherwise is and changes the file `path` as `retained`
+ * does, with the delivery lane in the caller's own `world`, so that the caller can reach that lane's locks.
  * `codex` makes t5 a Codex job settled in card 5's worktree, on a version that declares its hook dispatch: pinned, bound,
  * witnessed and proven, with its tool in the worktree and Codex and both helpers at the root it was launched at. It is
  * bound as a standalone job, or with `home` and `launchAt` 'home' as a job the home launched for the project. Its binding
  * and witness lie under the test-scoped XDG_STATE_HOME. SettledCodexJob says what each of its options breaks.
+ * `workers` gives follow-main the workers and placement `fleet` returns and the updated `project`; its one worker read finds
+ * every worker connected with no job, and `duringRead` runs in that read's job listing, handed what `codex` callbacks are.
  *
  * On `platform` 'win32' t5 is a Windows tab instead: its terminal process is the job's `launch-job` launcher, which the
  * configured Node runs from the pin's script with the record's argv at the project root, and its sole child claude.exe,
@@ -2021,10 +2037,10 @@ export const CODE_MODE_HOST_PID = 4111;
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob, workers?: { fleet: () => import('./settings-state.mjs').Fleet, project?: { name: string, repositoryId: string }, duringRead: (job: CodexJobState) => void }, contract?: { path: string, from: string, to: string, world: ReturnType<typeof deliveryWorld> } }} [options]
  */
 export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABILITIES : SETTLED_CAPABILITIES, platform = 'linux', runtime = codex ? 'codex' : 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, gate, windows = {} } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, gate, windows = {}, workers, contract } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -2042,12 +2058,13 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     pinGit(root, 'commit', '-m', 'Product gate');
     pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   }
-  if (retained) {
-    mkdirSync(dirname(join(root, retained.path)), { recursive: true });
-    writeFileSync(join(root, retained.path), retained.from);
+  const change = retained ?? contract;
+  if (change) {
+    mkdirSync(dirname(join(root, change.path)), { recursive: true });
+    writeFileSync(join(root, change.path), change.from);
     // Without `followProject` a home run never updates the project, and without `home` the owner's commit below takes it.
     if (followProject) {
-      pinGit(root, 'add', retained.path);
+      pinGit(root, 'add', change.path);
       pinGit(root, 'commit', '--allow-empty', '-m', 'Retained contract');
       pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     }
@@ -2079,7 +2096,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     pinGit(root, 'commit', '-am', 'Local main');
   }
   const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
-  if (retained) writeFileSync(join(root, retained.path), retained.to);
+  if (change) writeFileSync(join(root, change.path), change.to);
   if (gate === 'removed') rmSync(gatePath);
   if (gate === 'mode') chmodSync(gatePath, 0o644);
   if (gate === 'content') writeFileSync(gatePath, '#!/bin/sh\nexit 1\n');
@@ -2369,9 +2386,10 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     return () => {};
   };
   const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove ?? (codex ? proveSettled : undefined) };
-  if (retained) {
-    pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
-    const world = deliveryWorld(t);
+  if (change) {
+    // A `codex` job without `home` has this origin already.
+    if (!codex) pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+    const world = contract?.world ?? deliveryWorld(t);
     Object.assign(follow, { gh: () => JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } }),
       deliveryState: { platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } });
   }
@@ -2382,6 +2400,17 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     Object.assign(follow, { root: facing(homeRoot), git: gitIn(homeRoot), ...behind,
       enrolledProjects: () => [{ name: 'enrolled', root: projectRoot, git }] });
     tipRoot = homeRoot;
+  }
+  if (workers) {
+    const { fleet, project, duringRead } = workers;
+    /** @type {typeof hc} */
+    const workerHc = async (args) => {
+      if (args[0] !== 'ls') throw new Error(`unexpected worker read: hc ${args.join(' ')}`);
+      duringRead(codexJob);
+      const machines = [...fleet().workers.keys()].map((name) => ({ name, state: 'connected' }));
+      return { code: 0, stdout: JSON.stringify({ hidden_finished: 0, machines, terminals: [] }), stderr: '' };
+    };
+    Object.assign(follow, { fleet, project, workerReads: { hc: () => workerHc, clock: () => 0 } });
   }
   // existing behaviour: the binding's XDG_STATE_HOME holds only during this call, so the process keeps its own value
   // however many calls one test makes.

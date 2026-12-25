@@ -458,6 +458,67 @@ A ready result does not prove:
 - that `gh`, `node` or `claude` wrote no cache of its own;
 - that a fact still holds after it was read, so check again before you start a job there.
 
+### Place projects on worker machines
+
+You can tell the home which machine each coordinated project belongs to, and how many jobs each machine may run at
+once. Starting a job on a worker is not available. Until remote launch exists, a project placed on a worker does not
+start or resume anywhere: the command on this machine holds or refuses it. To run it here again, place it on `local`.
+
+The settings live in `~/.config/fabraik/lead.json` on the coordinating machine, or under `$XDG_CONFIG_HOME` where you
+set it. Edit the file yourself or ask an agent to. This example gives this machine five places, gives a worker two and
+places one project there:
+
+```json title="lead.json"
+{
+  "cap": 5,
+  "workers": { "worker": { "cap": 2 } },
+  "placement": { "my-project": "worker" }
+}
+```
+
+| Key | What it accepts | When left out |
+|---|---|---|
+| `cap` | This machine's running places: a whole number from 1, or `"off"` to stop counting | 5 |
+| `workers` | One entry for each worker, under the name `hc machine ls` shows. A name starts with a letter or digit, holds only letters, digits, `.`, `_` and `-`, has at most 64 characters and is not `local` | No workers |
+| `workers.<name>.cap` | That worker's running places, under the same rule as `cap` | 5 |
+| `placement` | A project's name from the home's project list, then a name from `workers`, or `local` for this machine | Every project runs here |
+
+Without `workers`, every project runs here and no command checks another machine. The home's own cards always run here.
+
+A start refuses a file it cannot accept, and names the file and the rule. A pending update stops the same way when the
+file is not valid JSON or its `workers` or `placement` is wrong. Starting or updating a project also refuses a placement
+that names a project the home's list does not hold, so a misspelt name cannot run that project here by mistake.
+
+**Unknown workers.** A worker is unknown when Herdr cannot show, within 2 seconds, that it is connected and has a
+complete, readable job list. The command prints why, and holds these:
+
+- starts and resumes of the projects placed on that worker;
+- the update of each of those projects;
+- every update of the home.
+
+It holds nothing else: work on projects placed elsewhere goes on, and it pauses no fresh start during a workflow change.
+
+**Running places.** Each machine counts only its own jobs. On a worker, a running job takes a place whichever project
+it belongs to. A finished, stopped or blocked job takes none. A Codex job there that is waiting on a question still
+takes one.
+
+**Updates.** A job record on a worker, running or finished, holds the update of the project it belongs to. Where the
+home coordinates that project, it also holds every update of the home, until someone removes the record. These records
+also pause a fresh start while a change to the workflow or the home's project list is waiting for jobs to finish.
+
+Before you change `placement` or `workers`, follow this order, so that no job drops out of sight:
+
+1. Keep a project's placement until its jobs on that worker are gone. The project's own update only holds on an unknown
+   worker while the project is placed there.
+2. Remove a worker from `workers` last. The home no longer reads a worker you have removed, so its jobs hold nothing.
+
+Two limits apply:
+
+- **One home for each account.** Every coordinator on your account reads this file, so use `workers` and `placement`
+  with one home only.
+- **One coordinating machine.** The places are counted on this machine. Nothing stops a coordinator on a second machine
+  from using the same worker, and the two do not wait for each other.
+
 ### Migrate an installed repository to zero-copy
 
 A repository installed with its own Fabraik files can move to a home's workflow, so its clone carries none. Do the

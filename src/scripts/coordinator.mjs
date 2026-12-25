@@ -40,12 +40,16 @@
 // verified native hooks and a native Codex from a version-addressed mise install or the root-owned openai-codex package.
 // `start` refuses a card whose job session
 // still runs, an unfinished job whose verdict is not continue or stopped, and one that would take more running places than the
-// cap allows: a job waiting on the owner takes none.
+// cap allows: a job waiting on the owner takes none, nor does a job of another machine. The cap, the worker machines and the machine
+// each project is placed on come from the machine's lead file. A project placed on a worker does not start here: `start --project`
+// refuses, naming the worker, and a lead file that places a project the home does not list, or on a machine that is no worker, refuses too.
 // Where the card's job terminal is kept but its Claude is gone, as after a restart, `start` resumes the recorded session from
 // its transcript under {CLAUDE_CONFIG_DIR or ~/.claude}/projects, or prints why it cannot and starts nothing.
 // `follow-main` takes the cap lock to fast-forward the sole Coordinator's clean, idle project root at the stated full
 // commit IDs. It reports one line and exits 0 when advanced or already current, 1 when unavailable or unauthorized,
-// 2 for invalid arguments (usage on stderr), or 7 for a verified hold.
+// 2 for invalid arguments (usage on stderr), or 7 for a verified hold. On the worker machines the lead file names, any
+// job record of a project the home coordinates and any unknown worker hold the home, and a project's own job records and the
+// worker it is placed on, where that one is unknown, hold the project.
 // `cards`, `unfinished` and `start` read GitHub through `ghExec`; when GitHub refuses a read for quota they make no further read,
 // print `GitHub refused a coordinator tracker read for quota; repeat it after <ISO>.` and end with exit 6, without waiting or
 // repeating. `bind-job` reads back the host's binding for the current Codex Herdr job. `forward-watch` verifies its own live
@@ -76,7 +80,7 @@ import { configuredTracker } from './lib/board.mjs';
 import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { isGitHubLogin, readGitHubLogin, runGh } from './lib/gh-exec.mjs';
-import { checkableProjectName, coordinatedHomeProjects, localHomeProject, readEnrollmentProject, workingHome } from './lib/home-project.mjs';
+import { checkableProjectName, coordinatedHomeProjects, listedProjects, localHomeProject, readEnrollmentProject, workingHome } from './lib/home-project.mjs';
 import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
@@ -84,7 +88,7 @@ import { proveCodexRecord } from './lib/process-inspection.mjs';
 import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, pinCodexExecutable, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { observeCodexBinding, readLiveCodexBinding } from './lib/herdr-binding.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
-import { leadFilePath, readCap } from './lib/settings-state.mjs';
+import { leadFilePath, readFleet, readLead } from './lib/settings-state.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
 
@@ -458,9 +462,16 @@ async function main(args) {
       env: options.command === 'follow-main' ? { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } : gitEnvironment(),
       encoding: 'utf8', stdio: 'pipe', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
     const git = gitAt(root);
+    // The names a placement may hold, given only for a project-scoped command: a Home's own update must not be blocked by a
+    // placement added with the project it brings in.
+    const listedNames = project === undefined ? null : () => listedProjects(coordinatorRoot)?.map(({ name }) => name) ?? null;
+    const workerReads = { hc: (ms) => herdrCommand('hc', ms), clock: () => performance.now() };
     if (options.command === 'follow-main') {
       return await followMain({ ...options, root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID,
-        capLock: lockMachineCap, git, gh: runGh, print, proveCodexProcess: proveCodexRecord, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
+        capLock: lockMachineCap, git, gh: runGh, print, proveCodexProcess: proveCodexRecord,
+        fleet: () => readFleet(leadFilePath(), listedNames), workerReads,
+        // Always given, so the project name in `options` never reaches followMain.
+        project: project && { name: /** @type {string} */ (options.project), repositoryId: project.repositoryId }, ...(options.project === undefined && { enrolledProjects: () => coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) }) });
     }
     if (options.command === 'open') {
       // Opening from the Herdr chooser reads the configured tracker first, so a retired one is refused.
@@ -523,7 +534,7 @@ async function main(args) {
       return kind;
     };
     return await startJob({ root, coordinatorRoot, repository: project?.repository, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
-      now: Date.now, cap: () => readCap(leadFilePath()),
+      now: Date.now, fleet: () => readLead(leadFilePath(), listedNames), workerReads,
       capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';

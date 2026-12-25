@@ -35,6 +35,7 @@ import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNod
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
+import { MACHINE } from './settings-state.mjs';
 import { cardRef } from './tracker.mjs';
 import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, queueRecoveryMode, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
@@ -587,7 +588,6 @@ function checkWorkerClone(gitIn, folder, names = []) {
 
 const sameGitHubName = (name, other) => name.toLowerCase() === other.toLowerCase();
 
-const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // A folder below / on a Linux or macOS machine, written as Git prints it: absolute, normalized and with no trailing slash.
 const isWorkerHome = (path) => posixPath.isAbsolute(path) && posixPath.normalize(path) === path && !path.endsWith('/') && !/\p{Cc}/u.test(path);
 
@@ -1450,19 +1450,107 @@ async function jobRecords({ hc, space, card }) {
 // it has none or the job is `working` again.
 const stoppedKind = ({ labels, status }) => (status === 'working' ? undefined : labels?.['fabraik.stopped'] || undefined);
 
-// The cards of the job terminals, machine-wide, that take a running place: live, running a program, not `blocked` on the owner
-// and not stopped (see stoppedKind). Codex reports an active native question as working; only the exact unanswered ask frees its place,
+// The machine a terminal address names, the text before its first `/`, or undefined for a terminal of this machine.
+const remoteMachine = (address) => (address.includes('/') ? address.slice(0, address.indexOf('/')) : undefined);
+
+// `interpretTerminal` over the record `hc get` gave for terminal `address`, whose own state decides whether it is live, or
+// throws where it is another terminal's or its state is neither live nor finished.
+function interpretExact(record, address) {
+  if (record.address !== address || (record.state !== 'live' && record.state !== 'finished')) throw new Error();
+  return interpretTerminal(record, record.state === 'live');
+}
+
+// Whether a job terminal takes a running place: running a program, not `blocked` on the owner and not stopped (see stoppedKind).
+const takesPlace = ({ running, status, labels }) => running && status !== 'blocked' && !stoppedKind({ labels, status });
+
+// The time one observation of the worker machines has in total.
+const WORKER_READ_MS = 2_000;
+
+// `list` in at most `room` characters, a longer one ending in an ellipsis.
+const cutList = (list, room) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
+
+/** @typedef {{ hc: (ms: number) => HerdrCommand, clock: () => number }} WorkerReads */
+/** @typedef {{ jobs: { address: string, name: string, repository?: string, takesPlace: boolean }[], unknown?: undefined } | { jobs?: undefined, unknown: string }} WorkerState */
+
+// The job records, live and finished, of each worker machine of `names`, each job named by its card or, with no valid card label,
+// its address, and with the repository its record names, or why that worker is unknown, in fixed words because nothing a worker supplies is printed unchecked. One listing
+// serves every worker, then every exact read starts together, each with the time left as its command is created, so a stalled one
+// costs only its own worker. A reply counts only when it is received before the one deadline of the observation.
+/** @param {readonly string[]} names @param {WorkerReads} reads @returns {Promise<Map<string, WorkerState>>} */
+async function workerJobs(names, { hc, clock }) {
+  const deadline = clock() + WORKER_READ_MS;
+  const tooLate = new Error('it did not answer in time');
+  const inTime = () => { if (clock() >= deadline) throw tooLate; };
+  const causeOf = (error, cause) => (error === tooLate || / timed out after \d+ ms$/.test(reasonOf(error)) ? tooLate.message : cause);
+  const all = (unknown) => new Map(names.map((name) => [name, { unknown }]));
+  let listing;
+  try {
+    listing = await jobTerminalListing(hc(WORKER_READ_MS), ['fabraik.role=job'], true);
+    inTime();
+  } catch (error) {
+    return all(causeOf(error, 'Herdr could not list its jobs'));
+  }
+  const { terminals, machines, hiddenFinished } = listing;
+  if (hiddenFinished !== 0 || !Array.isArray(machines)) return all('Herdr gave an incomplete job list');
+  const readExact = async ({ address, state }) => {
+    // Whole milliseconds, because a limit of 0 means none to herdrCommand.
+    const left = Math.floor(deadline - clock());
+    if (left < 1) throw tooLate;
+    return readRecord(hc(left), address, 'read a worker job', (record) => {
+      const job = interpretExact(record, address);
+      const { 'fabraik.role': role, 'fabraik.repository': repository, 'fabraik.card': card } = job.labels;
+      if (role !== 'job' || (state === 'finished' && record.state === 'live')) throw new Error();
+      if (repository !== undefined && (typeof repository !== 'string' || !repository.trim())) throw new Error();
+      return { address, name: typeof card === 'string' && /^[1-9][0-9]*$/.test(card) ? card : address, repository, takesPlace: takesPlace(job) };
+    }).finally(inTime);
+  };
+  /** @returns {Promise<WorkerState>} */
+  const observe = async (name) => {
+    const [machine, ...others] = machines.filter((row) => row?.name === name);
+    if (!machine || others.length > 0) return { unknown: 'Herdr does not list that machine exactly once' };
+    if (machine.state !== 'connected') return { unknown: 'Herdr does not show it connected' };
+    const rows = terminals.filter(({ address }) => remoteMachine(address) === name);
+    if (new Set(rows.map(({ address }) => address)).size !== rows.length
+      || rows.some(({ address, state }) => !LOCAL_HERDR_TERMINAL.test(address.slice(name.length + 1)) || (state !== 'live' && state !== 'finished'))) {
+      return { unknown: 'Herdr gave an unreadable list of its jobs' };
+    }
+    try {
+      return { jobs: await Promise.all(rows.map(readExact)) };
+    } catch (error) {
+      return { unknown: causeOf(error, 'one of its job records could not be read or is not valid') };
+    }
+  };
+  return new Map(await Promise.all(names.map(async (name) => /** @type {[string, WorkerState]} */ ([name, await observe(name)]))));
+}
+
+/** @typedef {{ name: string, repositoryId?: string }} DependentProject */
+
+// The first job, live or retained, that the known workers of `workers` hold of `projects` in their order, as
+// `{ name, address, worker }`, matched by repository ID; a project or a job with none matches nothing.
+/** @param {Map<string, WorkerState>} workers @param {readonly DependentProject[]} projects */
+function firstWorkerJob(workers, projects) {
+  for (const { name, repositoryId } of projects) {
+    if (repositoryId === undefined) continue;
+    for (const [worker, { jobs = [] }] of workers) {
+      const job = jobs.find(({ repository }) => repository === repositoryId);
+      if (job) return { name, address: job.address, worker };
+    }
+  }
+  return undefined;
+}
+
+// The cards of this machine's job terminals that take a running place (see takesPlace). A job's exact record decides, so one that
+// ended after it was listed takes none. Codex reports an active native question as working; only the exact unanswered ask frees its place,
 // and for a job Herdr shows with no foreground only when `proveCodexProcess` also proves its process.
 // A job just started takes a place. A terminal with no card label in its `hc get` record is named by its address.
 async function placesTaken(hc, now, proveCodexProcess) {
   const taken = [];
   for (const { address, state } of await jobTerminals(hc, ['fabraik.role=job'])) {
-    if (!isLive(address, state)) continue;
-    const { record, live } = await readRecord(hc, address, 'tell whether it is running and its status',
-      (record) => ({ record, live: interpretTerminal(record, true) }));
-    const { running, status, labels } = live;
-    if (running && status !== 'blocked' && !stoppedKind({ labels, status }) && !codexQuestionFreesPlace(record, address, now, proveCodexProcess)) {
-      taken.push(labels?.['fabraik.card'] ?? address);
+    if (remoteMachine(address) !== undefined || !isLive(address, state)) continue;
+    const { record, job } = await readRecord(hc, address, 'tell whether it is running and its status',
+      (record) => ({ record, job: interpretExact(record, address) }));
+    if (takesPlace(job) && !codexQuestionFreesPlace(record, address, now, proveCodexProcess)) {
+      taken.push(job.labels?.['fabraik.card'] ?? address);
     }
   }
   return taken;
@@ -1549,7 +1637,7 @@ function jobSources({ worktrees, git, gh, repository }) {
 }
 
 // The address of a live terminal running a program for each card of `worktrees` (card → its job worktree): one labelled as
-// the card's job in space `space`, where there is one, or one whose folder is the card's job worktree or inside it. Each is
+// the card's job in space `space`, where there is one, or one of this machine whose folder is the card's job worktree or inside it. Each is
 // judged by their native activity, with marked Windows launchers also considered for explicit runtime verification.
 // A running holder wins over a stopped job; `hidden` marks one Herdr shows with no foreground. Throws when a listing or the
 // record of a listed or matched terminal cannot be read.
@@ -1583,7 +1671,7 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
     }
   }
   for (const { address, state, cwd } of await jobTerminals(hc, [])) {
-    if (!isLive(address, state)) continue;
+    if (remoteMachine(address) !== undefined || !isLive(address, state)) continue;
     if (read.has(address) && cwd === undefined) continue;
     if (typeof cwd !== 'string') throw new Error(`hc ls listed terminal ${address} with no readable folder`);
     for (const [card, path] of worktrees) {
@@ -3641,7 +3729,8 @@ async function rootJobActivity({ hc, space, root, worktrees, platform, store, co
     return terminals;
   };
   const projectJobs = index(await jobTerminals(hc, ['fabraik.role=job', `fabraik.space=${space}`], true));
-  const liveTerminals = index(await jobTerminals(hc, []));
+  // An unrelated terminal of another machine holds nothing here, so its row need not be readable.
+  const liveTerminals = index((await jobTerminals(hc, [])).filter(({ address }) => remoteMachine(address) === undefined || projectJobs.has(address)));
   const folders = [...worktrees.values()];
   for (const [address, { state, cwd }] of projectJobs) {
     const listed = liveTerminals.get(address);
@@ -3855,6 +3944,8 @@ export function deliveryLaneHold(lane, laneChanged) {
   return undefined;
 }
 
+/** @typedef {(projects: readonly DependentProject[]) => Promise<ReturnType<typeof firstWorkerJob>>} WorkerRecord */
+
 // The drain a root owes before it moves from `localOid` to `fetchedOid`, read through `git` bound to that root, which
 // follow-main and start share. `pendingDrain(records)` judges the root's job records `{ pins, unpinned, invalid }`: the
 // shared-contract drain of each pinned version and, for a change from local main, of every Codex pin, every unpinned
@@ -3865,8 +3956,11 @@ export function deliveryLaneHold(lane, laneChanged) {
 // `lane` and `laneHold` expose the reads it cached for the locked recheck. `verified` is passed to deliveryLaneRecords.
 // `ownerGit`, bound to the repository that owns the root's workflow versions, `git` unless a home owns them, reads each
 // pinned version's comparison, from the pin to that repository's fetched main; `ownerGitDir` exposes its git directory.
-/** @param {{ root: string, git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string }} options */
-function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }) {
+// `dependentProjects` gives the projects whose jobs on another machine depend on the root: `project`, where the root is a
+// project's own, and each one either list coordinates. `workerRecord`, given by a start, finds the first such job of the
+// projects it is passed, and is called only where a contract or list change is found and no local record holds it.
+/** @param {{ root: string, git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string, project?: DependentProject, workerRecord?: WorkerRecord }} options */
+function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid, project, workerRecord }) {
   let gitDir;
   let ownerGitDir;
   let localChanges;
@@ -3877,6 +3971,8 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     if (!lists.has(commit)) lists.set(commit, committedCoordinatedProjects(git, commit, root));
     return lists.get(commit);
   };
+  /** @returns {DependentProject[]} */
+  const dependentProjects = () => [...(project ? [project] : []), ...listAt(localOid), ...listAt(fetchedOid)];
   const held = (reason) => ({ code: 7, reason });
   const pinHold = (record) => held(`retained job record ${record} must drain before the workflow pin contract changes.`);
   const projectJob = async (projects) => firstProjectJob({ hc, spaces: (spaces ??= await listSpaces(herdrApp)), projects, platform });
@@ -3900,7 +3996,7 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     if (!localChanges.length) return undefined;
     const codex = [...pins].find(([, { runtime }]) => runtime === 'codex');
     if (codex && contractChanges({ cwd: gitDir, from: localOid, to: fetchedOid, runtimes: ['codex'] }).length) return pinHold(codex[0]);
-    const holder = unpinned ?? (await projectJob(listAt(localOid)))?.address;
+    const holder = unpinned ?? (await projectJob(listAt(localOid)))?.address ?? (workerRecord && (await workerRecord(dependentProjects()))?.address);
     if (holder) return pinHold(holder);
     lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform }, verified });
     return laneHold();
@@ -3910,11 +4006,13 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     const contractChanges = changes(HOME_COORDINATOR_CONTRACT);
     const changed = changes(HOME_PROJECT_LIST) ? changedCoordinatedProjects(listAt(localOid), listAt(fetchedOid)) : [];
     if (!contractChanges && !changed.length) return undefined;
+    const compared = contractChanges ? [...listAt(localOid), ...listAt(fetchedOid)] : changed;
     const projects = [];
-    for (const entry of contractChanges ? [...listAt(localOid), ...listAt(fetchedOid)] : changed) {
+    for (const entry of compared) {
       if (!projects.some(({ path }) => path === entry.path)) projects.push(entry);
     }
-    const job = await projectJob(projects);
+    // A project whose ID changes at one path is one local space but two IDs on a worker, so every entry is matched there.
+    const job = (await projectJob(projects)) ?? (await workerRecord?.(compared));
     if (!job) return undefined;
     return held(`${changed.some(({ name }) => name === job.name) ? "the home's project list changes" : 'a home coordinator contract changes'} while a job of project ${job.name} is live or retained.`);
   };
@@ -3923,6 +4021,7 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     localChanges: () => localChanges,
     lane: () => lane,
     laneHold,
+    dependentProjects,
     /** @param {{ pins: JobPins, unpinned?: string, invalid?: string }} records */
     pendingDrain: async (records) => {
       try {
@@ -3937,9 +4036,9 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
 // The drain `root`'s follow-main would owe now, read through `git` bound to it and `ownerGit` bound to the owner of its
 // workflow versions, as rootDrain says: undefined where local main and fetched main agree or nothing is owed, else
 // rootDrain's `{ code, reason }`, code 1 where it cannot be read. It reads only the pins of the job records, so it
-// settles no Codex job.
-/** @param {{ root: string, git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
-async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, proveCodexProcess }) {
+// settles no Codex job. `project` and `workerRecord` are rootDrain's own.
+/** @param {{ root: string, git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, project?: DependentProject, workerRecord?: WorkerRecord, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, project, workerRecord, proveCodexProcess }) {
   try {
     const ref = (name) => {
       try {
@@ -3957,7 +4056,7 @@ async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, 
     const records = here.length
       ? await rootJobActivity({ hc, space: here[0].id, root, worktrees: registeredWorktrees(root, git, platform), platform, store: storeOf(ownerGit, platform), proveCodexProcess })
       : { pins: new Map() };
-    return await rootDrain({ root, git, ownerGit, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid }).pendingDrain(records);
+    return await rootDrain({ root, git, ownerGit, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid, project, workerRecord }).pendingDrain(records);
   } catch (error) {
     return { code: 1, reason: reasonOf(error) };
   }
@@ -3970,8 +4069,11 @@ async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, 
 // `enrolledProjects`, each with a `git` runner bound to its clone, whose jobs hold this root until settled in that clone.
 // The home owns its projects' workflow versions, so their stores and capabilities, and a project-scoped update's own
 // retained pins, are read in the home.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[], node?: string, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
-export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [], node = process.execPath, proveCodexProcess }) {
+// `fleet` reads the machine's lead file and `workerReads` its workers, once, last before the native recheck and the write.
+// Without `project`, an unknown worker, or any record there of a project this root coordinates, holds the root. With it, the
+// name and repository ID of the project at `root`, an unknown worker holds only where that project is placed on it.
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[], fleet?: () => import('./settings-state.mjs').Fleet, workerReads?: WorkerReads, project?: DependentProject, node?: string, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [], fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, project, node = process.execPath, proveCodexProcess }) {
   const REPORT_LIMIT = 300;
   const report = (code, line) => {
     print(oneLine(line).slice(0, REPORT_LIMIT));
@@ -3984,11 +4086,37 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
   const terminalUnavailable = (error) => report(1, `Root update unavailable: terminal worktree activity could not be verified (stage: ${stage}${error instanceof ProcessObservationError
     ? `; terminal: ${error.address}; pid: ${error.pid}; errno: ${error.code}`
     : error instanceof TerminalRecordError ? `; terminal: ${error.address}; cause: ${error.cause}` : ''}).`);
+  const hold = (reason) => report(7, `Root update held: ${reason}`);
+  const ownerGit = coordinatorRoot === root ? git
+    : (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+  const drain = rootDrain({ root, git, ownerGit, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid, project });
+  // The one read of the workers: `read` is false where none is configured, and `code` is that of the hold it reported.
+  const workerHold = async (lead = fleet?.()) => {
+    if (!lead?.workers.size) return { read: false };
+    const projects = drain.dependentProjects();
+    const workers = await workerJobs([...lead.workers.keys()], workerReads);
+    for (const [worker, { unknown }] of workers) {
+      if (unknown !== undefined && (!project || lead.placement.get(project.name) === worker)) {
+        return { read: true, code: hold(`worker ${worker} is unknown: ${unknown}.`) };
+      }
+    }
+    const job = firstWorkerJob(workers, projects);
+    return { read: true, code: job && hold(`a job of project ${job.name} is live or retained in terminal ${job.address} on worker ${job.worker}.`) };
+  };
   const inventoryFailure = 'Root update unavailable: the local Herdr project space could not be verified.';
   try {
     const { space, code } = await projectSpace({ root, herdrApp, platform, inventoryFailure, print: (line) => report(1, line) });
     if (code !== undefined) return code;
-    if (!space) return report(1, 'Root update unavailable: no local Herdr space identifies the project root.');
+    if (!space) {
+      if (project && localOid !== fetchedOid) {
+        const lead = fleet?.();
+        if (lead?.workers.has(lead.placement.get(project.name) ?? 'local')) {
+          const { code: held } = await workerHold(lead);
+          if (held !== undefined) return held;
+        }
+      }
+      return report(1, 'Root update unavailable: no local Herdr space identifies the project root.');
+    }
     // A start must wait until the job inventory and the Git write are both settled.
     return await capLock(async () => {
       // The early managed check can reuse the Coordinator detail. The final observation reads fresh records.
@@ -4004,8 +4132,6 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       if (!sole) return report(1, 'Root update unavailable: the sole Coordinator could not be verified for this terminal.');
       const { coordinator } = sole;
       const worktrees = registeredWorktrees(root, git, platform);
-      const ownerGit = coordinatorRoot === root ? git
-        : (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
       const store = storeOf(ownerGit, platform);
       // A pinned Codex job of any of these spaces is launched at the coordinator's own root; one launched elsewhere holds.
       const settlesCodex = (run) => platform === 'linux' ? { codex: { git: run, launchRoot: coordinatorRoot, herdrApp } } : {};
@@ -4039,11 +4165,9 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
         projects.push({ ...project, space: projectSpaceOf.id, activity });
       }
       const read = (...args) => git(args).trim();
-      const hold = (reason) => report(7, `Root update held: ${reason}`);
       const holdTerminal = (address) => hold(`a live job or worktree holder is running in terminal ${address}.`);
       const holdJob = ({ address, reason }) => hold(`the live job in terminal ${address} is running: ${reason}.`);
       const holdProject = (name, { address, reason }) => hold(`a live job of project ${name} is running in terminal ${address}${reason ? `: ${reason}` : ''}.`);
-      const drain = rootDrain({ root, git, ownerGit, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid });
       // A settling job's version must declare that its code supports a root that moves under it, and a Codex job's also that
       // its hooks run from its own stored copy and not from that root. Its Stop hook still runs the product gate of the root
       // it was launched at, so a change of that file holds that root.
@@ -4120,6 +4244,10 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const initialProjectHold = projectHold(projects.map(({ activity }) => activity));
       if (initialProjectHold !== undefined) return initialProjectHold;
 
+      // Repeats the last native observation, which a worker read can outlast; undefined where there is nothing to observe. Its
+      // last step is synchronous, so nothing changes unseen between it and the write.
+      /** @type {(() => Promise<number | undefined>) | undefined} */
+      let recheckNative;
       try {
         stage = 'job inventory';
         const currentWorktrees = registeredWorktrees(root, git, platform);
@@ -4164,11 +4292,17 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             }
             manual = [...merged.values()].sort(byNativePid);
           }
-          // rootJobActivity records each Windows settling job's launch and project root.
-          const holder = manual.length ? windowsManualWorktreeHolder(manualProcessOps, manual, folders, (await terminalHolders(hc)).map(({ pid }) => pid),
-            node, /** @type {Map<string, Required<SettlingJob>>} */ (settling)) : undefined;
-          if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
-          if (holder) return holdTerminal(holder.address);
+          if (manual.length) {
+            recheckNative = async () => {
+              // rootJobActivity records each Windows settling job's launch and project root.
+              const holder = windowsManualWorktreeHolder(manualProcessOps, manual, folders, (await terminalHolders(hc)).map(({ pid }) => pid),
+                node, /** @type {Map<string, Required<SettlingJob>>} */ (settling));
+              if (holder?.reason) return holdJob({ address: holder.address, reason: holder.reason });
+              return holder && holdTerminal(holder.address);
+            };
+            const found = await recheckNative();
+            if (found !== undefined) return found;
+          }
         } else if (folders.length || settling.size) {
           if ((platform !== 'linux' && platform !== 'darwin')
             || !local.some(({ address }) => address === coordinator.address)) throw new Error();
@@ -4208,13 +4342,16 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
           };
           const found = observeHolder(scope);
           if (found !== undefined) return found;
-          // Herdr's listing is an asynchronous command, which the synchronous recheck inside the observation cannot await.
-          stage = 'Codex job recheck';
-          for (const { codex } of settling.values()) await codex?.recheckPlacement?.(hc);
-          // A job's processes can change while its tab is looked up, so they are observed again after it.
-          if ([...settling.values()].some(({ codex }) => codex?.recheckPlacement)) {
+          recheckNative = async () => {
+            // Herdr's listing is an asynchronous command, which the synchronous recheck inside the observation cannot await.
+            stage = 'Codex job recheck';
+            for (const { codex } of settling.values()) await codex?.recheckPlacement?.(hc);
+            // A job's processes can change while its tab is looked up, so they are observed again after it.
             stage = 'process table';
-            const foundAfterLookup = observeHolder(currentScope());
+            return observeHolder(currentScope());
+          };
+          if ([...settling.values()].some(({ codex }) => codex?.recheckPlacement)) {
+            const foundAfterLookup = await recheckNative();
             if (foundAfterLookup !== undefined) return foundAfterLookup;
           }
         }
@@ -4236,27 +4373,39 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
             + `staged: ${staged}; changed: ${changed}; nothing was reset or restored.`;
           // Each list gets half the room the report leaves, so a long staged list cannot cut off the changed one.
           const room = Math.floor((REPORT_LIMIT - failure('', '').length) / 2);
-          const bounded = (list) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
-          return report(1, failure(bounded(names('diff', '--cached', '--name-only')), bounded(names('diff', '--name-only'))));
+          return report(1, failure(cutList(names('diff', '--cached', '--name-only'), room), cutList(names('diff', '--name-only'), room)));
         }
         if (!onMain() || read('rev-parse', '--verify', main) !== fetchedOid || status()) {
           throw new Error('the root tip or clean status could not be verified after the fast-forward');
         }
         return report(0, `Root advanced from ${localOid} to ${fetchedOid}.`);
       };
-      if (!drain.localChanges().length) return advance();
+      // Every write takes this order: the workers, the native recheck after any read of them, then with nothing asynchronous
+      // after it the check of the delivery locks where they are held, the lane hold where one applies, the Git checks and the
+      // fast-forward.
+      /** @param {typeof drain.laneHold} [laneHold] @param {() => void} [checkLocks] */
+      const write = async (laneHold, checkLocks) => {
+        const { read: workersRead, code: workerCode } = await workerHold();
+        if (workerCode !== undefined) return workerCode;
+        if (workersRead) {
+          try {
+            const found = await recheckNative?.();
+            if (found !== undefined) return found;
+          } catch (error) {
+            return terminalUnavailable(error);
+          }
+        }
+        checkLocks?.();
+        const lane = laneHold?.();
+        return lane ? hold(lane.reason) : advance();
+      };
+      if (!drain.localChanges().length) return await write();
       // Only Linux, macOS and Windows keep a locked delivery lane, as withDeliveryReceiptForUpdate reads it; elsewhere the drain's
       // lane hold is read again, with no lane created or locked.
-      if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') {
-        const laneHold = drain.laneHold();
-        return laneHold ? hold(laneHold.reason) : advance();
-      }
+      if (platform !== 'linux' && platform !== 'darwin' && platform !== 'win32') return await write(drain.laneHold);
       // A contract change waits out any delivery: under the lane's locks no reservation, watcher or receipt can appear
       // between the drain checks and the write. Nothing is archived, settled or deleted here.
-      return await withDeliveryLaneLocked(drain.lane().context, () => {
-        const laneHold = drain.laneHold();
-        return laneHold ? hold(laneHold.reason) : advance();
-      });
+      return await withDeliveryLaneLocked(drain.lane().context, (checkLocks) => write(drain.laneHold, checkLocks));
     });
   } catch (error) {
     return report(1, `Root update unavailable: ${reasonOf(error)}`);
@@ -4330,8 +4479,8 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // running a program for it. Before any tab, a card with a job branch, worktree or draft pull request (see listUnfinished) starts
 // only on the verdict `continue` or `stopped`, `hostname` naming this machine, and is refused, naming its verdict, on any other or where a
 // read fails; a card with none needs a startable Ready card or a verified same-parent Codex stale claim. Under `capLock`, with a
-// whole-number `cap()`, it counts running places, the live job terminals running that are not blocked on the owner, and refuses at
-// `cap()` of them; a cap of `off` skips the count. It verifies the parent is the project's sole running Coordinator on an installed
+// whole-number cap, it counts running places, this machine's live job terminals running that are not blocked on the owner, and refuses at
+// that many of them; a cap of `off` skips the count. The cap is the one `fleet` gives, or `cap()` for a caller without `fleet`. It verifies the parent is the project's sole running Coordinator on an installed
 // runtime and rereads recorded jobs and registered worktree holders before choosing the runtime. A new job uses the
 // requested runtime, else its named model's runtime, else the live Coordinator's runtime, except that under an Antigravity Coordinator a fresh job runs Claude Code (Codex where Claude Code is not installed) and a Claude job there uses Opus at medium (`jobRuntimeUnder`, `claudeSessionOf`). Existing jobs keep their runtime. A conflicting request refuses
 // before any mutation. Launching Codex requires a preflight and binding reader. An unreadable reply, record, cap or
@@ -4357,8 +4506,13 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // that job's workflow version: it is pinned in the home's store and launched at the home's root with homeJobPrompt. A fresh
 // Codex job there checks the home's hooks first, and refuses, exit 1, unless the home is checked out at that version with no
 // tracked file changed.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap: () => number | 'off', capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
-export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, capLock, git, print, deliveryState,
+// `fleet` reads the machine's lead file. A home's project it places on a worker never starts here: under `capLock`, before any
+// space or tracker read, it refuses, exit 1, naming the worker, because the worker is unknown (see workerJobs, which reads through
+// `workerReads`), its cap is taken, or starting there is not available. The first read picks that route and the one read inside
+// the lock gives the placement, caps and workers used, so a placement that changed in between refuses. A project that runs here
+// reads the workers only where a contract or list drain is owed, which a job record there that depends on the root pauses.
+/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
+export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
   if (!parent) {
@@ -4367,12 +4521,40 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
   }
   let settings;
   let entry;
+  const placedOn = ({ placement }) => (entry && placement.get(entry.name)) ?? 'local';
+  let machine = 'local';
   try {
     settings = coordinatorSetting(coordinatorRoot === root ? git : homeGit);
-    if (coordinatorRoot !== root) entry = launchableEntryAt(coordinatorRoot, root, settings.installed);
+    if (coordinatorRoot !== root) {
+      entry = launchableEntryAt(coordinatorRoot, root, settings.installed);
+      if (fleet) machine = placedOn(fleet());
+    }
   } catch (error) {
     print(`Card ${card} not started: ${/** @type {Error} */ (error).message}`);
     return 1;
+  }
+  // The first act of either route inside the cap lock.
+  const lockedLead = () => {
+    // A caller without `fleet` gives `cap`.
+    const lead = fleet?.() ?? { cap: /** @type {() => number | 'off'} */ (cap)(), workers: new Map(), placement: new Map() };
+    if (placedOn(lead) !== machine) throw new Error(`the placement of project ${entry?.name} changed while the start waited; start the card again.`);
+    return lead;
+  };
+  if (machine !== 'local') {
+    try {
+      return await capLock(async () => {
+        const limit = lockedLead().workers.get(machine);
+        const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
+        const taken = jobs?.filter((job) => job.takesPlace).map(({ name }) => name) ?? [];
+        if (unknown !== undefined) print(`Card ${card} not started: worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
+        else if (limit !== 'off' && taken.length >= limit) print(`Card ${card} not started: ${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
+        else print(`Card ${card} not started: project ${entry?.name} is placed on worker ${machine}, and starting a job on a worker is not available yet; nothing was started.`);
+        return 1;
+      });
+    } catch (error) {
+      print(`Card ${card} not started: ${/** @type {Error} */ (error).message}`);
+      return 1;
+    }
   }
   const { space, code } = await projectSpace({ root, herdrApp, print, platform });
   if (code !== undefined) return code;
@@ -4448,11 +4630,11 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
   // opened while the start waits for the lock still refuses it.
   try {
     const result = await capLock(async () => {
+      const { cap: limit, workers } = lockedLead();
       if (coordinatorRoot !== root && (await coordinatorTerminals({ root, herdrApp, hc, platform })).terminals.some(({ running }) => running)) {
         print(`Card ${card} not started: ${root} is coordinated from the home, but its own space ${space.id} still runs a Coordinator; close it first.`);
         return 1;
       }
-      const limit = cap();
       if (limit !== 'off') {
         if (!Number.isInteger(limit) || limit < 1) throw new Error(`the cap must be a whole number of at least 1 or "off", not ${JSON.stringify(limit)}`);
         const taken = await placesTaken(hc, now, proveCodexProcess);
@@ -4528,11 +4710,18 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       const homeProof = entry ? { projectRoot: root, repositoryId: /** @type {{ id: string }} */ (verified).id } : {};
       // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
       if (!stopped && records.length === 0) {
+        // One observation serves every scope. An unknown worker pauses no start, since follow-main still holds the update.
+        /** @type {ReturnType<typeof workerJobs> | undefined} */
+        let observation;
+        /** @type {WorkerRecord | undefined} */
+        const workerRecord = workers.size === 0 ? undefined
+          : async (projects) => firstWorkerJob(await (observation ??= workerJobs([...workers.keys()], workerReads)), projects);
         // The project's lane read reuses the identity verified above rather than reading and looking up the origin again.
-        const scopes = [{ root, git, ownerGit: coordinatorRoot === root ? git : homeGit, whose: '', verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug } }];
-        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, ownerGit: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined });
+        const scopes = [{ root, git, ownerGit: coordinatorRoot === root ? git : homeGit, whose: '', verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug },
+          project: entry && verified && { name: entry.name, repositoryId: verified.id } }];
+        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, ownerGit: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined, project: undefined });
         for (const scope of scopes) {
-          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, deliveryState, hc, herdrApp, platform, proveCodexProcess });
+          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, deliveryState, hc, herdrApp, platform, workerRecord, proveCodexProcess });
           if (pending) {
             print(pending.code === 7
               ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
@@ -5300,17 +5489,21 @@ async function withReceiptWriteLock({ lane, receiptLockPath, signal }, work) {
 }
 
 // `work`'s result, run holding the delivery lane `context`'s delivery lock and then its receipt write lock, both checked
-// first; the lane is created if absent. A held delivery lock throws, naming the delivery to finish.
-/** @template T @param {ReturnType<typeof deliveryLaneRecords>['context']} context @param {() => T | Promise<T>} work */
+// first; the lane is created if absent. A held delivery lock throws, naming the delivery to finish. `work` is given a function
+// that checks both locks again, throwing where either lock file was changed, for use after anything that took time.
+/** @template T @param {ReturnType<typeof deliveryLaneRecords>['context']} context @param {(checkLocks: () => void) => T | Promise<T>} work */
 export async function withDeliveryLaneLocked(context, work) {
   context.lane(true);
   const lock = await lockLeadFile(context.lockPath, { waitMs: 0 });
   if (!lock) throw new Error('the delivery lock is held. Finish the current delivery before updating.');
   try {
     return await withReceiptWriteLock({ ...context, signal: undefined }, async (receiptLock) => {
-      lock.check();
-      receiptLock.check();
-      return await work();
+      const checkLocks = () => {
+        lock.check();
+        receiptLock.check();
+      };
+      checkLocks();
+      return await work(checkLocks);
     });
   } finally {
     lock.release();

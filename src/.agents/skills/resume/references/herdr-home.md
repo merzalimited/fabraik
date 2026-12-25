@@ -57,6 +57,19 @@ item 4a says.
   naming each candidate and leaves the command pending; it resolves the exact live job before any write. A queue panel
   answer for an enrolled project's card reads `Queue panel answer for card <ref> of <name>: job/<key> at <head> <identity>: <words>`
   and belongs to project `<name>`; one naming no project belongs to the home.
+- **Placement.** This machine's `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` can name worker machines under
+  `workers`, each with its own `cap`, and place a listed project on one under `placement`; any other project runs here.
+  `start --project` and `follow-main --project` refuse a placement naming a project the home's list does not hold.
+  Starting a job on a worker is not available, so every start and resume of a placed project is refused until it is
+  placed on `local` again. Every running job on a worker takes one of its places, whichever project it belongs to. The
+  line after `Card <N> not started: ` says why, and the coordinator reports it:
+  - `worker <w> is unknown: <cause>; starts for projects placed on it wait.`
+  - `<k> of <L> running places on worker <w> are taken (cards ...).`
+  - `project <p> is placed on worker <w>, and starting a job on a worker is not available yet; nothing was started.`
+  - `the placement of project <p> changed while the start waited; start the card again.`
+
+  On the first three, the round skips that project's remaining cards and goes on with every other project and the
+  home's own cards. On the fourth, start the card again once.
 - **Bound to its project.** Each Claude job the coordinator starts for an enrolled project carries that project's GitHub
   repository id as well as its card, so the job publishes only from its registered job checkout, and publishes,
   delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the
@@ -82,15 +95,16 @@ item 4a says.
 - **A stale claim** on an enrolled project's card reads and writes only `<repository>`, through the routes above and
   with every verified-target and read-back check of [herdr-stale-claim.md](herdr-stale-claim.md); the home's own issue
   of the same number is never read or edited.
-- **Enrolled jobs and the Home update.** The Home's root update waits for an enrolled project's job only where one of
-  the three parts of the home's root check under **Root update** holds; a job none of them holds does not delay it.
+- **Enrolled jobs and the Home update.** The Home's root update waits for an enrolled project's job on this machine only
+  where one of the three parts of the home's root check under **Root update** holds. A job record of it on a worker,
+  live or retained, always holds the update.
 - **Root update.** When a project's `main` has advanced, the home runs for that project, in this order, the verified
   home code's `sweep --project <name>`, then [Update local main](../../closeout/references/update-local-main.md)
   step 2's holds and step 3's activation check for the project's incoming commits, then `follow-main --project
   <name>`; the home's verified root is the verifier, and a project's own copy of the scripts never runs it. An
   activation hold found there is reported as that project's root update reporting one. The home's own root check, `follow-main` with no `--project`, applies
-  [Update local main](../../closeout/references/update-local-main.md) step 2 to the jobs of every coordinated project
-  in three parts. Root activity: a live job holds the root unless its use of the root is verified as settled, as step 2
+  [Update local main](../../closeout/references/update-local-main.md) step 2 to this machine's jobs of every
+  coordinated project in three parts. Root activity: a live job holds the root unless its use of the root is verified as settled, as step 2
   defines. The workflow-contract drain: a shared workflow contract change, such as to the workflow pin or a capability
   marker, holds while a job record whose version it reaches is retained, as step 2 says. The project-list drain: a
   change to the home coordinator contract holds while a job of any coordinated project is live or retained, and a
@@ -99,6 +113,12 @@ item 4a says.
   `board.tracker`, `board.owner` or `board.project`; an edit to `cardKinds` or any other field alone holds none. A
   list it cannot read at either commit leaves the root untouched with exit 1. The home's root catches up at the
   first root check that finds no hold.
+  Where the lead file has `workers`, a pending update also reads them, and exits 7 on a hold. The home's update holds
+  while any worker is unknown, or has a live or retained job record of a project coordinated at local or fetched
+  `main`. A project's update holds on such a record of that project on any worker, and on an unknown worker only where
+  the project is placed on it. Records match by `repositoryId`. A worker is unknown unless Herdr, within 2 seconds,
+  shows it connected with a complete and valid job list. A fresh start pausing on a contract or list drain counts these
+  records too, but an unknown worker does not pause it.
 - **Wake gap.** A Ready move made from a project's own copy sends no wake to the home, which sees the card at its next
   wake.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
