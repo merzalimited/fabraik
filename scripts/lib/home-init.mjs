@@ -17,10 +17,10 @@ import { LANE_POLICY_PATH, isWorkTreeRoot, lanePolicyRefusal, withoutRepositoryV
 import { starterLanePolicy } from './init-project-files.mjs';
 import { SETTINGS_PATH, readSettingsFile, readSettingsHeader } from '../../src/scripts/lib/runtimes.mjs';
 
-const PROJECT_LIST_PATH = '.agents/home-projects.json';
+export const PROJECT_LIST_PATH = '.agents/home-projects.json';
 // The Home policy allows no direct route; `products.default` holds the adopter's document locations for every enrolled product.
 const { assets, reviewAssets, prose, releaseNotes, instructionRoots, citations } = JSON.parse(starterLanePolicy([]));
-const HOME_LANE_POLICY = `${JSON.stringify({
+export const HOME_LANE_POLICY = `${JSON.stringify({
   schema: 1, direct: [], settingsSave: 'render', assets: [], reviewAssets: [], prose: [], releaseNotes: [], instructionRoots: [], citations: [],
   products: { default: { assets, reviewAssets, prose, releaseNotes, instructionRoots, citations } },
 }, null, 2)}\n`;
