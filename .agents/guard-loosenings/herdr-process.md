@@ -26,8 +26,8 @@ with a pin held the root. Settled means the job's recorded launch mark equals th
 version and the environment of its live process names that copy, its version declares settled root advance, it has a
 registered worktree in the root's inventory, and every live process of the job runs inside that worktree. The job's own
 `<folder>-job-<card>-wait` terminal, a child of the settled job running `sleep`, no longer holds the root; a
-same-parent `-wait` terminal running other work still does. A Codex job, a label-only record and a job on macOS still
-hold, with the reason `settled root updates are verified only on Linux and Windows in this release` on macOS (owner
+same-parent `-wait` terminal running other work still does. A Codex job outside L75, a label-only record and a job on
+macOS still hold, with the reason `settled root updates are verified only on Linux and Windows in this release` on macOS (owner
 decision on card #80, settlement platforms; follow-up card #108); L49 extends settlement to Windows.
 The Coordinator starts no fresh job while
 it reports an activation hold, an instruction rule that no code enforces. The root update still holds a contract
@@ -273,3 +273,26 @@ Guard test:
 
 - `ANTI-REGRESSION: 25 a Home Codex job resumes and continues on its recorded version after the Home advances` in `scripts/lib/coordinator-home.test.mjs`
 - `ANTI-REGRESSION: 25 the installed merge watch lets a drifted Codex job reach queue withdrawal and nothing else` in `scripts/lib/merge-watch.test.mjs`
+
+## L75
+
+PR / Card: #607
+
+On card #607 the owner approved that the root update of a Home or a project advances past a pinned Linux Codex Herdr job once it is settled, where before any live Codex job held it. Settled means: its launch mark, label and version 2 or 3 binding name one canonical workflow copy, which is intact and declares settled root advance and Codex hook dispatch; a Home-launched job is in its bound tab under its bound repository; its live process is proven; its checkout witness matches its registered worktree; and every live process is inside that worktree, except the Codex process at its launch root and a childless direct child there, with no open file at or below that root or the root being updated, that is exactly Codex's `codex-code-mode-host` or `node_repl`, running a root-owned image no one else can write. No process of the job, wherever it works, may have open a file the update changes in the root being updated. The process, binding, witness, helpers and open files are read again around the process observation, and a Home-launched job's tab after it, followed by one more look at the processes. The settled job's own wait timer is exempt under L47's rule. A shared Codex contract change in the Home, or in the project the job works on, still drains, also where the job's version already equals fetched main. A change of `scripts/gates/stop` holds the root the job was launched at, whose copy its Stop hook runs. Codex on macOS and Windows still holds. Accepted limits: a file that Codex or one of those two helpers opens and closes in its own process between readings is not seen; an open file is compared with the paths the update changes exactly as the system reports it, so one deleted or replaced since it was opened does not hold by itself, while a tracked file missing from the root still holds the update as a dirty checkout; a user-owned helper holds, while the Codex program itself is proven by its launch file and thread lock and not by its owner; `node` engines that `node_repl` leaves running hold; a sandboxed child leaves the update unavailable.
+
+Guard test:
+
+- `ANTI-REGRESSION: 607 coordinator home: a project-only Codex contract change holds that project's root and pauses its fresh starts while a Home-pinned Codex job is retained` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `607 follow-main advances past a settled pinned standalone Codex job with its two helpers at the root` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 a pinned Codex job holds main until its version, process, checkout witness and process tree are all proven` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 only an exact, childless, passive Codex helper of the proven process may stay at the root` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 a Codex proof or helper that changes during the observation leaves main untouched` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `607 the Linux process reader reports the owner, mode and open files of a running process` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 a Codex contract change from local main holds a standalone Codex pin that already equals fetched main` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 a changed product gate holds the root its settled Codex job was launched at` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 a settled Codex job's process with a file open that the update changes holds main` in `scripts/lib/coordinator-codex-follow.test.mjs`
+- `ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance past a settled Home-launched Codex job and hold on an unproven one` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: 607 coordinator home: a Codex helper with a file open in the project root holds that project's root update` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: 607 coordinator home: a Codex job moved to another tab during the observation leaves main untouched` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: 607 coordinator home: a changed root file opened while a Codex job's tab is looked up holds main` in `scripts/lib/coordinator-home-follow.test.mjs`
+- `ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does` in `scripts/lib/coordinator.test.mjs`

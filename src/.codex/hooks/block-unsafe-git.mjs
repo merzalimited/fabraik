@@ -87,6 +87,7 @@ async function judge(raw, {
   if (cmd === "" && preApprovedStart !== undefined) refusePreApproved("is refused a call whose hook payload holds no string command");
   let codexHerdr;
   let observedCheckout;
+  let unverifiedWorktree;
   let homeCodex = seat ? { refusal: READ_ONLY_SEAT, worktree: "" } : undefined;
   // A marker lookup that fails counts as a home, so the floor below still applies.
   const atHome = () => {
@@ -107,7 +108,7 @@ async function judge(raw, {
     } catch (error) {
       runUnavailable = /** @type {Error} */ (error).message;
       if (/** @type {Error} */ (error).cause === "launch") launchRefusal = runUnavailable;
-      ({ bound } = /** @type {Error & { bound?: { card: number, project: string } }} */ (error));
+      ({ bound, worktree: unverifiedWorktree } = /** @type {Error & { bound?: { card: number, project: string }, worktree?: string }} */ (error));
     }
     // A home-launched job, or any job at a home, meets the restricted floor without the launch proof; a home-launched job
     // works only in its bound worktree, and claims and starts only its bound card and project, before and after that
@@ -123,20 +124,28 @@ async function judge(raw, {
     homeCodex,
   });
   if (reason) refuse(reason, connection === null);
+  // The worktree whose HEAD check owes a witness: a verified root thread's, or the one found before its checkout proof failed.
+  const witnessWorktree = codexHerdr ? observedCheckout && codexHerdr.worktree : unverifiedWorktree;
   const workdir = Object.hasOwn(payload?.tool_input ?? {}, "workdir") ? payload.tool_input.workdir : payload?.cwd;
   if (binding) {
     const bindReason = await bindCodexHerdrJob({ herdr, payload, operatingRoot, sessionCwd });
     if (bindReason) refuse(bindReason);
-  } else if (observedCheckout && typeof workdir === "string" && workdir === codexHerdr?.worktree
+  } else if (typeof workdir === "string" && workdir === witnessWorktree
       && (cmd === "git rev-parse HEAD"
         || cmd === `cd "${workdir.replace(/["\\$`]/g, "\\$&")}" && git rev-parse HEAD`)) {
     try {
       if (treeSettings(operatingRoot).herdr) {
+        if (!codexHerdr) throw new Error("the checkout proof failed");
         const { recordCodexCheckoutWitness } = await import("../../scripts/lib/herdr-cleanup.mjs");
         await recordCodexCheckoutWitness(codexHerdr, observedCheckout);
       }
     } catch (error) {
-      console.error(`block-unsafe-git: checkout witness unavailable: ${/** @type {Error} */ (error).message.slice(0, 400)}`);
+      // Fixed text only: the error can quote the record's content.
+      const { witnessFault } = /** @type {Error & { witnessFault?: "lock" | "existing" }} */ (error);
+      const cause = witnessFault === "lock" ? "another cleanup holds the lock"
+        : witnessFault === "existing" ? "an existing witness is unreadable or conflicts"
+          : "the checkout or its record could not be verified or written";
+      refuse(`the checkout witness for this job could not be recorded: ${cause}. Run the same command again. If it fails twice, report this cause and continue: only this command is refused, and the root update holds unless it can verify this job's witness`);
     }
   }
   process.exit(0);

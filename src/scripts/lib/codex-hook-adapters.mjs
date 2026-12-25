@@ -259,7 +259,7 @@ function checkedQuestionCwd(cwd, { root, worktree }) {
 
 // Publication reads the checked acknowledgment. Its original parent remains the child's parent
 // after the Coordinator exits, so the reader looks up no new Coordinator. A failure's `cause` names the proof that failed,
-// 'launch' or 'checkout'.
+// 'launch' or 'checkout', and `worktree` the job's worktree where checkedNativeJob's error carries it.
 export async function readCodexHerdrDeliveryBinding({ herdr, payload, operatingRoot: root, env = process.env, observeCheckout = /** @type {((value: CheckoutObservation) => void) | undefined} */ (undefined) }) {
   try {
     const terminal = herdr?.terminal;
@@ -267,8 +267,8 @@ export async function readCodexHerdrDeliveryBinding({ herdr, payload, operatingR
     return await checkedNativeJob(terminal, payload, root, env, (worktree) => checkedDeliveryCwd(payload, { root, worktree }),
       'the Bash working directory could not be verified', { eventAllowed: nativeDeliveryEvent(payload), observeCheckout });
   } catch (error) {
-    const { message, cause = 'launch', bound } = /** @type {Error & { bound?: { card: number, project: string } }} */ (error);
-    throw Object.assign(new Error(`${CODEX_HERDR_UNAVAILABLE}: ${message}`, { cause }), { bound });
+    const { message, cause = 'launch', bound, worktree } = /** @type {Error & { bound?: { card: number, project: string }, worktree?: string }} */ (error);
+    throw Object.assign(new Error(`${CODEX_HERDR_UNAVAILABLE}: ${message}`, { cause }), { bound, worktree });
   }
 }
 
@@ -348,7 +348,8 @@ async function checkedSpawnEdge(root, worktree, workflow, { home, thread, rollou
 // home's worktrees/<name>/job-<N>, and `validCwd`. A failure throws its check with `cause` naming the proof that failed;
 // a home-launched job's failed checkout proof carries `bound`, its binding's card and enrolled project name, which
 // is '' where the bound project is not directly under the home's projects folder, and so does its successful proof, so
-// the bound holds before and after the worktree exists.
+// the bound holds before and after the worktree exists. A failed checkout proof also carries `worktree` once `validCwd` has
+// passed, so the caller can tell a job whose checkout was found from one with none.
 // A home-launched job's child thread passes only as a direct child of the bound root thread, proven by that thread's one
 // spawn edge in the Codex home's index, and is strictly narrower: every failure is a launch refusal, it hands nothing to
 // `observeCheckout`, and its proof carries `runUnavailable`, so it publishes nothing.
@@ -356,6 +357,7 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
   let check = 'the live Codex Herdr job identity or binding is missing';
   let proof = 'launch';
   let bound;
+  let provenWorktree;
   try {
     const home = homeCodexLaunch(terminal);
     const child = home && (Object.hasOwn(payload ?? {}, 'agent_id') || Object.hasOwn(payload ?? {}, 'agent_type'));
@@ -397,6 +399,7 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
 
     check = cwdProblem;
     if (!validCwd(worktree)) throw new Error(check);
+    provenWorktree = worktree;
 
     check = 'the native process, thread writer lock or checked binding changed during verification';
     const verify = () => {
@@ -422,7 +425,7 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
     };
     return { ...verified, contractHold };
   } catch {
-    throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound } : {});
+    throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound, worktree: provenWorktree } : {});
   }
 }
 

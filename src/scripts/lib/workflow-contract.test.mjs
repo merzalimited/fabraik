@@ -1184,7 +1184,8 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, boundReposit
   mkdirSync(dirname(threadLock), { mode: 0o700 });
   closeSync(openSync(threadLock, 'wx', 0o600));
 
-  // As in the adapter's fake Codex process, only the launched Codex process paths and /proc/locks are redirected.
+  // As in the adapter's fake Codex process, only the launched Codex process paths and /proc/locks are redirected. A hook
+  // whose environment carries FIXTURE_REBOUND also finds the job's binding replaced by that text at its second read.
   const observed = join(dir, 'foreground');
   const processCwd = join(observed, 'cwd');
   const openTranscript = join(observed, 'fd', '9');
@@ -1212,6 +1213,16 @@ for (const name of ['readFileSync', 'readdirSync', 'readlinkSync', 'lstatSync', 
 }
 const nativeRealpath = fs.realpathSync.native;
 fs.realpathSync.native = (path, ...args) => nativeRealpath(observedPath(path), ...args);
+const rebound = process.env.FIXTURE_REBOUND;
+if (rebound !== undefined) {
+  const read = fs.lstatSync;
+  let bindingReads = 0;
+  // Each read of the binding opens with one plain lstat of it; the record check's own lstats ask for bigints.
+  fs.lstatSync = (path, ...args) => {
+    if (path === ${JSON.stringify(binding)} && args.length === 0 && ++bindingReads === 2) fs.writeFileSync(path, rebound);
+    return read(path, ...args);
+  };
+}
 syncBuiltinESMExports();
 `);
 
@@ -1354,7 +1365,8 @@ test('ANTI-REGRESSION: guarded Bash witnesses the exact Herdr checkout generatio
         if (kind === 'symlink') symlinkSync(old, witness);
         else if (kind === 'hard link') linkSync(old, witness);
         const before = lstatSync(witness, { bigint: true });
-        const refused = hook();
+        const refused = hook({ judge: true });
+        assert.equal(refused.status, runtime === 'codex' ? 2 : 0, `${runtime} ${kind} state must exit ${runtime === 'codex' ? 2 : 0}`);
         assert.match(refused.stderr, /witness/i, `${kind} state must yield no usable witness`);
         const after = lstatSync(witness, { bigint: true });
         assert.deepEqual([after.dev, after.ino, after.nlink, after.mode], [before.dev, before.ino, before.nlink, before.mode], kind);
@@ -1463,6 +1475,64 @@ test('ANTI-REGRESSION: automated Codex Herdr startup witnesses the registered ch
   assertAuthenticatedWitnessCallback(accepted.processReads, 'the startup callback must reach the authenticated adapter recheck');
   assertPrivateWitness(witness, JSON.stringify(record) + '\n',
     'Codex accepted the startup HEAD check but did not record the authenticated checkout witness');
+});
+
+// new behaviour: a witness a Codex job's HEAD check cannot record refuses that one command with a fixed cause, never
+// the record's content, while other commands and the launch checkout's HEAD check stay admitted. Oracle: card #607's
+// criterion 3 and card #85's words that witness capture is verified "rather than silently logged on failure".
+// Recurring cost: one offline worktree startup and five installed hook starts, no network.
+test("ANTI-REGRESSION: 607 a Codex job's HEAD check is refused with a fixed cause when its checkout witness cannot be recorded, and nothing else is", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const { hook, record, witness } = witnessHookFixture(t, 'codex', { automatedStartup: true });
+  const bytes = JSON.stringify(record) + '\n';
+  const sentinel = 'marker-607';
+  hook();
+  assertPrivateWitness(witness, bytes, 'the HEAD check in the worktree records the witness');
+  rmSync(witness);
+  // Node's parse error quotes ten characters of this text, so a refusal that printed the error would show it whole.
+  writeFileSync(witness, sentinel, { mode: 0o600 });
+  const refused = hook({ judge: true });
+  // Judged after the admitted calls below, so a failing refusal still shows that each of them passed.
+  hook({ toolInput: { command: 'git status --short', workdir: record.worktree.path } });
+  hook({ toolInput: { command: 'git rev-parse HEAD' } });
+  rmSync(witness);
+  hook();
+  assertPrivateWitness(witness, bytes, 'the HEAD check records the witness once the bad record is removed');
+
+  assert.equal(refused.status, 2, refused.stderr);
+  assert.match(refused.stderr, /^Blocked: .*an existing witness is unreadable or conflicts/);
+  assert.ok(!refused.stderr.includes(sentinel), refused.stderr);
+  assert.match(refused.stderr, /only this command is refused, and the root update holds unless it can verify this job's witness\.\s*$/);
+});
+
+// new behaviour: the worktree's HEAD check is refused, not silently admitted, when the job's binding changes between its two
+// checkout proofs, so no witness can be written; other commands and the launch checkout's HEAD check stay admitted under
+// the same fault. Oracle: card #607's plan, repair row R1. Recurring cost: one offline worktree startup and four installed
+// hook starts, no network.
+test("ANTI-REGRESSION: 607 a Codex job's HEAD check is refused when its checkout proof fails before the witness is written", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('codex'),
+}, (t) => {
+  const { hook, record, witness, binding } = witnessHookFixture(t, 'codex', { automatedStartup: true });
+  hook();
+  assertPrivateWitness(witness, JSON.stringify(record) + '\n', 'the HEAD check in the worktree records the witness');
+  rmSync(witness);
+  const bound = readFileSync(binding, 'utf8');
+  const rebound = JSON.stringify({ ...JSON.parse(bound), repositoryId: 'R_2' });
+  // Each call starts from the job's own binding, which the hook's second read of it finds replaced.
+  const faulted = (options) => {
+    writeFileSync(binding, bound);
+    return hook({ ...options, extraEnv: { FIXTURE_REBOUND: rebound } });
+  };
+  const refused = faulted({ judge: true });
+  const after = { binding: readFileSync(binding, 'utf8'), witnessed: existsSync(witness) };
+  // Judged after the admitted calls below, so a failing refusal still shows that each of them passed.
+  faulted({ toolInput: { command: 'git status --short', workdir: record.worktree.path } });
+  faulted({ toolInput: { command: 'git rev-parse HEAD' } });
+
+  assert.deepEqual(after, { binding: rebound, witnessed: false }, 'the second proof met the replaced binding and no witness was written');
+  assert.equal(refused.status, 2, `the HEAD check must be refused: ${refused.stderr}`);
+  assert.match(refused.stderr, /^Blocked: .*the checkout or its record could not be verified or written/);
 });
 
 // new behaviour: card #89's guard and witness for an enrolled Codex job launched at its Home. Without the live binding

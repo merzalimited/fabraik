@@ -257,8 +257,9 @@ Follow this route when the coordinator starts or resumes a Codex Herdr job. Run 
 fails, stop before claiming the card or preparing its worktree. If it succeeds, follow `resume` for the named card.
 After preparation, use the registered physical Git worktree for that card and run delivery checks from its root.
 
-On restart, the coordinator resumes the recorded Codex thread. Bind again before claims or worktree changes. A job
-that was waiting on the owner first runs `node scripts/board.mjs --waits <card> --herdr`, as the resume prompt says.
+A restart resumes the recorded Codex thread. Bind again, and rerun the HEAD check in any worktree it has, before
+claims or worktree changes. A job that was waiting on the owner first runs `node scripts/board.mjs --waits <card>
+--herdr`, as the resume prompt says.
 
 A Codex job whose prompt does not give the pinned spelling uses the plain one.
 

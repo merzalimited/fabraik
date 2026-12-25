@@ -5,7 +5,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync,
+  writeFileSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, join, win32 } from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -924,7 +925,8 @@ test('a Coordinator child that appears between process reads neither holds main 
 // The expected outcomes come from the plan: on Linux a Claude job is settled only when its retained launch mark and label
 // name the canonical store copy of a commit whose marker file lists settled-root-advance, its live process environment
 // holds that mark, and every live process of its terminal works in the worktree registered for its card in this root.
-// Every other pinned job holds with the plan's named reason.
+// Every other pinned job holds with the plan's named reason. A pinned Codex job is judged by card #607's predicate, in
+// coordinator-codex-follow.test.mjs.
 const SETTLED_HOLDS = ['not yet settled in its worktree', 'its workflow version predates settled root updates',
   'its live process is not bound to its recorded workflow version', 'Codex jobs hold the root in this release',
   'settled root updates are verified only on Linux and Windows in this release'];
@@ -965,7 +967,7 @@ test('ANTI-REGRESSION: a pinned Claude job holds main until it is settled in its
     closeout: held('not yet settled in its worktree'),
     leaderAtRootBehindForegroundChild: held('not yet settled in its worktree'),
     noMarker: held('its workflow version predates settled root updates'),
-    codex: held('Codex jobs hold the root in this release'),
+    codex: held('its workflow version predates settled root updates'),
     unregisteredWorktree: held('not yet settled in its worktree'),
     otherCardsWorktree: held('not yet settled in its worktree'),
     labelOnlyRestoredShell: held('its live process is not bound to its recorded workflow version'),
@@ -985,13 +987,18 @@ test('follow-main advances past a settled pinned Claude job', async (t) => {
   assert.deepStrictEqual({ code, tip }, { code: 0, tip: 'fetched' }, line);
 });
 
-// new behaviour: only the settled job's own wait timer, `sleep` under its exact name and parent in its worktree, is exempt
+// new behaviour: only the settled job's own wait timer, `sleep` under its exact name and parent in its worktree, is exempt.
+// The same holds for a settled Codex job. Recurring cost: four settled follow-main fixtures in process, no
+// network.
 test("ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const timer = await settledJobFollow(t, { wait: 'timer' });
   const realWork = await settledJobFollow(t, { wait: 'work' });
-  assert.deepStrictEqual({ timer: timer.code, realWork: realWork.code }, { timer: 0, realWork: 7 },
-    `timer: ${timer.line}\nreal work: ${realWork.line}`);
+  const codexTimer = await settledJobFollow(t, { codex: {}, wait: 'timer' });
+  const codexRealWork = await settledJobFollow(t, { codex: {}, wait: 'work' });
+  assert.deepStrictEqual({ timer: timer.code, realWork: realWork.code, codexTimer: codexTimer.code, codexRealWork: codexRealWork.code },
+    { timer: 0, realWork: 7, codexTimer: 0, codexRealWork: 7 },
+    `timer: ${timer.line}\nreal work: ${realWork.line}\nCodex timer: ${codexTimer.line}\nCodex real work: ${codexRealWork.line}`);
 });
 
 // The line follow-main prints when it cannot read job terminal t5 of the job inventory, for `cause`.
@@ -1002,16 +1009,16 @@ test('331 a root update holds on a live Codex job Herdr shows with no foreground
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const proven = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof().prove });
   assert.deepStrictEqual({ code: proven.code, line: proven.line },
-    { code: 7, line: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' });
+    { code: 7, line: 'Root update held: the live job in terminal t5 is running: its workflow version predates settled root updates.' });
   const unproven = await settledJobFollow(t, { runtime: 'codex', foreground: 'none', prove: codexProcessProof(0).prove });
   assert.deepStrictEqual({ code: unproven.code, line: unproven.line }, { code: 1, line: unreadJob('Codex process unproven') });
 });
 
-// existing behaviour: the root update holds on every captured Codex record, working, idle or done. Oracle: the CODEX_HOLDS line of
-// coordinator.mjs's follow-main job judgment. Recurring cost: one settled follow-main fixture per captured Codex record, no network.
+// existing behaviour: the root update holds on every captured Codex record, working, idle or done, since none of them
+// is pinned to a workflow version. Oracle: the settlement predicate of card #607, whose first fact is the pin. Recurring cost: one settled follow-main fixture per captured Codex record, no network.
 test('443 a root update holds on a live Codex 0.177 job as Herdr prints it, working or done', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const CODEX_HELD = { code: 7, line: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' };
+  const CODEX_HELD = { code: 7, line: 'Root update held: the live job in terminal t5 is running: its workflow version predates settled root updates.' };
   const ROOT_UPDATE = { 'codex working': CODEX_HELD, 'codex idle': CODEX_HELD, 'codex done': CODEX_HELD };
   for (const entry of CAPTURED_RECORDS.filter((captured) => captured.runtime === 'codex')) {
     const name = capturedName(entry);

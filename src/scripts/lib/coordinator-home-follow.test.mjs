@@ -16,7 +16,7 @@ import { OFF_LINUX, settingsText, gitFor, space, withCoordinator, RESET_SECONDS,
   BOUND_CAPABILITIES, liveRecord, agyRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, projectFolder, writeHomeList,
   writeCoordinatedList, NO_TERMINALS, launchesReplacement, resumeOptions, workflowRepository, retainedArgv, workflowLabels, addRetained,
   pinnedFixture, ROOT_ADVANCED, settledJobFollow, nativeArgv, codex, forwardWatcherRecord, enrolledRepository, homeJobFixture, runLabels,
-  changingCalls, repoLookups, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
+  changingCalls, repoLookups, NODE_REPL_PID, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE, deliveryWorld, DELIVERY_ORIGIN, DELIVERY_ID, DELIVERY_REPO } from './coordinator-fixtures.mjs';
 /** @typedef {import('./coordinator-fixtures.mjs').SettledChild} SettledChild */
 
 // new behaviour
@@ -258,12 +258,12 @@ syncBuiltinESMExports();
   return { code: followed.status, report: rootReport(said), said, mainNow: pinGit(root, 'rev-parse', 'refs/heads/main'), main };
 }
 
-// existing behaviour: the real process proof proves the job, so the root is held.
+// existing behaviour: the real process proof proves the job, which is pinned to no workflow version, so the root is held.
 test('331 the follow-main command holds the root on a live Codex job with no foreground that its real process proof proves', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { code, report, said, mainNow, main } = followMainOnCodexJobWithoutForeground(t, true);
   assert.deepStrictEqual({ code, report },
-    { code: 7, report: 'Root update held: the live job in terminal t5 is running: Codex jobs hold the root in this release.' }, said);
+    { code: 7, report: 'Root update held: the live job in terminal t5 is running: its workflow version predates settled root updates.' }, said);
   assert.equal(mainNow, main, said);
 });
 
@@ -322,6 +322,100 @@ test("ANTI-REGRESSION: a pending contract drain pauses fresh starts in its scope
   }, reports);
 });
 
+// new behaviour: a project-only change of a Codex shared contract holds that project's root, and pauses its fresh starts,
+// while a Codex job pinned to the unchanged home is retained in its space; a Claude-only change there advances. Oracle:
+// card #607's criterion 3, a hold "when a merge touches `CODEX_SHARED_CONTRACTS`". Recurring cost: two settled
+// follow-main fixtures in process and one wire start, no network.
+test("ANTI-REGRESSION: 607 coordinator home: a project-only Codex contract change holds that project's root and pauses its fresh starts while a Home-pinned Codex job is retained", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const from = '{"hooks":{}}\n';
+  const to = '{"hooks":{"Stop":[]}}\n';
+  const follow = async (path) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, followProject: true, runtime: 'codex', retained: { path, from, to } });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const start = () => {
+    const listed = JSON.stringify({ terminals: [{ address: 't9', state: 'finished', cwd: '/enrolled' }] });
+    const hc = { ...WIRE_COORDINATOR_GET, ls: NO_TERMINALS, 'ls:--label:fabraik.role=job:--label:fabraik.space=spenrolled:--all:--json': listed };
+    // The listing is the first to see the home, and is read before the fake hc takes its replies: card 9's finished Codex
+    // job, launched on the home's own workflow version.
+    const listing = (name, home, enrolled) => {
+      const pin = pinGit(home, 'rev-parse', 'refs/heads/main');
+      hc['get:t9:--json'] = JSON.stringify({ ...liveRecord({ state: 'finished', status: null }), address: 't9', cwd: '/enrolled', foreground: null,
+        argv: ['/usr/bin/env', 'PRE_APPROVED_RUN_CARD=9', 'FABRAIK_COORDINATED_JOB=1', pinMark(home, pin), 'codex', '--no-daemon'],
+        labels: { 'fabraik.role': 'job', 'fabraik.space': 'spenrolled', 'fabraik.card': '9', 'fabraik.runtime': 'codex', 'fabraik.workflow': pin } });
+      return { spaces: [withCoordinator(space('sphome', name, [], null, home)),
+        space('spenrolled', 'enrolled', [['tbjob5', 'job 5'], ['tbjob9', 'job 9']], null, projectFolder(home, 'enrolled', enrolled))] };
+    };
+    const { root, calls, run } = wireFixture(t, { listing, projects: ['enrolled'], enrolled: true, useRealGit: true, hc,
+      tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } });
+    writeCoordinatedList(root, ['enrolled'], true);
+    const clone = projectFolder(root, 'enrolled', true);
+    mkdirSync(join(clone, '.codex'));
+    const commit = (text) => {
+      writeFileSync(join(clone, '.codex', 'hooks.json'), text);
+      pinGit(clone, 'add', '.codex/hooks.json');
+      pinGit(clone, 'commit', '-m', 'Codex hooks');
+      return pinGit(clone, 'rev-parse', 'refs/heads/main');
+    };
+    const localOid = commit(from);
+    pinGit(clone, 'update-ref', 'refs/remotes/origin/main', commit(to));
+    pinGit(clone, 'reset', '--hard', localOid);
+    const ran = run(['start', '--project', 'enrolled', '5', '--login', 'owner'], { HC_TERMINAL_ID: 't0', GIT_ALLOW_PROTOCOL: 'file' });
+    const said = `${ran.stdout}${ran.stderr}`;
+    return { code: ran.status, launches: calls().filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').length,
+      paused: said.includes(FRESH_STARTS_PAUSE), said };
+  };
+  const observed = { codexFollow: await follow('.codex/hooks.json'), claudeFollow: await follow('.claude/settings.json'), codexStart: start() };
+  const reports = Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    codexFollow: { code: 7, tip: 'local', line: 'Root update held: retained job record t5 must drain before the workflow pin contract changes.' },
+    claudeFollow: { code: 0, tip: 'fetched' },
+    codexStart: { code: 1, launches: 0, paused: true },
+  }, reports);
+});
+
+// existing behaviour: in a standalone root, a retained Codex job pinned to local main pauses a fresh start while fetched main
+// changes a Codex shared contract, and not for a change of Claude's hooks alone. Oracle: card #607's criterion 3, "pauses
+// affected fresh starts during a pending drain". Recurring cost: two starts in process over a real repository, no network.
+test("ANTI-REGRESSION: 607 a retained Codex job's pending contract drain pauses fresh starts, and a Claude-only change does not", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const start = async (changed) => {
+    const root = workflowRepository(t);
+    pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+    const commit = (path, text) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+      pinGit(root, 'add', path);
+      pinGit(root, 'commit', '-m', path);
+      return pinGit(root, 'rev-parse', 'refs/heads/main');
+    };
+    const local = commit('.codex/hooks.json', '{"hooks":{}}\n');
+    pinGit(root, 'update-ref', 'refs/remotes/origin/main', commit(changed, '{"hooks":{"Stop":[]}}\n'));
+    pinGit(root, 'reset', '--hard', local);
+    repairWorkflowSnapshot({ cwd: root, commit: local });
+    const job = pinnedFixture(root);
+    addRetained(job, 't11', ['/usr/bin/env', 'PRE_APPROVED_RUN_CARD=5', 'FABRAIK_COORDINATED_JOB=1', pinMark(root, local), 'codex', '--no-daemon'],
+      { ...workflowLabels(local), 'fabraik.runtime': 'codex' });
+    launchesReplacement(job, 't20', workflowLabels(local));
+    const git = (args) => execFileSync('git', args, { cwd: root, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    const rawGh = (args) => (args[0] === 'repo' && args[1] === 'view'
+      ? JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } }) : job.tracker.options.rawGh(args));
+    // A delivery state in a scratch folder, so the Claude change's lane read touches nothing of the host's.
+    const world = deliveryWorld(t);
+    const deliveryState = { platform: /** @type {const} */ ('linux'), accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot,
+      watchStateDir: world.watchStateDir };
+    const code = await job.start(6, { git, rawGh, deliveryState });
+    return { code, launches: job.runs().length, paused: job.lines.some((line) => line.includes(FRESH_STARTS_PAUSE)), said: job.lines.join(' | ') };
+  };
+  const observed = { codexHooks: await start('.codex/hooks.json'), claudeHooks: await start('.claude/settings.json') };
+  const reports = Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    codexHooks: { code: 1, launches: 0, paused: true },
+    claudeHooks: { code: 0, launches: 1, paused: false },
+  }, reports);
+});
+
 // new behaviour: a settled job of an enrolled project no longer holds the home's root on a non-contract change
 test('coordinator home: follow-main advances past a settled enrolled-project job on a non-contract change', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
@@ -331,6 +425,115 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
   const damaged = await settledJobFollow(t, { home: true, mark: 'no-commit' });
   assert.deepStrictEqual({ code: damaged.code, line: damaged.line, tip: damaged.tip }, { code: 1, tip: 'local',
     line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
+});
+
+// new behaviour: a Codex job the Home launched for a project holds neither root once its binding, tab, repository, witness and
+// processes prove it settled in its card's worktree, and each unproven one holds the Home's root. Oracle: card #607's
+// settlement predicate. Both controls come first, so a hold has only its own row's fact as cause. A changed product gate in the
+// project, where the job was not launched and so runs no Stop hook, holds nothing. Recurring cost: eight settled follow-main
+// fixtures in process, no network.
+test('ANTI-REGRESSION: 607 coordinator home: the Home and project roots advance past a settled Home-launched Codex job and hold on an unproven one', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @typedef {NonNullable<Parameters<typeof settledJobFollow>[1]>} FollowOptions */
+  /** @param {FollowOptions['codex']} [codex] @param {boolean} [followProject] @param {FollowOptions['gate']} [gate] */
+  const follow = async (codex = {}, followProject = false, gate = undefined) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject, gate, codex });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const observed = {
+    homeRoot: await follow(),
+    projectRoot: await follow({}, true),
+    projectGateChanged: await follow({}, true, 'content'),
+    listedInAnotherTab: await follow({ listedTab: 'tbjob6' }),
+    repositoryLabelConflicts: await follow({ repositoryLabel: 'R_other' }),
+    bindingForAnotherProject: await follow({ binding: 'other-project' }),
+    witnessMissing: await follow({ witness: 'missing' }),
+    shellAtHomeRoot: await follow({ processes: () => [{ pid: 4120, exe: '/usr/bin/bash', argv: ['/usr/bin/bash'] }] }),
+  };
+  const projectHeld = (reason) => ({ code: 7, tip: 'local', line: `Root update held: a live job of project enrolled is running in terminal t5: ${reason}.` });
+  const notBound = projectHeld('its live process is not bound to its recorded workflow version');
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    homeRoot: { code: 0, tip: 'fetched' },
+    projectRoot: { code: 0, tip: 'fetched' },
+    projectGateChanged: { code: 0, tip: 'fetched' },
+    listedInAnotherTab: notBound,
+    repositoryLabelConflicts: notBound,
+    bindingForAnotherProject: notBound,
+    witnessMissing: projectHeld('its checkout witness is missing or does not match; run its HEAD check again'),
+    // The process observer names the terminal, not the project.
+    shellAtHomeRoot: { code: 7, tip: 'local', line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
+// new behaviour: a Home-launched Codex job is placed in its bound tab again after the process observation, so one moved to
+// another tab meanwhile leaves the update unavailable. Oracle: card #607's plan, repair row S4. The control comes first, so
+// the refusal has only the move as cause. Recurring cost: two settled follow-main fixtures in process, no network.
+test('ANTI-REGRESSION: 607 coordinator home: a Codex job moved to another tab during the observation leaves main untouched', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {NonNullable<Parameters<typeof settledJobFollow>[1]>['codex']} codex */
+  const follow = async (codex) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', codex });
+    return { code, tip, ...(code === 0 ? {} : { line }) };
+  };
+  assert.deepStrictEqual({
+    control: await follow({}),
+    movedToAnotherTab: await follow({ change: { at: 'observation', apply: ({ tabs }) => {
+      tabs.push({ id: 'tbjob6', name: 'job 6', terminals: tabs[0].terminals.splice(0) });
+    } } }),
+  }, {
+    control: { code: 0, tip: 'fetched' },
+    movedToAnotherTab: { code: 1, tip: 'local',
+      line: 'Root update unavailable: terminal worktree activity could not be verified (stage: Codex job recheck).' },
+  });
+});
+
+// new behaviour: a root file the update changes, opened while a Home-launched Codex job's tab is looked up after the process
+// observation, holds the root. Oracle: card #607's criterion 2, "without exempting real root-checkout work". The control
+// comes first and opens a root file the update leaves alone at the same moment, so the hold has only the changed file as
+// cause. Recurring cost: two settled follow-main fixtures in process, no network.
+test("ANTI-REGRESSION: 607 coordinator home: a changed root file opened while a Codex job's tab is looked up holds main", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {string} path relative to the project's root, whose update changes only notes.txt */
+  const follow = async (path) => {
+    let applied = 0;
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject: true,
+      codex: { change: { at: 'placement', apply: ({ root, rows }) => {
+        applied += 1;
+        // 4101 is the job's tool shell in the worktree.
+        rows.find(({ pid }) => pid === 4101)?.openFiles?.push(join(root, path));
+      } } } });
+    return { code, tip, applied, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const observed = {
+    control: await follow('scripts/lib/workflow-pin.mjs'),
+    openedDuringLookup: await follow('notes.txt'),
+  };
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    control: { code: 0, tip: 'fetched', applied: 1 },
+    openedDuringLookup: { code: 7, tip: 'local', applied: 1,
+      line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
+// new behaviour: a helper of a Home-launched Codex job with a file open in the project whose root is being updated holds that
+// root, though the job was launched at the Home. Oracle: card #607's criterion 2, "without exempting real root-checkout
+// work". The control comes first, so the hold has only the open file as cause. Recurring cost: two settled follow-main
+// fixtures in process, no network.
+test("ANTI-REGRESSION: 607 coordinator home: a Codex helper with a file open in the project root holds that project's root update", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  /** @param {NonNullable<Parameters<typeof settledJobFollow>[1]>['codex']} codex */
+  const follow = async (codex) => {
+    const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject: true, codex });
+    return { code, tip, ...(code === 0 ? {} : { line }), said: line };
+  };
+  const observed = {
+    control: await follow({}),
+    openProjectFile: await follow({ processes: ({ root }) => [{ pid: NODE_REPL_PID, openFiles: ['/dev/null', join(root, 'notes.txt')] }] }),
+  };
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    control: { code: 0, tip: 'fetched' },
+    openProjectFile: { code: 7, tip: 'local', line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
 });
 
 // new behaviour: a finished Codex job kept on a workflow version holds its root's update while a shared contract of a Codex job

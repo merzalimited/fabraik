@@ -13,7 +13,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 - Outside the native run route, prefix each shell command in the job worktree with
   `cd "<absolute-job-worktree>" && <command>` so the guard sees the directory and the command runs only if the
   directory change succeeds. For the first HEAD check, set the shell tool's `workdir` to the registered physical
-  worktree path and issue `cd "<absolute-job-worktree>" && git rev-parse HEAD` as a separate tool call.
+  worktree path and issue `cd "<absolute-job-worktree>" && git rev-parse HEAD` as a separate tool call. If the guard
+  refuses it because the witness was not recorded, run it again; after a second refusal, report the cause and continue.
 
 ## 4. Plan
 

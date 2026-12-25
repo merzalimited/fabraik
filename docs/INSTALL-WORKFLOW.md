@@ -186,10 +186,14 @@ The command prints these steps, in this order, then lists every optional feature
 
 New Codex Herdr jobs use the reviewed version on local `main`; running and resumed ones keep theirs. Every Codex job
 shares a few root files, which `CODEX_SHARED_CONTRACTS` in `scripts/lib/workflow-pin.mjs` names: the hook definitions,
-the six files they run on Linux or Windows, the pin, launch and shell modules and the delivery-lane contract. Let every
-live or retained job finish before you apply an update that changes one. If one changed anyway, resume the job, let it
-withdraw its pull request and clear its retained watch, then remove its records and start a new job. A Codex job that
-is still running also holds the automatic update of the root checkout.
+the six files they run on Linux or Windows, the pin, launch and shell modules and the delivery-lane contract. Before you
+apply an update that changes one, let every live job finish and remove the records of finished ones. If one changed
+anyway, resume the job, let it withdraw its pull request and clear its retained watch, then remove its records and start
+a new job. On Linux, a running Codex Herdr job lets the automatic update of the root checkout pass once it is proven
+settled in its own worktree, as [the runtime trust guide](INSTALL-RUNTIME-TRUST.md) says. A job that is not proven
+settled, and any running Codex job on macOS or Windows, holds the update. An update that changes a shared Codex file, in
+the home or in the project the job works on, still waits until every live Codex job has finished and the records of
+finished ones are removed.
 
 ### Protect the branch and finish
 

@@ -57,15 +57,25 @@ function accountState(path) {
       || (entry.mode & 0o022) !== 0) throw new Error('the witness state directory is not physical and account-owned');
 }
 
-function witnessFolder(root) {
+// The account's state folder and, outermost first, the private folders that lead to `root`'s witnesses.
+function witnessFolders(root) {
   const state = process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
-  accountState(state);
   const lead = join(state, 'fabraik-lead');
   const cleanup = join(lead, 'cleanup');
   const folder = join(cleanup, hash(root));
-  for (const path of [lead, cleanup, folder]) {
+  return { state, folders: [lead, cleanup, folder], folder };
+}
+
+function requireLeadFolder(path) {
+  if (!isCanonicalLeadFolder(path)) throw new Error(`${basename(path)} must be an owned, physical 0700 directory`);
+}
+
+function witnessFolder(root) {
+  const { state, folders, folder } = witnessFolders(root);
+  accountState(state);
+  for (const path of folders) {
     createPrivateFolder(path);
-    if (!isCanonicalLeadFolder(path)) throw new Error(`${basename(path)} must be an owned, physical 0700 directory`);
+    requireLeadFolder(path);
   }
   return folder;
 }
@@ -647,10 +657,18 @@ export async function localCleanupProof(scope, observation, git, reserveOuter) {
   };
 }
 
+// `witnessFault` names a known failure in code, so a caller can report it without printing anything the error holds.
+const witnessFault = (error, fault) => Object.assign(error, { witnessFault: fault });
+
 function publishCleanupRecord(path, bytes, verify) {
-  const present = witnessSnapshot(path);
+  let present;
+  try {
+    present = witnessSnapshot(path);
+  } catch (error) {
+    throw witnessFault(/** @type {Error} */ (error), 'existing');
+  }
   if (present) {
-    if (!present.bytes.equals(bytes)) throw new Error(`an existing ${basename(path)} conflicts with this cleanup observation`);
+    if (!present.bytes.equals(bytes)) throw witnessFault(new Error(`an existing ${basename(path)} conflicts with this cleanup observation`), 'existing');
     return present;
   }
 
@@ -706,39 +724,62 @@ function checkoutRecord(git, root, worktree, admin) {
   return { root, origin, checkout, gitAdmin };
 }
 
-async function recordCheckoutWitness({ root, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder, runStart, runtime, sessionId },
-  { worktree, admin, git, verify }) {
-  const { origin, checkout, gitAdmin } = checkoutRecord(git, root, worktree, admin);
-  verify();
+// The witness of a job's checkout as it stands now: the file name of its generation, the exact bytes of its record and the
+// `observed` checkout they hold.
+function checkoutWitness({ root, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder, runStart, runtime, sessionId },
+  { worktree, admin, git }) {
+  const observed = checkoutRecord(git, root, worktree, admin);
+  const { origin, checkout, gitAdmin } = observed;
   const record = { version: 1, root, origin, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder,
     runStart, runtime, sessionId, worktree: checkout, gitAdmin };
-  const bytes = Buffer.from(`${JSON.stringify(record)}\n`, 'utf8');
-  const key = generationKey(terminalAddress, terminalCreatedMs, parentAddress, launchFolder);
+  return { name: `witness-${generationKey(terminalAddress, terminalCreatedMs, parentAddress, launchFolder)}.json`,
+    bytes: Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'), observed };
+}
+
+async function recordCheckoutWitness(job, { worktree, admin, git, verify }) {
+  const { root, card } = job;
+  const { name, bytes, observed } = checkoutWitness(job, { worktree, admin, git });
+  verify();
 
   const folder = witnessFolder(root);
   const lock = await lockLeadFile(join(folder, 'cleanup.lock'), { waitMs: 0 });
-  if (!lock) throw new Error('the repository cleanup lock is held');
+  if (!lock) throw witnessFault(new Error('the repository cleanup lock is held'), 'lock');
   try {
     const recheck = () => {
       lock.check();
       const current = checkedJobCheckout(root, card, git);
       if (worktree !== current.worktree || admin !== current.admin
-          || !isDeepStrictEqual(checkoutRecord(git, root, worktree, admin), { root, origin, checkout, gitAdmin })) {
+          || !isDeepStrictEqual(checkoutRecord(git, root, worktree, admin), observed)) {
         throw new Error('the checkout or Git administration directory changed');
       }
       verify();
     };
     recheck();
-    publishCleanupRecord(join(folder, `witness-${key}.json`), bytes, recheck);
+    publishCleanupRecord(join(folder, name), bytes, recheck);
   } finally {
     lock.release();
   }
 }
 
+const codexWitnessJob = ({ root, projectRoot = root, card, terminalAddress, terminalCreatedMs, parentAddress, runStart, threadId }) => ({
+  root: projectRoot, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder: root, runStart, runtime: 'codex', sessionId: threadId });
+
 export async function recordCodexCheckoutWitness(binding, observation) {
-  const { root, projectRoot = root, card, terminalAddress, terminalCreatedMs, parentAddress, runStart, threadId, worktree } = binding;
-  await recordCheckoutWitness({ root: projectRoot, card, terminalAddress, terminalCreatedMs, parentAddress, launchFolder: root,
-    runStart, runtime: 'codex', sessionId: threadId }, { ...observation, worktree });
+  await recordCheckoutWitness(codexWitnessJob(binding), { ...observation, worktree: binding.worktree });
+}
+
+// Throws unless the saved witness of the bound job is, byte for byte, the record its HEAD check would write now for
+// `worktree`, which must be its card's registered checkout. `git` is bound to the integration clone. Only reads: it
+// creates no folder and takes no lock.
+/** @param {import('./herdr-binding.mjs').CodexBinding} binding @param {{ worktree: string, git: (args: string[]) => string }} options */
+export function verifyCodexCheckoutWitness(binding, { worktree, git }) {
+  const job = codexWitnessJob(binding);
+  const { worktree: registered, admin } = checkedJobCheckout(job.root, job.card, git);
+  if (registered !== worktree) throw new Error('the job worktree is not the registered checkout');
+  const { name, bytes } = checkoutWitness(job, { worktree, admin, git });
+  const { folders, folder } = witnessFolders(job.root);
+  folders.forEach(requireLeadFolder);
+  if (!witnessSnapshot(join(folder, name))?.bytes.equals(bytes)) throw new Error('the checkout witness is missing or does not match');
 }
 
 function claudeProcess(pid, folder, argv) {

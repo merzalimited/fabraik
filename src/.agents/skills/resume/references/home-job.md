@@ -61,7 +61,8 @@ have checked them.
    it. On Codex the worktree is at `.claude/worktrees/<job>` inside the listed clone, normally
    `projects/<project>/.claude/worktrees/<job>` from the home, except that a coordinated Herdr job for an enrolled
    project has it at the home's `worktrees/<project>/<job>`; there it runs exactly `git rev-parse HEAD` with the
-   worktree as its working folder before any edit. In both paths, `<job>` is `job-<N>`.
+   worktree as its working folder before any edit. If the guard refuses it because the witness was not recorded, run it
+   again; after a second refusal, report the cause and continue. In both paths, `<job>` is `job-<N>`.
 
    - Exit 0 means the worktree is ready and the skipped-build report is complete.
    - Exit 6 means installation succeeded and the worktree is ready, with a partial skipped-build report.
