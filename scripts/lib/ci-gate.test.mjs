@@ -35,10 +35,10 @@ const MACOS_INSTALLED_SHARDS = ['installed_macos_shard_1', 'installed_macos_shar
 const WINDOWS_INSTALLED_SHARDS = ['installed_windows_shard_1', 'installed_windows_shard_2'];
 const INSTALLED_SHARDS = [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS, ...WINDOWS_INSTALLED_SHARDS];
 const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
-// On `suites=inert` and `suites=notes` every shard is skipped and only docs_check runs.
+// On `suites=inert` and `suites=notes` every shard is skipped and only docs_check runs; where main moved, docs_check runs beside every shard.
 const FULL_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'`;
 const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'`;
-const INERT_SUITE = `(${READY_SUITE}) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes')`;
+const INERT_SUITE = `(${READY_SUITE}) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != '')`;
 const PRIVATE_RUNNER_QUALIFICATION = [
   "github.event_name == 'pull_request'",
   "github.repository == 'zaingulel/fabraik'",
@@ -1185,6 +1185,7 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
     WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
     EVENT: '${{ github.event_name }}',
     SUITES: '${{ needs.reach.outputs.suites }}',
+    NOTES_BASE: '${{ needs.reach.outputs.notes_base }}',
     DOCS_CHECK: '${{ needs.docs_check.result }}',
   });
   // Every row runs under both events; the second element lists the events that admit it.
@@ -1258,7 +1259,7 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
     { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
     { run: 'npm run tree:lint:docs' },
-    { name: TRIAL_STEP, if: "needs.reach.outputs.suites == 'notes'", env: { NOTES_BASE: '${{ needs.reach.outputs.notes_base }}' }, run: 'string' },
+    { name: TRIAL_STEP, if: "needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != ''", env: { NOTES_BASE: '${{ needs.reach.outputs.notes_base }}' }, run: 'string' },
   ]);
 });
 
@@ -1295,6 +1296,27 @@ test('ANTI-REGRESSION: the required test check passes the notes route only when 
     assert.notEqual(refused.status, 0, `the gate must refuse ${label} on the notes route`);
     const lines = refused.stdout.split('\n');
     assert.ok(!lines.includes(NOTES_NOTICE) && !lines.includes(INERT_NOTICE), `${label} must report no fast-path pass: ${refused.stdout}`);
+  }
+});
+
+// new behaviour: a merge built before main moved runs every shard, and none of them lints documents or builds a release note,
+// so the documentation check it names in NOTES_BASE is required beside them.
+test('ANTI-REGRESSION: the required test check refuses a full run whose owed documentation check did not succeed', () => {
+  for (const event of ['pull_request', 'merge_group']) {
+    /** @param {string | undefined} docsCheck */
+    const full = (docsCheck) => confirmLanes({ ...gateRow({ SUITES: 'full', NOTES_BASE: '1'.repeat(40), DOCS_CHECK: docsCheck }), EVENT: event });
+    const refused = full('failure');
+    assert.notEqual(refused.status, 0, `the gate must refuse a failed documentation check on a moved main on ${event}: ${refused.stdout}`);
+    assert.equal(full('success').status, 0, `the gate must admit a passed documentation check on a moved main on ${event}`);
+    for (const result of ['cancelled', 'skipped', undefined]) {
+      assert.notEqual(full(result).status, 0, `the gate must refuse DOCS_CHECK=${result ?? 'unset'} on a moved main on ${event}`);
+    }
+    for (const lane of SHARD_LANES) {
+      const row = gateRow({ SUITES: 'full', NOTES_BASE: '1'.repeat(40), DOCS_CHECK: 'success', [lane]: 'failure' });
+      assert.notEqual(confirmLanes({ ...row, EVENT: event }).status, 0, `the gate must refuse ${lane}=failure beside a passed documentation check on ${event}`);
+    }
+    const unmoved = gateRow({ SUITES: 'full', NOTES_BASE: '', DOCS_CHECK: 'skipped' });
+    assert.equal(confirmLanes({ ...unmoved, EVENT: event }).status, 0, `the gate must admit a full run that owes no documentation check on ${event}`);
   }
 });
 
@@ -1847,7 +1869,10 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   for (const [label, round, reason] of cases) {
     const result = fixture.lane(round);
     assert.equal(result.status, 0, `${label}: ${result.stderr}`);
-    assert.equal(result.written, reason === null ? 'suites=inert\n' : 'suites=full\n', `${label}: ${result.stdout}${result.stderr}`);
+    // new behaviour: a merge built before main moved keeps the full suites and names the base its documentation check reads.
+    const moved = reason === 'main moved after the tested merge was built';
+    const expected = reason === null ? 'suites=inert\n' : moved ? `notes_base=${base}\nsuites=full\n` : 'suites=full\n';
+    assert.equal(result.written, expected, `${label}: ${result.stdout}${result.stderr}`);
     const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
     assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
   }
@@ -1902,7 +1927,7 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
     ['a note beside another document', { ...pullRequest, tested: merged({ 'docs/note.md': '# Note\n' }) }, { suites: 'inert' }, INERT_DECISION],
     ['a note beside code', { ...pullRequest, tested: merged({ 'scripts/x.mjs': 'export {};\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
     ['a note beside a path holding a newline', { ...pullRequest, tested: merged({ 'docs/releases/a.md\nb': 'b\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
-    ['a note whose tested merge was built before main advanced', { ...pullRequest, main: advancedMain, tested: notesOnly }, { suites: 'full' }, '::notice::The standard suite rules apply (main moved after the tested merge was built).'],
+    ['a note whose tested merge was built before main advanced', { ...pullRequest, main: advancedMain, tested: notesOnly }, { suites: 'full', notes_base: base }, '::notice::The standard suite rules apply (main moved after the tested merge was built).'],
     ['a note on a base other than main', { ...pullRequest, tested: notesOnly, baseRef: 'job/other' }, { suites: 'full' }, '::notice::The standard suite rules apply (the base is not main).'],
   ];
   for (const [label, round, expected, notice] of cases) {
