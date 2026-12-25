@@ -446,7 +446,9 @@ test('the save footer is drawn outside the settings scroll area', async () => {
 // plan's claims and the Settings section of DESIGN-SYSTEM-VIEWS.md, its States table included. `main` is what the next
 // settings-read prints, so a test moves main on between reads as another save would.
 const REPAIR_COMMIT = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
-const savedReply = () => ({ code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT })}\n`, stderr: '' });
+// `replaced` is what main held before the save, oracle's shipped effort unless given; undefined for a save that names none.
+const savedReply = (/** @type {Record<string, unknown> | undefined} */ replaced = { 'seat.claude.oracle.effort': 'high' }) => (
+  { code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT, replaced })}\n`, stderr: '' });
 const REPAIR_FAILED = 'settings: main moved on while saving; nothing was saved';
 const NOT_CONFIRMED = 'Save not confirmed: Refresh to see whether main changed before Retry.';
 const ORACLE_STAGED = '1 seat change unsaved: oracle on Claude Code.';
@@ -2689,11 +2691,30 @@ const SEAT_UNDO = 'Undo the seat save, putting the old values back as unsaved ed
 const UNDO_LINE = 'Applies to next jobs; running jobs stay pinned. Undo puts the old values back as unsaved edits.';
 const seatUndo = (tree) => controlsIn(tree).filter((node) => labelOf(node) === SEAT_UNDO);
 const MEDIUM = { override: { maxTurns: 60, effort: 'medium' }, changed: ['maxTurns', 'effort'] };
+const MEDIUM_75 = { override: { maxTurns: 75, effort: 'medium' }, changed: ['maxTurns', 'effort'] };
+const HIGH_60 = { 'seat.claude.oracle.effort': 'high', 'seat.claude.oracle.maxTurns': 60 };
+const undoOffered = (host) => {
+  const tree = host.render();
+  const offered = seatUndo(tree).length === 1;
+  assert.equal(footerLines(tree).includes(UNDO_LINE), offered, 'the line about Undo is drawn only with Undo');
+  return offered;
+};
+// A flowgauge scene whose oracle was saved at Medium, and at 75 turns where `turns` is given, the save printing `reply` and
+// main then holding `after`; `move` sets what the next read gives.
+async function savedOracle(after, reply = savedReply(), /** @type {string | undefined} */ turns = undefined) {
+  let next = readReply(seatRead());
+  const host = await settingsScene(() => next, undefined, () => { next = readReply(after); return reply; });
+  await stageOracle(host);
+  if (turns !== undefined) host.type(turnsBox(host.render()), turns);
+  await press(host, saveControl(host.render()));
+  await settleTurns();
+  return { host, move: async (/** @type {ExecResult} */ reply) => { next = reply; await press(host, refreshControl(host.render())); } };
+}
 
 // new behaviour
 test('Undo on a seat save puts the old values back as unsaved edits, and Save to main sends them with no pull request', async () => {
   let main = seatRead();
-  const host = await settingsScene(() => readReply(main), undefined, () => { main = withOracle({ override: { maxTurns: 75, effort: 'medium' }, changed: ['maxTurns', 'effort'] }); return savedReply(); });
+  const host = await settingsScene(() => readReply(main), undefined, () => { main = withOracle(MEDIUM_75); return savedReply(HIGH_60); });
   await stageOracle(host);
   host.type(turnsBox(host.render()), '75');
   await press(host, saveControl(host.render()));
@@ -2728,7 +2749,7 @@ test('Undo on a seat save shows only while the latest read of main holds every v
     return { host, move: (next) => { main = next; } };
   };
   const offered = ({ host }) => seatUndo(host.render()).length === 1;
-  const warned = { code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT, warning: 'cleanup failed' })}\n`, stderr: '' };
+  const warned = { code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT, replaced: { 'seat.claude.oracle.effort': 'high' }, warning: 'cleanup failed' })}\n`, stderr: '' };
   assert.ok(offered(await saved(() => withOracle(MEDIUM), warned)), 'a save that landed with a warning can be undone');
 
   const unread = await saved(() => seatRead([{ repository: '/repos/flowgauge', folder: 'flowgauge', problem: 'main could not be fetched' }]));
@@ -2755,6 +2776,94 @@ test('Undo on a seat save shows only while the latest read of main holds every v
 });
 
 // new behaviour
+test('Undo on a seat save stages the value the save replaced, not the older one the panel last read', async () => {
+  const { host, move } = await savedOracle(withOracle(MEDIUM_75), savedReply({ 'seat.claude.oracle.effort': 'low', 'seat.claude.oracle.maxTurns': 75 }), '75');
+  await press(host, seatUndo(host.render())[0]);
+  assert.equal(seatSummaryOf(host, 'oracle'), 'fable, low, 75 turns', 'the values another session saved before this save go back');
+  await move(readReply(withOracle({ override: { maxTurns: 70, effort: 'medium' }, changed: ['maxTurns', 'effort'] })));
+  assert.equal(seatSummaryOf(host, 'oracle'), 'fable, low, 70 turns', 'a value the save did not change is not staged, so it follows main');
+  await press(host, saveControl(host.render()));
+  assert.deepEqual(commandsOf(host, 'settings-save').at(-1).args.slice(3, -2), ['seat.claude.oracle.effort=low'], 'Save sends that value');
+});
+
+// new behaviour
+test('Undo on a seat save is not offered unless every replaced value is known and one differs from the value saved', async () => {
+  const offered = async (/** @type {Record<string, unknown> | null} */ replaced) => {
+    const reply = replaced === null ? { code: 0, stdout: `${JSON.stringify({ saved: REPAIR_COMMIT })}\n`, stderr: '' } : savedReply(replaced);
+    const { host } = await savedOracle(withOracle(MEDIUM_75), reply, '75');
+    assert.ok(footerLines(host.render()).includes('Saved to main as a1b2c3d'), 'the receipt stands');
+    return undoOffered(host);
+  };
+  assert.deepEqual({
+    all: await offered(HIGH_60),
+    none: await offered(null),
+    one: await offered({ 'seat.claude.oracle.effort': 'high' }),
+    same: await offered({ 'seat.claude.oracle.effort': 'medium', 'seat.claude.oracle.maxTurns': 75 }),
+  }, { all: true, none: false, one: false, same: false });
+});
+
+// new behaviour
+test('a failed Refresh takes Undo off a seat save until a read succeeds', async () => {
+  const after = withOracle(MEDIUM);
+  const CAUSE = 'settings: main could not be fetched from origin';
+  /** @type {[string, ExecResult][]} */
+  const failures = [
+    ['the whole read', { code: 1, stdout: '', stderr: CAUSE }],
+    ['the project', readReply(seatRead([{ repository: FLOWGAUGE, folder: 'flowgauge', problem: CAUSE }]))],
+  ];
+  for (const [failed, reply] of failures) {
+    const { host, move } = await savedOracle(after);
+    assert.ok(undoOffered(host), 'offered once a read confirms the save');
+    await move(reply);
+    assert.ok(linesOf(host.render()).some((line) => line.startsWith('Refresh failed: ')), `${failed} failed`);
+    assert.ok(!undoOffered(host), `not offered while ${failed} failed`);
+    await move(readReply(after));
+    assert.ok(undoOffered(host), `offered again after ${failed} succeeds`);
+  }
+});
+
+// new behaviour
+test('Undo on a seat save is not offered once main moves one of the two values it saved', async () => {
+  for (const [moved, override] of Object.entries({ effort: { maxTurns: 75, effort: 'low' }, turns: { maxTurns: 70, effort: 'medium' } })) {
+    const { host, move } = await savedOracle(withOracle(MEDIUM_75), savedReply(HIGH_60), '75');
+    assert.ok(undoOffered(host), 'offered while main holds both');
+    await move(readReply(withOracle({ override, changed: ['maxTurns', 'effort'] })));
+    assert.ok(!undoOffered(host), `not offered once main moves the ${moved}`);
+  }
+});
+
+// new behaviour
+test('Undo on a seat save is off while the machine cap saves', async () => {
+  let main = choiceRead();
+  /** @type {() => void} */
+  let open = () => {};
+  const gate = new Promise((resolve) => { open = () => resolve(undefined); });
+  const host = await projectScene(() => main, {
+    'settings-save': () => {
+      main = choiceRead({}, {}, { seats: [...CLAUDE_SEATS.map((seat) => (seat.seat === 'oracle' ? { ...seat, ...MEDIUM } : seat)), ...CODEX_SEATS] });
+      return savedReply();
+    },
+    'settings-cap': async () => { await gate; return { code: 0, stdout: 'The cap is saved and applies at once.\n', stderr: '' }; },
+  });
+  await showRuntime(host, 'Claude Code');
+  await openSeat(host, 'oracle');
+  await press(host, control(host.render(), 'Medium'));
+  await press(host, saveControl(host.render()));
+  await settleTurns();
+  await press(host, control(host.render(), 'This machine'));
+  const [box] = nodesOf(host.render(), 'input');
+  host.type(box, '5');
+  const saving = host.task(() => host.emit(box, 'submit'));
+  await nextTurn();
+  await openProject(host, 'flowgauge');
+  assert.equal(commandsOf(host, 'settings-cap').length, 1, 'the cap save runs');
+  assert.ok(isDisabled(seatUndo(host.render())[0]), 'off while the cap saves');
+  open();
+  await saving;
+  assert.ok(!isDisabled(seatUndo(host.render())[0]), 'on once it ends');
+});
+
+// new behaviour
 test('Undo on a seat save is off while main is read or another write runs', async () => {
   const isOff = (host) => {
     const [undo] = seatUndo(host.render());
@@ -2770,7 +2879,7 @@ test('Undo on a seat save is off while main is read or another write runs', asyn
     'settings-save': async (operands) => {
       if (operands.includes('waitForOwner=always')) await gate;
       else main = withEffort();
-      return printed({ saved: REPAIR_COMMIT });
+      return savedReply();
     },
   });
   await showRuntime(writing, 'Claude Code');
@@ -2808,7 +2917,7 @@ test('Undo on a seat save is off while main is read or another write runs', asyn
 // new behaviour
 test('Undo to a turn limit now above the cap stages it refused, with Save off and the keyboard in the view', async () => {
   let main = withOracle({ override: { maxTurns: 80 } });
-  const host = await settingsScene(() => readReply(main), undefined, () => { main = withOracle({ override: { maxTurns: 60 }, turnCap: 70 }); return savedReply(); }, SETTINGS_OVERLAY);
+  const host = await settingsScene(() => readReply(main), undefined, () => { main = withOracle({ override: { maxTurns: 60 }, turnCap: 70 }); return savedReply({ 'seat.claude.oracle.maxTurns': 80 }); }, SETTINGS_OVERLAY);
   await openProject(host, 'flowgauge');
   await showRuntime(host, 'Claude Code');
   await openSeat(host, 'oracle');
