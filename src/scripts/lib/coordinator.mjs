@@ -876,7 +876,7 @@ const FORWARD_QUIET_MS = FORWARD_QUIET_MINUTES * 60_000;
 const forwardDelay = (ms, signal) => delay(ms, undefined, { signal });
 
 /** @typedef {{ address: string, generation: number, parent: string, card: string, state: 'live' | 'finished',
- *   status: string | null, turn: number, coveredTurn: number, keep: boolean, lost: boolean, quietSince?: number, message?: string }} WatchedJob */
+ *   status: string | null, turn: number, coveredTurn: number, keep: boolean, lost: boolean, quietSince?: number, message?: string, announcedTurn?: number }} WatchedJob */
 // quietSince: undefined opens the quiet window at the next heartbeat, a finite value is when it opened, Infinity means this
 // window's notice was sent. A status event counts as activity even when the state is unchanged: Herdr sends one when the
 // status message or a background record changes, as a healthy long turn does. The message is kept only to see whether a
@@ -1012,6 +1012,7 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
       const before = job.status;
       job.quietSince = undefined;
       job.message = data.status?.msg;
+      if (status === 'working') job.announcedTurn = undefined;
       if (status === before) return;
       job.status = status;
       if (status === 'done' || (inherited && (status === 'blocked' || status === 'error'))) {
@@ -1028,6 +1029,7 @@ function observeForwardEvent(jobs, type, address, data, coordinator, space) {
       if (turn <= job.turn) return;
       job.turn = turn;
       job.quietSince = undefined;
+      if (turn === job.announcedTurn) job.coveredTurn = turn;
       // A remote blocked or error turn is still uncovered only where a gap hid its status event.
       if (state === 'idle' || state === 'done' || (remote && (state === 'blocked' || state === 'error'))) return coverForwardTurn(job, state, turn);
     }
@@ -1139,7 +1141,11 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
     const known = before ?? vanished.get(address);
     vanished.delete(address);
     if (known && after?.generation === known.generation) {
-      if (known.state === 'live') enqueue(after, stop, refreshedForwardFact(known, after, coordinator));
+      if (known.state !== 'live') return;
+      const fact = refreshedForwardFact(known, after, coordinator);
+      // Herdr mirrors a status before its turn, so the next turn event belongs to a stop a refresh announced.
+      if (fact === after.status) after.announcedTurn = after.turn + 1;
+      enqueue(after, stop, fact);
       return;
     }
     if (before?.state === 'live') enqueue(before, stop, 'outcome unavailable');
@@ -1150,6 +1156,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
     if (after.state !== 'live') return;
     if (after.status === 'blocked' || after.status === 'error' || after.status === 'done' || (after.status === 'idle' && after.turn > 0)) {
       after.coveredTurn = after.turn;
+      after.announcedTurn = after.turn + 1;
       enqueue(after, stop, after.status);
     }
   }
@@ -1529,22 +1536,24 @@ const WORKER_READ_MS = 2_000;
 const cutList = (list, room) => list.length > room ? `${list.slice(0, room - 1)}…` : list;
 
 /** @typedef {{ hc: (ms: number) => HerdrCommand, clock: () => number }} WorkerReads */
-/** @typedef {{ address: string, name: string, repository?: string, takesPlace: boolean, live: boolean, program?: 'claude' | 'shell', stopped?: string }} WorkerJob */
+/** @typedef {{ address: string, name: string, repository?: string, takesPlace: boolean, live: boolean, program?: 'claude' | 'shell', stopped?: unknown }} WorkerJob */
 /** @typedef {{ jobs: WorkerJob[], unknown?: undefined } | { jobs?: undefined, unknown: string }} WorkerState */
 
 // What the live record of a worker's job shows: 'claude' running, or the 'shell' kept once its program is gone, whatever command
-// that shell now runs; undefined where it shows neither. The worker may run Linux or macOS, so both forms are read.
+// that shell now runs; undefined where it shows neither or lacks a positive terminal or foreground process ID. The worker may
+// run Linux or macOS, so both forms are read.
 /** @returns {'claude' | 'shell' | undefined} */
 function workerProgram(record) {
+  if (!positiveNumber(record.pid) || !positiveNumber(record.foreground?.pid)) return;
   if (foregroundProgram(record, 'darwin') === 'claude') return 'claude';
   const { argv, status } = record;
   return status === null && isIdleInteractiveShell(interactiveShellName(argv[0], 'linux'), argv, 'linux') ? 'shell' : undefined;
 }
 
 // The job records, live and finished, of each worker machine of `names`, each job named by its card or, with no valid card label,
-// its address, and with the repository its record names, its `program` where it is `live` (see workerProgram) and its unchecked
-// `stopped` label (see stoppedKind), or why that worker is unknown, in fixed words because nothing a worker supplies is printed unchecked. One listing
-// serves every worker, then every exact read starts together, each with the time left as its command is created, so a stalled one
+// its address, and with the repository its record names, its `program` where it is `live` (see workerProgram) and, unless it is
+// `working`, its `stopped` label as supplied and unchecked, or why that worker is unknown, in fixed words because nothing a
+// worker supplies is printed unchecked. One listing serves every worker, then every exact read starts together, each with the time left as its command is created, so a stalled one
 // costs only its own worker. A reply counts only when it is received before the one deadline of the observation.
 /** @param {readonly string[]} names @param {WorkerReads} reads @returns {Promise<Map<string, WorkerState>>} */
 async function workerJobs(names, { hc, clock }) {
@@ -1574,7 +1583,8 @@ async function workerJobs(names, { hc, clock }) {
       if (repository !== undefined && (typeof repository !== 'string' || !repository.trim())) throw new Error();
       const live = record.state === 'live';
       return { address, name: typeof card === 'string' && /^[1-9][0-9]*$/.test(card) ? card : address, repository, takesPlace: takesPlace(job),
-        live, program: live ? workerProgram(record) : undefined, stopped: stoppedKind(job) };
+        live, program: live ? workerProgram(record) : undefined,
+        stopped: job.status === 'working' ? undefined : job.labels['fabraik.stopped'] };
     }).finally(inTime);
   };
   /** @returns {Promise<WorkerState>} */
@@ -1613,9 +1623,10 @@ function firstWorkerJob(workers, projects) {
 }
 
 // The stopped kinds herdr-stopped-job.md defines, the only ones a worker's label is printed for.
+/** @type {Set<unknown>} */
 const STOPPED_KINDS = new Set(['limit', 'tracker', 'overload', 'report', 'question']);
 
-/** @typedef {{ address: string, program: 'claude' | 'shell', stopped: string | undefined }} RemoteJob */
+/** @typedef {{ address: string, program: 'claude' | 'shell', stopped: unknown }} RemoteJob */
 
 // The live jobs of `project` on the worker `fleet` places it on, card -> its jobs in terminal order, or undefined, with no worker
 // read, where there is no project or it is not placed on a worker. Throws, in words that repeat no worker text, where the worker
@@ -1785,8 +1796,8 @@ async function runningTerminals({ hc, space, worktrees, except, platform = proce
   return running;
 }
 
-// The verdict on each card of `sources` (see jobSources), in card order, as `{ card, verdict, detail }` and, on `running` and
-// `stopped`, the terminal's `address`, the first that applies after the card is known and its comments were read: `running` where
+// The verdict on each card of `sources` (see jobSources), in card order, as `{ card, verdict, detail }` and, on `stopped`,
+// the terminal's `address`, the first that applies after the card is known and its comments were read: `running` where
 // `running` (see runningTerminals) or a Claude job of `remote` (see placedJobs) names a terminal that is not stopped; `held` where its board card in `cards`
 // is closed or a proposal, its comments in `details` (fetchCardDetails) hold one whose first line starts `Needs owner:`, its
 // column is not one of UNDERWAY_STATUSES, or it is in AWAITING_PUSH without the show-me-first marker; `stopped` where one of them names a terminal the coordinator has stopped, with its kind,
@@ -1802,7 +1813,7 @@ function unfinishedVerdicts({ root, sources, cards, details, running, remote, ho
     const verdict = (kind, detail, address) => {
       const others = remoteJobs.filter((job) => job.address !== address).map(({ address: other, program, stopped }) =>
         `terminal ${other}${program === 'shell' ? ' no longer runs its job' : stopped ? ` stopped: ${stopped}` : ''}`);
-      return { card, verdict: kind, detail: [detail, ...others].filter(Boolean).join(', '), ...(address && { address }) };
+      return { card, verdict: kind, detail: [detail, ...others].filter(Boolean).join(', '), ...(kind === 'stopped' && { address }) };
     };
     const local = running.get(card);
     const terminals = [...(local ? [local] : []), ...remoteJobs.filter(({ program }) => program === 'claude')];
