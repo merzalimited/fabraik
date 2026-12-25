@@ -115,7 +115,7 @@ On card #351 the owner approved that the required `test` check passes a ready pu
 targeting `main` that the lane engine judges route `inert` with `tree:lint:docs` as its only check, where before
 every such change ran every shard. The engine, `src/scripts/lane.mjs` and `src/scripts/lib/`, comes through `git archive` from the fetched `main` commit and reads its
 lane policy from that same commit, and the verdict must bind that commit and the tested commit, as [Which suites run
-where](../../docs/TESTING-STRATEGY.md#6-which-suites-run-where) says. A fast pass for any other route, any other base, an
+where](../../docs/TESTING-STRATEGY.md#6-which-suites-run-where) says. The fast path runs only on a tested commit built on the fetched `main`; a pull request merge or merge group whose first parent is not that `main`, a group stacked on an unmerged group included, takes the full suites. A fast pass for any other route, any other base, an
 engine or policy taken from the candidate or an unmerged group, or a verdict on another tree is a finding. A candidate
 that edits `.github/workflows/tests.yml` still runs its own copy, as GitHub runs every `pull_request` and `merge_group`
 workflow; this entry neither opens nor closes that route.
@@ -135,7 +135,7 @@ without any shard job, where before such a change ran every suite: both quality 
 site type check and the script suite, and the six installed shards are skipped, as on `suites=inert`. `reach` reports
 `suites=notes` only where the lane engine and policy on fetched `main` judge the change route `release-notes`, bound to
 main and the tested commit with every kind prose, and every path over the engine's own commit range is exactly
-a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix.
+a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix. It does so only on a tested commit whose first parent is that `main`; any other takes the full suites.
 `docs_check` then runs the documentation lint and the
 release builder on each note added or edited over that same range, excusing only a note whose copies at the range's base
 and at the tested commit the builder both refuses as the older prose format, as item 1 of the [release-notes refusal list](../../docs/INSTALL-RELEASE-REFERENCE.md#release-notes-template) defines it; any other refusal, and an unreadable base or diff, fails it. The workflow file itself still

@@ -326,11 +326,12 @@ site comparison that fails after the rest of the classification succeeded report
 `reach` also reports `suites`, once its classification step has accepted the event: a merge group with an invalid base
 or a checkout that is not its head fails `reach`, and so `test`, before any `suites` decision. On a ready pull request
 or merge group targeting `main`, it then pins the fetched `main` commit, unpacks `src/scripts/lane.mjs` and `src/scripts/lib/`
-from that commit with `git archive`, outside the checkout, and runs that engine's `verdict --json` from it to the tested
-commit, the commit every job checks out; the engine reads its lane policy from the same pinned commit and diffs from its
-merge-base with the tested commit. The classifier, its lane policy and the judged change therefore come from `main` and
-the exact tree under test, and an earlier queued group not yet on
-`main` is judged as part of the change. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
+from that commit with `git archive`, outside the checkout. Where the first parent of the tested commit, the commit every
+job checks out, is not that pinned commit, it runs no engine and reports `suites=full` with the notice `main moved after the
+tested merge was built`; a merge group stacked on an earlier group not yet on `main` is such a commit. Otherwise it runs that
+engine's `verdict --json` from the pinned commit to the tested commit; the engine reads its lane policy from the pinned commit
+and starts its whole-change comparison at its merge-base with the tested commit, which is then the pinned commit itself. The
+classifier and its lane policy therefore come from `main`. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
 six keys and route `inert`, lane `document`, inert kinds and a policy digest, bound to that `main` commit and the tested
 commit. It reports `suites=notes`, with a notice, only for such a verdict with route `release-notes` and every kind prose where every path over the engine's own commit range is exactly a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, and it then also writes that range's base as `notes_base`. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other
 verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
