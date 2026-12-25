@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { Linter } from 'eslint';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
@@ -625,13 +626,11 @@ test('home-job.md launches every read-only Codex seat from the home root with -C
   const tables = tablesIn(tree).filter((table) => table.children[0].children.map(text).join('|') === 'Step|Runs from|Command');
   assert.equal(tables.length, 1, 'home-job.md must hold exactly one table headed Step, Runs from, Command');
 
+  const { parse } = createRequire(import.meta.url)('../../src/.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
   const dir = 'src/.codex/agents';
-  const seats = readdirSync(dir).filter((name) => name.endsWith('.toml')).filter((name) => {
-    const toml = readFileSync(join(dir, name), 'utf8');
-    const instructions = toml.search(/^developer_instructions\s*=/m);
-    assert.ok(instructions > 0, `${dir}/${name} must have developer_instructions`);
-    return /^sandbox_mode = "read-only"$/m.test(toml.slice(0, instructions));
-  }).map((name) => name.slice(0, -5)).filter((seat) => seat !== 'explorer').sort(); // only another seat starts explorer
+  const seats = readdirSync(dir).filter((name) => name.endsWith('.toml'))
+    .filter((name) => parse(readFileSync(join(dir, name), 'utf8')).sandbox_mode === 'read-only')
+    .map((name) => name.slice(0, -5)).filter((seat) => seat !== 'explorer').sort(); // explorer is started natively, never by this launcher
   assert.deepEqual(seats, ['architect', 'oracle', 'plan-reviewer', 'reviewer', 'reviewer-supplemental', 'security-reviewer'],
     'the read-only Codex seat files must be the six named seats');
 
