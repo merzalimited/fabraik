@@ -1197,6 +1197,34 @@ test('a focused tile or outlined control gains a foreground border and a focused
   }
 });
 
+// new behaviour: card #415: a tile under the pointer keeps its resting fill, on which its small text passes WCAG 1.4.3;
+// the 1 px lift and the `muted` outline are its hover signal.
+test('a Floor tile under the pointer lifts with a muted outline and keeps its resting fill', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const asks = (card) => floorCard(card, `Card ${card}`, 'In progress', { waitsOn: 'question' });
+  const host = await matrixScene([floorBoard('a', { cards: [floorCard(5, 'Card 5', 'In progress'), asks(7), asks(9)] })], {
+    items: [queueItem('question', 7, { elsewhere: 'studio' }), queueItem('question', 9)],
+  });
+  const tile = (card) => tileIn(host.render(), `/repos/a#${card}`);
+  const look = (card) => {
+    const face = floorTileFace(tile(card));
+    return [lastCall(face, 'top'), lastCall(face, 'border_color'), lastCall(face, 'bg')];
+  };
+  const hover = (card, over) => host.task((cx) => handlerOf(tile(card), 'on_hover')(over, cx));
+
+  for (const [card, outline, fill, why] of [
+    [5, GRAPHITE.border, GRAPHITE.raised, 'a plain tile'],
+    [7, GRAPHITE.muted, GRAPHITE.canvas, 'a parked tile'],
+    [9, GRAPHITE.ansi5, `${GRAPHITE.ansi5}1f`, 'a lit tile'],
+  ]) {
+    assert.deepEqual(look(card), [undefined, outline, fill], `${why} at rest`);
+    await hover(card, true);
+    assert.deepEqual(look(card), [-1, GRAPHITE.muted, fill], `${why} under the pointer`);
+    await hover(card, false);
+    assert.deepEqual(look(card), [undefined, outline, fill], `${why} once the pointer leaves`);
+  }
+});
+
 test('the Floor draws an unreadable project as its own row with its cause, never an empty row, and names each part it could not read', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const boards = [
@@ -1916,6 +1944,32 @@ test('a Building card shows its step, how long its job has run and Open tab, and
     'Open tab is 24 high, raised, outlined in muted');
   assert.equal(sizeOf(open, 'Open tab'), 11.5, 'Open tab is 11.5');
   assert.ok(pathTo(open, 'Open tab').some((node) => called(node, 'font_medium').length > 0), 'Open tab is medium');
+});
+
+// new behaviour: card #415: in a narrow tile Open tab covers no chip and the elapsed time is not cut. Oracle: Open tab's
+// measured 67 by 24 and WCAG 1.4.4, no loss of content at 200%.
+test('a Building tile keeps an empty place for Open tab after its chips and lets the elapsed time wrap', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const cards = [jobCard(30, 'In progress', { showFirst: true }), jobCard(31, 'In progress', { showFirst: true }), jobCard(32)];
+  const tree = (await matrixScene([floorBoard('r', { cards })], {
+    terminalList: [cardJob('t1', 30, 3), cardJob('t2', 32, 4)],
+    agentList: sessions(2),
+  })).render();
+  // The last child of a tile's face: the row of its chips and of Open tab's place.
+  const foot = (card) => tileIn(tree, `/repos/r#${card}`).kids[0].kids.at(-1);
+  const isPlace = (node) => node.kind === 'div' && node.kids.length === 0 && called(node, 'flex_none').length > 0
+    && called(node, 'ml_auto').length > 0 && lastCall(node, 'w') >= 67 && lastCall(node, 'h') === 24;
+
+  for (const [card, chip, tab, why] of [[30, true, true, 'a chip and Open tab'], [31, true, false, 'a chip and no Open tab'], [32, false, true, 'Open tab and no chip']]) {
+    const row = foot(card);
+    assert.equal(openTabs(tree, `/repos/r#${card}`).length, tab ? 1 : 0, `${why}: card ${card} ${tab ? 'offers' : 'offers no'} Open tab`);
+    assert.deepEqual(strings(row), chip ? ['Show me first'] : [], `${why}: card ${card}'s last row holds its chips`);
+    assert.ok(called(row, 'flex_wrap').length > 0, `${why}: card ${card}'s chips' row wraps`);
+    assert.equal(row.kids.filter(isPlace).length, tab ? 1 : 0, `${why}: card ${card} ${tab ? 'keeps' : 'keeps no'} place for Open tab`);
+    if (tab) assert.ok(isPlace(row.kids.at(-1)), `${why}: card ${card}'s place comes after its chips`);
+  }
+  const timeRow = pathTo(tileIn(tree, '/repos/r#30'), '3m').at(-2);
+  assert.ok(strings(timeRow).includes('#30') && called(timeRow, 'flex_wrap').length > 0, 'the row of the reference and the elapsed time wraps');
 });
 
 // A press on a control drawn over a tile, as the kit delivers it: the control's own handlers run, and the press then

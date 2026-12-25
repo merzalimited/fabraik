@@ -1486,7 +1486,7 @@ function floorTile(t, button, id, tooltip, tiles, face) {
   return button.tooltip(tooltip).flex_none().flex().flex_col().min_h(24).rounded(8).border_1()
     .border_color(t.foreground + GHOST_ALPHA).focus((s) => s.border_color(t.foreground))
     .when(!tiles.inert, (el) => el.on_hover(tiles.hover(id)))
-    .child(face.when(!tiles.inert && tiles.hovered === id, (el) => el.top(-1).border_color(t.muted).bg(t.hover)));
+    .child(face.when(!tiles.inert && tiles.hovered === id, (el) => el.top(-1).border_color(t.muted)));
 }
 
 function floorTileFace(t, { role = null, unseen = false, seen = false, parked = false } = {}) {
@@ -1506,7 +1506,8 @@ const tileTitle = (text) => div().text_size(12.5).line_height("17px").max_h(51).
 // card's step; the state line of its tied agent, none where the kind line already says the agent waits or a Building card's
 // spinner that it works; its blocked note; and its chips. A parked card no agent lights is dashed on `canvas`. While the
 // sheet is open, `tiles.inert` keeps every tile from a press and from Tab; the opening tile keeps the handle focus goes
-// back to. Open tab stands over the tile's lower right corner, beside its button, where the chips' row leaves it room.
+// back to. Open tab stands over the tile's lower right corner, beside its button: the chips' row ends with an empty place
+// its size, which takes a line of its own where the chips leave no room. The reference row wraps, so the time is not cut.
 function cardTile(t, repository, { card, stage, agent, program, machine, light, next }, tiles) {
   const role = light ? t[light.role] : null;
   const ref = floorRef(card.card);
@@ -1530,7 +1531,7 @@ function cardTile(t, repository, { card, stage, agent, program, machine, light, 
   ];
   const face = floorTileFace(t, { role, parked: parked !== null })
     .when(Boolean(light), (el) => el.child(div().text_size(11).font_semibold().child(light.label)))
-    .child(h_flex().items_center().gap(4)
+    .child(h_flex().flex_wrap().items_center().gap(4)
       .when(building && state === "working", (el) => el.child(buildingMark(t)))
       .when(Boolean(program), (el) => el.child(agentMark(program, quiet, 13)))
       .child(div().text_size(11).text_color(t.muted).child(ref))
@@ -1544,7 +1545,7 @@ function cardTile(t, repository, { card, stage, agent, program, machine, light, 
       .child(AGENT_LINES.get(state))))
     .when(Boolean(blocked), (el) => el.child(div().text_size(11).text_color(t.muted).border_l(2).border_color(t.blocked).pl(6).child(blocked)))
     .when(chips.length > 0 || openTab !== null, (el) => el.child(h_flex().flex_wrap().items_center().gap(4)
-      .when(openTab !== null, (row) => row.min_h(24).pr(76)).children(chips)));
+      .children(chips).when(openTab !== null, (row) => row.child(div().flex_none().w(68).h(24).ml_auto()))));
   const tile = floorTile(t, button, id, tooltip, tiles, face);
   return openTab === null ? tile : v_flex().relative().flex_none().child(tile).child(openTab.absolute().right(11).bottom(10));
 }

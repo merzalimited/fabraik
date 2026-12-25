@@ -404,10 +404,10 @@ shared header's view buttons, Refresh and Close, is a control or takes a key.
 | `surface` | The heading row, each project's row and side sheet fact boxes; the side sheet's panel and its header; a later rank badge |
 | `canvas` | The Floor ground, an empty stage cell, a parked card's tile and the side sheet's body |
 | `foreground` | Text on a lit tile and the kind line; a count line of "<n> need you"; every problem line, which its label leads; the focus outlines of tiles, Close, Open tab, Open coordinator and Open board; in the side sheet, its heading and the card's title, outcome, stage, blockers and what it waits on |
-| `muted` | Secondary text: the stage headings, a Coordinator state that was not read, and on a tile that is not lit its reference, an agent's name where it has no icon, its step's name, its state line and its blocked note, and an unseen merged tile's time; the outline of Open tab, of Close and of a parked card's tile; in the side sheet, the card reference, "No visual change", the reading line, the note that the card text goes on, "No What to build section in the card text", the agent line, "No open blockers", "Not read" and "Nothing here waits on you" |
+| `muted` | Secondary text: the stage headings, a Coordinator state that was not read, and on a tile that is not lit its reference, an agent's name where it has no icon, its step's name, its state line and its blocked note, and an unseen merged tile's time; the outline of Open tab, of Close, of a parked card's tile and of a tile under the pointer; in the side sheet, the card reference, "No visual change", the reading line, the note that the card text goes on, "No What to build section in the card text", the agent line, "No open blockers", "Not read" and "Nothing here waits on you" |
 | `dim` | The read time, "Nothing for you", a job's elapsed time and a seen merged tile's time; in the side sheet, fact labels and the times in its head |
 | `raised` | Background of a tile that is neither lit nor parked, of an unseen merged tile and of Open tab; transparent fill of a seen merged tile |
-| `hover` | A tile under the pointer, with a `muted` outline |
+| `hover` | A ghost or outlined control under the pointer, Open tab, Open coordinator and Open board among them |
 | `border` | The header's lower edge; the lines between cells and rows; the outline of a tile that is neither lit nor parked and the 2 px rule and outline of a seen merged tile; the side sheet's left edge, its header's lower edge and the fact box outline; an action footer's upper edge |
 | `chrome` | The shade over the Floor behind the side sheet, with the alpha `a6`, 65 percent, appended |
 | `idle` | The rule at the left of a blocked note in the side sheet; a Coordinator idle's pill; a "Parked on <machine>" chip |
@@ -436,11 +436,11 @@ Project cells have 12 px padding, stage cells 8 px. Stage headings use 11.5 px m
 left aligned, each with its count chip after it, under 2 px semantic top rules. A tile has 9 px at its sides, 8 px above
 and below and 4 px between its parts. Lit tiles and unseen merges have a 3 px rule. A card tile and an unseen merged
 tile have a 6 px face radius; a seen merged tile has a 4 px face radius. The outer tile focus wrapper has an 8 px radius.
-A tile face lifts 1 px on hover inside its stationary pointer target. The spinner turns once in 900 milliseconds. A tile
-has a title capped at three lines of 17 px, a 13 px agent mark and a 12 px spinner; a step bar 4 px high with 3 px
-between its steps; a 20 px rank badge; and a 24 px Open tab control over its lower right corner. Its reference, agent
-name, state, step name, kind, elapsed time and merge time use 11 px text, "Next" 10 px bold, its title 12.5 px and a
-project name 13 px semibold.
+Under the pointer a tile face lifts 1 px inside its stationary pointer target and takes a `muted` outline, its fill as at
+rest. The spinner turns once in 900 milliseconds. A tile has a title capped at three lines of 17 px, a 13 px agent mark
+and a 12 px spinner; a step bar 4 px high with 3 px between its steps; a 20 px rank badge; and a 24 px Open tab control
+over its lower right corner. Its reference, agent name, state, step name, kind, elapsed time and merge time use 11 px
+text, "Next" 10 px bold, its title 12.5 px and a project name 13 px semibold.
 
 #### Shared side sheet
 
@@ -533,8 +533,9 @@ Reopening during exit reverses the transition; an earlier transition or report c
     is left out of "need you" and the waiting count. A Building card with a show-me-first marker carries a "Show me
     first" chip.
   - A Building card whose job has an open tab carries an "Open tab" control over the tile's lower right corner, beside
-    its button, named "Open tab of card <n> in <folder>". It selects the job's tab and closes the view. It takes no
-    press while the side sheet is open.
+    its button, named "Open tab of card <n> in <folder>". The tile keeps its place clear, and it takes a line of its own
+    where the chips leave no room. It selects the job's tab and closes the view. It takes no press while the side sheet
+    is open.
 - An agent shows on the cards of Ready to build, Building and Awaiting your yes, never on a Suggested or a merged tile.
   Herdr's agent terminals on this computer tie to a card, the first rule that holds winning: a card session's name and
   the project's folder, then the terminal's live folder in the card's job worktree, then its launch folder there. Where
