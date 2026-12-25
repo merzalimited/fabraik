@@ -30,7 +30,12 @@ const STRICT_RUN = { RUN_LOG_TEMP: 'strict' };
 const HOOK_SUITE_PREFIX = 'node scripts/run-log.mjs hook tests -- node --test ';
 const PULL_REQUEST_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
 const QUALITY_SHARDS = ['quality_shard_1', 'quality_shard_2'];
-const LINUX_INSTALLED_SHARDS = ['installed_linux_shard_1', 'installed_linux_shard_2'];
+const LINUX_INSTALLED_SHARDS = ['installed_linux_shard_1', 'installed_linux_shard_2', 'installed_linux_shard_3'];
+// Each runs alone in its Linux shard; docs/TESTING-STRATEGY.md section 6 says when a file joins or leaves.
+const SLOW_INSTALLED_FILES = [
+  'scripts/integration/init-sample-both-greptile.test.mjs',
+  'scripts/integration/release-upgrade-immediate-predecessor.test.mjs',
+];
 const MACOS_INSTALLED_SHARDS = ['installed_macos_shard_1', 'installed_macos_shard_2'];
 const WINDOWS_INSTALLED_SHARDS = ['installed_windows_shard_1', 'installed_windows_shard_2'];
 const INSTALLED_SHARDS = [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS, ...WINDOWS_INSTALLED_SHARDS];
@@ -660,7 +665,7 @@ test('the workflow stays least-privilege: read-only token, no job override, no p
   for (const lane of Object.values(workflow.jobs)) assert.equal(lane.permissions, undefined, 'no job may widen the workflow-level token');
   assert.doesNotMatch(WORKFLOW, /secrets\./);
   const checkouts = Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((step) => step.uses?.startsWith('actions/checkout@'));
-  assert.equal(checkouts.length, 10, 'reach, docs_check and the eight shard jobs must check out the source');
+  assert.equal(checkouts.length, 11, 'reach, docs_check and the nine shard jobs must check out the source');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
 });
 
@@ -772,13 +777,16 @@ test('the quality job type checks the site browser code after the script suite e
   assert.equal(pkg.scripts['tree:lint:site'], 'tsc -p tsconfig.site.json');
 });
 
-// The flags each suite step inserts after `--test-concurrency=2`, before the glob, where native sharding reads them.
-const SHARD_FLAGS = '--test-shard=${{ env.TEST_SHARD }} --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout';
+// The flags each suite step inserts after `--test-concurrency=2`, before its files; native sharding reads `--test-shard` there.
+const REPORTER_FLAGS = '--test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/lib/test-file-timings.mjs --test-reporter-destination=stdout';
+const SHARD_FLAGS = `--test-shard=\${{ env.TEST_SHARD }} ${REPORTER_FLAGS}`;
 const SCRIPTS_SUITE = { run: `node scripts/run-log.mjs suite scripts -- node --test --test-concurrency=2 ${SHARD_FLAGS} "scripts/lib/*.test.mjs"`, env: STRICT_RUN };
 const INSTALLED_SUITE = { run: `node scripts/run-log.mjs suite installed -- node --test --test-concurrency=2 ${SHARD_FLAGS} "scripts/integration/*.test.mjs"`, env: STRICT_RUN };
+// Linux reads its file list as data, so no character in a file name is shell syntax.
+const LINUX_INSTALLED_SUITE = { run: `read -ra files <<< "$INSTALLED_FILES"\nnode scripts/run-log.mjs suite installed -- node --test --test-concurrency=2 ${REPORTER_FLAGS} "\${files[@]}"\n`, env: STRICT_RUN };
 
 function isSuiteStep(step) {
-  return step.run?.startsWith('node scripts/run-log.mjs suite ');
+  return step.run?.includes('node scripts/run-log.mjs suite ');
 }
 
 // new behaviour: the quality lane runs as two shard jobs that together cover the unchanged test:scripts selection.
@@ -818,11 +826,24 @@ test('quality runs package.json test:scripts in exactly two native shards with p
 
 const WINDOWS_FOLLOW_UP_STEPS = ['Run the hook tests', 'Run the static checks', 'Run the static-check tests', 'Run the cap lock tests', 'Run the short-name tests', 'Run the activation rollback test'];
 
-// new behaviour: each installed lane runs as two shard jobs that together cover the unchanged test:installed selection.
-test('every installed lane runs package.json test:installed in exactly two native shards with per-file durations', () => {
+// new behaviour: Node drops a named file that does not exist and sorts the rest, so only this comparison catches a
+// renamed, unlisted or repeated file, and a slow file is safe from a late start only when it runs alone.
+test('ANTI-REGRESSION: the Linux installed shards run every integration test file exactly once and each slow file alone', () => {
+  const lists = Object.entries(workflow.jobs).filter(([name]) => name.startsWith('installed_linux_'))
+    .map(([, lane]) => String(lane.env.INSTALLED_FILES).split(' '));
+  const files = readdirSync(new URL('../integration/', import.meta.url)).filter((name) => name.endsWith('.test.mjs'))
+    .map((name) => `scripts/integration/${name}`);
+  assert.deepEqual(lists.flat().sort(), files.sort(), 'the INSTALLED_FILES lists in .github/workflows/tests.yml must name every integration test file exactly once; list a new file in installed_linux_shard_3');
+  for (const slow of SLOW_INSTALLED_FILES) {
+    assert.deepEqual(lists.find((list) => list.includes(slow)), [slow], `${slow} must be the only file in its Linux shard`);
+  }
+});
+
+// new behaviour: macOS and Windows split the unchanged test:installed selection natively; Linux names its files.
+test('every installed lane runs its share of package.json test:installed with per-file durations', () => {
   const shards = Object.keys(workflow.jobs).filter((name) => name.startsWith('installed_')).sort();
   assert.deepEqual(shards, [
-    'installed_linux_shard_1', 'installed_linux_shard_2',
+    'installed_linux_shard_1', 'installed_linux_shard_2', 'installed_linux_shard_3',
     'installed_macos_shard_1', 'installed_macos_shard_2',
     'installed_windows_shard_1', 'installed_windows_shard_2',
   ]);
@@ -832,13 +853,14 @@ test('every installed lane runs package.json test:installed in exactly two nativ
   for (const name of shards) {
     const lane = job(name);
     assert.equal(lane.strategy, undefined, `${name} must be one job, not a matrix`);
-    assert.equal(lane.env?.TEST_SHARD, name.endsWith('_shard_1') ? '1/2' : '2/2', `${name} shard`);
+    const linux = name.startsWith('installed_linux_');
+    assert.equal(lane.env?.TEST_SHARD, linux ? undefined : name.endsWith('_shard_1') ? '1/2' : '2/2', `${name} shard`);
     assert.ok(lane.steps[1].uses.startsWith('actions/setup-node@'), `${name} sets up Node second`);
     assert.deepEqual(lane.steps[2], { run: 'node scripts/gates/candidate.mjs here' }, `${name} composes right after Node setup`);
     const suites = lane.steps.filter(isSuiteStep);
-    assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite installed -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
+    assert.deepEqual(suites, [linux ? LINUX_INSTALLED_SUITE : { run: `node scripts/run-log.mjs suite installed -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
     const staticChecks = lane.steps.find((step) => step.name === 'Run the static checks');
-    if (name.startsWith('installed_linux_')) {
+    if (linux) {
       assert.equal(staticChecks, undefined, `${name} must not run the static checks`);
     } else if (name.startsWith('installed_macos_')) {
       assert.equal(staticChecks?.if, "${{ !cancelled() && env.TEST_SHARD == '1/2' }}", `${name} static checks`);
@@ -957,7 +979,7 @@ function assertLinuxRunnerBindings() {
       job('docs_check')['runs-on'],
       job('test')['runs-on'],
     ],
-    Array(7).fill(LINUX_RUNNER),
+    Array(8).fill(LINUX_RUNNER),
     'Linux jobs must use the private routing qualification and hosted fallback',
   );
 }
@@ -1158,7 +1180,7 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
 // Each lane variable the gate reads, one per shard job; a row starts with every lane succeeded and Windows reached.
 const SHARD_LANES = [
   'QUALITY_SHARD_1', 'QUALITY_SHARD_2',
-  'INSTALLED_LINUX_SHARD_1', 'INSTALLED_LINUX_SHARD_2',
+  'INSTALLED_LINUX_SHARD_1', 'INSTALLED_LINUX_SHARD_2', 'INSTALLED_LINUX_SHARD_3',
   'INSTALLED_MACOS_SHARD_1', 'INSTALLED_MACOS_SHARD_2',
   'INSTALLED_WINDOWS_SHARD_1', 'INSTALLED_WINDOWS_SHARD_2',
 ];
@@ -1171,23 +1193,6 @@ function gateRow(overrides = {}) {
 
 // new behaviour: the gate reads each shard job's own result, so one failed shard fails the required check.
 test('ANTI-REGRESSION: the required test check passes only when every shard of every lane succeeded', () => {
-  const confirmation = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed');
-  assert.deepEqual(confirmation.env, {
-    REACH: '${{ needs.reach.result }}',
-    QUALITY_SHARD_1: '${{ needs.quality_shard_1.result }}',
-    QUALITY_SHARD_2: '${{ needs.quality_shard_2.result }}',
-    INSTALLED_LINUX_SHARD_1: '${{ needs.installed_linux_shard_1.result }}',
-    INSTALLED_LINUX_SHARD_2: '${{ needs.installed_linux_shard_2.result }}',
-    INSTALLED_MACOS_SHARD_1: '${{ needs.installed_macos_shard_1.result }}',
-    INSTALLED_MACOS_SHARD_2: '${{ needs.installed_macos_shard_2.result }}',
-    INSTALLED_WINDOWS_SHARD_1: '${{ needs.installed_windows_shard_1.result }}',
-    INSTALLED_WINDOWS_SHARD_2: '${{ needs.installed_windows_shard_2.result }}',
-    WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
-    EVENT: '${{ github.event_name }}',
-    SUITES: '${{ needs.reach.outputs.suites }}',
-    NOTES_BASE: '${{ needs.reach.outputs.notes_base }}',
-    DOCS_CHECK: '${{ needs.docs_check.result }}',
-  });
   // Every row runs under both events; the second element lists the events that admit it.
   const events = ['pull_request', 'merge_group'];
   /** @type {[Record<string, string | undefined>, string[], string][]} */
@@ -1216,6 +1221,24 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
       assert.equal(confirmLanes({ ...row, EVENT: event }).status === 0, admitted, `the gate must ${admitted ? 'admit' : 'refuse'} ${label} on ${event}`);
     }
   }
+  const confirmation = job('test').steps.find((step) => step.name === 'Confirm every CI lane passed');
+  assert.deepEqual(confirmation.env, {
+    REACH: '${{ needs.reach.result }}',
+    QUALITY_SHARD_1: '${{ needs.quality_shard_1.result }}',
+    QUALITY_SHARD_2: '${{ needs.quality_shard_2.result }}',
+    INSTALLED_LINUX_SHARD_1: '${{ needs.installed_linux_shard_1.result }}',
+    INSTALLED_LINUX_SHARD_2: '${{ needs.installed_linux_shard_2.result }}',
+    INSTALLED_LINUX_SHARD_3: '${{ needs.installed_linux_shard_3.result }}',
+    INSTALLED_MACOS_SHARD_1: '${{ needs.installed_macos_shard_1.result }}',
+    INSTALLED_MACOS_SHARD_2: '${{ needs.installed_macos_shard_2.result }}',
+    INSTALLED_WINDOWS_SHARD_1: '${{ needs.installed_windows_shard_1.result }}',
+    INSTALLED_WINDOWS_SHARD_2: '${{ needs.installed_windows_shard_2.result }}',
+    WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
+    EVENT: '${{ github.event_name }}',
+    SUITES: '${{ needs.reach.outputs.suites }}',
+    NOTES_BASE: '${{ needs.reach.outputs.notes_base }}',
+    DOCS_CHECK: '${{ needs.docs_check.result }}',
+  });
 });
 
 const INERT_NOTICE = '::notice::Inert document change: the lane engine on main judged it inert, so only the documentation check ran.';
@@ -2249,15 +2272,15 @@ test('ANTI-REGRESSION: the Windows installed job routes TEMP and TMP through an 
   }
 });
 
-test('the Windows job shares the matrix job\'s steps and runs the hook step only when hooks are reached', () => {
-  const linux = job('installed_linux_shard_1');
+test('the Windows job shares the macOS job\'s steps and runs the hook step only when hooks are reached', () => {
+  const macos = job('installed_macos_shard_1');
   const followUp = "${{ !cancelled() && steps.short_temp.outcome == 'success' && env.TEST_SHARD == '2/2' }}";
   for (const name of WINDOWS_INSTALLED_SHARDS) {
     const windows = job(name);
     assert.equal(windows.if, WINDOWS_SUITE, name);
     assert.equal(windows['runs-on'], NATIVE_WINDOWS_RUNNER, name);
     assert.equal(windows.strategy, undefined, name);
-    assert.deepEqual([...windows.steps.slice(0, 3), windows.steps[4]], linux.steps.slice(0, 4), name);
+    assert.deepEqual([...windows.steps.slice(0, 3), windows.steps[4]], macos.steps.slice(0, 4), name);
     const [hookTests, staticChecks, staticCheckTests, capLock, shortNames, rollback, ...rest] = windows.steps.slice(5);
     assert.equal(hookTests.name, 'Run the hook tests');
     assert.equal(hookTests.if, "${{ !cancelled() && steps.short_temp.outcome == 'success' && needs.reach.outputs.hooks == 'true' && env.TEST_SHARD == '2/2' }}", name);
@@ -2290,7 +2313,10 @@ test('the Windows job shares the matrix job\'s steps and runs the hook step only
 });
 
 test('the installed factory matrix covers all platforms and sample shapes', () => {
-  const shardEnv = (name) => ({ PR_HEAD_SHA: '${{ github.event.pull_request.head.sha }}', TEST_SHARD: name.endsWith('_shard_1') ? '1/2' : '2/2' });
+  const shardEnv = (name) => ({
+    PR_HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
+    ...(LINUX_INSTALLED_SHARDS.includes(name) ? { INSTALLED_FILES: job(name).env.INSTALLED_FILES } : { TEST_SHARD: name.endsWith('_shard_1') ? '1/2' : '2/2' }),
+  });
   for (const [names, timeout, runner] of /** @type {[string[], number | string, string][]} */ ([
     [LINUX_INSTALLED_SHARDS, 20, LINUX_RUNNER],
     [MACOS_INSTALLED_SHARDS, "${{ contains(needs.reach.outputs.macos_runner, 'macos-latest') && 35 || 20 }}", NATIVE_MACOS_RUNNER],
@@ -2314,12 +2340,12 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
     assert.equal(node.with['node-version'], '26.15.1');
     assert.deepEqual(compose, { run: 'node scripts/gates/candidate.mjs here' }, name);
     // No root package install: the installed path imports only node: built-ins and relative modules; the hook sample installs its own.
-    assert.deepEqual(installedSuite, INSTALLED_SUITE, name);
+    assert.deepEqual(installedSuite, LINUX_INSTALLED_SHARDS.includes(name) ? LINUX_INSTALLED_SUITE : INSTALLED_SUITE, name);
     assert.deepEqual(rest, MACOS_INSTALLED_SHARDS.includes(name)
       ? [{ name: 'Run the static checks', if: "${{ !cancelled() && env.TEST_SHARD == '1/2' }}", run: 'node scripts/static-checks.mjs' }]
       : [], name);
   }
-  const [checkout, node, compose, installedSuite] = job('installed_linux_shard_1').steps;
+  const [checkout, node, compose, installedSuite] = job('installed_macos_shard_1').steps;
   for (const name of WINDOWS_INSTALLED_SHARDS) {
     const [windowsCheckout, windowsNode, windowsCompose, shortTemp, windowsSuite, hookTests] = job(name).steps;
     assert.equal(shortTemp.id, 'short_temp', name);
