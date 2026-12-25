@@ -1424,7 +1424,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "367670ffde9e184cf2ea758ea196f2613f0488499ffee79f457116d144abea56",
+      "sha256": "2a55a85c85e7deca1de65377d2daec924b5fac7f23dbe0542ab6f5c7de6b8160",
       "executable": true
     },
     {
@@ -1685,7 +1685,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "f4e7e409d6b03254cc310874bf2af447a65cf62c0e43cd4d18cf99191beb2dbc"
+      "sha256": "19af5da7027a83c66b6150ec797b9b0aca49c75089bbaa4400cbd060aad9cc3f"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "3f541f8e36fc54ca7ea9f5d9f311d09811448aa2d79518b56d427f2919680f81"
+      "sha256": "1f717f0d751631a13c8c8a3b0e4a1ca37ec9809ce161191d38b071a1b372e00a"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

@@ -29,7 +29,7 @@ function copyOwnerQueueToolkit(config = GITHUB_TEST_CONFIG) {
   for (const file of [
     'pre-approved-run.mjs', 'closeout-cleanup.mjs', 'run-folder.mjs', 'coordinator.mjs', 'job-cards.mjs', 'home-project.mjs', 'tracker.mjs',
     'cap-lock.mjs', 'merge-watch.mjs', 'owner-menu.mjs', 'checkout-context.mjs', 'herdr-cleanup.mjs', 'herdr-roster.mjs',
-    'herdr-checkout.mjs', 'herdr-binding.mjs',
+    'herdr-checkout.mjs', 'herdr-binding.mjs', 'settings-state.mjs', 'check-agents.mjs',
   ]) {
     copyFileSync(new URL(`./${file}`, import.meta.url), copied.script(`lib/${file}`));
   }
