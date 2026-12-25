@@ -35,10 +35,10 @@ const MACOS_INSTALLED_SHARDS = ['installed_macos_shard_1', 'installed_macos_shar
 const WINDOWS_INSTALLED_SHARDS = ['installed_windows_shard_1', 'installed_windows_shard_2'];
 const INSTALLED_SHARDS = [...LINUX_INSTALLED_SHARDS, ...MACOS_INSTALLED_SHARDS, ...WINDOWS_INSTALLED_SHARDS];
 const READY_SUITE = "github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)";
-// On `suites=inert` and `suites=notes` every shard is skipped and only docs_check runs.
+// On `suites=inert` and `suites=notes` every shard is skipped and only docs_check runs; where main moved, docs_check runs beside every shard.
 const FULL_SUITE = `(${READY_SUITE}) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'`;
 const WINDOWS_SUITE = `(${READY_SUITE}) && needs.reach.outputs.windows != 'false' && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'`;
-const INERT_SUITE = `(${READY_SUITE}) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes')`;
+const INERT_SUITE = `(${READY_SUITE}) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != '')`;
 const PRIVATE_RUNNER_QUALIFICATION = [
   "github.event_name == 'pull_request'",
   "github.repository == 'zaingulel/fabraik'",
@@ -1185,6 +1185,7 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
     WINDOWS_REACHED: '${{ needs.reach.outputs.windows }}',
     EVENT: '${{ github.event_name }}',
     SUITES: '${{ needs.reach.outputs.suites }}',
+    NOTES_BASE: '${{ needs.reach.outputs.notes_base }}',
     DOCS_CHECK: '${{ needs.docs_check.result }}',
   });
   // Every row runs under both events; the second element lists the events that admit it.
@@ -1258,7 +1259,7 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
     { run: 'node scripts/gates/candidate.mjs here' },
     { run: 'npm ci --omit=dev --ignore-scripts --no-audit --no-fund' },
     { run: 'npm run tree:lint:docs' },
-    { name: TRIAL_STEP, if: "needs.reach.outputs.suites == 'notes'", env: { NOTES_BASE: '${{ needs.reach.outputs.notes_base }}' }, run: 'string' },
+    { name: TRIAL_STEP, if: "needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != ''", env: { NOTES_BASE: '${{ needs.reach.outputs.notes_base }}' }, run: 'string' },
   ]);
 });
 
@@ -1295,6 +1296,25 @@ test('ANTI-REGRESSION: the required test check passes the notes route only when 
     assert.notEqual(refused.status, 0, `the gate must refuse ${label} on the notes route`);
     const lines = refused.stdout.split('\n');
     assert.ok(!lines.includes(NOTES_NOTICE) && !lines.includes(INERT_NOTICE), `${label} must report no fast-path pass: ${refused.stdout}`);
+  }
+});
+
+// new behaviour: a merge built before main moved runs every shard, and none of them lints documents or builds a release note,
+// so the documentation check it names in NOTES_BASE is required beside them.
+test('ANTI-REGRESSION: the required test check refuses a full run whose owed documentation check did not succeed', () => {
+  for (const event of ['pull_request', 'merge_group']) {
+    /** @param {string | undefined} docsCheck */
+    const full = (docsCheck) => confirmLanes({ ...gateRow({ SUITES: 'full', NOTES_BASE: '1'.repeat(40), DOCS_CHECK: docsCheck }), EVENT: event });
+    const refused = full('failure');
+    assert.notEqual(refused.status, 0, `the gate must refuse a failed documentation check on a moved main on ${event}: ${refused.stdout}`);
+    assert.equal(full('success').status, 0, `the gate must admit a passed documentation check on a moved main on ${event}`);
+    for (const result of ['cancelled', 'skipped', undefined]) {
+      assert.notEqual(full(result).status, 0, `the gate must refuse DOCS_CHECK=${result ?? 'unset'} on a moved main on ${event}`);
+    }
+    const shardFailed = gateRow({ SUITES: 'full', NOTES_BASE: '1'.repeat(40), DOCS_CHECK: 'success', QUALITY_SHARD_1: 'failure' });
+    assert.notEqual(confirmLanes({ ...shardFailed, EVENT: event }).status, 0, `the gate must refuse a failed shard beside a passed documentation check on ${event}`);
+    const unmoved = gateRow({ SUITES: 'full', NOTES_BASE: '', DOCS_CHECK: 'skipped' });
+    assert.equal(confirmLanes({ ...unmoved, EVENT: event }).status, 0, `the gate must admit a full run that owes no documentation check on ${event}`);
   }
 });
 
@@ -1784,11 +1804,11 @@ function laneFixture(t, { run = job('reach').steps.find((step) => step.id === 'l
     });
     return { ...result, written: readFileSync(output, 'utf8') };
   };
-  return { base, noEngine, commitOn, mergeOnto, lane };
+  return { base, noEngine, target, commitOn, mergeOnto, lane };
 }
 
-// new behaviour: reach judges the change with the lane engine and policy on main, so a candidate's own classifier,
-// policy or earlier queued group never decides the fast path, and anything but an exact bound inert verdict keeps the standard suite rules.
+// new behaviour: reach judges the change with the lane engine and policy on main, and only where the tested merge was
+// built on that main, so a candidate's own classifier, policy or earlier queued group never decides the fast path.
 test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports inert only for a verdict that binds the pinned commits", (t) => {
   assert.ok(job('reach').steps.find((step) => step.id === 'lane'), 'reach must judge the change with the lane engine on main');
   assert.equal(job('reach').outputs.suites, '${{ steps.lane.outputs.suites }}');
@@ -1800,7 +1820,6 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const spoofed = spoofedClassifier();
   const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
   const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
-  const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
 
   const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
   const inertMerge = mergeOnto(base, inertHead);
@@ -1809,9 +1828,10 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const secondGroup = mergeOnto(firstGroup, logoHead);
   const spoof = mergeOnto(base, commitOn(base, { 'src/scripts/lib/lane/classify.mjs': spoofed, 'docs/logo.png': image }));
   const widenedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': widened, 'scripts/notes.md': '# Notes\n' }));
+  const malformedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': '{ not json\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
-  const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
   const stubMain = commitOn(base, { 'src/scripts/lane.mjs': STUB_ENGINE });
   const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
 
@@ -1821,12 +1841,14 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   /** @type {[string, Parameters<typeof fixture.lane>[0], string | null][]} the case, its round and the full reason, null for inert */
   const cases = [
     ['inert pull request', { main: base, tested: inertMerge, ...pullRequest }, null],
-    ['inert merge group', { main: base, tested: inertMerge, ...mergeGroup }, null],
-    ['two groups, the first rewriting the classifier', { main: base, tested: secondGroup, ...mergeGroup }, NOT_INERT_VERDICT],
+    ['inert merge group', { main: base, tested: inertHead, ...mergeGroup }, null],
+    ['main advanced after the tested merge was built', { main: advancedMain, tested: inertMerge, ...pullRequest }, 'main moved after the tested merge was built'],
+    ['two groups, the first rewriting the classifier', { main: base, tested: secondGroup, ...mergeGroup }, 'main moved after the tested merge was built'],
     ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
     ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a malformed policy in the tested commit', { main: base, tested: malformedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
     ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
-    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a stub exiting 1 on a main the tested merge was not built on', { ...stub('exit-1'), tested: inertMerge }, 'main moved after the tested merge was built'],
     ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
     ['a checkout that is not MERGE_SHA', { main: base, tested: inertMerge, ...pullRequest, env: { MERGE_SHA: inertHead } }, 'the checkout is not the tested merge commit'],
     ['no origin/main', { main: null, tested: inertMerge, ...pullRequest }, 'the fetched main could not be read'],
@@ -1845,7 +1867,10 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   for (const [label, round, reason] of cases) {
     const result = fixture.lane(round);
     assert.equal(result.status, 0, `${label}: ${result.stderr}`);
-    assert.equal(result.written, reason === null ? 'suites=inert\n' : 'suites=full\n', `${label}: ${result.stdout}${result.stderr}`);
+    // new behaviour: a merge built before main moved keeps the full suites and names the base its documentation check reads.
+    const moved = reason === 'main moved after the tested merge was built';
+    const expected = reason === null ? 'suites=inert\n' : moved ? `notes_base=${base}\nsuites=full\n` : 'suites=full\n';
+    assert.equal(result.written, expected, `${label}: ${result.stdout}${result.stderr}`);
     const notice = reason === null ? INERT_DECISION : `::notice::The standard suite rules apply (${reason}).`;
     assert.ok(result.stdout.split('\n').includes(notice), `${label} must say ${notice}: ${result.stdout}`);
   }
@@ -1885,6 +1910,7 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
   /** @param {Record<string, string>} files */
   const merged = (files) => mergeOnto(base, commitOn(base, { 'docs/releases/v9.9.9.md': note, ...files }));
   const notesOnly = merged({});
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
   const pullRequest = { main: base, event: 'pull_request', baseRef: 'main' };
   // The case and nested rows hold an engine verdict of route release-notes, so only the lane step's own path check refuses them.
   /** @type {[string, Parameters<ReturnType<typeof laneFixture>['lane']>[0], Record<string, string>, string][]} the case, its round, what it writes and its notice */
@@ -1899,6 +1925,7 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
     ['a note beside another document', { ...pullRequest, tested: merged({ 'docs/note.md': '# Note\n' }) }, { suites: 'inert' }, INERT_DECISION],
     ['a note beside code', { ...pullRequest, tested: merged({ 'scripts/x.mjs': 'export {};\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
     ['a note beside a path holding a newline', { ...pullRequest, tested: merged({ 'docs/releases/a.md\nb': 'b\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
+    ['a note whose tested merge was built before main advanced', { ...pullRequest, main: advancedMain, tested: notesOnly }, { suites: 'full', notes_base: base }, '::notice::The standard suite rules apply (main moved after the tested merge was built).'],
     ['a note on a base other than main', { ...pullRequest, tested: notesOnly, baseRef: 'job/other' }, { suites: 'full' }, '::notice::The standard suite rules apply (the base is not main).'],
   ];
   for (const [label, round, expected, notice] of cases) {
@@ -1911,6 +1938,21 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
     if (notice !== NOTES_DECISION) assert.ok(!notices.includes(NOTES_DECISION), `${label} must not report the notes route: ${result.stdout}`);
   }
   assert.equal(job('reach').outputs.notes_base, '${{ steps.lane.outputs.notes_base }}');
+});
+
+// new behaviour: where main moved and Git cannot read the base the documentation check needs, the lane step fails, so the required check cannot pass without that check.
+test('ANTI-REGRESSION: the lane step fails when main moved and the comparison base cannot be read', (t) => {
+  const { base, target, commitOn, mergeOnto, lane } = laneFixture(t);
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
+  const tested = mergeOnto(base, commitOn(base, { 'docs/page.md': '# Page\n\nA page.\n' }));
+  const round = { main: advancedMain, tested, event: 'pull_request', baseRef: 'main' };
+  const control = lane(round);
+  assert.equal(control.status, 0, control.stderr);
+  assert.equal(control.written, `notes_base=${base}\nsuites=full\n`);
+  rmSync(join(target, '.git/objects', base.slice(0, 2), base.slice(2)));
+  const unreadable = lane(round);
+  assert.notEqual(unreadable.status, 0, `an unreadable base must fail the lane step: ${unreadable.stdout}`);
+  assert.equal(unreadable.written, '');
 });
 
 // A release repository as scripts/lib/release-asset.test.mjs builds it, kept here because that test exports none of it:
@@ -2016,6 +2058,17 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   assert.equal(deleted.status, 0, `a deleted note owes no build: ${deleted.stdout}${deleted.stderr}`);
   assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
 
+  // new behaviour: only a v*.md file directly in the folder is trial-built, so any other file there owes no build.
+  const beside = { draft: 'draft\n', README: 'readme\n', 'v1/v9.9.8': 'notes\n' };
+  const besideGood = onPin({ 'v1.0.1': goodNotes('v1.0.1'), ...beside });
+  const goodBeside = trial(besideGood, pin);
+  assert.equal(goodBeside.status, 0, `a good note beside other files must pass: ${goodBeside.stdout}${goodBeside.stderr}`);
+  assert.match(goodBeside.stdout, built('v1.0.1', besideGood), 'v1.0.1 must be trial-built at the tested commit');
+  assert.doesNotMatch(`${goodBeside.stdout}${goodBeside.stderr}`, /draft|README/, 'a file beside a version note must owe no build');
+  const malformedBeside = trial(onPin({ 'v1.0.1': malformedNotes('v1.0.1'), ...beside }), pin);
+  assert.notEqual(malformedBeside.status, 0, `a malformed note beside other files must fail docs_check: ${malformedBeside.stdout}${malformedBeside.stderr}`);
+  assert.ok(malformedBeside.stdout.includes('::error::The release builder refused docs/releases/v1.0.1.md'), `it must name the refused note: ${malformedBeside.stdout}`);
+
   const malformedFirst = onPin({ 'v1.0.1': malformedNotes('v1.0.1') });
   const good = onPin({ 'v1.0.1': goodNotes('v1.0.1') });
   /** @type {[string, string, string][]} the case, the tested commit and NOTES_BASE */
@@ -2024,7 +2077,7 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
     ['an added malformed note', malformedFirst, pin],
     ['a good note edited into a malformed one', onPin({ 'v0.2.0': malformedNotes('v0.2.0') }), pin],
     ['an older note edited under a manifest that is not JSON', onPin({ 'v0.1.0': `${pinNotes['v0.1.0']}- Edited.\n` }, 'not json\n'), pin],
-    ['a note whose name is not a release tag', onPin({ draft: goodNotes('v9.9.9') }), pin],
+    ['a note whose name is not a release tag', onPin({ vdraft: goodNotes('v9.9.9') }), pin],
     ['an empty NOTES_BASE', good, ''],
     ['a NOTES_BASE naming no commit', good, '1'.repeat(40)],
   ];

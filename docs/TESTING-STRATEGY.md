@@ -326,11 +326,12 @@ site comparison that fails after the rest of the classification succeeded report
 `reach` also reports `suites`, once its classification step has accepted the event: a merge group with an invalid base
 or a checkout that is not its head fails `reach`, and so `test`, before any `suites` decision. On a ready pull request
 or merge group targeting `main`, it then pins the fetched `main` commit, unpacks `src/scripts/lane.mjs` and `src/scripts/lib/`
-from that commit with `git archive`, outside the checkout, and runs that engine's `verdict --json` from it to the tested
-commit, the commit every job checks out; the engine reads its lane policy from the same pinned commit and diffs from its
-merge-base with the tested commit. The classifier, its lane policy and the judged change therefore come from `main` and
-the exact tree under test, and an earlier queued group not yet on
-`main` is judged as part of the change. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
+from that commit with `git archive`, outside the checkout. Where the first parent of the tested commit, the commit every
+job checks out, is not that pinned commit, it runs no engine and reports `suites=full` with the notice `main moved after the
+tested merge was built`; a merge group stacked on an earlier group not yet on `main` is such a commit. There it also writes `notes_base`, the merge-base of that `main` commit and the tested commit, so `docs_check` runs beside the shards, trial builds of each added or edited `docs/releases/v*.md` included; a merge-base it cannot read fails `reach`. Otherwise it runs that
+engine's `verdict --json` from the pinned commit to the tested commit; the engine reads its lane policy from the pinned commit
+and starts its whole-change comparison at its merge-base with the tested commit, which is then the pinned commit itself. The
+classifier and its lane policy therefore come from `main`. It reports `suites=inert`, with a notice, only for a verdict holding exactly its
 six keys and route `inert`, lane `document`, inert kinds and a policy digest, bound to that `main` commit and the tested
 commit. It reports `suites=notes`, with a notice, only for such a verdict with route `release-notes` and every kind prose where every path over the engine's own commit range is exactly a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, and it then also writes that range's base as `notes_base`. Any other base, a missing `main` or engine, a checkout that is not the tested commit, a failed run or any other
 verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
@@ -344,7 +345,7 @@ workflow, which this repository does not use. The workflow sets `cache-mode: non
 Actions cache, because measured restores saved less than uploads cost. On `suites=full`, the required `test` check
 passes only when reach classification and all eight shard jobs succeeded: `quality_shard_1` and `quality_shard_2`,
 `installed_linux_shard_1` and `installed_linux_shard_2`, `installed_macos_shard_1` and `installed_macos_shard_2`, and
-`installed_windows_shard_1` and `installed_windows_shard_2`. The Windows pair may instead be skipped, only on a pull
+`installed_windows_shard_1` and `installed_windows_shard_2`. Where `reach` wrote `notes_base`, `docs_check` must have succeeded too. The Windows pair may instead be skipped, only on a pull
 request and only with `reach` saying Windows was not reached, which the check reports in a notice; a merge group on
 `suites=full` always runs Windows, and the check refuses a skipped Windows pair there. On `suites=full` every shard job
 is required, and completeness comes from one job per shard: the gate reads each shard's own result, so a failed,
@@ -367,8 +368,7 @@ its slowest file, because a file is never split across shards, so each installed
 [Runner route labels](#runner-route-labels) says which runner each job uses. For
 the `resume` skill's deliver step, the required `test` check on `suites=full` therefore covers `npm run lint`, `npm run
 test:scripts` and `npm run test:installed` across their shards, and `npm run lint:site` unless `reach` reports
-`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, on `suites=notes` it covers `npm run lint:docs` and the trial builds, and on `suites=full` no workflow job runs `npm run
-lint:docs`, which reruns locally on a new head.
+`site=false`, each in the composed tree; on `suites=inert` it covers `npm run lint:docs` alone, on `suites=notes` it covers `npm run lint:docs` and the trial builds, and on `suites=full` a workflow job runs `npm run lint:docs` only where `reach` wrote `notes_base`, so it reruns locally on a new head.
 
 Before a push leaves the machine, the pre-push hook runs the gates its header names, and the push step of the `resume` skill's [deliver reference](../src/.agents/skills/resume/references/deliver.md) owns its lint receipt reuse. A push whose every ref goes to `main`, and which the gate on the remote's `main` admits and marks as a setting-only seat change, commit by commit and as a whole, skips lint as the hook's header says: the lane engine runs the agent check and the seat policy on each changed seat and requires the pushed manifest to record the seat's new bytes, and requires each changed seat to keep every setting it carried, each once in its plain form. On the `resume` skill's direct route, after a final rebase that moved the head, with `git config core.hooksPath` printing `.githooks` and `test -x .githooks/pre-push` exiting 0 just before the squash, the hook's run is the delivery's run of `npm run lint`. The session leaves it to the hook, and the commit message carries the line `Pushed checks: npm run lint (pre-push hook on the pushed commit)` in place of its receipt. The session runs `npm run test:scripts` through run-log itself. Where the push output does not show the hook running lint, that line is unproven: the session at once runs lint through run-log on the pushed commit, names the gap in its report and keeps the job's logs, and closeout treats the record as unverified. A change touching a seat file keeps lint on the receipt path, because the gate may mark its squash setting-only so that the hook runs none. A documentation change still settles `npm run lint:docs`, which no hook runs. The convergence checks below are otherwise unchanged.
 

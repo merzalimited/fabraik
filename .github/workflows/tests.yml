@@ -1,9 +1,10 @@
 # The required `test` check covers ready pull requests and synthetic merge groups. Both check the
 # proposed merge result so the required check catches failures introduced by combining changes.
 # When `reach` reports `suites=inert`, every shard is skipped and only `docs_check` runs; on
-# `suites=notes`, a change made only of Markdown release notes, `docs_check` also trial-builds them; otherwise
-# Windows is skipped only on a pull request whose base is main and whose every changed path is on
-# the `reach` skip list; a merge group always runs Windows.
+# `suites=notes`, a change made only of Markdown release notes, `docs_check` also trial-builds them. On
+# `suites=full`, `docs_check` runs beside the shards, trial build included, only where main moved after the
+# tested merge was built, and Windows is skipped only on a pull request whose base is main and whose every
+# changed path is on the `reach` skip list; a merge group always runs Windows.
 #
 # A draft runs only the two-second gate job under its control name (see `test` below), so
 # marking the pull request ready (or pushing to a ready pull request) is what starts the suite;
@@ -155,6 +156,11 @@ jobs:
               decision='full: main holds no lane engine'
             elif ! git archive --format=tar "$pin" src/scripts/lane.mjs src/scripts/lib | tar -x -C "$engine"; then
               decision='full: the lane engine could not be unpacked from main'
+            elif [[ "$(git rev-parse "$MERGE_SHA^1" 2>/dev/null)" != "$pin" ]]; then
+              decision='full: main moved after the tested merge was built'
+              # No shard lints documents or trial-builds release notes, so docs_check stays required beside them.
+              range_base=$(git merge-base "$pin" "$MERGE_SHA")
+              echo "notes_base=$range_base" >> "$GITHUB_OUTPUT"
             elif ! verdict=$(node "$engine/src/scripts/lane.mjs" verdict --json --repo . --main "$pin" --head "$MERGE_SHA"); then
               decision='full: the lane engine failed'
             else
@@ -450,10 +456,11 @@ jobs:
     steps: *installed_windows_steps
 
   # The documentation check that stands in for every shard on `suites=inert` and `suites=notes`; on
-  # `suites=notes` it also runs the release builder on each note the change adds or edits.
+  # `suites=notes` it also runs the release builder on each note the change adds or edits. It also runs beside
+  # every shard when `reach` names a `notes_base` on `suites=full`, because main moved.
   docs_check:
     needs: reach
-    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes')
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && (needs.reach.outputs.suites == 'inert' || needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != '')
     runs-on: *linux_test_runner
     timeout-minutes: 5
     steps:
@@ -470,9 +477,10 @@ jobs:
       - run: npm run tree:lint:docs
       # A note the builder refuses fails the job unless its copies at NOTES_BASE and at the tested commit are both
       # in an older notes format, which the builder refuses as the older prose format.
+      # Only a v*.md file directly in docs/releases/ is trial-built; any other file there, a note named without the v included, is not.
       # Paths are read NUL-separated and passed only as quoted arguments.
       - name: Trial-build each release note the change adds or edits
-        if: needs.reach.outputs.suites == 'notes'
+        if: needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != ''
         env:
           NOTES_BASE: ${{ needs.reach.outputs.notes_base }}
         run: |
@@ -483,7 +491,7 @@ jobs:
           fi
           head=$(git rev-parse HEAD)
           work=$(mktemp -d "$RUNNER_TEMP/notes-trial.XXXXXX")
-          if ! git diff -z --no-renames --diff-filter=AM --name-only "$NOTES_BASE" HEAD -- docs/releases/ > "$work/paths"; then
+          if ! git diff -z --no-renames --diff-filter=AM --name-only "$NOTES_BASE" HEAD -- ':(glob)docs/releases/v*.md' > "$work/paths"; then
             echo '::error::The release notes the change adds or edits could not be listed.' >&2
             exit 1
           fi
@@ -517,7 +525,8 @@ jobs:
 
   # Branch protection requires the stable `test` check. On `suites=inert` or `suites=notes` it passes
   # only when reach and `docs_check` succeeded and all eight shards were skipped; otherwise it passes only when
-  # reach, both quality shards and both Linux and both macOS installed shards succeeded, and the two
+  # `docs_check` succeeded where `reach` names a `notes_base`, and reach, both quality shards and both Linux and
+  # both macOS installed shards succeeded, and the two
   # Windows shards either both succeeded with `reach` saying Windows was reached or, on a pull
   # request only, were both skipped with `reach` saying it was not; a merge group on `suites=full`
   # always requires Windows. Windows shard 2/2's hook step runs exactly when `reach` says the change
@@ -550,6 +559,7 @@ jobs:
           WINDOWS_REACHED: ${{ needs.reach.outputs.windows }}
           EVENT: ${{ github.event_name }}
           SUITES: ${{ needs.reach.outputs.suites }}
+          NOTES_BASE: ${{ needs.reach.outputs.notes_base }}
           DOCS_CHECK: ${{ needs.docs_check.result }}
         run: |
           echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED suites=$SUITES docs_check=$DOCS_CHECK"
@@ -562,5 +572,6 @@ jobs:
             fi
             exit 0
           fi
+          if [[ -n "${NOTES_BASE:-}" && "${DOCS_CHECK:-}" != "success" ]]; then echo "::error::main moved after the tested merge was built, so the documentation check must pass beside the suites."; exit 1; fi
           if [[ "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
           [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]
