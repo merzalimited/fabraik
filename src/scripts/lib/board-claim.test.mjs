@@ -1143,7 +1143,10 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
   mkdirSync(join(planted.home, 'developer'));
   const plantedGh = join(planted.home, 'bin', 'gh-planted');
   const first = claimFromWorker(planted, {
-    env: { PATH: `./bin:${process.env.PATH}`, BOARD_TOOLKIT_GH: JSON.stringify([plantedGh]), DEVELOPER_DIR: join(planted.home, 'developer') },
+    env: {
+      PATH: `./bin:${process.env.PATH}`, BOARD_TOOLKIT_GH: JSON.stringify([plantedGh]), DEVELOPER_DIR: join(planted.home, 'developer'),
+      GH_FORCE_TTY: '1', PAGER: plantedGh,
+    },
   });
   const ran = readdirSync(planted.marks).sort();
   // Each planted program is then run by the test itself, which proves it could have run.
@@ -1177,6 +1180,8 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
   // Case 3: the active account switches to another login right after the login read.
   const switched = claimFromWorker(workerHome(), { env: { FAKE_GH_SWITCH_TO: 'mallory' } });
   const { stdout, stderr } = switched.result;
+  const isGh = ({ file }) => file === 'gh';
+  const tokenRead = switched.programs.findIndex((program) => isGh(program) && program.args[0] === 'auth');
 
   // Case 4: a tracked file is edited right after the first write.
   const started = workerHome();
@@ -1188,6 +1193,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       ran,
       live,
       ghRecorded: first.programs.some(({ file }) => file === 'gh'),
+      ghPagers: [...new Set(first.programs.filter(({ file }) => file === 'gh').map(({ env }) => env.GH_PAGER))],
       carried: [...new Set(first.programs.flatMap(({ env }) => Object.keys(env)).filter((name) => ['BOARD_TOOLKIT_GH', 'DEVELOPER_DIR'].includes(name)))],
       otherFolders: [...new Set(first.programs.flatMap(({ env }) => (env.PATH ?? '').split(':')))].filter((folder) => !PROGRAM_FOLDERS.includes(folder)),
       ...claimCalls(first.calls),
@@ -1206,6 +1212,9 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       writers: switched.accounts.filter((_, i) => isWrite(switched.calls[i])),
       credentialIn: Object.entries({ calls: switched.calls, programs: switched.programs, stdout, stderr })
         .filter(([, seen]) => JSON.stringify(seen).includes(FAKE_CREDENTIAL)).map(([where]) => where),
+      givenCredential: [...new Set(switched.programs.filter(({ env }) => env.GH_TOKEN).map(({ file }) => file))],
+      ghWithoutCredential: switched.programs.filter((program) => isGh(program) && !program.env.GH_TOKEN).map(({ args }) => args),
+      otherProgramAfterTokenRead: tokenRead >= 0 && switched.programs.slice(tokenRead + 1).some((program) => !isGh(program)),
     },
     'no check once the first write is made': {
       status: midway.result.status,
@@ -1218,6 +1227,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       ran: [],
       live: ['filter', 'gh-planted', 'git', 'monitor'],
       ghRecorded: true,
+      ghPagers: ['cat'],
       carried: [],
       otherFolders: [],
       loginReads: 1,
@@ -1245,6 +1255,9 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))],
       writers: ['carol', 'carol', 'carol'],
       credentialIn: [],
+      givenCredential: ['gh'],
+      ghWithoutCredential: [['auth', 'token', '--hostname', 'github.com']],
+      otherProgramAfterTokenRead: true,
     },
     'no check once the first write is made': {
       status: 0,

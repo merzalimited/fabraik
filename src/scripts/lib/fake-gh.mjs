@@ -89,7 +89,8 @@ export function installFakeGh(prefix, ghScript) {
 
 // Writes into `folder` a preload for `node --import <url>`. In that process each program started with
 // `spawnSync` or `execFileSync` is recorded with its arguments and the `PATH`, `GIT_*`,
-// `BOARD_TOOLKIT_GH` and `DEVELOPER_DIR` values it is given; a plain `gh` runs the argv `gh` instead, or
+// `BOARD_TOOLKIT_GH`, `DEVELOPER_DIR` and `GH_PAGER` values it is given, and `GH_TOKEN` as the word `set`
+// where it is given a nonempty one, never its value; a plain `gh` runs the argv `gh` instead, or
 // is not found where none is given; and a `git --no-lazy-fetch version` by the full path of a folder in
 // `tooOld` fails as a Git older than that option does, and in `passing` succeeds, whether or not that
 // folder has a Git. Every other call runs the real program. Right after the first call that has the
@@ -108,14 +109,16 @@ const { log, gh, tooOld, passing, after, platform } = ${JSON.stringify({ log, gh
 if (platform) Object.defineProperty(process, 'platform', { value: platform });
 const realSpawnSync = childProcess.spawnSync;
 let changed = false;
-const carried = (name) => name === 'PATH' || name.startsWith('GIT_') || name === 'BOARD_TOOLKIT_GH' || name === 'DEVELOPER_DIR';
+const carried = (name) => name === 'PATH' || name.startsWith('GIT_') || name === 'BOARD_TOOLKIT_GH' || name === 'DEVELOPER_DIR' || name === 'GH_PAGER';
 
 for (const method of ['spawnSync', 'execFileSync']) {
   const real = childProcess[method];
   childProcess[method] = (file, ...rest) => {
     const args = Array.isArray(rest[0]) ? rest[0] : [];
     const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) ?? {};
-    const env = Object.fromEntries(Object.entries(options.env ?? process.env).filter(([name, value]) => carried(name) && value !== undefined));
+    const given = options.env ?? process.env;
+    const env = Object.fromEntries(Object.entries(given).filter(([name, value]) => carried(name) && value !== undefined));
+    if (given.GH_TOKEN) env.GH_TOKEN = 'set';
     appendFileSync(log, JSON.stringify({ file, args, env }) + '\\n');
     const text = (value) => (options.encoding && options.encoding !== 'buffer' ? value : Buffer.from(value));
     const probed = basename(file) === 'git' && args.join(' ') === '--no-lazy-fetch version' ? dirname(file) : undefined;
