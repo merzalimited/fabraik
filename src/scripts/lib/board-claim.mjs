@@ -409,6 +409,10 @@ export const herdrCommand = (executable, timeout = 0) => (commandArgs) => new Pr
   }
 });
 
+// Whether `error` is the timeout herdrCommand itself reports for an `hc` read. It matches the whole message, because a failed
+// command's error can end in worker text that reads like one.
+export const isHerdrTimeout = (error) => error instanceof Error && /^hc (?:ls|get) [^:]* timed out after \d+ ms$/.test(error.message);
+
 // The `hc ls` listing with the labels `labels` (`key=value` words), including finished records where `all`.
 // Throws when the list cannot be read or a row has no nonblank address. `machines` is as Herdr gave it, unvalidated.
 export async function jobTerminalListing(hc, labels, all = false) {
@@ -428,13 +432,22 @@ export async function jobTerminals(hc, labels, all = false) {
 }
 
 // The `hc get --json` record of terminal `address` as `interpret` reads it, or throws, naming what it could not do (`reading`).
+// Another machine supplies the stderr of a remote read, so no error of one repeats it.
 export async function readRecord(hc, address, reading, interpret) {
-  const read = await hc(['get', address, '--json']);
+  const remote = address.includes('/');
+  const refusal = (cause) => new Error(`hc get ${address} could not ${reading}: ${cause}`);
+  let read;
+  try {
+    read = await hc(['get', address, '--json']);
+  } catch (error) {
+    if (!remote || isHerdrTimeout(error)) throw error;
+    throw refusal('the command did not complete');
+  }
   try {
     if (read.code !== 0) throw new Error();
     return interpret(JSON.parse(read.stdout));
   } catch {
-    throw new Error(`hc get ${address} could not ${reading}: ${read.stderr.trim() || (read.code === 0 ? 'unreadable reply' : `exit ${read.code}`)}`);
+    throw refusal((!remote && read.stderr.trim()) || (read.code === 0 ? 'unreadable reply' : `exit ${read.code}`));
   }
 }
 

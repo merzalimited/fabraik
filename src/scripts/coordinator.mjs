@@ -31,7 +31,8 @@
 // exact native records and panes. `cards` prints the startable Ready cards in build order.
 // `unfinished` prints each job whose card has a local branch job/N, a job worktree or an open draft pull request,
 // one `#N <verdict>: <detail>` line in card order: running, held, elsewhere, stopped or continue. A held closed card's detail
-// includes its sweep class. `start` starts card <card>'s job as a
+// includes its sweep class. For a project the lead file places on a worker it also prints that project's live jobs there, by
+// their addresses, and the jobs are unknown while that worker cannot be read. `start` starts card <card>'s job as a
 // kept runtime session running the resume skill, in its own tab `job <card>`, as an hc child of the terminal it runs in.
 // A fresh job uses the requested runtime, else its named model's runtime, else the live Coordinator's runtime, except under
 // an Antigravity Coordinator, where it runs Claude Code, or Codex where Claude Code is not installed. It runs on a named
@@ -487,6 +488,8 @@ async function main(args) {
       const observeGit = (...args) => runCommand('git', args, { env: gitEnvironment() });
       const enrolledRepo = project && `github.com/${project.repository.toLowerCase()}`;
       return await listUnfinished({ root, herdrApp, hc: herdrCommand('hc'), git, hostname: hostname(), ...tracker,
+        fleet: () => readFleet(leadFilePath(), listedNames), workerReads,
+        project: project && { name: /** @type {string} */ (options.project), repositoryId: project.repositoryId },
         rawGh: (args) => runGh(args, { ...process.env, GH_PROMPT_DISABLED: '1' }),
         classify: (card, { branch, head, gh }) => {
           let tip;
