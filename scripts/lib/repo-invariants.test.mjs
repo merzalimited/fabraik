@@ -612,6 +612,22 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
   );
 });
 
+// new behaviour
+// The ledger's free text may hold a credential no check knows, so the owner must be told that its contents stay out of chat.
+// Mutation: delete or reword either sentence and this goes red.
+test("ANTI-REGRESSION: the morning ledger's instructions disclose that its contents stay out of chat", () => {
+  const guide = readFileSync('docs/INSTALL-HOME-CHIEF.md', 'utf8').replace(/\s+/g, ' ');
+  const reference = readFileSync('src/.agents/skills/resume/references/owner-answer.md', 'utf8').replace(/\s+/g, ' ');
+  assert.ok(
+    guide.includes('The Coordinator never posts the ledger in chat, because its free text could hold a credential no check knows.'),
+    'the Chief guide must keep disclosing that the Coordinator never posts the ledger in chat, and why',
+  );
+  assert.ok(
+    reference.includes('It never runs it, or reads or posts its output, which may hold a credential no check knows.'),
+    'the owner-answer reference must keep the Coordinator from running, reading or posting the ledger, and say why',
+  );
+});
+
 // The runtime trust guide is where an owner learns how far the tester's auto mode exception reaches before adding it.
 // Mutation: any of these turns this red: (A) delete the soft-deny sentence, (B) wrap the disclosure paragraph in an HTML comment,
 // (C) wrap the soft-deny sentence in `~~`, (D) move the disclosure paragraph below the settings example, (E) move the
