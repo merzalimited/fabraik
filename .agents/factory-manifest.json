@@ -1989,7 +1989,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "398819fc9e4e4e3c1f41e8ed89cdd6c79775eba5ec4716d84b7e3267d9b70f38"
+      "sha256": "032a27b1e02be0b970302754f0a904405f28a7bf574755bf9ba901f8f48e5c86"
     },
     {
       "path": "scripts/lib/settings.test.mjs",

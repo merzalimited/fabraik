@@ -802,7 +802,7 @@ test('609 settings state: readLead names the setting to fix for each misconfigur
     'a worker named local': { lead: { workers: { local: worker } }, said: 'names a worker local, which means this machine' },
     'a placement that is a list': { lead: { workers: { worker }, placement: [] }, said: 'must set placement to a JSON object' },
     'a valid fleet': { lead: { cap: 3, workers: { worker, spare: {} }, placement: { enrolled: 'worker' } },
-      read: { cap: 3, workers: new Map([['worker', 2], ['spare', 5]]), placement: new Map([['enrolled', 'worker']]) } },
+      read: { cap: 3, workers: new Map([['worker', 2], ['spare', 5]]), placement: new Map([['enrolled', 'worker']]), homes: new Map() } },
   };
   const outcomes = {};
   const expected = {};
@@ -814,6 +814,36 @@ test('609 settings state: readLead names the setting to fix for each misconfigur
       outcomes[row] = { said: /** @type {Error} */ (error).message };
     }
     expected[row] = read ? { read } : { said: `${path} ${said}` };
+  }
+  assert.deepEqual(outcomes, expected);
+});
+
+// new behaviour: card #676. Oracle: the rule for a worker's optional Home path, a normalized absolute path below / with no
+// trailing slash or control character, and its refusal, written out here after the file's path; comparing the whole message
+// shows it does not quote the value. In process: one lead file, rewritten for each row.
+test('676 settings state: an optional worker Home path is read, and a malformed one is refused without being quoted', () => {
+  const { path } = leadFile();
+  const refusal = 'must set the home of worker worker to a normalized absolute path below /, with no trailing slash or control character';
+  const rows = {
+    'no home': { home: undefined, homes: new Map() },
+    'a home beside a worker with none': { home: '/Users/me/home', homes: new Map([['worker', '/Users/me/home']]) },
+    'a relative path': { home: 'Users/me/home' },
+    'a .. segment': { home: '/Users/me/../home' },
+    'a trailing slash': { home: '/Users/me/home/' },
+    'the root': { home: '/' },
+    'a control character': { home: '/Users/me/ho\nme' },
+    'a number': { home: 5 },
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, { home, homes }] of Object.entries(rows)) {
+    writeFileSync(path, JSON.stringify({ workers: { worker: { cap: 2, home }, spare: {} } }));
+    try {
+      outcomes[row] = { homes: /** @type {{ homes?: Map<string, string> }} */ (readLead(path)).homes };
+    } catch (error) {
+      outcomes[row] = { said: /** @type {Error} */ (error).message };
+    }
+    expected[row] = homes ? { homes } : { said: `${path} ${refusal}` };
   }
   assert.deepEqual(outcomes, expected);
 });
