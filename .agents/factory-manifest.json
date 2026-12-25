@@ -1517,7 +1517,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "4286b108548316319fccd9d882a0150ce6831f83e7c1c5ded6c9a4282c08af3c"
+      "sha256": "ff3e9ac27b2b8ca06f2360c47759bda0922eddc8370dffe4cb743e795ec5f621"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1657,7 +1657,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "a9b17d6408547eb9226847b81a5d449394a8b7a607971932090218339a5eef43"
+      "sha256": "2971fca27cb302d7c831c7d5f7e5a6b3e59e9c77097bb40ad0e7ade33e7466be"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",

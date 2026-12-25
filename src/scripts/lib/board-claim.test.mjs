@@ -1007,6 +1007,23 @@ test('513 observeClaims reads a live job terminal Herdr shows with no foreground
   assert.deepEqual(outcomes, { 'a launch form with a null foreground': running, 'a kept shell with no foreground key': running });
 });
 
+// existing behaviour: card #513. Oracle: the job base, which refuses each of these records, and the roster, which still does.
+test('513 observeClaims reports a job terminal with no foreground and a malformed process as unavailable', async () => {
+  const outcomes = {};
+  for (const [scene, fields] of /** @type {[string, object][]} */ ([
+    ['pid 0', { pid: 0 }],
+    ['an empty argument', { argv: [''] }],
+    ['an argument that is no string', { argv: ['/usr/bin/bash', false] }],
+  ])) {
+    const world = observing();
+    world.terminals.push(jobTerminal('t5', world.root));
+    world.records.t5 = { ...jobRecord('t5', world.root, 'bash'), foreground: null, ...fields };
+    outcomes[scene] = await world.run();
+  }
+  const unavailable = checked({ unavailable: 'hc get t5 could not tell whether it is running and its status: unreadable reply' }, CLAIMED_AT, 'no job worktree here');
+  assert.deepEqual(outcomes, { 'pid 0': unavailable, 'an empty argument': unavailable, 'an argument that is no string': unavailable });
+});
+
 // Supplemental to the test above. Oracle: the meaning of each state in the comment above classifyTerminal.
 test('513 classifyTerminal gives every record exactly one job state and never throws', () => {
   const launch = ['/usr/bin/env', 'claude'];
@@ -1024,7 +1041,8 @@ test('513 classifyTerminal gives every record exactly one job state and never th
     unknown: [null, undefined, 7, 'x', [], {}, live({ state: '' }), live({ state: 'starting' }),
       ...[false, 0, '', {}].map((foreground) => live({ foreground })),
       hidden({ pid: 7.5 }), hidden({ pid: '7' }), without('argv', hidden({})), hidden({ argv: [] }), hidden({ argv: '/usr/bin/bash' }),
-      without('status', hidden({})), hidden({ status: {} }), hidden({ status: { state: 7 } })],
+      without('status', hidden({})), hidden({ status: {} }), hidden({ status: { state: 7 } }),
+      hidden({ pid: 0 }), hidden({ pid: -1 }), hidden({ argv: [''] }), hidden({ argv: ['/usr/bin/bash', false] })],
   };
   for (const [activity, cases] of Object.entries(records)) {
     for (const record of cases) {

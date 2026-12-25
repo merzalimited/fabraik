@@ -955,6 +955,34 @@ test('513 ANTI-REGRESSION: a coordinator start given a finished record for a job
   assert.deepEqual(job.calls.filter(([kind]) => ['kill', 'run', 'rm'].includes(kind)), [], said);
 });
 
+// new behaviour: card #513. Oracle: the plan's governing rule, that a misdirected or contradictory reply stops the action.
+// In process; recurring cost: three starts on three repositories, the untouched one showing the fixture can act.
+test("513 a coordinator start kills and launches nothing when a kept job's readable record names another terminal or has finished", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const startWith = async (fields) => {
+    const root = fabraikRepository(t);
+    const main = pinGit(root, 'rev-parse', 'refs/heads/main');
+    const job = resumeFixture(root);
+    addKept(job, 't11', 5, 'live');
+    launchesReplacement(job, 't20', workflowLabels(main));
+    Object.assign(job.details.t11, fields);
+    const status = await job.start(5, { cap: () => 'off', transcript: (id) => (id === KEPT_SESSION ? 'file' : undefined) });
+    return { job, status, said: job.lines.join('\n') };
+  };
+  for (const [fields, line] of /** @type {[object, string][]} */ ([
+    [{ address: 't12' }, 'Card 5 not started: hc get t11 could not tell whether it is running and its status: unreadable reply'],
+    [{ state: 'finished' }, 'Card 5 not started: hc ls listed terminal t11 live, but its record is finished'],
+  ])) {
+    const { job, status, said } = await startWith(fields);
+    assert.equal(status, 1, said);
+    assert.deepEqual(job.calls.filter(([kind]) => ['kill', 'run', 'rm'].includes(kind)), [], said);
+    assert.equal(job.lines.at(-1), line, said);
+  }
+  const { job, status, said } = await startWith({});
+  assert.equal(status, 0, said);
+  assert.deepEqual(job.calls.filter(([kind]) => ['kill', 'run'].includes(kind)).map(([kind, target]) => (kind === 'run' ? 'run' : `${kind} ${target}`)), ['kill t11', 'run'], said);
+});
+
 // On macOS Herdr names a native Claude Code process after its version; the shell that started it is the terminal's own process.
 const MAC_CLAUDE = liveRecord({ foreground: '2.1.356', argv: ['/bin/zsh', '-lic', 'claude'], status: { app: 'claude-code', state: 'done' }, pid: 100, foregroundPid: 101 });
 MAC_CLAUDE.foreground.argv = ['claude', '--permission-mode', 'auto'];
