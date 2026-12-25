@@ -359,6 +359,11 @@ test('check judges a documentation format page wherever the page exists', async 
   assert.match(seen.blanks, /^blanks: "docs\/DIAGRAMS\.md" is still a blank starter; complete/);
   assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" is still a blank starter; complete/m);
   assert.doesNotMatch(seen.blanks, /ARCHITECTURE|TOURS/);
+  // A blank threat model alone still fails the check.
+  put('docs/DIAGRAMS.md', '# Completed customer document\n');
+  seen = await run();
+  assert.equal(seen.status, 1);
+  assert.match(seen.blanks, /^blanks: "docs\/THREAT-MODEL\.md" is still a blank starter; complete/);
   // An absent page is not a blank and does not make the check unavailable.
   removePages();
   seen = await run();
