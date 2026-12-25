@@ -62,6 +62,28 @@ GitHub, and the worktree is disposable.
 - more than one person works on the machine;
 - someone loses a file they needed.
 
+### R2: the programs installed on a worker
+
+Node.js, Git and the GitHub command line tool installed on a Herdr worker machine are trusted as they are, even where one
+is a link into the worker's Home folder. A worker set up with such a link could run code that nobody reviewed. The owner
+accepted this on [#676](https://github.com/merzalimited/fabraik/issues/676).
+
+**Does not cover:**
+
+- any other program;
+- the workflow's own code, which preparation takes only from the reviewed commit;
+- a Git setting, file monitor, filter or inherited variable that would run a program from the Home;
+- a changed, stale or redirected Home, or a damaged copy;
+- Git or the GitHub tool found outside `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`;
+- a claim under another GitHub login;
+- an exposed credential.
+
+**Reconsider if:**
+
+- a worker is found with one of these programs linked into its Home;
+- someone other than the owner installs programs on a worker;
+- Herdr can start a worker's Node.js from a path that was checked first.
+
 ## Changing this page
 
 Adding or widening an accepted risk, a non-goal or a trusted actor needs a card the owner approved that names that entry

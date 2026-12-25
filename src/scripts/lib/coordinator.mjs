@@ -538,12 +538,13 @@ function hcReply(hc, args, what) {
   }
 }
 
-// Runs one read on `machine` and returns what it printed: `stdout` as text, and `stderr` as the base64 hc sent, which only tells
-// whether there was any. No refusal carries the worker's text.
-/** @param {FinishedHerdrCommand} hc @param {string} machine */
-const workerReader = (hc, machine) => (/** @type {string[]} */ words) => {
+// Runs one command on `machine` and returns what it printed: `stdout` as text, and `stderr` as the base64 hc sent, which only tells
+// whether there was any. The command may take `timeout` seconds and gets the NAME=value words of `env`. No refusal carries the
+// worker's text.
+/** @param {FinishedHerdrCommand} hc @param {string} machine @param {{ timeout?: number, env?: string[] }} [options] */
+const workerReader = (hc, machine, { timeout = 30, env = [] } = {}) => (/** @type {string[]} */ words) => {
   const tool = words[0];
-  const reply = hcReply(hc, ['exec', '--on', machine, '--json', '--timeout', '30', '--', ...words], `run ${tool} on the worker`);
+  const reply = hcReply(hc, ['exec', '--on', machine, '--json', '--timeout', String(timeout), ...env.flatMap((word) => ['--env', word]), '--', ...words], `run ${tool} on the worker`);
   if (reply?.timed_out !== false) throw new Error(`The worker's ${tool} command timed out.`);
   if (reply.signal !== null) throw new Error(`A signal ended the worker's ${tool} command.`);
   if (reply.code !== 0) throw new Error(`The worker's ${tool} command failed${Number.isInteger(reply.code) ? ` with exit code ${reply.code}` : ''}.`);
@@ -669,6 +670,74 @@ export function checkWorker({ readHome, project, machine, workerHome, hc, gh, pr
     return 0;
   } catch (error) {
     print(JSON.stringify({ ...subject, ready: false, check, cause: diagnosticDetail(reasonOf(error)) }));
+    return 1;
+  }
+}
+
+// Keeps inherited Node settings from acting before the sent text runs. They are NODE_STARTUP_SETTINGS of resume-start.mjs but
+// for NODE_REPL_EXTERNAL_MODULE, which has no effect on `--eval`, and are repeated because importing that module would add it to every
+// copy list that holds this one.
+const PREPARATION_ENV = ['NODE_NO_WARNINGS=1', 'NODE_OPTIONS=', 'NODE_PATH=', 'NODE_COMPILE_CACHE=', 'NODE_V8_COVERAGE=', 'NODE_REDIRECT_WARNINGS='];
+// The refusal codes a worker may send; the others are this machine's own.
+const PREPARATION_REFUSALS = ['platform', 'github-cli', 'home-commit', 'home-changed', 'pin-damaged', 'pin-failed', 'internal', 'clone', 'destination',
+  'branch', 'npm-scripts', 'home-update', 'clone-update'];
+
+// Whether the worker the lead file places `project` on is ready for the job of `card`, which a verified copy of the Home's reviewed
+// commit on that worker decides. It prints one JSON line and returns 0 when ready, else 1 with a refusal `code` alone, since a cause or
+// the worker's text may hold a credential. `home` is this machine's Home, `git` reads it, and `readHome` gives readReviewedHome's
+// result for the worker's Home path.
+/** @param {{ readFleet: () => import('./settings-state.mjs').Fleet, readHome: (workerHome: string) => ReturnType<typeof readReviewedHome>,
+ *   git: (args: string[]) => string, home: string, project: string, card: number, hc: FinishedHerdrCommand, print: (line: string) => void,
+ *   platform: NodeJS.Platform }} options */
+export function prepareWorker({ readFleet, readHome, git, home, project, card, hc, print, platform }) {
+  /** @type {string | null} */
+  let machine = null;
+  const report = (/** @type {object} */ verdict) => print(JSON.stringify({ machine, project, runtime: 'claude', card, ...verdict }));
+  let code = 'platform';
+  try {
+    if (platform !== 'darwin' && platform !== 'linux') throw new Error('prepare-worker runs only on macOS and Linux.');
+
+    code = 'lead';
+    const { placement, homes } = readFleet();
+    machine = placement.get(project) ?? null;
+    const workerHome = machine === null ? undefined : homes.get(machine);
+    if (machine === null || workerHome === undefined) throw new Error('The lead file gives no worker Home for this project.');
+
+    code = 'reviewed-home';
+    const { commit, projects, settings } = readHome(workerHome);
+    checkMainHerdrSetting(settings, "the Home's reviewed commit");
+    // The entry conditions of checkWorker, repeated because it names each one's cause and this command prints none.
+    const entry = projects.find(({ name }) => name === project);
+    if (!entry || entry.repositoryId === undefined || !portableProjectName(project) || entry.path !== `${workerHome}/projects/${project}`) {
+      throw new Error('The reviewed project list does not coordinate this project at its worker path.');
+    }
+
+    code = 'capability';
+    if (!pinCapabilities({ cwd: home, commit }).has('worker-job')) throw new Error('The reviewed commit declares no worker jobs.');
+
+    code = 'reviewed-home';
+    const text = git(['cat-file', 'blob', `${commit}:scripts/lib/worker-home.mjs`]);
+
+    code = 'worker';
+    const request = randomUUID();
+    // The timeout stays below the 120 seconds runCommand allows the whole call.
+    const { stdout, stderr } = workerReader(hc, machine, { timeout: 90, env: PREPARATION_ENV })(['node', '--input-type=module', '--eval',
+      `${text}\nawait reportPreparation(...process.argv.slice(1));\n`, request, workerHome, project, String(card), commit]);
+    if (stderr !== '') throw new Error('The worker printed an error.');
+    const reply = JSON.parse(stdout);
+    if (reply.request !== request) throw new Error('The worker answered another request.');
+    if (reply.ready === false && PREPARATION_REFUSALS.includes(reply.code)) {
+      code = reply.code;
+      throw new Error('The worker is not ready.');
+    }
+    const { cloneMain } = reply;
+    if (reply.ready !== true || reply.commit !== commit || reply.homeMain !== commit || typeof cloneMain !== 'string' || !FULL_COMMIT.test(cloneMain)) {
+      throw new Error('The worker gave no valid verdict.');
+    }
+    report({ ready: true, commit, homeMain: commit, cloneMain });
+    return 0;
+  } catch {
+    report({ ready: false, code });
     return 1;
   }
 }

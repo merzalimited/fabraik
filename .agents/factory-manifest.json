@@ -1424,7 +1424,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "21d19786e3115f128380ed3c5a358ec6df0cc5a99bf40a9acf36de62ad5b93ea",
+      "sha256": "0f5f30b13e43371bbba6fad33018c0bf1887586577614f5956faf0d01e3085be",
       "executable": true
     },
     {
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "59b46c149ad8cb9334630268768d70bd590e87bc37972c2fec7606b97c53ad56"
+      "sha256": "3fd1e4dd299395ddabf019ec7095d3ad9e8da2888a949d20fc9f04889aee296e"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1961,7 +1961,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "8a4b3ce035bc93e43ca7a250aad82535eea90abad44b23324d185473971fa800"
+      "sha256": "29fb53d905e84e58a5a9a79c15dd31966b1f3f73dd83dc804943629db700519b"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
@@ -2025,11 +2025,15 @@
     },
     {
       "path": "scripts/lib/worker-home.mjs",
-      "sha256": "75da9462e838636a1bd9f26e14a9cbd73feae4725385b69b5f8c73fd55ab691b"
+      "sha256": "b2cee910d67d8e6a8dd94c112867ce6399b88829eb625915d2eba3c1f878e0d7"
+    },
+    {
+      "path": "scripts/lib/worker-preparation.mjs",
+      "sha256": "2d767cfb507c7517e74b464a00344733d6e8b6d65958e1045982e5340c221cc0"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",
-      "sha256": "893dbbdb55ce1b48a3cef91b4bc5d88964420d239440c2c27519bf18ee951cc5"
+      "sha256": "c69e7f010cd756ee67dd681310b2e9517f3ad5c61738507d21b62abc7bb9442d"
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
