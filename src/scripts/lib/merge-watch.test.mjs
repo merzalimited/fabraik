@@ -3975,10 +3975,12 @@ test('checks wait: no read starts at the deadline itself', async () => {
 });
 
 test('checks wait: once a required check has reported, a listing that later empties keeps the wait going', async () => {
-  const pending = { ...IN_PROGRESS, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) };
+  // The job never starts, so only the earlier report keeps the wait going past 10 minutes.
+  const queued = { runs: runsReply(workflowRun(501, 'queued')), jobs: jobsReply(testJob()) };
+  const pending = { ...queued, checks: checks({ test: 'pending', 'sweep-scope': 'pending' }) };
   const run = await checksWait([
     ...Array.from({ length: 22 }, () => pending),
-    ...Array.from({ length: 2 }, () => ({ ...IN_PROGRESS, checks: UNREPORTED })),
+    ...Array.from({ length: 2 }, () => ({ ...queued, checks: UNREPORTED })),
     { checks: CHECKS_PASSED },
     { checks: CHECKS_PASSED },
   ]);
