@@ -477,7 +477,7 @@ jobs:
       - run: npm run tree:lint:docs
       # A note the builder refuses fails the job unless its copies at NOTES_BASE and at the tested commit are both
       # in an older notes format, which the builder refuses as the older prose format.
-      # Only a v*.md file directly in docs/releases/ is a version note; any other file there owes no build.
+      # Only a v*.md file directly in docs/releases/ is trial-built; any other file there, a note named without the v included, is not.
       # Paths are read NUL-separated and passed only as quoted arguments.
       - name: Trial-build each release note the change adds or edits
         if: needs.reach.outputs.suites == 'notes' || needs.reach.outputs.notes_base != ''

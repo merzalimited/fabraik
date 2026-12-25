@@ -1942,7 +1942,7 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
   assert.equal(job('reach').outputs.notes_base, '${{ steps.lane.outputs.notes_base }}');
 });
 
-// existing behaviour: where Git cannot read the base the documentation check needs, the lane step fails, so the required check cannot pass without that check.
+// new behaviour: where main moved and Git cannot read the base the documentation check needs, the lane step fails, so the required check cannot pass without that check.
 test('ANTI-REGRESSION: the lane step fails when main moved and the comparison base cannot be read', (t) => {
   const { base, target, commitOn, mergeOnto, lane } = laneFixture(t);
   const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
@@ -2060,7 +2060,7 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   assert.equal(deleted.status, 0, `a deleted note owes no build: ${deleted.stdout}${deleted.stderr}`);
   assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
 
-  // new behaviour: only a v*.md file directly in the folder is a version note, so any other file there owes no build.
+  // new behaviour: only a v*.md file directly in the folder is trial-built, so any other file there owes no build.
   const beside = { draft: 'draft\n', README: 'readme\n', 'v1/notes': 'notes\n' };
   const besideGood = onPin({ 'v1.0.1': goodNotes('v1.0.1'), ...beside });
   const goodBeside = trial(besideGood, pin);
