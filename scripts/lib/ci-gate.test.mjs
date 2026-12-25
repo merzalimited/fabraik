@@ -2060,8 +2060,8 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   assert.equal(deleted.status, 0, `a deleted note owes no build: ${deleted.stdout}${deleted.stderr}`);
   assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
 
-  // new behaviour: only a v*.md file in the folder is a version note, so any other file there owes no build.
-  const beside = { draft: 'draft\n', README: 'readme\n' };
+  // new behaviour: only a v*.md file directly in the folder is a version note, so any other file there owes no build.
+  const beside = { draft: 'draft\n', README: 'readme\n', 'v1/notes': 'notes\n' };
   const besideGood = onPin({ 'v1.0.1': goodNotes('v1.0.1'), ...beside });
   const goodBeside = trial(besideGood, pin);
   assert.equal(goodBeside.status, 0, `a good note beside other files must pass: ${goodBeside.stdout}${goodBeside.stderr}`);
