@@ -1120,6 +1120,14 @@ const WORKER_LISTING = 'ls --label fabraik.role=job --all --json';
 // A hold line with the cause of an unknown worker, whose words the plan leaves free, shown as <cause>.
 const withoutCause = (line) => line.replace(/(?<= is unknown: )[^\n]+(?=\.$)/, '<cause>');
 
+// Puts another file of the same name and mode where the lock `path` is, keeping the original aside so that its open handle
+// survives, and returns what restores the original.
+const putOtherLock = (path) => {
+  renameSync(path, `${path}.aside`);
+  writeFileSync(path, '', { mode: 0o600 });
+  return () => renameSync(`${path}.aside`, path);
+};
+
 // new behaviour: card #609, criterion 3. Oracle: the plan's rules for a Home's own update, an exit 7 where any configured worker
 // is unknown or holds a record of a project either committed list coordinates, read once after every local inventory and under
 // the delivery locks where there are any, and its two hold lines; and the delivery lane's contract that its locks hold a root
@@ -1159,13 +1167,8 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
   const PROJECT_INVENTORY = 'ls --label fabraik.role=job --label fabraik.space=spenrolled --all --json';
   const disconnected = (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; };
   const restores = [];
-  // Puts another file of the same name and mode where the lane's lock `name` is, keeping the original aside so that its open
-  // handle survives.
   const replaceLock = (name) => async () => {
-    const path = join(lane, name);
-    renameSync(path, `${path}.aside`);
-    writeFileSync(path, '', { mode: 0o600 });
-    restores.push(() => renameSync(`${path}.aside`, path));
+    restores.push(putOtherLock(join(lane, name)));
   };
   /** @typedef {ReturnType<typeof jobFixture>} Job */
   /** @typedef {{ change: { from: string, to: string }, held?: string, exit?: number, arrange?: (job: Job) => void, afterInventory?: (job: Job) => void, whileListing?: (job: Job) => Promise<void>, platform?: NodeJS.Platform, workers?: string[] }} FollowRow */
@@ -1326,5 +1329,51 @@ test('ANTI-REGRESSION: 609 coordinator home: a root file opened or a job tab mov
       line: 'Root update held: the live job in terminal t5 is running: not yet settled in its worktree.' },
     movedToAnotherTab: { code: 1, tip: 'local', reads: 1,
       line: 'Root update unavailable: terminal worktree activity could not be verified.' },
+  }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
+});
+
+// new behaviour: card #609, criterion 3. Oracle: the delivery lane's contract that its locks hold a root update until the
+// write, so a lock file replaced during the native recheck that follows the worker read refuses it. The control replaces
+// neither at the same moment. Recurring cost: three settled follow-main fixtures in process, no network.
+test('ANTI-REGRESSION: 609 coordinator home: a delivery lock replaced during the last look at a settled job holds main', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const REFUSED = 'Root update unavailable: ';
+  /** @param {string} [lock] the lane's lock file to replace */
+  const follow = async (lock) => {
+    const world = deliveryWorld(t);
+    /** @type {string[]} */
+    const steps = [];
+    let restore;
+    const { code, line, tip } = await settledJobFollow(t, { codex: {},
+      // A contract only Claude Code reads, so the update takes the locked lane and may still advance past the Codex job.
+      contract: { path: '.claude/settings.json', from: '{}\n', to: '{"hooks":{}}\n', world },
+      workers: { fleet: () => ({ workers: new Map([['worker', 5]]), placement: new Map() }), duringRead: ({ rows }) => {
+        steps.push('worker listing');
+        // 4101 is the job's tool shell. Arming its open files here means their next read is the native recheck's.
+        const shell = /** @type {typeof rows[number]} */ (rows.find(({ pid }) => pid === 4101));
+        const files = shell.openFiles;
+        let looked = false;
+        Object.defineProperty(shell, 'openFiles', { get() {
+          if (!looked) {
+            looked = true;
+            steps.push('recheck');
+            if (lock) restore = putOtherLock(join(world.lockRoot, DELIVERY_LOCK_LEAF, lock));
+          }
+          return files;
+        } });
+      } } });
+    restore?.();
+    return { code, tip, steps, ...(code === 0 ? {} : { line: line.startsWith(REFUSED) ? REFUSED : line }), said: line };
+  };
+  const observed = {
+    control: await follow(),
+    deliveryLockReplaced: await follow('delivery.lock'),
+    receiptLockReplaced: await follow('receipt-write.lock'),
+  };
+  const steps = ['worker listing', 'recheck'];
+  assert.deepEqual(Object.fromEntries(Object.entries(observed).map(([row, { said: _said, ...seen }]) => [row, seen])), {
+    control: { code: 0, tip: 'fetched', steps },
+    deliveryLockReplaced: { code: 1, tip: 'local', steps, line: REFUSED },
+    receiptLockReplaced: { code: 1, tip: 'local', steps, line: REFUSED },
   }, Object.entries(observed).map(([row, { said }]) => `${row}: ${said}`).join('\n'));
 });

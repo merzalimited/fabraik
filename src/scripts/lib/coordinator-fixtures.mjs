@@ -2019,6 +2019,8 @@ export const CODE_MODE_HOST_PID = 4111;
  * With `home` and `followProject`, follow-main runs for the project instead, as `follow-main --project` calls it: the
  * project's git and commits, the home as `coordinatorRoot` and no `enrolledProjects`; the tip is then the project's, and
  * `retained.from` is committed in the project before its local main is read.
+ * `contract`, for a run without `home` or `retained`, leaves t5 as it otherwise is and changes the file `path` as `retained`
+ * does, with the delivery lane in the caller's own `world`, so that the caller can reach that lane's locks.
  * `codex` makes t5 a Codex job settled in card 5's worktree, on a version that declares its hook dispatch: pinned, bound,
  * witnessed and proven, with its tool in the worktree and Codex and both helpers at the root it was launched at. It is
  * bound as a standalone job, or with `home` and `launchAt` 'home' as a job the home launched for the project. Its binding
@@ -2035,10 +2037,10 @@ export const CODE_MODE_HOST_PID = 4111;
  * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
  * the record's `mark` and `label`.
  * @param {import('node:test').TestContext} t
- * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob, workers?: { fleet: () => import('./settings-state.mjs').Fleet, project: { name: string, repositoryId: string }, duringRead: (job: CodexJobState) => void } }} [options]
+ * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob, workers?: { fleet: () => import('./settings-state.mjs').Fleet, project?: { name: string, repositoryId: string }, duringRead: (job: CodexJobState) => void }, contract?: { path: string, from: string, to: string, world: ReturnType<typeof deliveryWorld> } }} [options]
  */
 export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABILITIES : SETTLED_CAPABILITIES, platform = 'linux', runtime = codex ? 'codex' : 'claude', worktree = 'registered',
-  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, gate, windows = {}, workers } = {}) {
+  processesAt = 'worktree', foreground = 'leader', prove, inventory, record = 'launched', mark = 'store', environ = 'mark', wait, home = false, followProject = false, homeWorktree = false, launchAt = 'project', child, terminalCwdErrorAfter, native, retained, gate, windows = {}, workers, contract } = {}) {
   const root = workflowRepository(t);
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'coordinator-settled-')));
   t.after(() => {
@@ -2056,12 +2058,13 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     pinGit(root, 'commit', '-m', 'Product gate');
     pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   }
-  if (retained) {
-    mkdirSync(dirname(join(root, retained.path)), { recursive: true });
-    writeFileSync(join(root, retained.path), retained.from);
+  const change = retained ?? contract;
+  if (change) {
+    mkdirSync(dirname(join(root, change.path)), { recursive: true });
+    writeFileSync(join(root, change.path), change.from);
     // Without `followProject` a home run never updates the project, and without `home` the owner's commit below takes it.
     if (followProject) {
-      pinGit(root, 'add', retained.path);
+      pinGit(root, 'add', change.path);
       pinGit(root, 'commit', '--allow-empty', '-m', 'Retained contract');
       pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     }
@@ -2093,7 +2096,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     pinGit(root, 'commit', '-am', 'Local main');
   }
   const localOid = pinGit(root, 'rev-parse', 'refs/heads/main');
-  if (retained) writeFileSync(join(root, retained.path), retained.to);
+  if (change) writeFileSync(join(root, change.path), change.to);
   if (gate === 'removed') rmSync(gatePath);
   if (gate === 'mode') chmodSync(gatePath, 0o644);
   if (gate === 'content') writeFileSync(gatePath, '#!/bin/sh\nexit 1\n');
@@ -2383,9 +2386,10 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     return () => {};
   };
   const follow = { root: projectRoot, git, localOid, fetchedOid, proveCodexProcess: prove ?? (codex ? proveSettled : undefined) };
-  if (retained) {
-    pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
-    const world = deliveryWorld(t);
+  if (change) {
+    // A `codex` job without `home` has this origin already.
+    if (!codex) pinGit(root, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
+    const world = contract?.world ?? deliveryWorld(t);
     Object.assign(follow, { gh: () => JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } }),
       deliveryState: { platform, accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir } });
   }

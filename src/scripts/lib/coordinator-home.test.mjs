@@ -1318,6 +1318,9 @@ test('ANTI-REGRESSION: 609 coordinator home: a project placed on a worker never 
     'an empty listing that arrives at 1,999 ms': { said: NOT_YET, listingMs: 1_999, limits: [2_000] },
     'an empty listing that arrives at 2,001 ms': { said: TIMED_OUT, listingMs: 2_001, limits: [2_000] },
     'a record that arrives at 2,001 ms': { said: TIMED_OUT, arrange: remoteJob, listingMs: 100, readMs: 1_901, limits: [2_000, 1_900] },
+    'an empty listing that arrives at exactly 2,000 ms': { said: TIMED_OUT, listingMs: 2_000, limits: [2_000] },
+    'a record that arrives at exactly 2,000 ms': { said: TIMED_OUT, arrange: remoteJob, listingMs: 100, readMs: 1_900, limits: [2_000, 1_900] },
+    'a listed job with half a millisecond left': { said: TIMED_OUT, arrange: remoteJob, listingMs: 1_999.5, limits: [2_000] },
     'two records whose reads take 200 ms each to create': { said: NOT_YET, arrange: (job) => {
       remoteJob(job);
       job.addJob('worker/t22', 22, 'claude', 'working', { 'fabraik.space': 'spworker', 'fabraik.repository': 'R_enrolled' });
