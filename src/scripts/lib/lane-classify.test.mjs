@@ -553,3 +553,18 @@ test('ANTI-REGRESSION lane: the Herdr logo paths are inert assets for review wit
     assert.deepEqual(verdictOf(judge([add(path, SVG1)])), CODE, path);
   }
 });
+
+test('ANTI-REGRESSION lane: docs/THREAT-MODEL.md is sign-off and never direct, whether added, edited or deleted, under any spelling and beside other prose', () => {
+  const path = 'docs/THREAT-MODEL.md';
+  for (const [name, policy] of [['adopter', ADOPTER], ['Fabraik', FABRAIK]]) {
+    const cases = [
+      ['add', [add(path, MD1)]],
+      ['edit', [modify(path, MD1, 'other\n')]],
+      ['delete', [remove(path, MD1)]],
+      ['another spelling', [add('Docs/Threat-Model.md', MD1)]],
+      ['beside other prose', [add('docs/note.md', MD1), modify(path, MD1, 'other\n')]],
+    ];
+    for (const [label, entries] of cases) assert.deepEqual(verdictOf(judge(entries, { policy })), SIGN_OFF, `${name}: ${label}`);
+  }
+  assert.deepEqual(verdictOf(judge([add('docs/THREAT-MODEL-notes.md', MD1)])), INERT, 'a neighbouring page stays prose');
+});
