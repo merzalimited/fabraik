@@ -1517,7 +1517,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "70720ad27f28ca60b25b18ded35872c01f69f0f75d80d4376326d40a185fe992"
+      "sha256": "2d6c2a925120e629c68253cdc4284f2b2e0acf75aea1f4d241015faf7690c310"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",

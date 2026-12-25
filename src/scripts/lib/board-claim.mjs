@@ -4,8 +4,8 @@
 // before any write, 3 not free, 4 another claim is first, 5 could not confirm after writing began.
 // Every refusal happens before any `gh` call, except that `--project` reads the listed board owner's
 // account type and refuses an answer that is neither a User nor an Organization, and that a worker's
-// claim reads its credential first and is refused for its login or Home after the card's reads, before
-// any write. With `--project`, run from a home, every read and write is on the board and repository of the project the home's
+// claim is refused for its login or Home after the card's reads, before any write. With `--project`, run
+// from a home, every read and write is on the board and repository of the project the home's
 // `.agents/home-projects.json` lists under that name (homeProject, home-project.mjs). The free check judges the card read and the board
 // read against the intake document exactly as the resume skill's hand claim steps do, which
 // `references/claim-reads.md` holds. Claim mode then claims a free card as those steps do: the
@@ -15,10 +15,9 @@
 //
 // A claim that carries a worker's marks, either `FABRAIK_ADMITTED_LOGIN` or `FABRAIK_ADMITTED_HOME_COMMIT`
 // defined, writes only where both and `GH_HOST=github.com` are valid, gh is signed in as that login and the
-// working folder is a Home on `main` at that commit with no change (worker-home.mjs). It reads the active account's
-// credential once, before any other `gh` call, and every later call uses it, so a later account switch cannot
-// change who writes. Only each of those calls' own environment holds it. The Home is checked once, right before the
-// first write. `--check` is not guarded.
+// working folder is a Home on `main` at that commit with no change (worker-home.mjs). The login is read once, right
+// before the first write, followed by the Home check; an account switched after that is not seen. Nothing here reads a
+// token, and either refusal happens before any write. `--check` is not guarded.
 //
 // `main(args, deps)` takes its `gh` executor, hostname, clock and output from `deps`, so a
 // test needs no process and no `gh`.
@@ -31,7 +30,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './board.mjs';
 import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
-import { ghExec, isGitHubLogin, readGitHubLogin, runGh } from './gh-exec.mjs';
+import { ghExec, isGitHubLogin, readGitHubLogin } from './gh-exec.mjs';
 import { homeJobOf, workingHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
@@ -252,17 +251,20 @@ const CLAIM_COLUMN = 'In progress';
 // The time as `date -u +%Y-%m-%dT%H:%MZ` prints it: the minute is cut, never rounded.
 const claimTime = (date) => `${date.toISOString().slice(0, 16)}Z`;
 
-// A worker's Home that failed its check right before the claim's first write; its message is the refusal code.
-class HomeRefused extends Error {}
+// A worker's claim refused right before its first write; its message is the refusal code.
+class ClaimRefused extends Error {}
 
-// `exec` for a worker's claim, checking its Home once, right before the first write. moveCards makes only GraphQL reads
-// before it writes, so any other call counts as that write.
-function homeCheckedExec(exec, { home, commit }) {
+// `exec` for a worker's claim, checking its login and then its Home once, right before the first write. The Home comes
+// last, so a change made while GitHub answers is still caught. moveCards makes only GraphQL reads before it writes, so
+// any other call counts as that write.
+function checkedExec(exec, { login, home, commit }) {
   let checked = false;
   return (args) => {
     if (!checked && !(args[0] === 'api' && args[1] === 'graphql')) {
+      // GitHub logins ignore letter case.
+      if (readGitHubLogin(exec)?.toLowerCase() !== login.toLowerCase()) throw new ClaimRefused('login');
       const problem = reviewedHomeProblem(home, commit);
-      if (problem) throw new HomeRefused(problem);
+      if (problem) throw new ClaimRefused(problem);
       checked = true;
     }
     return exec(args);
@@ -274,7 +276,7 @@ const claimsOf = (lines) => lines.filter(([kind]) => kind === 'claim');
 // The claim of a free card: its three writes in order, each printed as a `wrote:` line once made,
 // then the card read again, printed as `after:` lines and judged against the read before the claim.
 // Returns the exit: 0 the session's own claim holds the card, 4 another claim is first, 5 a write
-// failed, with no later write made, or the card read again cannot confirm the hold. Throws HomeRefused,
+// failed, with no later write made, or the card read again cannot confirm the hold. Throws ClaimRefused,
 // with nothing written, where `exec` does.
 function claim(call, { board, repo }, exec, { hostname, now }, before, output) {
   const body = `Claim: ${hostname}, ${call.runtime}, ${claimTime(now())}`;
@@ -301,8 +303,8 @@ function claim(call, { board, repo }, exec, { hostname, now }, before, output) {
       reply = write();
     } catch (err) {
       // moveCards wraps what its executor throws and keeps it as the cause.
-      const thrown = err instanceof HomeRefused ? err : /** @type {Error} */ (err).cause;
-      if (thrown instanceof HomeRefused) throw thrown;
+      const thrown = err instanceof ClaimRefused ? err : /** @type {Error} */ (err).cause;
+      if (thrown instanceof ClaimRefused) throw thrown;
       return unconfirmed(`${what} failed, and no later write was made: ${failure(err)}`);
     }
   }
@@ -354,16 +356,6 @@ function workerMarks() {
   return isGitHubLogin(login) && COMMIT.test(commit ?? '') && host === 'github.com' ? { login, commit } : null;
 }
 
-// The active account's credential, or undefined where it cannot be read. Neither it nor the failed read's error, which
-// could hold it, is reported.
-function readCredential(exec) {
-  try {
-    return exec(['auth', 'token', '--hostname', 'github.com']).trim() || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export function main(args = process.argv.slice(2), deps = {}) {
   const output = deps.output ?? console;
   if (args.includes('--help')) {
@@ -398,9 +390,8 @@ export function main(args = process.argv.slice(2), deps = {}) {
     return refuse(/** @type {Error} */ (err).message);
   }
   const refuseWorker = (code) => refuse(`this worker's claim was refused before any write: ${code}`);
-  const gh = deps.ghExec ?? ghExec;
-  let exec = gh;
-  // A worker's claim secures Git and holds its credential before the project lookup, which starts both programs.
+  const exec = deps.ghExec ?? ghExec;
+  // A worker's claim secures Git before the project lookup, which starts Git and gh.
   let worker;
   const marks = call.check ? undefined : workerMarks();
   if (marks !== undefined) {
@@ -409,10 +400,6 @@ export function main(args = process.argv.slice(2), deps = {}) {
     const home = realpathSync(process.cwd());
     const problem = secureHomeGit(home);
     if (problem) return refuseWorker(problem);
-    const credential = readCredential(gh);
-    if (credential === undefined) return refuseWorker('login');
-    const run = (args) => runGh(args, { ...process.env, GH_TOKEN: credential });
-    exec = (args) => gh(args, run);
     worker = { ...marks, home };
   }
   // The board and repository every read and write uses: the configured ones, or with --project the listed entry's,
@@ -444,13 +431,11 @@ export function main(args = process.argv.slice(2), deps = {}) {
     output.log('outcome: Free: the card is open, in its intake column, with its intake assignees and latest claim and no owner question');
     return 0;
   }
-  // GitHub logins ignore letter case.
-  if (worker && readGitHubLogin(exec)?.toLowerCase() !== worker.login.toLowerCase()) return refuseWorker('login');
   let status;
   try {
-    status = claim(call, target, worker ? homeCheckedExec(exec, worker) : exec, { hostname, now: deps.now ?? (() => new Date()) }, before, output);
+    status = claim(call, target, worker ? checkedExec(exec, worker) : exec, { hostname, now: deps.now ?? (() => new Date()) }, before, output);
   } catch (err) {
-    if (!(err instanceof HomeRefused)) throw err;
+    if (!(err instanceof ClaimRefused)) throw err;
     return refuseWorker(err.message);
   }
   if (status === 0) {
