@@ -1806,7 +1806,7 @@ function laneFixture(t, { run = job('reach').steps.find((step) => step.id === 'l
     });
     return { ...result, written: readFileSync(output, 'utf8') };
   };
-  return { base, noEngine, commitOn, mergeOnto, lane };
+  return { base, noEngine, target, commitOn, mergeOnto, lane };
 }
 
 // new behaviour: reach judges the change with the lane engine and policy on main, and only where the tested merge was
@@ -1942,6 +1942,21 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
   assert.equal(job('reach').outputs.notes_base, '${{ steps.lane.outputs.notes_base }}');
 });
 
+// existing behaviour: where Git cannot read the base the documentation check needs, the lane step fails, so the required check cannot pass without that check.
+test('ANTI-REGRESSION: the lane step fails when main moved and the comparison base cannot be read', (t) => {
+  const { base, target, commitOn, mergeOnto, lane } = laneFixture(t);
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
+  const tested = mergeOnto(base, commitOn(base, { 'docs/page.md': '# Page\n\nA page.\n' }));
+  const round = { main: advancedMain, tested, event: 'pull_request', baseRef: 'main' };
+  const control = lane(round);
+  assert.equal(control.status, 0, control.stderr);
+  assert.equal(control.written, `notes_base=${base}\nsuites=full\n`);
+  rmSync(join(target, '.git/objects', base.slice(0, 2), base.slice(2)));
+  const unreadable = lane(round);
+  assert.notEqual(unreadable.status, 0, `an unreadable base must fail the lane step: ${unreadable.stdout}`);
+  assert.equal(unreadable.written, '');
+});
+
 // A release repository as scripts/lib/release-asset.test.mjs builds it, kept here because that test exports none of it:
 // the manifest, AGENTS.md with its shared region and one hook, each beside its src/ copy, and the notes under docs/releases/.
 const RELEASE_REGION = 'Shared rules.\n';
@@ -2045,6 +2060,17 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
   assert.equal(deleted.status, 0, `a deleted note owes no build: ${deleted.stdout}${deleted.stderr}`);
   assert.doesNotMatch(`${deleted.stdout}${deleted.stderr}`, /^release asset: /m, 'a deleted note must not be built');
 
+  // new behaviour: only a v*.md file in the folder is a version note, so any other file there owes no build.
+  const beside = { draft: 'draft\n', README: 'readme\n' };
+  const besideGood = onPin({ 'v1.0.1': goodNotes('v1.0.1'), ...beside });
+  const goodBeside = trial(besideGood, pin);
+  assert.equal(goodBeside.status, 0, `a good note beside other files must pass: ${goodBeside.stdout}${goodBeside.stderr}`);
+  assert.match(goodBeside.stdout, built('v1.0.1', besideGood), 'v1.0.1 must be trial-built at the tested commit');
+  assert.doesNotMatch(`${goodBeside.stdout}${goodBeside.stderr}`, /draft|README/, 'a file beside a version note must owe no build');
+  const malformedBeside = trial(onPin({ 'v1.0.1': malformedNotes('v1.0.1'), ...beside }), pin);
+  assert.notEqual(malformedBeside.status, 0, `a malformed note beside other files must fail docs_check: ${malformedBeside.stdout}${malformedBeside.stderr}`);
+  assert.ok(malformedBeside.stdout.includes('::error::The release builder refused docs/releases/v1.0.1.md'), `it must name the refused note: ${malformedBeside.stdout}`);
+
   const malformedFirst = onPin({ 'v1.0.1': malformedNotes('v1.0.1') });
   const good = onPin({ 'v1.0.1': goodNotes('v1.0.1') });
   /** @type {[string, string, string][]} the case, the tested commit and NOTES_BASE */
@@ -2053,7 +2079,7 @@ test('ANTI-REGRESSION: docs_check trial-builds each release note the change adds
     ['an added malformed note', malformedFirst, pin],
     ['a good note edited into a malformed one', onPin({ 'v0.2.0': malformedNotes('v0.2.0') }), pin],
     ['an older note edited under a manifest that is not JSON', onPin({ 'v0.1.0': `${pinNotes['v0.1.0']}- Edited.\n` }, 'not json\n'), pin],
-    ['a note whose name is not a release tag', onPin({ draft: goodNotes('v9.9.9') }), pin],
+    ['a note whose name is not a release tag', onPin({ vdraft: goodNotes('v9.9.9') }), pin],
     ['an empty NOTES_BASE', good, ''],
     ['a NOTES_BASE naming no commit', good, '1'.repeat(40)],
   ];
