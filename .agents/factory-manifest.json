@@ -2087,11 +2087,11 @@
     },
     {
       "path": ".agents/skills/fabraik-setup/SKILL.md",
-      "sha256": "52cd428f857338db646f06b1e6745ab656596e91b981309711eba236bc01dd6a"
+      "sha256": "5a87b5e5ff2bdbb06224c4817ff9599fa31d15eb4671e032a48999ef2640fdb2"
     },
     {
       "path": ".claude/skills/fabraik-setup/SKILL.md",
-      "sha256": "52cd428f857338db646f06b1e6745ab656596e91b981309711eba236bc01dd6a"
+      "sha256": "5a87b5e5ff2bdbb06224c4817ff9599fa31d15eb4671e032a48999ef2640fdb2"
     },
     {
       "path": ".agents/skills/github-settings/SKILL.md",
