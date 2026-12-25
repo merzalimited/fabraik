@@ -1039,7 +1039,7 @@ async function endAsk(input, context) {
     : ask.role !== 'coordinator');
   const matches = (ask) => matchesSubject(ask) && (input.tool_name === 'AskUserQuestion'
     ? ask.kind === 'question' && ask.toolName !== CODEX_QUESTION
-      && isDeepStrictEqual(ask.questions, coordinator ? context.questions : restoreApproval(asked.questions))
+      && isDeepStrictEqual(ask.questions, coordinator ? context.questions : wellFormed(asked.questions) && restoreApproval(asked.questions))
     : ask.kind === 'plan' && ask.plan === asked.plan);
   const open = (existsSync(store) ? readdirSync(store) : [])
     .filter((id) => !existsSync(join(store, id, 'end.json')))
