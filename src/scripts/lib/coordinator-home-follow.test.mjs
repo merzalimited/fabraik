@@ -1227,7 +1227,7 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
       deliveryState: { accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir },
       print: (line) => job.lines.push(line), platform, localOid: from, fetchedOid: to,
       enrolledProjects: () => (from === listed ? [{ name: 'enrolled', root: enrolled, git: gitAt(enrolled) }] : []),
-      fleet: () => ({ workers: new Map(workers.map((name) => [name, 5])), placement: new Map() }),
+      fleet: () => ({ workers: new Map(workers.map((name) => [name, 5])), homes: new Map(), placement: new Map() }),
       workerReads: { hc: () => workerHc, clock: () => 0 }, project: undefined };
     const code = await followMain(options);
     for (const restore of restores.splice(0)) restore();
@@ -1306,7 +1306,7 @@ test('ANTI-REGRESSION: 609 coordinator home: a root file opened or a job tab mov
   const follow = async (change) => {
     let reads = 0;
     const { code, line, tip } = await settledJobFollow(t, { home: true, launchAt: 'home', followProject: true, codex: {}, workers: {
-      fleet: () => ({ workers: new Map([['worker', 5]]), placement: new Map() }),
+      fleet: () => ({ workers: new Map([['worker', 5]]), homes: new Map(), placement: new Map() }),
       project: { name: 'enrolled', repositoryId: 'R_settled' },
       duringRead: (job) => {
         reads += 1;
@@ -1347,7 +1347,7 @@ test('ANTI-REGRESSION: 609 coordinator home: a delivery lock replaced during the
     const { code, line, tip } = await settledJobFollow(t, { codex: {},
       // A contract only Claude Code reads, so the update takes the locked lane and may still advance past the Codex job.
       contract: { path: '.claude/settings.json', from: '{}\n', to: '{"hooks":{}}\n', world },
-      workers: { fleet: () => ({ workers: new Map([['worker', 5]]), placement: new Map() }), duringRead: ({ rows }) => {
+      workers: { fleet: () => ({ workers: new Map([['worker', 5]]), homes: new Map(), placement: new Map() }), duringRead: ({ rows }) => {
         steps.push('worker listing');
         // 4101 is the job's tool shell. Arming its open files here means their next read is the native recheck's.
         const shell = /** @type {typeof rows[number]} */ (rows.find(({ pid }) => pid === 4101));

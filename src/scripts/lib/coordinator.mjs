@@ -35,7 +35,7 @@ import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNod
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
-import { MACHINE } from './settings-state.mjs';
+import { isWorkerHome, MACHINE } from './settings-state.mjs';
 import { cardRef } from './tracker.mjs';
 import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, queueRecoveryMode, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
@@ -587,9 +587,6 @@ function checkWorkerClone(gitIn, folder, names = []) {
 }
 
 const sameGitHubName = (name, other) => name.toLowerCase() === other.toLowerCase();
-
-// A folder below / on a Linux or macOS machine, written as Git prints it: absolute, normalized and with no trailing slash.
-const isWorkerHome = (path) => posixPath.isAbsolute(path) && posixPath.normalize(path) === path && !path.endsWith('/') && !/\p{Cc}/u.test(path);
 
 // What the words after `check-worker` ask for, or undefined for any other shape.
 /** @param {string[]} words @returns {{ project: string, machine: string, workerHome: string } | undefined} */
