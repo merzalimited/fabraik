@@ -3,20 +3,22 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { KIND_LABELS } from './board-config.mjs';
 import * as coordinatorModule from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { writeProgramPreload } from './fake-gh.mjs';
 import { readSettingsHeader } from './runtimes.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
   NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
-  changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS } from './coordinator-fixtures.mjs';
+  changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, writable } from './coordinator-fixtures.mjs';
 
 // The repository ID GitHub gives the enrollment candidate's origin.
 const CANDIDATE_ID = 'R_kgDOCandidate';
@@ -1330,6 +1332,412 @@ test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is 
     assert.deepEqual(printed, [line], row);
     assert.equal(status, line === READY_LINE ? 0 : 1, row);
   }
+});
+
+// What a worker is given to run and what it holds, for the tests that prepare a card with the real command and a real worker process.
+// The Coordinator Home commits this tree's own scripts, a note under a clean filter attribute and marker-writing programs in `bin`, each
+// writing a file of its own name in `marks`, outside every Home. `workerCopy` gives a new copy of one worker: a clone of that Home,
+// ready to take card 676, with an empty account folder and the folder `work` its commands start in. `prepare` runs the command once, its
+// lead file placing the project on the worker at `path`, the worker starting from the environment `env` adds to, and the other
+// options being writeProgramPreload's. Its one `gh` answers `--version` alone, for the worker and the Coordinator.
+function workerFixture(t) {
+  const { root, calls, run, fake, git } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true });
+  const scratch = dirname(root);
+  const marks = join(scratch, 'marks');
+  mkdirSync(marks);
+
+  const scripts = fileURLToPath(new URL('..', import.meta.url));
+  for (const name of readdirSync(scripts).filter((entry) => entry === 'lib' || entry.endsWith('.mjs'))) {
+    cpSync(join(scripts, name), join(root, 'scripts', name), { recursive: true, filter: (source) => !source.endsWith('.test.mjs') });
+  }
+  for (const [path, text] of Object.entries({
+    '.gitignore': 'projects/\nworktrees/\n',
+    '.gitattributes': 'notes.md filter=mark\n',
+    'notes.md': 'reviewed\n',
+    '.claude/settings.json': JSON.stringify({ env: { npm_config_ignore_scripts: 'true' } }),
+    '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }),
+    '.agents/home-projects.json': JSON.stringify({ projects: [{ ...PREPARED_ENTRY, path: 'projects/enrolled' }] }),
+    [WORKFLOW_CAPABILITIES]: '{"capabilities":["settled-root-advance","project-bound-publish","worker-job"]}\n',
+  })) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  mkdirSync(join(root, 'bin'));
+  // The monitor fails so that Git still reads every file itself.
+  for (const [name, then] of [['git', ''], ['gh-planted', 'exit 1\n'], ['monitor', 'exit 1\n'], ['filter', 'exec cat\n']]) {
+    writeFileSync(join(root, 'bin', name), `#!/bin/sh\n: > '${join(marks, name)}'\n${then}`, { mode: 0o755 });
+  }
+  git(root, 'add', '-A');
+  git(root, 'commit', '--quiet', '-m', 'Reviewed');
+  git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  const commit = git(root, 'rev-parse', 'HEAD');
+
+  const template = join(scratch, 'worker');
+  const templateHome = join(template, 'home');
+  git(scratch, 'clone', '--quiet', root, templateHome);
+  const templateClone = committedRoot(join(templateHome, 'projects', 'enrolled'), git, { 'README.md': 'enrolled\n' });
+  git(templateClone, 'remote', 'add', 'origin', ENROLLED_ORIGIN);
+  const cloneMain = git(templateClone, 'rev-parse', 'HEAD');
+  for (const name of ['account', 'work']) mkdirSync(join(template, name));
+  let copies = 0;
+  const workerCopy = () => {
+    const folder = join(scratch, `worker-${copies++}`);
+    cpSync(template, folder, { recursive: true });
+    const home = join(folder, 'home');
+    const store = join(home, '.git', 'fabraik-workflow');
+    return { folder, home, store, pin: join(store, commit), account: join(folder, 'account'), work: join(folder, 'work') };
+  };
+
+  fake('gh', "if (args.join(' ') !== '--version') process.exit(1);\nprocess.stdout.write('gh version 2.108.0 (2026-12-16)\\n');");
+  // The reply is built as workerReply builds it, since the fake runs in its own process.
+  const setup = join(scratch, 'worker-setup.json');
+  fake('hc', `const { cwd, env, preload } = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(setup)}, 'utf8'));
+const end = args.indexOf('--');
+const [program, ...words] = args.slice(end + 1);
+if (args[0] !== 'exec' || program !== 'node') process.exit(1);
+const given = args.slice(0, end).filter((word, index, before) => before[index - 1] === '--env').map((word) => [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]);
+const done = require('node:child_process').spawnSync(process.execPath, ['--import', preload, ...words], { cwd, env: { ...env, ...Object.fromEntries(given) } });
+process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.signal, stderr: done.stderr.toString('base64'), stdout: done.stdout.toString('base64'), timed_out: false, truncated: false }));`);
+  const leadFile = join(scratch, '.config', 'fabraik', 'lead.json');
+  mkdirSync(dirname(leadFile), { recursive: true });
+  /** @param {ReturnType<typeof workerCopy>} world @param {{ path?: string, env?: Record<string, string> } & Partial<Parameters<typeof writeProgramPreload>[1]>} [options] */
+  const prepare = ({ home, account, work }, { path = home, env = {}, ...stage } = {}) => {
+    writeFileSync(leadFile, JSON.stringify({ workers: { worker: { cap: 2, home: path } }, placement: { enrolled: 'worker' } }));
+    const preload = writeProgramPreload(mkdtempSync(join(scratch, 'preload-')), { gh: [join(scratch, 'bin', 'gh')], ...stage });
+    writeFileSync(setup, JSON.stringify({ cwd: work, env: { ...ownEnvironment(account), ...env }, preload: preload.url }));
+    const before = calls().length;
+    const { status, stdout, stderr } = run(['prepare-worker', '--project', 'enrolled', '676']);
+    const made = calls().slice(before);
+    return {
+      // The command's own usage text is long, and its start names it.
+      outcome: { status, stdout, stderr: stderr.slice(0, 60), workerCalls: made.filter(({ tool }) => tool === 'hc').length },
+      ghCalls: made.filter(({ tool }) => tool === 'gh').map(({ args }) => args),
+      programs: preload.programs(),
+    };
+  };
+  return { root, git, marks, commit, cloneMain, workerCopy, prepare };
+}
+
+// A worker's own environment before anything is planted in it.
+const ownEnvironment = (account) => ({ PATH: String(process.env.PATH), HOME: account });
+
+// What `prepare` gives of the command where it prints `line`.
+const preparationOutcome = (status, line) => ({ status, stdout: `${line}\n`, stderr: '', workerCalls: 1 });
+
+// Each entry under `folder` by its path: its kind and mode, its inode, its bytes and, but for a folder, its modification time. A folder's
+// own time also moves where an entry came and went again, which its names do not show.
+function diskState(folder) {
+  /** @type {Record<string, string>} */
+  const state = {};
+  const visit = (path) => {
+    const stat = lstatSync(join(folder, path), { bigint: true });
+    const entry = [stat.mode.toString(8), stat.ino];
+    if (stat.isDirectory()) for (const name of readdirSync(join(folder, path))) visit(join(path, name));
+    else entry.push(stat.mtimeNs, stat.isSymbolicLink() ? readlinkSync(join(folder, path)) : createHash('sha256').update(readFileSync(join(folder, path))).digest('hex'));
+    state[path] = entry.join(' ');
+  };
+  visit('.');
+  return state;
+}
+
+// The paths two records of path and state differ at, the first ten where there are more.
+const differences = (before, after) => [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => before[path] !== after[path]).sort().slice(0, 10);
+
+// Takes every write bit off `path` and all it holds.
+function readOnly(path) {
+  const stat = lstatSync(path);
+  if (stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) for (const name of readdirSync(path)) readOnly(join(path, name));
+  chmodSync(path, stat.mode & 0o7555);
+}
+
+// An intact read-only copy of the commit checked out in `home`, made by Git at `at`.
+function intactCopy(git, home, at) {
+  git(dirname(home), 'clone', '--quiet', home, at);
+  rmSync(join(at, '.git'), { recursive: true });
+  readOnly(at);
+}
+
+const storeNames = (store) => (existsSync(store) ? readdirSync(store).sort() : []);
+const inodeOf = (path) => lstatSync(path, { throwIfNoEntry: false })?.ino;
+const PROGRAM_FOLDERS = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+
+// new behaviour: card #676. Oracle: Git's own object IDs, the disk before and after, the marker files, and the plan's printed line and PATH.
+test('676 prepare-worker: the first run builds a read-only copy of the reviewed commit, a second reuses it untouched, and nothing else changes', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { git, marks, commit, cloneMain, workerCopy, prepare } = workerFixture(t);
+  const world = workerCopy();
+  const { folder, home, store, pin, account, work } = world;
+  // Every way the Home, or a value the worker starts with, could supply a program or a place to write is set.
+  git(home, 'config', 'core.fsmonitor', join(home, 'bin', 'monitor'));
+  git(home, 'config', 'filter.mark.clean', join(home, 'bin', 'filter'));
+  const linkedBin = join(folder, 'linked-bin');
+  symlinkSync(join(home, 'bin'), linkedBin);
+  mkdirSync(join(home, 'developer'));
+  const plantedGh = join(home, 'bin', 'gh-planted');
+  const nodeFolders = { NODE_V8_COVERAGE: join(folder, 'coverage'), NODE_COMPILE_CACHE: join(folder, 'compile-cache') };
+  const env = { PATH: `${linkedBin}:${process.env.PATH}`, BOARD_TOOLKIT_GH: JSON.stringify([plantedGh]), DEVELOPER_DIR: join(home, 'developer'), ...nodeFolders };
+  // An old timestamp makes Git read the note's bytes again, which runs the filter, and write the index where it may.
+  const staleNote = () => utimesSync(join(home, 'notes.md'), 1e9, 1e9);
+  staleNote();
+
+  const before = diskState(folder);
+  const first = prepare(world, { env });
+  const built = diskState(folder);
+  const pinTime = () => lstatSync(pin, { throwIfNoEntry: false })?.mtimeMs;
+  const builtAt = pinTime();
+  // In the second run only the last folder has a Git that is new enough.
+  const second = prepare(world, { env, tooOld: PROGRAM_FOLDERS.slice(0, 3), passing: PROGRAM_FOLDERS.slice(3) });
+  const reused = diskState(folder);
+  const reusedAt = pinTime();
+  const ran = readdirSync(marks);
+  const nodeWrote = Object.values(nodeFolders).filter((path) => existsSync(path));
+
+  // The copy against the commit's tree: each path's Git mode and object ID, a folder's ID left out, and what can be written.
+  const tree = Object.fromEntries(git(home, 'ls-tree', '-r', '-t', '-z', commit).split('\0').filter(Boolean).map((line) => {
+    const [, mode, type, object, path] = /** @type {RegExpExecArray} */ (/^(\d+) (\w+) (\w+)\t(.+)$/s.exec(line));
+    return [path, type === 'tree' ? mode : `${mode} ${object}`];
+  }));
+  /** @type {Record<string, string>} */
+  const copy = {};
+  const writableEntries = [];
+  if (existsSync(pin)) {
+    const entries = readdirSync(pin, { recursive: true, encoding: 'utf8' }).map((path) => ({ path, stat: lstatSync(join(pin, path)) }));
+    const files = entries.filter(({ stat }) => stat.isFile());
+    const objects = git(home, 'hash-object', '--no-filters', '--', ...files.map(({ path }) => join(pin, path))).split('\n');
+    files.forEach(({ path, stat }, index) => { copy[path] = `${stat.mode & 0o100 ? '100755' : '100644'} ${objects[index]}`; });
+    for (const { path, stat } of entries) {
+      if (!stat.isFile()) copy[path] = stat.isDirectory() ? '040000' : 'neither a file nor a folder';
+      if (stat.mode & 0o222) writableEntries.push(path);
+    }
+    if (lstatSync(pin).mode & 0o222) writableEntries.push('.');
+  }
+
+  // Each planted trap is then sprung by the test itself, which proves it could have run or been written.
+  for (const name of ran) rmSync(join(marks, name));
+  staleNote();
+  spawnSync('git', ['status', '--porcelain'], { cwd: home, env: ownEnvironment(account) });
+  spawnSync('git', ['--version'], { cwd: work, env });
+  spawnSync(plantedGh, [], { cwd: work });
+  const live = readdirSync(marks).sort();
+  const nodeWrites = Object.entries(nodeFolders).map(([name, path]) => {
+    spawnSync(process.execPath, ['--eval', ''], { cwd: work, env: { ...ownEnvironment(account), [name]: path } });
+    return existsSync(path);
+  });
+
+  const ready = preparationOutcome(0, JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card: 676, ready: true, commit, homeMain: commit, cloneMain }));
+  assert.deepEqual({
+    first: first.outcome,
+    changedOutsideTheStore: differences(before, Object.fromEntries(Object.entries(built).filter(([path]) => path !== 'home/.git/fabraik-workflow' && !path.startsWith('home/.git/fabraik-workflow/')))),
+    unlikeTheTree: differences(tree, copy),
+    writableEntries,
+    second: second.outcome,
+    changedByTheSecondRun: differences(built, reused),
+    pinTimeKept: builtAt !== undefined && reusedAt === builtAt,
+    store: storeNames(store),
+    ghCalls: [first.ghCalls, second.ghCalls],
+    probes: second.programs.slice(0, 4).map(({ file, args }) => [file, ...args].join(' ')),
+    laterPaths: [...new Set(second.programs.slice(4).map((program) => program.env.PATH))],
+    ran,
+    nodeWrote,
+    live,
+    nodeWrites,
+  }, {
+    first: ready,
+    changedOutsideTheStore: [],
+    unlikeTheTree: [],
+    writableEntries: [],
+    second: ready,
+    changedByTheSecondRun: [],
+    pinTimeKept: true,
+    store: [commit],
+    ghCalls: [[['--version']], [['--version']]],
+    probes: ['/usr/bin/git', '/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git'].map((file) => `${file} --no-lazy-fetch version`),
+    laterPaths: ['/opt/homebrew/bin:/usr/bin:/bin:/usr/local/bin'],
+    ran: [],
+    nodeWrote: [],
+    live: ['filter', 'gh-planted', 'git', 'monitor'],
+    nodeWrites: [true, true],
+  });
+});
+
+// new behaviour: card #676. Oracle: the plan's codes, and the marker files. The Home changes right after the copy's builder reads its status, the
+// last read before preparation starts, so only the copy's own code, which reads origin/main, can find the change. The case above is
+// the sound control.
+test('ANTI-REGRESSION: 676 prepare-worker: a Home changed after its check never supplies the code that runs', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { git, marks, commit, workerCopy, prepare } = workerFixture(t);
+  // The outcome, and whether the log shows a read of origin/main after the first status.
+  const prepared = (world, run) => {
+    const { outcome, programs } = prepare(world, { after: { word: 'status', run } });
+    const checked = programs.findIndex(({ args }) => args.includes('status'));
+    return { ...outcome, readMainAfterwards: checked >= 0 && programs.slice(checked + 1).some(({ args }) => args.some((arg) => arg.includes('origin/main'))), store: storeNames(world.store) };
+  };
+
+  const rewritten = workerCopy();
+  const replacement = join(rewritten.folder, 'replacement');
+  const live = ['worker-preparation', 'worker-home'];
+  const emptyList = JSON.stringify({ projects: [] });
+  mkdirSync(join(replacement, 'scripts', 'lib'), { recursive: true });
+  mkdirSync(join(replacement, '.agents'));
+  writeFileSync(join(replacement, '.agents', 'home-projects.json'), emptyList);
+  for (const name of live) {
+    writeFileSync(join(replacement, 'scripts', 'lib', `${name}.mjs`), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(join(marks, name))}, '');\n`);
+  }
+  const afterRewrite = prepared(rewritten, ['cp', '-R', `${replacement}/.`, rewritten.home]);
+  const ran = readdirSync(marks);
+  const listLeft = readFileSync(join(rewritten.home, '.agents', 'home-projects.json'), 'utf8');
+  // Each planted module is then run by the test itself, which proves it could have run.
+  for (const name of live) spawnSync(process.execPath, [join(replacement, 'scripts', 'lib', `${name}.mjs`)]);
+  const ranByTheTest = readdirSync(marks).sort();
+
+  const moved = workerCopy();
+  const afterMove = prepared(moved, ['git', '-C', moved.home, 'switch', '--quiet', '-c', 'other']);
+
+  assert.deepEqual({
+    'the code and list are rewritten': { ...afterRewrite, ran, listLeft, ranByTheTest },
+    'HEAD moves to another branch': { ...afterMove, branch: git(moved.home, 'symbolic-ref', 'HEAD'), head: git(moved.home, 'rev-parse', 'HEAD') },
+  }, {
+    'the code and list are rewritten': { ...preparationOutcome(1, preparationRefusal('home-changed')), readMainAfterwards: true, store: [commit],
+      ran: [], listLeft: emptyList, ranByTheTest: ['worker-home', 'worker-preparation'] },
+    'HEAD moves to another branch': { ...preparationOutcome(1, preparationRefusal('home-commit')), readMainAfterwards: true, store: [commit],
+      branch: 'refs/heads/other', head: commit },
+  });
+});
+
+/** @typedef {ReturnType<typeof workerFixture>} WorkerFixture */
+/** @typedef {ReturnType<WorkerFixture['workerCopy']>} WorkerWorld */
+
+// A row that puts an intact copy at the pin path and then makes `change` to it, leaving every other write bit off.
+/** @param {(pin: string) => void} change @returns {(world: WorkerWorld, fixture: WorkerFixture) => void} */
+const changedPin = (change) => ({ home, pin }, { git }) => {
+  intactCopy(git, home, pin);
+  writable(pin);
+  change(pin);
+  readOnly(pin);
+};
+
+// Each row breaks one thing in an otherwise sound worker whose store folder exists, so only the check of that thing refuses it. The sound
+// control is the first 676 prepare-worker process case above, which prepares the same worker. A row proves its own trap live where Git
+// would otherwise report the Home sound. `startsNothing` marks the rows refused before any program is started.
+/** @type {[string, string, (world: WorkerWorld, fixture: WorkerFixture) => (Parameters<WorkerFixture['prepare']>[1] & { startsNothing?: boolean }) | void][]} */
+const REFUSED_PREPARATIONS = [
+  ['another platform', 'platform', () => ({ platform: 'freebsd' })],
+  ['all four Git version probes too old', 'platform', () => ({ tooOld: PROGRAM_FOLDERS })],
+  ['no gh', 'github-cli', () => ({ gh: undefined })],
+  ['a Home path that is a link to the Home', 'home-commit', ({ folder, home }) => {
+    symlinkSync(home, join(folder, 'home-link'));
+    return { path: join(folder, 'home-link'), startsNothing: true };
+  }],
+  ['a .git that is a link to a folder', 'home-commit', ({ folder, home }) => {
+    renameSync(join(home, '.git'), join(folder, 'git-folder'));
+    symlinkSync(join(folder, 'git-folder'), join(home, '.git'));
+    return { startsNothing: true };
+  }],
+  ['an edited Home whose core.worktree names a clean clone', 'home-commit', ({ folder, home }, { git }) => {
+    const clone = join(folder, 'clean-clone');
+    git(folder, 'clone', '--quiet', home, clone);
+    writeFileSync(join(home, 'notes.md'), 'edited\n');
+    git(home, 'config', 'core.worktree', clone);
+    assert.equal(git(home, 'rev-parse', '--show-toplevel'), clone);
+    assert.equal(git(home, 'status', '--porcelain'), '', 'plain Git reports the redirected Home clean');
+  }],
+  ["a .git/commondir naming a clone's store", 'home-commit', ({ folder, home }, { git, commit }) => {
+    const store = join(folder, 'clean-clone', '.git');
+    git(folder, 'clone', '--quiet', home, dirname(store));
+    writeFileSync(join(home, '.git', 'commondir'), `${store}\n`);
+    assert.equal(git(home, 'rev-parse', '--path-format=absolute', '--git-common-dir'), store);
+    assert.equal(git(home, 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD'), `${commit}\nrefs/heads/main`);
+    assert.equal(git(home, 'status', '--porcelain'), '', "plain Git reports the Home clean on the clone's store");
+  }],
+  ['another branch at the reviewed commit', 'home-commit', ({ home }, { git }) => { git(home, 'switch', '--quiet', '-c', 'other'); }],
+  ['one commit ahead on main', 'home-commit', ({ home }, { git }) => { git(home, 'commit', '--quiet', '--allow-empty', '-m', 'Ahead'); }],
+  ['a tracked edit', 'home-changed', ({ home }) => writeFileSync(join(home, 'notes.md'), 'edited\n')],
+  ['an untracked file', 'home-changed', ({ home }) => writeFileSync(join(home, 'stray.txt'), 'stray\n')],
+  ['a pin with a changed byte', 'pin-damaged', changedPin((pin) => {
+    chmodSync(join(pin, 'notes.md'), 0o644);
+    writeFileSync(join(pin, 'notes.md'), 'Reviewed\n');
+  })],
+  ['a pin with a file missing', 'pin-damaged', changedPin((pin) => rmSync(join(pin, 'notes.md')))],
+  ['a pin with an extra file', 'pin-damaged', changedPin((pin) => writeFileSync(join(pin, 'stray.txt'), 'stray\n'))],
+  ['a pin with an extra empty read-only folder', 'pin-damaged', changedPin((pin) => { mkdirSync(join(pin, 'stray')); })],
+  ['a pin with a writable file', 'pin-damaged', ({ home, pin }, { git }) => {
+    intactCopy(git, home, pin);
+    chmodSync(join(pin, 'notes.md'), 0o644);
+  }],
+  ['a pin that is a link to an intact read-only copy', 'pin-damaged', ({ folder, home, pin }, { git }) => {
+    intactCopy(git, home, join(folder, 'elsewhere'));
+    symlinkSync(join(folder, 'elsewhere'), pin);
+  }],
+  ['a store that is a link to an empty folder', 'pin-damaged', ({ folder, store }) => {
+    rmdirSync(store);
+    mkdirSync(join(folder, 'other-store'));
+    symlinkSync(join(folder, 'other-store'), store);
+  }],
+  ['a pin that is an empty folder', 'pin-damaged', ({ pin }) => { mkdirSync(pin); }],
+  ['a pin that is a plain file', 'pin-damaged', ({ pin }) => writeFileSync(pin, '')],
+  // The clone's origin holds the blob, so a read allowed to fetch would add it and go on.
+  ['a partial clone missing one blob', 'pin-failed', ({ home }, { git }) => {
+    const object = git(home, 'rev-parse', 'HEAD:notes.md');
+    git(home, 'config', 'core.repositoryFormatVersion', '1');
+    git(home, 'config', 'extensions.partialClone', 'origin');
+    git(home, 'config', 'remote.origin.promisor', 'true');
+    rmSync(join(home, '.git', 'objects', object.slice(0, 2), object.slice(2)));
+  }],
+  // The last row, since it moves the Coordinator Home. The intact copy of its commit is there already, so this run too leaves all as it was.
+  ['a reviewed preparation module that throws', 'internal', ({ home, store }, { root, git }) => {
+    writeFileSync(join(root, 'scripts', 'lib', 'worker-preparation.mjs'), "throw new Error('wire-leak');\n");
+    git(root, 'add', '-A');
+    git(root, 'commit', '--quiet', '-m', 'Throwing preparation');
+    git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git(home, 'pull', '--quiet', '--ff-only', 'origin', 'main');
+    intactCopy(git, home, join(store, git(home, 'rev-parse', 'HEAD')));
+  }],
+];
+
+// new behaviour: card #676. Oracle: the plan's refusal codes, written out above, and the worker's disk before and after. The whole printed line is
+// compared, so it holds none of the worker's text, and an unchanged disk holds no staging folder and no fetched object.
+test('ANTI-REGRESSION: 676 prepare-worker: an unready worker, Home or pin is refused with its own code and left as it was', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const fixture = workerFixture(t);
+  const observed = {};
+  const expected = {};
+  for (const [row, code, arrange] of REFUSED_PREPARATIONS) {
+    const world = fixture.workerCopy();
+    mkdirSync(world.store);
+    const { startsNothing, ...options } = arrange(world, fixture) ?? {};
+    const before = diskState(world.folder);
+    const { outcome, programs } = fixture.prepare(world, options);
+    observed[row] = { ...outcome, changed: differences(before, diskState(world.folder)), ...(startsNothing && { started: programs.map(({ file }) => file) }) };
+    expected[row] = { ...preparationOutcome(1, preparationRefusal(code)), changed: [], ...(startsNothing && { started: [] }) };
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #676. Oracle: the plan's code and printed line, and the inode and state of what arrives. It arrives by a rename right after the
+// copy's builder reads the Home's status, which follows staging, so the pin path was free when that run began.
+test('ANTI-REGRESSION: 676 prepare-worker: a pin path taken while the copy is being built is never replaced', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { git, commit, cloneMain, workerCopy, prepare } = workerFixture(t);
+  // One run in which what `make` makes arrives at the pin path.
+  const taken = (make) => {
+    const world = workerCopy();
+    const arriving = join(world.store, 'arriving');
+    mkdirSync(world.store);
+    make(world.home, arriving);
+    const inode = inodeOf(arriving);
+    const before = diskState(arriving);
+    const { outcome } = prepare(world, { after: { word: 'status', run: ['mv', arriving, world.pin] } });
+    const kept = inodeOf(world.pin) === inode;
+    return { ...outcome, kept, changed: kept ? differences(before, diskState(world.pin)) : undefined, store: storeNames(world.store) };
+  };
+  const untouched = { kept: true, changed: [], store: [commit] };
+
+  const observed = { 'an empty folder': taken((_home, arriving) => mkdirSync(arriving)) };
+  const expected = { 'an empty folder': { ...preparationOutcome(1, preparationRefusal('pin-damaged')), ...untouched } };
+  if (process.getuid?.() === 0) t.diagnostic('case "an intact copy" skipped: root deletes a read-only staging folder without restoring its write access');
+  else {
+    observed['an intact copy'] = taken((home, arriving) => intactCopy(git, home, arriving));
+    expected['an intact copy'] = { ...preparationOutcome(0, JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card: 676, ready: true,
+      commit, homeMain: commit, cloneMain })), ...untouched };
+  }
+  assert.deepEqual(observed, expected);
 });
 
 // new behaviour: card #675, criterion 3. Oracle: the plan's lead file placement, its output line and its unknown cause. Wire proof:

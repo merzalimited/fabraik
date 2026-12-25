@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "071f781da535041dd6fe338c79f70a842e070582cd1f4223b2ee1c5caf62f53c"
+      "sha256": "b6da423a80a86eca08c4390eed3e385a514db628cc1535b6691c33ec0db66d30"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
@@ -1729,7 +1729,7 @@
     },
     {
       "path": "scripts/lib/fake-gh.mjs",
-      "sha256": "00ae52a79a69b677a50c4a61a925b95ba182445ec835060a5b0c0dcb26146912"
+      "sha256": "5083f471115c27bf7519e1931ca890f58c093c5eb26c259410ba6a0a413eb404"
     },
     {
       "path": "scripts/lib/gh-exec.mjs",

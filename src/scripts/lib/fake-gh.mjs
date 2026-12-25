@@ -18,8 +18,8 @@
 // caller that needs one sets it through `extra`.
 //
 // `writeProgramPreload` is for a command that must run with no override variable: a `node --import`
-// preload that records the programs it starts with `spawnSync` or `execFileSync` and sends a plain `gh`
-// to the stand-in.
+// preload that records the programs it starts with `spawnSync` or `execFileSync`, sends a plain `gh`
+// to the stand-in, and can stage the machine states its options name.
 //
 // Recurring cost: negligible — one mkdtemp and one file write per importing test file, and one file
 // write per preload.
@@ -89,11 +89,14 @@ export function installFakeGh(prefix, ghScript) {
 
 // Writes into `folder` a preload for `node --import <url>`. In that process each program started with
 // `spawnSync` or `execFileSync` is recorded with its arguments and the `PATH`, `GIT_*`,
-// `BOARD_TOOLKIT_GH` and `DEVELOPER_DIR` values it is given; a plain `gh` runs the argv `gh` instead;
-// and a `git --no-lazy-fetch version` by the full path of a folder in `tooOld` fails as a Git older
-// than that option does. Every other call runs the real program. `programs()` reads the record.
-/** @param {string} folder @param {{ gh: string[], tooOld?: string[] }} options */
-export function writeProgramPreload(folder, { gh, tooOld = [] }) {
+// `BOARD_TOOLKIT_GH` and `DEVELOPER_DIR` values it is given; a plain `gh` runs the argv `gh` instead, or
+// is not found where none is given; and a `git --no-lazy-fetch version` by the full path of a folder in
+// `tooOld` fails as a Git older than that option does, and in `passing` succeeds, whether or not that
+// folder has a Git. Every other call runs the real program. Right after the first call that has the
+// argument `after.word`, the argv `after.run` runs once, unrecorded. `platform` replaces the one the
+// process reports. `programs()` reads the record.
+/** @param {string} folder @param {{ gh?: string[], tooOld?: string[], passing?: string[], after?: { word: string, run: string[] }, platform?: string }} options */
+export function writeProgramPreload(folder, { gh, tooOld = [], passing = [], after, platform }) {
   const log = join(folder, 'programs');
   const preload = join(folder, 'preload.mjs');
   writeFileSync(preload, `import childProcess from 'node:child_process';
@@ -101,7 +104,10 @@ import { appendFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname } from 'node:path';
 
-const { log, gh, tooOld } = ${JSON.stringify({ log, gh, tooOld })};
+const { log, gh, tooOld, passing, after, platform } = ${JSON.stringify({ log, gh, tooOld, passing, after, platform })};
+if (platform) Object.defineProperty(process, 'platform', { value: platform });
+const realSpawnSync = childProcess.spawnSync;
+let changed = false;
 const carried = (name) => name === 'PATH' || name.startsWith('GIT_') || name === 'BOARD_TOOLKIT_GH' || name === 'DEVELOPER_DIR';
 
 for (const method of ['spawnSync', 'execFileSync']) {
@@ -111,14 +117,29 @@ for (const method of ['spawnSync', 'execFileSync']) {
     const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) ?? {};
     const env = Object.fromEntries(Object.entries(options.env ?? process.env).filter(([name, value]) => carried(name) && value !== undefined));
     appendFileSync(log, JSON.stringify({ file, args, env }) + '\\n');
-    if (basename(file) === 'git' && tooOld.includes(dirname(file)) && args.join(' ') === '--no-lazy-fetch version') {
-      const text = (value) => (options.encoding && options.encoding !== 'buffer' ? value : Buffer.from(value));
+    const text = (value) => (options.encoding && options.encoding !== 'buffer' ? value : Buffer.from(value));
+    const probed = basename(file) === 'git' && args.join(' ') === '--no-lazy-fetch version' ? dirname(file) : undefined;
+    if (passing.includes(probed)) {
+      const stdout = text('git version 2.45.0\\n');
+      return method === 'spawnSync' ? { status: 0, signal: null, stdout, stderr: text('') } : stdout;
+    }
+    if (tooOld.includes(probed)) {
       const failed = { status: 129, signal: null, stdout: text(''), stderr: text('unknown option: --no-lazy-fetch\\n') };
       if (method === 'spawnSync') return failed;
       throw Object.assign(new Error('Command failed: ' + file + ' ' + args.join(' ')), failed);
     }
-    if (file === 'gh') return real(gh[0], [...gh.slice(1), ...args], options);
-    return real(file, ...rest);
+    if (file === 'gh' && !gh) {
+      const error = Object.assign(new Error(method + ' gh ENOENT'), { code: 'ENOENT', syscall: method + ' gh', path: 'gh' });
+      if (method === 'spawnSync') return { error, status: null, signal: null, stdout: null, stderr: null };
+      throw error;
+    }
+    const result = file === 'gh' ? real(gh[0], [...gh.slice(1), ...args], options) : real(file, ...rest);
+    if (after && !changed && args.includes(after.word)) {
+      changed = true;
+      const done = realSpawnSync(after.run[0], after.run.slice(1), { encoding: 'utf8' });
+      if (done.status !== 0) throw new Error('the arranged change failed: ' + (done.error?.message ?? done.stderr));
+    }
+    return result;
   };
 }
 syncBuiltinESMExports();
