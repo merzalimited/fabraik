@@ -205,13 +205,14 @@ stay empty until the owner names one, with what it does not cover and when to re
 asks for an approval the picked card's body does not give, leave the page and the row unchanged and propose a card
 through to-tickets that quotes the confirmed entries whole. Once every entry may be carried, one change completes the
 page, removes its marker, adds its `docs/README.md` row where missing and links it from the `security review` row. Never
-link a page that holds the marker.
+link a page that holds the marker: a review would take its unconfirmed proposals as settled.
 
 Where the repository has no threat model, offer to propose a card for one. Its page has the headings Who is trusted,
 Realistic attackers and mistakes, What must stay protected, Non-goals, Accepted risks (a table with the columns Risk,
 Does not cover and Reconsider if) and Changing this page. Where the owner wants none, or the row already links another
-one, and the page is still exactly the starter init wrote, propose deleting it and its `docs/README.md` row; a builder
-makes that change only after the owner confirms it. Keep a page anyone has edited: removing it needs a card of its own.
+one, and the page is still exactly the starter init wrote, propose deleting it with its `docs/README.md` row and any
+link to it in the `security review` row; a builder makes that change only after the owner confirms it. Keep a page
+anyone has edited, so setup never discards the owner's own text: removing it needs a card of its own.
 
 An observed value or pattern can support a recommendation; it does not silently become customer policy. Unknown
 facts stay questions. Propose proportionate rules for confirmation rather than inventing services, deployment,
