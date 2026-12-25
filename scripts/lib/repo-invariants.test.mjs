@@ -3,8 +3,8 @@
 // on the names no shared file may carry.
 // Recurring cost: two throwaway repositories, seven listings of the index, one hash pass over source files,
 // one vendor manifest comparison, one read pass over installed shared files, one parse of each shared script,
-// one parse of each eligible production module for the panel boundary, one parse of the testing strategy, three protected-seat YAML parses and
-// two lstat calls per run; no network.
+// one parse of each eligible production module for the panel boundary, one parse of the testing strategy, one parse of the home-job
+// reference, one listing of the Codex seat folder, three protected-seat YAML parses and two lstat calls per run; no network.
 // Run: node --test scripts/lib/repo-invariants.test.mjs
 
 import { test } from 'node:test';
@@ -24,6 +24,7 @@ import { tmpdir } from 'node:os';
 import { join, posix } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { Linter } from 'eslint';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
@@ -610,6 +611,35 @@ test('ANTI-REGRESSION: home startup discloses external npm dependency sources', 
     text.includes('npm can follow workspace links and external `file:` or `git+` dependency sources during installation. Those paths can reach outside the worktree.'),
     'the home-job reference must disclose that npm installation can follow dependency sources outside the worktree',
   );
+});
+
+// new behaviour
+// An enrolled project holds no seat files, so a read-only Codex seat launched inside its worktree has no role to start.
+// Mutation: remove the seat row, change its "Runs from" cell to `its worktree`, drop `-C .` or drop one seat and this goes red.
+test('home-job.md launches every read-only Codex seat from the home root with -C .', () => {
+  const tree = fromMarkdown(readFileSync('src/.agents/skills/resume/references/home-job.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  const text = (node) => node.value ?? (node.children ?? []).map(text).join('');
+  // Inline code may sit inside a link.
+  const codes = (node) => (node.type === 'inlineCode' ? [node.value] : (node.children ?? []).flatMap(codes));
+  // The step table is nested inside a list item.
+  const tablesIn = (node) => (node.type === 'table' ? [node] : (node.children ?? []).flatMap(tablesIn));
+  const tables = tablesIn(tree).filter((table) => table.children[0].children.map(text).join('|') === 'Step|Runs from|Command');
+  assert.equal(tables.length, 1, 'home-job.md must hold exactly one table headed Step, Runs from, Command');
+
+  const { parse } = createRequire(import.meta.url)('../../src/.agents/upstream/squirrelchat-smol-toml/dist/index.cjs');
+  const dir = 'src/.codex/agents';
+  const seats = readdirSync(dir).filter((name) => name.endsWith('.toml'))
+    .filter((name) => parse(readFileSync(join(dir, name), 'utf8')).sandbox_mode === 'read-only')
+    .map((name) => name.slice(0, -5)).filter((seat) => seat !== 'explorer').sort(); // explorer is started natively, never by this launcher
+  assert.deepEqual(seats, ['architect', 'oracle', 'plan-reviewer', 'reviewer', 'reviewer-supplemental', 'security-reviewer'],
+    'the read-only Codex seat files must be the six named seats');
+
+  const rows = tables[0].children.slice(1).filter((row) => codes(row.children[0]).includes('architect'));
+  assert.equal(rows.length, 1, 'the step table needs one row for the named Codex seat launch');
+  const [step, runsFrom, command] = rows[0].children;
+  assert.deepEqual(codes(step).sort(), seats, 'the seat launch row must name every read-only Codex seat and no other code');
+  assert.equal(text(runsFrom), 'home root', 'the seat launch row must run from the home root');
+  assert.ok(codes(command).includes('-C .'), 'the seat launch row\'s command must hold `-C .`');
 });
 
 // new behaviour
