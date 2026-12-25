@@ -3116,6 +3116,51 @@ test('herdr-lead and herdr-home name the sweep commands a coordinator runs on ea
   assert.match(home, /`sweep --project <name>`/);
 });
 
+// new behaviour: the oracle is card #621's criteria, the native question tools, option labels, redirect and links.
+// Recurring cost: one read of each file in the resume references folder.
+test('a coordinated job\'s owner stops name every native question tool, and a chat-only ask has one redirect', () => {
+  const read = (name) => readFileSync(resolve(ROOT, RESUME_REFERENCES, name), 'utf8');
+  const section = (text, heading) => text.split(/^(?=## )/m).find((part) => part.startsWith(`${heading}\n`));
+  const tableRows = (text) => text.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('|'));
+  const cells = (row) => row.split('|').slice(1, -1).map((cell) => cell.trim());
+  const oneLine = (text) => text.replace(/\s*\n\s*/g, ' ');
+
+  const questions = section(read('herdr-job.md'), '## Owner questions');
+  assert.ok(questions, 'herdr-job.md lost its "## Owner questions" section');
+  for (const tool of ['AskUserQuestion', 'request_user_input', 'ask_question']) {
+    assert.ok(questions.includes(`\`${tool}\``), `herdr-job.md "Owner questions" does not name \`${tool}\``);
+  }
+
+  const options = tableRows(questions).slice(2)
+    .map((row) => [...(cells(row)[1] ?? '').matchAll(/`([^`]+)`/g)].map((match) => match[1]));
+  assert.deepEqual(
+    options,
+    [['Done, continue', 'I cannot do this'], ['File the card', 'Close out without it']],
+    'herdr-job.md "Owner questions" options table does not hold exactly the two option sets',
+  );
+
+  const stopped = read('herdr-stopped-job.md');
+  const chatOnly = section(stopped, '## A chat-only ask');
+  assert.ok(chatOnly, 'herdr-stopped-job.md has no "## A chat-only ask" heading');
+  const questionRows = tableRows(stopped).filter((row) => cells(row)[1] === '`question`');
+  assert.equal(questionRows.length, 1, 'herdr-stopped-job.md needs one table row of kind `question`');
+  assert.ok(questionRows[0].includes('(#a-chat-only-ask)'), 'the `question` row does not link to #a-chat-only-ask');
+  assert.ok(
+    read('herdr-lead.md').includes('(herdr-stopped-job.md#a-chat-only-ask)'),
+    'herdr-lead.md does not link to herdr-stopped-job.md#a-chat-only-ask',
+  );
+
+  const REDIRECT = 'hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."';
+  assert.ok(oneLine(chatOnly).includes(REDIRECT), '"A chat-only ask" does not hold the redirect command');
+  const elsewhere = readdirSync(resolve(ROOT, RESUME_REFERENCES))
+    .filter((name) => name !== 'herdr-stopped-job.md' && oneLine(read(name)).includes(REDIRECT));
+  assert.deepEqual(elsewhere, [], 'the redirect command is also held outside herdr-stopped-job.md');
+  assert.ok(
+    oneLine(chatOnly).includes('the relay allows typing into the job'),
+    '"A chat-only ask" does not hold the clause `the relay allows typing into the job`',
+  );
+});
+
 // The resume skill names one command for its opening steps. The test pins the command and that its script is
 // installed, not the paragraph's wording. Recurring cost: none beyond the existing RESUME read.
 test('the resume skill names the one opening command and that script exists', () => {

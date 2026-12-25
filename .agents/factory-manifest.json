@@ -295,11 +295,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "831097e2f6fa2139e1fa5f6d660f7e31fe1a108cdd238289bbf53ed8fb9148b9"
+      "sha256": "12c991a4963027357352cd33944ccd39af544d22367932ce43451bac5dce5ea4"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "1e6cff0f2ed083306ee4c584b39a777c5d96f824086c622b2cad2a770f823504"
+      "sha256": "43b608d73d53d2ab0a844abfea81e437d16987ed783753ec3bb972b0becb8d51"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -323,7 +323,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "da1e98e799133f0cbaa421c0f81cc62fa4fe42c72d6f0a6255498829a37a6d85"
+      "sha256": "59abf55f3c391181367cb54b5bc2f963f68edac925e0ce0763e575982189d2c2"
     },
     {
       "path": ".agents/skills/resume/references/machinery.md",
@@ -975,11 +975,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "831097e2f6fa2139e1fa5f6d660f7e31fe1a108cdd238289bbf53ed8fb9148b9"
+      "sha256": "12c991a4963027357352cd33944ccd39af544d22367932ce43451bac5dce5ea4"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "1e6cff0f2ed083306ee4c584b39a777c5d96f824086c622b2cad2a770f823504"
+      "sha256": "43b608d73d53d2ab0a844abfea81e437d16987ed783753ec3bb972b0becb8d51"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1003,7 +1003,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "da1e98e799133f0cbaa421c0f81cc62fa4fe42c72d6f0a6255498829a37a6d85"
+      "sha256": "59abf55f3c391181367cb54b5bc2f963f68edac925e0ce0763e575982189d2c2"
     },
     {
       "path": ".claude/skills/resume/references/machinery.md",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "591c9be605010504d62b8733cad63f3b389484c4d178713d9b7ebf235fd359cf"
+      "sha256": "e399defd304edccfb7557d0981070ba2752be9a57c5234499daf833eb656f117"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

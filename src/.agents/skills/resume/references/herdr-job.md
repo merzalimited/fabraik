@@ -11,32 +11,35 @@ Open and end live proof in Herdr as [Live proofs](../../closeout/references/defe
 ## Owner questions
 
 Use `AskUserQuestion` in Claude Code, `request_user_input` in Codex or `ask_question` in Antigravity, including when asking from the Coordinator.
-State the context in the question so it stands alone. A verified coordinated session's hook makes the native question
-available in the Fabraik Queue **Inbox**, where the owner picks an offered option or types an answer. With no queue
-answer in flight and the native prompt visible, the owner can answer in the original tab. For relaying or typing into
+State the context so the question stands alone. A verified coordinated session's hook puts the native question
+in the Fabraik Queue **Inbox**, where the owner picks an option or types an answer. With no queue
+answer in flight and the native prompt visible, the owner can answer in the original tab. To relay or type into
 a job, follow [the Coordinator's answer procedure](herdr-lead.md#coordinator).
+
+A job also uses that tool for a command or local action the owner must take and any follow-up after parking or closeout,
+never in closing chat text, which skips the Inbox. Exact labels:
+
+| Stop | Options |
+|---|---|
+| A command or local action the owner must take | `Done, continue`, `I cannot do this` |
+| A follow-up card to file after parking or closeout | `File the card`, `Close out without it` |
+
+Give the whole command in the question, runnable from any terminal, with absolute paths and any needed folder change. Use the
+tab-only `!` form, saying so, only where no ordinary shell command does the work. Put no credential in it.
+After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up before it sends
+`Card <N> merged.`, its last act.
 
 Each owner decision has one menu, the job's own. In Herdr that menu replaces the message route **Coordinated
 sessions** under "5. Build" gives an owner question. A job never sends a decision to the Coordinator as a message,
 and the Coordinator never asks a job's decision in its own menu, since a second ask splits the owner's answers and
-can block the Coordinator.
+can block it.
 
 When a job's decision reaches the Coordinator, it reads that job as **A job that needs the owner** in
 [herdr-lead.md](herdr-lead.md#coordinator) says. Where an ask waits, it reports it in chat with the card's number and
-title, each question with its options and any recommendation, and the owner answers by that procedure. It redirects
-only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 ending `the relay allows typing into the job`:
-`hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
-Any other result follows that procedure. A redirected job asks only where the decision is still unanswered and no
-ask of its own waits, after following **Release while waiting** in [Deliver](deliver-reserve.md).
-
-Worked examples, one per runtime:
-
-- **Claude Code.** Card 12's job messages `Blue or green palette? I recommend blue.` `waiting-menu` shows no ask
-  waits and none is in flight, so the Coordinator sends the redirect. The
-  Coordinator reports it in chat and relays the owner's `blue` to that `askId` with `answer-menu`.
-- **Codex.** The Coordinator redirects card 14's decision, but the job has already asked in `request_user_input`
-  when the redirect arrives. The job keeps that one menu, the Coordinator reports it in chat, and the owner's Inbox
-  pick returns to it.
+title, each question with its options and any recommendation, and the owner answers by that procedure.
+Otherwise it follows [A chat-only ask](herdr-stopped-job.md#a-chat-only-ask). A redirected job asks only where the
+decision is still unanswered and no ask of its own waits, after following **Release while waiting** in
+[Deliver](deliver-reserve.md).
 
 Before asking a Class-B checkpoint, or acting on an answer marked as Chief's, read
 [Chief delegation](owner-answer.md#chief-delegation) whole.

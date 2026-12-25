@@ -14,7 +14,9 @@ screen line alone supplies no authority to retire a terminal.
   jobs.
 - **A stopped job.** A `continue` or `stopped` verdict, or a `running` one whose `hc get` status is `error` or `done`
   (Herdr also wakes the coordinator on `error`), is eligibility for inspection, never a start; a `running` job whose
-  status is `working` or `blocked` is left alone, except under [A quiet working job](#a-quiet-working-job). Before any
+  status is `working` or `blocked` is left alone, except under [A quiet working job](#a-quiet-working-job). A `held`
+  job with a live terminal whose status is `done` is eligible too, only to check it for
+  [a chat-only ask](#a-chat-only-ask): it gets no label, start or continue. Before any
   send or start, read `hc get <address> --json` for its state, foreground, `status.state` and `status.msg`, then
   `hc read <address> --lines 40` and the job's
   worklog under its worktree's `.claude/worklog/job_<N>*`, or for a Home job under
@@ -30,7 +32,7 @@ screen line alone supplies no authority to retire a terminal.
   | `quota exhausted ... resets HH:MM` from the tracker tools | `tracker` | Alarm to that time, then continue |
   | Overload, 5xx, timeout, connection | `overload` | Claude Code already retried. Alarm 5, then 10, 20, 40 minutes on each further stop of that kind in a row, then every 40 minutes for as long as it lasts; continue after each. On reaching 40 it tells the owner once that it is still waiting |
   | `Not logged in`, `Invalid API key`, `401`, `OAuth token`, `Credit balance`, `spend limit`, `organization has been disabled`, `Prompt is too long`, `Request too large`, `Context limit reached`, a missing model | `report` | One plain message to the owner naming the job, the text and what he can do; never retried, never asked as a question |
-  | A way forward beyond the card | `question` | Routed to the job as **A job that needs the owner** says |
+  | A chat-only ask, a way forward beyond the card included | `question` | Redirected as [A chat-only ask](#a-chat-only-ask) says |
   | A turn ended `done` with the worklog showing slice work still to do, and no failure text | none | Continue once; if it stops `done` again at the same point, unknown |
   | A `continue` verdict whose live job terminal holds only its kept shell, by the test `start` uses in [herdr-stale-claim.md](herdr-stale-claim.md), or a job with no terminal, with the worklog showing work still to do | none | Run `start <N> --login <login>` for the eligible card. With a retained terminal record it recovers the job's session as below; with none, it opens a fresh session. |
   | Anything else or unreadable | unknown | Report what it shows; change nothing |
@@ -50,6 +52,32 @@ screen line alone supplies no authority to retire a terminal.
 
   Keep one alarm for the earliest pending wait. Its exit note wakes the coordinator to continue. Inside the card,
   act and report what stopped and what was done in one plain message to the owner.
+
+## A chat-only ask
+
+A chat-only ask is closing text, from a live job whose status is `done`, that asks the owner a question, proposes a
+follow-up after parking or closeout, or requests a manual action. A closing report, `Card <N> merged.` and a job saying
+it waits for the Coordinator are no ask. At step 1 of **Moments to read the board**, check every live `done` job in the
+scoped job inventories for one, including a job `unfinished` does not list because closeout already removed its branch
+and worktree.
+
+The Coordinator reads the job as **A job that needs the owner** in [herdr-lead.md](herdr-lead.md#coordinator) says.
+It redirects only a live job whose screen shows no prompt and whose `waiting-menu` exits 1 ending `the relay allows typing into the job`:
+`hc send <address> "Ask the owner directly through your native question tool, then wait for his answer: <question>."`
+Any other result follows that procedure.
+
+Do this before any sweep, which can retire a closed card's `done` job. Where that job has such an ask, redirected
+or not, also tell the owner the card and the whole question in the Coordinator's chat, and act on his answer there if
+the sweep has retired the job.
+
+Worked examples, one per runtime:
+
+- **Claude Code.** Card 12's job messages `Blue or green palette? I recommend blue.` `waiting-menu` shows no ask
+  waits and none is in flight, so the Coordinator sends the redirect. The
+  Coordinator reports it in chat and relays the owner's `blue` to that `askId` with `answer-menu`.
+- **Codex.** The Coordinator redirects card 14's decision, but the job has already asked in `request_user_input`
+  when the redirect arrives. The job keeps that one menu, the Coordinator reports it in chat, and the owner's Inbox
+  pick returns to it.
 
 ## A quiet working job
 
