@@ -1390,6 +1390,25 @@ test('ANTI-REGRESSION: an update writes the Home lane policy where the project l
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).products ?? {}), ['default']);
 });
 
+// new behaviour: the oracle is that a project list makes a Home by being there, whatever its content.
+test('ANTI-REGRESSION: an update knows a committed Home by its project list without reading the list', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const LIST = '.agents/home-projects.json';
+  const f = updateInstallation(t);
+  f.put('scripts/gates/pre-push-main', '#!/bin/sh\nexec node scripts/lane.mjs gate "$1" "$2"\n');
+  f.put(LIST, '{"projects":[],"unread":true}\n');
+  commitFixture(f.target);
+  const id = gitAt(f.target, 'rev-parse', `HEAD:${LIST}`).trim();
+  const blob = join(f.target, gitAt(f.target, 'rev-parse', '--git-path', 'objects').trim(), id.slice(0, 2), id.slice(2));
+  rmSync(join(f.target, LIST));
+  chmodSync(blob, 0o600);
+  rmSync(blob);
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).products ?? {}), ['default']);
+});
+
 // existing behaviour: the oracle is that an update never touches what stands at a customer-owned path.
 test('ANTI-REGRESSION: an update of a Home without a push gate completes and leaves what stands at the lane policy path', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
