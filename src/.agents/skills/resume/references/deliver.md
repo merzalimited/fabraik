@@ -250,7 +250,8 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    table in `.agents/REPOSITORY.md` names. A row that is absent, reads "None" or still holds its "Starter:" prompt names
    no step. A declared check follows [Run before merge](merge-on-evidence.md#run-before-merge) before and after Ready.
    Otherwise judge automatic delivery again under **At push** in [Merging on evidence](merge-on-evidence.md).
-   Revalidate any skip before Ready and merge. Use `gh pr ready <pr>` to start continuous integration (CI).
+   Revalidate any skip, and any security verdict as [Security review](review-routes.md#security-review) says, before
+   Ready and merge. Use `gh pr ready <pr>` to start continuous integration (CI).
    A Claude Code Herdr job arms the pull request and holds its watch as **Watch a Claude Code Herdr merge** in [deliver-reserve.md](deliver-reserve.md) says before
    [the pinned merge](herdr-job.md#the-merge-route). Other jobs without a declared check run the standalone
    `gh pr merge --auto --squash --delete-branch --match-head-commit <head> <pr>`, with the pull request's current head the
@@ -280,7 +281,7 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    **Final rebase.** On exit 0, before fetching, recheck `node scripts/board.mjs --waits <card> --herdr` or use
    [Run before merge](merge-on-evidence.md#run-before-merge). A hold, failed command or new finding releases at once
    as **Release while waiting** in [deliver-reserve.md](deliver-reserve.md) says. Fetch `main` and rebase as step 1 says on every attempt. Step 1 of
-   [the merge route](herdr-job.md#the-merge-route) says when the review stands. Where it stands, a pull request job publishes in this turn: it pushes with `git push --force-with-lease
+   [the merge route](herdr-job.md#the-merge-route) says when the review stands, a security verdict included. Where it stands, a pull request job publishes in this turn: it pushes with `git push --force-with-lease
    origin job/<issue>`, which changes nothing where GitHub already shows its head; brings into the saved write-up the
    external review records the `greptile` skill keeps in the published body, its allowance, requests and outcomes each
    with the head it named, and makes the one `Review:` line total every local and external round and disposition so far,
