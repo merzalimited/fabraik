@@ -1029,6 +1029,7 @@ const REFUSED_CLAIMS = [
     after: editNoteAfter(world, BOARD_ITEM_QUERY),
     env: { FAKE_GH_BOARD_ITEM: MOVED_ITEM_REPLY },
   })],
+  ['a tracked edit right after the login is read', 'home-changed', (world) => ({ after: editNoteAfter(world, '.login') })],
   ['an untracked file', 'home-changed', (world) => { writeFileSync(join(world.home, 'stray.txt'), 'stray\n'); }],
   ['an unreadable untracked folder', 'home-changed', (world) => {
     mkdirSync(join(world.home, 'locked'));

@@ -1521,7 +1521,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "21a3bd4100860b3c43d557aad87d45c4e8ae97abd0ae9fe4820f6e750cfc40d1"
+      "sha256": "8e976803c34a274db05caad674b7cb76c0eb69d9cbbf120da7d63346bd32dab8"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
