@@ -65,19 +65,19 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
 By default every question a job asks waits for you, so the queue stalls until morning. You can instead open a window in
 which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`, `B test list`, `B doc align` or
 `B scope`, or the `B extra pass` template, while every other question stays yours, as [the owner answer reference](../src/.agents/skills/resume/references/owner-answer.md#chief-delegation)
-says. Every Class-A question, as that reference defines it, is never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes.
+says. Every Class-A question, as that reference defines it, is never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes. It also needs [the queue panel](INSTALL-QUEUE-PANEL.md) installed, in a Herdr app config directory outside any Git checkout.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
    ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
 2. Confirm it. Ask the Coordinator for `delegate status`. It prints `"on":true`, the window and its end, or says why it is
-   off. A window that expires, is turned off or cannot be read is off.
-3. Read the ledger. At the end of the window, or when you turn it off, the Coordinator gives you one command to run in
+   off. A window that expires or is turned off is off. If the Coordinator cannot read it, it stops forwarding and tells you why.
+3. Read the ledger. Once the window has expired or closed, the Coordinator gives you one command to run in
    your own terminal. It prints an entry for each Chief answer: the project folder and card, the checkpoint, its options,
    the choice and Chief's reason, whether the job received the answer, and the pull request from the card's job branch
    with whether it has merged. The Coordinator never posts the ledger in chat, because its free text could hold a
    credential no check knows. Before you revert a change, open it and check that it holds the decision. Anything the
    ledger cannot show says why, and it still prints when GitHub cannot be reached.
-4. Turn it off any time by telling the Coordinator, which closes the window at once.
+4. Turn it off any time by telling the Coordinator, which closes the window at once or tells you why it could not.
 
 Chief answers from its own tab, because the queue checks that the answer comes from the Chief process that opened the
 window. If you restart Chief or its tab changes, the window no longer accepts its answers: open a new one.
