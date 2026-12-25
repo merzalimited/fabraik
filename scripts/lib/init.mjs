@@ -755,7 +755,7 @@ export function renderInstall({ source, manifest, target, answers, board, state,
     else whole(document.path, text);
   }
   whole(TRACKER_PATH, starterTracker(board, state.configuredBoard?.configuration));
-  for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter());
+  for (const { path, starter } of FORMAT_DOCUMENTS) whole(path, starter(answers));
   for (const { path, template } of packPages(answers)) whole(path, read(template).toString('utf8'));
 
   const heldPackage = capture(target, PACKAGE_PATH);
