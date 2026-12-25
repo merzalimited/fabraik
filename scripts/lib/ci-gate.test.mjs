@@ -1787,8 +1787,8 @@ function laneFixture(t, { run = job('reach').steps.find((step) => step.id === 'l
   return { base, noEngine, commitOn, mergeOnto, lane };
 }
 
-// new behaviour: reach judges the change with the lane engine and policy on main, so a candidate's own classifier,
-// policy or earlier queued group never decides the fast path, and anything but an exact bound inert verdict keeps the standard suite rules.
+// new behaviour: reach judges the change with the lane engine and policy on main, and only where the tested merge was
+// built on that main, so a candidate's own classifier, policy or earlier queued group never decides the fast path.
 test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports inert only for a verdict that binds the pinned commits", (t) => {
   assert.ok(job('reach').steps.find((step) => step.id === 'lane'), 'reach must judge the change with the lane engine on main');
   assert.equal(job('reach').outputs.suites, '${{ steps.lane.outputs.suites }}');
@@ -1800,7 +1800,6 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const spoofed = spoofedClassifier();
   const policy = JSON.parse(readFileSync(join(LANE_ROOT, '.agents/lane-policy.json'), 'utf8'));
   const widened = `${JSON.stringify({ ...policy, prose: [...policy.prose, 'scripts/'] }, null, 2)}\n`;
-  const tightened = `${JSON.stringify({ ...policy, assets: [], prose: policy.prose.filter((path) => path !== 'docs/') }, null, 2)}\n`;
 
   const inertHead = commitOn(base, { 'docs/logo.png': image, 'docs/page.md': '# Page\n\nAn inert page.\n' });
   const inertMerge = mergeOnto(base, inertHead);
@@ -1812,7 +1811,7 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   const malformedPolicy = mergeOnto(base, commitOn(base, { '.agents/lane-policy.json': '{ not json\n' }));
   const movedMain = commitOn(base, { 'docs/Logo.png': image });
   const collision = mergeOnto(movedMain, logoHead);
-  const tightenedMain = commitOn(base, { '.agents/lane-policy.json': tightened });
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
   const stubMain = commitOn(base, { 'src/scripts/lane.mjs': STUB_ENGINE });
   const stubMerge = mergeOnto(stubMain, commitOn(stubMain, { 'docs/logo.png': image }));
 
@@ -1822,13 +1821,14 @@ test("ANTI-REGRESSION: the inert fast path runs main's lane engine and reports i
   /** @type {[string, Parameters<typeof fixture.lane>[0], string | null][]} the case, its round and the full reason, null for inert */
   const cases = [
     ['inert pull request', { main: base, tested: inertMerge, ...pullRequest }, null],
-    ['inert merge group', { main: base, tested: inertMerge, ...mergeGroup }, null],
-    ['two groups, the first rewriting the classifier', { main: base, tested: secondGroup, ...mergeGroup }, NOT_INERT_VERDICT],
+    ['inert merge group', { main: base, tested: inertHead, ...mergeGroup }, null],
+    ['main advanced after the tested merge was built', { main: advancedMain, tested: inertMerge, ...pullRequest }, 'main moved after the tested merge was built'],
+    ['two groups, the first rewriting the classifier', { main: base, tested: secondGroup, ...mergeGroup }, 'main moved after the tested merge was built'],
     ['a spoofed classifier', { main: base, tested: spoof, ...pullRequest }, NOT_INERT_VERDICT],
     ['a widened policy', { main: base, tested: widenedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
     ['a malformed policy in the tested commit', { main: base, tested: malformedPolicy, ...pullRequest }, NOT_INERT_VERDICT],
     ['a collision with a divergent main', { main: movedMain, tested: collision, ...pullRequest }, NOT_INERT_VERDICT],
-    ['main advanced and tightened its policy after the tested commit was built', { main: tightenedMain, tested: inertMerge, ...pullRequest }, NOT_INERT_VERDICT],
+    ['a stub exiting 1 on a main the tested merge was not built on', { ...stub('exit-1'), tested: inertMerge }, 'main moved after the tested merge was built'],
     ['a base other than main', { main: base, tested: inertMerge, event: 'pull_request', baseRef: 'job/other' }, 'the base is not main'],
     ['a checkout that is not MERGE_SHA', { main: base, tested: inertMerge, ...pullRequest, env: { MERGE_SHA: inertHead } }, 'the checkout is not the tested merge commit'],
     ['no origin/main', { main: null, tested: inertMerge, ...pullRequest }, 'the fetched main could not be read'],
@@ -1887,6 +1887,7 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
   /** @param {Record<string, string>} files */
   const merged = (files) => mergeOnto(base, commitOn(base, { 'docs/releases/v9.9.9.md': note, ...files }));
   const notesOnly = merged({});
+  const advancedMain = commitOn(base, { 'docs/other.md': '# Other\n\nAn unrelated page.\n' });
   const pullRequest = { main: base, event: 'pull_request', baseRef: 'main' };
   // The case and nested rows hold an engine verdict of route release-notes, so only the lane step's own path check refuses them.
   /** @type {[string, Parameters<ReturnType<typeof laneFixture>['lane']>[0], Record<string, string>, string][]} the case, its round, what it writes and its notice */
@@ -1901,6 +1902,7 @@ test('ANTI-REGRESSION: the lane step reports notes only for a release-notes verd
     ['a note beside another document', { ...pullRequest, tested: merged({ 'docs/note.md': '# Note\n' }) }, { suites: 'inert' }, INERT_DECISION],
     ['a note beside code', { ...pullRequest, tested: merged({ 'scripts/x.mjs': 'export {};\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
     ['a note beside a path holding a newline', { ...pullRequest, tested: merged({ 'docs/releases/a.md\nb': 'b\n' }) }, { suites: 'full' }, `::notice::The standard suite rules apply (${NOT_INERT_VERDICT}).`],
+    ['a note whose tested merge was built before main advanced', { ...pullRequest, main: advancedMain, tested: notesOnly }, { suites: 'full' }, '::notice::The standard suite rules apply (main moved after the tested merge was built).'],
     ['a note on a base other than main', { ...pullRequest, tested: notesOnly, baseRef: 'job/other' }, { suites: 'full' }, '::notice::The standard suite rules apply (the base is not main).'],
   ];
   for (const [label, round, expected, notice] of cases) {
