@@ -1268,7 +1268,9 @@ const CONNECTED = [{ name: 'worker', state: 'connected' }, { name: 'spare', stat
 
 // new behaviour: card #609. Oracle: its criteria on placement, per-machine caps and unknown workers, and the plan's row-validity
 // table, 2-second limit and refusal lines. The plan fixes the words of one cause, a read that ran out of time; every other
-// cause is shown as <cause>. In process: one Home and clone, and one refused start for each row.
+// cause is shown as <cause>. A reply counts only when it is received before 2,000 ms have passed, each exact read is given the
+// whole milliseconds left when it starts, and by the coding standard's bounded output the list of cards a full worker prints
+// is at most 100 characters. In process: one Home and clone, and one refused start for each row.
 test('ANTI-REGRESSION: 609 coordinator home: a project placed on a worker never starts locally, and each refusal names the worker', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const enrolled = enrolledRepository(t, 'enrolled');
@@ -1278,7 +1280,7 @@ test('ANTI-REGRESSION: 609 coordinator home: a project placed on a worker never 
   const UNKNOWN = 'Card 5 not started: worker worker is unknown: <cause>; starts for projects placed on it wait.';
   const TIMED_OUT = 'Card 5 not started: worker worker is unknown: it did not answer in time; starts for projects placed on it wait.';
   const remoteJob = (job) => job.addJob('worker/t21', 21, 'claude', 'working', { 'fabraik.space': 'spworker', 'fabraik.repository': 'R_enrolled' });
-  /** @typedef {{ said: string, cap?: number | 'off', arrange?: (job: ReturnType<typeof homeJobFixture>) => void, listing?: { code: number, stdout: string, stderr: string }, listingMs?: number, stalls?: boolean, limits?: number[] }} PlacedRow */
+  /** @typedef {{ said: string, cap?: number | 'off', arrange?: (job: ReturnType<typeof homeJobFixture>) => void, listing?: { code: number, stdout: string, stderr: string }, listingMs?: number, createMs?: number, readMs?: number, stalls?: boolean, limits?: number[] }} PlacedRow */
   /** @type {Record<string, PlacedRow>} */
   const rows = {
     'below the cap, with this machine and another worker occupied': { said: NOT_YET, cap: 1, arrange: (job) => {
@@ -1313,26 +1315,45 @@ test('ANTI-REGRESSION: 609 coordinator home: a project placed on a worker never 
     } },
     'a read that stalls after a listing of 1.5 seconds': { said: TIMED_OUT, arrange: remoteJob, listingMs: 1_500, stalls: true, limits: [2_000, 500] },
     'a listing that uses all 2 seconds': { said: UNKNOWN, arrange: remoteJob, listingMs: 2_000, limits: [2_000] },
+    'an empty listing that arrives at 1,999 ms': { said: NOT_YET, listingMs: 1_999, limits: [2_000] },
+    'an empty listing that arrives at 2,001 ms': { said: TIMED_OUT, listingMs: 2_001, limits: [2_000] },
+    'a record that arrives at 2,001 ms': { said: TIMED_OUT, arrange: remoteJob, listingMs: 100, readMs: 1_901, limits: [2_000, 1_900] },
+    'two records whose reads take 200 ms each to create': { said: NOT_YET, arrange: (job) => {
+      remoteJob(job);
+      job.addJob('worker/t22', 22, 'claude', 'working', { 'fabraik.space': 'spworker', 'fabraik.repository': 'R_enrolled' });
+    }, listingMs: 1_500, createMs: 200, limits: [2_000, 500, 300] },
+    'at the cap, by a job whose card label is very long': { said: `Card 5 not started: 1 of 1 running places on worker worker are taken (cards ${'9'.repeat(99)}…).`,
+      cap: 1, arrange: (job) => {
+        remoteJob(job);
+        job.details['worker/t21'].labels['fabraik.card'] = '9'.repeat(10_000);
+      } },
   };
   const outcomes = {};
   const expected = {};
-  for (const [row, { said, cap = 5, arrange, listing, listingMs = 0, stalls = false, limits }] of Object.entries(rows)) {
+  for (const [row, { said, cap = 5, arrange, listing, listingMs = 0, createMs = 0, readMs = 0, stalls = false, limits }] of Object.entries(rows)) {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     job.machines = CONNECTED;
     arrange?.(job);
     let clock = 10_000;
     const given = [];
     // The bounded runner: a read that stalls ends at its limit on the fake clock, as herdrCommand ends one.
-    const bounded = (ms) => async (args) => {
+    const bounded = (ms) => {
       given.push(ms);
-      const reply = await job.hc(args);
-      if (args[0] === 'ls') {
-        clock += listingMs;
-        return listing ?? reply;
-      }
-      if (!stalls) return reply;
-      clock += ms;
-      throw new Error(`hc ${args.join(' ')} timed out after ${ms} ms`);
+      // The first command is the listing's; creating each exact read's command takes `createMs`.
+      if (given.length > 1) clock += createMs;
+      return async (args) => {
+        const reply = await job.hc(args);
+        if (args[0] === 'ls') {
+          clock += listingMs;
+          return listing ?? reply;
+        }
+        if (!stalls) {
+          clock += readMs;
+          return reply;
+        }
+        clock += ms;
+        throw new Error(`hc ${args.join(' ')} timed out after ${ms} ms`);
+      };
     };
     const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`,
       fleet: () => ({ cap: 5, workers: new Map([['worker', cap], ['spare', 5]]), placement: new Map([['enrolled', 'worker']]) }),

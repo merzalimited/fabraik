@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -1122,8 +1122,9 @@ const withoutCause = (line) => line.replace(/(?<= is unknown: )[^\n]+(?=\.$)/, '
 
 // new behaviour: card #609, criterion 3. Oracle: the plan's rules for a Home's own update, an exit 7 where any configured worker
 // is unknown or holds a record of a project either committed list coordinates, read once after every local inventory and under
-// the delivery locks where there are any, and its two hold lines. Recurring cost: two repositories and ten follow-main runs in
-// process over real Git, no network.
+// the delivery locks where there are any, and its two hold lines; and the delivery lane's contract that its locks hold a root
+// update, so a lock file replaced during the worker read refuses it. Recurring cost: two repositories and thirteen follow-main
+// runs in process over real Git, no network.
 test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job record and on an unknown worker', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const home = workflowRepository(t);
@@ -1153,10 +1154,21 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
   mkdirSync(lane, { mode: 0o700 });
   const RECORD = 'Root update held: a job of project enrolled is live or retained in terminal worker/t21 on worker worker.';
   const UNKNOWN = 'Root update held: worker worker is unknown: <cause>.';
+  // The start of a refusal whose other words are free.
+  const REFUSED = 'Root update unavailable: ';
   const PROJECT_INVENTORY = 'ls --label fabraik.role=job --label fabraik.space=spenrolled --all --json';
   const disconnected = (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; };
+  const restores = [];
+  // Puts another file of the same name and mode where the lane's lock `name` is, keeping the original aside so that its open
+  // handle survives.
+  const replaceLock = (name) => async () => {
+    const path = join(lane, name);
+    renameSync(path, `${path}.aside`);
+    writeFileSync(path, '', { mode: 0o600 });
+    restores.push(() => renameSync(`${path}.aside`, path));
+  };
   /** @typedef {ReturnType<typeof jobFixture>} Job */
-  /** @typedef {{ change: { from: string, to: string }, held?: string, arrange?: (job: Job) => void, afterInventory?: (job: Job) => void, whileListing?: (job: Job) => Promise<void>, platform?: NodeJS.Platform, workers?: string[] }} FollowRow */
+  /** @typedef {{ change: { from: string, to: string }, held?: string, exit?: number, arrange?: (job: Job) => void, afterInventory?: (job: Job) => void, whileListing?: (job: Job) => Promise<void>, platform?: NodeJS.Platform, workers?: string[] }} FollowRow */
   /** @type {Record<string, FollowRow>} */
   const rows = {
     'a live record': { change: ordinary, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled', 'live') },
@@ -1170,6 +1182,11 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
       lock?.release();
       if (!lock) disconnected(job);
     } },
+    'a contract change whose delivery lock file is replaced during the worker read': { change: sharedContract, held: REFUSED, exit: 1,
+      whileListing: replaceLock('delivery.lock') },
+    'a contract change whose receipt lock file is replaced during the worker read': { change: sharedContract, held: REFUSED, exit: 1,
+      whileListing: replaceLock('receipt-write.lock') },
+    'a contract change with both lock files in place': { change: sharedContract },
     'a contract change on a platform with no locked lane': { change: sharedContract, held: UNKNOWN, arrange: disconnected, platform: 'freebsd' },
     'records of no listed repository': { change: ordinary, arrange: (job) => {
       addWorkerJob(job, 'worker/t21', 'R_unlisted');
@@ -1185,7 +1202,7 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
   const outcomes = {};
   const expected = {};
   const reports = [];
-  for (const [row, { change: { from, to }, held, arrange, afterInventory, whileListing, platform = 'linux', workers = ['worker'] }] of Object.entries(rows)) {
+  for (const [row, { change: { from, to }, held, exit = held ? 7 : 0, arrange, afterInventory, whileListing, platform = 'linux', workers = ['worker'] }] of Object.entries(rows)) {
     pinGit(home, 'reset', '--hard', from);
     pinGit(home, 'update-ref', 'refs/remotes/origin/main', to);
     const job = jobFixture({ root: home, pages: [], spaces: [space('sphome', 'home', [], null, home), space('spenrolled', 'enrolled', [], null, enrolled)] });
@@ -1210,12 +1227,13 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
       fleet: () => ({ workers: new Map(workers.map((name) => [name, 5])), placement: new Map() }),
       workerReads: { hc: () => workerHc, clock: () => 0 }, project: undefined };
     const code = await followMain(options);
+    for (const restore of restores.splice(0)) restore();
     const said = job.lines.join('\n');
     reports.push(`${row}: ${said}`);
     const tip = pinGit(home, 'rev-parse', 'refs/heads/main');
-    outcomes[row] = { code, tip: tip === to ? 'fetched' : tip === from ? 'local' : tip, held: code === 7 ? withoutCause(said) : undefined,
+    outcomes[row] = { code, tip: tip === to ? 'fetched' : tip === from ? 'local' : tip, held: code === 7 ? withoutCause(said) : code === 1 && said.startsWith(REFUSED) ? REFUSED : code === 0 ? undefined : said,
       workerListings: job.calls.filter((args) => args.join(' ') === WORKER_LISTING).length };
-    expected[row] = { code: held ? 7 : 0, tip: held ? 'local' : 'fetched', held, workerListings: workers.length };
+    expected[row] = { code: exit, tip: held ? 'local' : 'fetched', held, workerListings: workers.length };
   }
   assert.deepEqual(outcomes, expected, reports.join('\n'));
 });

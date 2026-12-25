@@ -586,7 +586,7 @@ test('coordinator home: a fresh start --project of a Ready card its Home records
 });
 
 // new behaviour: card #609. Oracle: its criterion that a project whose machine is remote or misconfigured starts nothing here, and
-// the plan's file shape and refusals. Wire proof: six launches of the real command on one fixture.
+// the plan's file shape and refusals. Wire proof: two launches of the real command on one fixture.
 test("609 coordinator home: the start command reads placement from the machine's lead file and refuses a misconfigured one", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { root, calls, run } = wireFixture(t, { listing: homeListing, projects: ['enrolled'], enrolled: true,
@@ -607,11 +607,7 @@ test("609 coordinator home: the start command reads placement from the machine's
   /** @type {Record<string, { lead: object, names: string, untouched: string[] }>} */
   const rows = {
     'placed on a worker': { lead: { workers: { worker }, placement: { enrolled: 'worker' } }, names: NOT_YET, untouched: ['gh', 'herdr-app'] },
-    'placed on a machine that is no worker': { lead: { workers: { worker }, placement: { enrolled: 'absent' } }, names: leadFile, untouched: ['hc'] },
     'a project the Home does not list': { lead: { workers: { worker }, placement: { unlisted: 'worker' } }, names: leadFile, untouched: ['hc'] },
-    'a worker cap of 0': { lead: { workers: { worker: { cap: 0 } } }, names: leadFile, untouched: ['hc'] },
-    'a worker named local': { lead: { workers: { local: worker } }, names: leadFile, untouched: ['hc'] },
-    'a placement that is a list': { lead: { workers: { worker }, placement: [] }, names: leadFile, untouched: ['hc'] },
   };
   const outcomes = {};
   const expected = {};

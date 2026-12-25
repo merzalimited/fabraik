@@ -12,7 +12,7 @@ import * as checkAgents from './check-agents.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 import { SETTING_NAMES } from './seat-settings.mjs';
-import { readSettingsState, SETTINGS_SCHEMA } from './settings-state.mjs';
+import { readLead, readSettingsState, SETTINGS_SCHEMA } from './settings-state.mjs';
 
 const OID = '0123456789abcdef0123456789abcdef01234567';
 const SETTINGS = '.agents/factory-settings.json';
@@ -786,4 +786,34 @@ test('settings state: turning autoReviewFallback on is tier 3 and off is tier 2'
   const settingsText = (extra) => JSON.stringify({ version: 1, ...extra });
   assert.deepEqual(settingsChangeTiers(settingsText({}), settingsText({ autoReviewFallback: true })), [{ key: 'autoReviewFallback', tier: 3, direction: 'loosen' }]);
   assert.deepEqual(settingsChangeTiers(settingsText({ autoReviewFallback: true }), settingsText({ autoReviewFallback: false })), [{ key: 'autoReviewFallback', tier: 2, direction: 'tighten' }]);
+});
+
+// new behaviour: card #609. Oracle: the rules docs/INSTALL-WORKFLOW.md gives for lead.json under "Place projects on worker
+// machines", in the words of fleetOf's refusals, each written out here after the file's path. In process: one lead file,
+// rewritten for each row.
+test('609 settings state: readLead names the setting to fix for each misconfigured fleet', () => {
+  const { path } = leadFile();
+  const worker = { cap: 2 };
+  const rows = {
+    'placed on a machine that is no worker': { lead: { workers: { worker }, placement: { enrolled: 'absent' } },
+      said: 'places project enrolled on a machine that is neither local nor one of its workers' },
+    'a worker cap of 0': { lead: { workers: { worker: { cap: 0 } } },
+      said: 'must set the cap of worker worker to a whole number from 1 to 9007199254740991, or "off"' },
+    'a worker named local': { lead: { workers: { local: worker } }, said: 'names a worker local, which means this machine' },
+    'a placement that is a list': { lead: { workers: { worker }, placement: [] }, said: 'must set placement to a JSON object' },
+    'a valid fleet': { lead: { cap: 3, workers: { worker, spare: {} }, placement: { enrolled: 'worker' } },
+      read: { cap: 3, workers: new Map([['worker', 2], ['spare', 5]]), placement: new Map([['enrolled', 'worker']]) } },
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [row, { lead, said, read }] of Object.entries(rows)) {
+    writeFileSync(path, JSON.stringify(lead));
+    try {
+      outcomes[row] = { read: readLead(path) };
+    } catch (error) {
+      outcomes[row] = { said: /** @type {Error} */ (error).message };
+    }
+    expected[row] = read ? { read } : { said: `${path} ${said}` };
+  }
+  assert.deepEqual(outcomes, expected);
 });
