@@ -6,8 +6,8 @@
 // so the stand-in runs as `<node> <shim>` and needs no shell, no executable bit and no search-path
 // edit.
 //
-// Owns only the plumbing: a temporary directory, the shim file, per-run calls files, and the
-// environment carrying the override. Each test file supplies its own `gh` script source, so reply
+// Owns only the plumbing: a temporary directory, the shim file, per-run calls files, the
+// environment carrying the override, and the preload below. Each test file supplies its own `gh` script source, so reply
 // behaviour and call-log format stay with the test that asserts on them. The source runs as
 // CommonJS, so it may `require`; a leading shebang is ignored, as it is for any Node entry point.
 //
@@ -17,12 +17,18 @@
 // whatever the ambient environment exports. Inherited coordinated-job variables are dropped, so a
 // caller that needs one sets it through `extra`.
 //
-// Recurring cost: negligible — one mkdtemp and one file write per importing test file.
+// `writeProgramPreload` is for a command that must run with no override variable: a `node --import`
+// preload that records the programs it starts with `spawnSync` or `execFileSync` and sends a plain `gh`
+// to the stand-in.
+//
+// Recurring cost: negligible — one mkdtemp and one file write per importing test file, and one file
+// write per preload.
 // Removal condition: retire when the gh-calling CLI tests stop faking `gh`.
 
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 // A test run inside a coordinated Herdr job would otherwise hand the job's own markers to the child,
 // which then takes the coordinated-job route.
@@ -79,4 +85,47 @@ function installFakeTransport(prefix, script, { variable, file }) {
 
 export function installFakeGh(prefix, ghScript) {
   return installFakeTransport(prefix, ghScript, { variable: 'BOARD_TOOLKIT_GH', file: 'gh.cjs' });
+}
+
+// Writes into `folder` a preload for `node --import <url>`. In that process each program started with
+// `spawnSync` or `execFileSync` is recorded with its arguments and the `PATH`, `GIT_*`,
+// `BOARD_TOOLKIT_GH` and `DEVELOPER_DIR` values it is given; a plain `gh` runs the argv `gh` instead;
+// and a `git --no-lazy-fetch version` by the full path of a folder in `tooOld` fails as a Git older
+// than that option does. Every other call runs the real program. `programs()` reads the record.
+/** @param {string} folder @param {{ gh: string[], tooOld?: string[] }} options */
+export function writeProgramPreload(folder, { gh, tooOld = [] }) {
+  const log = join(folder, 'programs');
+  const preload = join(folder, 'preload.mjs');
+  writeFileSync(preload, `import childProcess from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, dirname } from 'node:path';
+
+const { log, gh, tooOld } = ${JSON.stringify({ log, gh, tooOld })};
+const carried = (name) => name === 'PATH' || name.startsWith('GIT_') || name === 'BOARD_TOOLKIT_GH' || name === 'DEVELOPER_DIR';
+
+for (const method of ['spawnSync', 'execFileSync']) {
+  const real = childProcess[method];
+  childProcess[method] = (file, ...rest) => {
+    const args = Array.isArray(rest[0]) ? rest[0] : [];
+    const options = (Array.isArray(rest[0]) ? rest[1] : rest[0]) ?? {};
+    const env = Object.fromEntries(Object.entries(options.env ?? process.env).filter(([name, value]) => carried(name) && value !== undefined));
+    appendFileSync(log, JSON.stringify({ file, args, env }) + '\\n');
+    if (basename(file) === 'git' && tooOld.includes(dirname(file)) && args.join(' ') === '--no-lazy-fetch version') {
+      const text = (value) => (options.encoding && options.encoding !== 'buffer' ? value : Buffer.from(value));
+      const failed = { status: 129, signal: null, stdout: text(''), stderr: text('unknown option: --no-lazy-fetch\\n') };
+      if (method === 'spawnSync') return failed;
+      throw Object.assign(new Error('Command failed: ' + file + ' ' + args.join(' ')), failed);
+    }
+    if (file === 'gh') return real(gh[0], [...gh.slice(1), ...args], options);
+    return real(file, ...rest);
+  };
+}
+syncBuiltinESMExports();
+`);
+  return {
+    url: pathToFileURL(preload).href,
+    /** @returns {{ file: string, args: string[], env: Record<string, string> }[]} */
+    programs: () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []),
+  };
 }
