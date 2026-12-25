@@ -32,7 +32,7 @@ disabled. So a code change followed by a restoration, or code renamed into `docs
 default requires a fast-forward with a documentation change or a Tier 2 settings save, a pushed tree that matches the
 checked-out tree, and a clean tracked index and working tree. Invalid paths, unreadable manifests and failed Git reads
 refuse the route, with a cause and advice to use a pull request. Seat edits outside a valid render, code, tests, hooks,
-the gate, the engine and the policy require a pull request. This describes the generated customer default; a preserved custom gate has its own policy.
+the gate, the engine, the policy and `docs/THREAT-MODEL.md`, where you keep one, require a pull request. This describes the generated customer default; a preserved custom gate has its own policy.
 
 The pre-push hook evaluates the gate, the engine and the policy as they stand on the remote's `main`. So a branch cannot admit itself by changing
 its own policy. The initial installation therefore merges through a pull request first, as
