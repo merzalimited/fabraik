@@ -214,8 +214,8 @@ or without an installed queue panel. A job never turns it on: the guard refuses 
   can be proved; delegation stays off`.
 - `delegate off` closes the window at once and prints `{"on":false,"window":<id>,"closedAt":<iso>}`. `delegate status`
   prints `{"on":true,...}`, or `{"on":false,"why":...}` where it was never turned on, was turned off or has expired.
-- Exit 1 from `on`, `off` or `status` never proves a window closed: the Coordinator reports the refusal to the owner,
-  and forwards nothing until that same command, rerun once its cause is fixed, succeeds.
+- Exit 1 from `on`, `off` or `status` never proves a window closed: the Coordinator reports the refusal to the owner.
+  After a refused `off` it forwards nothing until `off`, rerun once its cause is fixed, succeeds.
 - Once `on` has replaced a window already open, the Coordinator first gives the owner the command for the id its alarm
   noted, as **The digest** says. It then notes the new window id beside `until` in its earliest-deadline alarm.
 
