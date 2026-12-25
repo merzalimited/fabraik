@@ -1375,7 +1375,7 @@ test('ANTI-REGRESSION: an update keeps the lane policy a Home holds and, once it
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(f.target, POLICY), 'utf8')).products), ['default']);
 });
 
-// new behaviour: the oracle is that a Home is what its committed project list says.
+// new behaviour: the oracle is that a committed project list makes a Home, on the disk or not.
 test('ANTI-REGRESSION: an update writes the Home lane policy where the project list is committed but missing from the disk', async (t) => {
   const { runUpdate } = await import('./fabraik-update.mjs');
   const POLICY = '.agents/lane-policy.json';
@@ -1420,6 +1420,23 @@ test('ANTI-REGRESSION: an update of a Home without a push gate completes and lea
   const lines = [];
   assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 0, lines.join('\n'));
   assert.equal(readFileSync(join(f.target, POLICY, 'kept.txt'), 'utf8'), 'Kept customer bytes.\n');
+});
+
+// existing behaviour: the oracle is that a gated target's lane policy path must hold a regular file or nothing.
+test('ANTI-REGRESSION: an update of a Home with a push gate refuses what is no regular file at the lane policy path', async (t) => {
+  const { runUpdate } = await import('./fabraik-update.mjs');
+  const POLICY = '.agents/lane-policy.json';
+  const f = updateInstallation(t);
+  f.put('.agents/home-projects.json', '{"projects":[]}\n');
+  f.put('scripts/gates/pre-push-main', '#!/bin/sh\nexec node scripts/lane.mjs gate "$1" "$2"\n');
+  commitFixture(f.target);
+  f.put(`${POLICY}/kept.txt`, 'Kept customer bytes.\n');
+  const manifest = readFileSync(join(f.target, MANIFEST_PATH));
+  const lines = [];
+  assert.equal(await runUpdate({ target: f.target, tag: NEXT_TAG, exec: fixtureExec(f.replies), log: (line) => lines.push(line) }), 1, lines.join('\n'));
+  assert.match(lines.join('\n'), /\.agents\/lane-policy\.json is not a regular file/);
+  assert.equal(readFileSync(join(f.target, POLICY, 'kept.txt'), 'utf8'), 'Kept customer bytes.\n');
+  assert.deepEqual(readFileSync(join(f.target, MANIFEST_PATH)), manifest);
 });
 
 const RETIRED_DEPLOY = '.github/workflows/docs-site-deploy.yml';
