@@ -3823,19 +3823,45 @@ test('checks wait: a job queued 15 minutes with no runner ends 1 naming the mach
   assert.equal(run.stoppedAt, 15 * MIN);
 });
 
-test('checks wait: with no required check reported, the wait ends 1 at 10 minutes, measured from Ready for missing reports, whether or not another run is unfinished', async () => {
+test('checks wait: a run with a started job keeps the wait going past 10 minutes after Ready with no required check reported, until the check passes or the deadline ends it', async () => {
+  const running = { ...IN_PROGRESS, checks: UNREPORTED };
+  // Between two jobs: the run is unfinished and its only job is done, its runner name kept.
+  const between = { ...running, jobs: jobsReply(testJob({ status: 'completed', runner_name: 'runner-1' })) };
+  const passed = await checksWait([
+    ...Array.from({ length: 16 }, () => running),
+    ...Array.from({ length: 3 }, () => between),
+    { checks: CHECKS_PASSED },
+    { checks: CHECKS_PASSED },
+  ], { ready: -4 });
+  assert.equal(passed.status, 0, passed.lines.join('\n'));
+  assert.equal(passed.last, `required checks passed on ${HEAD}`);
+  assert.equal(passed.stoppedAt, 9.5 * MIN, 'the check passes at 9 minutes 30 seconds, 13 minutes 30 seconds after Ready');
+
+  const unending = await checksWait([running], { ready: -4 });
+  assert.equal(unending.status, 75, unending.lines.join('\n'));
+  assert.equal(unending.last, 'the deadline 2023-11-14T22:54:20Z passed before the required checks settled: unreported');
+  assert.equal(unending.stoppedAt, 41 * MIN, 'the deadline is 45 minutes after Ready');
+});
+
+test('checks wait: with no required check reported and no job started, the wait ends 1 at 10 minutes, measured from Ready where a run is unfinished', async () => {
   const noRun = await checksWait([NO_RUN_PASS]);
   assert.equal(noRun.status, 1, noRun.lines.join('\n'));
   assert.equal(noRun.last, NO_RUN_REASON);
   assert.ok(noRun.callTimes.includes(9.5 * MIN), 'the wait was still reading at 9 minutes 30 seconds');
   assert.equal(noRun.stoppedAt, 10 * MIN);
 
-  const unrelated = { checks: UNREPORTED, runs: runsReply(workflowRun(501, 'in_progress')), jobs: jobsReply(testJob({ status: 'in_progress', runner_name: 'runner-1' })) };
-  const unreported = await checksWait([unrelated], { ready: -4 });
-  assert.equal(unreported.status, 1, unreported.lines.join('\n'));
-  assert.equal(unreported.last, `no required check has reported for ${HEAD} within 10 minutes of Ready`);
-  assert.ok(unreported.callTimes.includes(5.5 * MIN), 'the wait was still reading at 5 minutes 30 seconds');
-  assert.equal(unreported.stoppedAt, 6 * MIN, 'the bound is ten minutes after Ready, not after the first read');
+  for (const [label, status, job] of /** @type {[string, string, object][]} */ ([
+    ['a queued run whose job is queued', 'queued', testJob()],
+    ['a run in progress whose job is queued', 'in_progress', testJob({ runner_name: '' })],
+    ['a run in progress whose only job was skipped', 'in_progress', testJob({ status: 'completed' })],
+  ])) {
+    const unstarted = { checks: UNREPORTED, runs: runsReply(workflowRun(501, status)), jobs: jobsReply(job) };
+    const unreported = await checksWait([unstarted], { ready: -4 });
+    assert.equal(unreported.status, 1, `${label}: ${unreported.lines.join('\n')}`);
+    assert.equal(unreported.last, `no required check has reported for ${HEAD} within 10 minutes of Ready`, label);
+    assert.ok(unreported.callTimes.includes(5.5 * MIN), `${label}: the wait was still reading at 5 minutes 30 seconds`);
+    assert.equal(unreported.stoppedAt, 6 * MIN, `${label}: the bound is ten minutes after Ready, not after the first read`);
+  }
 });
 
 test('checks wait: an unnamed rule or a base requiring no checks ends 1, and a check added to or removed from the required set during the wait is followed', async () => {
