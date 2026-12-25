@@ -387,11 +387,11 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "3fe273dbee2fba606f161c54151a7fc3f1b050fafda1e74fc5fb6ae3cb104189"
+      "sha256": "f386c9d81761f2ac2f75b956157e9a0513b224f4b3f81fd2dd8ee513c6abcdbc"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "833dba17c7ba40e434b53942e52d2989c907e3cdef9145480035d2f10c357bdd"
+      "sha256": "c13659357a3f27a6e4a7e2344187d709a400f6f16fcad4d21be6e524625f7cb8"
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
@@ -679,11 +679,11 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "a19999ee99a6d12eecba0c6bde909a1d40ef8d85321020a33483ebeb279f1391"
+      "sha256": "febb5f5ae40181900e07c352a33d32b7b276fd904bcb011ce358b403453d57c5"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "fa4ecac4da215918ed4a57e7311384d6a02ee2dc654a93618829487b6a99205d"
+      "sha256": "41132c3c2a1372c7b540a5f771f74cefa9dafda39672db317785f274745bc688"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -1067,11 +1067,11 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "3fe273dbee2fba606f161c54151a7fc3f1b050fafda1e74fc5fb6ae3cb104189"
+      "sha256": "f386c9d81761f2ac2f75b956157e9a0513b224f4b3f81fd2dd8ee513c6abcdbc"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "833dba17c7ba40e434b53942e52d2989c907e3cdef9145480035d2f10c357bdd"
+      "sha256": "c13659357a3f27a6e4a7e2344187d709a400f6f16fcad4d21be6e524625f7cb8"
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",
@@ -1187,11 +1187,11 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "abd107c0f0fbe02a55da74d3775d538b1f983842f6d1f618aab4645660452e7f"
+      "sha256": "53156ae827a4e1432493b3cafb5c1ce68a92909196563c257a36938577386eef"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "3db1b736290392faafe61c81fc741b61c9c8bedb13c6664756e8555f4b8e2a09"
+      "sha256": "90581500fbe52436ffbf995007232ff4abe4c8c1f2ec57e965b3dae8ba5c9fc3"
     },
     {
       "path": ".codex/agents/tester.toml",
