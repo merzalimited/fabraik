@@ -551,7 +551,8 @@ its `SLOW_INSTALLED_FILES` shares a shard. Node itself does not report a listed 
 listed file does.
 
 - Add a new or renamed file to `installed_linux_shard_3`; a renamed slow file keeps its own shard, and its name changes
-  in `SLOW_INSTALLED_FILES` too.
+  in `SLOW_INSTALLED_FILES` too. Its name uses only letters, digits, dots, hyphens and underscores, because Node reads a
+  listed name as a glob pattern and could skip the file without an error; the same test refuses any other name.
 - The test cannot know how long a file takes. Read the job's duration and its `per-file duration` lines in the ready
   pull request's run. Where `installed_linux_shard_3` takes more than 900 seconds, three quarters of its limit, move its
   slowest file to a new Linux shard and add it to `SLOW_INSTALLED_FILES`. A new shard also joins the `test` job's `needs`,

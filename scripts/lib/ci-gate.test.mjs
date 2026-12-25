@@ -833,6 +833,8 @@ test('ANTI-REGRESSION: the Linux installed shards run every integration test fil
     .map(([, lane]) => String(lane.env.INSTALLED_FILES).split(' '));
   const files = readdirSync(new URL('../integration/', import.meta.url)).filter((name) => name.endsWith('.test.mjs'))
     .map((name) => `scripts/integration/${name}`);
+  // Node reads a named file as a glob pattern and the list splits on spaces, so such a name could be listed yet never run.
+  for (const file of files) assert.match(file, /^[\w./-]+$/, `${file} must be renamed to use only letters, digits, dots, hyphens and underscores, or Linux could skip it`);
   assert.deepEqual(lists.flat().sort(), files.sort(), 'the INSTALLED_FILES lists in .github/workflows/tests.yml must name every integration test file exactly once; list a new file in installed_linux_shard_3');
   for (const slow of SLOW_INSTALLED_FILES) {
     assert.deepEqual(lists.find((list) => list.includes(slow)), [slow], `${slow} must be the only file in its Linux shard`);
