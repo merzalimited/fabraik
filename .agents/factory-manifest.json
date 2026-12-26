@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "2c84a30c952efd825e79ca6417fdee3eab1ef733b61730277260bf49cad5a320"
+      "sha256": "8dfbf5ff0e215b456877b1d8cf5818f1204222f83576d45d09203cf5d6f5064c"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",

@@ -6303,7 +6303,8 @@ const backgroundLines = (lines) => lines.filter((line) => /^sweep (process |watc
 
 // A scenario whose sweep reads `procRoot` for each pid's working folder and signals through a `kill` that records each
 // signal and ends the process: gone from the table, `procRoot` and `lsof.open`. `run` adds a table row whose working
-// folder is `folder`, and `record` writes example/workflow's watch record, private as the merge watch writes it.
+// folder is `folder`, `command` is the scenario's own command answers, and `record` writes example/workflow's watch
+// record, private as the merge watch writes it.
 /** @typedef {ReturnType<typeof processScenario>} ProcessScenario */
 function processScenario(t) {
   const s = scenario(t);
@@ -6340,7 +6341,7 @@ function processScenario(t) {
   const hookCalls = () => s.calls.filter(([name, command]) => name === 'gh' && command === 'api').map((call) => call.slice(2).join(' '));
   const deletes = () => hookCalls().filter((call) => call.startsWith('-X DELETE'));
   const sortedKills = () => [...kills].sort(([a], [b]) => a - b);
-  return { ...s, procRoot, recordPath, kills, sleeps, run, record, sweep, hookCalls, deletes, sortedKills };
+  return { ...s, command: s.run, procRoot, recordPath, kills, sleeps, run, record, sweep, hookCalls, deletes, sortedKills };
 }
 
 const CLEANUP_LOCK_URL = new URL('./cap-lock.mjs', import.meta.url).href;
@@ -6392,8 +6393,10 @@ async function cleanupLockHolder(path, options) {
 
 // Private native command stand-ins use real Git's checkout and reflog layout, including a separate Git admin directory.
 // With `enrolled`, the repository is the clone at projects/workflow of a Home at the fixture root, whose fetched main
-// enables Herdr and coordinates it with the repository ID R_workflow.
-function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch = true, liveWatch = false, enrolled = false } = {}) {
+// enables Herdr and coordinates it with the repository ID R_workflow. With `neighbour`, card 24 is a second removable job
+// with its own checkout and no terminal, so no witness. `holds` are delivery holds [pid, card], in process table order.
+function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch = true, liveWatch = false, enrolled = false,
+  neighbour = false, holds = /** @type {Array<[number, 23 | 24]>} */ ([]) } = {}) {
   const f = cliFixture(t, DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true,
     enrolled ? ['projects', 'workflow'] : undefined);
   const root = enrolled ? dirname(dirname(f.repository)) : dirname(f.repository);
@@ -6418,6 +6421,14 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fetched settings');
   git('update-ref', 'refs/remotes/origin/main', 'HEAD');
   if (temporary) git('worktree', 'add', '-q', '--detach', temporary, 'origin/main');
+  const neighbourPath = join(root, 'job-24');
+  if (neighbour) git('worktree', 'add', '-q', '-b', 'job/24', neighbourPath, 'HEAD');
+  const neighbourTargets = () => ({
+    checkout: existsSync(neighbourPath) ? cleanupIdentity(neighbourPath) : null,
+    contents: readPresent(join(neighbourPath, 'kept.txt')),
+    registered: git('worktree', 'list', '--porcelain').split('\n').includes(`worktree ${neighbourPath}`),
+    tip: git('for-each-ref', '--format=%(objectname)', 'refs/heads/job/24'),
+  });
   assert.equal(git('remote', 'get-url', 'origin'), `https://github.com/${slug}.git`);
   if (enrolled) {
     const inHome = (...args) => assert.equal(f.git(['-C', root, ...args]).status, 0, `git ${args.join(' ')} in the Home`);
@@ -6531,11 +6542,16 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   setHooks(backgroundWatch ? forwardingHooks() : [[]]);
   writeFileSync(join(f.bin, 'gh'), `#!/bin/sh\ncase "$*" in\n`
     + `  'api ${HOOK_LIST}') cat "$FIXTURE_HOOKS"; exit 0 ;;\n`
-    + `  '${`api ${HOOK_DELETE}`}') printf '%s' '[[]]' > "$FIXTURE_HOOKS"; exit 0 ;;\nesac\n${GH_FAKE}`, { mode: 0o755 });
+    + `  '${`api ${HOOK_DELETE}`}') printf '%s' '[[]]' > "$FIXTURE_HOOKS"; exit 0 ;;\n`
+    + `  'issue view 24 --repo github.com/${slug} --json state,stateReason') printf '%s' '{"state":"CLOSED","stateReason":"COMPLETED"}'; exit 0 ;;\n`
+    + `  'pr list --repo github.com/${slug} --head job/24 --state merged --json ${LISTED_PR_FIELDS.join(',')}') printf '%s' '[]'; exit 0 ;;\n`
+    + `esac\n${GH_FAKE}`, { mode: 0o755 });
   const watchProcesses = backgroundWatch ? (liveWatch ? [WATCH_ROW] : [LAUNCHER_ROW, FORWARDER_ROW]) : [];
-  for (const { pid } of watchProcesses) {
+  const processes = [...watchProcesses.map((row) => ({ row, folder: f.worktree })),
+    ...holds.map(([pid, card]) => ({ row: holdRow(pid), folder: card === 24 ? neighbourPath : f.worktree }))];
+  for (const { row: { pid }, folder } of processes) {
     mkdirSync(join(procRoot, String(pid)), { recursive: true });
-    symlinkSync(f.worktree, join(procRoot, String(pid), 'cwd'));
+    symlinkSync(folder, join(procRoot, String(pid), 'cwd'));
   }
   const realGit = '/usr/bin/git';
   symlinkSync('/bin/cat', join(f.bin, 'cat'));
@@ -6545,7 +6561,11 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
     XDG_CACHE_HOME: join(root, 'cache'), GH_CONFIG_DIR: join(root, 'gh-config'), FIXTURE_HOOKS: hooks,
     NODE_OPTIONS: undefined, HC_TERMINAL_ID: undefined });
   const journal = () => (readPresent(trace) ?? '').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  const start = (args, { barrier = false, blockRemoval = false, unwritable = false, replaceBranch = false,
+  // `changeOrigin` names the moment the repository's origin changes, once: `delivery`, card 23's first card read after its
+  // checkpoint is published; `branch-delete`, its successful branch deletion; `signal`, its first signal, which its process
+  // survives; `hook-delivery`, its card read after the webhook relist. `failed-read` instead fails the first origin read
+  // after that last card read, and no other.
+  const start = (args, { changeOrigin = '', barrier = false, blockRemoval = false, unwritable = false, replaceBranch = false,
     scratchDuringDocker = false, reopenOnHookRead = 0, replaceWatchOn = '', exitWatchOnDelivery = '', reopenOnWatchTerm = false } = {}) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `
 import fs from 'node:fs';
@@ -6595,7 +6615,18 @@ if (${barrier}) {
     return owner ? observe(owner, () => get.apply(this, args)) : get.apply(this, args);
   };
 }
-let rows = ${JSON.stringify(args[0] === '--sweep' ? watchProcesses : [])};
+let rows = ${JSON.stringify(args[0] === '--sweep' ? processes.map(({ row }) => row) : [])};
+const changeOrigin = ${JSON.stringify(changeOrigin)};
+let originChanged = false;
+let failOriginRead = false;
+const changeOriginAt = (moment) => {
+  if (changeOrigin !== moment || originChanged) return false;
+  originChanged = true;
+  const config = ${JSON.stringify(join(f.repository, '.git', 'config'))};
+  fs.writeFileSync(config, read(config).replace(${JSON.stringify(`${slug}.git`)}, 'example/other.git'));
+  record({ command: 'fixture-origin-changed', moment });
+  return true;
+};
 let denied = false;
 let scratchChanged = false;
 let hookReads = 0;
@@ -6637,7 +6668,13 @@ process.exitCode = await main(${JSON.stringify(args)}, {
       record({ command, args, effect: true, ...snapshot() });
       if (${blockRemoval} && gitEffect) return { status: 1, stdout: '', stderr: 'fixture keeps the original checkout' };
     }
+    if (failOriginRead && command === 'git' && gitArgs.join(' ') === 'remote get-url --push --all origin') {
+      failOriginRead = false;
+      record({ command: 'fixture-origin-changed', moment: 'failed-read' });
+      return { status: 1, stdout: '', stderr: 'fixture fails one origin read' };
+    }
     const result = runCommand(command, args, environment);
+    if (gitEffect && gitArgs[0] === 'branch' && gitArgs.at(-1) === 'job/23' && result.status === 0) changeOriginAt('branch-delete');
     if (command === 'gh' && args.join(' ') === ${JSON.stringify(`api ${HOOK_LIST}`)}) {
       hookReads += 1;
       const reopened = hookReads === ${reopenOnHookRead};
@@ -6661,6 +6698,11 @@ process.exitCode = await main(${JSON.stringify(args)}, {
         identity: cleanupIdentity(${JSON.stringify(branchReflog)}) });
     }
     if (command === 'gh' && args[0] === 'issue' && args[1] === 'view') {
+      if (args[2] === '23' && read(${JSON.stringify(checkpoint)})) changeOriginAt('delivery');
+      if (args[2] === '23' && hookReads >= 2) {
+        changeOriginAt('hook-delivery');
+        if (changeOrigin === 'failed-read' && !originChanged) originChanged = failOriginRead = true;
+      }
       const replace = ${JSON.stringify(replaceWatchOn)} === 'delivery' && hookReads >= 2 && args[2] === '23' && !watchReplaced;
       let watchExit;
       const originalWatch = rows.find(({ pid, started }) => pid === watchPid && started === ${JSON.stringify(WATCH_STARTED)});
@@ -6702,6 +6744,7 @@ process.exitCode = await main(${JSON.stringify(args)}, {
       record({ command: 'fixture-watch-kept' });
       return;
     }
+    if (changeOriginAt('signal')) return;
     rows = rows.filter((row) => row.pid !== pid);
     fs.unlinkSync(${JSON.stringify(procRoot)} + '/' + pid + '/cwd');
     if (${liveWatch}) {
@@ -6732,7 +6775,7 @@ if (${reopenOnWatchTerm} || exitWatchOnDelivery === 'reuse-pid') {
     processes: [LAUNCHER_ROW, FORWARDER_ROW].map(({ pid }) => existsSync(join(procRoot, String(pid), 'cwd'))) });
   return { ...f, root, folder, state, lock, checkpoint, options, temporary, temporaryHead, head, tip, branchReflog, relocatedReflog, slug, generation, witness,
     witnessPath, witnessBytes, original, targets, recreate, terminal, roster, inventory, placement: [space, tab, pane], start, journal, effects, writes,
-    background, setHooks };
+    background, setHooks, neighbourTargets };
 }
 
 // The format requires exact values for nested checkpoint observations and leaves their key spellings open.
@@ -6921,6 +6964,7 @@ test('ANTI-REGRESSION: explicit scratch must still match the saved Herdr proof a
 });
 
 /** @typedef {ReturnType<typeof cleanupGateFixture>} CleanupGateFixture */
+/** @typedef {Awaited<ReturnType<CleanupGateFixture['start']>['result']>} CleanupGateResult */
 function assertCleanupHold(f, result, cause, before, background, target = '#23') {
   const effects = f.effects().map(({ command, args }) => [command, args]);
   assert.deepEqual(effects, [], `${target} ${cause}: cleanup crossed an effect boundary\n${result.report}`);
@@ -7064,6 +7108,7 @@ test('ANTI-REGRESSION: cleanup keeps the job when local Herdr proof cannot be sa
     assert.equal(removed.status, 0, removed.stderr);
     const outer = markerFolder(f, 'job-23', true);
     assert.equal(outer, dirname(f.worktree));
+    const unrelated = markerFolder(f, 'unrelated', true);
     const marker = join(outer, CODEX_MARKER);
     const identity = cleanupIdentity(outer);
     const before = f.targets();
@@ -7072,6 +7117,9 @@ test('ANTI-REGRESSION: cleanup keeps the job when local Herdr proof cannot be sa
     assertCleanupHold(f, result, /witness|checkpoint|proof|identity|associated/i, before, background, outer);
     assert.deepEqual(cleanupIdentity(outer), identity);
     assert.equal(readPresent(marker), '');
+    // existing behaviour: the hold reserves only its own folder, so one that no job names is still removed.
+    assert.equal(existsSync(unrelated), false, result.report);
+    assert.equal(outerLines(result.stdout.split('\n')).filter((line) => line.startsWith(`sweep outer folder ${unrelated}: removed`)).length, 1, result.report);
   });
   await t.test('explicitly disabled cleanup removes the same targets without a native read', async (t) => {
     const f = cleanupGateFixture(t, { enabled: false, extra: true });
@@ -7082,6 +7130,162 @@ test('ANTI-REGRESSION: cleanup keeps the job when local Herdr proof cannot be sa
     assert.deepEqual(f.journal().filter(({ command }) => ['hc', 'herdr-app'].includes(command)), []);
     assert.equal(readPresent(f.checkpoint), null);
   });
+});
+
+// One home clone, alpha, whose finished jobs 5 and 6 have no commits of their own and a checkout each.
+/** @param {ProcessScenario} s */
+function twoFinishedJobs(s) {
+  s.state.branch = false;
+  s.state.records = s.state.records.slice(0, 1);
+  const [alpha] = homeClones(s, ['alpha']);
+  const [first, second] = [5, 6].map((card) => join(s.mainDir, 'worktrees', 'alpha', `job-${card}`));
+  for (const [card, path] of /** @type {Array<[number, string]>} */ ([[5, first], [6, second]])) {
+    mkdirSync(path, { recursive: true });
+    alpha.records.push({ path, branch: `refs/heads/job/${card}`, head: OWN_TIP });
+  }
+  alpha.tips = { 5: OWN_TIP, 6: OWN_TIP };
+  alpha.jobs = { 5: { prs: [] }, 6: { prs: [] } };
+  s.state.commits = { [OWN_TIP]: { inMain: reply(0) } };
+  return { alpha, first, second };
+}
+
+// Job 5 is held once, on one line that names `cause`, and keeps its checkout and branch; job 6 is removed.
+function assertOnlyFirstHeld(result, { alpha, first, second }, cause) {
+  const own = sweepItems(result.out).filter((line) => line.startsWith('sweep #5 '));
+  assert.equal(own.length, 1, result.report);
+  assert.match(own[0], /^sweep #5 \S+: held: /, result.report);
+  assert.ok(own[0].includes(cause), result.report);
+  assert.ok(existsSync(first), result.report);
+  assert.equal(alpha.tips[5], OWN_TIP, result.report);
+  assert.equal(sweepItems(result.out).filter((line) => line.startsWith('sweep #6 nothing-own: removed: ')).length, 1, result.report);
+  assert.equal(existsSync(second), false, result.report);
+  assert.equal(alpha.tips[6], undefined, result.report);
+  assert.equal(result.exitCode, 4, result.report);
+}
+
+test('ANTI-REGRESSION: 514 sweep: a job worktree that fails its preflight holds only its own card and is never entered or signalled', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  for (const [name, cause, skip] of /** @type {Array<[string, string, string | false]>} */ ([
+    ['a returned failure', 'git config --get core.fsmonitor is set', false],
+    ['a thrown .gitmodules read', 'EACCES', process.getuid?.() === 0 && 'root reads a folder with no permissions'],
+  ])) {
+    await t.test(name, { skip }, async (t) => {
+      const s = processScenario(t);
+      const jobs = twoFinishedJobs(s);
+      const { alpha, first, second } = jobs;
+      s.run(holdRow(4105), first);
+      s.run(holdRow(4106), second);
+      const thrown = name === 'a thrown .gitmodules read';
+      if (!thrown) alpha.preflightAt = { [first]: { 'core.fsmonitor': reply(0, `file:${join(alpha.root, '.git', 'config')}\0true\0`) } };
+      // As in real Git, a linked checkout's hooks and modules folders are the clone's, so only .gitmodules is unreadable.
+      const run = (/** @type {string} */ command, /** @type {string[]} */ args, options = {}) => {
+        const answer = s.command(command, args, options);
+        return args[1] === first && args.includes('--git-path') ? reply(0, `${join(alpha.root, '.git', args.at(-1) ?? '')}\n`) : answer;
+      };
+      if (thrown) chmodSync(first, 0);
+      let result;
+      try {
+        result = await s.sweep(['--sweep'], { run });
+      } finally {
+        chmodSync(first, 0o755);
+      }
+      assertOnlyFirstHeld(result, jobs, cause);
+      const held = sweepItems(result.out).find((line) => line.startsWith('sweep #5 '));
+      assert.ok(held?.includes(first), result.report);
+      const naming = s.calls.filter((call) => call.some((arg) => arg.includes(first))).map((call) => call.join(' '));
+      assert.ok(naming.length > 0, result.report);
+      assert.deepEqual(naming.filter((call) => !call.startsWith(`git -C ${first} config --show-origin `)
+        && !call.startsWith(`git -C ${first} rev-parse --path-format=absolute --git-path `)), [], result.report);
+      assert.deepEqual(s.kills, [[4106, 'SIGTERM']], result.report);
+      assert.deepEqual(s.unexpected, []);
+    });
+  }
+});
+
+test('ANTI-REGRESSION: 514 sweep: an unexpected failure in one card holds it and the next card is still cleaned', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  // The branch read that classes the job runs once in its preparation, then again at its next recheck.
+  const branchRead = 'rev-parse --verify --quiet refs/heads/job/5';
+  for (const [name, occurrence, holding] of /** @type {Array<[string, number, boolean]>} */ ([
+    ['while it is prepared', 1, false],
+    ['while it is finished', 2, false],
+    ['at the first recheck before its background process is ended', 2, true],
+  ])) {
+    await t.test(name, async (t) => {
+      const s = processScenario(t);
+      const jobs = twoFinishedJobs(s);
+      if (holding) s.run(holdRow(4105), jobs.first);
+      let seen = 0;
+      const run = runAfter({ ...s, run: s.command }, (command, args) => {
+        if (command !== 'git' || !args.join(' ').endsWith(branchRead)) return;
+        seen += 1;
+        if (seen === occurrence) throw new Error('fixture failure in card 5');
+      });
+      const result = await s.sweep(['--sweep'], { run });
+      assert.ok(seen >= occurrence, result.report);
+      assertOnlyFirstHeld(result, jobs, 'fixture failure in card 5');
+      assert.deepEqual(s.kills, [], result.report);
+      assert.deepEqual(s.unexpected, []);
+    });
+  }
+});
+
+test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sweep stops every other card', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
+  const bothHolds = /** @type {Array<[number, 23 | 24]>} */ ([[4123, 23], [4124, 24]]);
+  const signals = (f) => f.effects().filter(({ command }) => command === 'signal').map(({ args }) => args);
+  const cardLines = (result, card) => result.stdout.split('\n').filter((line) => line.startsWith(`sweep #${card} `));
+  // Neither the DELETE nor a clearing of the watch record ran.
+  const assertHookKept = (f, result, before) => {
+    assert.deepEqual(f.effects().filter(({ command }) => command === 'gh'), [], result.report);
+    assert.equal(f.background().hooks, before.hooks, result.report);
+    assert.equal(f.background().watch, WATCH_RECORD, result.report);
+  };
+  for (const [name, fixture, changeOrigin, check] of /** @type {Array<[string, NonNullable<Parameters<typeof cleanupGateFixture>[1]>, string, (f: CleanupGateFixture, result: CleanupGateResult, before: ReturnType<CleanupGateFixture['background']>) => void]>} */ ([
+    ["at card 23's delivery read in finish", { neighbour: true, backgroundWatch: false }, 'delivery', (f, result) => {
+      for (const card of [23, 24]) assert.equal(cardLines(result, card).length, 1, result.report);
+    }],
+    ["at card 23's successful branch deletion", { neighbour: true, backgroundWatch: false }, 'branch-delete', (f, result) => {
+      assert.equal(cardLines(result, 23).filter((line) => line.startsWith('sweep #23 nothing-own: removed: ')).length, 1, result.report);
+    }],
+    ['at the delivery read before a signal', { neighbour: true, backgroundWatch: false, holds: bothHolds }, 'delivery', (f, result) => {
+      assert.deepEqual(signals(f), [], result.report);
+    }],
+    ["on card 23's first signal", { neighbour: true, backgroundWatch: false, holds: bothHolds }, 'signal', (f, result) => {
+      assert.deepEqual(signals(f), [[4123, 'SIGTERM']], result.report);
+      assert.ok(lstatSync(join(f.root, 'proc', '4123', 'cwd')).isSymbolicLink(), result.report);
+      const unconfirmed = result.stdout.split('\n').filter((line) => line.includes('signalled before the repository check failed; its end was not confirmed'));
+      assert.equal(unconfirmed.length, 1, result.report);
+      assert.ok(unconfirmed[0].startsWith('sweep process pid 4123 (hold) of #23: held: '), result.report);
+      assert.match(result.stdout, /^cleanup sweep: incomplete, .*; 1 background item\(s\) not ended/m);
+    }],
+    ["during the webhook recovery's card read", {}, 'hook-delivery', assertHookKept],
+    ['as one failed read in the webhook recovery', { neighbour: true }, 'failed-read', (f, result, before) => {
+      assertHookKept(f, result, before);
+      // Neither card was reported before the failure, so the repository's hold is one held line for each.
+      for (const card of [23, 24]) {
+        assert.equal(cardLines(result, card).length, 1, result.report);
+        assert.match(cardLines(result, card)[0], /^sweep #\d+ \S+: held: /, result.report);
+      }
+    }],
+    ["at the last card's branch deletion, before the outer folder sweep", { backgroundWatch: false }, 'branch-delete', (f, result) => {
+      const lines = result.stdout.split('\n');
+      const unrelated = join(f.root, '.codex', 'worktrees', 'unrelated');
+      assert.ok(existsSync(join(unrelated, CODEX_MARKER)), result.report);
+      assert.equal(outerLines(lines).filter((line) => line.startsWith(`sweep outer folder ${unrelated}: held: `)).length, 1, result.report);
+      assert.equal(lines.filter((line) => line.startsWith(`cleanup sweep: repository ${f.repository}: held: `)).length, 1, result.report);
+    }],
+  ])) {
+    await t.test(name, async (t) => {
+      const f = cleanupGateFixture(t, fixture);
+      if (!fixture.neighbour && fixture.backgroundWatch === false) markerFolder(f, 'unrelated', true);
+      const neighbour = f.neighbourTargets();
+      assert.equal(neighbour.registered, Boolean(fixture.neighbour));
+      const before = f.background();
+      const result = await f.start(['--sweep'], { changeOrigin }).result;
+      assert.deepEqual(f.journal().filter(({ command }) => command === 'fixture-origin-changed').map(({ moment }) => moment), [changeOrigin], result.report);
+      check(f, result, before);
+      assert.deepEqual(f.neighbourTargets(), neighbour, result.report);
+      assert.equal(result.status, 4, result.report);
+    });
+  }
 });
 
 test('ANTI-REGRESSION: missing Herdr witness preserves read-only cleanup classification', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
@@ -8013,14 +8217,19 @@ test('ANTI-REGRESSION: sweep: a temporary entry of another repository, another u
     const report = JSON.stringify(result);
     const held = temporaryHeld(result.out);
     assert.ok(held.includes(`sweep temporary ${shared}: held: its name could name more than one job`), report);
-    assert.ok(result.out.includes(`cleanup sweep: project site at ${site.root}: not swept: in its temporary worktree ${siteCheckout}: git config --get core.fsmonitor is set`), report);
-    assert.ok(result.out.includes(`cleanup sweep: project yard at ${yard.root}: not swept: in its temporary worktree ${second}: it was replaced since it was recorded`), report);
+    for (const [card, path, cause] of /** @type {Array<[number, string, string]>} */ ([
+      [5, siteCheckout, 'git config --get core.fsmonitor is set'], [6, second, 'it was replaced since it was recorded'],
+    ])) {
+      const own = sweepItems(result.out).filter((line) => line.startsWith(`sweep #${card} `));
+      assert.equal(own.length, 1, report);
+      assert.ok(own[0].startsWith(`sweep #${card} unknown: held: `) && own[0].includes(path) && own[0].includes(cause), report);
+    }
     // Each git command run in a folder, without its `-C <folder>`.
     const at = (/** @type {string} */ path) => s.calls.filter(([name, ...args]) => name === 'git' && args[0] === '-C' && args[1] === path)
       .map(([, , , ...rest]) => rest.join(' '));
     assert.ok(at(siteCheckout).length > 0 && at(siteCheckout).every((command) => command.startsWith('config ')), report);
     assert.deepEqual(at(second), [], report);
-    const incomplete = result.out.map((line) => /^cleanup sweep: incomplete, 0 finished job\(s\) left, 2 project\(s\) not swept; (\d+) temporary item\(s\) held$/.exec(line)).find(Boolean);
+    const incomplete = result.out.map((line) => /^cleanup sweep: incomplete, 2 finished job\(s\) left; (\d+) temporary item\(s\) held$/.exec(line)).find(Boolean);
     assert.equal(Number(incomplete?.[1]), held.length, report);
     for (const path of [shared, siteCheckout, first, second]) assert.ok(existsSync(path), `${path}\n${report}`);
     assert.equal(result.exitCode, 4, report);
