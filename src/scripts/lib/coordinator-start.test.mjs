@@ -872,7 +872,8 @@ test('514 a coordinator start frees the place of each job whose exact pull reque
     'a card still open, its branch and worktree present': { cards: [11], cap: 1, ...present,
       pages: [leanBoardPage([issue(5), issue(11, { status: 'In progress' })])] },
     'one verified merge of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, ...second, pulls: [pullOf(12, HEAD_12)] },
-    'two verified merges of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, ...second, pulls: [pullOf(11, HEAD_11), pullOf(12, HEAD_12)] },
+    'two verified merges of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, branches: [...present.branches, ...second.branches],
+      registered: [...present.registered, ...second.registered], tips: { ...present.tips, ...second.tips }, pulls: [pullOf(11, HEAD_11), pullOf(12, HEAD_12)] },
     "an origin that differs from GitHub's name only in letter case": { cards: [11], cap: 1, ...present, repo: 'Example/Fabraik' },
   })) {
     const { job, git, rawGh } = mergeWorld(root, world);
