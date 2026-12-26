@@ -6138,18 +6138,19 @@ test("a stopped job's card leaves the Inbox at the read its cleared label, resum
   assert.ok(strings(retired).includes('1 need you'), `only the blocked session is counted: ${strings(retired).join(' | ')}`);
 });
 
+// What the Inbox draws of its hero, of any claim about who needs the owner and of why the menus were not read.
+const inboxSaid = (host) => {
+  const tree = Object.assign(host, GRAPHITE_SCENE).render();
+  const lines = strings(tree);
+  return { hero: lines.includes('Inbox'), claims: lines.filter((line) => line.includes('needs you')),
+    unread: lines.filter((line) => line.startsWith('Waiting menus unread: ')),
+    dot: [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'size') === 7).map((node) => lastCall(node, 'bg')).join() };
+};
+
 // new behaviour (card #562, claim 2d): a stopped list that was not read is never an empty one.
 test('ANTI-REGRESSION: the Inbox never says nobody needs you while the stopped jobs cannot be read', async () => {
   const mockup = MOCKUP.graphite;
   const agents = [herdrAgent('t8', 'working', 8)];
-  // What the Inbox draws of its hero, of any claim about who needs the owner and of why the menus were not read.
-  const said = (host) => {
-    const tree = Object.assign(host, GRAPHITE_SCENE).render();
-    const lines = strings(tree);
-    return { hero: lines.includes('Inbox'), claims: lines.filter((line) => line.includes('needs you')),
-      unread: lines.filter((line) => line.startsWith('Waiting menus unread: ')),
-      dot: [...walk(tree)].map(([node]) => node).filter((node) => lastCall(node, 'size') === 7).map((node) => lastCall(node, 'bg')).join() };
-  };
   const unsure = { hero: true, claims: [], unread: [], dot: mockup.idle };
 
   const problem = 'Stopped job at t1: its stopped label cannot be read';
@@ -6157,8 +6158,8 @@ test('ANTI-REGRESSION: the Inbox never says nobody needs you while the stopped j
   let lines = strings(host.render());
   assert.ok(lines.includes(problem), `the stopped problem is a line: ${lines.join(' | ')}`);
   assert.ok(lines.indexOf('A menu could not be read') >= 0 && lines.indexOf('A menu could not be read') < lines.indexOf(problem), "after the menus' own");
-  assert.deepEqual(said(host), unsure);
-  assert.deepEqual(said(await inboxScene({ agents, printed: () => printedStopped([]) })),
+  assert.deepEqual(inboxSaid(host), unsure);
+  assert.deepEqual(inboxSaid(await inboxScene({ agents, printed: () => printedStopped([]) })),
     { hero: true, claims: ['Nobody needs you. 1 running.'], unread: [], dot: mockup.done }, 'a stopped list read as empty does say so');
 
   const unlisted = 'Stopped jobs: Herdr\'s terminal list could not be read, so a stopped or parked job may be missing';
@@ -6171,7 +6172,7 @@ test('ANTI-REGRESSION: the Inbox never says nobody needs you while the stopped j
   assert.deepEqual(terminalsGiven(unreadable), { unread: 'no terminals' });
   lines = strings(unreadable.render());
   assert.ok(lines.includes(unlisted), `its problem is a line: ${lines.join(' | ')}`);
-  assert.deepEqual(said(unreadable), unsure);
+  assert.deepEqual(inboxSaid(unreadable), unsure);
 
   const good = stoppedItem(1, 'parked', '7', '/repos/a', `${WHY_PARKED} Herdr shows it as done.`);
   const without = (field) => Object.fromEntries(Object.entries(good).filter(([name]) => name !== field));
@@ -6194,9 +6195,85 @@ test('ANTI-REGRESSION: the Inbox never says nobody needs you while the stopped j
     ['an item with no project', holding(without('project'))],
   ];
   const observed = [];
-  for (const [why, printed] of malformed) observed.push({ why, ...said(await inboxScene({ agents, printed: () => printed })) });
+  for (const [why, printed] of malformed) observed.push({ why, ...inboxSaid(await inboxScene({ agents, printed: () => printed })) });
   const refused = ['Waiting menus unread: the queue printed no list of waiting menus'];
   assert.deepEqual(observed, malformed.map(([why]) => ({ why, ...unsure, unread: refused })));
-  assert.deepEqual(said(await inboxScene({ agents, execResult: { code: 1, stdout: '', stderr: 'no home\n' } })),
+  assert.deepEqual(inboxSaid(await inboxScene({ agents, execResult: { code: 1, stdout: '', stderr: 'no home\n' } })),
     { ...unsure, unread: ['Waiting menus unread: no home'] }, 'a failed run leaves the stopped jobs unread too');
+});
+
+// new behaviour (card #562, review repair r1 B): a blocked session with no ask whose job is stopped is one card, the stopped one.
+test('a stopped job that reads blocked with no ask has only its stopped card', async () => {
+  const items = [stoppedItem(1, 'report', '7', '/repos/a', `${WHY_REPORT} Herdr shows it as blocked.`)];
+  // t2's job is not stopped, so its blocked session keeps the generic card.
+  const host = await stoppedScene({ printed: () => printedStopped(items), agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2)],
+    terminals: [stoppedTerminal(1, 'report', '7', { report: { state: 'blocked', app: 'claude-code' } }), jobTerminal('t2')],
+    spaces: [herdrSpace('space-1', '/repos/a', [])] });
+  const tree = host.render();
+  assert.deepEqual(stoppedKeys(tree), ['stopped:t1'], 'the stopped job has its card');
+  assert.ok(nodeWithId(tree, 'fabraik-queue-go-t2'), 'the other blocked session has its Blocked card');
+  assert.ok(!nodeWithId(tree, 'fabraik-queue-go-t1'), "the stopped job's session has no Blocked card beside its stopped one");
+  assert.ok(strings(tree).includes('2 need you'), `each is counted once: ${strings(tree).join(' | ')}`);
+});
+
+// new behaviour (card #562, review repair r1 C): a job whose agent has ended is still reached through the one pane on this
+// computer that holds its terminal.
+test("Open job tab goes to a stopped job's open pane where its agent has ended", async () => {
+  const items = ['7', '8', '10'].map((card, at) => stoppedItem(at + 1, 'report', card, '/repos/a', `${WHY_REPORT} Herdr shows it as done.`));
+  const paneHolding = (terminal, pane, tab) => ({ ...herdrPane(pane, tab, 'idle'), terminal });
+  // Herdr lists no agent: t1's pane is in this computer's space, t2 has no pane and t3's is in another machine's space.
+  const host = await stoppedScene({ printed: () => printedStopped(items),
+    terminals: [stoppedTerminal(1, 'report', '7'), stoppedTerminal(2, 'report', '8'), stoppedTerminal(3, 'report', '10')],
+    spaces: [herdrSpace('space-1', '/repos/a', [herdrTab('tab-1', 'job 1')]),
+      { ...herdrSpace('space-2', '/repos/a', [herdrTab('tab-3', 'job 3')]), machine: 'machine-b' }],
+    panes: [paneHolding('t1', 'p1', 'tab-1'), paneHolding('t3', 'p3', 'tab-3')] });
+  const tree = host.render();
+  assert.deepEqual(stoppedKeys(tree), ['stopped:t1', 'stopped:t2', 'stopped:t3'], 'each stopped job has a card');
+  const jobTab = jobTabControl(tree, 'stopped:t1');
+  assert.equal(isDisabled(jobTab), false, "the control is on where one local pane holds the job's terminal");
+  assert.ok(!strings(stoppedCardOf(tree, 'stopped:t1')).includes(NO_JOB_TAB), 'and no reason is drawn under it');
+  await host.click(jobTab);
+  const toPane = [['space.select', { id: 'space-1' }], ['tab.select', { id: 'tab-1' }], ['pane.focus', { terminal: 't1' }]];
+  assert.deepEqual(host.runs, toPane, "Open job tab selects the pane's space, tab and terminal");
+
+  for (const [key, why] of [['stopped:t2', 'no pane holds the terminal'], ['stopped:t3', "only another machine's pane holds it"]]) {
+    const off = jobTabControl(tree, key);
+    assert.equal(isDisabled(off), true, `${why}: the control is off`);
+    assert.ok(strings(stoppedCardOf(tree, key)).includes(NO_JOB_TAB), `${why}: and its card says why`);
+    await host.click(off);
+  }
+  assert.deepEqual(host.runs, toPane, 'a control that is off runs nothing');
+});
+
+// new behaviour (card #562, review repair r1 D): a read of the stopped jobs that has not landed is never an empty one.
+test('ANTI-REGRESSION: the Inbox never says nobody needs you while a read of the stopped jobs is pending', async () => {
+  const mockup = MOCKUP.graphite;
+  // Each `menus` run is held until the test lands it, with nothing waiting.
+  const landings = [];
+  const empty = menusPrint(() => printedStopped([]));
+  const host = await loadPanel((program, args) => (args[1] === 'menus'
+    ? new Promise((resolve) => { landings.push(() => resolve(empty(program, args))); }) : OK), {}, { lifecycle: true });
+  host.agentList = [herdrAgent('t8', 'working', 8)];
+  host.setCache(panelCache([]));
+  const started = host.started();
+  await nextTurn();
+
+  const first = inboxSaid(host);
+  assert.equal(landings.length, 1, 'the first read is pending');
+  landings[0]();
+  await started;
+  const landed = inboxSaid(host);
+
+  host.terminalList = [stoppedTerminal(1, 'report', '7')];
+  host.render();
+  await nextTurn();
+  const later = inboxSaid(host);
+  assert.equal(landings.length, 2, 'the newly labelled job starts a later read, which is pending');
+  landings[1]();
+  await nextTurn();
+  const relanded = inboxSaid(host);
+
+  const unsure = { hero: true, claims: [], unread: [], dot: mockup.idle };
+  const nobody = { hero: true, claims: ['Nobody needs you. 1 running.'], unread: [], dot: mockup.done };
+  assert.deepEqual({ first, landed, later, relanded }, { first: unsure, landed: nobody, later: unsure, relanded: nobody });
 });

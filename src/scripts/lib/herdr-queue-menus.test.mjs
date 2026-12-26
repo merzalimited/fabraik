@@ -822,12 +822,16 @@ const stoppedTerminal = (address, state, labels) => ({ ...jobTerminal(address, l
 // computer labelled unknown, report or parked, whether or not any ask folder exists. Written by hand from card #562's rules.
 test('queue menus lists each live job labelled unknown, report or parked as a stopped job', (t) => {
   const home = temporaryFolder(t, 'herdr-queue-home-');
+  const id = writeAsk(home, 't6', 1);
   const list = terminalList([
     { ...stoppedTerminal('t1', 'idle', { 'fabraik.card': '21', 'fabraik.stopped': 'unknown' }), project: '/projects/widgets' },
     stoppedTerminal('t2', 'error', { 'fabraik.card': '22', 'fabraik.stopped': 'report' }),
     // Herdr's record may leave out `state`, which counts as live.
     { ...stoppedTerminal('t3', 'done', { 'fabraik.card': '23', 'fabraik.stopped': 'parked' }), state: undefined },
     stoppedTerminal('t4', null, { 'fabraik.card': '24', 'fabraik.stopped': 'parked' }),
+    // Reading blocked is by itself no reason to leave a job out: only t6 has an ask that waits for an answer.
+    stoppedTerminal('t5', 'blocked', { 'fabraik.card': '25', 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t6', 'blocked', { 'fabraik.card': '26', 'fabraik.stopped': 'report' }),
   ]);
 
   const read = spawnSync(process.execPath, [QUEUE, 'menus', list, '--home', home], { encoding: 'utf8' });
@@ -844,7 +848,10 @@ test('queue menus lists each live job labelled unknown, report or parked as a st
       summary: 'It parked its card in Backlog and ended without merging. Herdr shows it as done.' },
     { key: 'stopped:t4', terminal: 't4', project: null, card: '24', kind: 'parked',
       summary: 'It parked its card in Backlog and ended without merging. Herdr reports no status for it.' },
+    { key: 'stopped:t5', terminal: 't5', project: null, card: '25', kind: 'report',
+      summary: 'It stopped at a failure the Coordinator cannot clear, such as a sign-in or a billing limit. Herdr shows it as blocked.' },
   ], problems: [] });
+  assert.equal(menuItem(printed, id)?.answerable, true, "t6's ask is its own answerable menu");
 });
 
 // new behaviour: a job that works, waits at a native prompt, is cleared or retired, runs elsewhere, is not coordinated or is
