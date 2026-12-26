@@ -214,7 +214,7 @@ function panelProgram(source, imports) {
     const exported = /^export default class Queue /m;
     assert.ok(exported.test(source), 'the panel exports the class Queue as its default');
     const body = source.replace(HOST_IMPORT, '').replace(exported, 'class Queue ');
-    programs.set(source, new Function('stub', `'use strict';\nconst { ${names} } = stub;\n${body}\nreturn Queue;`));
+    programs.set(source, new Function(`'use strict';\nconst { ${names} } = arguments[0];\n${body}\nreturn Queue;`));
   }
   return programs.get(source);
 }
