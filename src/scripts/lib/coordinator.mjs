@@ -1751,8 +1751,9 @@ async function placesTaken(hc, now, proveCodexProcess) {
 }
 
 // Whether the counted job of `record` has merged in its current run. Only a home's job, one with a `fabraik.repository`
-// label, is read; any other keeps its place unread. Its clone is the home list's entry of that ID, and GitHub must confirm
-// the clone's origin by the entry's repository name, in any letter case, checked before GitHub is asked, and by the ID.
+// label, is read; any other keeps its place unread. Its clone is the home list's entry of that ID. The clone's origin must
+// name the entry's repository, compared locally; GitHub, asked only by the list's name since the clone's own address could
+// hold a token in a program argument others can see, must confirm that name, in any letter case, and the ID.
 // `merged` where the one merged pull request of its card's branch holds every head the clone shows and merged after the run
 // started, at the later of the terminal's creation and its `fabraik.continued` label; not `merged` where there is none, it
 // is older or the record names no card; `unverified`, saying why, where that cannot be told.
@@ -1771,6 +1772,7 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
   try {
     const entry = listedProjects(coordinatorRoot)?.find(({ repositoryId }) => repositoryId === repository);
     if (!entry) return { unverified: 'the home list has no project of its repository' };
+    if (platform === 'win32' && !windowsAbsolutePath(entry.path)) return { unverified: cause };
     const clone = entry.path;
     const cloneGit = sameFolder(clone, root, platform) ? git
       : defaultRunner(gitExecutable({ platform }), 'git.exe', { cwd: clone, env: gitEnvironment() });
@@ -1778,7 +1780,8 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
     const slug = deliveryOriginSlug(origin);
     cause = "its clone's origin could not be confirmed as the home list's repository";
     if (!sameGitHubName(slug, entry.repository)) return { unverified: cause };
-    const { nameWithOwner: repo } = verifyDeliveryOrigin({ git: cloneGit, gh, origin, slug, binding: undefined, bound: repository });
+    const address = `https://github.com/${entry.repository}.git`;
+    const { nameWithOwner: repo } = verifyDeliveryOrigin({ git: () => address, gh, origin: address, slug: entry.repository, binding: undefined, bound: repository });
     const layout = join(coordinatorRoot, 'worktrees', entry.name);
     cause = 'its job branch could not be read';
     const tip = jobBranchCards(cloneGit).has(card) ? cloneGit(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).trim() : undefined;
