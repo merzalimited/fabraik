@@ -2,9 +2,8 @@
 
 This file is part of the `resume` skill: a section number or quoted heading in it names a section of
 [its SKILL.md](../SKILL.md). It holds a coordinated Herdr job's stopped-delivery recovery under
-[Delivery in the job](herdr-job.md#delivery-in-the-job), when a
-[merged job's running place](#a-merged-jobs-running-place) frees, and how to
-[read a held sweep line](#read-a-held-sweep-line).
+[Delivery in the job](herdr-job.md#delivery-in-the-job), and when a
+[merged job's running place](#a-merged-jobs-running-place) frees.
 
 The job row shows the waiting or stopped reason. Follow the case it names.
 
@@ -76,34 +75,6 @@ These limits affect the count only; nothing is stopped or removed:
 - An owner's answer continues the current run and starts no new one. A job that does new work on such an answer after
   its merge takes no place.
 - A job that `start` continues after its merge, for example to finish closeout, keeps its place until it ends.
-
-## Read a held sweep line
-
-The cleanup sweep prints a hold as `<item>: held: <reason>; clears when <condition>`, or as `not swept: <reason>; clears
-when <condition>` for a whole project. The reason is the exact cause and the condition is what ends that hold. The next
-sweep checks again, and removes the target only when every other check passes too. A hold on one job leaves the sweep free
-to clean the others.
-
-- **The condition names a setting, file, folder, tab, terminal or process.** That item blocks the cleanup. The condition
-  approves no change to it: act on it only where another rule lets you, and otherwise report the line.
-- **The condition names a check the sweep must complete.** The reason says what failed. Report it, and let the next sweep
-  retry.
-- **The condition points to a job's `sweep #<N>` lines.** Those lines say why each target was kept.
-- **The line has no condition.** A line about a leftover folder that belongs to no job names the folder and the cause but
-  no condition. A line that says why one target was retained names what blocks it.
-
-A line that holds a control, formatting or line-separator character prints it as `\u{<hex>}` and doubles each backslash,
-so one hold stays on one line. A Git setting's value is never printed.
-
-**The accepted exception.** Cleanup pauses for the whole project when the sweep cannot tell whose terminal it is, when
-Herdr returns any local terminal record damaged, even one in a known job's tab, and when a job's folder is replaced,
-moved or deleted while the sweep runs. The next sweep starts afresh.
-
-These limits also keep targets in place:
-
-- A folder that holds only the workflow's marker names no owner. While any project or job has unverified cleanup targets,
-  an ordinary Home sweep keeps every such folder. They are empty marker folders, never a job.
-- A finished job whose original checkout witness is missing or conflicts stays held.
 
 ## Retry an evicted entry
 

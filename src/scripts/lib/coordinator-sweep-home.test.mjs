@@ -11,7 +11,7 @@ import { SCRIPTS, OFF_LINUX, settingsText, space, ENROLLED_OWNER, wakeBytes, wak
 // new behaviour: card #250's guard, witness and cleanup criterion for a Home-root launch. The Home's project sweep takes
 // the witness path under the Home's fetched main, finds the job terminal the Home launched through its repository label,
 // and keeps the job without its own product's witness of that generation. Oracle: the plan's S5 inputs and exact hold line.
-// Recurring cost: seven disposable Home fixtures with real Git and native command doubles, eight sweeps, no network.
+// Recurring cost: six disposable Home fixtures with real Git and native command doubles, seven sweeps, no network.
 test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through the project sweep on its own product's witness, and keeps it otherwise", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const card = 5;
@@ -19,8 +19,8 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
   const UNENABLED = "an enrolled project's job is removed only on its Herdr witness, which the Home's fetched main does not enable";
   const sweep = (f) => wakeOutcome(f.effect(['sweep', '--project', name]));
   // A Home whose finished, merged card 5 job of `selected` is otherwise removable, its live terminal launched at the Home.
-  const fixture = ({ herdr = true, finished = false } = {}) => {
-    const f = wakeSweepFixture(t, { local: [card], enrolled: name, homeLaunch: true, finished });
+  const fixture = ({ herdr = true } = {}) => {
+    const f = wakeSweepFixture(t, { local: [card], enrolled: name, homeLaunch: true });
     if (!herdr) {
       writeFileSync(join(f.launchRoot, '.agents', 'factory-settings.json'), settingsText({ herdr: false }));
       f.git(f.launchRoot, 'commit', '-qam', 'Herdr off');
@@ -37,8 +37,6 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
     assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
     assert.deepEqual(observed.writes, [], observed.said);
   };
-  // new behaviour: the one line that holds the job's terminal, whole.
-  const heldLine = (observed, line) => assert.deepEqual(observed.said.split('\n').filter((entry) => entry.startsWith('sweep record ')), [line]);
   const retired = (f, observed, { address, pane, proof }) => {
     assert.equal(observed.result.status, 0, observed.said);
     assert.deepEqual(f.targets(card), wakeAbsent, observed.said);
@@ -63,18 +61,7 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
     'no witness': () => {
       const { f, proof } = fixture();
       unlinkSync(proof.witness);
-      const observed = sweep(f);
-      kept(f, observed);
-      heldLine(observed, 'sweep record t5: held: the associated native generation has no original checkout witness; '
-        + "clears when the HEAD check in that job's checkout records its witness");
-    },
-    'no witness on a finished job': () => {
-      const { f, proof } = fixture({ finished: true });
-      unlinkSync(proof.witness);
-      const observed = sweep(f);
-      kept(f, observed);
-      heldLine(observed, 'sweep record t5: held: the associated native generation has no original checkout witness; '
-        + "clears when the sweep can verify that job's original checkout witness");
+      kept(f, sweep(f));
     },
     "no witness, the Home's Herdr off": () => {
       const { f, proof } = fixture({ herdr: false });
@@ -87,10 +74,7 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
       const { f, proof } = fixture();
       const other = JSON.parse(f.original.get(card));
       writeFileSync(proof.witness, `${JSON.stringify({ ...other, terminalCreatedMs: other.terminalCreatedMs + 1 })}\n`, { mode: 0o600 });
-      const observed = sweep(f);
-      kept(f, observed);
-      heldLine(observed, 'sweep record t5: held: the associated native generation has no valid original checkout witness; '
-        + "clears when that job's original checkout witness is readable and matches it");
+      kept(f, sweep(f));
     },
     'the same product terminal at the Home with no placement and no checkpoint': () => {
       const { f, address } = fixture();

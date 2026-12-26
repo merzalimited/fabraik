@@ -38,15 +38,8 @@ export const projectKey = (path) => basename(path).toLowerCase().replace(/[^a-z0
 // and formatting characters.
 export const checkableProjectName = (name) => name.trim() !== '' && !name.startsWith('-') && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name);
 
-// `text` with each control, formatting and line-separator character escaped as `\u{<hex>}`.
-const escapeUnprinted = (text) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `\\u{${/** @type {number} */ (c.codePointAt(0)).toString(16)}}`);
-
 // A project name quoted on one line for a message, its control and formatting characters escaped.
-const shownName = (name) => escapeUnprinted(JSON.stringify(name));
-
-// A finished message as one line that no other message prints as. A line that needs an escape, or already holds the text of
-// one, has its own backslashes doubled first; any other line, a Windows path included, is unchanged.
-export const shownText = (line) => /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|\\u\{/u.test(line) ? escapeUnprinted(line.replaceAll('\\', '\\\\')) : line;
+const shownName = (name) => JSON.stringify(name).replace(/[\p{Cf}\p{Zl}\p{Zp}\x7f-\x9f]/gu, (c) => `\\u{${/** @type {number} */ (c.codePointAt(0)).toString(16)}}`);
 
 // A name a full Claude Code startup puts in a job folder path, so it stays a valid folder name on every platform.
 export const portableProjectName = (name) => /^[A-Za-z0-9._-]+$/.test(name) && !name.endsWith('.')

@@ -32,32 +32,6 @@ const generationKey = (address, created, parent, folder) => hash(JSON.stringify(
 // Coordinator resumes its projects' jobs by them, so they change only with this home coordinator contract.
 export const RESUMED_LABELS = ['fabraik.card', 'fabraik.session', 'fabraik.runstart', 'fabraik.workflow', 'fabraik.model', 'fabraik.effort'];
 
-// What ends the hold an error causes, carried by the error. The check nearest the failure knows its cause, so its condition stands.
-const withClears = (error, clears) => Object.assign(error, { clears: error.clears ?? clears });
-const INVENTORY_CHECK = 'the sweep can complete the terminal inventory check';
-const TERMINAL_CHECK = 'the sweep can complete the original terminal check';
-const PROOF_CHECK = 'the sweep can complete the original cleanup proof check';
-const REPOSITORY_CHECK = 'the sweep can complete the repository check';
-const terminalEnds = (address) => `terminal ${address} has finished`;
-
-/** @template T @param {string} clears @param {() => T} check */
-function clearing(clears, check) {
-  try {
-    return check();
-  } catch (error) {
-    throw withClears(error, clears);
-  }
-}
-
-/** @template T @param {string} clears @param {() => Promise<T>} check */
-async function clearingAsync(clears, check) {
-  try {
-    return await check();
-  } catch (error) {
-    throw withClears(error, clears);
-  }
-}
-
 function directoryIdentity(path) {
   const entry = lstatSync(path, { bigint: true });
   if (!managedPath(path) || !entry.isDirectory() || realpathSync.native(path) !== path || entry.ino <= 0n) {
@@ -182,13 +156,9 @@ async function readNativeInventory(root, launch, herdrApp, hc, wake) {
     : [await listSpaces(herdrApp), await readCleanupTerminals(hc)];
   const local = spaces.filter(({ machine }) => machine === null);
   const project = local.filter(({ folder }) => folder === root);
-  const unreadable = terminals.filter(({ address, cwd, state }) => LOCAL_HERDR_TERMINAL.test(address)
-    && (!managedPath(cwd) || !['live', 'finished'].includes(state))).map(({ address }) => address);
-  if (project.length > 1 || unreadable.length) {
-    const shared = project.length > 1 ? [root] : [];
-    throw withClears(new Error(`the native terminal inventory has ambiguous or unreadable local records: ${[...shared, ...unreadable].join(', ')}`),
-      [...shared.map((folder) => `only one local Herdr space has the folder ${folder}`),
-        ...unreadable.map((address) => `Herdr shows terminal ${address} with a readable folder and state`)].join(' and '));
+  if (project.length > 1 || terminals.some(({ address, cwd, state }) => LOCAL_HERDR_TERMINAL.test(address)
+      && (!managedPath(cwd) || !['live', 'finished'].includes(state)))) {
+    throw new Error('the native terminal inventory has ambiguous or unreadable local records');
   }
   const placements = terminalPlacements(wake ? spaces : local, wake);
   const scope = placements.filter(({ space }) => space === project[0]);
@@ -223,7 +193,7 @@ async function readWakeInventories(herdrApp, hc) {
 async function localNativeInventory(root, launch, wake) {
   const hc = herdrCommand('hc', 5000);
   const herdrApp = herdrCommand('herdr-app', 5000);
-  const inventory = () => clearingAsync(INVENTORY_CHECK, () => readNativeInventory(root, launch, herdrApp, hc, wake));
+  const inventory = () => readNativeInventory(root, launch, herdrApp, hc, wake);
   const { spaces, terminals, project, placements, scope, launchedHere, addressesForCard } = await inventory();
   const here = terminals.filter(launchedHere);
   return {
@@ -232,7 +202,7 @@ async function localNativeInventory(root, launch, wake) {
       const addresses = addressesForCard(card, path);
       return addresses.size === 1 ? [...addresses][0] : undefined;
     },
-    match: (card, path, pending) => clearingAsync(TERMINAL_CHECK, async () => {
+    async match(card, path, pending) {
       const addresses = addressesForCard(card, path);
       if (!addresses.size && !pending) return undefined;
       const [address] = addresses;
@@ -246,9 +216,8 @@ async function localNativeInventory(root, launch, wake) {
         throw new Error('the associated native generation and pane do not have a unique placement');
       }
       return readNativeGeneration(hc, root, launch.root, card, address, listed[0], placementOf(place));
-    }),
-    inspect: (checkpoint, witness, options) => clearingAsync(TERMINAL_CHECK,
-      () => inspectWakeGeneration(inventory, hc, launch.root, checkpoint, witness, options)),
+    },
+    inspect: (checkpoint, witness, options) => inspectWakeGeneration(inventory, hc, launch.root, checkpoint, witness, options),
     hc,
     herdrApp,
   };
@@ -297,7 +266,7 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
     let parent = row.parent;
     while (parent != null) {
       if (parent === address) {
-        throw withClears(new Error(`native descendant ${row.address} is live or unreadable`), terminalEnds(row.address));
+        throw new Error(`native descendant ${row.address} is live or unreadable`);
       }
       // Known limit: a working folder spelled through a symbolic link into the project is compared as spelled, not resolved.
       // Herdr places a terminal independently of its parent, so an orphan's placement clears it only when nothing on its chain touches this project or the job's own ancestry.
@@ -308,7 +277,7 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
             || lineage.has(r.address))) break;
       const ancestor = records.get(parent);
       if (!nativeId(parent) || !ancestor || seen.has(parent)) {
-        throw withClears(new Error(`the native parent chain of ${row.address} is unreadable`), terminalEnds(row.address));
+        throw new Error(`the native parent chain of ${row.address} is unreadable`);
       }
       seen.add(parent);
       chain.push(ancestor);
@@ -319,9 +288,9 @@ function requireNoLiveDescendants({ terminals, placements, project }, { terminal
 
 // A job's live proofs carry its worktree path as a label. Herdr removes each one when it ends, so the sweep only reads them.
 async function readEndedProofs(hc, { worktree }) {
-  const proofs = await clearingAsync(INVENTORY_CHECK, () => readCleanupTerminals(hc, [`fabraik.proof=${worktree.path}`]));
+  const proofs = await readCleanupTerminals(hc, [`fabraik.proof=${worktree.path}`]);
   const open = proofs.find(({ state }) => state !== 'finished');
-  if (open) throw withClears(new Error(`live proof ${open.address} has not ended or is unreadable`), terminalEnds(open.address));
+  if (open) throw new Error(`live proof ${open.address} has not ended or is unreadable`);
   return proofs;
 }
 
@@ -367,38 +336,26 @@ function branchIdentity(git, card, tip) {
 }
 
 /** @typedef {{ liveStopAllowed: (raw: unknown, witness: { runtime: 'claude' | 'codex', sessionId?: string }, selector: { cls?: string } | undefined) => (() => void) | undefined, print: (line: string) => void }} CleanupWake */
-/** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, launchRoot: string, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => void, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
+/** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, launchRoot: string, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => string, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
 
 // The same lock protects the first durable record and the existing local effect checks. `launch`, given only for an
 // enrolled project's Home sweep, names the Home its jobs were launched in and the repository ID their terminals carry.
 /** @param {CleanupWake} [wake] @param {{ root: string, repositoryId: string }} [launch] */
 export async function withLocalCleanup(root, git, work, held, wake, launch) {
   try {
-    const first = clearing(REPOSITORY_CHECK, () => directoryIdentity(root));
+    const first = directoryIdentity(root);
     const folder = witnessFolder(root);
     const lock = await lockLeadFile(join(folder, 'cleanup.lock'));
-    if (!lock) throw withClears(new Error('the repository cleanup.lock is held'), 'the other cleanup ends');
+    if (!lock) throw new Error('the repository cleanup.lock is held');
     try {
-      const readRoot = () => clearing(REPOSITORY_CHECK, () => {
+      const verifyRoot = () => {
         lock.check();
         if (!isCanonicalLeadFolder(folder)) throw new Error('the cleanup state directory is no longer owned and private');
         if (!isDeepStrictEqual(first, directoryIdentity(root))) throw new Error('the integration root identity changed');
         integrationGitDir(root, git);
         return deliveryOriginSlug(readOrigin({ git })).toLowerCase();
-      });
-      const origin = readRoot();
-      // Every job shares this check, so its first failure stands: one job's proof may report it as that job's own hold.
-      /** @type {unknown} */
-      let failed;
-      const verifyRoot = () => {
-        if (failed) throw failed;
-        try {
-          if (readRoot() !== origin) throw withClears(new Error('the integration root origin changed'), REPOSITORY_CHECK);
-        } catch (error) {
-          failed = error;
-          throw error;
-        }
       };
+      const origin = verifyRoot();
       const launchRoot = launch?.root ?? root;
       const native = await localNativeInventory(root, launch ?? { root }, wake);
       const pendingCards = wake && readdirSync(folder).map((name) => Number(/^card-([1-9]\d*)\.json$/.exec(name)?.[1])).filter(positiveInteger);
@@ -407,8 +364,7 @@ export async function withLocalCleanup(root, git, work, held, wake, launch) {
       lock.release();
     }
   } catch (error) {
-    const { message, clears } = /** @type {Error & { clears?: string }} */ (error);
-    return held({ reason: message, clears });
+    return held(/** @type {Error} */ (error).message);
   }
 }
 
@@ -453,14 +409,13 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
   const { terminalAddress: address } = witness;
   const { placement } = checkpoint;
   const inspect = () => native.inspect(checkpoint, witness);
-  const stillLive = (reason) => withClears(new Error(reason), terminalEnds(address));
   const stopped = (phase) => {
-    if (phase.raw && phase.raw.state !== 'finished') throw stillLive('the original generation is still live');
+    if (phase.raw && phase.raw.state !== 'finished') throw new Error('the original generation is still live');
     return phase;
   };
 
   return {
-    beforeLocal: () => clearingAsync(TERMINAL_CHECK, async () => {
+    async beforeLocal() {
       verifyBefore();
       await readEndedProofs(native.hc, witness);
       const phase = await inspect();
@@ -474,7 +429,7 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       const current = await inspect();
       if (!current.raw) throw new Error('the live generation disappeared before it could be stopped');
       const recheck = current.raw.state === 'live' ? wake.liveStopAllowed(current.raw, witness, checkpoint.selector) : undefined;
-      if (current.raw.state === 'live' && !recheck) throw stillLive('the live job has no verified idle or done runtime or restored shell');
+      if (current.raw.state === 'live' && !recheck) throw new Error('the live job has no verified idle or done runtime or restored shell');
       requireNoLiveDescendants(current, witness);
       if (current.raw.state === 'finished') return;
       // Known limit: the delivery checks run after the status read above, so a job that starts working during them is
@@ -484,7 +439,7 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       try {
         recheck?.();
       } catch {
-        throw stillLive("the live job's process proof no longer holds before its stop");
+        throw new Error("the live job's process proof no longer holds before its stop");
       }
       const inspectStopping = () => native.inspect(checkpoint, witness, { stopping: true });
       let after = await observeNativeEffect(native.hc, ['kill', address], inspectStopping);
@@ -492,17 +447,17 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
         await delay(250);
         after = await inspectStopping();
       }
-      if (!after.finished) throw stillLive('the original generation is still live');
+      if (!after.finished) throw new Error('the original generation is still live');
       requireNoLiveDescendants(after, witness);
       wake.print(`sweep terminal ${address}: stopped`);
-    }),
-    retire: () => clearingAsync(TERMINAL_CHECK, async () => {
+    },
+    async retire() {
       const proofs = await readEndedProofs(native.hc, witness);
       let phase = stopped(await inspect());
       requireNoLiveDescendants(phase, witness);
       if (phase.place) {
         if (!phase.place.space.tabs.some(({ id }) => id !== placement.tab)) {
-          throw withClears(new Error('closing the saved pane could close the last tab in its space'), 'another tab is open in that space');
+          throw new Error('closing the saved pane could close the last tab in its space');
         }
         const action = ['do', 'pane.close', JSON.stringify({ pane: placement.pane })];
         verifyAbsent();
@@ -534,13 +489,13 @@ export function wakeRetirement({ wake, native, checkpoint, witness, verifyBefore
       for (const { id, folder, machine } of final.spaces) {
         if (machine === null && folder === witness.worktree.path) wake.print(`sweep space ${id}: kept: still open at ${folder}`);
       }
-    }),
+    },
   };
 }
 
 // Re-read an authenticated witness even on retries, since the checkpoint's path cannot vouch for the original checkout.
 /** @param {LocalCleanupScope} scope */
-export const localCleanupProof = (scope, observation, git, reserveOuter) => clearingAsync(PROOF_CHECK, async () => {
+export async function localCleanupProof(scope, observation, git, reserveOuter) {
   const { card, path, commits, selector, classify } = observation;
   const { folder, root, origin, native, verifyRoot, wake } = scope;
   const pendingPath = join(folder, `card-${card}.json`);
@@ -554,18 +509,12 @@ export const localCleanupProof = (scope, observation, git, reserveOuter) => clea
 
   const generation = replay ? replay.value.generation : match?.generation;
   const witnessPath = join(folder, `witness-${generation}.json`);
-  const witnessMatches = "that job's original checkout witness is readable and matches it";
-  const witnessed = clearing(witnessMatches, () => witnessSnapshot(witnessPath));
-  if (!witnessed) {
-    // Only a HEAD check in the job's own checkout records an absent witness, and only while its terminal is live.
-    throw withClears(new Error('the associated native generation has no original checkout witness'), match?.raw.state === 'live' && path !== undefined
-      ? "the HEAD check in that job's checkout records its witness" : "the sweep can verify that job's original checkout witness");
-  }
-  const witness = witnessed.value;
+  const witnessed = witnessSnapshot(witnessPath);
+  const witness = witnessed?.value;
   if (!witness || Object.keys(witness).length !== 13 || witness.origin !== origin || !validIdentity(witness.worktree)
       || !validIdentity(witness.gitAdmin) || (match && !agreesWithWitness(match, witness))
       || (replay && !validWakeWitness(witness, scope, card, generation))) {
-    throw withClears(new Error('the associated native generation has no valid original checkout witness'), witnessMatches);
+    throw new Error('the associated native generation has no valid original checkout witness');
   }
   const placement = replay ? replay.value.placement : match?.placement;
   if (replay && (!placement || Object.keys(placement).length !== 3
@@ -595,7 +544,7 @@ export const localCleanupProof = (scope, observation, git, reserveOuter) => clea
     }
   };
   const verifyRepository = () => {
-    verifyRoot();
+    if (verifyRoot() !== origin) throw new Error('the integration root origin changed');
     requireSnapshot(witnessPath, witnessed);
   };
   const physical = () => {
@@ -673,31 +622,29 @@ export const localCleanupProof = (scope, observation, git, reserveOuter) => clea
       if (targetIdentity(path)) throw new Error(`the original local cleanup target ${path} is still present`);
     }
   };
-  /** @template {unknown[]} A @template T @param {(...args: A) => T} check @returns {(...args: A) => T} */
-  const proven = (check) => (...args) => clearing(PROOF_CHECK, () => check(...args));
   return {
     paths: current,
-    verifyDelivery: proven(verifyDelivery),
-    verify: proven(verifyLocal),
-    verifyScratch: proven((path) => {
+    verifyDelivery,
+    verify: verifyLocal,
+    verifyScratch(path) {
       requireSnapshot(pendingPath, settled);
       const present = targetIdentity(path);
       if (present) requireSame(prior.get(targetKey({ kind: 'scratch', path })), present, path);
-    }),
-    verifyBranch: proven(() => {
+    },
+    verifyBranch() {
       requireSnapshot(pendingPath, settled);
       verifyRepository();
       const originalTip = checkpoint.commits.tip;
       const tip = git(['rev-parse', '--verify', `refs/heads/job/${card}`]);
       if (tip !== `${originalTip}\n`) throw new Error('the job branch tip changed from the original cleanup proof');
       requireSame(checkpoint.targets.branch, branchIdentity(git, card, originalTip), 'the job branch reflog');
-    }),
-    ...(wake && wakeRetirement({ wake, native, checkpoint, witness, verifyAbsent: proven(verifyAbsent),
-      verifyBefore: proven(() => {
+    },
+    ...(wake && wakeRetirement({ wake, native, checkpoint, witness, verifyAbsent,
+      verifyBefore() {
         verifyDelivery();
         verifyLocal();
-      }),
-      clear: proven(() => {
+      },
+      clear() {
         const dir = openSync(folder, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
         try {
           verifyRepository();
@@ -708,10 +655,10 @@ export const localCleanupProof = (scope, observation, git, reserveOuter) => clea
         } finally {
           closeSync(dir);
         }
-      }),
+      },
     })),
   };
-});
+}
 
 // `witnessFault` names a known failure in code, so a caller can report it without printing anything the error holds.
 const witnessFault = (error, fault) => Object.assign(error, { witnessFault: fault });

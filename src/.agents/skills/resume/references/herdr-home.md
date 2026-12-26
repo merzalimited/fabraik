@@ -83,10 +83,7 @@ item 4a says.
   continue. At startup and on each wake, run `sweep --project <name>` for each coordinated entry
   from the home root with the verified home code. Use the verified script's absolute path if the verifier is
   separate. The command selects only that entry and performs the six [preflight reads](home-job.md) before
-  reading the clone's origin or inventory. A job whose own worktree fails its check is held alone, and the sweep still
-  cleans the project's other jobs. A failed check of the clone itself, its origin included, or a job folder
-  replaced while the sweep runs holds the whole project, as the
-  [accepted exception](herdr-recovery.md#read-a-held-sweep-line) does. Run these sweeps even when board
+  reading the clone's origin or inventory. Run these sweeps even when board
   reads are unavailable. Report each incomplete result and continue with the remaining entries.
 - **Releasing a marked job** takes the owner's own message as **Releasing a marked job** says, with the project it
   names: on "release `<project>` #5" it removes `show-me-first` from that project's card #5 only and answers that

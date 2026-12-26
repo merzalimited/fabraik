@@ -187,7 +187,7 @@ test('445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled
 
   const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env));
   wakeHeld(observed, 't5');
-  assert.ok(observed.said.split('\n').includes('sweep record t5: held: the native generation conflicts with the Codex binding; clears when the sweep can complete the original terminal check'), observed.said);
+  assert.ok(observed.said.split('\n').includes('sweep record t5: held: the native generation conflicts with the Codex binding'), observed.said);
   assert.ok(!observed.writes.some((write) => wakeSameArgs(write, ['hc', 'kill', 't5'])), observed.said);
 });
 
@@ -208,7 +208,7 @@ test("445 ANTI-REGRESSION: coordinator sweep keeps and reports a merged enrolled
 
   const observed = wakeOutcome(f.effect(['sweep', '--project', 'selected'], COMMAND, preload.env));
   wakeHeld(observed, 't5');
-  assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell; clears when terminal t5 has finished'), observed.said);
+  assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), observed.said);
   assert.ok(!observed.writes.some((write) => wakeSameArgs(write, ['hc', 'kill', 't5']) || wakeSameArgs(write, ['hc', 'rm', 't5'])), observed.said);
   assert.notDeepEqual(f.targets(5), wakeAbsent);
 });
@@ -265,7 +265,7 @@ test("443 coordinator sweep keeps a merged enrolled Codex job's live working tab
     const expected = CAPTURED_SWEEP[`${entry.runtime} ${entry.detail.status.state}`];
     assert.ok(expected, `${name}: no expected sweep outcome`);
     if (expected === 'held') {
-      assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell; clears when terminal t5 has finished'), `${name}: ${observed.said}`);
+      assert.ok(observed.said.split('\n').includes('sweep record t5: held: the live job has no verified idle or done runtime or restored shell'), `${name}: ${observed.said}`);
       assert.deepEqual(observed.writes, [], `${name}: ${observed.said}`);
       wakeHeld(observed, 't5');
     } else {

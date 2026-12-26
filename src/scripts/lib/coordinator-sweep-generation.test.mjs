@@ -179,7 +179,7 @@ test('ANTI-REGRESSION: coordinator sweep holds a child when the job finishes dur
   assert.deepEqual(after.listings, listings);
   assert.deepEqual(wakeProofBytes(proof), original);
   wakeHeld(observed, address);
-  assert.match(said, /^sweep record t5: held: native descendant t68 is live or unreadable; clears when terminal t68 has finished$/m);
+  assert.match(said, /native descendant t68 is live or unreadable/);
 });
 
 // new behaviour: the home selects a clone and proves it before any origin, settings or inventory read in that clone.
@@ -292,10 +292,8 @@ test('ANTI-REGRESSION: coordinator sweep closes only the exact pane with native 
       assert.deepEqual(writes, [], scenario);
       assert.deepEqual(after, start, scenario);
       assert.deepEqual(wakeProofBytes(proof), saved, scenario);
-      if (lastTab) {
-        assert.deepEqual(start.listings.spaces[0].tabs.map(({ id }) => id), [tab]);
-        assert.match(said, /^sweep record t6: held: closing the saved pane could close the last tab in its space; clears when another tab is open in that space$/m); // new behaviour
-      } else {
+      if (lastTab) assert.deepEqual(start.listings.spaces[0].tabs.map(({ id }) => id), [tab]);
+      else {
         assert.equal(wakeAppMembership(start.listings).some(({ terminal }) => terminal === child), false);
         assert.ok(trace.some((entry) => wakeCoreList(entry) && entry.value.hidden_finished === 0 &&
           entry.value.terminals.some(({ address: listed, parent, state }) => listed === child && parent === address && state === 'live')));
@@ -463,24 +461,22 @@ test('477 coordinator sweep reads the proof label again before it reports a fini
 // not the job, so only its label can hold the job. Recurring cost: in process, no subprocess.
 test('477 coordinator sweep holds a job before any effect on a live proof or an incomplete proof listing', async (t) => {
   const open = 'live proof t68 has not ended or is unreadable';
-  const ended = 'terminal t68 has finished';
   const rows = [
-    { name: 'live proof', world: { proofs: [proofRow('t68', { parent: WAKE_PARENT, state: 'live' })] }, message: open, clears: ended },
-    { name: 'proof with no state', world: { proofs: [proofRow('t68', { parent: WAKE_PARENT, state: undefined })] }, message: open, clears: ended },
+    { name: 'live proof', world: { proofs: [proofRow('t68', { parent: WAKE_PARENT, state: 'live' })] }, message: open },
+    { name: 'proof with no state', world: { proofs: [proofRow('t68', { parent: WAKE_PARENT, state: undefined })] }, message: open },
     { name: 'incomplete proof listing', world: { hidden: 1 },
-      message: 'the native terminal inventory is incomplete: hc ls did not confirm zero hidden finished records',
-      clears: 'the sweep can complete the terminal inventory check' },
+      message: 'the native terminal inventory is incomplete: hc ls did not confirm zero hidden finished records' },
   ];
   const steps = [
     { step: 'beforeLocal', state: 'live' },
     { step: 'beforeLocal', state: 'finished' },
     { step: 'retire', state: 'finished' },
   ];
-  for (const { name, world, message, clears } of rows) {
+  for (const { name, world, message } of rows) {
     for (const { step, state } of steps) {
       await t.test(`${name}, ${step} with a ${state} job`, async () => {
         const harness = proofHarness({ ...world, state });
-        await assert.rejects(harness[step](), { message, clears });
+        await assert.rejects(harness[step](), { message });
         assert.deepEqual(harness.trace.filter(([tool, verb]) => tool !== 'hc' || !['ls', 'read'].includes(verb)), []);
         assert.deepEqual(keptLines(harness.printed), []);
       });
