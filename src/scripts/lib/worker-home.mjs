@@ -179,6 +179,9 @@ async function publishPin(home, commit, store, pin) {
     const problem = reviewedHomeProblem(home, commit);
     if (problem) return problem;
     setWritable(staging, false);
+    // macOS renames only a folder that is itself writable, so the top one stays so until it is in place. A copy left
+    // that way by a preparation that stopped is refused as damaged.
+    chmodSync(staging, 0o700);
     try {
       mkdirSync(pin);
     } catch (error) {
@@ -187,6 +190,7 @@ async function publishPin(home, commit, store, pin) {
     }
     // A rename replaces an empty folder, so it can only take the one just made. Where it fails, that folder stays.
     renameSync(staging, pin);
+    chmodSync(pin, 0o500);
     return undefined;
   } catch {
     return 'pin-failed';

@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/worker-home.mjs",
-      "sha256": "2591e86801f491438c91496b9094dd5d0e49aea33ee32b43e8f7c8bfa0d7de74"
+      "sha256": "b87c3e687d502da859e6cf80d356c84cf4cb38f5df9320832185473ace9a8d8d"
     },
     {
       "path": "scripts/lib/worker-preparation.mjs",
