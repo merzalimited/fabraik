@@ -7469,7 +7469,7 @@ test('ANTI-REGRESSION: 514 sweep: a container also bound in a worktree the sweep
 
 // Oracle: the plan's claim R1.2. The checkpoint changes once `docker stop` has succeeded, so the job's own proof is false
 // while the Docker endpoint's stays true. The control passes before the change. The whole card lines are the plan's claim
-// R4.2. Recurring cost: four command runs and three in-process sweeps.
+// R4.2. Recurring cost: four command runs and five in-process sweeps.
 test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps leaves the container', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   for (const changeProofOnStop of [true, false]) {
     await t.test(changeProofOnStop ? 'the checkpoint changes after the stop' : 'control: an unchanged proof removes the container', async (t) => {
@@ -7622,6 +7622,44 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
     assert.equal(result.exitCode, 4, result.report);
     assert.deepEqual(s.unexpected, []);
   });
+  // Oracle: the plan's claim R4.2b. The first `ss` after the worktree's index read is the last Docker endpoint proof, made
+  // after the last recheck; the HEAD read that follows it shows that recheck had passed.
+  for (const [name, kind, place] of /** @type {Array<[string, string, (s: ProcessScenario) => string]>} */ ([
+    ['a temporary worktree is replaced during the Docker read just before its removal', 'temporary worktree',
+      (s) => temporaryWorktree(s, ['workflow-23-proof.Xy'])],
+    ["the job's own worktree in the temporary folder is replaced during the Docker read just before its removal", 'worktree', (s) => {
+      s.state.records.pop();
+      return temporaryWorktree(s, ['workflow-23-own.Xy'], { head: HEAD, branch: 'refs/heads/job/23' });
+    }],
+  ])) {
+    await t.test(name, async (t) => {
+      const s = processScenario(t);
+      homeClones(s, []);
+      derivedProof(s);
+      s.state.commits = { [TEMP_HEAD]: { inMain: reply(0) } };
+      const worktree = place(s);
+      const reads = (/** @type {string} */ command, from = 0) => s.calls.slice(from).some((call) => call.join(' ') === `git -C ${worktree} ${command}`);
+      let replacedAt = -1;
+      const run = (/** @type {string} */ command, /** @type {string[]} */ args, options = {}) => {
+        if (parse(command).name === 'ss' && replacedAt < 0 && reads('ls-files -v -z')) {
+          replacedAt = s.calls.length;
+          renameSync(worktree, join(s.root, 'aside-proof'));
+          placeFile(join(worktree, 'kept.txt'));
+        }
+        return s.command(command, args, options);
+      };
+      const result = await s.sweep(['--sweep'], { run });
+      assert.ok(replacedAt >= 0, result.report);
+      assert.ok(reads('rev-parse HEAD', replacedAt), result.report);
+      assert.ok(cardBlock(result.out, 23).includes(`retained ${kind} ${worktree}: it was replaced since it was recorded`), result.report);
+      assert.ok(existsSync(join(worktree, 'kept.txt')), result.report);
+      assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === worktree), [], result.report);
+      assert.equal(result.exitCode, 4, result.report);
+      assert.deepEqual(s.unexpected, []);
+      assert.deepEqual(sweepItems(result.out).filter((line) => line.startsWith('sweep #23 ')),
+        [`sweep #23 merged-pr: held: ${worktree}: it was replaced since it was recorded; clears when the next sweep records the current folder`], result.report);
+    });
+  }
 });
 
 // Oracle: the plan's claims R1.4 and R3.2, written here as literal lines. Recurring cost: in process, and two command runs.
@@ -8550,6 +8588,9 @@ test('ANTI-REGRESSION: sweep: a temporary entry of another repository, another u
       `retained temporary ${swapped}: it was replaced since it was recorded`,
       `retained temporary worktree ${swappedCheckout}: it was replaced since it was recorded`,
     ]) assert.equal(own.filter((entry) => entry === line).length, 1, `${line}\n${report}`);
+    // Existing behaviour: worktrees are met before entries, so the card names the replaced checkout.
+    assert.deepEqual(sweepItems(result.out).filter((line) => line.startsWith('sweep #23 ')),
+      [`sweep #23 merged-pr: held: ${swappedCheckout}: it was replaced since it was recorded; clears when the next sweep records the current folder`], report);
     assert.ok(swappedAt >= 0, report);
     assert.deepEqual(s.calls.slice(swappedAt).filter(([name, ...args]) => name === 'git' && args.includes(swappedCheckout)), [], report);
     const checkouts = [deep, lateCheckout, swappedCheckout];
@@ -8560,6 +8601,29 @@ test('ANTI-REGRESSION: sweep: a temporary entry of another repository, another u
     }
     assert.equal(result.exitCode, 4, report);
     assert.deepEqual(s.unexpected, []);
+  });
+  // Oracle: the plan's claim R4.2b of card #514.
+  await t.test('an entry replaced once the sweep has listed it, the only replaced target', async (t) => {
+    const s = scenario(t);
+    homeClones(s, []);
+    derivedProof(s);
+    const entry = temporaryFolder(s, 'workflow-23-swap.k');
+    let replacements = 0;
+    const run = runAfter(s, (name, args) => {
+      if (name !== 'gh' || args.slice(0, 3).join(' ') !== 'issue view 23' || replacements) return;
+      replacements += 1;
+      renameSync(entry, join(s.root, 'aside-swap'));
+      placeFile(join(entry, 'kept.txt'));
+    });
+    const result = await s.cleanup(['--sweep'], { run });
+    const report = JSON.stringify(result);
+    assert.equal(replacements, 1, report);
+    assert.ok(cardBlock(result.out, 23).includes(`retained temporary ${entry}: it was replaced since it was recorded`), report);
+    assert.ok(existsSync(join(entry, 'kept.txt')), report);
+    assert.equal(result.exitCode, 4, report);
+    assert.deepEqual(s.unexpected, []);
+    assert.deepEqual(sweepItems(result.out).filter((line) => line.startsWith('sweep #23 ')),
+      [`sweep #23 merged-pr: held: ${entry}: it was replaced since it was recorded; clears when the next sweep records the current folder`], report);
   });
   await t.test('an unreadable mount table', async (t) => {
     const s = scenario(t);
