@@ -5,12 +5,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { shortAlias } from './board-toolkit-copy.mjs';
 import { checkoutContext, homeJobWorktrees } from './checkout-context.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
+import { JOB_IDENTITY_ENV, SEAT_ROLE_ENV } from './runtimes.mjs';
 import { blockReason } from './unsafe-git.mjs';
 
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -232,3 +234,133 @@ test('short name: 704 branch work stays refused in the root checkout of a projec
   put(home, HOME_LIST, listing(['listed', alias]));
   refuses(home, listed, 'the listed clone');
 });
+
+test('704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage', (t) => {
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'homes', 'home'));
+  const placed = init(join(home, 'projects', 'placed'));
+  const unlisted = init(join(home, 'projects', 'unlisted'));
+  put(home, HOME_LIST, listing(['placed', 'projects/placed', true], ['uncloned', 'projects/uncloned']));
+  const vault = init(join(scratch, 'vault'));
+  put(vault, '.agents', 'a file, so no Fabraik file can stand below it');
+  put(scratch, HOME_LIST, '{'); // never read: the hook's checkout stands in homes/, not projects/
+  const unborn = join(home, 'private-wiki');
+  mkdirSync(unborn);
+  git(unborn, 'init', '-q', '-b', 'main');
+  const homeJob = join(scratch, 'home-job');
+  git(home, 'worktree', 'add', '-q', homeJob, '-b', 'job/1');
+  for (const command of FREED_WORK) {
+    assert.equal(judged(home, vault, command), '', `outside the Home: ${command}`);
+    assert.equal(judged(home, unlisted, command), '', `in the Home's projects/, on no list: ${command}`);
+    assert.equal(judged(home, unborn, command), '', `with no commit yet, inside the Home folder: ${command}`);
+    assert.equal(judged(homeJob, vault, command), '', `from the hook of the Home's linked worktree: ${command}`);
+    assert.equal(judged(placed, vault, command), '', `from the hook of a project in the Home's projects/: ${command}`);
+  }
+  assert.equal(judged(home, home, `git -C "${vault}" commit -m x`), '', 'reached from the Home root');
+  assert.match(judged(home, vault, `git -C "${home}" commit -m x`), ROOT_RULE, 'the Home root reached from it');
+  assert.equal(judged(home, vault, 'git commit --amend -m x'), '', 'a form that rewrites history');
+  assert.equal(judged(home, vault, 'git switch --discard-changes topic'), '', 'a form that discards changes');
+  assert.equal(judged(home, vault, 'git commit -m GIT_DIR=notes'), '', 'an assignment that is only the message');
+  assert.match(judged(home, vault, 'GIT_AUTHOR_NAME=x git commit -m x'), ROOT_RULE, 'a variable in front');
+  assert.match(judged(home, vault, 'env git commit -m x'), ROOT_RULE, 'the env wrapper in front');
+  assert.match(judged(home, vault, 'git commit --no-verify -m x'), /skips the pre-commit gates/);
+});
+
+test('704 a root checkout that cannot be shown to be unmanaged is refused with its cause on stderr', (t) => {
+  const mock = quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  const vault = init(join(scratch, 'vault'));
+  const causeOf = () => {
+    mock.resetCalls();
+    assert.match(judged(home, vault, 'git commit -m x'), ROOT_RULE);
+    return mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+  };
+  assert.match(causeOf(), /cannot tell whether Fabraik manages .*vault.* is no Home/);
+  put(home, HOME_LIST, '{');
+  assert.match(causeOf(), /cannot tell whether Fabraik manages .*vault.*home-projects\.json: the list is not JSON/);
+  put(home, HOME_LIST, listing());
+  mkdirSync(join(scratch, 'link-target'));
+  symlinkSync(join(scratch, 'link-target'), join(vault, '.agents'), 'junction');
+  assert.match(causeOf(), /cannot tell whether Fabraik manages .*vault.*\.agents is a link/);
+});
+
+// Puts first on PATH a stand-in for a Git older than 2.45: it rejects --no-lazy-fetch as such a Git does, drops
+// GIT_NO_LAZY_FETCH, which such a Git ignores, and runs the real Git. home-release.test.mjs keeps its own copy, because
+// the test files share no helper module.
+const useOlderGit = (t, folder) => {
+  const path = process.env.PATH ?? '';
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'git'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do',
+    '  if [ "$arg" = --no-lazy-fetch ]; then echo "unknown option: --no-lazy-fetch" >&2; exit 129; fi',
+    'done',
+    'unset GIT_NO_LAZY_FETCH',
+    `PATH='${path.replaceAll("'", "'\\''")}'`,
+    'export PATH',
+    'exec git "$@"',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  t.after(() => { process.env.PATH = path; });
+  process.env.PATH = `${folder}${delimiter}${path}`;
+};
+
+test('704 a Git too old to refuse a lazy fetch keeps the refusal, names the option and starts no transport', {
+  skip: process.platform === 'win32' && 'the stand-in Git is a shell script',
+}, (t) => {
+  const mock = quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  put(home, HOME_LIST, listing());
+  const partial = partialClone(scratch);
+  const started = join(scratch, 'transport-started');
+  put(scratch, 'upload.sh', `: > '${started}'\nexit 1\n`);
+  git(partial, 'config', 'remote.origin.uploadpack', `sh '${join(scratch, 'upload.sh')}'`);
+  assert.throws(() => git(partial, 'ls-tree', 'HEAD'));
+  assert.ok(existsSync(started), 'the plant is live: a read that may fetch starts the transport');
+  rmSync(started);
+  useOlderGit(t, join(scratch, 'older-git'));
+  refuses(home, partial, 'a partial clone read by an older Git', ['git commit -m x']);
+  assert.match(mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /cannot tell whether Fabraik manages .*--no-lazy-fetch/);
+  assert.ok(!existsSync(started), 'no transport started');
+});
+
+// Each hook must judge by the root it runs for: only that root's list names the listed repository, and neither carries a
+// Fabraik file. The hook runs as its runtime runs it, from a disposable Home holding the modules under test.
+// Recurring cost: one disposable copy of scripts/lib and two short hook starts per runtime, no network.
+const TREE = fileURLToPath(new URL('../..', import.meta.url));
+const exitsRefused = (run) => run.status === 2;
+const HOOKS = {
+  Claude: { hook: '.claude/hooks/block-unsafe-git.mjs', payload: (cwd, command) => ({ cwd, tool_input: { command } }), refused: exitsRefused },
+  Codex: { hook: '.codex/hooks/block-unsafe-git.mjs', payload: (cwd, cmd) => ({ cwd, tool_input: { cmd } }), refused: exitsRefused },
+  Antigravity: {
+    hook: 'scripts/antigravity-guard.mjs',
+    payload: (cwd, CommandLine) => ({ cwd, toolCall: { name: 'run_command', args: { CommandLine } } }),
+    refused: (run) => run.status === 0 && JSON.parse(run.stdout).decision === 'deny',
+  },
+};
+for (const [runtime, { hook, payload, refused }] of Object.entries(HOOKS)) {
+  test(`704 the ${runtime} hook frees a commit in a repository its own root does not list and refuses it in one it lists`, {
+    skip: !existsSync(join(TREE, hook)) && `this tree holds no ${runtime} hook`,
+  }, (t) => {
+    const scratch = scratchFolder(t);
+    const home = init(join(scratch, 'home'));
+    const listed = init(join(scratch, 'listed'));
+    const unlisted = init(join(scratch, 'unlisted'));
+    put(home, HOME_LIST, listing(['listed', listed]));
+    cpSync(join(TREE, 'scripts', 'lib'), join(home, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+    put(home, 'scripts/lib/board-config.mjs', "export const TRACKER = 'github';\n");
+    mkdirSync(dirname(join(home, hook)), { recursive: true });
+    copyFileSync(join(TREE, hook), join(home, hook));
+    // No mark of the session that runs the suite reaches the hook.
+    const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
+    for (const name of [...JOB_IDENTITY_ENV, SEAT_ROLE_ENV, 'CLAUDE_CODE_ENTRYPOINT']) delete env[name];
+    const commitIn = (cwd) => spawnSync(process.execPath, [join(home, hook)], { cwd, env, input: JSON.stringify(payload(cwd, 'git commit -m x')), encoding: 'utf8' });
+    const freed = commitIn(unlisted);
+    assert.deepEqual([freed.status, freed.stdout, freed.stderr], [0, '', '']);
+    const held = commitIn(listed);
+    assert.ok(refused(held), `${held.status} ${held.stdout} ${held.stderr}`);
+    assert.match(held.stdout + held.stderr, ROOT_RULE);
+  });
+}
