@@ -172,6 +172,7 @@ const MENU_OTHER_VERSION = "The saved decision card is not the version the job a
 const MENU_VERSION_UNREAD = "The job could not read the version it asked about";
 const MENU_VERSION_MALFORMED = "its recorded version is malformed";
 const MENU_UNNAMED_VERSION = "The saved decision card does not name its version";
+const MENU_INCOMPLETE = "The saved decision card is incomplete";
 const MENU_NO_VERSION = "The job recorded no version with this question";
 const MENU_NO_PROOF = "No proof is shown for the version the job asked about";
 // The inbox's control beside a deliver menu that offers no yes, or a marker question whose card is not shown or lacks
@@ -555,9 +556,16 @@ const isVersion = (value) => isText(value?.head) && VERSION_HEAD.test(value.head
   && isText(value.identity) && VERSION_IDENTITY.test(value.identity);
 // Whether `merge` carries the proof of one version, its head and its saved files' identity.
 const isComplete = (merge) => merge?.missing === undefined && isVersion(merge);
-// Whether a menu's job asked about the version `merge` shows: its head and its saved files' identities, both well formed.
-const askedAbout = (merge, menu) => isComplete(merge) && isVersion(menu.version)
-  && merge.head === menu.version.head && merge.identity === menu.version.identity;
+// Whether `merge` holds a decision card with text in it.
+const hasCard = (merge) => isText(merge.decisionCard) && merge.decisionCard.trim() !== "";
+// Whether `merge` holds readable proof: that card, and its screenshots or the statement that nothing visual changed.
+const hasProof = (merge) => hasCard(merge) && (merge.visual === "none"
+  || (Array.isArray(merge.screenshots) && merge.screenshots.length > 0 && merge.screenshots.every(isText)));
+// Whether the version `menu` records is the one `merge` carries.
+const sameVersion = (merge, menu) => merge.head === menu.version.head && merge.identity === menu.version.identity;
+// Whether a menu's job asked about the version `merge` shows, its head and its saved files' identities both well formed,
+// and `merge` holds its readable proof.
+const askedAbout = (merge, menu) => isComplete(merge) && isVersion(menu.version) && sameVersion(merge, menu) && hasProof(merge);
 // Why the version a menu's job asked about cannot be used, or undefined where it can or none was recorded. The panel reads
 // the saved queue without its reader's decoder, so it judges a saved version itself.
 const versionCause = (menu) => {
@@ -572,7 +580,8 @@ const versionFault = (merge, menu) => {
   if (cause !== undefined) return `${MENU_VERSION_UNREAD}: ${cause}`;
   if (menu.version === undefined || merge === undefined) return undefined;
   if (!isComplete(merge)) return MENU_UNNAMED_VERSION;
-  return askedAbout(merge, menu) ? undefined : MENU_OTHER_VERSION;
+  if (!sameVersion(merge, menu)) return MENU_OTHER_VERSION;
+  return hasProof(merge) ? undefined : MENU_INCOMPLETE;
 };
 // Whether `item` is a question of a job about its card's merge: its marker, deliver or approval question.
 const asksAboutMerge = (item) => showsMerge(item) || APPROVAL_CHOICES.some((label) => asksJob(item, label));
@@ -2370,7 +2379,7 @@ export default class Queue extends View {
     this.menusReading = true;
     this.menusReadKey = menuReadKey(inbox, reports);
     const began = Date.now();
-    // Whether a review question starts a read: not one whose exact version the loaded queue already holds.
+    // Whether a review question starts a read: not one whose exact version the loaded queue already holds with its proof.
     const needsRead = (item) => showsMerge(item) && item.answerable === true && !this.answeredAsk(item)
       && !this.askReads.has(item.askId) && !askedAbout(mergeOf(this.cachedItems(), item), item);
     cx.spawn(async (cx) => {
@@ -4322,13 +4331,13 @@ export default class Queue extends View {
   releaseOff(item, merge, t) {
     const line = (text) => mutedLine(t, text).text_size(11);
     if (!isComplete(merge)) return line(`Release needs the saved proof of this version: ${merge.missing?.fact ?? "the saved queue does not name it"}`);
-    if (!isText(merge.decisionCard) || merge.decisionCard.trim() === "") return line("Release needs the saved proof of this version: its decision card is empty");
+    if (!hasCard(merge)) return line("Release needs the saved proof of this version: its decision card is empty");
     // An In review merge's own `version` is its card's, so only a question's is judged.
     if (item.category === "menu") {
       const cause = versionCause(item);
       if (cause !== undefined) return line(`The version this question asks about was not read: ${cause}`);
       if (item.version !== undefined && !askedAbout(merge, item)) {
-        return item.version.head === merge.head ? line(MENU_OTHER_VERSION)
+        return item.version.head === merge.head ? line(versionFault(merge, item))
           : commitLine(t, [["The saved proof is commit ", merge.head], [" The job asked about ", item.version.head]]);
       }
     }

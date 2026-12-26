@@ -2872,7 +2872,8 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
   }
   const where = isString(ask.repository) ? { repository: ask.repository }
     : { repositoryUnread: redact(ask.repositoryUnread) === ask.repositoryUnread ? ask.repositoryUnread : CAUSE_WITHHELD };
-  const { version } = ask;
+  // A present unread cause decides alone: where it is not text, a version beside it is not believed.
+  const version = ask.versionUnread === undefined ? ask.version : null;
   const asked = isString(ask.versionUnread) ? { versionUnread: ask.versionUnread }
     : version === undefined ? {}
       : isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }
