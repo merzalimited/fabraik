@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "ba13b9b78f7ad591c304d57ced144d578f3c7e660da60bf2bca416dccb40de76"
+      "sha256": "8d03dd2ac0e142ada673f8a12301cd2f775e59677760cf30dbdd6ab9efbf12d6"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
@@ -1661,7 +1661,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "428826fbb40da669b48d8e44fd93c8c92fe2444eac830060691df80cf2097885"
+      "sha256": "b4475cefed2797e5e562049ee62c7e6ca5e9160b8b098b0ecd314a5d6050b50d"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
@@ -1669,7 +1669,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "fd3ac9ae6e2c69c260a99dce8c0e33121419c897f034778022dabcf014c6262f"
+      "sha256": "1eda7d47536d9a1176634a4d07bca018fd40ae68304928fcc216e9ffb719a541"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
@@ -1701,7 +1701,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "ed33d2c297f3a3a0fd65fdd6ee1130317e31a2d3c518fd5e51da025236a8efc2"
+      "sha256": "fdf987b1d29ed5b0cf356b995d3c696995232052c86b0cb7d9d87d972e0353d2"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

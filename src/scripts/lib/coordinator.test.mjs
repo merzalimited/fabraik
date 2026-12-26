@@ -3063,10 +3063,10 @@ test('cap lock: two coordinator starts at a cap of one launch one job and refuse
   const cardOf = (fixture) => fixture.runs().at(-1).find((arg, index, args) => args[index - 1] === '--label' && arg.startsWith('fabraik.card=')).slice('fabraik.card='.length);
   const rootA = workflowRepository(t);
   const first = jobFixture({ root: rootA, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, rootA)], pages: READY_BOARD(),
-    onLaunch: () => first.addJob('t10', cardOf(first), 'env', null, { 'fabraik.origin': 'example/fabraik' }) });
+    onLaunch: () => first.addJob('t10', cardOf(first), 'env', null) });
   const rootB = workflowRepository(t);
   const second = jobFixture({ root: rootB, spaces: [space('spproject2', 'fabraik2', [['tb1', '1']], null, rootB)], pages: READY_BOARD(),
-    onLaunch: () => second.addJob('t20', cardOf(second), 'env', null, { 'fabraik.space': 'spproject2', 'fabraik.origin': 'example/fabraik' }) });
+    onLaunch: () => second.addJob('t20', cardOf(second), 'env', null, { 'fabraik.space': 'spproject2' }) });
   second.coordinatorAddresses = ['t1'];
   second.details.t1 = { ...liveRecord({ foregroundPid: 101 }), address: 't1', cwd: rootB };
   delete second.details.t0;

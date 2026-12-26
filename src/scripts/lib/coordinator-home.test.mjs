@@ -163,8 +163,6 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
     const launched = run.slice(run.indexOf('--json') + 2);
     assert.deepEqual(launched.filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), [`PRE_APPROVED_RUN_REPO=${id}`], `${name}: ${launched.join(' ')}`);
     assert.deepEqual(labels.filter((label) => label.startsWith('fabraik.repository=')), [`fabraik.repository=${id}`], `${name}: ${labels.join(' ')}`);
-    // new behaviour: card #514. Oracle: the plan's claim R8.1, a home's launch carries no fabraik.origin. No further start.
-    assert.ok(!labels.some((label) => label.startsWith('fabraik.origin=')), `${name}: ${labels.join(' ')}`);
     bound.push(id);
   }
   assert.notEqual(bound[0], bound[1], 'each project binds its own repository id');
@@ -1493,40 +1491,49 @@ function secondProjectMerge(t) {
 
 // new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
 // list's clone of that ID, its rule that the clone's live origin must be that entry's repository by name and ID, and its Rule
-// table. Each of the last two rows breaks one half of that identity while the enrolled name still has the matching merge.
-// Oracle of the letter case row: the plan's claim R3.3. Oracle of the relative folder row: the plan's claim R8.2, a record
-// folder that is not absolute is unverified, even where this process stands in a clone holding the matching merge. In process over
-// second's real Git.
+// table. Each of the two rows before the last breaks one half of that identity while the enrolled name still has the matching
+// merge. Oracle of the letter case row: the plan's claim R3.3. Oracle of the relative folder row: the plan's claim R8.2, a record
+// folder that is not absolute is unverified, even where this process stands in a clone holding the matching merge. Oracle of the
+// last row: the plan's claim R9.1, a record with the repository's ID frees with neither branch nor checkout. Recurring cost: one
+// start in process over second's real Git for each row.
 test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { second, head, checkout, start } = secondProjectMerge(t);
   const reasonless = (outcome) => ({ ...outcome,
     lines: outcome.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) });
   const outcomes = { 'on the merged commit': reasonless(await start()) };
+  const url = pinGit(second, 'config', '--get', 'remote.origin.url');
   const folder = process.cwd();
   process.chdir(second);
   try {
-    outcomes['its record names its folder relatively'] = reasonless(await start(undefined, undefined, { label: { 'fabraik.origin': `${ENROLLED_OWNER}/second` }, cwd: '.' }));
+    outcomes['its record names its folder relatively'] = reasonless(await start(undefined, undefined, { label: {}, cwd: '.' }));
   } finally {
     process.chdir(folder);
   }
   const spelled = `${ENROLLED_OWNER}/Second`;
-  outcomes["its origin and entry differ from GitHub's name only in letter case"] = reasonless(await start({ id: 'R_second', nameWithOwner: spelled }, spelled));
+  pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/SECOND.git`);
+  outcomes["its origin, entry and GitHub's name differ only in letter case"] = reasonless(await start({ id: 'R_second', nameWithOwner: spelled }, spelled));
+  pinGit(second, 'remote', 'set-url', 'origin', url);
   pinGit(checkout, 'checkout', '--quiet', '--detach', pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work'));
   outcomes['on another commit'] = reasonless(await start());
   pinGit(checkout, 'checkout', '--quiet', '--detach', head);
   outcomes['its origin has another ID'] = reasonless(await start({ id: 'R_other', nameWithOwner: `${ENROLLED_OWNER}/second` }));
   pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other.git`);
   outcomes['its origin names another repository'] = reasonless(await start({ id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/other` }));
+  pinGit(second, 'remote', 'set-url', 'origin', url);
+  pinGit(second, 'worktree', 'remove', checkout);
+  pinGit(second, 'branch', '-D', 'job/21');
+  outcomes['its branch and checkout both gone'] = reasonless(await start());
   const kept = { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.',
     'Card 21 keeps its place: its merge could not be verified: <reason>.'] };
   assert.deepEqual(outcomes, {
     'on the merged commit': { code: 0, launches: 1, lines: [] },
     'its record names its folder relatively': kept,
-    "its origin and entry differ from GitHub's name only in letter case": { code: 0, launches: 1, lines: [] },
+    "its origin, entry and GitHub's name differ only in letter case": { code: 0, launches: 1, lines: [] },
     'on another commit': kept,
     'its origin has another ID': kept,
     'its origin names another repository': kept,
+    'its branch and checkout both gone': { code: 0, launches: 1, lines: [] },
   });
 });
 
