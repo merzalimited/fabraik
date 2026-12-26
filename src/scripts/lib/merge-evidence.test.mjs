@@ -907,6 +907,65 @@ test("ANTI-REGRESSION: an owner's deferral approval counts only for the pull req
   await row('a pull request other than the pinned one', { merge: true, nodes: (head) => [carryNode({ number: 13, url: other, head, events: [forced(world.sha.A)] })] }, /./);
 });
 
+// new behaviour: card #702. Oracle: the card's second acceptance criterion, that a malformed status at HEAD does not mask a
+// valid carried approval, within the boundary of loosening L57 (.agents/guard-loosenings/review-holds.md): the identical
+// change, the same pull request and the same count and review fingerprint. Any other unreadable status still stops at HEAD.
+test('ANTI-REGRESSION: a malformed deferral status at HEAD never masks a carried approval and is named where none covers the work', (t) => {
+  const world = carryWorld(t);
+  const requests = [];
+  const other = 'https://github.com/example/project/pull/13';
+  const runUrl = 'https://github.com/example/project/actions/runs/123';
+  const malformed = approvalAt(CARRY_URL, 'Owner approved 1 deferred findings at review x');
+  const nullUrlGaps = approvalAt(null, `Owner accepted disclosed testing gaps at review ${'0'.repeat(64)}`);
+  const line = (head, what = 'description') => `the fabraik/owner-deferral status of ${world.sha[head]} has a malformed ${what}`;
+  const merge = carryVerdicts(world, 'R1', 'A')['before merge'];
+  const editedPublished = () => {
+    const reply = JSON.parse(merge.published());
+    reply.data.repository.pullRequest.body = edit(reply.data.repository.pullRequest.body, 'rounds=1', 'rounds=2');
+    return JSON.stringify(reply);
+  };
+
+  // Each row: its label, what differs from head R1 with a malformed description, the approval at A carried through one force
+  // push and the ordinary verdict, the held reasons or thrown message, and the gh reads where the row fixes them.
+  const rows = /** @type {[string, { head?: string, atHead?: object[], earlier?: object, events?: object[], graphql?: string, verdict?: object }, string[] | string, string[]?][]} */ ([
+    ['malformed description', {}, [], ['status R1', 'timeline', 'status A']],
+    ['malformed description, before merge', { verdict: merge }, []],
+    ['a URL that is a number', { atHead: [{ ...approvalAt(), target_url: 12 }] }, []],
+    ['an Actions run URL', { atHead: [approvalAt(runUrl)] }, []],
+    ['testing gaps with a null URL', { atHead: [nullUrlGaps] }, []],
+    ['malformed description, no force push', { events: [] }, line('R1')],
+    ['an Actions run URL, no force push', { atHead: [approvalAt(runUrl)], events: [] }, line('R1', 'URL')],
+    ['malformed description, a different change', { head: 'CODE' }, line('CODE')],
+    ['malformed description, an earlier approval naming another pull request',
+      { earlier: approvalAt(other), events: [forced(world.sha.A, 'SUCCESS', other)] }, line('R1')],
+    ['malformed description, an earlier approval of another review',
+      { earlier: approvalAt(CARRY_URL, approvalOf(1, REVIEW_OF(deferredSection(1, [OTHER_FINDING])))) }, line('R1')],
+    ['malformed description, a published body of another review', { verdict: { ...merge, published: editedPublished } }, line('R1')],
+    ['malformed description, an unreadable force-push reply', { graphql: 'not JSON' },
+      `${line('R1')}; no earlier approval could be read: the open pull requests of job/7 are unreadable`],
+    ['two deferral entries at HEAD', { atHead: [malformed, approvalAt()] },
+      `the commit status of ${world.sha.R1} holds more than one fabraik/owner-deferral entry`, ['status R1']],
+    ['a deferral entry in an unknown state at HEAD', { atHead: [{ ...approvalAt(), state: 'unknown' }] },
+      `the commit status of ${world.sha.R1} is unreadable`, ['status R1']],
+    ['an approval at HEAD naming another pull request', { atHead: [approvalAt(other)] }, ['check']],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [label, { head = 'R1', atHead = [malformed], earlier = approvalAt(), events = [forced(world.sha.A)], graphql, verdict }, outcome, reads] of rows) {
+    let held;
+    try {
+      held = carryJudge(world, { head, main: 'M1', statuses: { A: [earlier], [head]: atHead },
+        graphql: graphql ?? carryReply([carryNode({ head: world.sha[head], events })]),
+        verdict: verdict ?? carryVerdicts(world, head, 'A').ordinary, requests });
+    } catch (error) {
+      held = /** @type {Error} */ (error).message;
+    }
+    actual[label] = reads ? { held, requests: [...requests] } : held;
+    expected[label] = reads ? { held: outcome, requests: reads } : outcome;
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // Card #486, acceptance criteria 1 to 3. Oracle: the plan's fixed encoding, where the fingerprint is the SHA-256 of the
 // write-up's disclosed Failed and Untested lines, raw and in body order, a `none` value and an `Untested: run-before-merge`
 // line left out and a blank value kept, joined by line feeds with the Review suffix. Each expected digest is written out
