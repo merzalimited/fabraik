@@ -194,8 +194,8 @@ export function recordingReader(record, replies) {
   ].join('\n');
 }
 
-// The panel (.agents/herdr/fabraik-queue/main.js) imports modules only Herdr's host provides. The test loads its text
-// with the three host imports replaced by one line that takes the same names from a stub on `globalThis`, so the
+// The panel (.agents/herdr/fabraik-queue/main.js) imports modules only Herdr's host provides. The test compiles its text
+// with the three host imports replaced by one line that takes the same names from a stub passed in, so the
 // panel's own render() and click handlers run. The stub kit follows the kit's own types (gpui-kit.d.ts): its elements
 // record their children, calls, click and key handlers, and a table row, head or cell its one-based `index`; a switch
 // records its `checked` and `on_change` as calls; `InputState` holds a value the test types; `cx` records the focus
@@ -204,7 +204,20 @@ export function recordingReader(record, replies) {
 // a disabled button ignores a click.
 const PANEL = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/main.js', import.meta.url));
 const HOST_IMPORT = /^import \{ ([^}]*) \} from "(gpui-kit|gpui-base|herdr)";\n/gm;
-let panelLoads = 0;
+
+// Each distinct panel source compiles once and runs anew per host: Node never frees an imported module, so importing a
+// copy per host would fill the heap.
+const programs = new Map();
+function panelProgram(source, imports) {
+  if (!programs.has(source)) {
+    const names = imports.map((found) => found[1]).join(', ').replaceAll(' as ', ': ');
+    const exported = /^export default class Queue /m;
+    assert.ok(exported.test(source), 'the panel exports the class Queue as its default');
+    const body = source.replace(HOST_IMPORT, '').replace(exported, 'class Queue ');
+    programs.set(source, new Function('stub', `'use strict';\nconst { ${names} } = stub;\n${body}\nreturn Queue;`));
+  }
+  return programs.get(source);
+}
 
 export function element(kind, elementId, fields) {
   const record = { kind, elementId, kids: [], click: null, keyDown: null, linkClick: null, calls: [], ...fields };
@@ -284,7 +297,6 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   const source = readFileSync(PANEL, 'utf8');
   const imports = [...source.matchAll(HOST_IMPORT)];
   assert.deepEqual(imports.map((found) => found[2]), ['gpui-kit', 'gpui-base', 'herdr'], 'the panel imports the three host modules once each');
-  const key = `fabraikQueuePanelStub${(panelLoads += 1)}`;
   const calls = [];
   const runs = [];
   const timers = [];
@@ -303,7 +315,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   /** @type {{ watcher?: boolean } | null} */
   let starting = null;
   let host;
-  globalThis[key] = {
+  const Queue = panelProgram(source, imports)({
     View: class {},
     // The kit's Select holds its Popup, which draws its trigger and, once given one, its content.
     Select: { new: (id) => element('select', id) },
@@ -411,16 +423,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
       if (host.cacheGate) await host.cacheGate;
       return text;
     },
-  };
-  let mod;
-  try {
-    const names = imports.map((found) => found[1]).join(', ').replaceAll(' as ', ': ');
-    let first = true;
-    const loaded = source.replace(HOST_IMPORT, () => { const line = first ? `const { ${names} } = globalThis.${key};\n` : ''; first = false; return line; });
-    mod = await import(`data:text/javascript,${encodeURIComponent(loaded)}`);
-  } finally {
-    delete globalThis[key];
-  }
+  });
   const pending = [];
   const cx = {
     spawn: (run) => {
@@ -452,7 +455,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     bind_keys: (list) => { bindings.push(...list); return list.length; },
     read_from_clipboard: () => { host.clipboardReads += 1; return host.clipboard; },
   };
-  let panel = new mod.default();
+  let panel = new Queue();
   if (!lifecycle) panel.init({}, { ...cx, spawn() {} });
   // What the tasks a handler started are still doing, from the handler's own start.
   const settled = (before) => Promise.all(pending.slice(before));
@@ -517,7 +520,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     task,
     started: () => task((recording) => panel.init({}, recording)),
     reopen: () => {
-      panel = new mod.default();
+      panel = new Queue();
       host.panel = panel;
       return host.started();
     },

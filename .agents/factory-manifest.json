@@ -1469,7 +1469,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "dcfa4c9a662c1f202cdf98e886f332cd3ff2066b7dad1c9f1b9103b4b30c8645"
+      "sha256": "7688ce2b363e32f6e190f4c0dd523d8d237804a896572d3d1cc46863a037730b"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
