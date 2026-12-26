@@ -3067,7 +3067,9 @@ const markerAsk = (n = 1) => waitingMenu(n, { questions: [MARKER_QUESTION] });
 // Card #414, claim 8.6: these screenshots are stored copies, the only paths drawn.
 const reviewMerge = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, title: 'Release the marker panel', decisionCard: 'Ship the marker panel.',
   visual: undefined, screenshots: [storedShot('f'), storedShot('a')], ...fields });
-const earlierMerge = () => reviewMerge({ title: 'The earlier read', decisionCard: 'The earlier card.', screenshots: [storedShot('e')] });
+const NEWER_VERSION = { head: '3'.repeat(40), identity: '4'.repeat(40) };
+// An earlier card is of another version than any ask here names, so the question beside it still starts its own read.
+const earlierMerge = () => reviewMerge({ ...NEWER_VERSION, title: 'The earlier read', decisionCard: 'The earlier card.', screenshots: [storedShot('e')] });
 const blockedAgents = (count) => Array.from({ length: count }, (_, n) => herdrAgent(`t${n + 1}`, 'blocked', n + 1));
 const namesOf = (host, ask) => itemButtons(cardOf(host.render(), ask.key), ask.key).map(controlName).sort();
 const imagePaths = (card) => nodesOf(card, 'image').map((node) => node.path);
@@ -4203,7 +4205,6 @@ const REQUEST_CHANGES = 'Request changes';
 const NOTE_LABEL = 'Note for the job';
 const OLD_READER_LINE = "This project's queue reader predates releasing from Decisions. Use Show me first on the Board.";
 const JOB_TERMINALS = [{ address: 't1', report: { state: 'blocked' } }];
-const NEWER_VERSION = { head: '3'.repeat(40), identity: '4'.repeat(40) };
 const markedMerge = (fields) => queueItem('merge', 5, { ...DELIVER_VERSION, column: 'In review', ...fields });
 // Versions the `proof` and `show-first` commands refuse.
 const UNNAMED_VERSIONS = [
@@ -4262,24 +4263,30 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
     { why: 'a question beside a merge missing its proof', merge: missing(), question: jobMarker(),
       words: 'Release needs the saved proof of this version: screenshot unreadable' },
     { why: 'a question of another version', merge: markedMerge(), question: otherVersion,
-      words: 'The proof shown is commit 1111111. The job asked about 7777777.' },
+      words: 'The saved proof is commit 1111111. The job asked about 7777777.' },
     { why: 'a question whose version was not read', merge: markedMerge(), question: unreadVersion,
       words: 'The version this question asks about was not read: the job mark is unreadable' },
+    // card #616, claim P1 (new behaviour): a recorded null is a malformed version, not an absent one.
+    { why: 'a question whose recorded version is null', merge: markedMerge(), question: jobMarker({ version: null }),
+      words: 'The version this question asks about was not read: its recorded version is malformed' },
     { why: 'a merge from an older reader', merge: markedMerge(), board: {}, words: OLD_READER_LINE },
     { why: 'a question from an older reader', merge: markedMerge(), question: jobMarker(), board: {}, words: OLD_READER_LINE },
     // card #414, claim K2 (new behaviour): a complete merge whose decision card is blank shows nothing to release.
     { why: 'a complete merge with a blank decision card', merge: markedMerge({ decisionCard: '   ' }),
       words: 'Release needs the saved proof of this version: its decision card is empty' },
   ];
+  const refused = [];
   for (const { why, merge, question, board, words } of rows) {
     const host = await openedAt(releaseCache([merge, ...(question ? [question] : [])], board), question?.key ?? merge.key);
     const tree = host.render();
-    assert.deepEqual(pressableNamed(tree, APPROVE), [], `${why}: no release can be pressed`);
-    if (words !== undefined) assert.ok(flatText(paneOf(tree)).includes(words), `${why}: it says ${words}: ${flatText(paneOf(tree))}`);
+    const pressable = pressableNamed(tree, APPROVE).length;
+    const said = flatText(paneOf(tree)).includes(words);
+    const unread = strings(tree).filter((line) => line.includes('cannot be read'));
     const before = ran(host).length;
     for (const button of drawnNamed(tree, APPROVE)) await host.click(button);
-    assert.deepEqual(ran(host).slice(before), [], `${why}: nothing runs`);
+    refused.push({ why, pressable, said, unread, ran: ran(host).slice(before) });
   }
+  assert.deepEqual(refused, rows.map(({ why }) => ({ why, pressable: 0, said: true, unread: [], ran: [] })));
 
   // Card #414, final review repair F4 (new behaviour): a version is whole only as the command takes it, so any other
   // turns the release off and a put-aside keeps no fence of it.
@@ -4295,6 +4302,183 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
       fences: Object.values(host.sharedState[HANDLED_STORE] ?? {}).map((record) => record.fence ?? null) });
   }
   assert.deepEqual(observed, UNNAMED_VERSIONS.map(({ why }) => ({ why, pressable: 0, said: true, ran: [], fences: [null] })));
+});
+
+test("a marker question asked with others about another version than the saved card keeps that saved card's version as its Put aside fence", async () => {
+  const grouped = jobMarker({ version: NEWER_VERSION, questions: [MARKER_QUESTION, COLOUR_QUESTION] });
+  const host = await openedAt(releaseCache([markedMerge(), grouped]), grouped.key);
+  await host.click(named(host.render(), 'Put aside'));
+  assert.deepEqual(Object.values(host.sharedState[HANDLED_STORE] ?? {}).map(({ fence }) => ({ head: fence?.head, identity: fence?.identity })),
+    [{ head: DELIVER_VERSION.head, identity: DELIVER_VERSION.identity }]);
+});
+
+// Card #616: a review question draws its card's merge only at the version it asked about. The expected lines, controls and
+// commands are written by hand from the card's acceptance criteria and the approved plan's Behaviour section.
+const NOT_ASKED_VERSION = 'The saved decision card is not the version the job asked about';
+const MALFORMED_VERSION = 'The job could not read the version it asked about: its recorded version is malformed';
+const MISSING_LINE = 'Proof missing: No screenshot. Add one.';
+const NO_ASKED_PROOF = 'No proof is shown for the version the job asked about';
+const NO_RECORDED_VERSION = 'The job recorded no version with this question';
+const MISSING_PROOF = { fact: 'No screenshot', next: 'Add one.' };
+// Every line that says why a card is or is not shown under a question, in the old words too.
+const CARD_CAUSES = ['The job could not read the version it asked about', 'The saved decision card', 'The decision card shown',
+  'Proof missing', 'Decision card not read', 'No decision card is shown'];
+const causesIn = (node) => strings(node).filter((line) => CARD_CAUSES.some((start) => line.startsWith(start)));
+const unreadIn = (tree) => strings(tree).filter((line) => line.includes('cannot be read'));
+const unrecordedIn = (node) => strings(node).filter((line) => line === NO_RECORDED_VERSION).length;
+
+// new behaviour (card #616, claim P1): neither view draws a decision card, screenshot or proof of another or unknown version.
+test("ANTI-REGRESSION: the Inbox and Decisions draw a review question's decision card and screenshots only where the saved card is exactly the version it asked about, and say why elsewhere", async () => {
+  const unnamed = () => reviewMerge({ head: undefined, identity: undefined });
+  const missing = () => reviewMerge({ head: undefined, identity: undefined, missing: MISSING_PROOF });
+  const rows = [
+    { why: 'the exact version', fields: {} },
+    { why: 'no recorded version', fields: { version: undefined }, only: 'marker' },
+    // A deliver question shows the card it cannot match, says why it offers no yes and keeps its read controls.
+    { why: 'no recorded version', fields: { version: undefined }, only: 'deliver', unrecorded: true },
+    { why: 'another head', fields: { version: { ...DELIVER_VERSION, head: NEWER_VERSION.head } }, cause: NOT_ASKED_VERSION },
+    { why: 'another identity', fields: { version: { ...DELIVER_VERSION, identity: NEWER_VERSION.identity } }, cause: NOT_ASKED_VERSION },
+    { why: 'a version not read', fields: { version: undefined, versionUnread: 'the job mark is unreadable' },
+      cause: 'The job could not read the version it asked about: the job mark is unreadable' },
+    { why: 'a null version', fields: { version: null }, cause: MALFORMED_VERSION },
+    { why: 'an empty version', fields: { version: {} }, cause: MALFORMED_VERSION },
+    { why: 'a short head', fields: { version: { ...DELIVER_VERSION, head: '1'.repeat(39) } }, cause: MALFORMED_VERSION },
+    { why: 'identity legacy', fields: { version: { ...DELIVER_VERSION, identity: 'legacy' } }, cause: MALFORMED_VERSION },
+    { why: 'an empty version beside a card naming none', fields: { version: {} }, merge: unnamed, cause: MALFORMED_VERSION },
+    { why: 'a card naming no version', fields: {}, merge: unnamed, cause: 'The saved decision card does not name its version' },
+    { why: 'a card missing its proof', fields: {}, merge: missing, missing: true },
+    { why: 'a null version beside a card missing its proof', fields: { version: null }, merge: missing, missing: true },
+  ];
+  const kinds = [
+    { kind: 'deliver', asked: (fields) => deliverAsk(1, fields), shown: ['No, put aside', sendName(5), 'Yes, deliver'],
+      held: ['No, put aside', READ_IN_DECISIONS, 'Retry'] },
+    { kind: 'marker', asked: (fields) => jobMarker(fields), shown: ['I removed the marker', 'Park the card', sendName(5)],
+      held: ['I removed the marker', 'Park the card', READ_IN_DECISIONS, 'Retry', sendName(5)] },
+  ];
+  const observed = [];
+  const expected = [];
+  for (const { kind, asked, shown, held } of kinds) {
+    for (const { why, fields, merge = reviewMerge, cause, missing: unproved, only = kind, unrecorded = false } of rows) {
+      if (only !== kind) continue;
+      const row = `${kind}, ${why}`;
+      const ask = asked(fields);
+      const inbox = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }), cache: panelCache([merge()]) });
+      const drawn = inbox.render();
+      const inboxUnread = unreadIn(drawn);
+      /** @type {object} */
+      let inboxSaw = { unread: inboxUnread };
+      if (inboxUnread.length === 0) {
+        const card = cardOf(drawn, ask.key);
+        inboxSaw = { cards: decisionCards(card), images: imagePaths(card), title: strings(card).includes('Release the marker panel'),
+          causes: causesIn(card), unrecorded: unrecordedIn(card), controls: namesOf(inbox, ask) };
+      }
+      const decisions = await openedAt(releaseCache([merge(), ask]), ask.key);
+      const tree = decisions.render();
+      const decisionsUnread = unreadIn(tree);
+      /** @type {object} */
+      let decisionsSaw = { unread: decisionsUnread };
+      if (decisionsUnread.length === 0) {
+        const reading = nodeWithId(tree, `fabraik-queue-reading:${ask.key}`);
+        decisionsSaw = { card: flatText(reading).includes('Ship the marker panel.'), causes: causesIn(reading),
+          images: proofImages(decisions, ask.key), noProof: proofText(decisions, ask.key).includes(NO_ASKED_PROOF),
+          unrecorded: unrecordedIn(tree), yes: drawnNamed(tree, 'Yes, deliver').length > 0 };
+      }
+      observed.push({ row, inbox: inboxSaw, decisions: decisionsSaw });
+      const whole = cause === undefined && !unproved;
+      const causes = whole ? [] : [unproved ? MISSING_LINE : cause];
+      expected.push({ row,
+        inbox: { cards: whole ? ['Ship the marker panel.'] : [], images: whole ? [storedShot('f'), storedShot('a')] : [],
+          title: cause === undefined, causes, unrecorded: Number(unrecorded), controls: whole && !unrecorded ? shown : held },
+        decisions: { card: whole, causes, images: whole ? [storedShot('f'), storedShot('f'), storedShot('a')] : [],
+          noProof: cause !== undefined, unrecorded: Number(unrecorded), yes: whole && !unrecorded && kind === 'deliver' } });
+    }
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour (card #616, claim P2): only a question whose exact version is already saved skips its read.
+test('a review question whose exact version the saved queue already holds runs no refresh and draws its card, any other review question still runs one, and an ordinary question never waits for the saved queue', async () => {
+  const another = (part) => ({ version: { ...DELIVER_VERSION, [part]: NEWER_VERSION[part] } });
+  const unnamed = reviewMerge({ head: undefined, identity: undefined });
+  const missing = reviewMerge({ head: undefined, identity: undefined, missing: MISSING_PROOF });
+  const cases = [
+    { why: 'deliver, the exact version', ask: deliverAsk(), exact: true },
+    { why: 'marker, the exact version', ask: jobMarker(), exact: true },
+    { why: 'deliver, another head', ask: deliverAsk(1, another('head')) },
+    { why: 'marker, another head', ask: jobMarker(another('head')) },
+    { why: 'deliver, another identity', ask: deliverAsk(1, another('identity')) },
+    { why: 'marker, another identity', ask: jobMarker(another('identity')) },
+    { why: 'deliver, a version not read', ask: deliverAsk(1, { version: undefined, versionUnread: 'the job mark is unreadable' }) },
+    { why: 'marker, a version not read', ask: jobMarker({ version: undefined, versionUnread: 'the job mark is unreadable' }) },
+    { why: 'deliver, a malformed version beside a card naming none', ask: deliverAsk(1, { version: {} }), merge: unnamed },
+    { why: 'marker, a malformed version beside a card naming none', ask: jobMarker({ version: {} }), merge: unnamed },
+    { why: 'marker, no recorded version', ask: markerAsk() },
+    { why: 'deliver, a card missing its proof', ask: deliverAsk(), merge: missing },
+    { why: 'marker, a card missing its proof', ask: jobMarker(), merge: missing },
+  ];
+  const seen = (host, ask, exact) => ({ commands: commandsRun(host), ...(exact && { cards: decisionCards(cardOf(host.render(), ask.key)) }) });
+  const observed = [];
+  const expected = [];
+  for (const { why, ask, merge = reviewMerge(), exact = false } of cases) {
+    const cache = panelCache([merge]);
+    const opened = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }), cache });
+    let items = [];
+    const arrived = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items, problems: [] }), cache });
+    items = [ask];
+    await arriveBatch(arrived);
+    observed.push({ why, opened: seen(opened, ask, exact), arrived: seen(arrived, ask, exact) });
+    const card = exact && { cards: ['Ship the marker panel.'] };
+    expected.push({ why, opened: { commands: exact ? ['menus'] : ['menus', 'refresh'], ...card },
+      arrived: { commands: exact ? ['menus', 'menus'] : ['menus', 'menus', 'refresh'], ...card } });
+  }
+
+  // The first load of the saved queue is held past the menus read.
+  const colour = waitingMenu(1, { card: '6', questions: [COLOUR_QUESTION] });
+  const exact = jobMarker({}, 2);
+  const unversioned = markerAsk(3);
+  const host = await loadPanel(menusPrint(() => ({ items: [colour, exact, unversioned], problems: [] })), {}, { lifecycle: true });
+  host.agentList = blockedAgents(3);
+  host.setCache(panelCache([reviewMerge()]));
+  let open;
+  host.cacheGate = new Promise((resolve) => { open = resolve; });
+  const opening = host.started();
+  await nextTurn();
+  const reviewCard = (ask) => {
+    const card = cardOf(host.render(), ask.key);
+    return { reading: strings(card).includes(READING_LINE), cards: decisionCards(card), title: strings(card).includes('Release the marker panel'),
+      controls: namesOf(host, ask) };
+  };
+  const ordinary = namesOf(host, colour);
+  const batched = arriveBatch(host);
+  await nextTurn();
+  // Counted before the press, since sending an answer reads the menus too.
+  const menus = menusReads(host);
+  const pressed = host.click(buttonOf(host.render(), colour.key, 'Red'));
+  await nextTurn();
+  const during = { ordinary, answers: ran(host).filter(({ args }) => args[1] === 'answer-menu').length,
+    exact: reviewCard(exact), unversioned: reviewCard(unversioned), refreshes: refreshesOf(host).length, menus };
+  host.cacheGate = null;
+  open();
+  await Promise.all([opening, pressed, batched]);
+  const loaded = { cards: decisionCards(cardOf(host.render(), exact.key)), refreshes: refreshesOf(host).length };
+  observed.push({ why: 'a held load', during, loaded });
+  const pending = { reading: true, cards: [], title: false, controls: ['I removed the marker', 'Park the card', sendName(5)] };
+  expected.push({ why: 'a held load',
+    during: { ordinary: ['Blue', 'Red', sendName(6)], answers: 1, exact: pending, unversioned: pending, refreshes: 0, menus: 2 },
+    loaded: { cards: ['Ship the marker panel.'], refreshes: 1 } });
+
+  // Another version is saved after a question was skipped.
+  const ask = deliverAsk();
+  const skipped = await inboxScene({ agents: blockedAgents(1), printed: () => ({ items: [ask], problems: [] }), cache: panelCache([reviewMerge()]) });
+  skipped.setCache(panelCache([reviewMerge(NEWER_VERSION)]));
+  await skipped.batch(QUEUE_FOLDER, [`${QUEUE_FOLDER}/queue.json`]);
+  const replaced = { causes: causesIn(cardOf(skipped.render(), ask.key)), controls: namesOf(skipped, ask), refreshes: refreshesOf(skipped).length };
+  await arriveBatch(skipped);
+  observed.push({ why: 'another version saved after a skip', replaced, reread: refreshesOf(skipped).length });
+  expected.push({ why: 'another version saved after a skip',
+    replaced: { causes: [NOT_ASKED_VERSION], controls: ['No, put aside', READ_IN_DECISIONS, 'Retry'], refreshes: 0 }, reread: 1 });
+
+  assert.deepEqual(observed, expected);
 });
 
 // new behaviour (card #414, claim 7.2): each unfinished release says what is known of the marker and the job.

@@ -187,6 +187,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   job". Capture as `<slice>-decisions-release`. With the stand-in's write made to fail, the card stays with "Approve &
   release failed: <reason>". A release that never reports its end stands first in the rail with "Open job tab"; capture it
   as `<slice>-decisions-release-unfinished`. A write for another card or version fails the proof.
+  With the ask naming another `head` than the merge's, select 951: the reading column reads "The saved decision card is
+  not the version the job asked about" with no decision card or screenshot, each proof tab reads "No proof is shown for
+  the version the job asked about", and the release is off under "The saved proof is commit <commit>. The job asked
+  about <commit>." Capture as `<slice>-decisions-release-other-version`. A decision card or screenshot in either column,
+  or a write on a press of the release, fails the proof.
 - Request changes (`decisions.request-changes`), on the same scene with the ask waiting: press it with the note box empty
   and read "Request changes needs a note". Type a note and press it again: the ask folder holds an `answer.json` with the
   note, the write log gains no `show-first` and the marker file is unchanged. Capture the first as

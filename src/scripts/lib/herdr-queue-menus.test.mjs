@@ -1014,15 +1014,21 @@ test("a menu item carries its ask's repository, or why that was not read, and wh
 });
 
 // A deliver ask records the version its job asked about, the head and the identity of its saved write-up, or why the job
-// could not read it. A menu item carries each as its ask holds it, for the panel to match against the merge it shows.
+// could not read it. A menu item carries each as its ask holds it, for the panel to match against the merge it shows. A
+// cause that is not text is carried as a malformed version, whatever version stands beside it.
 test('a deliver menu item carries the version its ask records, or why the job could not read it', async (t) => {
   const repository = temporaryFolder(t, 'herdr-queue-repo-');
   const { home, cache } = releasedHome(t, [repository]);
   const VERSION = { head: '1'.repeat(40), identity: ['2'.repeat(40), '3'.repeat(40)].join(',') };
   const UNREAD = 'fatal: ambiguous argument HEAD';
+  const MALFORMED = 'its recorded version is malformed';
   const asks = {
     1: { fields: { version: VERSION }, expect: { version: VERSION } },
     2: { fields: { versionUnread: UNREAD }, expect: { versionUnread: UNREAD } },
+    // new behaviour (card #616, repair 1)
+    3: { fields: { versionUnread: null }, expect: { versionUnread: MALFORMED } },
+    4: { fields: { versionUnread: 7 }, expect: { versionUnread: MALFORMED } },
+    5: { fields: { version: VERSION, versionUnread: null }, expect: { versionUnread: MALFORMED } },
   };
   for (const [n, { fields }] of Object.entries(asks)) writeAsk(home, `t${n}`, Number(n), { fields: { questions: [DELIVER_QUESTION], ...fields } });
 
@@ -1070,6 +1076,11 @@ test('a corrupt, oversized or foreign ask or answer file is a problem line, neve
     toolName: 'AskUserQuestion', questions: [COLOUR], askedAt: MENU_START + n * 1000, ...fields,
   });
   const answer = (n) => colourAnswer(askIdOf(n), 'the green one, please');
+  // A well-formed held job question, which records no version: only a Claude ask carries one.
+  const held = (n, fields) => askText(n, {
+    toolName: 'request_user_input', role: 'job', terminalPid: 2401, terminalCreatedMs: MENU_START - 1000,
+    deadline: MENU_START + 60_000, questions: [{ ...COLOUR, id: 'colour' }], ...fields,
+  });
   // Each folder by its ask number (at the terminal `t<n>`), with the ask file text, any answer file text, and why it is refused.
   const bad = {
     1: { why: 'ask.json is not JSON', ask: '{"format": 1, "id": ' },
@@ -1081,6 +1092,8 @@ test('a corrupt, oversized or foreign ask or answer file is a problem line, neve
     7: { why: 'answer.json is over the size cap', ask: askText(7), answer: `${JSON.stringify(answer(7))}${' '.repeat(ANSWER_CAP + 1)}` },
     8: { why: 'answer.json names another ask', ask: askText(8), answer: JSON.stringify({ ...answer(8), askId: askIdOf(98) }) },
     9: { why: 'answer.json is another format', ask: askText(9), answer: JSON.stringify({ ...answer(9), format: 2 }) },
+    10: { why: 'the Codex ask holds keys it may not: version', ask: held(10, { version: DELIVER_VERSION }), exact: true },
+    11: { why: 'the Codex ask holds keys it may not: versionUnread', ask: held(11, { versionUnread: 'a version read failed' }), exact: true },
   };
   for (const [n, { ask, answer: answerText }] of Object.entries(bad)) {
     const folder = askFolder(home, `t${n}`, askIdOf(Number(n)));
@@ -1092,9 +1105,10 @@ test('a corrupt, oversized or foreign ask or answer file is a problem line, neve
   await refresh({ home, runCollector: () => collectorDocument(), terminals: blockedAt(...Object.keys(bad).map((n) => `t${n}`)) });
   const queue = cache();
 
-  for (const [n, { why }] of Object.entries(bad)) {
+  for (const [n, { why, exact }] of Object.entries(bad)) {
     const id = askIdOf(Number(n));
     assert.ok(queue.problems.some((problem) => problem.includes(id)), `${why}: a problem line names the ask ${id}: ${JSON.stringify(queue.problems)}`);
+    if (exact) assert.ok(queue.problems.some((problem) => problem.includes(id) && problem.endsWith(why)), `${why}: the line says so: ${JSON.stringify(queue.problems)}`);
     const item = menuItem(queue, id);
     assert.notEqual(item?.answerable, true, `${why}: no buttons`);
     assert.ok(!['sent', 'delivered'].includes(item?.delivery), `${why}: not read as sent or delivered`);

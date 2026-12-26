@@ -1999,6 +1999,9 @@ test('show-first off with the version shown removes the marker then answers the 
     { row: 'a recorded version holding only a head', asks: [at({ version: { head: RELEASED.head } })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
     { row: 'a recorded version that is a string', asks: [at({ version: RELEASED.head })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
     { row: 'a whole matching version beside an unread one', asks: [at({ versionUnread: 'the worktree could not be read' })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    // new behaviour (card #616, repair 1)
+    { row: 'an unread cause that is null', asks: [{ ...CURRENT, fields: { versionUnread: null } }], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
+    { row: 'a whole matching version beside a null unread cause', asks: [at({ versionUnread: null })], named: drawn(), code: 1, line: refusal, wrote: false, answers: [] },
   ];
   // `printed` as the row's expectation words it where it meets it, and as it is where it does not.
   const worded = (line, printed = '') => {

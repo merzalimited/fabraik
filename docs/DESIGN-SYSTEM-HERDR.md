@@ -171,10 +171,12 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   read, or "Refresh" where none is loaded, and the views' close control in its compact size, labelled "Close Side Panel"
   with the tooltip "Close (Esc)". It hides the panel, as Esc does, from an answer box too, and a draft is kept.
 - The Inbox reads Herdr's live agent list and the saved queue. It reads the tracker once by itself for each deliver or
-  Show me first marker question that arrives or waits as it starts, several found together sharing one read and those
-  that arrive during a read getting one queued follow-up; never by itself twice for the same question, only at its card's
-  Retry. It also reads at a press of Refresh, never on a timer, and an ordinary question starts no read. A failed read is
-  a "Refresh failed:" line at the top of the list.
+  Show me first marker question that arrives or waits as it starts, except one whose exact version the saved queue
+  already holds; several found together share one read and those that arrive during a read get one queued follow-up,
+  never by itself twice for the same question, only at its card's Retry. While the saved queue loads as the Inbox
+  starts, a deliver or marker question shows the [reading state](#states) and an ordinary question its choices at once.
+  It also reads at a press of Refresh, never on a timer, and an ordinary question starts no read. A failed read is a
+  "Refresh failed:" line at the top of the list.
 - Needs you has no heading. It draws each blocked session, each working Codex session or Antigravity Coordinator with a
   verified pending question, one that was not delivered included, then each stopped job, and then each weekly retro in the
   saved queue with no handled mark. A stopped job with a waiting question shows as that question, and a blocked one with
@@ -358,19 +360,19 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
     option tiles in the card's body instead; its deliver, permission and plan menus keep the choices in the row, with the
     answer box under it.
     Its placeholder is "Or type your own answer", with "Other answer for <reference>" as its label above the box.
-    A permission prompt the panel does not show whole offers no "Allow once". A deliver question offers "Yes, deliver"
-    and the answer box only where the version its job asked about is the version of the decision card it shows; the
-    Inbox takes that card from the saved queue, so a saved queue that holds no card for the job, or an older one, is the
-    same case. Otherwise a menu of one single-select question offers each of its choices but "Yes, deliver", and any
-    other menu offers no control to answer, under the muted line "The job could not read the version it asked
-    about:
-    <cause>" where the job could not read it, or "The decision card shown is not the version the job asked about" where
-    a decision card is shown. In the Inbox that case also offers, once no read of the queue for it runs, the outlined
-    control "Retry", named "Retry for <reference>", which reads the queue for it again, then the outlined control "Read
-    it in Decisions", which opens the Decisions view, whose read gives the card. A Show me first marker question keeps
+    A permission prompt the panel does not show whole offers no "Allow once". A deliver or marker question draws its
+    decision card and screenshots, in the Inbox, the side sheet and Decisions, only where the saved card is exactly the
+    version its job asked about, or the question recorded none; elsewhere [the states](#states) give the line in their
+    place. A deliver question offers "Yes, deliver" and the answer box only where the version its job asked about is the
+    version of the decision card it shows; the Inbox takes that card from the saved queue, so a saved queue that holds
+    no card for the job, or an older one, is the same case. Otherwise a menu of one single-select question offers each
+    of its choices but "Yes, deliver", and any other menu offers no control to answer. In the Inbox that case also
+    offers, once no read of the queue for it runs, the outlined control "Retry", named "Retry for <reference>", which
+    reads the queue for it again, then the outlined control "Read it in Decisions", which opens the Decisions view,
+    whose read gives the card. A Show me first marker question keeps
     its own choices in every state, except in Decisions, where one asked alone with its merge saved has the [Show me first card's footer](DESIGN-SYSTEM-VIEWS.md#decisions-view), and the Inbox adds the same two controls where its card is not shown or lacks proof,
     once no read runs. In the Inbox, a single-question deliver menu keeps the choices and those controls in the row with
-    the muted line under it, while a menu of several questions has the muted line above its controls alone. A choice
+    any muted line under it, while a menu of several questions has any muted line above its controls alone. A choice
     sends at once; typed words send as the answer.
   - A menu of several questions, or of a multi-select question, draws for each question its text, its options'
     descriptions in muted lines, for a multi-select question the muted line "You may pick more than one", a wrapping
@@ -491,11 +493,12 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 | A running job whose delivery label cannot be read | Its card, title and duration, with the step its run last reached, else "Step not read" and no bar |
 | A running job whose card is on no board the saved queue could read | "Card title not read" in place of the title, with the step its delivery label gives, else "Step not read" and no bar |
 | A terminal list that could not be read | "Job steps not read: <cause>" as a problem line, and each Running row with its space, tab, program and Open alone |
-| A deliver or marker question while the Inbox reads the queue for it | In the well, the spinner and "Reading the decision card", with no earlier decision card, title, screenshot, "Retry" or "Read it in Decisions". A deliver menu offers no "Yes, deliver" and no answer box, its other choices staying; a marker question keeps its own choices |
+| A deliver or marker question while the Inbox reads the queue for it, or while the saved queue still loads as the Inbox starts | In the well, the spinner and "Reading the decision card", with no earlier decision card, title, screenshot, "Retry" or "Read it in Decisions". A deliver menu offers no "Yes, deliver" and no answer box, its other choices staying; a marker question keeps its own choices |
 | A deliver or marker question whose read failed | "Decision card not read: <cause>" as a problem line in the well, the same where a queue read that began before the question was saved last, the cause being "a queue read that began before this question was saved last"; with "Retry" and "Read it in Decisions"; no "Yes, deliver" on a deliver menu, and a marker question keeps its own choices |
 | A deliver or marker question whose read ended with no card to show | "Decision card not read: no saved queue was found" or "Decision card not read: <cause>" as a problem line where the saved queue is absent or unreadable, else the muted "No decision card is shown here for card <n>: <cause>", the cause being that project's own read problems and problem items in the saved queue, without the raw failure lines, joined by "; ", the machine record's own problem where no project was read, that its project could not be read, or "the saved queue holds none for it"; with "Retry" and "Read it in Decisions" |
-| A marker question whose decision card lacks proof | "Proof missing: <fact>. <next>" as a problem line in the well, with its own choices, "Retry" and "Read it in Decisions" |
-| A deliver menu whose asked version is not the saved card's, once no read runs | A single-question menu: each choice but "Yes, deliver", then "Retry" and "Read it in Decisions" in the row, with any muted line under the row. A menu of several questions: no choice, "Retry" and "Read it in Decisions" alone, with any muted line above them. The muted line is "The decision card shown is not the version the job asked about" or "The job could not read the version it asked about: <cause>" |
+| A deliver or marker question whose decision card lacks proof | "Proof missing: <fact>. <next>" as a problem line in the well, whatever version the question recorded, with "Retry" and "Read it in Decisions"; no "Yes, deliver" on a deliver menu, and a marker question keeps its own choices |
+| A deliver or marker question whose version hides the card, once no read runs | In the well, one muted line in place of the title, decision card and screenshots: "The job could not read the version it asked about: <cause>", with or without a saved card, the cause being "its recorded version is malformed" for a malformed one; "The saved decision card does not name its version"; or "The saved decision card is not the version the job asked about". A marker question keeps its own choices, with "Retry" and "Read it in Decisions". A single-question deliver menu: each choice but "Yes, deliver", then "Retry" and "Read it in Decisions" in the row. A deliver menu of several questions: no choice, "Retry" and "Read it in Decisions" alone |
+| A deliver or marker question with no recorded version and a complete saved card | The decision card and screenshots as saved, with no proof that they are the version asked about. A marker question keeps its own choices and adds nothing. A deliver menu offers no "Yes, deliver" and shows the muted line "The job recorded no version with this question", with the choices and controls of the row above |
 | An approval the queue cannot record | Its choice drawn off in `dim`, never solid or preferred, and the muted line "This approval cannot be recorded: <cause>" first in its footer |
 | Waiting menus that could not be read | "Waiting menus unread: <cause>" as a problem line (its label leads it), above the sessions, which are still shown |
 | A saved queue it cannot read | "Queue cache unreadable: <cause>" as a problem line, with the sessions still shown |

@@ -27,7 +27,8 @@ reads "Answer in its tab". A native fallback opens the question in the original 
 shows a direction to this panel or the Coordinator in place of the approving choice. The Inbox reads waiting menus with
 `queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change, or when a stopped job's label or status changes. It reads the tracker when you press Refresh, and once by
 itself for each answerable review question: a deliver question or a Show me first marker question. It does so for one that arrives,
-or is already waiting as the Inbox starts. Questions found together share one read, and those that arrive during a read
+or is already waiting as the Inbox starts, unless the saved queue already holds the decision card of the exact version its
+job asked about. Questions found together share one read, and those that arrive during a read
 get one queued follow-up. It does not read by itself twice for the same question; only Retry on its card reads again. An
 ordinary question starts no read, and nothing reads on a timer. Once a minute, while the window shows, the Inbox, the
 Floor and the Board redraw, so the running times stay true, and read nothing.
@@ -63,20 +64,29 @@ the compact rail's tooltip. Activate the reason to see it in a Herdr notificatio
 left pane navigation to reach Agents. There, press Up or Down to select a delivery control and Enter or Space to
 activate it. Press Escape to return to the pane.
 
-A deliver menu offers its Yes only where the saved queue holds the decision card of the version its job asked about.
-While the Inbox reads the queue for it, its card says "Reading the decision card", hides any earlier decision card and
-offers no Yes; "No, put aside" stays. The Inbox and Decisions both draw the card and screenshots from the one saved queue.
+A Claude Code job's deliver question and Show me first marker question each record the version they ask about. The Inbox
+and Decisions draw the card and screenshots from the one saved queue, and under such a question only where the saved card
+is that version. Where it is another version or names none, or the job's version is malformed or could not be read, the
+cause stands in their place. A deliver menu offers its Yes only where the version matches. While the Inbox reads the queue
+for it, its card says "Reading the decision card", hides any earlier decision card and offers no Yes; "No, put aside"
+stays.
 
 Where the read fails or finds no card, the Inbox card names the cause. Evidence saved by a read begun before the
-question is not shown, and the card says so. There, and where the saved card is of another version, the menu offers
+question is not shown, and the card says so. There, and where the version keeps the card hidden, the menu offers
 "No, put aside", "Retry" and "Read it in Decisions". Retry reads the queue again. The other control opens Decisions to
 make the read.
 
 A job whose card carries `show-me-first` waits on its question `I removed the marker`, with its draft pull request in
-In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, as a deliver
-ask's does, and Decisions lists the question in the merge's place. While the Inbox reads the queue for it, the card says "Reading the
-decision card" and shows no earlier one. Where the read fails, finds no card or finds one with proof missing, the card
-says why and adds "Retry" and "Read it in Decisions". Its own choices, "Park the card" among them, stay throughout in the Inbox.
+In review or Awaiting push. Its Needs you card shows that card's saved decision card and screenshots, under the same
+version rule as a deliver ask's, and Decisions lists the question in the merge's place. While the Inbox reads the queue
+for it, the card says "Reading the decision card" and shows no earlier one. Where the read fails, finds no card or finds
+one with proof missing, or the version keeps the card hidden, the card says why and adds "Retry" and "Read it in
+Decisions". Its own choices, "Park the card" among them, stay throughout in the Inbox.
+
+A question can carry no version, as a Codex job's marker question or one asked before the panel was updated does. The
+Inbox still reads once for it and shows the saved card, with no proof that it is the version asked about. A deliver menu
+then says `The job recorded no version with this question`, offers no "Yes, deliver" and offers "Retry" and "Read it in
+Decisions".
 
 In Decisions that card has three buttons while its job waits on the question, and in In review even where it does not:
 
@@ -84,7 +94,8 @@ In Decisions that card has three buttons while its job waits on the question, an
   its merge. It releases exactly the version you are looking at: the line above it names the commit, and where the job
   has moved on nothing is released and the card says why. Repairs the job makes after the release merge without asking
   you again. The button is off, with the cause, where the saved proof is missing, its decision card is empty or it is of
-  another version than the job asked about, or where the project's queue reader is too old.
+  another version than the job asked about, where that version is malformed or could not be read, or where the project's
+  queue reader is too old.
 - **Request changes** sends your note to the job as its answer and leaves the marker on. It needs a note, and is off
   where the job no longer waits on its question; write to the job in its own tab instead.
 - **Put aside** only hides the card, the merge and its question together, and runs nothing. The card returns when the job

@@ -2456,7 +2456,7 @@ async function proof({ home, key, head, identity }) {
 // and words for older failed answers, and an older ask whose answer went through today, without its words. An answered ask carries
 // `handledAt`, when its `end.json` was written, in epoch milliseconds. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
 // while the verified generation reports working in their own app and their hook and deadline are active, with native IDs
-// for each question. Coordinator questions have no card. Only Claude delivery questions attach a decision version. A
+// for each question. Coordinator questions have no card. Only Claude delivery and marker questions attach a decision version. A
 // Claude handoff uses the hook's delivery receipt. A held question distinguishes the answer file from the hook's
 // successful output write, `sent-to-<app>` in `end.json`.
 // A corrupt, oversized or mismatched record gives a problem line without answer controls.
@@ -2872,7 +2872,8 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
   }
   const where = isString(ask.repository) ? { repository: ask.repository }
     : { repositoryUnread: redact(ask.repositoryUnread) === ask.repositoryUnread ? ask.repositoryUnread : CAUSE_WITHHELD };
-  const { version } = ask;
+  // A present unread cause decides alone: where it is not text, a version beside it is not believed.
+  const version = ask.versionUnread === undefined ? ask.version : null;
   const asked = isString(ask.versionUnread) ? { versionUnread: ask.versionUnread }
     : version === undefined ? {}
       : isObject(version) && isString(version.head) && isString(version.identity) ? { version: { head: version.head, identity: version.identity } }

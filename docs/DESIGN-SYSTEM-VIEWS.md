@@ -235,7 +235,8 @@ row's title 1.35.
     whole card under "Decision card" in the first one's place and no last one. A card the read
     did not split, with either part absent or unusable, is drawn as plain text: every line as written under the muted
     note "Shown as written, without formatting or links." One whose read says why it gives no change keeps its
-    formatting. For any other item, its detail in one block with no label;
+    formatting. For any other item, its detail in one block with no label. A deliver or marker question whose card
+    [its version hides](DESIGN-SYSTEM-HERDR.md#states) has that state's line in such a block, in the merge's place;
   - for a marker or approval question, its own words in a last block.
 - A reading block is a `raised` box in a `border` outline, its label in `muted` over its text. The recommendation's has no
   outline: it is on the `accent` tint behind a 3 wide `accent` rule at its left. A block with nothing recorded says "Reason
@@ -355,6 +356,7 @@ row's title 1.35.
 | A merge recorded as missing its proof | "Screenshots" with no count and, in each tab, "Screenshots", "Before and after pairs", "Test receipts" or "Diff", then " not read: <fact>" |
 | A merge whose version the saved queue does not name | Its screenshots and pairs, and "Test receipts" or "Diff", then " not read: the saved queue does not name its version" |
 | A card with no saved merge | "Screenshots" with no count and "This card has no saved proof" in each tab |
+| A deliver or marker question whose card [its version hides](DESIGN-SYSTEM-HERDR.md#states) | "Screenshots" with no count and "No proof is shown for the version the job asked about" in each tab |
 
 #### States
 
@@ -365,9 +367,9 @@ row's title 1.35.
 | A cache it cannot read | "Queue cache unreadable: <cause>" in the detail pane, under the shared header |
 | A card it cannot draw | "<folder> card <number> cannot be read: <cause>" as a problem line in its place, and the rest of the view drawn |
 | A Show me first card with no complete proof, or whose decision card is blank | "Release needs the saved proof of this version: <cause>" and the release off |
-| A marker question whose version was not read | "The version this question asks about was not read: <cause>" and the release off |
-| A marker question of another commit | "The proof shown is commit <commit>. The job asked about <commit>." and the release off |
-| A marker question of the same commit and another write-up | "The decision card shown is not the version the job asked about" and the release off |
+| A marker question whose version was not read or is malformed | No decision card or screenshot, "The version this question asks about was not read: <cause>" and the release off |
+| A marker question of another commit | No decision card or screenshot, "The saved proof is commit <commit>. The job asked about <commit>." and the release off |
+| A marker question of the same commit and another write-up | No decision card or screenshot, "The saved decision card is not the version the job asked about" and the release off |
 | A project whose queue reader cannot release from here | "This project's queue reader predates releasing from Decisions. Use Show me first on the Board." and the release off |
 | A release refused, the marker put back included | The card stays with "Approve & release failed: <reason>" in its footer |
 | A release that did not finish | A delivery failure in the rail with its cause, and the card stays |

@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "f02cad9ec830fa4fa8525894206a6a1f5eb02dd026a99fce7e44d2c977623f3e"
+      "sha256": "62fe9946c45990ccc0fda5615f4da3b76d9ae54c8b34b3dbe12df8b0d7ded297"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "fce41c93105fe9b6b62884bbf4485704b33acb403c9b765d4e9d6bdc7084a7ec"
+      "sha256": "ff9acbc8e3fe4c10f956e3b49c3cf1f5289f3c3e5bdb9e3deac3f6fb07590977"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1465,11 +1465,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "c1147569962bfc75680b83d6c3d734e2b6ee1c02d5a88038d8e58d2db1579f18"
+      "sha256": "c7827e570ae0af332191d6dcd41bb050c0b54221e8e5ec564652c0fba3f68128"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "dcfa4c9a662c1f202cdf98e886f332cd3ff2066b7dad1c9f1b9103b4b30c8645"
+      "sha256": "d93cc9d6061ff453652016d58de0699518be0bce2322039dd661d0697744e341"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
@@ -1477,7 +1477,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "57d208475ff2024dd681ce574c04115ab1bed028c451437ccd06a800e6ea206e"
+      "sha256": "3f60c81c513bc07bec0ba3853e5156cc380f7e2c03d5c5778775d1fd991e925d"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
@@ -1489,7 +1489,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "2da5efbbb78018cb837ca015f7e59101611f1c0761543a6c952a98fd5bd858f0"
+      "sha256": "4990e90ccf1307427b51c967a2742ce7cc8ed2f4839a404edfc2a37f6d80f7b2"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1865,11 +1865,11 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "0827bf4c0eec580079395e94b3fab7216e69e8a3c96ba2f829f4a80cbcdcb6fa"
+      "sha256": "7582272aee6364c8184df4fd5fb2535b4b103469e803cec49b8976b0350ae58c"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "4f341f11ab42bbf61f14a4014f0edc5704719058610d3f78849f6a65407f8d86"
+      "sha256": "e59965c9a1280408bb7feacb7fa64185fe24b05dbbb7c07faa2e0cf482921070"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",

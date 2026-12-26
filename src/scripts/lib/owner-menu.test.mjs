@@ -190,7 +190,7 @@ test('a panel choice for a one-question ask allows with the chosen label, record
   assert.deepEqual({ format: record.format, id: record.id, terminal: record.terminal, worktree: record.worktree, kind: record.kind,
     toolName: record.toolName, questions: record.questions },
   { format: 1, id: asked.id, terminal: TERMINAL, worktree: fx.worktree, kind: 'question', toolName: 'AskUserQuestion', questions });
-  assert.equal(record.version, undefined, 'only a deliver question captures a version');
+  assert.equal(record.version, undefined, 'an ordinary question captures no version');
 
   assert.deepEqual(Object.keys(fx.json(asked.id, 'taken.json')), ['takenAt']);
   const files = fx.snapshot(asked.id);
@@ -836,10 +836,53 @@ test("ANTI-REGRESSION: a Home-root job's asks of every kind from any folder of t
       actual[row] = { worktree: realOf(record.worktree), repository: realOf(record.repository), repositoryUnread: record.repositoryUnread,
         head: record.version?.head };
       expected[row] = { worktree: realOf(worktree), repository: realOf(clone), repositoryUnread: undefined,
-        head: ask === JOB_ASKS['a deliver question'] ? head : undefined };
+        head: ask === JOB_ASKS['a deliver question'] || ask === JOB_ASKS['a question offering I removed the marker'] ? head : undefined };
     }
   }
   assert.deepEqual(actual, expected);
+});
+
+// new behaviour (card #616, claim H): a question offering I removed the marker records the version a deliver question would,
+// whatever its shape, or why it could not be read. The marker question alone and the two unread rows run real git; the other
+// rows run the fixture's own Git seam. Oracle: homeJobFixture's head and saved-card identity, which it computes with git, the
+// fixture's HEAD and the blob id of its saved write-up, and the causes written here.
+test('ANTI-REGRESSION: a marker question of any shape records the head and saved evidence it asks about, or why they could not be read, and an ordinary question records neither', async (t) => {
+  const fx = menuFixture(t);
+  const { home, worktree, head, expected, realGit } = homeJobFixture(t);
+  // The git seam of a job session in its own worktree, under an operating root that keeps no Home project list.
+  const git = gitAt(realGit, worktree);
+  const job = { root: fx.state.root, cwd: worktree, git };
+  const unreadHead = { ...job, git: (args) => {
+    if (args.join(' ') === 'rev-parse --verify HEAD') throw new Error('the HEAD read failed');
+    return git(args);
+  } };
+  const uncoordinated = { root: home, cwd: home, git: gitAt(realGit, home), env: { PRE_APPROVED_RUN_REPO: 'R_unlisted' } };
+  const cause = `the Home ${home} coordinates no project with repository R_unlisted`;
+  const read = { version: { head, identity: expected } };
+  // The same question answered by the fixture's own Git seam, over its own saved write-up.
+  const fake = { root: fx.state.root, cwd: fx.worktree, git: fx.seams(null).git };
+  const fakeRead = { version: { head: HEAD, identity: blobId(Buffer.from(BODY)) } };
+  const [removed] = MARKER_QUESTION.options;
+  const rows = {
+    'the marker question alone': { questions: [MARKER_QUESTION], records: read },
+    'beside an ordinary question': { questions: [COLOUR, MARKER_QUESTION], session: fake, records: fakeRead },
+    'a multi-select marker question': { questions: [{ ...MARKER_QUESTION, multiSelect: true }], session: fake, records: fakeRead },
+    'a repeated marker label': { questions: [{ ...MARKER_QUESTION, options: [removed, ...MARKER_QUESTION.options] }], session: fake, records: fakeRead },
+    'beside a deliver question': { questions: [DELIVER, MARKER_QUESTION], session: fake, records: fakeRead },
+    'a failed HEAD read': { questions: [MARKER_QUESTION], session: unreadHead, records: { versionUnread: 'the HEAD read failed' } },
+    'a repository the Home does not coordinate': { questions: [MARKER_QUESTION], session: uncoordinated,
+      records: { versionUnread: cause, repositoryUnread: cause } },
+    'an ordinary question': { questions: [COLOUR], session: fake, records: {} },
+  };
+  const actual = {};
+  for (const [row, { questions, session = job, records }] of Object.entries(rows)) {
+    // The last choice of each question, which approves nothing.
+    const answers = Object.fromEntries(questions.map((q) => [q.question, { choices: [q.options[q.options.length - 1].label] }]));
+    const record = await jobAsk(fx, session, { toolName: 'AskUserQuestion', toolInput: { questions }, given: { answers } });
+    const fields = ['version', 'versionUnread', ...('repositoryUnread' in records ? ['repositoryUnread'] : [])];
+    actual[row] = Object.fromEntries(fields.filter((field) => Object.hasOwn(record, field)).map((field) => [field, record[field]]));
+  }
+  assert.deepEqual(actual, Object.fromEntries(Object.entries(rows).map(([row, { records }]) => [row, records])));
 });
 
 // new behaviour (card #540): the operating root's list names a job's worktree only for an ask whose own checkout is the Home, the

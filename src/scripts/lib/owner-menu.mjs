@@ -7,10 +7,11 @@
 // PermissionRequest records the ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
 // waits for `answer.json`, which the queue panel or the coordinator writes there. A job ask records its main checkout
 // as `repository`, or why it could not be read as `repositoryUnread`. A job whose hook's operating root `root` is a Home
-// records every ask's `worktree` and `repository`, and a deliver menu's `version`, from its card's worktree of the project
-// that Home lists under PRE_APPROVED_RUN_REPO, where the ask comes from the Home, that project's clone or that worktree. Where
-// the Home names no such worktree, the ask comes from any other checkout, or the root's main checkout coordinates no project
-// PRE_APPROVED_RUN_REPO names, it records the version and the repository as unread with that cause, never the Home's own.
+// records every ask's `worktree` and `repository`, and a deliver or marker menu's `version`, from its card's worktree of the
+// project that Home lists under PRE_APPROVED_RUN_REPO, where the ask comes from the Home, that project's clone or that
+// worktree. Where the Home names no such worktree, the ask comes from any other checkout, or the root's main checkout
+// coordinates no project PRE_APPROVED_RUN_REPO names, it records the version and the repository as unread with that cause,
+// never the Home's own.
 // A Coordinator ask records that checkout and the terminal's
 // generation, which must still match when taking an answer and when ending the ask. A permission ask records `whole`, true only where its
 // `input` is the uncut command of a Bash call or url of a WebFetch call and its one-line display is that text exactly, with
@@ -62,6 +63,8 @@ export const APPROVE_LABEL = 'Yes, deliver';
 const DEFER_LABEL = 'Merge and defer these findings';
 const GAPS_LABEL = 'Merge and accept these testing gaps';
 const SETTINGS_LABEL = 'Approve this settings change';
+// The choice saying the owner's `show-me-first` marker is gone; a menu offering it records the version, as a deliver menu does.
+const MARKER_REMOVED_LABEL = 'I removed the marker';
 // The direction a job's tab offers for each, and the description the panel shows with the approving choice.
 const APPROVAL_DIRECTIONS = new Map([
   ['Deferral: use the Queue panel', DEFER_LABEL],
@@ -112,7 +115,7 @@ const LEGACY_CHECKPOINTS = {
   'B trade-off': ['Option A', 'Option B'],
 };
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
-const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, GAPS_LABEL, SETTINGS_LABEL, 'I removed the marker'];
+const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, GAPS_LABEL, SETTINGS_LABEL, MARKER_REMOVED_LABEL];
 const RATIONALE_MAX = 300;
 // The ordinary decisions Chief may make for one job, its main checkout and card, in one window, an extra pass not one of
 // them; CHIEF_DECISION_CAP in .agents/herdr/fabraik-queue/queue.mjs.
@@ -248,11 +251,13 @@ function codexQuestions(questions) {
   }));
 }
 
-// The deliver question of `questions`: undefined where none offers APPROVE_LABEL (an ordinary menu), `{ question }` for the one
+const offers = (question, label) => question.options.some((option) => option.label === label);
+
+// The deliver question of `questions`: undefined where none offers APPROVE_LABEL, `{ question }` for the one
 // single-choice question that does with no repeated choice, or `{ cause }` saying why the menu is no deliver question whose
 // version the hook can capture.
 function deliverQuestion(questions) {
-  const offering = questions.filter((q) => q.options.some((option) => option.label === APPROVE_LABEL));
+  const offering = questions.filter((q) => offers(q, APPROVE_LABEL));
   if (offering.length === 0) return undefined;
   if (offering.length === 1 && !offering[0].multiSelect) {
     const labels = offering[0].options.map((option) => option.label);
@@ -335,7 +340,9 @@ async function awaitAnswer(input, context) {
   let version;
   let repository;
   let checkout = { worktree: input.cwd, git: context.git };
-  const deliver = !coordinator && kind === 'question' ? deliverQuestion(toolInput.questions) : undefined;
+  const jobQuestions = !coordinator && kind === 'question' ? toolInput.questions : [];
+  const deliver = deliverQuestion(jobQuestions);
+  const versioned = deliver !== undefined || jobQuestions.some((q) => offers(q, MARKER_REMOVED_LABEL));
   // Every job ask, whatever its kind, records its job's own checkout.
   if (!coordinator) {
     // Where deliverCheckout throws, the product checkout the ask belongs to is unknown, so its repository is unread too.
@@ -343,11 +350,11 @@ async function awaitAnswer(input, context) {
       checkout = deliverCheckout(context, input.cwd);
     } catch (error) {
       const cause = /** @type {Error} */ (error).message.slice(0, REPLY_MAX);
-      if (deliver) version = { versionUnread: cause };
+      if (versioned) version = { versionUnread: cause };
       repository = { repositoryUnread: cause };
     }
     if (deliver?.cause) version = { versionUnread: deliver.cause };
-    else if (deliver && !version) {
+    else if (versioned && !version) {
       try {
         version = { version: currentVersion({ card: context.card, git: checkout.git }, checkout.worktree) };
       } catch (error) {
