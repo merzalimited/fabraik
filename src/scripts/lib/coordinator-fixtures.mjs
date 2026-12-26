@@ -34,8 +34,9 @@ export const settingsText = (extra = {}) => JSON.stringify({ version: 1, herdr: 
 // branch job/N, `repository.worktrees` the cards with a worktree <root>/.claude/worktrees/job-N, on job/N where that branch
 // exists and detached where it does not; `registered` adds independently named paths. The main worktree is the root.
 // With `origin` it answers both reads of the origin's URL, `remote get-url --push --all origin` and `remote get-url origin`, with it.
-/** @type {(text: string, calls: string[][], repository?: { root?: string, branches?: number[], worktrees?: number[], registered?: { path: string, branch?: string, head?: string }[], origin?: string }) => (args: string[]) => string} */
-export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = [], registered = [], origin } = {}) {
+// `tips` gives the commit a `rev-parse` of a card's branch job/N answers, OID for a card it does not name.
+/** @type {(text: string, calls: string[][], repository?: { root?: string, branches?: number[], worktrees?: number[], registered?: { path: string, branch?: string, head?: string }[], origin?: string, tips?: Record<number, string> }) => (args: string[]) => string} */
+export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = [], registered = [], origin, tips = {} } = {}) {
   /** @type {{ path: string, branch?: string, head?: string }[]} */
   const records = [
     { path: root, branch: 'refs/heads/main' },
@@ -52,10 +53,35 @@ export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = []
     }
     if (line === 'fetch --no-prune origin main') return '';
     if (origin !== undefined && (line === 'remote get-url --push --all origin' || line === 'remote get-url origin')) return `${origin}\n`;
-    if (args[0] === 'rev-parse') return `${OID}\n`;
+    if (args[0] === 'rev-parse') return `${tips[Number(jobRefCard(args))] ?? OID}\n`;
     if (args[0] === 'ls-tree') return '100644\n';
     if (args[0] === 'show') return text;
     throw new Error(`unexpected git call: ${line}`);
+  };
+}
+
+// The card of the job branch a Git call names, or undefined where it names none.
+export const jobRefCard = (args) => args.map((word) => /^(?:refs\/heads\/)?job\/(\d+)(?:\^\{commit\})?$/.exec(word)?.[1]).find(Boolean);
+
+// A provider runner that answers the two reads of a job branch's merged pull request from `pulls`, and every other call as
+// `rawGh` does: the listing of a branch's merged pulls and the exact view of one. A pull is merged, within its repository and
+// onto main unless it says otherwise.
+/** @param {(args: string[]) => string} rawGh @param {{ repo: string, number: number, card: number, head: string, mergedAt: string, cross?: boolean, base?: string }[]} pulls */
+export function mergedPulls(rawGh, pulls) {
+  return (args) => {
+    if (args[0] !== 'pr' || args.includes('--draft')) return rawGh(args);
+    const flag = (name) => args[args.indexOf(name) + 1];
+    const repo = flag('--repo')?.replace(/^github\.com\//, '');
+    if (args[1] === 'list') {
+      assert.equal(flag('--state'), 'merged', args.join(' '));
+      return JSON.stringify(pulls.filter((pull) => pull.repo === repo && `job/${pull.card}` === flag('--head'))
+        .map(({ number, head }) => ({ number, headRefOid: head })));
+    }
+    const pull = pulls.find((each) => each.repo === repo && args.includes(String(each.number)));
+    assert.ok(args[1] === 'view' && pull, `unexpected provider call: ${args.join(' ')}`);
+    return JSON.stringify({ number: pull.number, url: `https://github.com/${repo}/pull/${pull.number}`, state: 'MERGED', isDraft: false,
+      isCrossRepository: pull.cross ?? false, headRefName: `job/${pull.card}`, headRefOid: pull.head, baseRefName: pull.base ?? 'main',
+      autoMergeRequest: null, mergedAt: pull.mergedAt, mergeCommit: { oid: 'f'.repeat(40) } });
   };
 }
 
@@ -1744,8 +1770,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
     }
     if (args[0] === 'label') {
       if (!record) return missing;
-      const [key, value] = args[2].split('=');
-      record.labels = { ...record.labels, [key]: value };
+      record.labels = { ...record.labels, ...Object.fromEntries(args.slice(2).map((pair) => pair.split('='))) };
       return { code: 0, stdout: JSON.stringify(record), stderr: '' };
     }
     if (args[0] === 'send') return fixture.replies[`send ${args[1]}`] ?? { code: 0, stdout: '{}', stderr: '' };
@@ -1777,12 +1802,13 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
   // Its `hc get` status is `status` (a real Herdr state: `working`, `blocked` at a question menu, `done`), or null where the session is still starting.
   // `labels` are further labels of its record, such as the `fabraik.stopped` kind. A test sets `replies['send <address>']` to make
   // `hc send` answer otherwise than exit 0, and `replies['read <address>']` to answer `hc read`, which fails otherwise;
-  // `hc label <address> k=v` (or `k=`) sets that label on the record.
+  // `hc label <address> k=v` (or `k=`), one or several, sets each label on the record. The record was launched from the
+  // fixture's root by the coordinator t0 at 2026-11-19T10:00:00Z, two hours before the fixture's clock.
   fixture.addJob = (address, card, foreground, status = 'done', labels = {}) => {
     const name = `fabraik-job-${card}`;
     const pid = 1000 + Number(address.slice(address.lastIndexOf('/') + 2));
     fixture.terminals.push({ address, agent: 'claude', cwd: ROOT, name, parent: 't0', state: 'live', turn: 1 });
-    fixture.details[address] = { address, name, state: 'live', keep: true, pid, argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
+    fixture.details[address] = { address, name, state: 'live', keep: true, pid, cwd: root, parent: 't0', created_ms: Date.parse('2026-11-19T10:00:00Z'), argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
       foreground: { name: foreground, pid }, status: status === null ? null : { app: 'claude-code', state: status },
       labels: { 'fabraik.role': 'job', 'fabraik.space': 'spproject1', 'fabraik.card': String(card), ...labels } };
   };

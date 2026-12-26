@@ -19,7 +19,7 @@ import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, RUN_AT, 
   deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_CAPABILITIES, CODEX_JOB_PROMPT, CODEX_PINNED_GUIDANCE, jobFixture, READY_BOARD, worktreeOf, addKept,
   launchesReplacement, resumeOptions, advanceMain, retainedArgv, workflowLabels, addRetained, trackerWrites, assertStartReadsOnly, codexExecutable,
   CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, commitCodexContracts, pinnedProject, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
-  enrolledHome, homeJobFixture, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
+  enrolledHome, homeJobFixture, mergedPulls, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
 
 // A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
 // `origin` included, as the fake git of `job` does.
@@ -1454,6 +1454,42 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
     expected[row] = { code: refusal ? 1 : 0, launches: refusal ? 0 : 1, refusal, workerListings: 0, capReads: 0 };
   }
   assert.deepEqual(outcomes, expected);
+});
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
+// list's clone of that ID, and its Rule table. Card 21 of the project second holds the only place while card 5 of enrolled
+// starts; its checkout is detached in the home's folder for second, first on the merged commit and then on another. In process
+// over second's real Git.
+test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const second = join(dirname(enrolled), 'second');
+  renameSync(enrolledRepository(t, 'second'), second);
+  const home = enrolledHome([enrolled, second]);
+  const head = pinGit(second, 'rev-parse', 'refs/heads/main');
+  pinGit(second, 'branch', 'job/21', head);
+  const checkout = join(home, 'worktrees', 'second', 'job-21');
+  pinGit(second, 'worktree', 'add', '--detach', checkout, head);
+  const other = pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work');
+  const pull = { repo: `${ENROLLED_OWNER}/second`, number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
+  const outcomes = {};
+  for (const [row, commit] of Object.entries({ 'on the merged commit': head, 'on another commit': other })) {
+    pinGit(checkout, 'checkout', '--quiet', '--detach', commit);
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
+      others: [space('spsecond', 'second', [['tbsecondjob21', 'job 21']], null, second)] });
+    job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', 'fabraik.repository': 'R_second' });
+    Object.assign(job.terminals[0], { name: 'second-job-21', cwd: second });
+    Object.assign(job.details.t20, { name: 'second-job-21', cwd: home });
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1,
+      rawGh: mergedPulls(job.tracker.options.rawGh, [pull]) });
+    outcomes[row] = { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place'))
+      : job.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) };
+  }
+  assert.deepEqual(outcomes, {
+    'on the merged commit': { code: 0, launches: 1, lines: [] },
+    'on another commit': { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.',
+      'Card 21 keeps its place: its merge could not be verified: <reason>.'] },
+  });
 });
 
 // new behaviour: card #609, criterion 3. Oracle: the plan's `follow-main --project` rule, an exit 7 where any known worker holds a

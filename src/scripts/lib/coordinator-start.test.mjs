@@ -16,7 +16,7 @@ import { classifyCard } from './closeout-cleanup.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSION, RUN_AT, committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT,
   keptLabels, pinGit, pinMark, WORKFLOW_CAPABILITIES, CODEX_CAPABILITIES, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
-  jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
+  jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, jobRefCard, mergedPulls, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
   nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
 
@@ -835,6 +835,142 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   assert.deepEqual(changes(lost), []);
   assert.equal(lost.details.t11.labels['fabraik.stopped'], 'context');
   assert.equal(readsSince, 1);
+});
+
+// The repository, commits and merged pull requests of the #514 cases, whose counted jobs started at 2026-11-19T10:00:00Z.
+const MERGE_REPO = 'example/fabraik';
+const [HEAD_11, HEAD_12, OTHER_HEAD] = ['1'.repeat(40), '2'.repeat(40), '3'.repeat(40)];
+const pullOf = (card, head, extra = {}) => ({ repo: MERGE_REPO, number: 100 + card, card, head, mergedAt: '2026-11-19T11:00:00Z', ...extra });
+const atJob = (root, card, head, branch = `refs/heads/job/${card}`) => ({ path: `${root}/.claude/worktrees/job-${card}`, branch, head });
+/** @param {string} root @param {{ branches?: number[], registered?: { path: string, branch?: string, head?: string }[], tips?: Record<number, string>, pulls?: Parameters<typeof mergedPulls>[1], pages?: unknown }} world */
+function mergeWorld(root, { branches = [], registered = [], tips = {}, pulls = [], pages = READY_BOARD() }) {
+  const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages });
+  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, registered, tips, origin: `https://github.com/${MERGE_REPO}.git` });
+  return { job, git, rawGh: mergedPulls(job.tracker.options.rawGh, pulls) };
+}
+// What a start of card 5 came to: every line of a refusal, and of an admission only those about a counted job's place.
+const placeOutcome = async (job, options) => {
+  const code = await job.start(5, options);
+  return { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place')) : [...job.lines],
+    removals: job.calls.filter(([verb]) => verb === 'kill' || verb === 'rm') };
+};
+const admitted = { code: 0, launches: 1, lines: [], removals: [] };
+const refusedAt = (cap, cards, ...lines) => ({ code: 1, launches: 0, removals: [],
+  lines: [`Card 5 not started: ${cap} of ${cap} running places are taken (cards ${cards}); a job waiting on the owner takes none.`, ...lines] });
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table. In process: four starts on one repository.
+test('514 a coordinator start frees the place of each job whose exact pull request merged in its current run, before any cleanup', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const present = { branches: [11], registered: [atJob(root, 11, HEAD_11)], tips: { 11: HEAD_11 }, pulls: [pullOf(11, HEAD_11)] };
+  const second = { branches: [12], registered: [atJob(root, 12, HEAD_12)], tips: { 12: HEAD_12 } };
+  const outcomes = {};
+  for (const [row, { cards, cap, ...world }] of Object.entries({
+    'a card still open, its branch and worktree present': { cards: [11], cap: 1, ...present,
+      pages: [leanBoardPage([issue(5), issue(11, { status: 'In progress' })])] },
+    'its branch and worktree both absent': { cards: [11], cap: 1, pulls: [pullOf(11, HEAD_11)] },
+    'one verified merge of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, ...second, pulls: [pullOf(12, HEAD_12)] },
+    'two verified merges of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, ...second, pulls: [pullOf(11, HEAD_11), pullOf(12, HEAD_12)] },
+  })) {
+    const { job, git, rawGh } = mergeWorld(root, world);
+    for (const card of cards) job.addJob(`t${card}`, card, 'claude', 'working');
+    outcomes[row] = await placeOutcome(job, { cap: () => cap, git, rawGh });
+  }
+  assert.deepEqual(outcomes, {
+    'a card still open, its branch and worktree present': admitted,
+    'its branch and worktree both absent': admitted,
+    'one verified merge of three jobs at a cap of two': refusedAt(2, '11, 13'),
+    'two verified merges of three jobs at a cap of two': admitted,
+  });
+});
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table. Every row runs card 11 beside card 12, whose verified
+// merge frees its place in the same start. A reason the plan does not fix is read as <reason>. In process, one repository.
+test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose merge is unproven or older than its current run', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const UNVERIFIED = 'Card 11 keeps its place: its merge could not be verified: ';
+  const unverified = `${UNVERIFIED}<reason>.`;
+  const reasonless = (line) => (line.startsWith(UNVERIFIED) && line !== `${UNVERIFIED}its checkout is on another branch.`
+    && line.endsWith('.') && line.length > UNVERIFIED.length + 1 ? unverified : line);
+  /** @param {{ branch?: boolean, registered?: { path: string, branch?: string, head?: string }[], tip?: string, pulls?: Parameters<typeof mergedPulls>[1] }} [row] */
+  const arrange = ({ branch = true, registered = [atJob(root, 11, HEAD_11)], tip = HEAD_11, pulls = [pullOf(11, HEAD_11)] } = {}) => mergeWorld(root, {
+    branches: branch ? [11, 12] : [12], registered: [...registered, atJob(root, 12, HEAD_12)], tips: { 11: tip, 12: HEAD_12 }, pulls: [...pulls, pullOf(12, HEAD_12)] });
+  const beside = async ({ job, git, rawGh }) => {
+    job.addJob('t12', 12, 'claude', 'working');
+    const outcome = await placeOutcome(job, { cap: () => 1, git, rawGh });
+    return { ...outcome, lines: outcome.lines.map(reasonless) };
+  };
+  /** @param {ReturnType<typeof mergeWorld>} world @param {{ created?: string, labels?: Record<string, string> }} [run] */
+  const counted = (world, { created, labels } = {}) => {
+    world.job.addJob('t11', 11, 'claude', 'working', labels);
+    if (created) world.job.details.t11.created_ms = Date.parse(created);
+    return world;
+  };
+  const outcomes = {};
+
+  // Card 11 merged at 11:00, stopped, then continued in its terminal by a start at 12:00, its tip unchanged and its card closed again.
+  const continued = arrange();
+  continued.job.addJob('t11', 11, 'claude', 'done', { 'fabraik.stopped': 'context' });
+  const underway = trackerFor({ pages: [leanBoardPage([issue(11, { status: 'In progress' })])] });
+  assert.equal(await continued.job.start(11, { git: continued.git, rawGh: underway.options.rawGh }), 0, continued.job.lines.join('\n'));
+  const labelled = continued.job.calls.filter(([verb]) => verb === 'label');
+  continued.job.calls.length = 0;
+  continued.job.lines.length = 0;
+  outcomes['merged, then continued in the same terminal'] = { labelled, ...await beside(continued) };
+
+  const unreadBranch = arrange({ registered: [] });
+  const branchGit = unreadBranch.git;
+  unreadBranch.git = (args) => {
+    if (args[0] === 'rev-parse' && jobRefCard(args) === '11') throw new Error('fatal: unable to read the branch');
+    return branchGit(args);
+  };
+  const unlisted = arrange();
+  const listingGh = unlisted.rawGh;
+  unlisted.rawGh = (args) => {
+    if (args[1] === 'list' && args.includes('job/11')) throw new Error('HTTP 502: Bad Gateway');
+    return listingGh(args);
+  };
+  const malformed = arrange();
+  const viewingGh = malformed.rawGh;
+  malformed.rawGh = (args) => (args[1] === 'view' && args.includes('111') ? '{' : viewingGh(args));
+
+  for (const [row, world] of Object.entries({
+    'a new terminal on the old tip': counted(arrange(), { created: '2026-11-19T11:30:00Z' }),
+    'merged at the instant the run started': counted(arrange(), { created: '2026-11-19T11:00:00Z' }),
+    'no merged pull request': counted(arrange({ pulls: [] })),
+    'its checkout detached on another commit': counted(arrange({ registered: [{ path: `${root}/.claude/worktrees/job-11`, head: OTHER_HEAD }] })),
+    'its checkout on another branch': counted(arrange({ registered: [atJob(root, 11, HEAD_11, 'refs/heads/spike')] })),
+    'a moved tip': counted(arrange({ registered: [], tip: OTHER_HEAD })),
+    'two matching merged pull requests': counted(arrange({ pulls: [pullOf(11, HEAD_11), pullOf(11, HEAD_11, { number: 121 })] })),
+    'a pull request from a fork': counted(arrange({ pulls: [pullOf(11, HEAD_11, { cross: true })] })),
+    'a pull request onto another base': counted(arrange({ pulls: [pullOf(11, HEAD_11, { base: 'release' })] })),
+    'a merge time that is not canonical UTC': counted(arrange({ pulls: [pullOf(11, HEAD_11, { mergedAt: '2026-12-26' })] })),
+    'an unreadable run start': counted(arrange(), { labels: { 'fabraik.continued': 'yesterday' } }),
+    'a branch read that fails': counted(unreadBranch),
+    'a merged pull request listing that fails': counted(unlisted),
+    'a malformed exact pull request read': counted(malformed),
+  })) outcomes[row] = await beside(world);
+
+  const silent = refusedAt(1, '11');
+  const named = refusedAt(1, '11', unverified);
+  assert.deepEqual(outcomes, {
+    'merged, then continued in the same terminal': { labelled: [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000']], ...silent },
+    'a new terminal on the old tip': silent,
+    'merged at the instant the run started': silent,
+    'no merged pull request': silent,
+    'its checkout detached on another commit': named,
+    'its checkout on another branch': refusedAt(1, '11', `${UNVERIFIED}its checkout is on another branch.`),
+    'a moved tip': named,
+    'two matching merged pull requests': named,
+    'a pull request from a fork': named,
+    'a pull request onto another base': named,
+    'a merge time that is not canonical UTC': named,
+    'an unreadable run start': named,
+    'a branch read that fails': named,
+    'a merged pull request listing that fails': named,
+    'a malformed exact pull request read': named,
+  });
 });
 
 test('ANTI-REGRESSION: a coordinator start whose running places or cap cannot be read starts nothing and says why', async (t) => {
