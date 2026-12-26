@@ -100,3 +100,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L73](guard-loosenings/herdr-process.md#l73) | `herdr-process` | Pinned Codex job resume after the Home advances, and queue withdrawal under drift | #25 | coordinator-home.test.mjs, merge-watch.test.mjs |
 | [L74](guard-loosenings/cloud-review.md#l74) | `cloud-review` | A coordinated job's direct Codex review reads its seat and adapter from its snapshot | #606 | review-pair.test.mjs |
 | [L75](guard-loosenings/herdr-process.md#l75) | `herdr-process` | Root update advances past a settled Linux Codex job | #607 | coordinator.test.mjs, coordinator-codex-follow.test.mjs, coordinator-home-follow.test.mjs |
+| [L76](guard-loosenings/review-holds.md#l76) | `review-holds` | Malformed approval status at HEAD no longer stops a carried deferral | #702 | merge-evidence.test.mjs, unsafe-git.test.mjs |

@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "03dc5da80989df81f1e50123e7c65eb5af5b60dfb7612852007041e7b8361ec6"
+      "sha256": "32e9494ce1f2f3d6f8a9e23b4c04ac34e31205995707f42e11e2b2e7e80bbd6b"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",

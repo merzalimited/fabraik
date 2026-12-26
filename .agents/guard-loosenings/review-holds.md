@@ -231,3 +231,14 @@ Guard test:
 - `ANTI-REGRESSION: ending empty lines leave the fingerprint of a write-up disclosing Failed and Untested lines unchanged` in `scripts/lib/merge-evidence.test.mjs`
 - `ANTI-REGRESSION: a review fingerprint still changes for a space or tab ending a line, or a last line holding only a space, a tab or a lone carriage return` in `scripts/lib/merge-evidence.test.mjs`
 - `ANTI-REGRESSION: a review fingerprint still changes for a blank line added or removed inside Review` in `scripts/lib/merge-evidence.test.mjs`
+
+## L76
+
+PR / Card: #702
+
+On card #702 the owner approved that a malformed `fabraik/owner-deferral` status at HEAD no longer stops the verdict and the guard from accepting an approval of deferred findings that L57 carries to HEAD, where before it ended the read. Malformed means a trusted status reply for HEAD holding exactly one entry of that context, in state success, whose description is malformed, whose URL is present but not a pull request's, or whose approval of testing gaps names no pull request. The carried approval must meet every condition of L57 and cover the count and review fingerprint of each body judged, the saved write-up and the published one; otherwise the verdict stops and the guard refuses, naming the malformed status. A failed read, a reply that cannot be trusted, more than one entry, or a readable approval at HEAD naming another pull request still stops or holds as before. This grants no carry of an approval of testing gaps or of a settings approval, and no other merge permission.
+
+Guard test:
+
+- `ANTI-REGRESSION: a malformed deferral status at HEAD never masks a carried approval and is named where none covers the work` in `scripts/lib/merge-evidence.test.mjs`
+- `ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only for the identical change in the same pull request` in `scripts/lib/unsafe-git.test.mjs`
