@@ -278,8 +278,8 @@ function wholeRunRefusal(mainRecord, job, worktree, seams) {
 
 /** @typedef {{ path: string, retained: string | null, canonical?: string }} JobWorktree */
 // A target in the temporary folder: its path and the device:inode it was read with, null when unreadable; a worktree's
-// recorded HEAD and the named entry holding it; a held worktree's reason this card cannot remove it.
-/** @typedef {{ path: string, identity: string | null, head?: string, entry?: TemporaryTarget, reason?: string }} TemporaryTarget */
+// recorded HEAD; a held worktree's reason this card cannot remove it.
+/** @typedef {{ path: string, identity: string | null, head?: string, reason?: string }} TemporaryTarget */
 
 const CLASSES = ['open', 'merged-pr', 'direct', 'nothing-own', 'unmerged', 'unknown'];
 const NO_RECEIPTS = 'no test receipts in the published record';
@@ -425,6 +425,11 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     if (held && !sweep.reason) Object.assign(sweep, held, { subject });
     return held?.reason ?? null;
   };
+  // The shared check and its folder comparison alone. `subject` is the held target where it is not the card's own.
+  /** @param {string} [subject] */
+  const sharedHold = (subject) => holdCard(failedCheck(shared.verify), subject);
+  /** @param {string} [subject] */
+  const foldersHold = (subject) => holdCard(failedCheck(shared.verifyFolders), subject);
   const recheck = () => holdCard(proofHold());
   const branchProofHold = () => holdCard(proofHold(proof?.verifyBranch));
   // Without a proof this reads the job alone: a failure every card shares is no change of this job.
@@ -528,13 +533,10 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     let containers = { gone: new Set(), clean: false };
     if (worktree?.canonical && !held) {
       containers = worktreeChecks(/** @type {JobWorktree & { canonical: string }} */ (worktree), record,
-        { docker, seams, keep, recheck }, report, retainWorktree);
+        { docker, seams, keep, recheck, foldersHold }, report, retainWorktree);
     }
 
-    // `subject` is the held target where it is not the card's own.
-    /** @param {string} [subject] */
-    const sharedHold = (subject) => holdCard(failedCheck(shared.verify), subject);
-    const context = { seams, git, records, worktree, docker, containers, keep, sharedHold, holdCard, forget: shared.forget, note: report.line };
+    const context = { seams, git, records, worktree, docker, containers, keep, sharedHold, foldersHold, holdCard, forget: shared.forget, note: report.line };
     if (worktree?.canonical && !held) {
       // A retained run folder keeps the worktree, so a later closeout can still compute the folder's prefix from it.
       const runFolderRetained = removeRunFolders(worktree.canonical, context, report, proof?.paths.filter(({ kind }) => kind === 'run folder').map(({ path }) => path));
@@ -548,7 +550,7 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       const original = proof?.paths.find((entry) => entry.kind === 'scratch' && entry.path === path)?.identity;
       const expected = original && `${original.dev}:${original.ino}`;
       const { absent, retained, forms } = removeScratch(path, context, expected,
-        () => sharedHold() ?? failedCheck(proof && (() => proof?.verifyScratch(path)))?.reason ?? null);
+        () => failedCheck(proof && (() => proof?.verifyScratch(path)))?.reason ?? null);
       if (absent) {
         report.absent('scratch', path);
       } else if (!retained) {
@@ -590,7 +592,10 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       }
     }
     // Judged before the branch, so a retained outer folder stops the merged PR exception below.
-    if (codexFolder && !(/** @type {JobWorktree} */ (worktree)).retained) removeCodexOuterFolder(codexFolder, context, report);
+    // The outer folder can itself be the temporary folder's entry that held the worktree, and so be watched.
+    if (codexFolder && !(/** @type {JobWorktree} */ (worktree)).retained && removeCodexOuterFolder(codexFolder, context, report)) {
+      codexFolder.forms.forEach(shared.forget);
+    }
     if (classed && temporaryTargets.length) {
       const finished = /** @type {NonNullable<typeof facts>} */ (facts);
       removeTemporary({ entries: temporary.entries, worktrees: extras, conflicts }, {
@@ -618,6 +623,11 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
         const currentTip = observedLine(git('rev-parse', '--verify', '--quiet', `refs/heads/${job}`));
         if (currentTip !== tip) {
           report.retained('branch', job, 'branch tip does not match the delivered head');
+          return finish();
+        }
+        const replacedFolder = foldersHold();
+        if (replacedFolder) {
+          report.retained('branch', job, replacedFolder);
           return finish();
         }
         const deletion = seams.run(seams.git.command, gitArgs(['branch', '-d', job]), { env: { ...seams.git.env, LC_ALL: 'C' } });
@@ -652,10 +662,10 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
 
 // The checks a worktree passes before its in-use checks, the job worktree's and each temporary worktree's: Docker
 // readable, the command not running inside it, its registration not prunable and no server listening from it; the
-// containers bound in it are then removed, as removeWorktreeContainers says of `keep` and `recheck`. Returns its result,
-// or no container settled.
+// containers bound in it are then removed, as removeWorktreeContainers says of `keep`, `recheck` and `foldersHold`.
+// Returns its result, or no container settled.
 /** @param {JobWorktree & { canonical: string }} worktree @param {WorktreeRecord | undefined} record */
-function worktreeChecks(worktree, record, { docker, seams, keep, recheck }, report, retainWorktree) {
+function worktreeChecks(worktree, record, { docker, seams, keep, recheck, foldersHold }, report, retainWorktree) {
   if (docker?.failure) retainWorktree(`docker failed: ${docker.failure}`);
   const cwd = canonicalPath(seams.cwd);
   if (cwd.unresolved !== undefined) retainWorktree(`the working directory could not be resolved: ${cwd.unresolved}`);
@@ -665,7 +675,7 @@ function worktreeChecks(worktree, record, { docker, seams, keep, recheck }, repo
     const listener = inspectListenerUse(seams.run, [worktree.path, worktree.canonical]);
     if (listener) retainWorktree(listener);
   }
-  return docker?.records ? removeWorktreeContainers(worktree, { docker, keep, recheck }, report, retainWorktree) : { gone: new Set(), clean: false };
+  return docker?.records ? removeWorktreeContainers(worktree, { docker, keep, recheck, foldersHold }, report, retainWorktree) : { gone: new Set(), clean: false };
 }
 
 function notFullyMerged(result, job) {
@@ -950,9 +960,14 @@ export async function sweepJobs(seams, selection) {
           tally.unswept += 1;
           tally.lines.push(shownText(`cleanup sweep: the home's projects could not be read: ${heldText(errorHold(error))}`));
         }
-        for (const { name, root } of projects) await sweepProject(name, root, inventory.main, operating, tally, folder, outer);
+        for (const { name, root } of projects) {
+          await untilReplaced(shared.verify);
+          await sweepProject(name, root, inventory.main, operating, tally, folder, outer);
+        }
         await untilReplaced(shared.verify);
-        sweepOuterFolders(inventory.records, operating, tally, outer, () => failedCheck(shared.verify)?.reason ?? null);
+        sweepOuterFolders(inventory.records, operating, tally, outer, {
+          sharedHold: () => failedCheck(shared.verify)?.reason ?? null, foldersHold: () => failedCheck(shared.verifyFolders)?.reason ?? null,
+        });
       }
       await untilReplaced(shared.verify);
     }, (held) => {
@@ -960,7 +975,8 @@ export async function sweepJobs(seams, selection) {
       const temporary = readTemporary(folder, folder.origin, initial, seams);
       for (const line of temporary.held) holdTemporary(tally, line);
       holdUnreported(initial, temporary, held);
-      if (!wake) sweepOuterFolders(initial.records, seams, tally, { ...outer, unknown: held.reason }, () => held.reason);
+      const reason = () => held.reason;
+      if (!wake) sweepOuterFolders(initial.records, seams, tally, { ...outer, unknown: held.reason }, { sharedHold: reason, foldersHold: reason });
     }, wake);
   }
   const summary = summaryLines(tally.classes, tally.outer, tally.left, tally.unswept, tally.unresolved, tally.held.size, tally.nativeHolds);
@@ -1062,34 +1078,40 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) 
 
 // The check every card of one repository's cleanup shares, so its failure is never one card's hold: the repository is
 // the one the cleanup began with, then every watched folder is the one the run first recorded, an absent one still
-// absent. Its first failure stands. `forget` drops a folder the cleanup itself has removed; `foundReplaced` tells a
-// replaced folder's failure from any other.
-/** @typedef {{ verify: () => void, watch: (path: string, identity: string | null) => void, forget: (path: string) => void, foundReplaced: (error: unknown) => boolean }} SharedCheck */
+// absent. `verifyFolders` makes only the folder comparison, which reads nothing but each folder's own identity; a replaced
+// folder found by either fails both from then on. `forget` drops a folder the cleanup itself has removed;
+// `foundReplaced` tells a replaced folder's failure from any other.
+// The order before every destructive step: `verify`, whose Git reads are slow; then the target's own checks, so that none
+// is stale by those reads; then `verifyFolders`; then the command, with no other command read between the last two.
+// Known limits: a folder replaced between that comparison and the command is not seen, and a repository that changes
+// after a step's `verify` is seen at the next step.
+/** @typedef {{ verify: () => void, verifyFolders: () => void, watch: (path: string, identity: string | null) => void, forget: (path: string) => void, foundReplaced: (error: unknown) => boolean }} SharedCheck */
 /** @param {CleanupScope} [scope] @param {{ path: string, identity: string | null }[]} [folders] @returns {SharedCheck} */
 function sharedCheck(scope, folders = []) {
   const watched = new Map(folders.map(({ path, identity }) => [path, identity]));
   /** @type {Error | undefined} */
   let replaced;
+  const verifyFolders = () => {
+    const found = replaced ? undefined : [...watched].find(([path, identity]) => identityAt(path) !== identity);
+    if (found) replaced = clearableError(`${found[0]} was replaced since it was recorded`, REPLACED_HOLD.clears);
+    if (replaced) throw replaced;
+  };
   return {
     verify() {
       scope?.verifyRoot();
-      const found = replaced ? undefined : [...watched].find(([path, identity]) => identityAt(path) !== identity);
-      if (found) replaced = clearableError(`${found[0]} was replaced since it was recorded`, REPLACED_HOLD.clears);
-      if (replaced) throw replaced;
+      verifyFolders();
     },
+    verifyFolders,
     watch: (path, identity) => void watched.set(path, identity),
     forget: (path) => void watched.delete(path),
     foundReplaced: (error) => error !== undefined && error === replaced,
   };
 }
 
-// What a repository's cleanup watches: each linked worktree, after the temporary entry holding it, so that a replaced
-// entry is named itself. An entry that is the worktree's own folder is watched once, since removing the worktree
-// removes it.
+// What a repository's cleanup watches: each linked worktree, after the temporary folder's entry holding it, so that a
+// replaced entry is named itself.
 function watchedFolders(records, temporary, seams) {
-  const holders = [...temporary.worktrees.values(), ...temporary.conflicts.values()].flat()
-    .flatMap(({ identity, entry }) => (entry && entry.identity !== identity ? [entry] : []));
-  return [...holders, ...records.slice(1).map(({ path }) => ({ path, identity: firstIdentity(seams, path) }))];
+  return [...temporary.holders, ...records.slice(1).map(({ path }) => ({ path, identity: firstIdentity(seams, path) }))];
 }
 
 /** @returns {{ paths: Map<string, string>, unknown?: string }} */
@@ -1391,9 +1413,9 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed, che
   /** @type {unknown} */
   let shared;
   // The shared failure, kept for the callers that cannot see what `kill` throws.
-  const sharedFailure = () => {
+  const sharedFailure = (verify = check.verify) => {
     try {
-      check.verify();
+      verify();
     } catch (error) {
       shared = error;
     }
@@ -1444,27 +1466,29 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed, che
     ? stopProcesses([...byPid.keys()], {
       kill(pid, signal) {
         const target = byPid.get(pid);
-        if (requireBackgroundDelivery(target.item)) {
-          // The provider lookup may outlast either the original checkout or the process found by stopProcesses.
-          requireUnchangedJob(target.item);
-          let row;
-          try {
-            row = readTable().find((row) => row.pid === pid);
-          } catch (error) {
-            blockBackground(target.item, { reason: `could not recheck the process table: ${errorReason(error)}`, clears: BACKGROUND_CHECK });
-          }
-          const position = row && matchingPlace(row, target);
-          if (position?.folder === 'unreadable') blockBackground(target.item, { reason: 'could not recheck the background process working folder', clears: BACKGROUND_CHECK });
-          if (position?.item !== target.item) {
-            if (target.role === 'watch' && !watchSignalAttempted && (!row || row.started !== target.row.started)) {
-              unsignalledWatch = target;
-            }
-            withheld.add(pid);
-            throw new Error('the attributed background process changed before the signal');
-          }
-        }
+        const witnessed = requireBackgroundDelivery(target.item);
         // stopProcesses drops what this throws, so the kept failure is read once it returns.
         if (sharedFailure()) throw shared;
+        // The provider lookup and the shared check's reads may outlast the original checkout, and the process
+        // stopProcesses found.
+        if (witnessed) requireUnchangedJob(target.item);
+        let row;
+        try {
+          row = readTable().find((row) => row.pid === pid);
+        } catch (error) {
+          blockBackground(target.item, { reason: `could not recheck the process table: ${errorReason(error)}`, clears: BACKGROUND_CHECK });
+        }
+        const position = row && matchingPlace(row, target);
+        if (position?.folder === 'unreadable') blockBackground(target.item, { reason: 'could not recheck the background process working folder', clears: BACKGROUND_CHECK });
+        if (position?.item !== target.item) {
+          // Without a witness, a watch that exits unsignalled is left to the next sweep.
+          if (witnessed && target.role === 'watch' && !watchSignalAttempted && (!row || row.started !== target.row.started)) {
+            unsignalledWatch = target;
+          }
+          withheld.add(pid);
+          throw new Error('the attributed background process changed before the signal');
+        }
+        if (sharedFailure(check.verifyFolders)) throw shared;
         if (target.role === 'watch') watchSignalAttempted = true;
         kill(pid, signal);
         signalled.add(pid);
@@ -1662,9 +1686,10 @@ const SETTLED_MS = 60 * 60 * 1000;
 // marker and none of `records`, the worktrees registered when the sweep began. One holding a checkout whose .git file
 // names this repository's common folder is held; one holding only its marker is removed as removeCodexOuterFolder
 // checks once it and its marker are unchanged for SETTLED_MS, and held while younger; any other names no repository
-// this sweep answers for, or none it can read, and gets no line. `sharedHold` is the last check before each removal.
-/** @param {() => string | null} sharedHold */
-function sweepOuterFolders(records, seams, tally, protection, sharedHold) {
+// this sweep answers for, or none it can read, and gets no line. `holds` are the shared check and its folder comparison
+// before each removal.
+/** @param {{ sharedHold: () => string | null, foldersHold: () => string | null }} holds */
+function sweepOuterFolders(records, seams, tally, protection, holds) {
   const setting = codexWorktreeRoot(seams);
   if (!setting) return;
   const unswept = (reason) => {
@@ -1732,7 +1757,7 @@ function sweepOuterFolders(records, seams, tally, protection, sharedHold) {
       retained: (_kind, _subject, reason) => held(path, reason),
       removed: () => line(path, 'removed: it held only its marker, unchanged for an hour'),
     };
-    removeCodexOuterFolder({ path, forms: [path], before, settledMarker: marker }, { seams, docker, containers: { gone: new Set() }, sharedHold, note: (text) => notes.push(text) }, report);
+    removeCodexOuterFolder({ path, forms: [path], before, settledMarker: marker }, { seams, docker, containers: { gone: new Set() }, ...holds, note: (text) => notes.push(text) }, report);
     tally.lines.push(...notes.map(indent));
   }
 }
@@ -1783,7 +1808,7 @@ function ordinaryBranchOptions(git, job) {
 }
 
 // Only this exact branch tip is disposable; squash ancestry cannot establish head identity.
-function removeExactBranch(job, expected, { label, expected: name, ordinary = false }, { git, docker }, branchProofHold) {
+function removeExactBranch(job, expected, { label, expected: name, ordinary = false }, { git, docker, foldersHold }, branchProofHold) {
   const tip = () => observedLine(git('rev-parse', '--verify', `refs/heads/${job}`));
   if (tip() !== expected) return `${label}: branch tip does not match ${name}`;
   const listing = git('worktree', 'list', '--porcelain', '-z');
@@ -1793,9 +1818,11 @@ function removeExactBranch(job, expected, { label, expected: name, ordinary = fa
   if (unverified) return unverified;
   const options = ordinary ? ordinaryBranchOptions(git, job) : [];
   if (!options) return `${label}: branch upstream could not be verified as fetched main`;
-  if (tip() !== expected) return `${label}: branch tip changed before deletion`;
   const branchFailure = branchProofHold();
   if (branchFailure) return branchFailure;
+  if (tip() !== expected) return `${label}: branch tip changed before deletion`;
+  const replacedFolder = foldersHold();
+  if (replacedFolder) return replacedFolder;
   const deletion = ordinary
     ? git(...options, 'branch', '-d', '--', job)
     : git('branch', '-D', '--', job);
@@ -1985,12 +2012,12 @@ function outerContents(path) {
   return { marker };
 }
 
-// Removes the Codex folder around a removed worktree when it holds only Codex's empty marker, nothing uses it, the
-// Docker proof still holds, every stopped container the checks passed over is still stopped, the check every card
-// shares holds and, read again after the checks, it is the folder read before the removal and still holds only the same
-// empty marker: the marker, then the folder, never recursively. An orphan folder and its marker must also match the
-// observations that passed the age check to leave a newly started job alone. An unmarked folder is left silently unless
-// it lost that marker. A marked folder is retained while the root setting of Codex is unusable.
+// Removes the Codex folder around a removed worktree, in sharedCheck's order, when it holds only Codex's empty marker,
+// nothing uses it, the Docker proof still holds, every stopped container the checks passed over is still stopped and,
+// read again after the checks, it is the folder read before the removal and still holds only the same empty marker: the
+// marker, then the folder, never recursively. An orphan folder and its marker must also match the observations that
+// passed the age check to leave a newly started job alone. An unmarked folder is left silently unless it lost that
+// marker. A marked folder is retained while the root setting of Codex is unusable. Returns true once it is removed.
 /**
  * @param {{ path: string, forms: string[], before?: import('node:fs').Stats, settledMarker?: import('node:fs').Stats, unreadable?: string, unusable?: string }} folder
  */
@@ -2003,10 +2030,9 @@ function removeCodexOuterFolder({ path, forms, before, settledMarker, unreadable
   if (first.reason) return retain(first.reason);
   /** @type {Map<string, string>} */
   const stopped = new Map();
-  const held = useChecks(path, forms, false, true, context, stopped)?.reason ?? context.docker.verify();
+  const held = context.sharedHold() ?? useChecks(path, forms, false, true, context, stopped)?.reason ?? context.docker.verify() ??
+    stoppedRetention(stopped, context.docker);
   if (held) return retain(held);
-  const late = stoppedRetention(stopped, context.docker) ?? context.sharedHold();
-  if (late) return retain(late);
   let after;
   try {
     after = lstatSync(path);
@@ -2021,6 +2047,8 @@ function removeCodexOuterFolder({ path, forms, before, settledMarker, unreadable
   if (settledMarker && (!sameEntry(settledMarker, last.marker) || settledMarker.mtimeMs !== last.marker.mtimeMs)) {
     return retain('its settled marker changed during the checks');
   }
+  const replacedFolder = context.foldersHold();
+  if (replacedFolder) return retain(replacedFolder);
   try {
     unlinkSync(join(path, CODEX_MARKER));
   } catch (error) {
@@ -2039,6 +2067,7 @@ function removeCodexOuterFolder({ path, forms, before, settledMarker, unreadable
     return retain(`${failed}; its ${CODEX_MARKER} was restored`);
   }
   report.removed('outer folder', path);
+  return true;
 }
 
 const canonicalSources = (docker, record) => docker.sources(record).map((source) =>
@@ -2055,12 +2084,13 @@ const unresolvedSource = (short, { unresolved }) => `container ${short} has a bi
 // which is left running for containerRetention to hold; an unresolved source, which stops the container from being
 // touched at all, a source at, below or above one of `keep`, the worktrees that stay, which does the same, a failed
 // removal or, on Docker Desktop, a mount field naming the worktree where no source lies at or below it retains the
-// worktree. Before each container is judged and before each step the Docker proof, then `recheck`, the check every card
-// shares and any proof of the job's own, must still hold. "No such container" naming the container's own ID means it is
-// already gone. Returns { gone, clean, unresolved }: the IDs no longer present, whether every container was settled
-// with no such retention, and the first unresolved source's reason, undefined when none.
-function removeWorktreeContainers(worktree, { docker, keep, recheck }, report, retainWorktree) {
-  const verify = () => docker.verify() ?? recheck();
+// worktree. Before each container is judged and before each step `recheck`, the check every card shares and any proof of
+// the job's own, then the Docker proof, then `foldersHold` must still hold, in sharedCheck's order. "No such container"
+// naming the container's own ID means it is already gone. Returns { gone, clean, unresolved }: the IDs no longer present,
+// whether every container was settled with no such retention, and the first unresolved source's reason, undefined when
+// none.
+function removeWorktreeContainers(worktree, { docker, keep, recheck, foldersHold }, report, retainWorktree) {
+  const verify = () => recheck() ?? docker.verify() ?? foldersHold();
   const gone = new Set();
   let clean = true;
   let unresolvedReason;
@@ -2194,9 +2224,9 @@ function readIgnoredLink(relative, worktree, records) {
 // worktree holds a removal of ignored entries too. Forced removal still refuses a locked worktree. `head` is the HEAD the sweep
 // read; the worktree must still be at it just before the removal. `stopped` holds the stopped containers the in-use
 // check passed over, each read again just before the removal. `contents`, a temporary worktree's, is its final check of its
-// own: the reason to retain it, or null. The check every card shares is the last before the removal command, and forgets
-// the folder once git confirms it removed.
-function removeWorktree({ git, worktree, records, seams, docker, sharedHold, forget }, retainWorktree, verify, { forced, head, contents }, stopped) {
+// own: the reason to retain it, or null. `verify` holds the shared check, and sharedCheck's order governs the rest, so
+// the contents read are those the removal finds. The folder is forgotten once git confirms it removed.
+function removeWorktree({ git, worktree, records, seams, docker, foldersHold, forget }, retainWorktree, verify, { forced, head, contents }, stopped) {
   const status = git('-C', worktree.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
   if (status.status !== 0) return retainWorktree(`git status failed: ${describe(status)}`);
   const entries = parseStatusEntries(status.stdout);
@@ -2256,7 +2286,7 @@ function removeWorktree({ git, worktree, records, seams, docker, sharedHold, for
   }
   const running = stoppedRetention(stopped, docker);
   if (running) return retainWorktree(running);
-  const unsafe = (contents ? contents() : worktreeContents(worktree, seams, ignored)) ?? sharedHold();
+  const unsafe = (contents ? contents() : worktreeContents(worktree, seams, ignored)) ?? foldersHold();
   if (unsafe) return retainWorktree(unsafe);
   // A single --force removes untracked and modified files but never a locked worktree.
   const removal = git('worktree', 'remove', ...(forced ? ['--force'] : []), worktree.path);
@@ -2285,7 +2315,7 @@ function runFolderPaths(canonicalRoot, seams) {
 }
 
 // Stop carriers before the scratch checks. A surviving carrier retains the run folder and its worktree, as does a
-// failure of the check every card shares, made before each signal and the removal.
+// failure of the check every card shares, made in sharedCheck's order before each signal and the removal.
 /** @param {string[]} [verifiedPaths] */
 function removeRunFolders(canonicalRoot, context, report, verifiedPaths) {
   const { tmpdir: folder = tmpdir(), procRoot, platform, kill = (pid, signal) => process.kill(pid, signal), sleep } = context.seams;
@@ -2306,8 +2336,12 @@ function removeRunFolders(canonicalRoot, context, report, verifiedPaths) {
     if (carriers !== 'unchecked' && carriers.length) {
       const { stopped, survivors } = stopProcesses(carriers, {
         kill(pid, signal) {
-          retained = context.sharedHold();
           // stopProcesses drops what this throws and leaves the process unsignalled.
+          retained = context.sharedHold();
+          if (retained) throw new Error(retained);
+          const carrying = scan();
+          if (carrying === 'unchecked' || !carrying.includes(pid)) throw new Error('not seen carrying the folder just before the signal');
+          retained = context.foldersHold();
           if (retained) throw new Error(retained);
           kill(pid, signal);
         },
@@ -2317,7 +2351,7 @@ function removeRunFolders(canonicalRoot, context, report, verifiedPaths) {
       if (survivors.length) retained ??= `still carried after SIGKILL by pid ${survivors.join(', pid ')}`;
     }
     if (!retained) {
-      const scratch = removeScratch(path, context, undefined, () => context.sharedHold());
+      const scratch = removeScratch(path, context);
       if (scratch.absent) report.absent('run folder', path);
       else if (!scratch.retained) report.removed('run folder', path);
       retained = scratch.retained ?? null;
@@ -2333,11 +2367,11 @@ function removeRunFolders(canonicalRoot, context, report, verifiedPaths) {
 // One named scratch target, stopping at the first check that fails: { absent: true }, or { retained, forms } where
 // retained is the reason it was kept or null once it is removed, and forms are the target as given and canonical.
 // `expected`, when given, is the device:inode the sweep read. Every stopped container the checks passed
-// over only because it was stopped has its state read again just before the removal. `contents` is the final check, the
-// one every card shares included: the reason to retain it, or null. `changed` is the reason given when the target is
-// replaced after that.
-/** @param {string | undefined} expected @param {() => string | null} contents */
-function removeScratch(path, context, expected, contents, changed = CHANGED_DURING_CHECKS) {
+// over only because it was stopped has its state read again just before the removal. `contents`, when given, is the
+// target's final check of its own: the reason to retain it, or null. `changed` is the reason given when the target is
+// replaced after that. The checks run in sharedCheck's order.
+/** @param {string} [expected] @param {() => string | null} [contents] */
+function removeScratch(path, context, expected, contents = () => null, changed = CHANGED_DURING_CHECKS) {
   const target = readTarget(path);
   if (target.absent || target.retained) return target;
   const { before, canonical, forms } = target;
@@ -2345,9 +2379,10 @@ function removeScratch(path, context, expected, contents, changed = CHANGED_DURI
   const inside = Boolean(context.worktree?.canonical) && atOrBelow(canonical, context.worktree.canonical);
   /** @type {Map<string, string>} */
   const stopped = new Map();
-  const retained = placeRetention(forms, context) ??
+  const retained = placeRetention(forms, context) ?? context.sharedHold() ??
     useChecks(path, forms, inside, before.isDirectory(), context, stopped)?.reason ??
-    stoppedRetention(stopped, context.docker) ?? context.docker.verify() ?? contents() ?? removal(path, before, changed);
+    stoppedRetention(stopped, context.docker) ?? context.docker.verify() ?? contents() ?? context.foldersHold() ??
+    removal(path, before, changed);
   return { retained, forms };
 }
 
@@ -2452,12 +2487,13 @@ function temporaryCard(name, repository, known, uid) {
 // `worktrees`: `byCard` the entries named for each card; `worktrees` each card's worktrees registered there, in an entry
 // named for it or, in none, on its job branch; `conflicts` each card's worktrees held because they have no home list
 // or their entry and branch name different cards; `held` the lines of entries whose name cannot name one
-// job and of worktrees no card claims; `registered` the path of every worktree registered there.
-/** @returns {{ root: string, byCard: Map<number, TemporaryTarget[]>, worktrees: Map<number, TemporaryTarget[]>, conflicts: Map<number, TemporaryTarget[]>, held: string[], registered: string[] }} */
+// job and of worktrees no card claims; `registered` the path of every worktree registered there; `holders` the folder's
+// own entry holding each such worktree, whatever its name, except a worktree that is itself that entry.
+/** @returns {{ root: string, byCard: Map<number, TemporaryTarget[]>, worktrees: Map<number, TemporaryTarget[]>, conflicts: Map<number, TemporaryTarget[]>, held: string[], registered: string[], holders: TemporaryTarget[] }} */
 function readTemporary(folder, repository, { records, worktrees: jobWorktrees }, seams) {
-  const result = { root: folder.canonical, byCard: new Map(), worktrees: new Map(), conflicts: new Map(), held: /** @type {string[]} */ ([]), registered: /** @type {string[]} */ ([]) };
+  const result = { root: folder.canonical, byCard: new Map(), worktrees: new Map(), conflicts: new Map(), held: /** @type {string[]} */ ([]), registered: /** @type {string[]} */ ([]), holders: /** @type {TemporaryTarget[]} */ ([]) };
   const add = (/** @type {Map<number, TemporaryTarget[]>} */ map, /** @type {number} */ card, /** @type {TemporaryTarget} */ target) => map.set(card, [...(map.get(card) ?? []), target]);
-  /** @type {Map<string, { card: number, target: TemporaryTarget }>} */
+  /** @type {Map<string, number>} */
   const named = new Map();
   for (const { name, path, stat } of folder.entries) {
     const attributed = repository ? temporaryCard(name, repository, folder.known, seams.uid) : null;
@@ -2466,9 +2502,8 @@ function readTemporary(folder, repository, { records, worktrees: jobWorktrees },
       result.held.push(`sweep temporary ${path}: held: ${attributed.held}`);
       continue;
     }
-    const target = { path, identity: identityOf(stat) };
-    named.set(name, { card: attributed.card, target });
-    add(result.byCard, attributed.card, target);
+    named.set(name, attributed.card);
+    add(result.byCard, attributed.card, { path, identity: identityOf(stat) });
   }
   for (const record of records.slice(1)) {
     const canonical = canonicalPath(record.path).path ?? record.path;
@@ -2476,15 +2511,21 @@ function readTemporary(folder, repository, { records, worktrees: jobWorktrees },
     const identity = firstIdentity(seams, record.path);
     result.registered.push(record.path);
     const own = Number(JOB_BRANCH_REF.exec(record.branch ?? '')?.[1]) || [...jobWorktrees].find(([, worktree]) => worktree.path === record.path)?.[0];
-    const entry = named.get(relative(folder.canonical, canonical).split(sep)[0]);
-    const target = { path: record.path, identity, head: record.HEAD, ...(entry ? { entry: entry.target } : {}) };
+    const [top, ...inside] = relative(folder.canonical, canonical).split(sep);
+    if (inside.length) {
+      const path = join(folder.root, top);
+      const listed = folder.entries.find((entry) => entry.path === path);
+      result.holders.push({ path, identity: listed ? identityOf(listed.stat) : firstIdentity(seams, path) });
+    }
+    const card = named.get(top);
+    const target = { path: record.path, identity, head: record.HEAD };
     if (own && folder.known === null) {
       add(result.conflicts, own, { ...target, reason: NO_TEMPORARY_HOME });
-    } else if (entry && own && own !== entry.card) {
-      add(result.conflicts, entry.card, { ...target, reason: `its branch job/${own} names another card` });
-      add(result.conflicts, own, { ...target, reason: `its folder in the temporary folder is named for #${entry.card}` });
-    } else if (entry || own) {
-      add(result.worktrees, entry?.card ?? /** @type {number} */ (own), target);
+    } else if (card && own && own !== card) {
+      add(result.conflicts, card, { ...target, reason: `its branch job/${own} names another card` });
+      add(result.conflicts, own, { ...target, reason: `its folder in the temporary folder is named for #${card}` });
+    } else if (card || own) {
+      add(result.worktrees, card ?? /** @type {number} */ (own), target);
     } else {
       result.held.push(`sweep temporary worktree ${record.path}: held: no job's card names its folder in the temporary folder`);
     }
@@ -2494,7 +2535,7 @@ function readTemporary(folder, repository, { records, worktrees: jobWorktrees },
 
 const CHECKOUT_INSIDE = 'it holds a git repository or checkout';
 
-// The final check of a temporary entry or worktree, the last before its removal: the reason to retain it, or null. It
+// The final check of a temporary entry or worktree of its own before its removal: the reason to retain it, or null. It
 // must still be the entry `identity` names; off Linux a folder is held, since no mount table is read there; a mount at
 // or below it holds it; then a walk of everything below it, never following a link, holds it on a `.git` at any depth,
 // with `allowGit` a worktree's own top-level `.git` file aside, or on an entry it cannot read.
@@ -2531,8 +2572,8 @@ function checkoutWithin(path, allowGit) {
 // A finished job's targets in the temporary folder, after its worktree: each worktree another card claims retained with
 // its reason; with no receipts in the published record every other target retained; else each temporary worktree as
 // removeTemporaryWorktree says, then, against the worktree list read again, each entry as named scratch is, with
-// `context.sharedHold`, the check every card shares, then temporaryContents its final checks. An entry that is one of the
-// job's worktrees, `own`, has its line already. A target retained as replaced is the card's hold too.
+// temporaryContents its final check of its own. An entry that is one of the job's worktrees, `own`, has its line already.
+// A target retained as replaced, or by a failure of the check every card shares, is the card's hold too.
 function removeTemporary({ entries, worktrees, conflicts }, { unrecorded, reach, delivered, own }, context, report) {
   for (const { path, reason } of conflicts) report.retained('temporary worktree', path, reason);
   if (unrecorded) {
@@ -2553,8 +2594,9 @@ function removeTemporary({ entries, worktrees, conflicts }, { unrecorded, reach,
       report.retained('temporary', path, 'could not read the worktree list');
       continue;
     }
-    const { absent, retained } = removeScratch(path, { ...context, records }, identity,
-      () => context.sharedHold(path) ?? temporaryContents(path, identity, context.seams, { allowGit: false }), REPLACED);
+    const entryContext = { ...context, records, sharedHold: () => context.sharedHold(path), foldersHold: () => context.foldersHold(path) };
+    const { absent, retained } = removeScratch(path, entryContext, identity,
+      () => temporaryContents(path, identity, context.seams, { allowGit: false }), REPLACED);
     context.holdCard(retained === REPLACED ? REPLACED_HOLD : null, path);
     if (absent) report.absent('temporary', path);
     else if (retained) report.retained('temporary', path, retained);
@@ -2569,7 +2611,7 @@ function removeTemporary({ entries, worktrees, conflicts }, { unrecorded, reach,
 // command there, each container step, each signal and removal of its run folders and its own removal, the check every
 // card shares must hold; a failure is the card's hold too, naming this worktree. Its HEAD must be in fetched main or
 // the verified merged head `delivered`; then it passes the job worktree's checks and is removed in ordinary mode,
-// temporaryContents its final check.
+// temporaryContents its final check of its own.
 /** @param {TemporaryTarget} target @param {Record<string, string | null>} reach @param {string | undefined} delivered */
 function removeTemporaryWorktree(target, reach, delivered, context, report) {
   const sharedHold = () => context.sharedHold(target.path);
@@ -2587,7 +2629,8 @@ function removeTemporaryWorktree(target, reach, delivered, context, report) {
     worktree.retained ??= reason;
   };
   const record = context.records.find(({ path }) => path === target.path);
-  const own = { ...context, sharedHold, worktree, containers: worktreeChecks(worktree, record, { ...context, recheck: sharedHold }, report, retain) };
+  const holds = { sharedHold, foldersHold: () => context.foldersHold(target.path) };
+  const own = { ...context, ...holds, worktree, containers: worktreeChecks(worktree, record, { ...context, ...holds, recheck: sharedHold }, report, retain) };
   const runFolderRetained = removeRunFolders(worktree.canonical, own, report);
   if (runFolderRetained) retain(runFolderRetained);
   /** @type {Map<string, string>} */
