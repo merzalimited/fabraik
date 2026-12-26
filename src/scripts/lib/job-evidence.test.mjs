@@ -20,7 +20,7 @@ import {
   main,
   parseWorklog,
 } from './job-evidence.mjs';
-import { assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
+import { approvalReadiness, assessReviewBody, hasPublishedReceipt } from './merge-evidence.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { LIGHT_MODELS } from './light-shadow.mjs';
 import { main as runLog } from '../run-log.mjs';
@@ -4358,4 +4358,127 @@ test('job-evidence: the light model comes from the validated seat report, never 
 
   assert.equal(lightModel(seatDir, seat), LIGHT_MODELS.codex, 'the validated report names the pin');
   assert.equal(lightModel(seatDir, { ...seat, nativeModel: 'gpt-6.2-sol' }), null, 'a validated report naming another model is refused');
+});
+
+/** A job whose primary seat reports `count` findings and whose worklog holds the receipts of both fixture checks. */
+function recordFixture(name, count) {
+  const { dir, base, head } = makeGitFixture(name);
+  const primaryFindings = Array.from({ length: count }, (_, at) => ({
+    file: 'scripts/lib/feature.mjs', line: at + 1, verdict: 'CONFIRMED', lens: 'correctness', summary: `defect ${at + 1}`, failure_scenario: 'it breaks',
+  }));
+  writeValidReviewAttempt(dir, { base, head, primaryFindings });
+  writeFiles(dir, {
+    '.claude/worklog/job_1203.md': `${makeReceipt({ label: 'lint', head })}\n${makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head })}\n`,
+  });
+  return { dir, head };
+}
+
+let dispositionFiles = 0;
+/** Writes `findings` as a dispositions file, spaced out, and returns the option naming it from the job's folder. */
+function recordOption(dir, findings) {
+  const file = `.claude/worklog/dispositions-${++dispositionFiles}.json`;
+  writeFiles(dir, { [file]: JSON.stringify({ format: 1, findings }, null, 2) });
+  return ['--dispositions', file];
+}
+
+// One in-process run, its standard error without the `Lane:` line every run prints.
+function runRecord(dir, mode, options = []) {
+  /** @type {string[]} */ const out = [];
+  /** @type {string[]} */ const err = [];
+  const status = main([...checkArgs(FIXTURE_CHECKS), mode, ...FIXTURE_PUBLISH_ARGS, '--codex-native-verified', '--no-visual-change', ...options], {
+    cwd: dir,
+    output: { log: (line) => out.push(line), error: (line) => err.push(line) },
+  });
+  return { status, stdout: out.join('\n'), stderr: err.filter((line) => !line.startsWith('Lane: ')).join('\n') };
+}
+
+// new behaviour: card #700 claim C5. A full render prints the review findings record directly under the Review findings
+// summary, takes the four Review totals from it, and its output passes the publication checks; it renders nothing
+// without a whole record that accounts for the findings the artifacts report, and takes no hand-given totals. Oracle:
+// the card's first two criteria and the plan's literal blocks and messages.
+test('ANTI-REGRESSION: a full render writes the review findings record its Review totals come from', () => {
+  // The exit code and the lines from `Review:` up to the first seat line.
+  const reviewOf = ({ status, stdout }) => {
+    const lines = stdout.split('\n');
+    return { status, review: lines.slice(lines.findIndex((line) => line.startsWith('Review: ')), lines.findIndex((line) => line.startsWith('- attempt '))) };
+  };
+  const rendered = (totals, json) => ({
+    status: 0,
+    review: [`Review: tier=code rounds=2 ${totals}`, '', '<details>', '', '<summary>Review findings</summary>', '',
+      '```json fabraik-review-findings', json, '```', ''],
+  });
+
+  const clean = recordFixture('record-clean', 0);
+  assert.deepEqual(reviewOf(runRecord(clean.dir, '--render')),
+    rendered('raised=0 fixed=0 dismissed=0 deferred=0', '{"format":1,"findings":[]}'));
+
+  const { dir, head } = recordFixture('record-findings', 2);
+  const fixed = { id: 'F1', disposition: 'fixed' };
+  const two = runRecord(dir, '--render', recordOption(dir, [fixed, { id: 'F2', disposition: 'deferred', followUp: 214 }]));
+  assert.deepEqual(reviewOf(two), rendered('raised=2 fixed=1 dismissed=0 deferred=1',
+    '{"format":1,"findings":[{"id":"F1","disposition":"fixed"},{"id":"F2","disposition":"deferred","followUp":214}]}'), two.stderr);
+
+  const merged = runRecord(dir, '--render', [...recordOption(dir, [fixed]), '--raised', '1']);
+  assert.deepEqual(reviewOf(merged), rendered('raised=1 fixed=1 dismissed=0 deferred=0',
+    '{"format":1,"findings":[{"id":"F1","disposition":"fixed"}]}'), merged.stderr);
+
+  const body = ['## Not done', '', 'Nothing', '', '## Merge Danger', '', 'Undo: easy because local.', 'Reach: narrow because local.', '', two.stdout].join('\n');
+  assert.deepEqual(approvalReadiness({
+    stage: 'ready', head, saved: ['the saved write-up', body], published: ['the published body', body],
+    approval: () => assert.fail('unexpected approval read'), staleApproval: () => assert.fail('unexpected approval status read'),
+  }), []);
+
+  const oneEntry = recordOption(dir, [fixed]);
+  // These rows name their files by full path, which the messages quote.
+  const [flag, unfollowed] = recordOption(dir, [fixed, { id: 'F2', disposition: 'deferred' }]);
+  const unfollowedPath = join(dir, unfollowed);
+  const absent = join(dir, 'absent.json');
+  for (const [name, options, message] of /** @type {[string, string[], string][]} */ ([
+    ['findings and no dispositions', [],
+      'review artifacts report 2 finding(s); supply --dispositions <file> (and --raised <n> if deduplicated) — finding dispositions are never invented'],
+    ['one entry for two findings', oneEntry,
+      'the record holds 1 finding(s), fewer than 2 recorded finding(s); pass --raised <n> explicitly to account for deduplication'],
+    ['raised beside one entry', [...oneEntry, '--raised', '2'], 'raised (2) must equal the 1 finding(s) the record holds'],
+    ['a deferral without its card', [flag, unfollowedPath],
+      `dispositions file ${unfollowedPath}: finding 2 must hold only id, disposition and, only where deferred, followUp`],
+    ['a missing file', ['--dispositions', absent], `dispositions file: ENOENT: no such file or directory, open '${absent}'`],
+    ['a folder', ['--dispositions', join(dir, '.claude', 'worklog')], 'dispositions file: expected a bounded regular file'],
+    ['raised alone', ['--raised', '2'], 'supply --dispositions <file> with --raised'],
+  ])) {
+    assert.deepEqual(runRecord(dir, '--render', options), { status: EXIT_INVALID, stdout: '', stderr: `job-evidence: ${message}` }, name);
+  }
+
+  const retired = runRecord(dir, '--render', ['--fixed', '1', '--dismissed', '1', '--deferred', '0']);
+  assert.deepEqual({ status: retired.status, stdout: retired.stdout }, { status: EXIT_INVALID, stdout: '' }, retired.stderr);
+});
+
+// new behaviour: card #700 claim C6, by the declared-failure route: without the option no existing interface can observe
+// the missing behaviour. Evidence-only rendering is unchanged without --dispositions; with it the record follows the
+// Evidence section and standard error gives the totals for the hand-kept Review: line. Increments: the option and its
+// reader; the record and totals line in the evidence-only branch; the --raised check there. Declared failure at the
+// base: the assertions on the render without the option pass, and the one on the render with it fails because the
+// command returns exit 2, empty standard output and an error whose first line is
+// `job-evidence: Unknown option '--dispositions'`, followed by the usage text. Convergence mutations: omit the record
+// from the evidence-only output; count with dispositionCounts in place of recordCounts in that branch. Oracle: the
+// plan's literal block and messages.
+test('evidence-only rendering prints the review findings record and its totals only when given dispositions', () => {
+  const { dir } = recordFixture('record-evidence', 2);
+  const without = runRecord(dir, '--render-evidence');
+  assert.equal(without.status, EXIT_OK, without.stderr);
+  assert.doesNotMatch(without.stdout, /fabraik-review-findings|"findings":/);
+  assert.equal(without.stderr, '');
+
+  const option = recordOption(dir, [{ id: 'F1', disposition: 'fixed' }, { id: 'F2', disposition: 'deferred', followUp: 214 }]);
+  const block = [
+    '```json fabraik-review-findings',
+    '{"format":1,"findings":[{"id":"F1","disposition":"fixed"},{"id":"F2","disposition":"deferred","followUp":214}]}',
+    '```',
+  ].join('\n');
+  assert.deepEqual(runRecord(dir, '--render-evidence', option), {
+    status: EXIT_OK,
+    stdout: `${without.stdout}\n\n${block}`,
+    stderr: 'job-evidence: Review totals: raised=2 fixed=1 dismissed=0 deferred=1',
+  });
+  assert.deepEqual(runRecord(dir, '--render-evidence', [...option, '--raised', '3']),
+    { status: EXIT_INVALID, stdout: '', stderr: 'job-evidence: raised (3) must equal the 2 finding(s) the record holds' });
 });
