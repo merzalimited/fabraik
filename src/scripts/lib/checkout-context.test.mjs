@@ -347,6 +347,19 @@ test('short name: 704 branch work stays refused in the root checkout of a projec
   refuses(home, listed, 'the listed clone');
 });
 
+test('ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a project a Home lists in another letter case', (t) => {
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  const listed = init(join(scratch, 'Widget'));
+  const other = join(scratch, 'widget');
+  if (!existsSync(other)) {
+    t.skip('this disk tells letter case apart');
+    return;
+  }
+  put(home, HOME_LIST, listing(['listed', other]));
+  refuses(home, listed, 'the listed clone');
+});
+
 test('704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage', (t) => {
   const scratch = scratchFolder(t);
   const home = init(join(scratch, 'homes', 'home'));

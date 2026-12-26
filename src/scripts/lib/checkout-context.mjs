@@ -35,7 +35,12 @@ const present = (path) => {
     throw error;
   }
 };
-const sameDirectory = (path, other) => sameFolder(longRealpath(path), longRealpath(other), process.platform);
+// A disk that ignores letter case resolves a path without correcting its spelling, so off Windows the disk itself is asked.
+const sameDirectory = (path, other) => {
+  if (process.platform === 'win32') return sameFolder(longRealpath(path), longRealpath(other), process.platform);
+  const [one, two] = [path, other].map((folder) => statSync(folder, { bigint: true }));
+  return one.dev === two.dev && one.ino === two.ino;
+};
 
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists

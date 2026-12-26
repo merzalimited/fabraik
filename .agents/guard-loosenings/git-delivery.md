@@ -314,4 +314,5 @@ Guard test:
 - `ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another folder of the same repository` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved` in `scripts/lib/checkout-context.test.mjs`
 - `short name: 704 branch work stays refused in the root checkout of a project a Home lists by its 8.3 alias` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a project a Home lists in another letter case` in `scripts/lib/checkout-context.test.mjs`
 - `704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
