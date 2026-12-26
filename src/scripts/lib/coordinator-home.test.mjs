@@ -1486,7 +1486,7 @@ test("609 coordinator home: a project's follow-main holds on its own worker jobs
     // Held in a variable first, since the worker options are new options of followMain.
     const options = { root: enrolled, coordinatorRoot: home, herdrApp: job.herdrApp, hc: job.hc, parent: 't0', capLock: (work) => work(), git,
       print: (line) => job.lines.push(line), platform: /** @type {const} */ ('linux'), localOid, fetchedOid,
-      fleet: () => ({ workers: new Map([['worker', 5], ['spare', 5]]), placement: new Map([['enrolled', placedOn]]) }),
+      fleet: () => ({ workers: new Map([['worker', 5], ['spare', 5]]), homes: new Map(), placement: new Map([['enrolled', placedOn]]) }),
       workerReads: { hc: () => job.hc, clock: () => 0 }, project: { name: 'enrolled', repositoryId: 'R_enrolled' } };
     const code = await followMain(options);
     const said = job.lines.join('\n');

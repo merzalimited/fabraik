@@ -62,6 +62,62 @@ GitHub, and the worktree is disposable.
 - more than one person works on the machine;
 - someone loses a file they needed.
 
+### R2: the programs installed on a worker
+
+Node.js, Git and the GitHub command line tool installed on a Herdr worker machine are trusted as they are, even where one
+is a link into the worker's Home folder. A worker set up with such a link could run code that nobody reviewed. The owner
+accepted this on [#676](https://github.com/merzalimited/fabraik/issues/676).
+
+**Does not cover:**
+
+- any other program;
+- the workflow's own code, which preparation takes only from the reviewed commit;
+- a Git setting, file monitor, filter or inherited variable that would run a program from the Home;
+- a changed, stale or redirected Home, or a damaged copy;
+- Git or the GitHub tool found outside `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`;
+- a claim whose GitHub login is another one when it is checked ([R3](#r3-an-account-switch-during-a-workers-claim)
+  covers a later switch);
+- an exposed credential, other than as [R4](#r4-a-token-already-set-on-a-worker) says.
+
+**Reconsider if:**
+
+- a worker is found with one of these programs linked into its Home;
+- someone other than the owner installs programs on a worker;
+- Herdr can start a worker's Node.js from a path that was checked first.
+
+### R3: an account switch during a worker's claim
+
+A claim on a Herdr worker reads the signed-in GitHub login once, just before its first write. If someone switches the
+GitHub command line tool to another account right after that, the claim's few writes could go out under the other login.
+The owner accepted this on [#676](https://github.com/merzalimited/fabraik/issues/676).
+
+**Does not cover:**
+
+- a login that is not the admitted one when it is checked, which is refused with nothing written;
+- any write other than that one claim's move, assignee and comment.
+
+**Reconsider if:**
+
+- a claim is found under a login that was not admitted;
+- a worker's GitHub accounts are switched while its jobs start;
+- the GitHub command line tool can be told which account to use for a single command.
+
+### R4: a token already set on a worker
+
+A `GH_TOKEN` or `GITHUB_TOKEN` already set in a Herdr worker's environment stays visible to the Git commands that a
+claim or a preparation runs there. A Git setting that logs those variables could write one to a log. The owner accepted
+this on [#676](https://github.com/merzalimited/fabraik/issues/676).
+
+**Does not cover:**
+
+- a token the workflow itself reads, sets, prints or stores;
+- a token in the repository, a shared file or a URL.
+
+**Reconsider if:**
+
+- workers are set up with a token in their environment;
+- someone other than the owner sets up workers.
+
 ## Changing this page
 
 Adding or widening an accepted risk, a non-goal or a trusted actor needs a card the owner approved that names that entry

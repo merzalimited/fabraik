@@ -1,11 +1,11 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
-import { installFakeGh } from './fake-gh.mjs';
+import { installFakeGh, writeProgramPreload } from './fake-gh.mjs';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { parseJobHistory } from './job-history.mjs';
 import * as homeProject from './home-project.mjs';
@@ -706,7 +706,11 @@ test('board-claim exits 5 when the card read after the claim lacks its own claim
 
 // The real command through a fake `gh` that logs every invocation and answers this card's reads
 // and the claim's writes with the replies its environment carries. Once a claim is posted, the
-// card read adds it, with the posted body, at the address the posted reply gives.
+// card read adds it, with the posted body, at the address the posted reply gives. It answers any
+// account's type as User.
+//
+// The signed-in account is FAKE_GH_LOGIN, none where that is empty, and becomes FAKE_GH_SWITCH_TO, where
+// set, once an earlier call was the board item read.
 const fakeGh = installFakeGh('board-claim-', `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
@@ -716,7 +720,15 @@ const text = args.join(' ');
 const bodyOf = (call) => call.find((arg) => arg.startsWith('body=')).slice('body='.length);
 const posted = earlier.find((call) => call[0] === 'api' && call.includes('POST'));
 const created = JSON.parse(process.env.FAKE_GH_COMMENT);
-if (args[0] === 'issue' && args[1] === 'view') {
+const isLoginRead = (call) => call[0] === 'api' && call[1] === 'user';
+const isItemRead = (call) => call[0] === 'api' && call[1] === 'graphql' && call.join(' ').includes('isArchived');
+const account = (earlier.some(isItemRead) && process.env.FAKE_GH_SWITCH_TO) || process.env.FAKE_GH_LOGIN;
+if (isLoginRead(args)) {
+  if (account) process.stdout.write(account + '\\n');
+  else { process.stderr.write('gh: not signed in'); process.exitCode = 1; }
+} else if (args[0] === 'api' && args[1].startsWith('users/')) {
+  process.stdout.write('User\\n');
+} else if (args[0] === 'issue' && args[1] === 'view') {
   const card = JSON.parse(process.env.FAKE_GH_CARD);
   if (posted) {
     card.assignees.push({ id: 'U_carol', login: 'carol', name: '' });
@@ -725,7 +737,7 @@ if (args[0] === 'issue' && args[1] === 'view') {
   process.stdout.write(JSON.stringify(card));
 } else if (args[0] === 'api' && args[1] === 'graphql' && text.includes('projectV2(number:')) {
   process.stdout.write(process.env.FAKE_GH_STATUS_FIELD);
-} else if (args[0] === 'api' && args[1] === 'graphql' && text.includes('isArchived')) {
+} else if (isItemRead(args)) {
   process.stdout.write(process.env.FAKE_GH_BOARD_ITEM);
 } else if (args[0] === 'api' && args[1] === 'graphql' && !text.includes('mutation')) {
   process.stdout.write(process.env.FAKE_GH_BOARD);
@@ -742,10 +754,14 @@ if (args[0] === 'issue' && args[1] === 'view') {
 `);
 after(() => fakeGh.cleanup());
 
-function runProcess(args) {
+// `env` overrides the replies and the child's environment, an `undefined` value leaving that variable out;
+// `preload` is writeProgramPreload's.
+/** @param {string[]} args @param {{ cwd?: string, env?: NodeJS.ProcessEnv, preload?: { url: string } }} [options] */
+function runProcess(args, { cwd, env = {}, preload } = {}) {
   const callsFile = fakeGh.newCallsFile();
   writeFileSync(callsFile, '');
-  const result = spawnSync(process.execPath, [SCRIPT, ...args], {
+  const result = spawnSync(process.execPath, [...(preload ? ['--import', preload.url] : []), SCRIPT, ...args], {
+    cwd,
     encoding: 'utf8',
     timeout: 30_000,
     env: fakeGh.env({
@@ -756,6 +772,8 @@ function runProcess(args) {
       FAKE_GH_BOARD_ITEM: BOARD_ITEM_REPLY,
       FAKE_GH_ISSUE_URL: `https://github.com/${REPO}/issues/${ISSUE}`,
       FAKE_GH_COMMENT: commentCreated(''),
+      FAKE_GH_LOGIN: 'carol',
+      ...env,
     }),
   });
   const calls = readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -804,15 +822,16 @@ function git(args) {
 const LISTED = { owner: 'listed-owner', ownerType: 'user', project: 7, repository: 'listed-repo' };
 const LISTED_REPO = `Listed-Owner/${LISTED.repository}`;
 const LISTED_LOGIN = LISTED.owner.toUpperCase();
-/** @param {(clone: string) => string} listText the list file's text, given the clone's path */
-function listedHome(listText) {
+/** @param {(clone: string) => string} listText the list file's text, given the clone's path
+ * @param {string} [repository] the `<owner>/<name>` of the clone's origin */
+function listedHome(listText, repository = LISTED_REPO) {
   const folder = mkdtempSync(join(scratch, 'home-'));
   const source = join(folder, 'source');
   const clone = join(folder, 'listed');
   const home = join(folder, 'home');
   git(['init', '-q', source]);
   git(['clone', '-q', source, clone]);
-  git(['-C', clone, 'remote', 'set-url', 'origin', `https://github.com/${LISTED_REPO}.git`]);
+  git(['-C', clone, 'remote', 'set-url', 'origin', `https://github.com/${repository}.git`]);
   git(['init', '-q', home]);
   mkdirSync(join(home, '.agents'));
   writeFileSync(join(home, '.agents', 'home-projects.json'), listText(clone));
@@ -889,6 +908,334 @@ test('board-claim: --project with a malformed home list or an unlisted name is r
     assert.equal(stdout, '', project);
     assert.deepEqual(calls, [], project);
   }
+});
+
+// ── the claim guard: a claim carrying the worker marks ─────────────────────
+// A worker's Home: listedHome's list, a note a clean filter attribute names and marker-writing programs under `bin/`,
+// committed on `main` over an earlier commit, with an empty account folder. Each program writes a file of its own name in
+// `marks`, outside the Home, so a run of it shows. `git` runs in the Home under that account.
+function workerHome() {
+  const home = realpathSync(listedHome((clone) => JSON.stringify({
+    projects: [{ name: 'listed', path: clone, repository: LISTED_REPO, board: { tracker: 'github', owner: LISTED.owner, project: LISTED.project } }],
+  })));
+  const account = mkdtempSync(join(scratch, 'account-'));
+  const marks = mkdtempSync(join(scratch, 'marks-'));
+  const env = { ...gitEnvironment, HOME: account, XDG_CONFIG_HOME: account };
+  const run = (args, extra = {}) => {
+    const result = spawnSync('git', ['-C', home, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args],
+      { encoding: 'utf8', env: { ...env, ...extra } });
+    assert.equal(result.status, 0, result.stderr);
+    return result;
+  };
+  run(['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  run(['commit', '-q', '--allow-empty', '-m', 'earlier']);
+  writeFileSync(join(home, 'note.txt'), 'reviewed\n');
+  writeFileSync(join(home, '.gitattributes'), 'note.txt filter=mark\n');
+  mkdirSync(join(home, 'bin'));
+  // The monitor fails so that Git still reads every file itself.
+  for (const [name, then] of [['git', ''], ['gh-planted', 'exit 1\n'], ['monitor', 'exit 1\n'], ['filter', 'exec cat\n']]) {
+    writeFileSync(join(home, 'bin', name), `#!/bin/sh\n: > '${join(marks, name)}'\n${then}`, { mode: 0o755 });
+  }
+  run(['add', '-A']);
+  run(['commit', '-q', '-m', 'reviewed']);
+  return { home, account, marks, env, git: run, commit: run(['rev-parse', 'HEAD']).stdout.trim() };
+}
+
+// A claim from the worker Home as its working folder, carrying the three marks unless `env` changes one. No override
+// reaches the command: the preload sends its plain `gh` to the fake, and no saved sign-in or token reaches a real one.
+/** @param {ReturnType<typeof workerHome>} world @param {{ env?: NodeJS.ProcessEnv, project?: string, board?: string, tooOld?: string[], after?: { word: string, run: string[] } }} [options] */
+function claimFromWorker(world, { env = {}, project, board, tooOld, after } = {}) {
+  const preload = writeProgramPreload(mkdtempSync(join(scratch, 'preload-')),
+    { gh: JSON.parse(/** @type {string} */ (fakeGh.env().BOARD_TOOLKIT_GH)), tooOld, after });
+  const intake = board === undefined ? intakeFile() : intakeFile({ board });
+  const { result, calls } = runProcess([String(ISSUE), ...(project ? ['--project', project] : []), '--intake', intake, '--runtime', 'Codex'], {
+    cwd: world.home,
+    preload,
+    env: {
+      ...Object.fromEntries(Object.keys(process.env).filter((name) => name.startsWith('GIT_')).map((name) => [name, undefined])),
+      HOME: world.account, XDG_CONFIG_HOME: world.account, GH_CONFIG_DIR: world.account,
+      GH_TOKEN: undefined, GITHUB_TOKEN: undefined, DEVELOPER_DIR: undefined, BOARD_TOOLKIT_GH: undefined,
+      FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: world.commit, GH_HOST: 'github.com',
+      ...env,
+    },
+  });
+  return { result, calls, programs: preload.programs() };
+}
+
+// The guard refuses Windows, and the fixture's programs are `#!` scripts.
+const NO_CLAIM_GUARD = process.platform === 'win32' && 'the claim guard refuses Windows, and the fixture\'s programs are #! scripts';
+// The only folders the plan lets a program be found in.
+const PROGRAM_FOLDERS = ['/usr/bin', '/bin', '/usr/local/bin', '/opt/homebrew/bin'];
+const editNote = (world) => writeFileSync(join(world.home, 'note.txt'), 'edited\n');
+// The same edit, made right after the claim's first program that has the argument `word`.
+const editNoteAfter = (world, word) => ({ word, run: ['/bin/sh', '-c', 'echo edited > "$1"', 'sh', join(world.home, 'note.txt')] });
+// Whether that edit was made, and how many programs had the argument: one means the edit came neither earlier nor later.
+const stagedEdit = (world, word, programs) => ({
+  note: readFileSync(join(world.home, 'note.txt'), 'utf8'),
+  programsWithWord: programs.filter(({ args }) => args.includes(word)).length,
+});
+const EDITED_ONCE = { note: 'edited\n', programsWithWord: 1 };
+// The claim's last board read before its first write. The unmarked-claim test writes the same call out for itself, so
+// that its list of today's calls stays complete on its own.
+const BOARD_ITEM_QUERY = 'query={ repository(owner:"example-owner", name:"example-repo") { issue(number:616) { id projectItems(first:20) { totalCount nodes { id isArchived project { number owner { ... on User { login } ... on Organization { login } } } value: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }';
+const MOVED_ITEM_REPLY = BOARD_ITEM_REPLY.replace('"name":"Ready"', '"name":"In progress"');
+const status = (world, extra) => world.git(['status', '--porcelain'], extra).stdout;
+
+// A clean clone of the worker Home, on `main` at the reviewed commit.
+function cloneOf(world) {
+  const clone = join(mkdtempSync(join(scratch, 'clone-')), 'home');
+  git(['clone', '-q', world.home, clone]);
+  return realpathSync(clone);
+}
+
+// Each row breaks one thing in an otherwise sound worker Home, before the claim or while it runs, so only the check of
+// that thing refuses it. A row proves its own trap live where Git would otherwise report the Home sound. The sound
+// control is the 676 case after this one, which claims from the same workerHome fixture with the same marks.
+/** @type {[string, string, (world: ReturnType<typeof workerHome>) => Parameters<typeof claimFromWorker>[1] | void][]} */
+const REFUSED_CLAIMS = [
+  ['a wrong login', 'login', () => ({ env: { FAKE_GH_LOGIN: 'mallory' } })],
+  ['an unreadable login', 'login', () => ({ env: { FAKE_GH_LOGIN: '' } })],
+  ['an account switch right after the last read before the move', 'login', () => ({ env: { FAKE_GH_SWITCH_TO: 'mallory' } })],
+  ['an account switch right after the last read, with the card already moved', 'login', () => ({
+    env: { FAKE_GH_SWITCH_TO: 'mallory', FAKE_GH_BOARD_ITEM: MOVED_ITEM_REPLY },
+  })],
+  ['no login mark', 'marks', () => ({ env: { FABRAIK_ADMITTED_LOGIN: undefined } })],
+  ['all four Git version probes too old', 'platform', () => ({ tooOld: PROGRAM_FOLDERS })],
+  ['a commit mark naming another commit', 'home-commit', (world) => ({ env: { FABRAIK_ADMITTED_HOME_COMMIT: world.git(['rev-parse', 'HEAD^']).stdout.trim() } })],
+  ['another branch at the reviewed commit', 'home-commit', (world) => { world.git(['checkout', '-q', '-b', 'other']); }],
+  ['an edited Home whose core.worktree names a clean clone', 'home-commit', (world) => {
+    const clone = cloneOf(world);
+    editNote(world);
+    world.git(['config', 'core.worktree', clone]);
+    assert.equal(world.git(['rev-parse', '--show-toplevel']).stdout.trim(), clone);
+    assert.equal(status(world), '', 'plain Git reports the redirected Home clean');
+  }],
+  ['a .git/commondir naming a clone\'s store', 'home-commit', (world) => {
+    const store = join(cloneOf(world), '.git');
+    writeFileSync(join(world.home, '.git', 'commondir'), `${store}\n`);
+    assert.equal(realpathSync(world.git(['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim()), store);
+    assert.equal(world.git(['symbolic-ref', 'HEAD']).stdout.trim(), 'refs/heads/main');
+    assert.equal(status(world), '', 'plain Git reports the Home clean on the clone\'s store');
+  }],
+  ['a tracked edit', 'home-changed', editNote],
+  ...['--assume-unchanged', '--skip-worktree'].map((flag) => /** @type {[string, string, (world: ReturnType<typeof workerHome>) => void]} */ ([
+    `a tracked edit hidden by ${flag}`, 'home-changed', (world) => {
+      world.git(['update-index', flag, 'note.txt']);
+      editNote(world);
+      assert.equal(status(world), '', 'plain Git reports the edited Home clean');
+    }])),
+  ['a tracked edit right after the last read before the move', 'home-changed', (world) => ({ after: editNoteAfter(world, BOARD_ITEM_QUERY) })],
+  ['a tracked edit right after the last read, with the card already moved', 'home-changed', (world) => ({
+    after: editNoteAfter(world, BOARD_ITEM_QUERY),
+    env: { FAKE_GH_BOARD_ITEM: MOVED_ITEM_REPLY },
+  })],
+  ['a tracked edit right after the login is read', 'home-changed', (world) => ({ after: editNoteAfter(world, '.login') })],
+  ['an untracked file', 'home-changed', (world) => { writeFileSync(join(world.home, 'stray.txt'), 'stray\n'); }],
+  ['an unreadable untracked folder', 'home-changed', (world) => {
+    mkdirSync(join(world.home, 'locked'));
+    writeFileSync(join(world.home, 'locked', 'stray.txt'), 'stray\n');
+    chmodSync(join(world.home, 'locked'), 0o000);
+    const seen = world.git(['status', '--porcelain']);
+    assert.equal(seen.stdout, '', 'plain Git exits 0 and lists nothing');
+    assert.match(seen.stderr, /locked/);
+  }],
+  ['a staged edit behind a replacement ref', 'home-changed', (world) => {
+    editNote(world);
+    world.git(['add', 'note.txt']);
+    const tree = world.git(['write-tree']).stdout.trim();
+    world.git(['replace', world.commit, world.git(['commit-tree', tree, '-p', 'HEAD^', '-m', 'replacement']).stdout.trim()]);
+    assert.equal(status(world), '', 'plain Git reports the replaced commit clean');
+    assert.equal(status(world, { GIT_NO_REPLACE_OBJECTS: '1' }), 'M  note.txt\n');
+  }],
+];
+
+// Marks that are not all valid are refused before any program is started, so these are judged in-process, each changing
+// one of three valid marks. The `no login mark` row above keeps that refusal on a real process.
+/** @type {[string, NodeJS.ProcessEnv][]} */
+const REFUSED_MARKS = [
+  ['an empty login mark', { FABRAIK_ADMITTED_LOGIN: '' }],
+  ['no commit mark', { FABRAIK_ADMITTED_HOME_COMMIT: undefined }],
+  ['an empty commit mark', { FABRAIK_ADMITTED_HOME_COMMIT: '' }],
+  ['GH_HOST naming another host', { GH_HOST: 'github.example.com' }],
+  ['GH_HOST unset', { GH_HOST: undefined }],
+];
+
+// What `run` returns with this process's environment holding `marks`, an `undefined` value leaving that name out.
+/** @template T @param {NodeJS.ProcessEnv} marks @param {() => T} run @returns {T} */
+function withMarks(marks, run) {
+  const set = (name, value) => {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  };
+  const saved = Object.keys(marks).map((name) => [name, process.env[name]]);
+  try {
+    for (const [name, value] of Object.entries(marks)) set(name, value);
+    return run();
+  } finally {
+    for (const [name, value] of saved) set(name, value);
+  }
+}
+
+// new behaviour: card #676. Oracle: the card's words and the plan's refusal codes, written out above.
+test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a changed Home writes nothing', { skip: NO_CLAIM_GUARD }, (t) => {
+  const observed = {};
+  const expected = {};
+  for (const [name, code, arrange] of REFUSED_CLAIMS) {
+    if (name === 'an unreadable untracked folder' && process.getuid?.() === 0) {
+      t.diagnostic(`row "${name}" skipped: root reads a folder of any mode`);
+      continue;
+    }
+    const world = workerHome();
+    try {
+      const options = arrange(world) ?? {};
+      const { result, calls, programs } = claimFromWorker(world, options);
+      observed[name] = { status: result.status, stderr: result.stderr, writes: calls.filter(isWrite) };
+      expected[name] = { status: 1, stderr: `board-claim: this worker's claim was refused before any write: ${code}\n`, writes: [] };
+      if (options.after) {
+        observed[name].edit = stagedEdit(world, options.after.word, programs);
+        expected[name].edit = EDITED_ONCE;
+      }
+    } finally {
+      // The unreadable folder is made readable again, so the scratch folder can be removed.
+      if (existsSync(join(world.home, 'locked'))) chmodSync(join(world.home, 'locked'), 0o755);
+    }
+  }
+  const valid = { FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: 'a'.repeat(40), GH_HOST: 'github.com' };
+  for (const [name, broken] of REFUSED_MARKS) {
+    observed[name] = withMarks({ ...valid, ...broken }, () => run(GOOD));
+    expected[name] = { status: 1, calls: [], stdout: '', stderr: 'board-claim: this worker\'s claim was refused before any write: marks\n' };
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// A claim comment's body argument by its form, since a real process takes its machine name and time from the host.
+const byForm = (args) => args.map((arg) => (/^body=Claim: [A-Za-z0-9][A-Za-z0-9.-]*, Codex, \d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(arg) ? 'body=<claim>' : arg));
+
+// Every call to a credential command, how often the signed-in login was read, whether right before the first write,
+// the writes made and the last call.
+function claimCalls(calls) {
+  const LOGIN_READ = ['api', 'user', '--jq', '.login'];
+  const firstWrite = calls.findIndex(isWrite);
+  return {
+    credentialReads: calls.filter(([command]) => command === 'auth'),
+    loginReads: calls.filter((args) => isDeepStrictEqual(args, LOGIN_READ)).length,
+    loginRightBeforeWrites: firstWrite > 0 && isDeepStrictEqual(calls[firstWrite - 1], LOGIN_READ),
+    writes: calls.filter(isWrite).map(byForm),
+    last: calls.at(-1),
+  };
+}
+
+// new behaviour: card #676. Oracle: the card's words and the literal calls of the listed-board claim above.
+test('676 board-claim: a marked claim whose login and Home match claims on its own board and runs nothing from the Home', { skip: NO_CLAIM_GUARD }, () => {
+  // Case 1: every way the Home could supply a program is set.
+  const planted = workerHome();
+  planted.git(['config', 'core.fsmonitor', join(planted.home, 'bin', 'monitor')]);
+  planted.git(['config', 'filter.mark.clean', join(planted.home, 'bin', 'filter')]);
+  // An old timestamp makes Git read the note's bytes again, which runs the filter.
+  const staleNote = () => utimesSync(join(planted.home, 'note.txt'), new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'));
+  staleNote();
+  mkdirSync(join(planted.home, 'developer'));
+  const plantedGh = join(planted.home, 'bin', 'gh-planted');
+  const first = claimFromWorker(planted, {
+    env: {
+      PATH: `./bin:${process.env.PATH}`, BOARD_TOOLKIT_GH: JSON.stringify([plantedGh]), DEVELOPER_DIR: join(planted.home, 'developer'),
+      GH_FORCE_TTY: '1', PAGER: plantedGh,
+    },
+  });
+  const ran = readdirSync(planted.marks).sort();
+  // Each planted program is then run by the test itself, which proves it could have run.
+  for (const name of ran) rmSync(join(planted.marks, name));
+  staleNote();
+  status(planted);
+  for (const program of [join(planted.home, 'bin', 'git'), plantedGh]) spawnSync(program, [], { cwd: planted.home });
+  const live = readdirSync(planted.marks).sort();
+
+  // Case 2: inherited Git variables name a second Home whose list gives the same name another board.
+  const world = workerHome();
+  const second = listedHome((clone) => JSON.stringify({
+    projects: [{ name: 'listed', path: clone, repository: 'Second-Owner/second-repo', board: { tracker: 'github', owner: 'second-owner', project: 9 } }],
+  }), 'Second-Owner/second-repo');
+  // Git reads a clone's origin from GIT_DIR where that is set, so the second Home names the same repository itself.
+  git(['-C', second, 'remote', 'add', 'origin', 'https://github.com/Second-Owner/second-repo.git']);
+  const own = claimFromWorker(world, {
+    project: 'listed',
+    board: LISTED_BOARD_LINE,
+    env: {
+      GIT_DIR: join(second, '.git'),
+      GIT_WORK_TREE: second,
+      FAKE_GH_BOARD: boardReply({ nodes: [boardNode(LISTED_LOGIN, LISTED.project, 'Ready')] }),
+      FAKE_GH_STATUS_FIELD: LISTED_STATUS_FIELD,
+      FAKE_GH_BOARD_ITEM: LISTED_BOARD_ITEM,
+      FAKE_GH_ISSUE_URL: `https://github.com/${LISTED_REPO}/issues/${ISSUE}`,
+    },
+  });
+  const otherBoards = new RegExp(`(^|[^\\w-])(${BOARD_OWNER}|${BOARD_REPOSITORY}|second-owner|second-repo)([^\\w-]|$)|projectV2\\(number:(${BOARD_PROJECT_NUMBER}|9)\\)|PVT_board|PVTI_card616`, 'i');
+
+  // Case 3: a tracked file is edited right after the first write.
+  const started = workerHome();
+  const midway = claimFromWorker(started, { after: editNoteAfter(started, 'item-edit') });
+
+  assert.deepEqual({
+    'nothing from the Home runs': {
+      status: first.result.status,
+      ran,
+      live,
+      ghRecorded: first.programs.some(({ file }) => file === 'gh'),
+      ghPagers: [...new Set(first.programs.filter(({ file }) => file === 'gh').map(({ env }) => env.GH_PAGER))],
+      carried: [...new Set(first.programs.flatMap(({ env }) => Object.keys(env)).filter((name) => ['BOARD_TOOLKIT_GH', 'DEVELOPER_DIR'].includes(name)))],
+      otherFolders: [...new Set(first.programs.flatMap(({ env }) => (env.PATH ?? '').split(':')))].filter((folder) => !PROGRAM_FOLDERS.includes(folder)),
+      ...claimCalls(first.calls),
+    },
+    'its own board': {
+      status: own.result.status,
+      firstProgram: own.programs.slice(0, 1).map(({ file, args }) => [file, ...args]),
+      lookedUp: own.programs.some(({ args }) => isDeepStrictEqual(args, ['rev-parse', '--show-toplevel'])),
+      typeReads: own.calls.filter((args) => isDeepStrictEqual(args, ['api', 'users/listed-owner', '--jq', '.type'])).length,
+      strays: own.calls.filter((args) => otherBoards.test(args.join(' '))),
+      ...claimCalls(own.calls),
+    },
+    'no check once the first write is made': {
+      status: midway.result.status,
+      writes: midway.calls.filter(isWrite).map(byForm),
+      edit: stagedEdit(started, 'item-edit', midway.programs),
+    },
+  }, {
+    'nothing from the Home runs': {
+      status: 0,
+      ran: [],
+      live: ['filter', 'gh-planted', 'git', 'monitor'],
+      ghRecorded: true,
+      ghPagers: ['cat'],
+      carried: [],
+      otherFolders: [],
+      credentialReads: [],
+      loginReads: 1,
+      loginRightBeforeWrites: true,
+      writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))],
+      last: CARD_READ,
+    },
+    'its own board': {
+      status: 0,
+      firstProgram: [['/usr/bin/git', '--no-lazy-fetch', 'version']],
+      lookedUp: true,
+      typeReads: 1,
+      strays: [],
+      credentialReads: [],
+      loginReads: 1,
+      loginRightBeforeWrites: true,
+      writes: [
+        ['project', 'item-edit', '--id', 'PVTI_listed616', '--project-id', 'PVT_listed', '--field-id', 'PVTSSF_status', '--single-select-option-id', 'opt-inprogress'],
+        ['issue', 'edit', String(ISSUE), '--repo', LISTED_REPO, '--add-assignee', '@me'],
+        ['api', '-X', 'POST', `repos/${LISTED_REPO}/issues/${ISSUE}/comments`, '-f', 'body=<claim>'],
+      ],
+      last: ['issue', 'view', String(ISSUE), '--repo', LISTED_REPO, '--json', 'state,assignees,comments'],
+    },
+    'no check once the first write is made': {
+      status: 0,
+      writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))],
+      edit: EDITED_ONCE,
+    },
+  });
 });
 
 // observeClaims: one observation of card 829, claimed on this machine `here` at CLAIMED, made at NOW. Each test builds
@@ -1519,4 +1866,47 @@ test("ANTI-REGRESSION: 675 readRecord never repeats a worker's stderr and keeps 
     'local, bad JSON': { message: 'hc get t21 could not read a worker job: sk-SECRET', cause: undefined },
     'local, the command failed': { message: 'Command failed: hc get t21 --json\nsk-SECRET', cause: undefined, same: true },
   }, JSON.stringify(outcomes));
+});
+
+// existing behaviour: card #676. Oracle: the calls, their order and the output that the claim's header comment and the
+// hand claim steps give, written out. The claim runs in a folder with no settings file, so it records no job history.
+test('676 board-claim: an unmarked claim makes exactly the calls and output it makes today', () => {
+  const h = historyFixture(null);
+  for (const host of [undefined, 'github.com']) {
+    const row = `GH_HOST ${host ?? 'unset'}`;
+    const unmarked = { FABRAIK_ADMITTED_LOGIN: undefined, FABRAIK_ADMITTED_HOME_COMMIT: undefined, GH_HOST: host };
+    const { status, calls, stdout, stderr } = withMarks(unmarked, () => inFolder(h.checkout, () => judge({}, 'Codex')));
+    assert.deepEqual(calls, [
+      CARD_READ,
+      ['api', 'graphql', '-f', 'owner=example-owner', '-f', 'repo=example-repo', '-F', 'issue=616', '-f', 'query=query($owner: String! $repo: String! $issue: Int!) { repository(owner: $owner name: $repo) { issue(number: $issue) { parent { number } projectItems(first: 20) { totalCount nodes { project { number owner { ... on User { login } ... on Organization { login } } } fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
+      ['api', 'graphql', '-f', 'query={ user(login:"example-owner") { projectV2(number:2) { id field(name:"Status") { ... on ProjectV2SingleSelectField { id options { id name } } } } } }'],
+      ['api', 'graphql', '-f', 'query={ repository(owner:"example-owner", name:"example-repo") { issue(number:616) { id projectItems(first:20) { totalCount nodes { id isArchived project { number owner { ... on User { login } ... on Organization { login } } } value: fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } } } } } } }'],
+      ITEM_EDIT,
+      ASSIGN,
+      postClaim('Codex'),
+      CARD_READ,
+    ], row);
+    assert.equal(status, 0, row);
+    assert.equal(stdout, [
+      'before: ["state","OPEN"]',
+      'before: ["assignees",[]]',
+      'before: ["comments",0]',
+      'before: ["board","example-owner",9,null]',
+      'before: ["board","example-owner",2,"Ready"]',
+      'before: ["boards",2]',
+      'intake: ["column","Ready"]',
+      'intake: ["assignees",[]]',
+      'intake: ["claim","none"]',
+      'wrote: ["column","In progress"]',
+      'wrote: ["assignee","@me"]',
+      'wrote: ["claim","Claim: omarchy, Codex, 2026-11-10T21:38Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789"]',
+      'after: ["state","OPEN"]',
+      'after: ["assignees",["carol"]]',
+      'after: ["claim",1,"carol","2026-11-10T21:38:59Z","https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789","Claim: omarchy, Codex, 2026-11-10T21:38Z"]',
+      'after: ["comments",1]',
+      'outcome: Free: the session\'s own claim, comment 1 at https://github.com/example-owner/example-repo/issues/616#issuecomment-4123456789, is the first new claim, so it holds the card',
+      '',
+    ].join('\n'), row);
+    assert.equal(stderr, '', row);
+  }
 });

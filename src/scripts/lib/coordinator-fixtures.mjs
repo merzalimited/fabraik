@@ -279,7 +279,8 @@ export function wireFixture(t, { listing, hc = {}, text = settingsText({ coordin
   const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const gitEnv = { GIT_CONFIG_GLOBAL: join(dirname(root), 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1',
     GIT_ALLOW_PROTOCOL: 'file', GIT_TERMINAL_PROMPT: '0' };
-  const git = privateCommands ? (cwd, ...args) => execFileSync(realGit, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args],
+  // Automatic maintenance is off, as in pinGit.
+  const git = privateCommands ? (cwd, ...args) => execFileSync(realGit, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'maintenance.auto=false', ...args],
     { cwd, env: gitEnv, encoding: 'utf8' }).trim() : pinGit;
   const main = git(committedRoot(root, git), 'rev-parse', 'refs/heads/main');
   const clones = projects.map((name) => {

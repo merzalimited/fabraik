@@ -5,6 +5,7 @@
 //   node scripts/coordinator.mjs open [--runtime <claude|codex|antigravity>]
 //   node scripts/coordinator.mjs check-enrollment --project <name>
 //   node scripts/coordinator.mjs check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine>
+//   node scripts/coordinator.mjs prepare-worker --project <name> <card>
 //   node scripts/coordinator.mjs cards [--project <name>] --login <GitHub login>
 //   node scripts/coordinator.mjs unfinished [--project <name>] --login <GitHub login>
 //   node scripts/coordinator.mjs start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>]
@@ -21,6 +22,30 @@
 // `check-enrollment` reports prerequisites for a listed project in the home's integration checkout.
 // `check-worker`, run from the same checkout on Linux or macOS, prints one JSON line saying whether a connected machine is ready
 // for Claude Code jobs of a coordinated project: exit 0 ready, or 1 with the first check that failed. It only reads.
+// `prepare-worker`, run from the same checkout on Linux or macOS, prepares card <card> of a coordinated project on the worker machine the
+// lead file places it on. It makes or reuses a read-only copy of the Home's reviewed commit in that worker's Home, under
+// `.git/fabraik-workflow`, and lets that copy decide. It prints one JSON line: exit 0 ready, with the commits read, or 1 with one `code`:
+//   platform       this machine or the worker is neither Linux nor macOS, or the worker has no Git 2.45 or later in /usr/bin, /bin,
+//                  /usr/local/bin or /opt/homebrew/bin
+//   lead           the lead file cannot be read, places the project on no worker, or gives that worker no `home`; `machine` is null where it
+//                  names no machine
+//   reviewed-home  the Home's reviewed commit cannot be read, turns Herdr off, does not run Claude Code, or does not coordinate the project
+//                  with a repositoryId, a portable name and the path projects/<name>
+//   capability     the reviewed commit does not declare `worker-job`
+//   worker         the worker could not be asked, or its reply failed a check
+//   github-cli     `gh` does not start from those four folders on the worker
+//   home-commit    the worker's Home is not its own checkout on `main` at the reviewed commit
+//   home-changed   the worker's Home has changes, or could not be read completely
+//   pin-damaged    what stands in the copy's place is not an intact read-only copy; run it again if another preparation was under way,
+//                  else a person must remove it
+//   pin-failed     no verified copy could be made
+//   clone          the project's clone in the worker's Home is not its own real folder, or fails the check a job's own startup makes of it
+//   destination    the job's folder worktrees/<project>/job-<card> is already there, or a folder above it is a link or no folder
+//   branch         the clone has a branch `job/<card>`, one below it, or one named `job`
+//   npm-scripts    the worker's Claude Code settings do not turn npm install scripts off, or one of those files cannot be read
+//   home-update    the Home's `main` is not at its fetched `origin/main`, or either is missing
+//   clone-update   the same, in the clone
+//   internal       the worker met an unexpected error
 // The other `--project <name>` commands select an enrolled project from that checkout.
 // `cards`, `unfinished` and `start` use that project's board under the home's own Coordinator. `start` refuses while the project's
 // own space runs a Coordinator, and refuses a Codex job. `sweep` checks the clone before reading its GitHub delivery evidence.
@@ -86,14 +111,14 @@ import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { proveCodexRecord } from './lib/process-inspection.mjs';
-import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, pinCodexExecutable, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, parseWorkerPreparation, pinCodexExecutable, prepareWorker, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { observeCodexBinding, readLiveCodexBinding } from './lib/herdr-binding.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readFleet, readLead } from './lib/settings-state.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
 
-const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open [--runtime <claude|codex|antigravity>] | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
+const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open [--runtime <claude|codex|antigravity>] | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | prepare-worker --project <name> <card> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
@@ -302,7 +327,7 @@ function herdrLines(args) {
 }
 
 // The command, its operands and the enrolled project it names, or undefined for any other shape.
-/** @returns {{ command: 'check-enrollment', project: string } | { command: 'check-worker', project: string, machine: string, workerHome: string } | (NonNullable<ReturnType<typeof parseOperands>> & { project?: string }) | undefined} */
+/** @returns {{ command: 'check-enrollment', project: string } | { command: 'check-worker', project: string, machine: string, workerHome: string } | { command: 'prepare-worker', project: string, card: number } | (NonNullable<ReturnType<typeof parseOperands>> & { project?: string }) | undefined} */
 function parse(args) {
   const [command, ...words] = args;
   if (command === 'check-enrollment') {
@@ -314,6 +339,10 @@ function parse(args) {
   }
   if (command === 'check-worker') {
     const request = parseWorkerCheck(words);
+    return request && { command, ...request };
+  }
+  if (command === 'prepare-worker') {
+    const request = parseWorkerPreparation(words);
     return request && { command, ...request };
   }
   if (PROJECT_COMMANDS.includes(command) && words[0] === '--project') {
@@ -404,6 +433,15 @@ async function main(args) {
     process.env.GIT_NO_LAZY_FETCH = '1';
     return checkWorker({ project, machine, workerHome, print, gh: githubGh, platform: process.platform, hc: (args) => runCommand('hc', args),
       readHome: () => readReviewedHome({ ...homeRoot('check-worker', { GIT_NO_REPLACE_OBJECTS: '1' }), workerHome }) });
+  }
+  if (options.command === 'prepare-worker') {
+    const { project, card } = options;
+    // Covers every Git read this command makes on this machine, `pinCapabilities`' included.
+    process.env.GIT_NO_LAZY_FETCH = '1';
+    // Read only where it is used, so that a folder which is not the Home is refused with a code.
+    const root = () => homeRoot('prepare-worker', { GIT_NO_REPLACE_OBJECTS: '1' });
+    return prepareWorker({ project, card, home: process.cwd(), print, platform: process.platform, hc: (args) => runCommand('hc', args),
+      readFleet: () => readFleet(leadFilePath()), readHome: (workerHome) => readReviewedHome({ ...root(), workerHome }), git: (args) => root().git(args) });
   }
   let jobChoice;
   if (options.command === 'start' && options.choice) {

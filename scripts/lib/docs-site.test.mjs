@@ -1977,6 +1977,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/lib/herdr-roster.mjs',
     'scripts/lib/herdr-checkout.mjs',
     'scripts/lib/herdr-binding.mjs',
+    'scripts/lib/worker-preparation.mjs',
     'scripts/lib/workflow-capabilities.json',
     'scripts/lib/herdr-queue-approvals.test.mjs',
     'scripts/lib/herdr-queue-board.test.mjs',

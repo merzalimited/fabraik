@@ -1,4 +1,4 @@
-// settings-state.mjs — the settings schema, the readers of the lead file's cap, workers and placement, the machine and project snapshot, the classifier of a proposed
+// settings-state.mjs — the settings schema, the readers of the lead file's cap, workers, worker Home paths and placement, the machine and project snapshot, the classifier of a proposed
 // change, the judged choices the Queue panel offers, and the reader of the change a settings pull request proposes. The project half is read from the repository's fetched main, or a commit the caller names; the machine half
 // is the lead file's cap and a home's enrolled projects.
 //
@@ -8,7 +8,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix as posixPath } from 'node:path';
 import { TURN_LIMITS } from './check-agents.mjs';
 import { gitEnvironment, MANIFEST_PATH, parseManifest, settingsWithSeats } from './factory-sync.mjs';
 import { checkableProjectName, coordinatedHomeProjects } from './home-project.mjs';
@@ -24,7 +24,11 @@ const DEFAULT_CAP = 5;
 // A name Herdr can give a machine.
 export const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-// The machine's lead file, which holds this machine's cap, its worker machines and where each project runs: <XDG_CONFIG_HOME or ~/.config>/fabraik/lead.json.
+// A folder below / on a Linux or macOS machine, written as Git prints it: absolute, normalized and with no trailing slash.
+/** @param {unknown} path @returns {path is string} */
+export const isWorkerHome = (path) => typeof path === 'string' && posixPath.isAbsolute(path) && posixPath.normalize(path) === path && !path.endsWith('/') && !/\p{Cc}/u.test(path);
+
+// The machine's lead file, which holds this machine's cap, its worker machines, any Home path on each and where each project runs: <XDG_CONFIG_HOME or ~/.config>/fabraik/lead.json.
 export const leadFilePath = (env = process.env) => join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', 'lead.json');
 
 // Why `value` is not an accepted cap, or undefined when it is: `'off'`, or a whole number from 1 to the largest exact one.
@@ -80,19 +84,19 @@ function capOf(path, settings) {
 // The shared cap from the file at `path`: a whole number or 'off', DEFAULT_CAP when there is none; throws, naming the cause, when it cannot be read.
 export const readCap = (path) => capOf(path, readLeadFile(path));
 
-/** @typedef {{ workers: Map<string, number | 'off'>, placement: Map<string, string> }} Fleet */
+/** @typedef {{ workers: Map<string, number | 'off'>, homes: Map<string, string>, placement: Map<string, string> }} Fleet */
 /** @typedef {() => readonly string[] | null} ListedNames */
 
-// The worker machines, each with its cap, and the machine each placed project runs on, 'local' being this one, in the settings of
-// the lead file at `path`. It throws, naming the file and the rule, on any other shape and on a placed project missing from the
-// names `listed` gives, since a misspelt name would run that project here. It quotes only a checked name, never another value.
+// The worker machines, each with its cap, the Home path of each worker that sets one, and the machine each placed project runs on,
+// 'local' being this one, in the settings of the lead file at `path`. It throws, naming the file and the rule, on any other shape
+// and on a placed project missing from the names `listed` gives, since a misspelt name would run that project here. It quotes only a checked name, never another value.
 /** @param {string} path @param {Record<string, any>} settings @param {ListedNames | null} listed @returns {Fleet} */ // any because it is the parsed lead file, an untrusted object
 function fleetOf(path, { workers = {}, placement = {} }, listed) {
   const refuse = (rule) => new Error(`${path} ${rule}`);
   if (!isRecord(workers)) throw refuse('must set workers to a JSON object');
   if (!isRecord(placement)) throw refuse('must set placement to a JSON object');
   /** @type {Fleet} */
-  const fleet = { workers: new Map(), placement: new Map() };
+  const fleet = { workers: new Map(), homes: new Map(), placement: new Map() };
   for (const [name, worker] of Object.entries(workers)) {
     if (!MACHINE.test(name)) throw refuse('names a worker that is not a machine name');
     if (name === 'local') throw refuse('names a worker local, which means this machine');
@@ -100,6 +104,10 @@ function fleetOf(path, { workers = {}, placement = {} }, listed) {
     const cap = 'cap' in worker ? worker.cap : DEFAULT_CAP;
     if (capProblem(cap)) throw refuse(`must set the cap of worker ${name} to a whole number from 1 to ${Number.MAX_SAFE_INTEGER}, or "off"`);
     fleet.workers.set(name, cap);
+    if ('home' in worker) {
+      if (!isWorkerHome(worker.home)) throw refuse(`must set the home of worker ${name} to a normalized absolute path below /, with no trailing slash or control character`);
+      fleet.homes.set(name, worker.home);
+    }
   }
   const placed = Object.entries(placement);
   const names = placed.length > 0 ? listed?.() : undefined;
@@ -112,7 +120,7 @@ function fleetOf(path, { workers = {}, placement = {} }, listed) {
   return fleet;
 }
 
-// The workers and placement of the lead file at `path`, as fleetOf reads them, both empty when there is no file.
+// The workers, Home paths and placement of the lead file at `path`, as fleetOf reads them, all empty when there is no file.
 /** @param {string} path @param {ListedNames | null} [listed] @returns {Fleet} */
 export const readFleet = (path, listed = null) => fleetOf(path, readLeadFile(path), listed);
 

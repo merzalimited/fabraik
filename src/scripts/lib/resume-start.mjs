@@ -296,7 +296,8 @@ async function runRepoStartup({ issue, runtime, commit }, output, { cwd = proces
   }
 }
 
-async function runHomeStartup({ project, issue, runtime, preflightOnly }, output, { cwd = process.cwd(), env = process.env, platform = process.platform, spawnSync: run = spawnSync } = {}) {
+// `listHome`, which no flag or variable sets, is the folder the project list is read from, the home unless given.
+async function runHomeStartup({ project, issue, runtime, preflightOnly }, output, { cwd = process.cwd(), listHome = undefined, env = process.env, platform = process.platform, spawnSync: run = spawnSync } = {}) {
   let retained;
   const stop = (step, detail) => {
     output.error(`resume-start: stopped at ${step}: ${detail}`);
@@ -313,7 +314,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     let clone;
     let commonDir;
     localHomeProject({
-      home, name: project, enrolledOnly: false,
+      home, listHome, name: project, enrolledOnly: false,
       startupOrigin(folder, cloneRoots) {
         step = 'Git startup prerequisite';
         const executable = startupGitExecutable(platform, env, cloneRoots);
@@ -364,8 +365,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
       const tracked = cloneGit('ls-tree', '-r', '--full-tree', '--name-only', '-z', commit);
       requireGitSuccess(tracked);
       const hasManifest = tracked.stdout.split('\0').some((path) => path === 'package.json' || path.endsWith('/package.json'));
-      const switches = Object.entries(env).filter(([key, value]) => value !== '' && npmConfigKey(key) === 'ignore-scripts');
-      if (hasManifest && (switches.length === 0 || switches.some(([, value]) => value !== 'true'))) {
+      if (hasManifest && !npmScriptsOff(env)) {
         return stop(step, `npm_config_ignore_scripts is not true in this job's environment, so npm could run the project's prepare script and set core.hooksPath in ${clone}; add "env": {"npm_config_ignore_scripts": "true"} to the Home's .claude/settings.local.json (Claude Code), or land shell_environment_policy.set = { npm_config_ignore_scripts = "true" } in the Home's .codex/config.toml through a Home pull request (Codex), then start a new session`);
       }
     }
@@ -536,6 +536,13 @@ function withinPath(root, path) {
 function npmConfigKey(envKey) {
   if (!/^npm_config_/i.test(envKey)) return undefined;
   return envKey.slice('npm_config_'.length).replace(/(?!^)_/g, '-').toLowerCase();
+}
+
+// Whether `env` turns npm install scripts off: npm ignores an empty value, and every other spelling of the switch must say true.
+/** @param {Record<string, unknown>} env */
+export function npmScriptsOff(env) {
+  const switches = Object.entries(env).filter(([key, value]) => value !== '' && npmConfigKey(key) === 'ignore-scripts');
+  return switches.length > 0 && switches.every(([, value]) => value === 'true');
 }
 
 async function homeNpmTools({ home, clone, target, platform, env, run }) {
