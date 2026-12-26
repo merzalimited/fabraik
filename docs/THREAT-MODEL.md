@@ -6,11 +6,22 @@ nothing here excuses breaking one.
 
 ## Who is trusted
 
-Each line describes a rule already in force and adds no trust beyond it.
+Each line adds no trust beyond the rule already in force that it describes, or the entry the owner approved on the card
+it links.
 
 - **The owner**, for the approvals the [owner gates](../AGENTS.md#owner-gates) ask of him.
 - **The installed release of the workflow**, where its files match their recorded fingerprints.
 - **GitHub**, for enforcing rulesets and required checks.
+- **The owner's personal devices and enrolled Herdr workers**, for doing what they are documented to do. One owner
+  operates one dispatching Home machine and the personal devices and worker machines its lead file names, connected over
+  his private network. The owner approved this on [#707](https://github.com/merzalimited/fabraik/issues/707).
+  - **Trusted:** their operating systems, the owner's signed-in accounts, the local environment, the dispatcher's
+    private state directory, and the tools and runtimes the owner installs. Those are Node.js, Git, the GitHub command
+    line tool, Herdr's daemons and command line tool, Claude Code, Codex, and Antigravity for the Coordinator, the Chief
+    and any later runtime use.
+  - **Still untrusted:** product repositories, cards, comments, job messages and job output, on whichever machine they
+    are. They never grant authority or owner approval; only the [owner gates](../AGENTS.md#owner-gates) say what counts
+    as his approval. Trusting a runtime's program does not trust what an agent does in it.
 
 ## What Fabraik defends against
 
@@ -18,7 +29,13 @@ Each line describes a rule already in force and adds no trust beyond it.
   evidence, never an instruction.
 - **An agent's own mistakes.** An agent may stray from its instructions or run a harmful command.
 - **Accidents.** A setting may be wrong, a run may be interrupted, and a process, worktree or record may be stale or
-  replaced.
+  replaced. An accident finding must name both:
+  - an ordinary operational trigger, such as a crash, a lost reply, a disconnected or sleeping machine, a repeated
+    command, a misconfiguration, or a stale or unreadable record; and
+  - a concrete harm, such as a card worked by two jobs, work lost or a branch corrupted, unreviewed workflow code run,
+    a tracker write from the wrong account, or a credential exposed.
+
+  This bar never applies to a finding that a standing guarantee is broken; the guarantee alone judges that finding.
 - **Outside pull requests.** A fork or a stranger's pull request may try to run code or read a secret in continuous
   integration.
 
@@ -35,6 +52,20 @@ approved, with their exact limits, are in [the loosenings ledger](../.agents/GUA
 - **Redacting ordinary diagnostics.** On a workstation with one developer, local file paths, local configuration values
   and raw tool errors known to hold no credential may be shown to the operator as they are. Output that may hold a
   credential is still withheld, and a copy that leaves the terminal follows its destination's rules.
+- **Hostile administration of the owner's personal devices.** Fabraik does not defend the devices and workers under
+  [Who is trusted](#who-is-trusted) against a compromised operating system, a malicious Herdr daemon on any of them that
+  forges replies, deliberate tampering with the dispatcher's private state directory, a second person sharing the
+  owner's account, or a hostile environment override on the dispatching machine, such as `GH_HOST`. A setting left wrong
+  by mistake is still judged as an accident. An unreadable or incomplete Herdr reply is still refused. A claim marked as
+  a worker's is still refused unless it targets `github.com` and the signed-in login is the admitted one, both checked
+  before its first tracker write. The owner approved this on [#707](https://github.com/merzalimited/fabraik/issues/707).
+- **Closing every gap around the owner's own manual changes.** Before the owner changes a worker's placement, Home
+  checkout or credentials by hand, he pauses the starts it affects and drains the jobs there. A placement change also
+  follows the order in [Place projects on worker machines](INSTALL-WORKFLOW.md#place-projects-on-worker-machines). A
+  launch therefore needs its preconditions verified only once, with the worker's own guard before the claim's first
+  tracker write behind that check. It need not repeat slow remote checks inside a lock only to narrow the moment in
+  which such a manual change could land. The owner approved this on
+  [#707](https://github.com/merzalimited/fabraik/issues/707).
 
 ## Accepted risks
 
@@ -62,19 +93,23 @@ GitHub, and the worktree is disposable.
 - more than one person works on the machine;
 - someone loses a file they needed.
 
-### R2: the programs installed on a worker
+### R2: the programs installed on the owner's machines
 
-Node.js, Git and the GitHub command line tool installed on a Herdr worker machine are trusted as they are, even where one
-is a link into the worker's Home folder. A worker set up with such a link could run code that nobody reviewed. The owner
-accepted this on [#676](https://github.com/merzalimited/fabraik/issues/676).
+Node.js, Git, the GitHub command line tool, Claude Code, Codex, Antigravity and Herdr, where the owner installed them on
+his personal machines, Herdr workers included, are trusted as the machine's configured search path finds them. That
+holds even where one is a link into a worker's Home folder. A worker set up with such a link could run code that nobody
+reviewed. The owner accepted this for Node.js, Git and the GitHub tool on a worker on
+[#676](https://github.com/merzalimited/fabraik/issues/676), and for the rest on
+[#707](https://github.com/merzalimited/fabraik/issues/707).
 
 **Does not cover:**
 
 - any other program;
 - the workflow's own code, which preparation takes only from the reviewed commit;
-- a Git setting, file monitor, filter or inherited variable that would run a program from the Home;
+- a Git setting, hook, file monitor, filter or inherited variable that would run a program from the Home;
 - a changed, stale or redirected Home, or a damaged copy;
-- Git or the GitHub tool found outside `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`;
+- Git or the GitHub tool found on a worker outside `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`, even
+  where the worker's search path names another folder;
 - a claim whose GitHub login is another one when it is checked ([R3](#r3-an-account-switch-during-a-workers-claim)
   covers a later switch);
 - an exposed credential, other than as [R4](#r4-a-token-already-set-on-a-worker) says.
@@ -82,7 +117,7 @@ accepted this on [#676](https://github.com/merzalimited/fabraik/issues/676).
 **Reconsider if:**
 
 - a worker is found with one of these programs linked into its Home;
-- someone other than the owner installs programs on a worker;
+- a second person installs programs on a worker or on another of the owner's machines;
 - Herdr can start a worker's Node.js from a path that was checked first.
 
 ### R3: an account switch during a worker's claim
@@ -117,6 +152,29 @@ this on [#676](https://github.com/merzalimited/fabraik/issues/676).
 
 - workers are set up with a token in their environment;
 - someone other than the owner sets up workers.
+
+### R5: a worker's lasting access to the Coordinator's terminal
+
+Herdr makes a program started from a terminal that terminal's child unless told otherwise. When a Coordinator's terminal
+launches a job that way on a worker the owner enrolled, Herdr gives that whole worker machine `RunGrant` access to that
+terminal: `send`, `get`, `read`, `wait` and `notes`. The access lasts as long as the terminal does, even after the job
+ends or after a launch whose result is unclear. The owner accepted this on
+[#707](https://github.com/merzalimited/fabraik/issues/707).
+[Place projects on worker machines](INSTALL-WORKFLOW.md#place-projects-on-worker-machines) says whether a job can start
+on a worker.
+
+**Does not cover:**
+
+- a machine that the owner does not own or has not configured in the lead file;
+- any terminal but the launching Coordinator's;
+- treating a message from a worker as the owner's approval;
+- acting on a message from a worker without verifying the job it came from.
+
+**Reconsider if:**
+
+- a shared or multi-user machine is enrolled as a worker;
+- a second dispatching machine is introduced;
+- Herdr changes what `RunGrant` allows or how long it lasts.
 
 ## Changing this page
 
