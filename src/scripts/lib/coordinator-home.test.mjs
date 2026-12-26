@@ -1456,12 +1456,10 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
   assert.deepEqual(outcomes, expected);
 });
 
-// new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
-// list's clone of that ID, and its Rule table. Card 21 of the project second holds the only place while card 5 of enrolled
-// starts; its checkout is detached in the home's folder for second, first on the merged commit and then on another. In process
-// over second's real Git.
-test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+// Card 21 of the project second holds the only place while card 5 of enrolled starts, its pull request merged at `head`, the
+// commit of its branch and of its checkout, detached in the home's folder for second. `start` runs that start with GitHub
+// giving the origin URL of second's clone as the repository `identity`, second's own unless given.
+function secondProjectMerge(t) {
   const enrolled = enrolledRepository(t, 'enrolled');
   const second = join(dirname(enrolled), 'second');
   renameSync(enrolledRepository(t, 'second'), second);
@@ -1470,26 +1468,63 @@ test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that jo
   pinGit(second, 'branch', 'job/21', head);
   const checkout = join(home, 'worktrees', 'second', 'job-21');
   pinGit(second, 'worktree', 'add', '--detach', checkout, head);
-  const other = pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work');
   const pull = { repo: `${ENROLLED_OWNER}/second`, number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
-  const outcomes = {};
-  for (const [row, commit] of Object.entries({ 'on the merged commit': head, 'on another commit': other })) {
-    pinGit(checkout, 'checkout', '--quiet', '--detach', commit);
+  const start = async (identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` }) => {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
       others: [space('spsecond', 'second', [['tbsecondjob21', 'job 21']], null, second)] });
     job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', 'fabraik.repository': 'R_second' });
     Object.assign(job.terminals[0], { name: 'second-job-21', cwd: second });
     Object.assign(job.details.t20, { name: 'second-job-21', cwd: home });
-    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1,
-      rawGh: mergedPulls(job.tracker.options.rawGh, [pull]) });
-    outcomes[row] = { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place'))
-      : job.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) };
-  }
+    const origin = pinGit(second, 'config', '--get', 'remote.origin.url');
+    const rawGh = (args) => (args[0] === 'repo' && args[1] === 'view' && args.at(-1) === origin
+      ? JSON.stringify({ ...identity, defaultBranchRef: { name: 'main' } }) : job.tracker.options.rawGh(args));
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1, rawGh: mergedPulls(rawGh, [pull]) });
+    return { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place')) : job.lines };
+  };
+  return { second, head, checkout, start };
+}
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
+// list's clone of that ID, its rule that the clone's live origin must be that entry's repository by name and ID, and its Rule
+// table. Each of the last two rows breaks one half of that identity while the enrolled name still has the matching merge. In
+// process over second's real Git.
+test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { second, head, checkout, start } = secondProjectMerge(t);
+  const reasonless = (outcome) => ({ ...outcome,
+    lines: outcome.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) });
+  const outcomes = { 'on the merged commit': reasonless(await start()) };
+  pinGit(checkout, 'checkout', '--quiet', '--detach', pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work'));
+  outcomes['on another commit'] = reasonless(await start());
+  pinGit(checkout, 'checkout', '--quiet', '--detach', head);
+  outcomes['its origin has another ID'] = reasonless(await start({ id: 'R_other', nameWithOwner: `${ENROLLED_OWNER}/second` }));
+  pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other.git`);
+  outcomes['its origin names another repository'] = reasonless(await start({ id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/other` }));
+  const kept = { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.',
+    'Card 21 keeps its place: its merge could not be verified: <reason>.'] };
   assert.deepEqual(outcomes, {
     'on the merged commit': { code: 0, launches: 1, lines: [] },
-    'on another commit': { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.',
-      'Card 21 keeps its place: its merge could not be verified: <reason>.'] },
+    'on another commit': kept,
+    'its origin has another ID': kept,
+    'its origin names another repository': kept,
   });
+});
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table, for the merge the test above frees, now among 50,000 job
+// branches. Recurring cost: one packed-refs file of about 3 MB and one start in process over second's real Git.
+test("514 a home start reads a counted job's clone whose job branches exceed Node's default output limit", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { second, head, start } = secondProjectMerge(t);
+  const packed = join(second, '.git', 'packed-refs');
+  const [header, ...remotes] = readFileSync(packed, 'utf8').split('\n');
+  assert.match(header, /^# pack-refs with:.* sorted/);
+  assert.ok(remotes.every((line) => line === '' || line.includes(' refs/remotes/')), 'the job branches sort before every packed ref');
+  writeFileSync(packed, [header, ...Array.from({ length: 50_000 }, (_, index) => `${head} refs/heads/job/${1_000_000 + index}`),
+    ...remotes].join('\n'));
+  const listed = execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/heads/job/'],
+    { cwd: second, env: gitEnvironment(), stdio: 'pipe', maxBuffer: 8 * 1024 * 1024 });
+  assert.ok(listed.length > 1024 * 1024, `the job branch listing is ${listed.length} bytes`);
+  assert.deepEqual(await start(), { code: 0, launches: 1, lines: [] });
 });
 
 // new behaviour: card #609, criterion 3. Oracle: the plan's `follow-main --project` rule, an exit 7 where any known worker holds a

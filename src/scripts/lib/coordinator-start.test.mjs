@@ -934,6 +934,13 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
   const malformed = arrange();
   const viewingGh = malformed.rawGh;
   malformed.rawGh = (args) => (args[1] === 'view' && args.includes('111') ? '{' : viewingGh(args));
+  // The listing of card 11's merged pull requests rewritten by `change`; its one valid row stays the one that matches.
+  const relisted = (change) => {
+    const world = arrange();
+    const listing = world.rawGh;
+    world.rawGh = (args) => (args[1] === 'list' && args.includes('job/11') ? JSON.stringify(change(JSON.parse(listing(args)))) : listing(args));
+    return counted(world);
+  };
 
   for (const [row, world] of Object.entries({
     'a new terminal on the old tip': counted(arrange(), { created: '2026-11-19T11:30:00Z' }),
@@ -950,6 +957,10 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a branch read that fails': counted(unreadBranch),
     'a merged pull request listing that fails': counted(unlisted),
     'a malformed exact pull request read': counted(malformed),
+    'a merged pull request listing that is not an array': relisted((rows) => ({ length: 0, rows })),
+    'a listed merged pull request with no commit': relisted((rows) => [...rows, { number: 121 }]),
+    'a listed merged pull request with a short commit': relisted((rows) => [...rows, { number: 121, headRefOid: HEAD_11.slice(0, 7) }]),
+    'a listed merged pull request with a bad number': relisted((rows) => [...rows, { number: 0, headRefOid: OTHER_HEAD }]),
   })) outcomes[row] = await beside(world);
 
   const silent = refusedAt(1, '11');
@@ -970,6 +981,10 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a branch read that fails': named,
     'a merged pull request listing that fails': named,
     'a malformed exact pull request read': named,
+    'a merged pull request listing that is not an array': named,
+    'a listed merged pull request with no commit': named,
+    'a listed merged pull request with a short commit': named,
+    'a listed merged pull request with a bad number': named,
   });
 });
 

@@ -1586,6 +1586,28 @@ process.stdout.write(process.getBuiltinModule('node:child_process').execFileSync
   return () => statSync(reads).size;
 }
 
+// Puts a git first on startup's PATH that passes each call on and, once the last read of startup's own verification of
+// `worktree` has answered, runs the JavaScript `act`, the first time only. Returns the calls in order, each its arguments,
+// with `{ replaced, nativeReads }` where `act` ran, `nativeReads` the size of the hc call log `hcLog` then.
+function interceptVerification(bin, worktree, hcLog, act) {
+  const log = join(bin, 'git-calls');
+  writeFileSync(log, '');
+  writeFileSync(join(bin, 'git'), `#!/usr/bin/env node
+const fs = process.getBuiltinModule('node:fs');
+const args = process.argv.slice(2);
+const PATH = process.env.PATH.split(':').filter((folder) => folder !== ${JSON.stringify(bin)}).join(':');
+const { status } = process.getBuiltinModule('node:child_process').spawnSync('git', args, { stdio: 'inherit', env: { ...process.env, PATH } });
+const record = (entry) => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + '\\n');
+record(args);
+if (args.join(' ') === ${JSON.stringify(`-C ${worktree} rev-parse --verify HEAD^{commit}`)} && !fs.readFileSync(${JSON.stringify(log)}, 'utf8').includes('"replaced"')) {
+  ${act}
+  record({ replaced: true, nativeReads: fs.statSync(${JSON.stringify(hcLog)}).size });
+}
+process.exitCode = status ?? 1;
+`, { mode: 0o755 });
+  return () => readFileSync(log, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
+}
+
 // new behaviour. Oracle: literal native values, the fixture's own Git paths and directory stats, and exact private bytes.
 // Recurring cost: three disposable Git fixtures, each with one offline startup and one installed hook start.
 test('ANTI-REGRESSION: 514 startup records the checkout witness at registration, before a failed restore or package installation, and the HEAD check accepts it unchanged', {
@@ -1627,7 +1649,7 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
     await t.test(`${runtime} Home`, async (child) => {
       const fixture = witnessHookFixture(child, runtime, HOME_STARTUP);
       const { startupRecord, launchArgv, processFiles, runMarks, terminal, worktree, witness, folder, namedWitnesses, git, integration,
-        binding, threadLock, foreignId, bin } = fixture;
+        binding, threadLock, foreignId, bin, dir } = fixture;
       const root = terminal.cwd;
       const codex = runtime === 'codex';
       const bound = codex ? readFileSync(binding, 'utf8') : undefined;
@@ -1639,9 +1661,9 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
           fault = await prepare();
           const run = fixture.startup(fault.startup);
           assertStartupFailedAfterWorktree(run, worktree, true);
-          assert.deepEqual(witnessLines(run), [line], run.stderr);
-          assert.deepEqual(namedWitnesses(), kept);
+          // First, so a missing line is never read as a fault that did not happen.
           fault.check?.(run);
+          assert.deepEqual({ lines: witnessLines(run), witnesses: namedWitnesses() }, { lines: [line], witnesses: kept });
         } finally {
           fault?.restore?.();
           if (existsSync(worktree)) git('-C', integration, 'worktree', 'remove', '--force', worktree);
@@ -1695,17 +1717,41 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
         });
       }
       await refused('a wrong placement', () => ({ startup: { jobTab: 'tbmoved' } }));
-      await refused('a checkout replaced at the same path and commit during the first native read', () => {
-        let reads;
-        const act = `const path = ${JSON.stringify(worktree)};
+      const replaceCheckout = `const path = ${JSON.stringify(worktree)};
 fs.renameSync(path, path + '.replaced');
 fs.mkdirSync(path);
 fs.copyFileSync(path + '.replaced/.git', path + '/.git');`;
+      const assertReplacedAtSameCommit = () => {
+        assert.ok(existsSync(`${worktree}.replaced`), 'the checkout was replaced');
+        assert.equal(git('-C', worktree, 'rev-parse', 'HEAD'), git('-C', integration, 'rev-parse', 'refs/remotes/origin/main'));
+      };
+      await refused("a checkout replaced at the same path and commit as startup's last verification read answers", () => {
+        const hcLog = join(dir, 'hc-calls.log');
+        const earlierReads = statSync(hcLog).size;
+        assert.ok(earlierReads > 0, 'the rows above logged their native reads here');
+        let calls;
         return {
-          startup: { intercept: () => { reads = interceptJobReads(bin, terminal.address, 'read === 1', act); } },
+          startup: { intercept: () => { calls = interceptVerification(bin, worktree, hcLog, replaceCheckout); } },
+          restore: () => rmSync(join(bin, 'git'), { force: true }),
           check: () => {
-            assert.ok(reads() > 0 && existsSync(`${worktree}.replaced`), 'the checkout was replaced during a job read');
-            assert.equal(git('-C', worktree, 'rev-parse', 'HEAD'), git('-C', integration, 'rev-parse', 'refs/remotes/origin/main'));
+            assertReplacedAtSameCommit();
+            const seen = calls();
+            const at = seen.findIndex((entry) => !Array.isArray(entry));
+            assert.deepEqual(seen.filter((entry) => !Array.isArray(entry)), [{ replaced: true, nativeReads: earlierReads }],
+              'the checkout was replaced once, before any native read');
+            const before = seen.slice(0, at).map((args) => args.join(' '));
+            assert.ok(before.includes(`-C ${worktree} symbolic-ref --quiet HEAD`), "startup's own verification had read the branch");
+            assert.equal(before.at(-1), `-C ${worktree} rev-parse --verify HEAD^{commit}`, 'the replacement follows its last read');
+          },
+        };
+      });
+      await refused('a checkout replaced at the same path and commit during the first native read', () => {
+        let reads;
+        return {
+          startup: { intercept: () => { reads = interceptJobReads(bin, terminal.address, 'read === 1', replaceCheckout); } },
+          check: () => {
+            assert.ok(reads() > 0, 'the checkout was replaced during a job read');
+            assertReplacedAtSameCommit();
           },
         };
       });

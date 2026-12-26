@@ -7423,7 +7423,8 @@ test('ANTI-REGRESSION: 514 sweep: a container also bound in a worktree the sweep
 });
 
 // Oracle: the plan's claim R1.2. The checkpoint changes once `docker stop` has succeeded, so the job's own proof is false
-// while the Docker endpoint's stays true. The control passes before the change. Recurring cost: two command runs.
+// while the Docker endpoint's stays true. The control passes before the change. Recurring cost: two command runs and one
+// in-process sweep.
 test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps leaves the container', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   for (const changeProofOnStop of [true, false]) {
     await t.test(changeProofOnStop ? 'the checkpoint changes after the stop' : 'control: an unchanged proof removes the container', async (t) => {
@@ -7450,6 +7451,42 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
       assert.equal(result.status, 4, result.report);
     });
   }
+  // existing behaviour: this row passes before repair R2. The temporary worktree is replaced once `docker stop` has succeeded.
+  await t.test('a temporary worktree is replaced after the stop', async (t) => {
+    const s = processScenario(t);
+    homeClones(s, []);
+    derivedProof(s);
+    s.state.commits = { [TEMP_HEAD]: { inMain: reply(0) } };
+    const worktree = temporaryWorktree(s, ['workflow-23-proof.Xy']);
+    const original = cleanupIdentity(worktree);
+    const docker = present(s.state.docker);
+    docker.containers = [containerRecord(ID_A, { running: true, mounts: [bindMount(worktree)] })];
+    let replacements = 0;
+    const run = (/** @type {string} */ command, /** @type {string[]} */ args, options = {}) => {
+      const result = s.command(command, args, options);
+      if (parse(command).name === 'docker' && args.includes('stop') && 'status' in result && result.status === 0) {
+        replacements += 1;
+        renameSync(worktree, join(s.root, 'aside-proof'));
+        mkdirSync(worktree);
+        placeFile(join(worktree, 'kept.txt'));
+      }
+      return result;
+    };
+    const result = await s.sweep(['--sweep'], { run });
+    assert.equal(replacements, 1, result.report);
+    assert.deepEqual([...dockerCalls(s, 'stop'), ...dockerCalls(s, 'rm')], [['docker', 'stop', ID_A]], result.report);
+    assert.deepEqual(docker.containers.map(({ Id }) => Id), [ID_A], result.report);
+    const block = cardBlock(result.out, 23);
+    for (const line of [
+      'retained container aaaaaaaaaaaa: it was replaced since it was recorded',
+      `retained temporary worktree ${worktree}: it was replaced since it was recorded`,
+    ]) assert.equal(block.filter((entry) => entry === line).length, 1, `${line}\n${result.report}`);
+    assert.notDeepEqual(cleanupIdentity(worktree), original, result.report);
+    assert.ok(existsSync(join(worktree, 'kept.txt')), result.report);
+    assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === worktree), [], result.report);
+    assert.equal(result.exitCode, 4, result.report);
+    assert.deepEqual(s.unexpected, []);
+  });
 });
 
 // Oracle: the plan's claim R1.4 conditions, written here as literal lines. Recurring cost: in process.
