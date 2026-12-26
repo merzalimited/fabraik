@@ -67,7 +67,10 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
   is quicker to build; this governs product design, and Test economics bounds test tooling. Robust means the fewest
   failure modes for the outcome asked: delegating to a native non-force primitive, or cutting optional machinery under
   the **Repair stop** in `resume`'s repair stop reference, is never the weaker design. New destructive
-  automation follows the rule of that name in `resume`'s plan review reference.
+  automation follows the rule of that name in `resume`'s plan review reference. A plan that touches Herdr, the
+  Coordinator, the Queue, remote workers or another multi-machine feature first consults Herdr's live native manuals,
+  listed under [Grounding](../.agents/REPOSITORY.md#grounding), and prefers a native Herdr primitive over custom code,
+  orchestration or a workaround.
 - **Test economics.** Where a test goes and its cost tier, in-process or wire proof, including when a test file is
   split by responsibility at birth or a new test goes to a focused sibling file, is the `tdd` skill's "Test placement
   and cost"; this bullet adds Fabraik's local rules. Reuse expensive fixtures through cloning where isolation and
