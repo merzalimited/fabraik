@@ -1768,10 +1768,36 @@ process.exit(0);`;
           check: () => assert.ok(reads() > 1, 'the job was read again after the first proof'),
         };
       });
-      await refused('a held cleanup lock', async () => {
-        const lock = await holdLock(folder);
-        return { restore: () => lock.release() };
-      }, { line: WITNESS_LOCKED });
+      if (codex) {
+        // Each proof lists the spaces once, after its own process check: a proof that finds no writer lock never lists
+        // them. So a lock dropped at the second listing is lost after the second proof's check.
+        await refused('a writer lock lost after the second proof, before the witness is published', () => {
+          const listings = join(dir, 'space-listings');
+          const locks = join(dir, 'foreground', 'locks');
+          return {
+            startup: { intercept: () => {
+              const standIn = join(bin, 'herdr-app-stand-in');
+              renameSync(join(bin, 'herdr-app'), standIn);
+              writeFileSync(listings, '');
+              writeFileSync(join(bin, 'herdr-app'), `#!/usr/bin/env node
+const fs = process.getBuiltinModule('node:fs');
+fs.appendFileSync(${JSON.stringify(listings)}, '.');
+if (fs.statSync(${JSON.stringify(listings)}).size === 2) fs.writeFileSync(${JSON.stringify(locks)}, '');
+process.stdout.write(process.getBuiltinModule('node:child_process').execFileSync(${JSON.stringify(standIn)}, process.argv.slice(2)));
+`, { mode: 0o755 });
+            } },
+            check: () => {
+              assert.equal(statSync(listings).size, 2, 'both proofs passed their process check and listed the spaces');
+              assert.equal(readFileSync(locks, 'utf8'), '', 'the writer lock was dropped');
+            },
+          };
+        });
+      } else {
+        await refused('a held cleanup lock', async () => {
+          const lock = await holdLock(folder);
+          return { restore: () => lock.release() };
+        }, { line: WITNESS_LOCKED });
+      }
       await refused('a malformed existing record', () => {
         const sentinel = 'marker-514';
         mkdirSync(folder, { recursive: true, mode: 0o700 });
