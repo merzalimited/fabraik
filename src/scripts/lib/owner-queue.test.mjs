@@ -5442,6 +5442,8 @@ test('ANTI-REGRESSION: a merge report is unread where an owner approval could co
     ['an earlier head that is gone', DEFERRED_BODY, { pushes: [{ beforeCommit: null }] }, lasting(gone)],
     ['earlier pages of force pushes', DEFERRED_BODY, { hasPreviousPage: true }, lasting(gone)],
     ['unreadable force pushes', DEFERRED_BODY, { fail: 'pushes' }, retried(`the force pushes of pull request #${PULL} are unreadable`)],
+    ['unreadable force pushes beside a covering approval', DEFERRED_BODY, { ...atMergedHead(approvalEntry(ONE_DEFERRED)), fail: 'pushes' },
+      retried(`the force pushes of pull request #${PULL} are unreadable`)],
     ['no merged head', DEFERRED_BODY, { alter: mergedPullWith({ headRefOid: null }) }, retried(`the merged head of pull request #${PULL} is unreadable`)],
     ['a malformed description on a show-me-first card', DEFERRED_BODY, { ...atMergedHead(approvalEntry(MALFORMED)), labels: ['show-me-first'] },
       { outcome: 'disagrees', level: 'when-needed', holds: ['show-me-first'] }],
