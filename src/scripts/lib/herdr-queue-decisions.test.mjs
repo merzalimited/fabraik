@@ -4297,6 +4297,14 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
   assert.deepEqual(observed, UNNAMED_VERSIONS.map(({ why }) => ({ why, pressable: 0, said: true, ran: [], fences: [null] })));
 });
 
+test("a marker question asked with others about another version than the saved card keeps that saved card's version as its Put aside fence", async () => {
+  const grouped = jobMarker({ version: NEWER_VERSION, questions: [MARKER_QUESTION, COLOUR_QUESTION] });
+  const host = await openedAt(releaseCache([markedMerge(), grouped]), grouped.key);
+  await host.click(named(host.render(), 'Put aside'));
+  assert.deepEqual(Object.values(host.sharedState[HANDLED_STORE] ?? {}).map(({ fence }) => ({ head: fence?.head, identity: fence?.identity })),
+    [{ head: DELIVER_VERSION.head, identity: DELIVER_VERSION.identity }]);
+});
+
 // new behaviour (card #414, claim 7.2): each unfinished release says what is known of the marker and the job.
 test('a release that left the marker off without telling its job stays a delivery failure with its cause, and one that put the marker back is a refusal', async () => {
   const NOT_TOLD = 'the marker is off, but the job was not told';
