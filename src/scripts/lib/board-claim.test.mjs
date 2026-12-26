@@ -1111,11 +1111,13 @@ test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a c
 // A claim comment's body argument by its form, since a real process takes its machine name and time from the host.
 const byForm = (args) => args.map((arg) => (/^body=Claim: [A-Za-z0-9][A-Za-z0-9.-]*, Codex, \d{4}-\d\d-\d\dT\d\d:\d\dZ$/.test(arg) ? 'body=<claim>' : arg));
 
-// How often the signed-in login was read, whether right before the first write, the writes made and the last call.
+// Every call to a credential command, how often the signed-in login was read, whether right before the first write,
+// the writes made and the last call.
 function claimCalls(calls) {
   const LOGIN_READ = ['api', 'user', '--jq', '.login'];
   const firstWrite = calls.findIndex(isWrite);
   return {
+    credentialReads: calls.filter(([command]) => command === 'auth'),
     loginReads: calls.filter((args) => isDeepStrictEqual(args, LOGIN_READ)).length,
     loginRightBeforeWrites: firstWrite > 0 && isDeepStrictEqual(calls[firstWrite - 1], LOGIN_READ),
     writes: calls.filter(isWrite).map(byForm),
@@ -1206,6 +1208,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       ghPagers: ['cat'],
       carried: [],
       otherFolders: [],
+      credentialReads: [],
       loginReads: 1,
       loginRightBeforeWrites: true,
       writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))],
@@ -1217,6 +1220,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
       lookedUp: true,
       typeReads: 1,
       strays: [],
+      credentialReads: [],
       loginReads: 1,
       loginRightBeforeWrites: true,
       writes: [
