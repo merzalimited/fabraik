@@ -66,7 +66,7 @@ function framed(lines, { cls = 'nothing-own', proof = NOTHING_OWN, held } = {}) 
   const worktree = lines.map((line) => line.match(/^(?:removed|retained) worktree (.+?)(?:: |$)/)?.[1]).find(Boolean);
   const present = worktree || !lines.includes('absent branch job/23');
   const retained = Number(lines.at(-1)?.match(/(\d+) retained$/)?.[1] ?? 0);
-  const verdict = retained ? `held: ${worktree ?? 'job/23'}: ${held ?? `${retained} target(s) retained`}` : `removed: ${worktree ?? 'job/23'}: ${proof}`;
+  const verdict = retained ? `held: ${worktree ?? 'job/23'}: ${held ? `${held}; clears when the sweep can complete the cleanup check` : `${retained} target(s) retained`}` : `removed: ${worktree ?? 'job/23'}: ${proof}`;
   return [
     ...(present ? [`sweep #23 ${cls}: ${verdict}`] : []),
     ...lines.map((line) => `  ${line}`),
@@ -1522,7 +1522,7 @@ test('ANTI-REGRESSION: sweep: a merged pull request whose body has no run-log re
       const result = await s.cleanup(['23']);
       assert.ok(existsSync(s.worktree), JSON.stringify(result));
       assertWorktreeNotRemoved(s);
-      assert.ok(result.out.some((line) => /^sweep #23 \S+: held: .*receipt/.test(line)), JSON.stringify(result));
+      assert.ok(result.out.includes(`sweep #23 merged-pr: held: ${s.worktree}: no test receipts in the published record; clears when its published record carries the test receipts`), JSON.stringify(result));
       assert.equal(result.exitCode, 4, JSON.stringify(result));
       assert.deepEqual(s.unexpected, []);
     });
@@ -1556,7 +1556,7 @@ test('ANTI-REGRESSION: sweep: a direct push whose message has a Pushed checks li
   const result = await s.cleanup(['23']);
   assert.ok(existsSync(s.worktree), JSON.stringify(result));
   assertWorktreeNotRemoved(s);
-  assert.ok(result.out.some((line) => /^sweep #23 \S+: held: .*receipt/.test(line)), JSON.stringify(result));
+  assert.ok(result.out.includes(`sweep #23 direct: held: ${s.worktree}: no test receipts in the published record; clears when its published record carries the test receipts`), JSON.stringify(result));
   assert.equal(result.exitCode, 4, JSON.stringify(result));
   assert.deepEqual(s.unexpected, []);
 });
@@ -3522,6 +3522,8 @@ case "$*" in
   *) echo "unexpected docker call: $*" >&2; exit 99 ;;
 esac
 `;
+// The verified local endpoint, listing the one container FIXTURE_RECORD describes.
+const DOCKER_ONE = `${DOCKER_LOCAL}${REMOTE_DOCKER.slice(REMOTE_DOCKER.indexOf('case "$*"'))}`;
 
 test('ANTI-REGRESSION: the CLI retains every target when a remote Docker bind matches the local worktree path', { skip: SKIP_POSIX }, async (t) => {
   for (const [name, environment] of /** @type {Array<[string, { DOCKER_HOST?: string, DOCKER_CONTEXT?: string }]>} */ ([
@@ -4261,7 +4263,7 @@ test('check mode reports an unverified Docker filesystem relationship', async (t
 });
 
 test('the CLI removes verified-local Docker containers and job targets through real git', { skip: process.platform !== 'linux' && 'Docker-present CLI proof requires native Linux' }, (t) => {
-  const f = cliFixture(t, `${DOCKER_LOCAL}${REMOTE_DOCKER.slice(REMOTE_DOCKER.indexOf('case "$*"'))}`);
+  const f = cliFixture(t, DOCKER_ONE);
   const record = containerRecord('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
     running: true, mounts: [bindMount(f.worktree)],
   });
@@ -4283,7 +4285,7 @@ test('the CLI removes verified-local Docker containers and job targets through r
 });
 
 test('ANTI-REGRESSION: the CLI retains a real worktree and branch under a running container bound above it and does not stop it', { skip: process.platform !== 'linux' && 'Docker-present CLI proof requires native Linux' }, (t) => {
-  const f = cliFixture(t, `${DOCKER_LOCAL}${REMOTE_DOCKER.slice(REMOTE_DOCKER.indexOf('case "$*"'))}`);
+  const f = cliFixture(t, DOCKER_ONE);
   const record = containerRecord('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', {
     running: true, mounts: [bindMount(dirname(f.worktree))],
   });
@@ -6395,9 +6397,10 @@ async function cleanupLockHolder(path, options) {
 // With `enrolled`, the repository is the clone at projects/workflow of a Home at the fixture root, whose fetched main
 // enables Herdr and coordinates it with the repository ID R_workflow. With `neighbour`, card 24 is a second removable job
 // with its own checkout and no terminal, so no witness. `holds` are delivery holds [pid, card], in process table order.
+// With `container`, Docker lists one running container bound at card 23's worktree.
 function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch = true, liveWatch = false, enrolled = false,
-  neighbour = false, holds = /** @type {Array<[number, 23 | 24]>} */ ([]) } = {}) {
-  const f = cliFixture(t, DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true,
+  neighbour = false, container = false, holds = /** @type {Array<[number, 23 | 24]>} */ ([]) } = {}) {
+  const f = cliFixture(t, container ? DOCKER_ONE : DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true,
     enrolled ? ['projects', 'workflow'] : undefined);
   const root = enrolled ? dirname(dirname(f.repository)) : dirname(f.repository);
   const slug = 'example/workflow';
@@ -6559,13 +6562,15 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   symlinkSync(realGit, join(f.bin, 'git'));
   const options = f.commandOptions({ PATH: f.bin, CODEX_HOME: join(root, '.codex'), XDG_CONFIG_HOME: join(root, 'config'),
     XDG_CACHE_HOME: join(root, 'cache'), GH_CONFIG_DIR: join(root, 'gh-config'), FIXTURE_HOOKS: hooks,
-    NODE_OPTIONS: undefined, HC_TERMINAL_ID: undefined });
+    NODE_OPTIONS: undefined, HC_TERMINAL_ID: undefined,
+    ...(container && { FIXTURE_RECORD: JSON.stringify(containerRecord(ID_A, { running: true, mounts: [bindMount(f.worktree)] })) }) });
   const journal = () => (readPresent(trace) ?? '').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   // `changeOrigin` names the moment the repository's origin changes, once: `delivery`, card 23's first card read after its
   // checkpoint is published; `branch-delete`, its successful branch deletion; `signal`, its first signal, which its process
   // survives; `hook-delivery`, its card read after the webhook relist. `failed-read` instead fails the first origin read
-  // after that last card read, and no other.
-  const start = (args, { changeOrigin = '', barrier = false, blockRemoval = false, unwritable = false, replaceBranch = false,
+  // after that last card read, and no other; `failed-proof-read` fails the first after the `delivery` read, and no other.
+  // `changeProofOnStop` changes card 23's checkpoint once a `docker stop` has succeeded.
+  const start = (args, { changeOrigin = '', changeProofOnStop = false, barrier = false, blockRemoval = false, unwritable = false, replaceBranch = false,
     scratchDuringDocker = false, reopenOnHookRead = 0, replaceWatchOn = '', exitWatchOnDelivery = '', reopenOnWatchTerm = false } = {}) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `
 import fs from 'node:fs';
@@ -6670,10 +6675,14 @@ process.exitCode = await main(${JSON.stringify(args)}, {
     }
     if (failOriginRead && command === 'git' && gitArgs.join(' ') === 'remote get-url --push --all origin') {
       failOriginRead = false;
-      record({ command: 'fixture-origin-changed', moment: 'failed-read' });
+      record({ command: 'fixture-origin-changed', moment: changeOrigin, args: gitArgs, checkout: fs.existsSync(${JSON.stringify(f.worktree)}) });
       return { status: 1, stdout: '', stderr: 'fixture fails one origin read' };
     }
     const result = runCommand(command, args, environment);
+    if (${changeProofOnStop} && command === 'docker' && args[2] === 'stop' && result.status === 0) {
+      fs.appendFileSync(${JSON.stringify(checkpoint)}, '\\n');
+      record({ command: 'fixture-proof-changed' });
+    }
     if (gitEffect && gitArgs[0] === 'branch' && gitArgs.at(-1) === 'job/23' && result.status === 0) changeOriginAt('branch-delete');
     if (command === 'gh' && args.join(' ') === ${JSON.stringify(`api ${HOOK_LIST}`)}) {
       hookReads += 1;
@@ -6698,7 +6707,10 @@ process.exitCode = await main(${JSON.stringify(args)}, {
         identity: cleanupIdentity(${JSON.stringify(branchReflog)}) });
     }
     if (command === 'gh' && args[0] === 'issue' && args[1] === 'view') {
-      if (args[2] === '23' && read(${JSON.stringify(checkpoint)})) changeOriginAt('delivery');
+      if (args[2] === '23' && read(${JSON.stringify(checkpoint)})) {
+        changeOriginAt('delivery');
+        if (changeOrigin === 'failed-proof-read' && !originChanged) originChanged = failOriginRead = true;
+      }
       if (args[2] === '23' && hookReads >= 2) {
         changeOriginAt('hook-delivery');
         if (changeOrigin === 'failed-read' && !originChanged) originChanged = failOriginRead = true;
@@ -7311,9 +7323,9 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
     ["on card 23's first signal", { neighbour: true, backgroundWatch: false, holds: bothHolds }, 'signal', (f, result) => {
       assert.deepEqual(signals(f), [[4123, 'SIGTERM']], result.report);
       assert.ok(lstatSync(join(f.root, 'proc', '4123', 'cwd')).isSymbolicLink(), result.report);
-      const unconfirmed = result.stdout.split('\n').filter((line) => line.includes('signalled before the repository check failed; its end was not confirmed'));
-      assert.equal(unconfirmed.length, 1, result.report);
-      assert.ok(unconfirmed[0].startsWith('sweep process pid 4123 (hold) of #23: held: '), result.report);
+      assert.deepEqual(result.stdout.split('\n').filter((line) => line.includes('signalled before the repository check failed')), [
+        'sweep process pid 4123 (hold) of #23: held: signalled before the repository check failed; its end was not confirmed; clears when the sweep can complete the repository check',
+      ], result.report);
       assert.match(result.stdout, /^cleanup sweep: incomplete, .*; 1 background item\(s\) not ended/m);
     }],
     ["during the webhook recovery's card read", {}, 'hook-delivery', assertHookKept],
@@ -7324,6 +7336,19 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
         assert.equal(cardLines(result, card).length, 1, result.report);
         assert.match(cardLines(result, card)[0], /^sweep #\d+ \S+: held: /, result.report);
       }
+    }],
+    // Oracle: the plan's claim R1.3. The checkout still present at the failed read, and card 23's own held line naming it,
+    // place that read in card 23's proof, not in the check made before card 24.
+    ["as one failed read inside card 23's own proof in finish", { neighbour: true, backgroundWatch: false }, 'failed-proof-read', (f, result) => {
+      const journal = f.journal();
+      const failed = journal.findIndex(({ command }) => command === 'fixture-origin-changed');
+      assert.deepEqual(journal[failed], { command: 'fixture-origin-changed', moment: 'failed-proof-read',
+        args: ['remote', 'get-url', '--push', '--all', 'origin'], checkout: true }, result.report);
+      assert.deepEqual(journal[failed - 1].args.slice(0, 3), ['issue', 'view', '23'], result.report);
+      const cause = 'origin remote is unreadable; clears when the sweep can complete the repository check';
+      assert.deepEqual(cardLines(result, 23), [`sweep #23 unknown: held: ${f.worktree}: ${cause}`], result.report);
+      assert.deepEqual(f.targets(), f.original, result.report);
+      assert.deepEqual(cardLines(result, 24), [`sweep #24 unknown: held: ${join(f.root, 'job-24')}: ${cause}`], result.report);
     }],
     ["at the last card's branch deletion, before the outer folder sweep", { backgroundWatch: false }, 'branch-delete', (f, result) => {
       const lines = result.stdout.split('\n');
@@ -7344,6 +7369,111 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
       check(f, result, before);
       assert.deepEqual(f.neighbourTargets(), neighbour, result.report);
       assert.equal(result.status, 4, result.report);
+    });
+  }
+});
+
+// Oracle: the plan's claim R1.1, written here as literal lines. The two controls pass before the change: they show that the
+// same container is stopped and removed when no kept worktree binds it. Recurring cost: in process.
+test('ANTI-REGRESSION: 514 sweep: a container also bound in a worktree the sweep keeps is never stopped or removed', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const cases = /** @type {Array<{ name: string, holdSecond?: boolean, unowned?: boolean, shared: boolean, kept: boolean }>} */ ([
+    { name: 'a job worktree held by its preflight', holdSecond: true, shared: true, kept: true },
+    { name: 'a registered worktree no job owns', unowned: true, shared: true, kept: true },
+    { name: 'control: two finished jobs sharing one container', shared: true, kept: false },
+    { name: 'control: a container bound only in the finished job, the other job held', holdSecond: true, shared: false, kept: false },
+  ]);
+  for (const { name, holdSecond, unowned, shared, kept } of cases) {
+    await t.test(name, async (t) => {
+      const s = processScenario(t);
+      const { alpha, first, second } = twoFinishedJobs(s);
+      if (holdSecond) alpha.preflightAt = { [second]: { 'core.fsmonitor': reply(0, `file:${join(alpha.root, '.git', 'config')}\0true\0`) } };
+      const other = unowned ? join(s.root, 'topic') : second;
+      if (unowned) {
+        mkdirSync(other);
+        alpha.records.push({ path: other, branch: 'refs/heads/topic', head: OWN_TIP });
+      }
+      const docker = present(s.state.docker);
+      docker.containers = [containerRecord(ID_A, { running: true, mounts: [first, ...(shared ? [other] : [])].map(bindMount) })];
+      const result = await s.sweep();
+      const steps = [...dockerCalls(s, 'stop'), ...dockerCalls(s, 'rm')];
+      if (kept) {
+        assert.deepEqual(steps, [], result.report);
+        assert.deepEqual(docker.containers.map(({ Id }) => Id), [ID_A], result.report);
+        assert.deepEqual(sweepItems(result.out).filter((line) => line.startsWith('sweep #5 ')),
+          [`sweep #5 nothing-own: held: ${first}: 3 target(s) retained`], result.report);
+        assert.deepEqual(cardBlock(result.out, 5), [
+          `retained container aaaaaaaaaaaa: container aaaaaaaaaaaa is also bound at ${other}`,
+          `retained worktree ${first}: container aaaaaaaaaaaa is also bound at ${other}`,
+          'retained branch job/5: its worktree is retained',
+          'closeout-cleanup: 0 removed, 3 retained',
+        ], result.report);
+        assert.equal(alpha.tips[5], OWN_TIP, result.report);
+      } else {
+        assert.deepEqual(steps, [['docker', 'stop', ID_A], ['docker', 'rm', ID_A]], result.report);
+        assert.deepEqual(docker.containers, [], result.report);
+        assert.equal(alpha.tips[5], undefined, result.report);
+      }
+      assert.equal(existsSync(first), kept, result.report);
+      assert.equal(existsSync(second), Boolean(holdSecond), result.report);
+      if (unowned) assert.ok(existsSync(other), result.report);
+      assert.equal(result.exitCode, kept || holdSecond ? 4 : 0, result.report);
+      assert.deepEqual(s.unexpected, []);
+    });
+  }
+});
+
+// Oracle: the plan's claim R1.2. The checkpoint changes once `docker stop` has succeeded, so the job's own proof is false
+// while the Docker endpoint's stays true. The control passes before the change. Recurring cost: two command runs.
+test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps leaves the container', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
+  for (const changeProofOnStop of [true, false]) {
+    await t.test(changeProofOnStop ? 'the checkpoint changes after the stop' : 'control: an unchanged proof removes the container', async (t) => {
+      const f = cleanupGateFixture(t, { backgroundWatch: false, container: true });
+      const result = await f.start(['--sweep'], { changeProofOnStop }).result;
+      const steps = f.dockerCalls().filter((call) => / (?:stop|rm) /.test(call));
+      const [stop, rm] = ['stop', 'rm'].map((step) => `--host unix:///fixture/proof.sock ${step} ${ID_A}`);
+      assert.equal(steps[0], stop, result.report);
+      assert.equal(f.journal().filter(({ command }) => command === 'fixture-proof-changed').length, changeProofOnStop ? 1 : 0, result.report);
+      if (!changeProofOnStop) {
+        assert.deepEqual(steps, [stop, rm], result.report);
+        assert.ok(cardBlock(result.stdout.split('\n'), 23).includes('removed container aaaaaaaaaaaa'), result.report);
+        assert.equal(f.targets().checkout, null, result.report);
+        assert.equal(result.status, 0, result.report);
+        return;
+      }
+      assert.deepEqual(steps, [stop], result.report);
+      const block = cardBlock(result.stdout.split('\n'), 23);
+      for (const line of [
+        'retained container aaaaaaaaaaaa: card-23.json changed after it was checked',
+        `retained worktree ${f.worktree}: card-23.json changed after it was checked`,
+      ]) assert.equal(block.filter((entry) => entry === line).length, 1, `${line}\n${result.report}`);
+      assert.deepEqual(f.targets(), f.original, result.report);
+      assert.equal(result.status, 4, result.report);
+    });
+  }
+});
+
+// Oracle: the plan's claim R1.4 conditions, written here as literal lines. Recurring cost: in process.
+test('ANTI-REGRESSION: 514 sweep: every held card line names what clears it', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  for (const [name, configure, expected] of /** @type {Array<[string, (s: ProcessScenario) => void, string]>} */ ([
+    ['missing receipts', (s) => { s.state.prs = [listedPr({ body: '## Verification\n\nChecks ran.\n' })]; },
+      'sweep #23 merged-pr: held: WORKTREE: no test receipts in the published record; clears when its published record carries the test receipts'],
+    // The job is classed before the sweep's first process table read and rechecked after it.
+    ['changed since read', (s) => { s.state.onTable = () => { s.state.head = () => AFTER; }; },
+      'sweep #23 merged-pr: held: WORKTREE: changed since the sweep read it; clears when the sweep can complete the job recheck'],
+    ['an unreadable card', (s) => { s.state.issue = reply(1, '', 'HTTP 502: Bad Gateway\n'); },
+      'sweep #23 unknown: held: WORKTREE: its card could not be read; clears when the sweep can complete the cleanup check'],
+  ])) {
+    await t.test(name, async (t) => {
+      const s = processScenario(t);
+      derivedProof(s);
+      configure(s);
+      const result = await s.sweep();
+      const lines = sweepItems(result.out);
+      assert.deepEqual(lines, [expected.replace('WORKTREE', s.worktree)], result.report);
+      assert.equal(lines[0].split('; clears when ').length, 2, result.report);
+      assertWorktreeNotRemoved(s);
+      assert.equal(result.exitCode, 4, result.report);
+      assert.deepEqual(s.unexpected, []);
     });
   }
 });
@@ -7707,7 +7837,7 @@ test('ANTI-REGRESSION: sweep preserves the worklog when its run-log receipt has 
   s.state.status = '!! .claude/worklog/\0';
   const result = await s.sweep(['23']);
   assert.equal(result.exitCode, 4, result.report);
-  assert.ok(result.out.some((line) => /^sweep #23 \S+: held: .*receipt/.test(line)), result.report);
+  assert.ok(result.out.includes(`sweep #23 merged-pr: held: ${s.worktree}: no test receipts in the published record; clears when its published record carries the test receipts`), result.report);
   assert.equal(readFileSync(worklog, 'utf8'), RECEIPT);
   assertWorktreeNotRemoved(s);
   assert.deepEqual(s.unexpected, []);
@@ -8104,7 +8234,7 @@ test("ANTI-REGRESSION: sweep: an open card's folder, another job's folder and a 
 
     assert.ok(result.out.includes(`sweep #24 open: untouched: ${open}: its card is open`), result.report);
     assert.ok(cardBlock(result.out, 24).includes(`untouched temporary ${open}`), result.report);
-    assert.ok(result.out.includes(`sweep #25 unknown: held: ${unreadable}: its card could not be read`), result.report);
+    assert.ok(result.out.includes(`sweep #25 unknown: held: ${unreadable}: its card could not be read; clears when the sweep can complete the cleanup check`), result.report);
     assert.ok(cardBlock(result.out, 25).includes(`retained temporary ${unreadable}: its card could not be read`), result.report);
 
     assert.ok(result.out.some((line) => line.startsWith('sweep #23 merged-pr: held: ')), result.report);
@@ -8143,7 +8273,7 @@ test("ANTI-REGRESSION: sweep: an open card's folder, another job's folder and a 
     const result = await s.cleanup(['--sweep']);
     const report = JSON.stringify(result);
     const unread = "its temporary checkout's commit message could not be read";
-    assert.equal(result.out.filter((line) => line.startsWith('sweep #28 unknown: held: ') && line.endsWith(`: ${unread}`)).length, 1, report);
+    assert.equal(result.out.filter((line) => line.startsWith('sweep #28 unknown: held: ') && line.endsWith(`: ${unread}; clears when the sweep can complete the cleanup check`)).length, 1, report);
     assert.ok(retainedOnce(cardBlock(result.out, 28), direct, unread), report);
     assert.ok(existsSync(direct), report);
     assert.deepEqual(worktreeRemovals(s), [], report);
