@@ -1581,7 +1581,7 @@
     },
     {
       "path": "scripts/lib/checkout-context.test.mjs",
-      "sha256": "6f6dabaacb7d75b6e05ba12f93ec20e9a3d7a77e5beeb53d901b91876ecc49a5"
+      "sha256": "c2f9c9537175642d2dcfad44414b3fcd09e2a84eb499bf478f3a78ff5b0ce749"
     },
     {
       "path": "scripts/lib/cli-flags.mjs",

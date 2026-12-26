@@ -278,7 +278,8 @@ unmanaged in a Home's `projects/` folder too. The refusal stands, with its cause
 read without a fetch, where the hook's environment points Git at another repository, and where the hook finds no list of
 its own. It also stands, with its cause, where the repository's own `.agents` is a link or a Windows junction, which the
 guard does not follow. The same holds where the repository's configuration sets `core.worktree`, as a Git submodule's
-does, and where its branch file is damaged.
+does, and where its branch file is damaged. On Windows a listed path that is a loop of junctions, which leads to no
+checkout, does not keep the refusal.
 The rules for checkout, merge, cherry-pick, revert, rebase and am are the same in every root checkout. Every other git
 guard refusal, and a home's Codex job's containment in its bound worktree, is unchanged.
 

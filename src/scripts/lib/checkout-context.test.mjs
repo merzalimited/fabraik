@@ -299,7 +299,9 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose ow
   }
 });
 
-test('ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved', (t) => {
+test('ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved', {
+  skip: process.platform === 'win32' && 'Windows does not refuse a loop of junctions, which leads to no checkout',
+}, (t) => {
   const mock = quiet(t);
   const scratch = scratchFolder(t);
   const home = init(join(scratch, 'home'));
