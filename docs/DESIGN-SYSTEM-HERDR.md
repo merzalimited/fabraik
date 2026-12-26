@@ -178,10 +178,11 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - Needs you has no heading. It draws each blocked session, each working Codex session or Antigravity Coordinator with a
   verified pending question, one that was not delivered included, then each stopped job, and then each weekly retro in the
   saved queue with no handled mark. A stopped job with a waiting question shows as that question, and a blocked one with
-  none as its stopped card alone. Running, under its heading, follows Needs you, and the Handled today line follows
-  Running. The hero counts each session, stopped job and retro once, a retro whose card cannot be drawn included. Herdr's
-  next and previous agent follow the order Needs you, stopped jobs, Running, and skip retros. Any other session is not
-  drawn. An unreadable session counts in "Herdr reported <n> sessions this panel cannot read".
+  none as its stopped card alone. One whose answer was not delivered draws both cards and counts once. Running, under
+  its heading, follows Needs you, and the Handled today line follows Running. The hero counts each session, stopped job
+  and retro once, a retro whose card cannot be drawn included. Herdr's next and previous agent follow the order Needs
+  you, stopped jobs, Running, and skip retros. Any other session is not drawn. An unreadable session counts in "Herdr
+  reported <n> sessions this panel cannot read".
 - With nothing in Needs you the list opens with one muted line: "Nobody needs you. <n> running.", or "No session needs
   you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while the waiting
   menus are being read, while a session, the stopped jobs or the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need

@@ -7014,8 +7014,9 @@ export default class Queue extends View {
 
   // What the header and the list draw: the sessions that need the owner, with the stopped jobs and the open retros, those whose
   // ask is handled and those running; Herdr's agent navigation follows the sessions without the retros. `waiting` counts the
-  // first three, and `unsure` says that a session, the stopped jobs, the saved queue or a project in it was not read, so more
-  // may wait. The stopped jobs are unread while a read of the waiting menus is pending, too.
+  // first three, a session a stopped job also names once, and `unsure` says that a session, the stopped jobs, the saved queue
+  // or a project in it was not read, so more may wait. The stopped jobs are unread while a read of the waiting menus is
+  // pending, too.
   inboxItems(cx) {
     const inbox = inboxAgents();
     const reports = menuTerminalReports();
@@ -7024,11 +7025,12 @@ export default class Queue extends View {
     const needs = [];
     const handled = [];
     const stopped = this.menus?.stopped.items ?? [];
+    const namedByStopped = (agent) => stopped.some((item) => item.terminal === agent.address);
     for (const agent of inbox.blocked) {
       const ask = this.askOf(agent.address);
       const entry = { agent, ask: isHeldMenu(ask) ? undefined : ask };
       // A stopped job with no ask to draw has its stopped card alone.
-      if (entry.ask === undefined && stopped.some((item) => item.terminal === agent.address)) continue;
+      if (entry.ask === undefined && namedByStopped(agent)) continue;
       (entry.ask !== undefined && this.answeredAsk(entry.ask) ? handled : needs).push(entry);
     }
     const running = [];
@@ -7050,7 +7052,7 @@ export default class Queue extends View {
     const unreadProjects = this.state.kind === "read" && problemTexts(this.state.cache).length > 0;
     return {
       needs, stopped, retros, handled, running, unreadable: inbox.unreadable, unreadProjects, stoppedUnread,
-      waiting: needs.length + stopped.length + retros.length,
+      waiting: needs.filter(({ agent }) => !namedByStopped(agent)).length + stopped.length + retros.length,
       unsure: inbox.unreadable > 0 || stoppedUnread || unreadProjects || this.state.kind !== "read",
     };
   }

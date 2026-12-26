@@ -17,9 +17,10 @@ offers Dismiss where it can no longer be answered. After the sessions, Needs you
 answer it. Between them, Needs you shows each coordinated job on this computer that stopped or parked and is still
 unresolved: one the Coordinator labelled `unknown`, `report` or `parked`. Its card names the project, the card and why it
 stopped, and has "Open job tab" and "Open Coordinator". A stopped job with a waiting question shows as that question, and
-a blocked one with none shows as the stopped card alone. The stopped card takes no answer and leaves by itself once the job
-works again, its label is cleared or its terminal is retired. A job you leave parked keeps its card until then. A job on another
-computer is not shown. The remaining working sessions appear under
+a blocked one with none shows as the stopped card alone. One whose answer was not delivered shows both cards and counts once.
+The stopped card takes no answer and leaves by itself once the job works again, its label is cleared or its terminal is
+retired. A job you leave parked keeps its card until then. A job on another computer is not shown. The remaining working
+sessions appear under
 Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. For a deferral, testing-gaps or settings question, a job's own tab
