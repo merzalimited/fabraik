@@ -370,7 +370,6 @@ row's title 1.35.
 | A marker question whose version was not read or is malformed | No decision card or screenshot, "The version this question asks about was not read: <cause>" and the release off |
 | A marker question of another commit | No decision card or screenshot, "The saved proof is commit <commit>. The job asked about <commit>." and the release off |
 | A marker question of the same commit and another write-up | No decision card or screenshot, "The saved decision card is not the version the job asked about" and the release off |
-| A marker question of the asked version whose saved card is incomplete | No decision card or screenshot and the release off, with "The saved decision card is incomplete", or the blank card's line above where its decision card is blank |
 | A project whose queue reader cannot release from here | "This project's queue reader predates releasing from Decisions. Use Show me first on the Board." and the release off |
 | A release refused, the marker put back included | The card stays with "Approve & release failed: <reason>" in its footer |
 | A release that did not finish | A delivery failure in the rail with its cause, and the card stays |

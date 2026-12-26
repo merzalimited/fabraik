@@ -4274,12 +4274,6 @@ test('ANTI-REGRESSION: Approve and release sends the head, write-up and question
     // card #414, claim K2 (new behaviour): a complete merge whose decision card is blank shows nothing to release.
     { why: 'a complete merge with a blank decision card', merge: markedMerge({ decisionCard: '   ' }),
       words: 'Release needs the saved proof of this version: its decision card is empty' },
-    // new behaviour (card #616, repair 1)
-    { why: 'a question at the exact version beside a merge with neither screenshots nor a no-visual-change statement',
-      merge: markedMerge({ visual: undefined, screenshots: [] }), question: jobMarker(), words: INCOMPLETE_CARD },
-    // new behaviour (card #616, repair 2)
-    { why: 'a question at the exact version beside a merge with one screenshot the panel cannot draw',
-      merge: markedMerge({ visual: undefined, screenshots: [storedShot('f'), UNDRAWN_SHOT] }), question: jobMarker(), words: INCOMPLETE_CARD },
   ];
   const refused = [];
   for (const { why, merge, question, board, words } of rows) {
@@ -4321,9 +4315,6 @@ test("a marker question asked with others about another version than the saved c
 // Card #616: a review question draws its card's merge only at the version it asked about. The expected lines, controls and
 // commands are written by hand from the card's acceptance criteria and the approved plan's Behaviour section.
 const NOT_ASKED_VERSION = 'The saved decision card is not the version the job asked about';
-const INCOMPLETE_CARD = 'The saved decision card is incomplete';
-// A path that is no stored copy, which the panel does not draw.
-const UNDRAWN_SHOT = 'fabraik-queue/shots/marker.png';
 const MALFORMED_VERSION = 'The job could not read the version it asked about: its recorded version is malformed';
 const MISSING_LINE = 'Proof missing: No screenshot. Add one.';
 const NO_ASKED_PROOF = 'No proof is shown for the version the job asked about';
@@ -4340,10 +4331,6 @@ const unrecordedIn = (node) => strings(node).filter((line) => line === NO_RECORD
 test("ANTI-REGRESSION: the Inbox and Decisions draw a review question's decision card and screenshots only where the saved card is exactly the version it asked about, and say why elsewhere", async () => {
   const unnamed = () => reviewMerge({ head: undefined, identity: undefined });
   const missing = () => reviewMerge({ head: undefined, identity: undefined, missing: MISSING_PROOF });
-  const blank = () => reviewMerge({ decisionCard: '   ' });
-  const unproven = () => reviewMerge({ screenshots: [] });
-  const emptyPath = () => reviewMerge({ screenshots: [''] });
-  const undrawn = () => reviewMerge({ screenshots: [storedShot('f'), UNDRAWN_SHOT] });
   const rows = [
     { why: 'the exact version', fields: {} },
     { why: 'no recorded version', fields: { version: undefined }, only: 'marker' },
@@ -4359,12 +4346,6 @@ test("ANTI-REGRESSION: the Inbox and Decisions draw a review question's decision
     { why: 'identity legacy', fields: { version: { ...DELIVER_VERSION, identity: 'legacy' } }, cause: MALFORMED_VERSION },
     { why: 'an empty version beside a card naming none', fields: { version: {} }, merge: unnamed, cause: MALFORMED_VERSION },
     { why: 'a card naming no version', fields: {}, merge: unnamed, cause: 'The saved decision card does not name its version' },
-    // new behaviour (card #616, repair 1)
-    { why: 'a blank decision card', fields: {}, merge: blank, cause: INCOMPLETE_CARD },
-    { why: 'a card with neither screenshots nor a no-visual-change statement', fields: {}, merge: unproven, cause: INCOMPLETE_CARD },
-    // new behaviour (card #616, repair 2)
-    { why: 'a card whose screenshot path is empty', fields: {}, merge: emptyPath, cause: INCOMPLETE_CARD },
-    { why: 'a card with one screenshot the panel cannot draw', fields: {}, merge: undrawn, cause: INCOMPLETE_CARD },
     { why: 'a card missing its proof', fields: {}, merge: missing, missing: true },
     { why: 'a null version beside a card missing its proof', fields: { version: null }, merge: missing, missing: true },
   ];
@@ -4420,10 +4401,6 @@ test('a review question whose exact version the saved queue already holds runs n
   const another = (part) => ({ version: { ...DELIVER_VERSION, [part]: NEWER_VERSION[part] } });
   const unnamed = reviewMerge({ head: undefined, identity: undefined });
   const missing = reviewMerge({ head: undefined, identity: undefined, missing: MISSING_PROOF });
-  const blank = reviewMerge({ decisionCard: '   ' });
-  const unproven = reviewMerge({ screenshots: [] });
-  const emptyPath = reviewMerge({ screenshots: [''] });
-  const undrawn = reviewMerge({ screenshots: [storedShot('f'), UNDRAWN_SHOT] });
   const cases = [
     { why: 'deliver, the exact version', ask: deliverAsk(), exact: true },
     { why: 'marker, the exact version', ask: jobMarker(), exact: true },
@@ -4438,16 +4415,6 @@ test('a review question whose exact version the saved queue already holds runs n
     { why: 'marker, no recorded version', ask: markerAsk() },
     { why: 'deliver, a card missing its proof', ask: deliverAsk(), merge: missing },
     { why: 'marker, a card missing its proof', ask: jobMarker(), merge: missing },
-    // new behaviour (card #616, repair 1)
-    { why: 'deliver, a blank decision card', ask: deliverAsk(), merge: blank },
-    { why: 'marker, a blank decision card', ask: jobMarker(), merge: blank },
-    { why: 'deliver, a card with neither screenshots nor a no-visual-change statement', ask: deliverAsk(), merge: unproven },
-    { why: 'marker, a card with neither screenshots nor a no-visual-change statement', ask: jobMarker(), merge: unproven },
-    // new behaviour (card #616, repair 2)
-    { why: 'deliver, a card whose screenshot path is empty', ask: deliverAsk(), merge: emptyPath },
-    { why: 'marker, a card whose screenshot path is empty', ask: jobMarker(), merge: emptyPath },
-    { why: 'deliver, a card with one screenshot the panel cannot draw', ask: deliverAsk(), merge: undrawn },
-    { why: 'marker, a card with one screenshot the panel cannot draw', ask: jobMarker(), merge: undrawn },
   ];
   const seen = (host, ask, exact) => ({ commands: commandsRun(host), ...(exact && { cards: decisionCards(cardOf(host.render(), ask.key)) }) });
   const observed = [];
