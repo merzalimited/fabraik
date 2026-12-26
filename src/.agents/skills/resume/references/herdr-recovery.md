@@ -75,8 +75,9 @@ These limits affect the count only; nothing is stopped or removed:
 - An owner's answer continues the current run and starts no new one. A job that does new work on such an answer after
   its merge takes no place.
 - A job that `start` continues after its merge, for example to finish closeout, keeps its place until it ends.
-- A job outside a home list whose record names no `fabraik.origin`, or whose clone's origin now has another name,
-  keeps its place until it ends.
+- A job outside a home list whose branch and checkout are both gone keeps its place until it ends.
+- A job outside a home list whose clone's origin is changed, while it runs, to a copy of the repository frees its place
+  on a merge there of its exact commit.
 
 ## Retry an evicted entry
 
