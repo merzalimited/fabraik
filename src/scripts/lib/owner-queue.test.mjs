@@ -5051,6 +5051,9 @@ const PULL_TITLE = 'Each merged line opens its report';
 const PULL_URL = `https://github.com/${BOARD_SLUG}/pull/${PULL}`;
 const MERGED_CARD = 801;
 const MERGED_CARD_TITLE = 'Merged work shows its report';
+// The merged pull request's last head, and one it had before a force push.
+const MERGED_HEAD = 'c'.repeat(40);
+const EARLIER_HEAD = 'e'.repeat(40);
 const OPENED = '2026-11-14T09:00:00Z';
 const MERGED_AT = '2026-11-14T12:00:00Z';
 const CLAIM = { body: 'Claim: machine-a, Claude Code, 2026-11-14T08:00Z', createdAt: '2026-11-14T08:00:00Z' };
@@ -5125,7 +5128,7 @@ function pullBody({ decision, evidence = ['No visual change.'], undo = true }) {
 // `closes` titled `closesTitle`.
 const pullNode = ({ number = PULL, oid = MERGE, merged = true, body, bodyHTML = '', closes = MERGED_CARD, closesTitle = MERGED_CARD_TITLE }) => ({
   number, title: PULL_TITLE, url: `https://github.com/${BOARD_SLUG}/pull/${number}`, body, bodyHTML,
-  createdAt: OPENED, mergedAt: merged ? MERGED_AT : null, merged, baseRefName: 'main', mergeCommit: merged ? { oid } : null,
+  createdAt: OPENED, mergedAt: merged ? MERGED_AT : null, merged, baseRefName: 'main', mergeCommit: merged ? { oid } : null, headRefOid: MERGED_HEAD,
   closingIssuesReferences: { nodes: [{ number: closes, title: closesTitle }] },
 });
 
@@ -5161,10 +5164,13 @@ const PULL_FAILURE = 'gh: HTTP 502 Bad Gateway on the pull request read';
 const CARD_FAILURE = 'gh: HTTP 504 Gateway Timeout on the card read';
 
 // The gh `report` reads through, each call recorded: the board repository as configuredRepository reads it, the pull
-// requests associated with a commit, card MERGED_CARD's read and its label history, which holds `events`. `fail` names
-// the read that fails with gh's text.
-/** @param {{ nodes?: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string }} options */
-function reportExec({ nodes, comments, labels, events = [], fail }) {
+// requests associated with a commit, card MERGED_CARD's read and its label history, which holds `events`, the commit
+// status of MERGED_HEAD and EARLIER_HEAD, holding its entries in `statuses`, and the pull request's force pushes `pushes`,
+// with earlier pages where `hasPreviousPage`. `fail` names the read that fails: `pull`, `card` and `status` throw, and
+// `history` and `pushes` answer text that is not JSON.
+/** @param {{ nodes?: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string,
+ *   statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
+function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, pushes = [], hasPreviousPage = false }) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
@@ -5179,6 +5185,16 @@ function reportExec({ nodes, comments, labels, events = [], fail }) {
       if (fail === 'card') throw new Error(CARD_FAILURE);
       assert.ok(args.includes(`number=${MERGED_CARD}`), `unexpected card read: ${call}`);
       return JSON.stringify(cardRead('R_report', MERGED_CARD, MERGED_CARD_TITLE, comments, labels));
+    }
+    const head = [MERGED_HEAD, EARLIER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/status?per_page=100`);
+    if (head !== undefined) {
+      if (fail === 'status') throw new Error('gh: HTTP 502 Bad Gateway on the status read');
+      const entries = statuses[head] ?? [];
+      return JSON.stringify({ sha: head, total_count: entries.length, statuses: entries });
+    }
+    if (query.includes('HeadRefForcePushedEvent')) {
+      if (fail === 'pushes') return 'not json';
+      return JSON.stringify({ data: { repository: { id: 'R_report', pullRequest: { timelineItems: { pageInfo: { hasPreviousPage }, nodes: pushes } } } } });
     }
     if (query.includes('timelineItems')) {
       if (fail === 'history') return 'not json';
@@ -5220,11 +5236,11 @@ const WHEN_NEEDED_AT_PARENT = mergeGit({ parentText: levelText('when-needed'), f
 /**
  * @typedef {[string, (repository: Record<string, any>) => void]} Alter any because a typed repository fails tsc where `nodes.at(-1)` is read (TS2532 'possibly undefined' at the closing-card edit, TS2345 at `lastEvent`) and `timelineItems.nodes` is both set to null and read (TS18047), without changing the assertions
  * @typedef {{ nodes: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string, shots?: Record<string, () => unknown>,
- *   git?: (args: string[]) => string, alter?: Alter }} ReportOptions
+ *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} ReportOptions
  * @param {ReportOptions} options
  */
-async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter }) {
-  const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail });
+async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter, statuses, pushes, hasPreviousPage }) {
+  const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail, statuses, pushes, hasPreviousPage });
   const exec = alter === undefined ? read : (args) => {
     const reply = read(args);
     if (!args.some((arg) => arg.startsWith('query=') && arg.includes(alter[0]))) return reply;
@@ -5358,6 +5374,106 @@ test('967 a merge report says when only its route decides', async () => {
   const failing = clean.replaceAll('Failed: none', 'Failed: the lint step');
   assert.deepEqual(await outcomeAt('when-needed', failing), { outcome: 'disagrees', level: 'when-needed', holds: ['check'] });
   assert.deepEqual(await outcomeAt('when-needed', clean), { outcome: 'nothing', level: 'when-needed' });
+});
+
+// #702: write-ups whose held check an owner approval could cover. DEFERRED_BODY defers one finding and LINT_FAILED_BODY discloses
+// a failed check. Each digest is SHA-256 over literal text, never the reader's own fingerprint.
+const DEFERRED_LINE = 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1';
+const ZERO_LINE = 'Review: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0';
+const DEFERRED_BODY = pullBody({ decision: headingCard() }).replace(ZERO_LINE, DEFERRED_LINE);
+const LINT_FAILED_BODY = pullBody({ decision: headingCard() }).replaceAll('Failed: none', 'Failed: the lint step');
+const digestOf = (text) => createHash('sha256').update(text).digest('hex');
+const DEFERRED_DIGEST = digestOf(`## Review\n\n${DEFERRED_LINE}\n`);
+const GAPS_DIGEST = digestOf(`Failed: the lint step\nFailed: the lint step\n## Review\n\n${ZERO_LINE}\n`);
+const ONE_DEFERRED = `Owner approved 1 deferred finding at review ${DEFERRED_DIGEST}`;
+const TWO_DEFERRED = `Owner approved 2 deferred findings at review ${DEFERRED_DIGEST}`;
+const MALFORMED = 'Owner approved 1 deferred findings at review x';
+const gapsAt = (digest) => `Owner accepted disclosed testing gaps at review ${digest}`;
+const OTHER_PULL_URL = `https://github.com/${BOARD_SLUG}/pull/813`;
+// An approval status recorded an hour before the merge, naming this pull request unless `changes` says otherwise.
+const approvalEntry = (description, changes = {}) => ({ context: 'fabraik/owner-deferral', state: 'success', description, target_url: PULL_URL,
+  created_at: '2026-11-14T11:00:00Z', ...changes });
+const atMergedHead = (entry) => ({ statuses: { [MERGED_HEAD]: [entry] } });
+// The earlier head's `entry`, and the one force push that replaced that head, its context in `state`.
+const atEarlierHead = (entry, state = 'SUCCESS') => ({ statuses: { [EARLIER_HEAD]: [entry] },
+  pushes: [{ beforeCommit: { oid: EARLIER_HEAD, status: { context: { state, targetUrl: entry.target_url } } } }] });
+/** @type {(fields: Record<string, unknown>) => Alter} */
+const mergedPullWith = (fields) => ['associatedPullRequests', (repository) => { Object.assign(repository.object.associatedPullRequests.nodes.at(-1), fields); }];
+
+// new behaviour: card #702. Oracle: its first acceptance criterion, a merge whose held check an owner approval could
+// cover, and is not verified, reads as unread and never as a disagreement.
+test('ANTI-REGRESSION: a merge report is unread where an owner approval could cover its held check and is not verified', async () => {
+  const statusOf = (head) => `the fabraik/owner-deferral status of ${head}`;
+  const covering = (head) => `${statusOf(head)} records an approval of this review, which this report does not verify`;
+  const untimed = `${statusOf(MERGED_HEAD)} is not shown to be recorded before the merge`;
+  const gone = `an earlier head of pull request #${PULL} cannot be read, with any owner approval it held`;
+  const lasting = (cause) => ({ outcome: 'unread', cause, lasting: true });
+  const retried = (cause) => ({ outcome: 'unread', cause });
+  const failureAfterMerge = approvalEntry(ONE_DEFERRED, { state: 'failure', created_at: '2026-11-14T12:00:01Z' });
+  /** @type {[string, string, Partial<ReportOptions>, Record<string, unknown>][]} */
+  const rows = [
+    ['a covering approval', DEFERRED_BODY, atMergedHead(approvalEntry(ONE_DEFERRED)), lasting(covering(MERGED_HEAD))],
+    ['a covering testing-gaps approval', LINT_FAILED_BODY, atMergedHead(approvalEntry(gapsAt(GAPS_DIGEST))), lasting(covering(MERGED_HEAD))],
+    ['a covering approval with a null URL', DEFERRED_BODY, atMergedHead(approvalEntry(ONE_DEFERRED, { target_url: null })), lasting(covering(MERGED_HEAD))],
+    ['a covering approval of a hard-to-undo merge', DEFERRED_BODY.replaceAll('Undo: easy', 'Undo: hard'), atMergedHead(approvalEntry(ONE_DEFERRED)), lasting(covering(MERGED_HEAD))],
+    ['a covering earlier approval', DEFERRED_BODY, atEarlierHead(approvalEntry(ONE_DEFERRED)), lasting(covering(EARLIER_HEAD))],
+    ['a malformed description', DEFERRED_BODY, atMergedHead(approvalEntry(MALFORMED)), lasting(`${statusOf(MERGED_HEAD)} has a malformed description`)],
+    ['an Actions run URL', DEFERRED_BODY, atMergedHead(approvalEntry(ONE_DEFERRED, { target_url: 'https://github.com/example/project/actions/runs/123' })),
+      lasting(`${statusOf(MERGED_HEAD)} has a malformed URL`)],
+    ['testing gaps naming no pull request', LINT_FAILED_BODY, atMergedHead(approvalEntry(gapsAt(GAPS_DIGEST), { target_url: null })),
+      lasting(`${statusOf(MERGED_HEAD)} is malformed: its approval of testing gaps names no pull request`)],
+    // The rows approving 2 findings would disagree were their time trusted.
+    ['recorded at the merge', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: MERGED_AT })), lasting(untimed)],
+    ['a failure recorded after the merge', DEFERRED_BODY, atMergedHead(failureAfterMerge), lasting(untimed)],
+    ['no status time', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: undefined })), retried(untimed)],
+    ['no merge time', DEFERRED_BODY, { ...atMergedHead(approvalEntry(TWO_DEFERRED)), alter: mergedPullWith({ mergedAt: 'not a time' }) }, retried(untimed)],
+    ['an earlier failure recorded after the merge', DEFERRED_BODY, atEarlierHead(failureAfterMerge, 'FAILURE'),
+      lasting(`${statusOf(EARLIER_HEAD)} is not shown to be recorded before the merge`)],
+    ['a failed status read', DEFERRED_BODY, { fail: 'status' }, retried(`the commit status of ${MERGED_HEAD} is unreadable`)],
+    ['an earlier head that is gone', DEFERRED_BODY, { pushes: [{ beforeCommit: null }] }, lasting(gone)],
+    ['earlier pages of force pushes', DEFERRED_BODY, { hasPreviousPage: true }, lasting(gone)],
+    ['unreadable force pushes', DEFERRED_BODY, { fail: 'pushes' }, retried(`the force pushes of pull request #${PULL} are unreadable`)],
+    ['no merged head', DEFERRED_BODY, { alter: mergedPullWith({ headRefOid: null }) }, retried(`the merged head of pull request #${PULL} is unreadable`)],
+    ['a malformed description on a show-me-first card', DEFERRED_BODY, { ...atMergedHead(approvalEntry(MALFORMED)), labels: ['show-me-first'] },
+      { outcome: 'disagrees', level: 'when-needed', holds: ['show-me-first'] }],
+  ];
+  const observed = [];
+  for (const [row, body, given] of rows) {
+    const { document } = await reporting({ nodes: associated(body), ...given });
+    observed.push({ row, ...outcomeFields(document) });
+  }
+  assert.deepEqual(observed, rows.map(([row, , , fields]) => ({ row, ...fields })));
+});
+
+// existing behaviour: card #702. Oracle: its first acceptance criterion, a genuine unapproved check failure still
+// disagrees, and the live carry rule for what an earlier head's approval covers.
+test('ANTI-REGRESSION: a merge report still disagrees where no owner approval covers a held check', async () => {
+  /** @type {[string, string, Partial<ReportOptions>][]} */
+  const rows = [
+    ['no status and no force push', DEFERRED_BODY, {}],
+    ['an approval of 2 findings', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED))],
+    ['an approval of another review', DEFERRED_BODY, atMergedHead(approvalEntry(`Owner approved 1 deferred finding at review ${'0'.repeat(64)}`))],
+    ['an approval naming another pull request', DEFERRED_BODY, atMergedHead(approvalEntry(ONE_DEFERRED, { target_url: OTHER_PULL_URL }))],
+    ['an earlier approval naming another pull request', DEFERRED_BODY, atEarlierHead(approvalEntry(ONE_DEFERRED, { target_url: OTHER_PULL_URL }))],
+    ['an earlier approval naming no pull request', DEFERRED_BODY, atEarlierHead(approvalEntry(ONE_DEFERRED, { target_url: null }))],
+    ['an earlier approval of testing gaps', DEFERRED_BODY, atEarlierHead(approvalEntry(gapsAt(DEFERRED_DIGEST)))],
+    ['an earlier approval covering testing gaps', LINT_FAILED_BODY, atEarlierHead(approvalEntry(gapsAt(GAPS_DIGEST)))],
+    ['an earlier failure recorded before the merge', DEFERRED_BODY, atEarlierHead(approvalEntry(ONE_DEFERRED, { state: 'failure' }), 'FAILURE')],
+  ];
+  // Checks no approval lifts, so no status is read: unsettled counts and a blank Failed: line.
+  /** @type {[string, string, Partial<ReportOptions>][]} */
+  const unliftable = [
+    ['unsettled counts', DEFERRED_BODY.replace('raised=1', 'raised=2'), atMergedHead(approvalEntry(MALFORMED))],
+    ['a blank Failed: line', DEFERRED_BODY.replaceAll('Failed: none', 'Failed:'), atMergedHead(approvalEntry(MALFORMED))],
+  ];
+  const observed = [];
+  for (const [row, body, given] of [...rows, ...unliftable]) {
+    const { document, calls } = await reporting({ nodes: associated(body), ...given });
+    observed.push({ row, ...outcomeFields(document), ...(unliftable.some(([name]) => name === row)
+      && { statusReads: calls.filter((args) => args.some((arg) => arg.includes('/status?'))) }) });
+  }
+  const disagrees = { outcome: 'disagrees', level: 'when-needed', holds: ['check'] };
+  assert.deepEqual(observed, [...rows.map(([row]) => ({ row, ...disagrees })), ...unliftable.map(([row]) => ({ row, ...disagrees, statusReads: [] }))]);
 });
 
 // new behaviour: the report cannot read the owner's settings approval a merge needed, so a merge that changed the
