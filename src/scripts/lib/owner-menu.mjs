@@ -37,8 +37,8 @@
 // (chiefCheckpoint) and only under the queue's write lock, while the window is open and the audit, every line of it keeping
 // the queue's audit schema, holds the window's `opened` line and the answer's one `answered` line, equal whole to the line
 // this hook computes from the ask and answer with the SHA-256 of its exact bytes, within 2 KiB, the job has not spent its
-// one extra pass, and its ordinary decisions in the window stay within CHIEF_DECISION_CAP. Any other Chief answer is set
-// aside.
+// one extra pass or, for a `B simplify`, its one trim, and its ordinary decisions in the window stay within
+// CHIEF_DECISION_CAP. Any other Chief answer is set aside.
 //
 // Seams: `env` (the marks and HERDR_APP_HOME), `root` (the Claude Code hook's operating root, never the job's shell folder),
 // `git(args)` (git in the checkout, returning stdout), `hc(args)` and
@@ -105,13 +105,15 @@ const HELD_PREFIXES = {
 const CHIEF_PREFIX = 'Chief, under Class-B delegation: ';
 const EXTRA_PASS = 'B extra pass';
 const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+const TRIM = 'B simplify';
+const TRIM_SPENT = "the job's one Chief trim is spent";
 // The fixed checkpoints of audit lines written before decision records, each a header and its exact choices, the
-// `B extra pass` row still the template an extra pass must match; the checkpoint kinds each tab of an ordinary Class-B
-// checkpoint is headed with; and the options only the owner picks, refused to Chief on any tab. Mirror LEGACY_CHECKPOINTS,
+// `B extra pass` and `B simplify` rows still the templates an extra pass and a trim must match; the checkpoint kinds each
+// tab of an ordinary Class-B checkpoint is headed with; and the options only the owner picks, refused to Chief on any tab. Mirror LEGACY_CHECKPOINTS,
 // CHIEF_KINDS and OWNER_ONLY_LABELS in .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same verdict.
 const LEGACY_CHECKPOINTS = {
   [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
-  'B simplify': ['Remove as proposed', 'Park the card'],
+  [TRIM]: ['Remove as proposed', 'Park the card'],
   'B trade-off': ['Option A', 'Option B'],
 };
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
@@ -786,6 +788,7 @@ const isCheckpointPlace = (value) => typeof value === 'string' && /^[\x20-\x7e]{
 const isRationale = (value) => typeof value === 'string' && value.trim() !== '' && [...value].length <= RATIONALE_MAX
   && !CONTROL_CHARACTER.test(value) && redact(value) === value;
 const spendsExtraPass = (decisions) => decisions.some((decision) => decision.header === EXTRA_PASS);
+const spendsTrim = (decisions) => decisions.some((decision) => decision.header === TRIM);
 // How many of `decisions` are ordinary: every one but an extra pass.
 const ordinaryDecisions = (decisions) => decisions.filter((decision) => decision.header !== EXTRA_PASS).length;
 // A question that ends on an approval line, which only the owner answers. Mirrors ENDS_ON_APPROVAL_LINE, built from
@@ -795,8 +798,8 @@ const ENDS_ON_APPROVAL_LINE = /(?:^| )Approval covers card ([1-9]\d*), (https:\/
 // The decision record Chief's answer `record` gives `ask`, `{ decisions, rationale }`, or throws why the ask is Class A and
 // stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice with distinct labels and
 // string descriptions where it has them, its text free of credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
-// `B extra pass` template; no tab offers an OWNER_ONLY_LABELS option or ends on an approval line, the ask carries no version,
-// its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
+// `B extra pass` or `B simplify` template; no tab offers an OWNER_ONLY_LABELS option or ends on an approval line, the ask
+// carries no version, its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
 // its options with any descriptions and the choice; and the answer's rationale. Mirrors `checkpointQuestions` and
 // `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
 function chiefCheckpoint(ask, record) {
@@ -816,9 +819,10 @@ function chiefCheckpoint(ask, record) {
   if (texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
-  const extraPass = questions.length === 1 && questions[0].header === EXTRA_PASS && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[EXTRA_PASS]);
-  if (!extraPass && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
-    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask the extra-pass template alone');
+  const fixed = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header)
+    && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[questions[0].header]);
+  if (!fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
+    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
   }
   if (questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
   // The control-character check leaves each question one line, so its last line is the question itself.
@@ -952,8 +956,8 @@ function windowRecord(text) {
 // queue's write lock: the window must be on, unexpired at `now()` and the record's own, the ask a Class-B checkpoint whose
 // line, as this hook computes it, is within AUDIT_LINE_MAX, every audit line must keep the audit schema, the audit must hold
 // the window's `opened` line and one unwithdrawn `answered` line for the answer with the SHA-256 of `bytes`, equal whole to
-// the line this hook computes, an extra pass must be the job's first, and the job's ordinary decisions in the window within
-// CHIEF_DECISION_CAP.
+// the line this hook computes, an extra pass and a trim must each be the job's first, and the job's ordinary decisions in the
+// window within CHIEF_DECISION_CAP.
 // It then runs `duringTake` and writes `taken.json`. Returns false, taking nothing, where the lock stays busy, and throws why
 // the answer is set aside.
 function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
@@ -990,6 +994,10 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
     if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered' && spendsExtraPass(other.decisions)
         && other.askId !== ask.id && other.repository === ask.repository && other.worktree === ask.worktree && other.card === ask.card
         && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
+    // The trim cap, mirroring `trimSpent` in .agents/herdr/fabraik-queue/queue.mjs: only the line this take matched is left
+    // out, so an earlier answer to this same ask counts.
+    if (spendsTrim(own.decisions) && lines.some((other) => other !== line && other.event === 'answered' && spendsTrim(other.decisions)
+        && other.repository === ask.repository && other.card === ask.card && !withdrawn(other))) throw new Error(TRIM_SPENT);
     // The decision cap, mirroring `requireWithinCap` in .agents/herdr/fabraik-queue/queue.mjs: the job's unwithdrawn lines in
     // the window, its own matched line among them, counted per question, a legacy line as one, an extra pass as none.
     const spent = lines.filter((other) => other.event === 'answered' && other.window === record.window && other.repository === ask.repository

@@ -134,7 +134,7 @@ test("ANTI-REGRESSION: Chief delegation is off until the owner opens a window bo
 // Expectations from card #368's plan, slice 2, its decisions 1 to 7 and its threat boundary, and from card #464's acceptance
 // criteria, its owner decisions and its plan's Eligibility and Record lists: the listed checkpoint kinds and the `B extra pass`
 // template, the Chief answer record and its rationale, the audit lines with their decision record and the frozen messages.
-// `B simplify` and `B trade-off` remain only as legacy audit labels. In process, the relay reads Chief's terminal and processes
+// `B trade-off` remains only as a legacy audit label. In process, the relay reads Chief's terminal and processes
 // through its `readTerminal` and `readProcess` seams and the hook runs on a fake clock; the CLI cases read Linux /proc.
 
 const QUEUE_BUSY = 'the queue is busy: another refresh or Clear held its write lock for 2 s';
@@ -149,7 +149,7 @@ const chiefQuestion = (header, labels, question = `${header}: which way does the
   question, header, multiSelect: false, options: labels.map((label) => ({ label, description: `The job goes with ${label}` })),
 });
 const EXTRA_PASS = chiefQuestion('B extra pass', ['Run one more pass', 'Park the card']);
-// The legacy checkpoints, whose audit lines the digest still reads.
+// The trim template, and the trade-off Chief no longer answers; the digest reads legacy audit lines of both.
 const SIMPLIFY = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
 const TRADE_OFF = chiefQuestion('B trade-off', ['Option A', 'Option B']);
 // An ordinary checkpoint of a listed kind.
