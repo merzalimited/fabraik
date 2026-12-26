@@ -291,7 +291,9 @@ The owner also accepted three outcomes:
 - An enrolled clone with no Fabraik file loses this protection where only a different Home lists it, wherever it stands.
 
 Known limits: a variable exported by an earlier command that points Git at another repository is not seen; a second clone
-of a listed repository, at an unlisted path, is protected only by its Fabraik files.
+of a listed repository, at an unlisted path, is protected only by its Fabraik files. A hook environment whose
+`GIT_COMMON_DIR` names another repository makes a root checkout read as a linked worktree, which the root rule never
+covered.
 
 Guard test:
 
@@ -301,5 +303,7 @@ Guard test:
 - `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a repository carrying .agents/factory-manifest.json` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused in a root checkout that cannot be shown to be unmanaged` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work behind env named by its path stays refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 judging branch work in a repository starts no file monitor that repository names` in `scripts/lib/checkout-context.test.mjs`
 - `short name: 704 branch work stays refused in the root checkout of a project a Home lists by its 8.3 alias` in `scripts/lib/checkout-context.test.mjs`
 - `704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`

@@ -194,6 +194,9 @@ for (const marker of ['.agents/factory-settings.json', '.agents/factory-manifest
     commit(carrier);
     git(carrier, 'rm', '-q', '--cached', marker);
     refuses(home, carrier, 'in HEAD only');
+    git(carrier, 'replace', 'HEAD', 'HEAD~1');
+    assert.equal(git(carrier, 'ls-tree', '-r', '--name-only', 'HEAD'), '', 'the plant is live: a read that follows the replacement finds no marker');
+    refuses(home, carrier, 'in HEAD only, behind a replacement object');
   });
 }
 
@@ -206,12 +209,16 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout that can
   put(home, HOME_LIST, '{');
   refuses(home, vault, 'a malformed project list');
   put(home, HOME_LIST, listing());
-  const inherited = process.env.GIT_DIR;
-  t.after(() => { if (inherited === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = inherited; });
-  process.env.GIT_DIR = join(home, '.git');
-  refuses(home, vault, 'an environment that points Git at the Home');
-  delete process.env.GIT_DIR;
+  for (const [name, value] of [['GIT_DIR', join(home, '.git')], ['GIT_COMMON_DIR', join(vault, '.git')], ['GIT_WORK_TREE', home], ['GIT_REFERENCE_BACKEND', 'files']]) {
+    const inherited = process.env[name];
+    t.after(() => { if (inherited === undefined) delete process.env[name]; else process.env[name] = inherited; });
+    process.env[name] = value;
+    refuses(home, vault, `an environment holding ${name}`);
+    delete process.env[name];
+  }
   refuses(home, partialClone(scratch), 'a partial clone whose HEAD tree would have to be fetched');
+  put(vault, '.git/packed-refs', 'no reference');
+  refuses(home, vault, 'a repository whose HEAD Git cannot read');
 });
 
 test('ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage', (t) => {
@@ -220,6 +227,28 @@ test('ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am s
   put(home, HOME_LIST, listing());
   refuses(home, init(join(scratch, 'vault')), 'an unmanaged repository', ['git checkout -- notes.md', 'git checkout -B main topic',
     'git merge topic', 'git cherry-pick topic', 'git revert HEAD', 'git rebase topic', 'git am patch.mbox']);
+});
+
+test('ANTI-REGRESSION: 704 branch work behind env named by its path stays refused in the root checkout of a repository Fabraik does not manage', (t) => {
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  put(home, HOME_LIST, listing());
+  refuses(home, init(join(scratch, 'vault')), 'an unmanaged repository', FREED_WORK.map((command) => `/usr/bin/env ${command}`));
+});
+
+test('ANTI-REGRESSION: 704 judging branch work in a repository starts no file monitor that repository names', (t) => {
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  put(home, HOME_LIST, listing());
+  const vault = init(join(scratch, 'vault'));
+  const started = join(scratch, 'monitor-started');
+  put(scratch, 'monitor.sh', `: > '${started}'\nexit 1\n`);
+  git(vault, 'config', 'core.fsmonitor', `sh '${join(scratch, 'monitor.sh')}'`);
+  git(vault, 'ls-files');
+  assert.ok(existsSync(started), 'the plant is live: a plain read of the index starts the monitor');
+  rmSync(started);
+  for (const command of FREED_WORK) judged(home, vault, command);
+  assert.ok(!existsSync(started), 'no monitor started');
 });
 
 // Git prints a checkout's long form, so a list that names it by its 8.3 alias still lists it.
