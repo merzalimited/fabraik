@@ -2688,6 +2688,42 @@ test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner'
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour: card #700 claim C3. A Herdr job, under either mark, readies and merges a saved write-up and published
+// body carrying the same whole review findings record, and refuses, before any status read, a damaged published record
+// and a published body without the saved body's record. Oracle: the plan's literal record and messages.
+test('ANTI-REGRESSION: a Herdr job publishes no damaged or mismatched review findings record', (t) => {
+  const recorded = edit(CLEAR, `${REVIEW_LINE}\n`, [REVIEW_LINE, '', '<details>', '', '<summary>Review findings</summary>', '',
+    '```json fabraik-review-findings', '{"format":1,"findings":[]}', '```', '', '</details>', ''].join('\n'));
+  const cwd = sessionDirectory({ 'body.md': recorded }, (remove) => t.after(remove));
+  const statusRead = /^gh api repos\/acme\/widgets\/commits\/[0-9a-f]{40}\/status\?per_page=100$/;
+  const published = 'the published body of pull request #12';
+  // Each row: its label, the published body and the refusal, empty where the job publishes.
+  const rows = /** @type {[string, string, string][]} */ ([
+    ['matching records', recorded, ''],
+    ['a damaged published record', edit(recorded, '"findings":[]}', '"findings":[] }'),
+      `${PRE_APPROVED}publishes nothing: ${published} has a damaged review findings record: it is not in the form the renderer writes. Render it again with node scripts/job-evidence.mjs and copy the whole block`],
+    ['a published body without the record', CLEAR,
+      `${PRE_APPROVED}publishes nothing: the saved write-up and ${published} carry different review findings records: publish the saved write-up again`],
+  ]);
+  const commands = /** @type {[string, PreApprovedFixture][]} */ ([
+    [READY, { pinnedPull: { ...PINNED_PULL, isDraft: true } }],
+    [PINNED_MERGE, { pinnedPull: PINNED_PULL }],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [mark, options] of HERDR_MARKS) {
+    for (const [label, pullBody, refusal] of rows) {
+      for (const [command, fixture] of commands) {
+        const { reason, calls } = pinnedDelivery(command, { ...fixture, cwd, pullBody }, options);
+        const row = `${mark}, ${label}: ${command}`;
+        actual[row] = refusal === '' ? { reason } : { reason, statusRead: calls.some((call) => statusRead.test(call)) };
+        expected[row] = refusal === '' ? { reason: '' } : { reason: refusal, statusRead: false };
+      }
+    }
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour: card #522, claim C1. A Herdr job, under either mark, merges bodies that defer nothing and disclose a
 // Failed or Untested line only where each carries one plain settled Review line and the owner's acceptance at HEAD, the
 // status `fabraik/owner-deferral` reading `Owner accepted disclosed testing gaps at review <fingerprint>` and naming

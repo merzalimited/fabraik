@@ -3873,7 +3873,9 @@ test('ANTI-REGRESSION: approve-deferral for testing gaps refuses an unclosed com
 // an incomplete open pull request connection each exit 1 with one refusal and write nothing. `--review` is always the
 // published body's fingerprint, computed here by hand over its Review suffix, which discloses nothing. Oracle: the
 // plan's fixed sentences, today's head and receipt texts of publishCheck, and the `owner-queue: ` refusal prefix of
-// scripts/owner-queue.mjs; the record's form is merge-on-evidence.md's Pending evidence block.
+// scripts/owner-queue.mjs; the record's form is merge-on-evidence.md's Pending evidence block. new behaviour: card #700
+// claim C3, a deferral whose review findings record is whole in both bodies is written, and one damaged in both by one
+// space writes nothing; oracle: the plan's literal record and message.
 test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval readiness fails on the saved write-up, the published body or the pull request's delivery state", async (t) => {
   const { HEAD, PULL_URL, run } = deferralHarness(t);
   const STALE = 'e'.repeat(40);
@@ -3883,6 +3885,11 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
   const OTHER_SECTION = reviewSection('The retry message names no cause; deferred to #215.');
   const PROSE_SECTION = reviewSection('The retry message names no cause; deferred to #214.', '\nThe retry note sits outside the block.\n');
   const UNCLOSED_SECTION = SECTION.replace('\n</details>', '');
+  // A Review section in the renderer's layout, its review findings record holding `json`.
+  const recordSection = (json) => ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>', '', '<summary>Review findings</summary>', '',
+    '```json fabraik-review-findings', json, '```', '', '- F1 The retry message names no cause; deferred to #214.', '', '</details>', ''].join('\n');
+  const RECORDED_SECTION = recordSection('{"format":1,"findings":[{"id":"F1","disposition":"deferred","followUp":214}]}');
+  const DAMAGED_SECTION = recordSection('{"format":1,"findings":[ {"id":"F1","disposition":"deferred","followUp":214}]}');
   // The SHA-256 of `## Review` and `section` through its last non-empty line, each line followed by a line feed.
   const fingerprintOf = (section) => createHash('sha256').update(`## Review\n${section.replace(/\n+$/, '')}\n`).digest('hex');
   /** @param {{ section?: string, receipt?: boolean, reviewed?: string, passed?: string, untested?: string, record?: string[] }} [fields] */
@@ -3938,6 +3945,10 @@ test("ANTI-REGRESSION: approve-deferral writes nothing where the shared approval
     // Card #541 review repair pass 3: a pull request whose URL host no URL parser accepts, given as `--pull` too.
     { row: 'a pull request whose URL host no URL parser accepts', args: [...approve().slice(0, -1), `--pull=${UNPARSED_HOST_URL}`],
       fixture: { body: bodyOf(), delivery: { url: UNPARSED_HOST_URL } }, code: 1, writes: 0, errors: ['owner-queue: the pull request of job/7 is malformed'] },
+    { row: 'both bodies carrying a whole review findings record', args: approve(RECORDED_SECTION), fixture: { body: bodyOf({ section: RECORDED_SECTION }) },
+      code: 0, writes: 1, errors: [] },
+    { row: 'both bodies carrying a review findings record damaged by one space', args: approve(DAMAGED_SECTION), fixture: { body: bodyOf({ section: DAMAGED_SECTION }) },
+      code: 1, writes: 0, errors: ['owner-queue: the saved write-up has a damaged review findings record: it is not in the form the renderer writes. Render it again with node scripts/job-evidence.mjs and copy the whole block'] },
   ];
   const actual = {};
   const expected = {};
