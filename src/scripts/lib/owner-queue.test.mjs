@@ -5169,7 +5169,7 @@ const CARD_FAILURE = 'gh: HTTP 504 Gateway Timeout on the card read';
 // status history of MERGED_HEAD, EARLIER_HEAD and OLDER_HEAD, `statuses` holding a head's history newest first, and the
 // pull request's force pushes `pushes`, with earlier pages where `hasPreviousPage`. `fail` names the read that fails:
 // `pull`, `card` and `statusHistory` throw, and `history`, the label history's, and `pushes` answer text that is
-// not JSON.
+// not JSON. A second read of one head's status history throws too.
 /** @param {{ nodes?: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string,
  *   statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
 function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, pushes = [], hasPreviousPage = false }) {
@@ -5190,7 +5190,7 @@ function reportExec({ nodes, comments, labels, events = [], fail, statuses = {},
     }
     const listed = [MERGED_HEAD, EARLIER_HEAD, OLDER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/statuses?per_page=100`);
     if (listed !== undefined) {
-      if (fail === 'statusHistory') throw new Error('gh: HTTP 502 Bad Gateway on the status history read');
+      if (fail === 'statusHistory' || calls.filter((made) => made.join(' ') === call).length > 1) throw new Error('gh: HTTP 502 Bad Gateway on the status history read');
       return JSON.stringify(statuses[listed] ?? []);
     }
     if (query.includes('HeadRefForcePushedEvent')) {
@@ -5476,6 +5476,10 @@ test('ANTI-REGRESSION: a merge report is unread where an owner approval could co
     ['an earlier approval with an Actions run URL', DEFERRED_BODY,
       atEarlierHead(approvalEntry(ONE_DEFERRED, { target_url: 'https://github.com/example/project/actions/runs/123' })),
       lasting(`${statusOf(EARLIER_HEAD)} has a malformed URL`)],
+    ['a merged-head status only the force pushes show', DEFERRED_BODY, { pushes: [forcePush(MERGED_HEAD), forcePush(EARLIER_HEAD, null)] },
+      retried(unreadHistory(MERGED_HEAD))],
+    ['an earlier status only the older of two force pushes shows', DEFERRED_BODY,
+      { pushes: [forcePush(EARLIER_HEAD), forcePush(OLDER_HEAD, null), forcePush(EARLIER_HEAD, null)] }, retried(unreadHistory(EARLIER_HEAD))],
   ];
   const observed = [];
   for (const [row, body, given] of rows) {
@@ -5502,6 +5506,8 @@ test('ANTI-REGRESSION: a merge report still disagrees where no owner approval co
     ['replaced approvals that never covered this review', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: '2026-11-14T11:30:00Z' }),
       approvalEntry(`Owner approved 1 deferred finding at review ${'0'.repeat(64)}`))],
     ['an earlier head that never held an approval', DEFERRED_BODY, { pushes: [forcePush(EARLIER_HEAD, null)] }],
+    ['an earlier head two force pushes name', DEFERRED_BODY,
+      { pushes: [forcePush(EARLIER_HEAD, null), forcePush(OLDER_HEAD, null), forcePush(EARLIER_HEAD, null)] }],
   ];
   // Checks no approval lifts, so no status is read: unsettled counts and a blank Failed: line.
   /** @type {[string, string, Partial<ReportOptions>][]} */
