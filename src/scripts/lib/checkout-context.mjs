@@ -36,16 +36,6 @@ const present = (path) => {
   }
 };
 const sameDirectory = (path, other) => sameFolder(longRealpath(path), longRealpath(other), process.platform);
-// `path` resolved, or null where nothing stands there, a link to a missing folder included.
-const resolvedIfPresent = (path) => {
-  try {
-    return longRealpath(path);
-  } catch (error) {
-    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
-    return null;
-  }
-};
 
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
@@ -97,10 +87,7 @@ function isManaged(dir, operatingRoot) {
   if (lists.length === 0) throw new Error(`${ownRoot} is no Home and is in no Home's projects folder, so no project list says whether a Home enrolls it`);
   // Another folder can open the same Git directory, so the folder's path alone does not tell; a listed folder that holds
   // no `.git` is no clone.
-  return lists.flat().some((entry) => {
-    const clone = resolvedIfPresent(entry.path);
-    return clone !== null && present(join(clone, '.git')) && sameDirectory(commonDir(clone), targetCommonDir);
-  });
+  return lists.flat().some(({ path }) => present(join(path, '.git')) && sameDirectory(commonDir(path), targetCommonDir));
 }
 
 // Returns { checkout } for blockReason, carrying the platform whose path rules the walk resolves
