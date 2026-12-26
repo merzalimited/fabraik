@@ -264,3 +264,42 @@ Guard test:
 - `on macOS Herdr delivery admits a version-named Claude Code job only with Claude Code's status and first argument in its worktree` in `scripts/lib/coordinator-delivery.test.mjs`
 - `ANTI-REGRESSION: on macOS a version-named Claude Code Coordinator cannot resume a retained job` in `scripts/lib/coordinator-start.test.mjs`
 - `ANTI-REGRESSION: on macOS a version-named Claude Code Coordinator cannot remove a predecessor's note forwarder` in `scripts/lib/coordinator-forward.test.mjs`
+
+## L77
+
+PR / Card: #704
+
+`git commit`, `git branch` and `git switch` pass in the root checkout of a repository Fabraik does not manage. A repository
+is managed when it is the hook's own; when it holds `.agents/factory-settings.json` or `.agents/factory-manifest.json` on
+disk, in the index or in `HEAD`; or when a project list of the hook's own names its clone, coordinated or not. The hook's
+own lists are those of its main checkout and of the Home whose `projects/` folder holds that checkout. The guard looks at
+nothing above the target repository, so an unlisted repository with no Fabraik file is unmanaged in a Home's `projects/`
+folder too. The refusal stands, with its cause on stderr, where any of this cannot be read without a fetch, where the
+hook's environment points Git at another repository, and where the hook finds no list of its own. It also stands,
+with its cause, where the repository's own `.agents` is a link or a Windows junction, which the guard does not follow.
+Checkout, merge, cherry-pick, revert, rebase and am stay refused in every root checkout. Every other git guard refusal, and
+a home's Codex job's containment in its bound worktree, is unchanged.
+
+The owner allowed every form of the three commands, those that rewrite history or discard changes included, such as
+`commit --amend`, `branch -f`, `switch -C` and `switch --discard-changes`. The accepted risk is that an agent rewrites local
+history or loses unsaved edits in an unmanaged repository.
+
+The owner also accepted three outcomes:
+
+- A hook with no Home frees nothing, because an enrolled clone carries no Fabraik file.
+- A command with a variable assignment or `env` before `git` stays refused.
+- An enrolled clone with no Fabraik file loses this protection where only a different Home lists it, wherever it stands.
+
+Known limits: a variable exported by an earlier command that points Git at another repository is not seen; a second clone
+of a listed repository, at an unlisted path, is protected only by its Fabraik files.
+
+Guard test:
+
+- `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of the hook's own repository` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of every project a Home lists` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a repository carrying .agents/factory-settings.json` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a repository carrying .agents/factory-manifest.json` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in a root checkout that cannot be shown to be unmanaged` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
+- `short name: 704 branch work stays refused in the root checkout of a project a Home lists by its 8.3 alias` in `scripts/lib/checkout-context.test.mjs`
+- `704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`

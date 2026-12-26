@@ -50,7 +50,7 @@ process.stdin.on("end", () => {
   if (missing) deny(`Blocked: ${missing}, so the Fabraik git guard cannot read this call.`);
   const cmd = payload.toolCall.args.CommandLine;
   const cwd = resolve(payload.cwd, payload.toolCall.args.Cwd ?? ".");
-  const { checkout, unresolved } = checkoutContext(cwd);
+  const { checkout, unresolved } = checkoutContext(cwd, ROOT);
   if (unresolved) {
     console.error(`antigravity-guard: ${unresolved.slice(0, 400)}; the integration-checkout rule is NOT applied to this call.`);
   }
