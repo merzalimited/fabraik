@@ -166,10 +166,14 @@ const NOTE_MISSING = "Request changes needs a note";
 const NO_NOTE_LINE = "No question of this job waits for a note. Write it in the job's tab.";
 const RELEASE_AT_BOARD = "Release Show me first on the Board";
 const RELEASE_OLD_READER = "This project's queue reader predates releasing from Decisions. Use Show me first on the Board.";
-// Why a deliver menu offers no yes: the decision card it shows is of another version than the one its job
-// asked about, or the job could not read that version.
-const MENU_OTHER_VERSION = "The decision card shown is not the version the job asked about";
+// What a review question says of the version its job asked about: why its saved decision card is not drawn, that a card
+// drawn under it cannot be matched to it as the job recorded none, and what the Proof Viewer says where no card is drawn.
+const MENU_OTHER_VERSION = "The saved decision card is not the version the job asked about";
 const MENU_VERSION_UNREAD = "The job could not read the version it asked about";
+const MENU_VERSION_MALFORMED = "its recorded version is malformed";
+const MENU_UNNAMED_VERSION = "The saved decision card does not name its version";
+const MENU_NO_VERSION = "The job recorded no version with this question";
+const MENU_NO_PROOF = "No proof is shown for the version the job asked about";
 // The inbox's control beside a deliver menu that offers no yes, or a marker question whose card is not shown or lacks
 // proof: Decisions reads the card's current version.
 const READ_IN_DECISIONS = "Read it in Decisions";
@@ -506,7 +510,7 @@ const asksJob = (item, label) => item.category === "menu" && !isCoordinatorMenu(
 // A Claude job's deliver question needs a matching delivery version before the yes is offered.
 const isDeliver = (item) => asksJob(item, DELIVER_APPROVE) && !isHeldMenu(item);
 // A job's marker question, held or not, which waits for its card's show-me-first marker to be removed, shows its merge as
-// a deliver question does.
+// a deliver question does, each only where `versionFault` finds no fault.
 const isMarkerQuestion = (item) => asksJob(item, MARKER_REMOVED);
 const showsMerge = (item) => isDeliver(item) || isMarkerQuestion(item);
 // A menu with one single-select question is answered by one press on a choice; any other is answered by one send.
@@ -543,19 +547,37 @@ const monoSpan = (text) => div().font_family(monoFace()).child(text);
 // as the string the job's mark holds.
 const mergeOf = (items, menu) => (isCoordinatorMenu(menu) || menu.repository === undefined ? undefined
   : items.find((found) => found.category === "merge" && found.repository === menu.repository && found.card === Number(menu.card)));
-// Whether a menu's job asked about the version `merge` shows: its head and its saved files' identities.
-const askedAbout = (merge, menu) => merge !== undefined && menu.version !== undefined
+// The shapes of a version's head and identity, as the queue's `proof` and `show-first` take them.
+const VERSION_HEAD = /^[0-9a-f]{40}$/;
+const VERSION_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
+// Whether `value` names one version by a head and an identity of those shapes.
+const isVersion = (value) => isText(value?.head) && VERSION_HEAD.test(value.head)
+  && isText(value.identity) && VERSION_IDENTITY.test(value.identity);
+// Whether `merge` carries the proof of one version, its head and its saved files' identity.
+const isComplete = (merge) => merge?.missing === undefined && isVersion(merge);
+// Whether a menu's job asked about the version `merge` shows: its head and its saved files' identities, both well formed.
+const askedAbout = (merge, menu) => isComplete(merge) && isVersion(menu.version)
   && merge.head === menu.version.head && merge.identity === menu.version.identity;
+// Why the version a menu's job asked about cannot be used, or undefined where it can or none was recorded. The panel reads
+// the saved queue without its reader's decoder, so it judges a saved version itself.
+const versionCause = (menu) => {
+  if (menu.versionUnread !== undefined) return isText(menu.versionUnread) ? menu.versionUnread : MENU_VERSION_MALFORMED;
+  return menu.version === undefined || isVersion(menu.version) ? undefined : MENU_VERSION_MALFORMED;
+};
+// Why `merge` may not be drawn under the question `menu`, or undefined where it may. A merge missing its proof draws only
+// the line saying so, which shows no version.
+const versionFault = (merge, menu) => {
+  if (merge?.missing) return undefined;
+  const cause = versionCause(menu);
+  if (cause !== undefined) return `${MENU_VERSION_UNREAD}: ${cause}`;
+  if (menu.version === undefined || merge === undefined) return undefined;
+  if (!isComplete(merge)) return MENU_UNNAMED_VERSION;
+  return askedAbout(merge, menu) ? undefined : MENU_OTHER_VERSION;
+};
 // Whether `item` is a question of a job about its card's merge: its marker, deliver or approval question.
 const asksAboutMerge = (item) => showsMerge(item) || APPROVAL_CHOICES.some((label) => asksJob(item, label));
 // Whether `item` is such a question, open here, which stands for that merge.
 const standsForMerge = (item) => item.answerable === true && asksAboutMerge(item);
-// The shapes of a version's head and identity, as the queue's `proof` and `show-first` take them.
-const VERSION_HEAD = /^[0-9a-f]{40}$/;
-const VERSION_IDENTITY = /^[0-9a-f]{40}(?:,[0-9a-f]{40})*$/;
-// Whether `merge` carries the proof of one version, its head and its saved files' identity.
-const isComplete = (merge) => merge?.missing === undefined && isText(merge?.head) && VERSION_HEAD.test(merge.head)
-  && isText(merge.identity) && VERSION_IDENTITY.test(merge.identity);
 // Names the version of the proof `merge` shows: a change of it starts the Proof Viewer again. A version the merge does not
 // carry whole has one name, since a malformed head or identity may not be made text.
 const proofVersion = (merge) => (isComplete(merge) ? `${merge.head} ${merge.identity}` : "unnamed");
@@ -2338,7 +2360,8 @@ export default class Queue extends View {
     if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
   }
 
-  // A second request during a read runs after it, to observe a change the first request might have missed.
+  // A second request during a read runs after it, to observe a change the first request might have missed. A review
+  // question the read finds then reads the queue once by itself, unless the loaded queue holds the version it asked about.
   readAsks(cx, inbox = inboxAgents(), reports = menuTerminalReports()) {
     if (this.menusReading) {
       this.menusAgain = true;
@@ -2347,21 +2370,31 @@ export default class Queue extends View {
     this.menusReading = true;
     this.menusReadKey = menuReadKey(inbox, reports);
     const began = Date.now();
+    // Whether a review question starts a read: not one whose exact version the loaded queue already holds.
+    const needsRead = (item) => showsMerge(item) && item.answerable === true && !this.answeredAsk(item)
+      && !this.askReads.has(item.askId) && !askedAbout(mergeOf(this.cachedItems(), item), item);
     cx.spawn(async (cx) => {
       const { failure, stdout } = await this.run("menus", JSON.stringify(reports));
       const read = failure === null ? readMenusOutput(stdout) : { failure };
+      // Each reads as `reading` from before it is published until the load ends, so no other card shows under it.
+      const marked = new Set((this.closed ? [] : read.menus?.items ?? []).filter(needsRead).map((item) => item.askId));
+      for (const askId of marked) this.askReads.set(askId, { read: Infinity, at: Infinity });
       this.menusFailure = read.failure ?? null;
       this.menus = read.menus ?? null;
       this.syncItems(this.menus?.items ?? [], this.menus?.problems.length === 0, began);
-      if (!this.closed) {
-        const unread = (this.menus?.items ?? []).filter((item) => showsMerge(item) && item.answerable === true && !this.answeredAsk(item) && !this.askReads.has(item.askId));
-        if (unread.length > 0) this.readFor(cx, unread);
-      }
       this.menusReading = false;
       if (this.menusAgain) {
         this.menusAgain = false;
         this.readAsks(cx);
       }
+      cx.notify();
+      // The load is awaited only after the menus are published, so no ordinary question waits for it.
+      if (marked.size === 0) return;
+      await this.loading;
+      if (this.closed) return;
+      for (const askId of marked) this.askReads.delete(askId);
+      const unread = (this.menus?.items ?? []).filter((item) => marked.has(item.askId) && needsRead(item));
+      if (unread.length > 0) this.readFor(cx, unread);
       cx.notify();
     });
   }
@@ -2387,9 +2420,12 @@ export default class Queue extends View {
     return this.refreshing ? "reading" : "failed";
   }
 
-  // The merge a waiting menu shows, none until the read for it is drawn.
+  // The merge that may be drawn under a waiting menu: none until the read for it is drawn, nor where `versionFault` finds
+  // one. Code that needs the merge for anything but drawing takes `mergeOf`.
   savedMerge(item) {
-    return this.reviewRead(item) === "read" ? mergeOf(this.cachedItems(), item) : undefined;
+    if (this.reviewRead(item) !== "read") return undefined;
+    const merge = mergeOf(this.cachedItems(), item);
+    return versionFault(merge, item) === undefined ? merge : undefined;
   }
 
   // Starts each watch, then reads, so no change is lost between them: the waiting menus at start-up and at each batch of
@@ -4078,10 +4114,10 @@ export default class Queue extends View {
   }
 
   // A waiting menu's open card: a deliver or marker question shows the decision card and screenshots of the merge item of
-  // its own repository and card, exactly as that item shows them, once the read for it is drawn, that it is reading while
-  // that read runs, or why it shows none; a permission prompt its tool and command, and where the call is not shown whole
-  // a line saying so; a plan as Markdown; a single question's text with its options' descriptions (a menu with several
-  // questions draws them with its answers).
+  // its own repository and card, exactly as that item shows them, once the read for it is drawn and where `versionFault`
+  // finds none, that it is reading while that read runs, or why it shows none; a permission prompt its tool and command,
+  // and where the call is not shown whole a line saying so; a plan as Markdown; a single question's text with its options'
+  // descriptions (a menu with several questions draws them with its answers).
   menuDetail(item, t, fromSheet = false) {
     if (showsMerge(item)) {
       const state = this.reviewRead(item);
@@ -4098,6 +4134,8 @@ export default class Queue extends View {
       if (item.repository === undefined) return [mutedLine(t, `${none}: its project could not be read: ${item.repositoryUnread}`)];
       const merge = this.savedMerge(item);
       if (merge) return this.itemDetail(merge, t, fromSheet);
+      const fault = versionFault(mergeOf(this.cachedItems(), item), item);
+      if (fault !== undefined) return [mutedLine(t, fault)];
       const cache = this.state.kind === "read" ? this.state.cache : undefined;
       const board = Array.isArray(cache?.boards) ? cache.boards.find((found) => found?.repository === item.repository) : undefined;
       // A raw failure line is left out, since the line before it already gives the cause.
@@ -4156,15 +4194,16 @@ export default class Queue extends View {
     ];
   }
 
-  // A waiting menu's controls. A deliver menu whose job did not ask about the version of the decision card it shows offers
-  // no yes, as while its card is not read: one question offers its other choices and several offer no answer control, with
-  // the line saying why the version differs and `readInDecisions`'s controls; a marker question whose card is not shown, or
-  // lacks proof, adds those controls to its own. Otherwise one single-select question: each choice is a button,
-  // the approving one solid, beside the answer box, and in the inbox a question's choices are option tiles instead; several
-  // questions or a multi-select: a group of toggles and a box for each question and one Send answers. Where it was sent or
-  // could not be delivered, the line saying so, with Dismiss; an undelivered answer on a question that still waits keeps the line
-  // above the same controls and no Dismiss. In Decisions a marker question asked alone, its merge saved, has its merge's
-  // release footer instead, and one asked with others adds Put aside. An approving choice the queue cannot record is drawn off, is never the solid or
+  // A waiting menu's controls. A deliver menu whose job did not ask about the version of a decision card drawn for it
+  // offers no yes, as while its card is not read or `versionFault` draws none: one question offers its other choices and
+  // several offer no answer control, with `readInDecisions`'s controls and, where a complete card is drawn, the line saying
+  // the job recorded no version; a marker question whose card is not shown, or lacks proof, adds those controls to its
+  // own. Otherwise one single-select question: each choice is a button, the approving one solid, beside the answer box,
+  // and in the inbox a question's choices are option tiles instead; several questions or a multi-select: a group of
+  // toggles and a box for each question and one Send answers. Where it was sent or could not be delivered, the line saying
+  // so, with Dismiss; an undelivered answer on a question that still waits keeps the line above the same controls and no
+  // Dismiss. In Decisions a marker question asked alone, its merge saved, has its merge's release footer instead, and one
+  // asked with others adds Put aside. An approving choice the queue cannot record is drawn off, is never the solid or
   // preferred one and promotes no other, and its cause is the first line.
   menuResponses(item, t, local, fromSheet) {
     const session = menuSession(item);
@@ -4198,9 +4237,9 @@ export default class Queue extends View {
     if (isDeliver(item)) {
       const merge = this.savedMerge(item);
       if (!askedAbout(merge, item)) {
-        const why = item.versionUnread !== undefined ? `${MENU_VERSION_UNREAD}: ${item.versionUnread}` : merge ? MENU_OTHER_VERSION : undefined;
+        // A complete card drawn here is an unversioned question's; a fault's line stands in the card's place.
         return {
-          lines: [...refusals, ...(why === undefined ? [] : [["version", mutedLine(t, why)]])],
+          lines: [...refusals, ...(isComplete(merge) ? [["version", mutedLine(t, MENU_NO_VERSION)]] : [])],
           buttons: [
             ...(isSimple(item) ? form[0].options.flatMap((option, index) => (option.label === DELIVER_APPROVE ? [] : [choice(option, index)])) : []),
             ...this.readInDecisions(t, item),
@@ -4219,7 +4258,7 @@ export default class Queue extends View {
         lines: [...refusals, ...form.map((q, index) => [`question:${index}`, this.menuGroup(t, item, q, menuDraftKey(item, index), fromSheet)]),
           ...(asideToo ? [["release", mutedLine(t, RELEASE_AT_BOARD)]] : [])],
         buttons: [send.when(isCoordinatorMenu(item) || isHeldMenu(item), (el) => el.accessibility_label(`${MENU_SEND_ALL} for ${recipient}`)), ...reading,
-          ...(asideToo ? [this.asideButton(t, item, this.fenceOf(item, shown))] : [])],
+          ...(asideToo ? [this.asideButton(t, item, this.fenceOf(item, mergeOf(this.cachedItems(), item)))] : [])],
       };
     }
     const label = `Other answer for ${recipient}`;
@@ -4284,10 +4323,14 @@ export default class Queue extends View {
     const line = (text) => mutedLine(t, text).text_size(11);
     if (!isComplete(merge)) return line(`Release needs the saved proof of this version: ${merge.missing?.fact ?? "the saved queue does not name it"}`);
     if (!isText(merge.decisionCard) || merge.decisionCard.trim() === "") return line("Release needs the saved proof of this version: its decision card is empty");
-    if (item.versionUnread !== undefined) return line(`The version this question asks about was not read: ${item.versionUnread}`);
-    if (item.category === "menu" && item.version !== undefined && !askedAbout(merge, item)) {
-      return item.version.head === merge.head ? line(MENU_OTHER_VERSION)
-        : commitLine(t, [["The proof shown is commit ", merge.head], [" The job asked about ", item.version.head]]);
+    // An In review merge's own `version` is its card's, so only a question's is judged.
+    if (item.category === "menu") {
+      const cause = versionCause(item);
+      if (cause !== undefined) return line(`The version this question asks about was not read: ${cause}`);
+      if (item.version !== undefined && !askedAbout(merge, item)) {
+        return item.version.head === merge.head ? line(MENU_OTHER_VERSION)
+          : commitLine(t, [["The saved proof is commit ", merge.head], [" The job asked about ", item.version.head]]);
+      }
     }
     const board = this.boardOf(merge.repository);
     if (board === undefined) return line(NO_BOARD);
@@ -4539,7 +4582,10 @@ export default class Queue extends View {
   proofContent(t, item, merge) {
     const { tab } = /** @type {Proof} */ (this.proof);
     const subject = PROOF_TABS.get(tab)?.subject;
-    if (merge === undefined) return [["unread", mutedLine(t, "This card has no saved proof")]];
+    if (merge === undefined) {
+      const faulted = (showsMerge(item) || standsForMerge(item)) && versionFault(mergeOf(this.cachedItems(), item), item) !== undefined;
+      return [["unread", mutedLine(t, faulted ? MENU_NO_PROOF : "This card has no saved proof")]];
+    }
     if (merge.missing) return [["unread", problemLine(t, `${subject} not read: ${merge.missing.fact}`)]];
     if (tab === "shots") return this.proofShots(t, item, merge);
     if (tab === "pairs") return this.proofPairs(t, item, merge);
