@@ -6674,8 +6674,10 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   // `changeOrigin` names the moment the repository's origin changes, once: `delivery`, card 23's first card read after its
   // checkpoint is published; `branch-delete`, its successful branch deletion; `signal`, its first signal, which its process
   // survives; `hook-delivery`, its card read after the webhook relist; `container-stop`, the first successful `docker stop`
-  // of any card. `failed-read` instead fails the first origin read
-  // after that last card read, and no other; `failed-proof-read` fails the first after the `delivery` read, and no other.
+  // of any card; `temporary-removal`, Git's removal of its temporary worktree; `branch-proof`, its proof's first branch read
+  // after Git removed its worktree, which follows that proof's own origin read; `outer-use`, the first in-use check of the
+  // Codex outer folder `orphan`. `failed-read` instead fails the first origin read after the `hook-delivery` read, and no
+  // other; `failed-proof-read` fails the first after the `delivery` read, and no other.
   // `changeProofOnStop` changes card 23's checkpoint once a `docker stop` has succeeded, and
   // `changeProofOnTemporaryRemoval` once Git has removed its temporary worktree. `replaceNeighbourOnStop` replaces card 24's
   // folder once a `docker stop` has succeeded; the new one keeps the `.git` file, so Git's worktree list stays the same.
@@ -6845,6 +6847,9 @@ process.exitCode = await main(${JSON.stringify(args)}, {
     const result = runCommand(command, args, environment);
     const dockerStopped = command === 'docker' && args[2] === 'stop' && result.status === 0;
     if (dockerStopped) changeOriginAt('container-stop');
+    if (gitEffect && gitArgs[1] === 'remove' && gitArgs.at(-1) === ${JSON.stringify(temporary)} && result.status === 0) changeOriginAt('temporary-removal');
+    if (command === 'git' && gitArgs.join(' ') === 'rev-parse --verify refs/heads/job/23' && !fs.existsSync(${JSON.stringify(f.worktree)})) changeOriginAt('branch-proof');
+    if (command === 'lsof' && args.at(-1) === ${JSON.stringify(join(dirname(dirname(f.worktree)), 'orphan'))}) changeOriginAt('outer-use');
     if (${replaceNeighbourOnStop} && dockerStopped) {
       replaceNeighbour();
     }
@@ -7541,6 +7546,7 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
   const cardLines = (result, card) => result.stdout.split('\n').filter((line) => line.startsWith(`sweep #${card} `));
   const temporaryEntry = (f) => join(f.root, 'tmp', 'workflow-23-notes.Ab');
   const containerSteps = (f) => f.dockerCalls().filter((call) => / (?:stop|rm) /.test(call)).map((call) => call.replace('--host unix:///fixture/proof.sock ', ''));
+  const originChanged = 'the integration root origin changed';
   // Neither the DELETE nor a clearing of the watch record ran.
   const assertHookKept = (f, result, before) => {
     assert.deepEqual(f.effects().filter(({ command }) => command === 'gh'), [], result.report);
@@ -7620,10 +7626,44 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
       assert.equal(outerLines(lines).filter((line) => line.startsWith(`sweep outer folder ${unrelated}: held: `)).length, 1, result.report);
       assert.equal(lines.filter((line) => line.startsWith(`cleanup sweep: repository ${f.repository}: held: `)).length, 1, result.report);
     }],
+    // Oracle of the next three rows: the plan's claim R6.1 of card #514, each for one target's own repository check. existing
+    // behaviour. Recurring cost: three command runs.
+    ["at the removal of card 23's temporary worktree, before its temporary entry", { extra: true, backgroundWatch: false }, 'temporary-removal', (f, result) => {
+      assert.equal(readPresent(temporaryEntry(f)), 'scratch\n', result.report);
+      assert.equal(f.targets().tip, f.original.tip, result.report);
+      assert.deepEqual(cardLines(result, 23),
+        [`sweep #23 nothing-own: held: ${temporaryEntry(f)}: ${originChanged}; clears when the sweep can complete the repository check`], result.report);
+      assert.deepEqual(cardBlock(result.stdout.split('\n'), 23), [
+        `removed worktree ${f.worktree}`, `removed temporary worktree ${f.temporary}`,
+        `retained temporary ${temporaryEntry(f)}: ${originChanged}`, `retained branch job/23: ${originChanged}`,
+        'closeout-cleanup: 2 removed, 2 retained'], result.report);
+    }],
+    ["at the branch proof after card 23's worktree removal, before its outer folder", { backgroundWatch: false }, 'branch-proof', (f, result) => {
+      const outer = dirname(f.worktree);
+      assert.ok(existsSync(join(outer, CODEX_MARKER)), result.report);
+      assert.equal(f.targets().tip, f.original.tip, result.report);
+      assert.deepEqual(cardLines(result, 23),
+        [`sweep #23 nothing-own: held: ${f.worktree}: ${originChanged}; clears when the sweep can complete the repository check`], result.report);
+      assert.deepEqual(cardBlock(result.stdout.split('\n'), 23), [
+        `removed worktree ${f.worktree}`, `retained outer folder ${outer}: ${originChanged}`, `retained branch job/23: ${originChanged}`,
+        'closeout-cleanup: 1 removed, 2 retained'], result.report);
+    }],
+    // The first folder's repository check passed before the change, so it is removed.
+    ["at the first orphan outer folder's in-use check, before the second", { backgroundWatch: false }, 'outer-use', (f, result) => {
+      const [first, second] = ['orphan', 'unrelated'].map((name) => join(f.root, '.codex', 'worktrees', name));
+      assert.equal(existsSync(first), false, result.report);
+      assert.ok(existsSync(join(second, CODEX_MARKER)), result.report);
+      assert.deepEqual(outerLines(result.stdout.split('\n')), [
+        `sweep outer folder ${first}: removed: it held only its marker, unchanged for an hour`,
+        `sweep outer folder ${second}: held: ${originChanged}`,
+      ], result.report);
+    }],
   ])) {
     await t.test(name, async (t) => {
       const f = cleanupGateFixture(t, fixture);
       if (!fixture.neighbour && fixture.backgroundWatch === false) markerFolder(f, 'unrelated', true);
+      if (changeOrigin === 'branch-proof') markerFolder(f, 'job-23', true);
+      if (changeOrigin === 'outer-use') markerFolder(f, 'orphan', true);
       if (fixture.extra) placeFile(temporaryEntry(f));
       const neighbour = f.neighbourTargets();
       assert.equal(neighbour.registered, Boolean(fixture.neighbour));
