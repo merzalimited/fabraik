@@ -381,6 +381,17 @@ const deferralStatus = (description, state = 'success', context = DEFERRAL_CONTE
 const CI_STATUS = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
 const statusReply = (sha, statuses, total = statuses.length) => JSON.stringify({ sha, total_count: total, statuses });
 
+// `body` with the passed or pending form of a declared check at `head`, `record`, and its summaries, the Decision card at
+// the end of Evidence as the pull request template places it.
+const withEvidence = (head, body, record, passed, untested) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+  [passed, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, untested, record, '', '<details>',
+    '<summary>Decision card</summary>', '', '**Checks:**', passed, 'Failed: none', untested, '', '</details>'].join('\n'));
+// The reply to the pinned pull request read of #12 at `head`, whose published body is `body`.
+const pinnedSnapshot = (head, body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+  number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
+  isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
+} } } });
+
 // The held reasons of card 7 whose saved write-up is `saved`, in Herdr mode unless `options` says otherwise, where the
 // status endpoint answers `replies[sha]`, a sha it holds none for answering no status, and `published` answers the
 // pull request snapshot; given `pullBody`, the judgment is of pull request #12 at HEAD, whose published body that is.
@@ -456,17 +467,11 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const pendingLine = 'Run-before-merge: Windows comparison | pending';
   const passedSummary = 'Passed: focused tests, lint and Windows comparison.';
   const pendingSummary = 'Passed: focused tests and lint.';
-  // The post-ready write-up of the post-ready test above, rebuilt here over a deferred write-up, with the Decision card
-  // at the end of Evidence as the pull request template places it: its declared check `record` and its summaries.
-  const withEvidence = (body, record, passed, untested) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
-    [passed, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, untested, record, '', '<details>',
-      '<summary>Decision card</summary>', '', '**Checks:**', passed, 'Failed: none', untested, '', '</details>'].join('\n'));
-  const mergeReady = (body) => withEvidence(body, passLine, passedSummary, 'Untested: none');
-  const readyPending = (body) => withEvidence(body, pendingLine, pendingSummary, 'Untested: run-before-merge');
-  const snapshot = (body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
-    number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
-    isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
-  } } } });
+  // The post-ready write-up of the post-ready test above, rebuilt here over a deferred write-up: its declared check
+  // `record` and its summaries.
+  const mergeReady = (body) => withEvidence(head, body, passLine, passedSummary, 'Untested: none');
+  const readyPending = (body) => withEvidence(head, body, pendingLine, pendingSummary, 'Untested: run-before-merge');
+  const snapshot = (body) => pinnedSnapshot(head, body);
   const saved = mergeReady(DEFERRED);
   const pending = readyPending(DEFERRED);
   const ready = { beforeReady: true };
@@ -1971,6 +1976,29 @@ test('ANTI-REGRESSION: a damaged review findings record is refused before public
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour: card #700 review repair. A long line resembling a damaged record cannot stall the publication guard.
+// A synchronous match cannot be interrupted in-process, so a child process runs the assessor and its limit only turns a
+// stall into a failure; it asserts no timing. Oracle: the card's fourth criterion, a body with no record keeps today's
+// hold, here the ordinary owner hold of a deferral.
+test('ANTI-REGRESSION: a long malformed record line cannot stall the publication guard', () => {
+  const script = `import { readFileSync } from 'node:fs';
+import { assessReviewBody } from ${JSON.stringify(new URL('./merge-evidence.mjs', import.meta.url).href)};
+console.log(JSON.stringify(assessReviewBody(readFileSync(0, 'utf8'), []).reasons));`;
+  const rows = /** @type {[string, string][]} */ ([
+    ['a backtick line repeating the label', '```' + 'fabraik-review-findings '.repeat(87_000) + '`'],
+    ['a run of tildes', '~'.repeat(1_000_000)],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [label, line] of rows) {
+    const body = withReviewSection(findingsSection(countsLine(1, 0, 0, 1), [], [line]));
+    const { status, stdout } = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { input: body, encoding: 'utf8', timeout: 10_000 });
+    actual[label] = { status, stdout };
+    expected[label] = { status: 0, stdout: '["check"]\n' };
+  }
+  assert.deepEqual(actual, expected);
+});
+
 // new behaviour: card #700 claim C2. Where both bodies are read, at ready, at merge and with a pull request before
 // delivery, they carry the same review findings record or neither carries one. Oracle: the card's "saved and published
 // records must match" and the plan's literal message.
@@ -1989,6 +2017,17 @@ test('ANTI-REGRESSION: the saved and published review findings records must matc
       return JSON.stringify({ body: published });
     };
     return reviewHolds(7, cwd, { git, exec }, { number: 12, headRefOid: head }, {}).reasons;
+  });
+  // The same two bodies, each declaring a passed check, read by the --before-merge route through the pinned snapshot.
+  const declared = (body) => withEvidence(head, edit(body, `\nReviewed commit: ${head}`, ''), PASS_LINE(head), PASSED_SUMMARY, 'Untested: none');
+  const pinnedOf = (saved, published) => returnedOrThrown(() => {
+    writeFileSync(join(folder, 'body.md'), declared(saved));
+    const exec = (args) => {
+      if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${DEFERRAL_ORIGIN}`) return JSON.stringify(DEFERRAL_REPOSITORY);
+      assert.deepEqual(args.slice(0, 2), ['api', 'graphql']);
+      return pinnedSnapshot(head, declared(published))();
+    };
+    return reviewHolds(7, cwd, { git: (args) => args[0] === 'remote' ? DEFERRAL_ORIGIN : git(args), exec }, undefined, { beforeMerge: 12 }).reasons;
   });
   // Each row: its label, the saved body, the published body and whether their records match.
   const rows = /** @type {[string, string, string, boolean][]} */ ([
@@ -2009,8 +2048,9 @@ test('ANTI-REGRESSION: the saved and published review findings records must matc
       ready: readinessOf('ready', saved, published, staleApproval),
       merge: readinessOf('merge', saved, published, staleApproval),
       holds: holdsOf(saved, published),
+      pinned: pinnedOf(saved, published),
     };
-    expected[label] = match ? { ready: [], merge: [], holds: [] } : { ready: refusal, merge: refusal, holds: MISMATCH };
+    expected[label] = match ? { ready: [], merge: [], holds: [], pinned: [] } : { ready: refusal, merge: refusal, holds: MISMATCH, pinned: MISMATCH };
   }
   assert.deepEqual(actual, expected);
 });

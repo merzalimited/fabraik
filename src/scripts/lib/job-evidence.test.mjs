@@ -4360,16 +4360,23 @@ test('job-evidence: the light model comes from the validated seat report, never 
   assert.equal(lightModel(seatDir, { ...seat, nativeModel: 'gpt-6.2-sol' }), null, 'a validated report naming another model is refused');
 });
 
-/** A job whose primary seat reports `count` findings and whose worklog holds the receipts of both fixture checks. */
+/** A job whose worklog holds the receipts of both fixture checks, with no review. */
+function receiptsFixture(name) {
+  const fixture = makeGitFixture(name);
+  const { dir, head } = fixture;
+  writeFiles(dir, {
+    '.claude/worklog/job_1203.md': `${makeReceipt({ label: 'lint', head })}\n${makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head })}\n`,
+  });
+  return fixture;
+}
+
+/** The receipts fixture with a primary seat that reports `count` findings. */
 function recordFixture(name, count) {
-  const { dir, base, head } = makeGitFixture(name);
+  const { dir, base, head } = receiptsFixture(name);
   const primaryFindings = Array.from({ length: count }, (_, at) => ({
     file: 'scripts/lib/feature.mjs', line: at + 1, verdict: 'CONFIRMED', lens: 'correctness', summary: `defect ${at + 1}`, failure_scenario: 'it breaks',
   }));
   writeValidReviewAttempt(dir, { base, head, primaryFindings });
-  writeFiles(dir, {
-    '.claude/worklog/job_1203.md': `${makeReceipt({ label: 'lint', head })}\n${makeReceipt({ label: 'scripts', command: SCRIPT_CHECK.argv, head })}\n`,
-  });
   return { dir, head };
 }
 
@@ -4462,7 +4469,7 @@ test('ANTI-REGRESSION: a full render writes the review findings record its Revie
 // from the evidence-only output; count with dispositionCounts in place of recordCounts in that branch. Oracle: the
 // plan's literal block and messages.
 test('evidence-only rendering prints the review findings record and its totals only when given dispositions', () => {
-  const { dir } = recordFixture('record-evidence', 2);
+  const { dir } = receiptsFixture('record-evidence');
   const without = runRecord(dir, '--render-evidence');
   assert.equal(without.status, EXIT_OK, without.stderr);
   assert.doesNotMatch(without.stdout, /fabraik-review-findings|"findings":/);
