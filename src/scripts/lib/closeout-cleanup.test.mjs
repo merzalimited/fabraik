@@ -7228,6 +7228,66 @@ test('ANTI-REGRESSION: 514 sweep: an unexpected failure in one card holds it and
   }
 });
 
+// Oracle: the plan's claim 2.2 table and its escaping rule, written here as literal lines. Recurring cost: in process.
+test('ANTI-REGRESSION: 514 sweep: a job worktree held by its preflight names the exact cause and what clears it, on one line and without a setting value', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const SENTINEL = 'sentinel-setting-value';
+  const hookEntry = (/** @type {string} */ folder, /** @type {string} */ entry) => {
+    mkdirSync(join(folder, '.git', 'hooks'), { recursive: true });
+    writeFileSync(join(folder, '.git', 'hooks', entry), '');
+  };
+  for (const [name, configure, expected] of /** @type {Array<[string, (jobs: ReturnType<typeof twoFinishedJobs>) => void, (jobs: ReturnType<typeof twoFinishedJobs>) => string[]]>} */ ([
+    ['a setting with its source file', ({ alpha, first, second }) => {
+      const source = `file:${join(alpha.root, '.git', 'config')}`;
+      alpha.preflightAt = { [first]: { 'core.fsmonitor': reply(0, `${source}\0${SENTINEL}\0`) },
+        [second]: { '^hook\\.': reply(0, `${source}\0hook.lint.command\n${SENTINEL}\0`) } };
+    }, ({ alpha, first, second }) => [
+      `sweep #5 unknown: held: ${first}: git config --get core.fsmonitor is set; clears when core.fsmonitor is unset in file:${alpha.root}/.git/config`,
+      `sweep #6 unknown: held: ${second}: git config --get-regexp ^hook\\. is set; clears when hook.lint.command is unset in file:${alpha.root}/.git/config`,
+    ]],
+    ['two hook entries whose names differ only in what is a control character', ({ first, second }) => {
+      hookEntry(first, 'post\ncommit\x1b');
+      hookEntry(second, String.raw`post\u{a}commit\u{1b}`);
+    }, ({ first, second }) => [
+      String.raw`sweep #5 unknown: held: ${first}: its hooks folder ${first}/.git/hooks holds "post\\ncommit\\u001b"; clears when ${first}/.git/hooks/post\u{a}commit\u{1b} is removed`,
+      String.raw`sweep #6 unknown: held: ${second}: its hooks folder ${second}/.git/hooks holds "post\\\\u{a}commit\\\\u{1b}"; clears when ${second}/.git/hooks/post\\u{a}commit\\u{1b} is removed`,
+    ]],
+    ['a .gitmodules file and a gitlink', ({ first }) => writeFileSync(join(first, '.gitmodules'), ''), ({ first, second }) => [
+      `sweep #5 unknown: held: ${first}: it has a .gitmodules file; clears when ${first}/.gitmodules is removed`,
+      `sweep #6 unknown: held: ${second}: git ls-files --stage lists a submodule; clears when vendor/lib is removed from the index of ${second}`,
+    ]],
+  ])) {
+    await t.test(name, async (t) => {
+      const s = processScenario(t);
+      const jobs = twoFinishedJobs(s);
+      configure(jobs);
+      const run = (/** @type {string} */ command, /** @type {string[]} */ args, options = {}) => {
+        const answer = s.command(command, args, options);
+        return name.includes('gitlink') && args[1] === jobs.second && args.slice(2).join(' ') === 'ls-files --stage -z'
+          ? reply(0, `100644 ${HEAD} 0\tkept.txt\u{0}160000 ${HEAD} 0\tvendor/lib\0`) : answer;
+      };
+      const result = await s.sweep(['--sweep'], { run });
+      assert.ok(!result.lines.some((line) => line.includes(SENTINEL)), result.report);
+      assert.deepEqual(result.lines.filter((line) => /\p{Cc}/u.test(line)), [], result.report);
+      assert.deepEqual(sweepItems(result.out), expected(jobs), result.report);
+      for (const path of [jobs.first, jobs.second]) assert.ok(existsSync(path), result.report);
+      assert.equal(result.exitCode, 4, result.report);
+      assert.deepEqual(s.unexpected, []);
+    });
+  }
+});
+
+test('ANTI-REGRESSION: 514 sweep: a process that survives the kill signal is held until it has ended', { skip: SKIP_POSIX }, async (t) => { // new behaviour
+  const s = processScenario(t);
+  derivedProof(s);
+  s.run(holdRow(4110), s.worktree);
+  const result = await s.sweep(['--sweep'], { kill: (pid, signal) => s.kills.push([pid, signal]) });
+  assert.deepEqual(s.kills, [[4110, 'SIGTERM'], [4110, 'SIGKILL']], result.report);
+  assert.deepEqual(backgroundLines(result.out),
+    ['sweep process pid 4110 (hold) of #23: held: still running after SIGKILL; clears when process 4110 has ended'], result.report);
+  assert.equal(result.exitCode, 4, result.report);
+  assert.deepEqual(s.unexpected, []);
+});
+
 test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sweep stops every other card', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   const bothHolds = /** @type {Array<[number, 23 | 24]>} */ ([[4123, 23], [4124, 24]]);
   const signals = (f) => f.effects().filter(({ command }) => command === 'signal').map(({ args }) => args);
@@ -7767,7 +7827,7 @@ test("ANTI-REGRESSION: sweep: only a finished job's recorded watch and forward a
 test('ANTI-REGRESSION: sweep: a stale watch record or a recorded forward no finished job owns is reported with exit 4 and nothing is signalled or deleted', { skip: SKIP_POSIX }, async (t) => { // new behaviour
   for (const [name, configure, expected, last, exitCode] of /** @type {Array<[string, (s: ProcessScenario) => void, (s: ProcessScenario) => string[], string, number]>} */ ([
     ['a recorded forward in the main checkout with a record that is not live', (s) => s.run(FORWARDER_ROW, s.mainDir), (s) => [
-      `sweep process pid 4102 (forwarder): held: not attributable to a finished job: ${s.mainDir}`,
+      `sweep process pid 4102 (forwarder): held: not attributable to a finished job: ${s.mainDir}; clears when process 4102 has ended`,
       `sweep watch record ${s.recordPath}: held: ${ENDED_UNATTRIBUTED}`,
     ], 'cleanup sweep: incomplete, 0 finished job(s) left; 2 background item(s) not ended', 4],
     ['a record that is not live naming no running process', () => {}, (s) => [
@@ -7777,7 +7837,7 @@ test('ANTI-REGRESSION: sweep: a stale watch record or a recorded forward no fini
       s.record('{"watch":{"pid":4100');
       s.run(FORWARDER_ROW, s.worktree);
     }, (s) => [
-      `sweep background processes: held: unreadable merge watch record ${s.recordPath}; once no merge watch for example/workflow runs, delete it and run the watch again`,
+      `sweep background processes: held: unreadable merge watch record ${s.recordPath}; once no merge watch for example/workflow runs, delete it and run the watch again; clears when the sweep can complete the background process check`,
     ], 'cleanup sweep: incomplete, 0 finished job(s) left; 1 background item(s) not ended', 4],
     ['a live record whose forward runs in the main checkout', (s) => {
       s.run(WATCH_ROW, s.mainDir);
@@ -7842,7 +7902,7 @@ test('ANTI-REGRESSION: sweep: a stale watch record or a recorded forward no fini
 });
 
 test("ANTI-REGRESSION: sweep: a watch record that changed or whose hook deletion failed is kept with the job's worktree, and the next sweep reports it without deleting", { skip: SKIP_POSIX }, async (t) => { // new behaviour
-  const NOT_CLEARED = `retained worktree %s: its merge watch record is not cleared`;
+  const notCleared = (/** @type {ProcessScenario} */ s) => `retained worktree ${s.worktree}: its merge watch record is not cleared; clears when ${s.recordPath} is gone`;
   await t.test('a record replaced between its read and its clear', async (t) => {
     const s = processScenario(t);
     derivedProof(s);
@@ -7865,7 +7925,7 @@ test("ANTI-REGRESSION: sweep: a watch record that changed or whose hook deletion
     assert.equal(readFileSync(s.recordPath, 'utf8'), replacement);
     assert.deepEqual(s.deletes(), [], result.report);
     assert.deepEqual(s.state.hooks, forwardingHooks());
-    assert.ok(inner(result.out).includes(NOT_CLEARED.replace('%s', s.worktree)), result.report);
+    assert.ok(inner(result.out).includes(notCleared(s)), result.report);
     assert.ok(existsSync(s.worktree), result.report);
     assertWorktreeNotRemoved(s);
     assert.equal(result.exitCode, 4, result.report);
@@ -7887,7 +7947,7 @@ test("ANTI-REGRESSION: sweep: a watch record that changed or whose hook deletion
     assert.ok(held[0].includes('HTTP 502'), first.report);
     assert.equal(readFileSync(s.recordPath, 'utf8'), WATCH_RECORD);
     assert.deepEqual(s.state.hooks, forwardingHooks());
-    assert.ok(inner(first.out).includes(NOT_CLEARED.replace('%s', s.worktree)), first.report);
+    assert.ok(inner(first.out).includes(notCleared(s)), first.report);
     assert.ok(existsSync(s.worktree), first.report);
     assertWorktreeNotRemoved(s);
     assert.equal(first.exitCode, 4, first.report);

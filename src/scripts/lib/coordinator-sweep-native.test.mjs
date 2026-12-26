@@ -378,6 +378,7 @@ test('ANTI-REGRESSION: coordinator sweep holds invalid or superseded local proof
     'missing receipts after local cleanup',
     'same-path checkout replacement', 'same-commit branch replacement', 'replacement native generation',
     'incomplete app inventory', 'incomplete core inventory', 'unlinked legacy stopped record', 'missing original commits',
+    'unreadable terminal folder',
   ];
   for (const reason of cases) {
     const afterLocalCleanup = reason === 'missing receipts after local cleanup';
@@ -426,6 +427,10 @@ test('ANTI-REGRESSION: coordinator sweep holds invalid or superseded local proof
       if (afterLocalCleanup) wakeRemoveLocal(f, card);
       // The authentic commit and its fetched ancestry stay unchanged. Only the current provider receipt disappears.
       f.providerReply(f.pullRead(card), JSON.stringify([{ ...pr, body: 'Delivered with no published run receipt.' }]));
+    } else if (reason === 'unreadable terminal folder') { // new behaviour: the hold's text
+      wakeChangeNative(f, (world) => {
+        world.records.t67 = { address: 't67', name: 'Review', cwd: 'elsewhere', parent: 't66', state: 'live', created_ms: 1795089990000 };
+      });
     } else if (reason === 'replacement native generation') {
       wakeChangeNative(f, (world) => { world.records[address].created_ms += 1; });
     } else {
@@ -438,9 +443,13 @@ test('ANTI-REGRESSION: coordinator sweep holds invalid or superseded local proof
     const native = f.readNative();
     const saved = wakeProofBytes(proof);
     const observed = wakeOutcome(f.effect());
-    if (['corrupt checkpoint', 'changed origin', 'incomplete app inventory', 'incomplete core inventory'].includes(reason)) {
+    if (['corrupt checkpoint', 'changed origin', 'incomplete app inventory', 'incomplete core inventory', 'unreadable terminal folder'].includes(reason)) {
       assert.equal(observed.result.status, 4, `${reason}\n${observed.said}`);
       assert.match(observed.said, /held: \S|not swept: \S/);
+      if (reason === 'unreadable terminal folder') {
+        assert.deepEqual(observed.said.split('\n').filter((line) => line.startsWith('sweep #9 ')), [`sweep #9 unknown: held: ${f.checkout(9)}: `
+          + 'the native terminal inventory has ambiguous or unreadable local records: t67; clears when Herdr shows terminal t67 with a readable folder and state']);
+      }
     } else wakeHeld(observed, address);
     assert.deepEqual(observed.writes, [], reason);
     assert.deepEqual(observed.trace.filter(wakeGitEffect), [], reason);

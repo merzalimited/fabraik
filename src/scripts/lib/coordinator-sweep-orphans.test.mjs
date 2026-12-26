@@ -90,11 +90,13 @@ test('ANTI-REGRESSION: coordinator sweep holds on a live orphan that could still
     { name: 'H2', records: () => [orphan({ state: 'finished' }), child], notes: [['t67', 'p-notes']],
       elsewhere: [['t68', 'p-else']], reason: /the native parent chain of t68 is unreadable/ },
     { name: 'H3', records: () => [orphan()], elsewhere: [['t67', 'p-else']], notes: [['t66', 'p-notes']], reason: unreadable },
-    { name: 'H4', records: () => [orphan()], reason: unreadable },
+    { name: 'H4', records: () => [orphan()], // new behaviour: the condition
+      reason: /^sweep record t5: held: the native parent chain of t67 is unreadable; clears when terminal t67 has finished$/m },
     { name: 'H5', records: () => [orphan({ parent: 't68' }), child], elsewhere: [['t67', 'p-else'], ['t68', 'p-else2']],
       reason: unreadable },
     { name: 'H6', records: (f) => [orphan({ state: 'finished', parent: f.addressOf(card) }), child],
-      elsewhere: [['t68', 'p-else']], reason: /native descendant t68 is live or unreadable/ },
+      elsewhere: [['t68', 'p-else']], // new behaviour: the condition
+      reason: /^sweep record t5: held: native descendant t68 is live or unreadable; clears when terminal t68 has finished$/m },
     { name: 'H7', records: () => [orphan({ parent: 't5 unknown' })], elsewhere: [['t67', 'p-else']], reason: unreadable },
     { name: 'H8', records: (f) => [orphan({ parent: [f.addressOf(card)] })], elsewhere: [['t67', 'p-else']],
       reason: unreadable },
