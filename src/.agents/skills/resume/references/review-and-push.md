@@ -249,12 +249,11 @@ left out. Before the merge the session takes nothing further in section 8 until 
 
 **Compose the evidence.** Use [Evidence for publication](deliver.md#evidence-for-publication) before saving the
 write-up and when a delivery head change needs fresh evidence. Copy the rendered `Reviewed commit:` and approved
-raw receipts into the template. With full rendering, insert the one visible `Review:` line and validated seat and
-usage lines. With evidence-only rendering, retain the authorized Review record. For a coordinator-settled repair,
-keep each settlement's source or passing test and covered head in Review findings, with no added seat round.
-For a carried review, keep the `Review carried from:` line and the earlier record as the
-[merge route](herdr-job.md#the-merge-route) says. Recheck the assembled body with the applicable
-[publication checks](merge-on-evidence.md).
+raw receipts into the template. With full rendering, insert the one visible `Review:` line, the `json` finding record
+unedited, and the seat and usage lines. With evidence-only rendering, retain the authorized Review. For a
+coordinator-settled repair, keep each settlement's source or passing test and covered head in Review findings, with
+no added seat round. For a carried review, keep the `Review carried from:` line and the earlier record as the
+[merge route](herdr-job.md#the-merge-route) says. Recheck the body with the [publication checks](merge-on-evidence.md).
 
 **Saved write-up.** Before the judgement and any question, every job saves its review folder, `.claude/worklog/job_<card>-review-<head>/`,
 `<head>` being what `git rev-parse HEAD` prints: the filled body as `body.md` and each screenshot its Evidence shows as

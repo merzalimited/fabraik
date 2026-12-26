@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible, approvalReadiness } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 
@@ -381,6 +381,17 @@ const deferralStatus = (description, state = 'success', context = DEFERRAL_CONTE
 const CI_STATUS = { context: 'ci/tests', state: 'success', description: 'All tests passed', target_url: null };
 const statusReply = (sha, statuses, total = statuses.length) => JSON.stringify({ sha, total_count: total, statuses });
 
+// `body` with the passed or pending form of a declared check at `head`, `record`, and its summaries, the Decision card at
+// the end of Evidence as the pull request template places it.
+const withEvidence = (head, body, record, passed, untested) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
+  [passed, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, untested, record, '', '<details>',
+    '<summary>Decision card</summary>', '', '**Checks:**', passed, 'Failed: none', untested, '', '</details>'].join('\n'));
+// The reply to the pinned pull request read of #12 at `head`, whose published body is `body`.
+const pinnedSnapshot = (head, body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+  number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
+  isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
+} } } });
+
 // The held reasons of card 7 whose saved write-up is `saved`, in Herdr mode unless `options` says otherwise, where the
 // status endpoint answers `replies[sha]`, a sha it holds none for answering no status, and `published` answers the
 // pull request snapshot; given `pullBody`, the judgment is of pull request #12 at HEAD, whose published body that is.
@@ -456,17 +467,11 @@ test("ANTI-REGRESSION: an owner-deferred finding holds a Herdr assessment under 
   const pendingLine = 'Run-before-merge: Windows comparison | pending';
   const passedSummary = 'Passed: focused tests, lint and Windows comparison.';
   const pendingSummary = 'Passed: focused tests and lint.';
-  // The post-ready write-up of the post-ready test above, rebuilt here over a deferred write-up, with the Decision card
-  // at the end of Evidence as the pull request template places it: its declared check `record` and its summaries.
-  const withEvidence = (body, record, passed, untested) => edit(body, `Passed: focused tests and lint.\n${RECEIPT}\nFailed: none\nUntested: none`,
-    [passed, RECEIPT, 'Failed: none', `Reviewed commit: ${head}`, untested, record, '', '<details>',
-      '<summary>Decision card</summary>', '', '**Checks:**', passed, 'Failed: none', untested, '', '</details>'].join('\n'));
-  const mergeReady = (body) => withEvidence(body, passLine, passedSummary, 'Untested: none');
-  const readyPending = (body) => withEvidence(body, pendingLine, pendingSummary, 'Untested: run-before-merge');
-  const snapshot = (body) => () => JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
-    number: 12, body, headRefOid: head, headRefName: 'job/7', baseRefName: 'main', state: 'OPEN', isDraft: false,
-    isCrossRepository: false, headRepository: { id: DEFERRAL_REPOSITORY.id }, isInMergeQueue: false, autoMergeRequest: null,
-  } } } });
+  // The post-ready write-up of the post-ready test above, rebuilt here over a deferred write-up: its declared check
+  // `record` and its summaries.
+  const mergeReady = (body) => withEvidence(head, body, passLine, passedSummary, 'Untested: none');
+  const readyPending = (body) => withEvidence(head, body, pendingLine, pendingSummary, 'Untested: run-before-merge');
+  const snapshot = (body) => pinnedSnapshot(head, body);
   const saved = mergeReady(DEFERRED);
   const pending = readyPending(DEFERRED);
   const ready = { beforeReady: true };
@@ -1829,4 +1834,223 @@ test('ANTI-REGRESSION: settingsOwed judges by fetched main\'s classifier, never 
   const exec = () => JSON.stringify({ sha: head, total_count: 0, statuses: [] });
   const repository = () => ({ nameWithOwner: 'example/project' });
   assert.equal(settingsOwed(head, { git, exec, repository }), true, 'fetched main\'s Tier 4 classifier holds the change, with no approval on the head');
+});
+
+// ── review findings records ──────────────────────────────────────────────────
+// The record is three lines directly under the Review findings summary: its opening fence, one line of JSON and its
+// closing fence. Every record and message below is written out literally from card #700's plan.
+const RECORD_HEAD = '5ca1ab1e'.repeat(5);
+const RECORD_OPENER = '```json fabraik-review-findings';
+const recordOf = (json) => [RECORD_OPENER, json, '```'];
+const NO_FINDINGS = '{"format":1,"findings":[]}';
+const ONE_FINDING = '{"format":1,"findings":[{"id":"F1","disposition":"fixed"}]}';
+const TWO_FINDINGS = '{"format":1,"findings":[{"id":"F1","disposition":"fixed"},{"id":"F3","disposition":"deferred","followUp":214}]}';
+const countsLine = (raised, fixed, dismissed, deferred) => `Review: tier=code rounds=1 raised=${raised} fixed=${fixed} dismissed=${dismissed} deferred=${deferred}`;
+// The lines of a Review section after its heading and the blank under it: the Review line and the collapsed findings.
+const findingsSection = (line, record, bullets = ['- F1 fixed: the retry names its cause.']) => [line, '', '<details>', '',
+  '<summary>Review findings</summary>', '', ...record, ...(record.length ? [''] : []), ...bullets, '', '</details>', ''];
+// CLEAR naming the commit its review covered, its Review section holding `lines`.
+const withReviewSection = (lines) => edit(edit(CLEAR, 'Untested: none', `Untested: none\nReviewed commit: ${RECORD_HEAD}`),
+  `## Review\n\n${REVIEW}\n`, ['## Review', '', ...lines].join('\n'));
+const PUBLISHED_SOURCE = 'the published body of pull request #12';
+const unexpectedRead = (what) => () => assert.fail(`unexpected ${what} read`);
+// What `run` returns, or the message it throws.
+const returnedOrThrown = (run) => {
+  try {
+    return run();
+  } catch (error) {
+    return /** @type {Error} */ (error).message;
+  }
+};
+/** @param {'ready' | 'merge'} stage @param {string} saved @param {string} published @param {() => { count: bigint } | null} [staleApproval] */
+const readinessOf = (stage, saved, published, staleApproval = unexpectedRead('approval status')) => returnedOrThrown(() => approvalReadiness({
+  stage, head: RECORD_HEAD, saved: ['the saved write-up', saved], published: [PUBLISHED_SOURCE, published],
+  approval: unexpectedRead('approval'), staleApproval,
+}));
+
+// new behaviour: card #700 claim C1. A body with a line that opens or begins a review findings record is read only where
+// that record is the only one, whole, in the renderer's form, directly under the Review findings summary and counted by
+// the one visible Review: line, first in a Review section whose details blocks all close; anything else is refused,
+// naming the body and why, by the assessor and by the ready check, whether the body is the saved one or the published
+// one. A body with no such line is read as before. Oracle: the card's criteria and the plan's literal record and messages.
+test('ANTI-REGRESSION: a damaged review findings record is refused before publication and a whole one is not', () => {
+  const line = countsLine(2, 1, 0, 1);
+  const bullets = ['- F1 fixed: the retry names its cause.', '- F3 deferred: the cache key ignores the locale; see #214.'];
+  const section = (record, reviewLine = line, findings = bullets) => findingsSection(reviewLine, record, findings);
+  const bodyOf = (record, reviewLine, findings) => withReviewSection(section(record, reviewLine, findings));
+  const jsonBody = (json, reviewLine) => bodyOf(recordOf(json), reviewLine);
+  const whole = bodyOf(recordOf(TWO_FINDINGS));
+  const zero = countsLine(0, 0, 0, 0);
+  const empty = bodyOf(recordOf(NO_FINDINGS), zero, []);
+  const unrecorded = withReviewSection([zero, '']);
+  const inlineLabel = bodyOf([], zero, ['- The `fabraik-review-findings` label names the record.']);
+  const inlinePrefix = bodyOf([], zero, ['`{"format":1,"findings":` is how a record begins.']);
+  const quoting = bodyOf(recordOf(TWO_FINDINGS), line, [
+    '- F1 fixed: a body quoting ```json fabraik-review-findings mid-line was read as two records.',
+    '- F3 deferred: the prefix `{"format":1,"findings":` in inline code was read as a record; see #214.',
+    '`{"format":1,"findings":` is how a record begins.',
+  ]);
+
+  // Each accepted row: its label, the body as published and the saved body carrying the same record.
+  const accepted = [
+    ['two entries with a gap in ids', whole, whole],
+    ['the same with CRLF line endings', whole.replaceAll('\n', '\r\n'), whole],
+    ['an empty list with zero counts', empty, empty],
+    ['no record', unrecorded, unrecorded],
+    ['no record, the label in inline code', inlineLabel, inlineLabel],
+    ['a whole record, its opening fence and JSON prefix quoted in finding text', quoting, whole],
+    ['no record, the JSON prefix in inline code at a line start', inlinePrefix, inlinePrefix],
+  ];
+
+  const PLACE = 'it must stand once, whole, directly under the Review findings summary';
+  const FORM = 'it is not in the form the renderer writes';
+  const COUNTS = 'its entries do not match the counts of the Review: line';
+  const VISIBLE = 'the body needs one visible Review: line, first in its Review section';
+  const BALANCE = 'its Review section must close every <details> block it opens';
+  const KEYS = 'must hold only id, disposition and, only where deferred, followUp';
+  const ORDER = 'needs an id F<number> above the one before it';
+  const record = recordOf(TWO_FINDINGS);
+  const [opener, json, closer] = record;
+  const fixed = '{"id":"F1","disposition":"fixed"}';
+  const listOf = (...entries) => `{"format":1,"findings":[${entries.join(',')}]}`;
+  const one = countsLine(1, 1, 0, 0);
+  const oneDeferred = countsLine(1, 0, 0, 1);
+  const two = countsLine(2, 2, 0, 0);
+  // Each refused row: its label, the damaged body and why it is refused.
+  const refused = /** @type {[string, string, string][]} */ ([
+    ['two records', bodyOf([...record, '', ...record]), PLACE],
+    ['a bare JSON line after a whole record', bodyOf([...record, '', json]), PLACE],
+    ['a second record split off by lone carriage returns', bodyOf(record, line, [`- F1 fixed: x\r${record.join('\r')}`]), PLACE],
+    ['the opening fence missing', bodyOf([json, closer]), PLACE],
+    ['the opening label misspelt', bodyOf(['```json fabraik-review-finding', json, closer]), PLACE],
+    ['a pretty-printed record', bodyOf([opener, ...JSON.stringify(JSON.parse(json), null, 2).split('\n'), closer]), PLACE],
+    ['a record inside a comment', bodyOf(['<!--', ...record, '-->']), PLACE],
+    ['a record inside an outer fence', bodyOf(['````', ...record, '````']), PLACE],
+    ['the whole collapsed block inside an outer fence', withReviewSection([line, '', '````', ...findingsSection('', record, bullets).slice(2), '````', '']), PLACE],
+    ['a record under another ## section', withReviewSection([line, '', '## Notes', '', ...findingsSection('The findings.', record, bullets)]), PLACE],
+    ['a record outside the collapsed block', withReviewSection([line, '', ...record, '', '<details>', '', '<summary>Review findings</summary>', '', ...bullets, '', '</details>', '']), PLACE],
+    ['a Review heading with a trailing space', edit(whole, '## Review\n', '## Review \n'), PLACE],
+    ['a tilde fence', bodyOf(['~~~json fabraik-review-findings', json, '~~~']), FORM],
+    ['an indented opening fence', bodyOf([` ${opener}`, json, closer]), FORM],
+    ['the closing fence missing', bodyOf([opener, json]), FORM],
+    ['one extra space in the JSON', jsonBody(TWO_FINDINGS.replace('[{', '[ {')), FORM],
+    ['a repeated id key', jsonBody(TWO_FINDINGS.replace('"id":"F1",', '"id":"F1","id":"F1",')), FORM],
+    ['broken JSON', jsonBody('{"format":1,"findings":['), 'it is not valid JSON'],
+    ['an unknown key in the record', jsonBody('{"format":1,"findings":[],"note":1}', zero), 'it must hold only "format":1 and a "findings" list'],
+    ['an unknown key in an entry', jsonBody(listOf('{"id":"F1","disposition":"fixed","note":1}'), one), `finding 1 ${KEYS}`],
+    ['a null entry', jsonBody(listOf('null'), one), `finding 1 ${KEYS}`],
+    ['a repeated id', jsonBody(listOf(fixed, fixed), two), `finding 2 ${ORDER}`],
+    ['descending ids', jsonBody(listOf('{"id":"F3","disposition":"fixed"}', fixed), two), `finding 2 ${ORDER}`],
+    ['an id without its F', jsonBody(listOf('{"id":"1","disposition":"fixed"}'), one), `finding 1 ${ORDER}`],
+    ['the disposition open', jsonBody(listOf('{"id":"F1","disposition":"open"}'), one), 'finding 1 has a disposition other than fixed, dismissed or deferred'],
+    ['a deferral without followUp', jsonBody(listOf('{"id":"F1","disposition":"deferred"}'), oneDeferred), `finding 1 ${KEYS}`],
+    ['a deferral with followUp 0', jsonBody(listOf('{"id":"F1","disposition":"deferred","followUp":0}'), oneDeferred), 'finding 1 needs its follow-up card number'],
+    ['followUp on a fixed entry', jsonBody(listOf('{"id":"F1","disposition":"fixed","followUp":214}'), one), `finding 1 ${KEYS}`],
+    ['counts that differ by one', bodyOf(record, countsLine(3, 2, 0, 1)), COUNTS],
+    ['a deferred count that differs alone', bodyOf(record, countsLine(2, 1, 0, 0)), COUNTS],
+    ['no Review: line', edit(whole, `${line}\n`, ''), VISIBLE],
+    ['the Review: line only inside the collapsed block', bodyOf(record, 'The findings.', [line, ...bullets]), VISIBLE],
+    ['a conflicting Review: line in an earlier section', edit(whole, 'Failed: none', `Failed: none\n${countsLine(9, 9, 0, 0)}`), VISIBLE],
+    ['a <details> left open above ## Review', edit(whole, '## Review\n', '<details>\n\n## Review\n'), VISIBLE],
+    ['no closing </details>', edit(whole, '\n</details>', ''), BALANCE],
+    ['a second </details>', edit(whole, '</details>', '</details>\n</details>'), BALANCE],
+  ]);
+
+  const damaged = (source, why) => `${source} has a damaged review findings record: ${why}. Render it again with node scripts/job-evidence.mjs and copy the whole block`;
+  // Each body through the assessor, then the ready check with it as the saved body and, beside `saved`, as published.
+  const judged = (body, saved) => {
+    const assessed = returnedOrThrown(() => { assessReviewBody(body, []); return 'accepted'; });
+    return { assessed, saved: readinessOf('ready', body, body), published: readinessOf('ready', saved, body) };
+  };
+  const actual = {};
+  const expected = {};
+  for (const [label, body, saved] of accepted) {
+    actual[label] = judged(body, saved);
+    expected[label] = { assessed: 'accepted', saved: [], published: [] };
+  }
+  for (const [label, body, why] of refused) {
+    actual[label] = judged(body, whole);
+    const saved = damaged('the saved write-up', why);
+    expected[label] = { assessed: saved, saved, published: damaged(PUBLISHED_SOURCE, why) };
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: card #700 review repair. A long line resembling a damaged record cannot stall the publication guard.
+// A synchronous match cannot be interrupted in-process, so a child process runs the assessor and its limit only turns a
+// stall into a failure; it asserts no timing. Oracle: the card's fourth criterion, a body with no record keeps today's
+// hold, here the ordinary owner hold of a deferral.
+test('ANTI-REGRESSION: a long malformed record line cannot stall the publication guard', () => {
+  const script = `import { readFileSync } from 'node:fs';
+import { assessReviewBody } from ${JSON.stringify(new URL('./merge-evidence.mjs', import.meta.url).href)};
+console.log(JSON.stringify(assessReviewBody(readFileSync(0, 'utf8'), []).reasons));`;
+  const rows = /** @type {[string, string][]} */ ([
+    ['a backtick line repeating the label', '```' + 'fabraik-review-findings '.repeat(87_000) + '`'],
+    ['a run of tildes', '~'.repeat(1_000_000)],
+  ]);
+  const actual = {};
+  const expected = {};
+  for (const [label, line] of rows) {
+    const body = withReviewSection(findingsSection(countsLine(1, 0, 0, 1), [], [line]));
+    const { status, stdout } = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { input: body, encoding: 'utf8', timeout: 10_000 });
+    actual[label] = { status, stdout };
+    expected[label] = { status: 0, stdout: '["check"]\n' };
+  }
+  assert.deepEqual(actual, expected);
+});
+
+// new behaviour: card #700 claim C2. Where both bodies are read, at ready, at merge and with a pull request before
+// delivery, they carry the same review findings record or neither carries one. Oracle: the card's "saved and published
+// records must match" and the plan's literal message.
+test('ANTI-REGRESSION: the saved and published review findings records must match before publication', (t) => {
+  const { head, cwd, folder, git } = reviewFolder(t);
+  assert.equal(head, RECORD_HEAD);
+  const bodyOf = (reviewLine, record) => withReviewSection(findingsSection(reviewLine, record));
+  const one = countsLine(1, 1, 0, 0);
+  const recorded = bodyOf(one, recordOf(ONE_FINDING));
+  const unrecorded = bodyOf(one, []);
+  const deferredTo = (card) => bodyOf(countsLine(1, 0, 0, 1), recordOf(`{"format":1,"findings":[{"id":"F1","disposition":"deferred","followUp":${card}}]}`));
+  const holdsOf = (saved, published) => returnedOrThrown(() => {
+    writeFileSync(join(folder, 'body.md'), saved);
+    const exec = (args) => {
+      assert.equal(args.join(' '), 'pr view 12 --json body');
+      return JSON.stringify({ body: published });
+    };
+    return reviewHolds(7, cwd, { git, exec }, { number: 12, headRefOid: head }, {}).reasons;
+  });
+  // The same two bodies, each declaring a passed check, read by the --before-merge route through the pinned snapshot.
+  const declared = (body) => withEvidence(head, edit(body, `\nReviewed commit: ${head}`, ''), PASS_LINE(head), PASSED_SUMMARY, 'Untested: none');
+  const pinnedOf = (saved, published) => returnedOrThrown(() => {
+    writeFileSync(join(folder, 'body.md'), declared(saved));
+    const exec = (args) => {
+      if (args.join(' ') === `repo view --json id,nameWithOwner,defaultBranchRef -- ${DEFERRAL_ORIGIN}`) return JSON.stringify(DEFERRAL_REPOSITORY);
+      assert.deepEqual(args.slice(0, 2), ['api', 'graphql']);
+      return pinnedSnapshot(head, declared(published))();
+    };
+    return reviewHolds(7, cwd, { git: (args) => args[0] === 'remote' ? DEFERRAL_ORIGIN : git(args), exec }, undefined, { beforeMerge: 12 }).reasons;
+  });
+  // Each row: its label, the saved body, the published body and whether their records match.
+  const rows = /** @type {[string, string, string, boolean][]} */ ([
+    ['identical records', recorded, recorded, true],
+    ['no record in either', unrecorded, unrecorded, true],
+    ['a record in the saved body only', recorded, unrecorded, false],
+    ['a record in the published body only', unrecorded, recorded, false],
+    ['equal totals, one followUp apart', deferredTo(214), deferredTo(215), false],
+  ]);
+  const MISMATCH = `the saved write-up and ${PUBLISHED_SOURCE} carry different review findings records: publish the saved write-up again`;
+  const refusal = [{ reason: 'review-record', detail: `publishes nothing: ${MISMATCH}` }];
+  const actual = {};
+  const expected = {};
+  for (const [label, saved, published, match] of rows) {
+    // A merge of matching clear bodies reads the approval status; a refusal reads neither it nor the approval.
+    const staleApproval = match ? () => null : undefined;
+    actual[label] = {
+      ready: readinessOf('ready', saved, published, staleApproval),
+      merge: readinessOf('merge', saved, published, staleApproval),
+      holds: holdsOf(saved, published),
+      pinned: pinnedOf(saved, published),
+    };
+    expected[label] = match ? { ready: [], merge: [], holds: [], pinned: [] } : { ready: refusal, merge: refusal, holds: MISMATCH, pinned: MISMATCH };
+  }
+  assert.deepEqual(actual, expected);
 });

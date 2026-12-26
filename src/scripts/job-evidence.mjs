@@ -5,7 +5,7 @@
 //                                 (--check '<JSON>' ... | --no-checks) [--evidence <file|none>] [--no-visual-change] [--worklog <file>]
 //                                 [--publish-receipt <line> ...] [--release-check '<JSON>']
 //                                 [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]
-//                                 [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]
+//                                 [--dispositions <file> [--raised <n>]]
 //                                 [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]
 //                                 [--format text|json]
 //

@@ -37,7 +37,14 @@ import { nodeRunner, parseReceiptAnyScope, singleTestRun, unreadCause } from './
 import { longRealpath, MANIFEST_PATH, parseManifest } from './factory-sync.mjs';
 import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
-import { readFetchedSettings } from './merge-evidence.mjs';
+import {
+  boundedBytes,
+  decodeReviewText,
+  dispositionCounts,
+  parseReviewFindings,
+  readFetchedSettings,
+  renderReviewRecord,
+} from './merge-evidence.mjs';
 import { compareFindings, LIGHT_MODELS, shadowLine } from './light-shadow.mjs';
 import { isNativeAgentPath, timestamp } from './review-pair-native.mjs';
 import {
@@ -64,7 +71,7 @@ export const JOB_EVIDENCE_USAGE =
   "                                     (--check '<JSON>' ... | --no-checks) [--evidence <file|none>] [--no-visual-change] [--worklog <file>]\n" +
   "                                     [--publish-receipt <line> ...] [--release-check '<JSON>']\n" +
   '                                     [--review-attempt <name> ...] [--codex-native-verified] [--extra-rounds <n>]\n' +
-  '                                     [--fixed <n> --dismissed <n> --deferred <n> [--raised <n>]]\n' +
+  '                                     [--dispositions <file> [--raised <n>]]\n' +
   '                                     [--greptile-rounds <n> --greptile-raised <n> --greptile-true <n>]\n' +
   '                                     [--format text|json]';
 
@@ -817,15 +824,22 @@ function inspectFrozenSeatArtifacts(input, { head, base, issue }, invalidReport)
   };
 }
 
+// The raised, fixed, dismissed and deferred totals of the findings; a given `raised` must agree with them.
+function recordCounts(findings, raised) {
+  const counts = dispositionCounts(findings);
+  if (raised !== undefined && raised !== counts[0]) {
+    throw new InputError(`raised (${raised}) must equal the ${counts[0]} finding(s) the record holds`);
+  }
+  return counts;
+}
+
 /**
  * Formats and validates the pull request `Review:` line without ever inventing counts or silently reducing findings.
  * @param {{
  *   tier: 'document' | 'code' | 'sign-off',
  *   rounds: number,
  *   rawFindings: number,
- *   fixed?: number,
- *   dismissed?: number,
- *   deferred?: number,
+ *   findings?: ReturnType<typeof parseReviewFindings>,
  *   raised?: number,
  *   greptile: boolean,
  *   greptileRounds?: number,
@@ -838,9 +852,7 @@ export function buildReviewLine({
   tier,
   rounds,
   rawFindings,
-  fixed,
-  dismissed,
-  deferred,
+  findings,
   raised,
   greptile,
   greptileRounds,
@@ -867,43 +879,24 @@ export function buildReviewLine({
   const gn = greptileRaised ?? 0;
   const gt = greptileTrue ?? 0;
   const recordedTotal = rawFindings + gn;
-  const anyDisp = fixed !== undefined || dismissed !== undefined || deferred !== undefined || raised !== undefined;
-  let f = 0;
-  let d = 0;
-  let def = 0;
-  let r = 0;
-
-  if (!anyDisp) {
-    if (recordedTotal > 0) {
-      throw new InputError(
-        `review artifacts report ${recordedTotal} finding(s); supply --fixed <n> --dismissed <n> --deferred <n> ` +
-        '(and --raised <n> if deduplicated) — finding dispositions are never invented',
-      );
-    }
-  } else {
-    if (fixed === undefined || dismissed === undefined || deferred === undefined) {
-      throw new InputError('supply --fixed, --dismissed, and --deferred together');
-    }
-    f = fixed;
-    d = dismissed;
-    def = deferred;
-    const sum = f + d + def;
-    if (raised === undefined && recordedTotal > 0 && sum < recordedTotal) {
-      throw new InputError(
-        `dispositions sum to ${sum}, fewer than ${recordedTotal} recorded finding(s); ` +
-        'pass --raised <n> explicitly to account for deduplication',
-      );
-    }
-    r = raised ?? sum;
-    if (r !== sum) {
-      throw new InputError(`raised (${r}) must equal fixed (${f}) + dismissed (${d}) + deferred (${def})`);
-    }
-    if (recordedTotal > 0 && r === 0) {
-      throw new InputError(`review artifacts report ${recordedTotal} finding(s), so raised cannot be 0`);
-    }
-    if (tier !== 'document' && extraRounds === 0 && r > recordedTotal) {
-      throw new InputError(`raised (${r}) exceeds findings recorded in review artifacts (${recordedTotal})`);
-    }
+  if (findings === undefined && recordedTotal > 0) {
+    throw new InputError(
+      `review artifacts report ${recordedTotal} finding(s); supply --dispositions <file> ` +
+      '(and --raised <n> if deduplicated) — finding dispositions are never invented',
+    );
+  }
+  const [r, f, d, def] = recordCounts(findings ?? [], raised);
+  if (raised === undefined && r < recordedTotal) {
+    throw new InputError(
+      `the record holds ${r} finding(s), fewer than ${recordedTotal} recorded finding(s); ` +
+      'pass --raised <n> explicitly to account for deduplication',
+    );
+  }
+  if (recordedTotal > 0 && r === 0) {
+    throw new InputError(`review artifacts report ${recordedTotal} finding(s), so raised cannot be 0`);
+  }
+  if (tier !== 'document' && extraRounds === 0 && r > recordedTotal) {
+    throw new InputError(`raised (${r}) exceeds findings recorded in review artifacts (${recordedTotal})`);
   }
 
   const base = `Review: tier=${tier} rounds=${rounds} raised=${r} fixed=${f} dismissed=${d} deferred=${def}`;
@@ -1014,11 +1007,12 @@ function renderEvidenceMarkdown({ head, checks, otherPassed, publishedReceipts, 
  * Renders the pull request `## Review` section directly from validated review-pair seat reports.
  * @param {{
  *   reviewLine: string,
+ *   findings: ReturnType<typeof parseReviewFindings>,
  *   seats: SeatReport[],
  *   extraRounds: number,
  * }} input
  */
-function renderReviewMarkdown({ reviewLine, seats, extraRounds }) {
+function renderReviewMarkdown({ reviewLine, findings, seats, extraRounds }) {
   const details = [];
   if (seats.length === 0) {
     details.push('- Self-review (`document` tier); no cross-review seat artifacts required.');
@@ -1055,6 +1049,8 @@ function renderReviewMarkdown({ reviewLine, seats, extraRounds }) {
     '<details>',
     '',
     '<summary>Review findings</summary>',
+    '',
+    renderReviewRecord(findings),
     '',
     ...details,
     '',
@@ -2250,9 +2246,7 @@ function parseCliArgs(args) {
         worklog: { type: 'string' },
         'review-attempt': { type: 'string', multiple: true, default: [] },
         'codex-native-verified': { type: 'boolean', default: false },
-        fixed: { type: 'string' },
-        dismissed: { type: 'string' },
-        deferred: { type: 'string' },
+        dispositions: { type: 'string' },
         raised: { type: 'string' },
         'extra-rounds': { type: 'string' },
         'greptile-rounds': { type: 'string' },
@@ -2267,7 +2261,7 @@ function parseCliArgs(args) {
 
   if (values['pre-review']) {
     const conflicts = ['checks-only', 'render', 'render-evidence', 'check', 'no-checks', 'publish-receipt', 'release-check',
-      'allow-dirty', 'no-visual-change', 'review-attempt', 'codex-native-verified', 'fixed', 'dismissed', 'deferred', 'raised',
+      'allow-dirty', 'no-visual-change', 'review-attempt', 'codex-native-verified', 'dispositions', 'raised',
       'greptile-rounds', 'greptile-raised', 'greptile-true', 'tier', 'extra-rounds', 'format'].filter((name) => {
       const value = values[name];
       return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== false;
@@ -2325,9 +2319,7 @@ function parseCliArgs(args) {
     worklog: values.worklog ?? null,
     reviewAttempts: values['review-attempt'],
     codexNativeVerified: values['codex-native-verified'],
-    fixed: values.fixed !== undefined ? parseNonNegInt(values.fixed, '--fixed') : undefined,
-    dismissed: values.dismissed !== undefined ? parseNonNegInt(values.dismissed, '--dismissed') : undefined,
-    deferred: values.deferred !== undefined ? parseNonNegInt(values.deferred, '--deferred') : undefined,
+    dispositions: values.dispositions,
     raised: values.raised !== undefined ? parseNonNegInt(values.raised, '--raised') : undefined,
     extraRounds: parseNonNegInt(values['extra-rounds'] ?? '0', '--extra-rounds'),
     greptileRounds: values['greptile-rounds'] !== undefined ? parseNonNegInt(values['greptile-rounds'], '--greptile-rounds') : undefined,
@@ -2335,6 +2327,26 @@ function parseCliArgs(args) {
     greptileTrue: values['greptile-true'] !== undefined ? parseNonNegInt(values['greptile-true'], '--greptile-true') : undefined,
     format: /** @type {'text' | 'json'} */ (format),
   };
+}
+
+// The findings of the --dispositions file, or undefined without one. A refusal never quotes what the file holds.
+function readDispositions({ dispositions, raised }, cwd) {
+  if (dispositions === undefined) {
+    if (raised !== undefined) throw new InputError('supply --dispositions <file> with --raised');
+    return undefined;
+  }
+  const file = resolve(cwd, dispositions);
+  let bytes;
+  try {
+    bytes = boundedBytes(file);
+  } catch (error) {
+    throw new InputError(`dispositions file: ${messageOf(error)}`);
+  }
+  try {
+    return parseReviewFindings(decodeReviewText(bytes, 'it'));
+  } catch (error) {
+    throw new InputError(`dispositions file ${file}: ${messageOf(error)}`);
+  }
 }
 
 /**
@@ -2346,6 +2358,7 @@ function parseCliArgs(args) {
 export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = process.env, output = console } = {}) {
   try {
     const opts = parseCliArgs(args);
+    const findings = opts.preReview ? undefined : readDispositions(opts, cwd);
     const gitEnv = trustedGitEnv(env);
     const before = readGitSnapshot(cwd, gitEnv);
     const lane = laneOf(before.root, gitEnv);
@@ -2439,9 +2452,7 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         tier,
         rounds: seatRounds + opts.extraRounds + (opts.greptileRounds ?? 0),
         rawFindings,
-        fixed: opts.fixed,
-        dismissed: opts.dismissed,
-        deferred: opts.deferred,
+        findings,
         raised: opts.raised,
         greptile,
         greptileRounds: opts.greptileRounds,
@@ -2479,7 +2490,15 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
         head: before.head, noVisualChange: opts.noVisualChange, publishedReceipts, releaseDrift, lightShadow, ...evaluation,
       });
       const sections = [evidence];
-      if (reviewLine) sections.push(renderReviewMarkdown({ reviewLine, seats: review.seats, extraRounds: opts.extraRounds }));
+      if (reviewLine) {
+        sections.push(renderReviewMarkdown({ reviewLine, findings: findings ?? [], seats: review.seats, extraRounds: opts.extraRounds }));
+      }
+      // Evidence-only rendering prints no Review section, so the totals for the hand-kept Review: line go to stderr.
+      if (opts.renderEvidence && findings) {
+        const [r, f, d, def] = recordCounts(findings, opts.raised);
+        output.error(`job-evidence: Review totals: raised=${r} fixed=${f} dismissed=${d} deferred=${def}`);
+        sections.push(renderReviewRecord(findings));
+      }
       output.log(sections.join('\n\n'));
       return EXIT_OK;
     }
