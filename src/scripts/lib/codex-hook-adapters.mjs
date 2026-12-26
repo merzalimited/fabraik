@@ -175,10 +175,12 @@ function nativeRollout(payload, env, child = false) {
   const rolloutThread = child ? nativeChildThread(payload) : thread;
   const rollout = payload.transcript_path;
   if (typeof rollout !== 'string' || !isAbsolute(rollout)) throw new Error('unverified native callback rollout');
-  const home = env.CODEX_HOME ?? join(homedir(), '.codex');
+  const home = codexHomeOf(env);
   containedRollout(home, rolloutThread, rollout);
   return { thread, rollout, home, rolloutThread };
 }
+
+const codexHomeOf = (env) => env.CODEX_HOME ?? join(homedir(), '.codex');
 
 // A thread's rollout lies under the Codex home's sessions folder, each the canonical path it names.
 function containedRollout(home, thread, rollout) {
@@ -427,6 +429,42 @@ async function checkedNativeJob(terminal, payload, root, env, validCwd, cwdProbl
   } catch {
     throw Object.assign(new Error(check, { cause: proof }), proof === 'checkout' ? { bound, worktree: provenWorktree } : {});
   }
+}
+
+// The proof job startup registers a witness on: checkedNativeJob's order without its payload checks, on one native read.
+// Startup is the caller, so nothing here proves a root callback; `thread` is its shell's thread, proven by the writer lock
+// the job's process holds. `operatingRoot` is the job's launch folder.
+export async function readCodexRegistrationProof({ address, thread, operatingRoot: root, env = process.env }) {
+  const terminal = nativeTerminal(address, root, env);
+  const job = nativeBindIdentity(terminal, root);
+  const launch = nativeCodexLaunch(terminal.argv);
+  if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
+  const { foreground, pid } = terminal;
+  if (foreground != null && foreground.pid !== pid) throw new Error('unverified Codex job foreground');
+  const verifyProcess = proveCodexRecord({ native: terminal, codexHome: codexHomeOf(env), thread });
+
+  const { checkedCodexPlacement, readCodexBinding } = await import('./herdr-binding.mjs');
+  const readBinding = () => readCodexBinding({ root, address: job.address, env });
+  const binding = readBinding();
+  checkedBindingIdentity(binding, job, thread);
+  const home = homeCodexLaunch(terminal);
+  let projectRoot = root;
+  if (home) {
+    await checkedHomeBinding(binding, job, launch, root);
+    await checkedCodexPlacement(binding, { herdrApp: herdrRead('herdr-app', root, env), hc: herdrRead('hc', root, env) });
+    projectRoot = /** @type {string} */ (binding.projectRoot);
+  } else {
+    await checkedStandaloneBinding(binding, job, launch, root);
+  }
+  const { git } = hostRepositoryReads(projectRoot, env);
+  const { admin } = home
+    ? await checkedHomeJobCheckout(root, projectRoot, job.card, binding.repositoryId, git)
+    : (await import('./herdr-checkout.mjs')).checkedJobCheckout(projectRoot, job.card, git);
+  const verify = () => {
+    verifyProcess();
+    if (!isDeepStrictEqual(readBinding(), binding)) throw new Error('binding changed');
+  };
+  return { binding, pid, admin, git, verify };
 }
 
 /** @typedef {import('./board-claim.mjs').HerdrCommand} HerdrCommand */

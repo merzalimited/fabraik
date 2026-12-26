@@ -137,7 +137,9 @@ finding changes.
 ## Verified coordinator wake retirement
 
 The verified wake's sweep owns retirement. GitHub remains authoritative for the closed issue, exact delivery
-and published receipts. The guarded worktree entry witnesses the exact native generation and original checkout.
+and published receipts. On Linux, a coordinated job's startup records a witness of the exact native generation and
+original checkout once it has created and verified the worktree, before it restores files or installs dependencies. The
+job's guarded worktree HEAD check stays required: it confirms that witness, and records it where startup did not.
 Before effects, the sweep saves a checkpoint with that association, the original commits and local target
 identities. The checkpoint copies no receipt. If startup or one-card closeout already removed a verified
 local target, the wake uses the saved original commits to rederive the same delivery, verifies surviving

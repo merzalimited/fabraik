@@ -21,6 +21,7 @@ import { ghStart } from './gh-exec.mjs';
 import { enrolledClone, localHomeProject, portableProjectName } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { treeSettings } from './runtimes.mjs';
 import { trackerOf } from './tracker.mjs';
 
 export const RESUME_START_EXIT = Object.freeze({
@@ -202,6 +203,26 @@ function checkRepoWorktreeHooks(git, target) {
   }
 }
 
+// Records the card's checkout witness for the coordinated Herdr job that has just created and verified `worktree`, so a
+// startup that fails later still leaves one. No failure here changes startup's result.
+async function recordRegistrationWitness({ root, launchRoot, worktree, runtime }, output, env, platform) {
+  if (platform !== 'linux' || env.FABRAIK_COORDINATED_JOB !== '1') return;
+  try {
+    if (!treeSettings(launchRoot).herdr) return;
+    // Loaded synchronously, so the recorder takes the checkout's identities before any await.
+    const { recordRegistrationCheckoutWitness } = createRequire(import.meta.url)('./herdr-cleanup.mjs');
+    await recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime });
+  } catch (error) {
+    // Fixed text only: the error can quote a record's content.
+    const fault = /** @type {{ witnessFault?: 'lock' | 'existing' } | null | undefined} */ (error)?.witnessFault;
+    const cause = fault === 'lock' ? 'another cleanup holds the lock'
+      : fault === 'existing' ? 'an existing witness is unreadable or conflicts'
+        : 'the checkout or its record could not be verified or written';
+    const next = fault === 'existing' ? 'cleanup waits until the original witness is readable and matches' : 'the worktree HEAD check can record it';
+    output.error(`resume-start: checkout witness not recorded: ${cause}; ${next}.`);
+  }
+}
+
 async function runRepoStartup({ issue, runtime, commit }, output, { cwd = process.cwd(), env = process.env, platform = process.platform, spawnSync: run = spawnSync } = {}) {
   let step = 'integration checkout';
   let target;
@@ -246,6 +267,7 @@ async function runRepoStartup({ issue, runtime, commit }, output, { cwd = proces
     const identity = { target, commonDir, branch, commit, platform };
     step = 'worktree identity';
     verifyJobWorktree(jobGit, identity);
+    await recordRegistrationWitness({ root, launchRoot: root, worktree: target, runtime }, output, env, platform);
     // npm prepare can set core.hooksPath, so check it before installing as well as after.
     step = 'worktree hooks configuration';
     checkRepoWorktreeHooks(jobGit, target);
@@ -381,6 +403,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     if (held) throw new Error(held.reason);
     step = 'worktree identity';
     verifyJobWorktree(jobGit, { target, commonDir, branch, commit, platform });
+    await recordRegistrationWitness({ root: clone, launchRoot: home, worktree: target, runtime }, output, env, platform);
     step = 'fetched worktree tree';
     checkHomeTree(jobGit, commit.length);
     step = 'worktree restore';

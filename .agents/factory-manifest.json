@@ -307,7 +307,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "ab9868988a502cf5a44fb4622e9ae7d98c3cb9d61b5dc83aea745a888f40b091"
+      "sha256": "abdb76c22ae04e408f8011d7c32dfe3980b86e7d45b8e0c48e5cda0a8497a904"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "3937a834a84be25640123babc99c83394b01089dbbf6a0f85350750c735667dd"
+      "sha256": "13735b647da65566bf2c811fda9273a59e84387bdf567e93a2d335431d1351f8"
     },
     {
       "path": ".agents/skills/resume/references/machinery.md",
@@ -991,7 +991,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "ab9868988a502cf5a44fb4622e9ae7d98c3cb9d61b5dc83aea745a888f40b091"
+      "sha256": "abdb76c22ae04e408f8011d7c32dfe3980b86e7d45b8e0c48e5cda0a8497a904"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1011,7 +1011,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "3937a834a84be25640123babc99c83394b01089dbbf6a0f85350750c735667dd"
+      "sha256": "13735b647da65566bf2c811fda9273a59e84387bdf567e93a2d335431d1351f8"
     },
     {
       "path": ".claude/skills/resume/references/machinery.md",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "e017d2b5a30748f6888293e16520f71bce7d1ed5e3c2e4da2dc76c96a0a9762f"
+      "sha256": "d8fafec2a2b6187ed5749bc2d92b7e63a9944c6dce5b030c8353a4895690447a"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "31eb527f2f3945c3db07d013e9664b78ba75085a9801752ad3021aa3d2cf4255"
+      "sha256": "20591c650d6d485d45304da0c353e2cdf4c319836ef8d63f8daa7784fa515283"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1925,7 +1925,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "1d02e14fcc88463f868277b55f8a53f7c0d9891b45f9f5862f65e444cf47a794"
+      "sha256": "a721bc4180fc700f81e34d3fe400d385ef0d92fd9bc983f84d8652e14e257675"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
