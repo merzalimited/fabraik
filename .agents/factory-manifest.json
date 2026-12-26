@@ -1585,7 +1585,7 @@
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
-      "sha256": "bb4d69c69a5fb13fadd539ce2eaa0dd7aeff941fc64b0d91f1aa7e4466d9ec86"
+      "sha256": "9442f2748f179a09dbd3d40c5f71ac8f984b1182562f417a6953dabc63c8dc64"
     },
     {
       "path": "scripts/lib/checkout-context.test.mjs",
@@ -1621,7 +1621,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.mjs",
-      "sha256": "d8fafec2a2b6187ed5749bc2d92b7e63a9944c6dce5b030c8353a4895690447a"
+      "sha256": "b050f4c944a55e3b11e1df7ac1e7fcebf3a72d6f76fafa27fd34d9890177b53b"
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
@@ -1757,7 +1757,7 @@
     },
     {
       "path": "scripts/lib/herdr-binding.mjs",
-      "sha256": "b81b56039a0842f4858153537721897979eb08449bff2e5ac7a67f797af6d123"
+      "sha256": "ae2906b4c25ee8fa1e574ece3c0ef208b224cce3b9ab8b3b4082a8a2b078d7b8"
     },
     {
       "path": "scripts/lib/herdr-checkout.mjs",
@@ -1765,7 +1765,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "20591c650d6d485d45304da0c353e2cdf4c319836ef8d63f8daa7784fa515283"
+      "sha256": "fb8db49daf1ed9861cbb0ec2587852b356ffd001fab643a04230b3e74fbd2b89"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -2045,7 +2045,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "a04995036fc6ec1351aa9ed03393615d397e87b06da14b0ce998a4beedf84427"
+      "sha256": "df3d363772aee7c5c79a015e0e7c591d6ff450c2ef37374f0c325d86bc90cc0f"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

@@ -1,4 +1,5 @@
-// Resolves Git checkout identity for the root-checkout guard rule, the home job worktrees and the app run connection.
+// Resolves Git checkout identity for the root-checkout guard rule, the home job worktrees and the app run connection, and
+// reads the native Codex job identity off its Herdr record.
 // Git decides whether a directory is the root checkout or a linked worktree. In the root checkout,
 // --git-dir and --git-common-dir name the same .git directory. A linked worktree has a private
 // Git directory under the shared common directory. The guard takes this context as an injected input.
@@ -10,7 +11,7 @@ import { githubRepositoryOf, gitEnvironment, gitRunner, longRealpath, MANIFEST_P
 import { listedProjects } from './home-project.mjs';
 import { sameFolder } from './job-cards.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { kindOf, SETTINGS_PATH } from './runtimes.mjs';
+import { kindOf, LOCAL_HERDR_TERMINAL, SETTINGS_PATH } from './runtimes.mjs';
 
 const isMainWorkingTree = (dir) => {
   // By path on Windows, whose bare-name search reaches the working directory first.
@@ -233,6 +234,25 @@ const MAX_APP_RUN_BYTES = 4096;
 const APP_RUN_FIELDS = ['sessionId', 'kind', 'runStart', 'card'];
 const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UTC_SECOND = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+
+// The identity of the Codex job launched at `root`, read off its native Herdr record; anything less throws.
+export function nativeBindIdentity(terminal, root) {
+  const { address, parent, created_ms: created, pid, labels } = terminal;
+  const card = Number(labels?.['fabraik.card']);
+  const runStart = labels?.['fabraik.runstart'];
+  const instant = typeof runStart === 'string' && UTC_SECOND.test(runStart) ? Date.parse(runStart) : NaN;
+  const space = labels?.['fabraik.space'];
+  const tab = labels?.['herdr.tab'];
+  if (terminal.cwd !== root || labels?.['fabraik.role'] !== 'job' || labels['fabraik.runtime'] !== 'codex'
+      || typeof parent !== 'string' || !LOCAL_HERDR_TERMINAL.test(parent) || parent === address
+      || !Number.isSafeInteger(created) || created < 1 || !Number.isSafeInteger(pid) || pid < 1
+      || !Number.isSafeInteger(card) || card < 1 || labels['fabraik.card'] !== String(card)
+      || !Number.isFinite(instant) || new Date(instant).toISOString() !== runStart.replace('Z', '.000Z')
+      || typeof space !== 'string' || !space || labels['herdr.space'] !== space
+      || typeof tab !== 'string' || !tab) throw new Error('unverified Herdr job identity');
+  return { address, parent, created, pid, card, runStart, space, tab,
+    repository: labels['fabraik.repository'], workflow: labels['fabraik.workflow'] };
+}
 
 export function isCodexAppRunRecord(record) {
   if (!record || typeof record !== 'object' || Object.keys(record).length !== APP_RUN_FIELDS.length ||

@@ -7,9 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { lockLeadFile } from './cap-lock.mjs';
 import { checkoutContext, cleanupTrust } from './checkout-context.mjs';
-import { CAPTURED_KEPT, CAPTURED_RECORDS, capturedShape } from './coordinator-fixtures.mjs';
 import { gitEnvironment, MANIFEST_PATH, readManifest, regionText, verifyManifest } from './factory-sync.mjs';
 import { leftOutCause, needNotResolveCause, readSettingsFile, readSettingsHeader, SEATS, SETTINGS_PATH, treeSettings } from './runtimes.mjs';
 import * as ownerMenuModule from './owner-menu.mjs';
@@ -19,6 +17,10 @@ import { CODEX_SHARED_CONTRACTS, repairWorkflowSnapshot, verifyJobPin, workflowS
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SETTINGS = treeSettings(ROOT);
+// An install without the Herdr add-on lacks these two files, and each test that uses them is skipped there.
+const [{ lockLeadFile }, { CAPTURED_KEPT, CAPTURED_RECORDS, capturedShape }] =
+  /** @type {[typeof import('./cap-lock.mjs'), typeof import('./coordinator-fixtures.mjs')]} */ (SETTINGS.herdr
+    ? await Promise.all([import('./cap-lock.mjs'), import('./coordinator-fixtures.mjs')]) : [{}, {}]);
 // The canonical repository authors every shared file under src/, where no install writes and an adopter keeps its
 // product source; a .claude/skills/ entry copies its .agents/skills/ twin and has no source of its own. Every install
 // copies from that repository's root, so the manifest check and the path scan hold it to every entry whatever its own

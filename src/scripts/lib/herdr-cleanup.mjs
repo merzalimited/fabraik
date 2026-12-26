@@ -8,13 +8,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { herdrCommand, jobTerminalListing, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
-import { jobLaunchMarks, readCodexBinding } from './herdr-binding.mjs';
+import { nativeBindIdentity } from './checkout-context.mjs';
+import { checkedBindingIdentity, checkedCodexPlacement, checkedHomeBinding, checkedHomeJobCheckout, checkedStandaloneBinding,
+  jobLaunchMarks, readCodexBinding } from './herdr-binding.mjs';
 import { checkedJobCheckout, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
 import { coordinatorTerminals, herdrLaunchArgv, listSpaces } from './herdr-roster.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { deliveryOriginSlug } from './home-project.mjs';
 import { readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { nativeCodexLaunch, proveCodexRecord } from './process-inspection.mjs';
 import { isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot } from './pre-approved-run.mjs';
 import { CLAUDE_SESSION, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { verifyJobPin } from './workflow-pin.mjs';
@@ -924,6 +927,45 @@ async function claudeCheckoutProof({ root, launchRoot, worktree, code, marks, fo
     launchFolder, runStart, runtime: 'claude', sessionId }, observation: { worktree, admin, git, verify } };
 }
 
+// The live Codex job in this terminal, with its bound checkout `worktree`: the checks of the adapter's checkedNativeJob
+// without its payload ones. Startup is the caller, so nothing here proves a root callback; the thread is its shell's,
+// proven by the writer lock the job's process holds.
+async function codexCheckoutProof({ launchRoot, worktree }) {
+  const address = process.env.HC_TERMINAL_ID;
+  const hc = herdrCommand('hc', 5000);
+  const terminal = await readRecord(hc, address, 'verify the witness job', (value) => value);
+  if (terminal?.address !== address || terminal.state !== 'live') throw new Error('unverified terminal');
+  const job = nativeBindIdentity(terminal, launchRoot);
+  const launch = nativeCodexLaunch(terminal.argv);
+  if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
+  const { foreground, pid } = terminal;
+  if (foreground != null && foreground.pid !== pid) throw new Error('unverified Codex job foreground');
+  const thread = process.env.CODEX_THREAD_ID;
+  const verifyProcess = proveCodexRecord({ native: terminal, codexHome: process.env.CODEX_HOME ?? join(homedir(), '.codex'), thread });
+
+  const readBinding = () => readCodexBinding({ root: launchRoot, address: job.address });
+  const binding = readBinding();
+  checkedBindingIdentity(binding, job, thread);
+  const home = launch.repositoryId !== undefined;
+  let projectRoot = launchRoot;
+  if (home) {
+    await checkedHomeBinding(binding, job, launch, launchRoot);
+    await checkedCodexPlacement(binding, { herdrApp: herdrCommand('herdr-app', 5000), hc });
+    projectRoot = /** @type {string} */ (binding.projectRoot);
+  } else {
+    await checkedStandaloneBinding(binding, job, launch, launchRoot);
+  }
+  const git = witnessGit(projectRoot);
+  const { admin } = home
+    ? await checkedHomeJobCheckout(launchRoot, projectRoot, job.card, binding.repositoryId, git)
+    : checkedJobCheckout(projectRoot, job.card, git);
+  const verify = () => {
+    verifyProcess();
+    if (!isDeepStrictEqual(readBinding(), binding)) throw new Error('binding changed');
+  };
+  return { pid, job: codexWitnessJob(binding), observation: { worktree, admin, git, verify } };
+}
+
 // `root` is the integration clone, `launchRoot` the folder the job was launched in (a Home for an enrolled project's job,
 // otherwise `root`) and `worktree` the job checkout the read named; the Claude process works in `payload.cwd`.
 export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, code, payload, marks }) {
@@ -953,17 +995,11 @@ export async function recordRegistrationCheckoutWitness({ root, launchRoot, work
   const expected = [directoryIdentity(worktree), directoryIdentity(admin)];
   const address = process.env.HC_TERMINAL_ID;
   if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('HC_TERMINAL_ID must name a local terminal');
-  const codexProof = async () => {
-    const { readCodexRegistrationProof } = await import('./codex-hook-adapters.mjs');
-    const { binding, pid, admin: boundAdmin, git, verify } = await readCodexRegistrationProof({
-      address, thread: process.env.CODEX_THREAD_ID, operatingRoot: launchRoot });
-    return { pid, job: codexWitnessJob(binding), observation: { worktree, admin: boundAdmin, git, verify } };
-  };
   const claudeProof = () => claudeCheckoutProof({ root, launchRoot, worktree, code: process.env.FABRAIK_WORKFLOW_ROOT, folder: launchRoot,
     marks: { boundCard: process.env.PRE_APPROVED_RUN_CARD, preApprovedStart: process.env.PRE_APPROVED_RUN_SESSION,
       boundRepository: process.env.PRE_APPROVED_RUN_REPO } });
   const prove = async () => {
-    const proof = await (runtime === 'codex' ? codexProof() : claudeProof());
+    const proof = await (runtime === 'codex' ? codexCheckoutProof({ launchRoot, worktree }) : claudeProof());
     if (!descendsFrom(proof.pid)) throw new Error('startup is not a descendant of the job process');
     return proof;
   };
