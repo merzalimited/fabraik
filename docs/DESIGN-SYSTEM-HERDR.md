@@ -109,7 +109,7 @@ tint of one or a text shade of one.
 | Role | Use |
 |---|---|
 | `canvas` | The Inbox list's recessed ground, behind its cards and rows; the "Esc" keycap's background |
-| `surface` | The Inbox header's background, a compact Needs you card's, a Retro card's, a Running row's, an option tile's, the Handled today line's and the header's close control's background |
+| `surface` | The Inbox header's background, a compact Needs you card's, a stopped job card's, a Retro card's, a Running row's, an option tile's, the Handled today line's and the header's close control's background |
 | `foreground` | Text, including the Inbox hero, a Retro card's title, a Running row's space, tab, card number and card title, every problem line, which its label leads, and a chip's label on Herdr's own colours; the outline of a focused outlined or ghost control, of a focused option tile, of a focused Merged today name, chip or row and of the focused Handled today line; the text of a ghost control and of the Handled today line under the pointer |
 | `muted` | Secondary text: the read time, an Inbox anchor, a Needs you card's source and its program's icon or name, a Retro card's project, a Running row's program icon or name, its step word, "Step not read" and "Card title not read", a section count, a ghost control's text or icon at rest, the empty Needs you line, a stop or failure reason, a receipt's title, "No visual change", the "<folder> card <n>" text, a handled item's chip, an option tile's description, an enabled send control's icon, an answer box's outline at rest, the Handled today line with its chevron, and the Running heading and its count |
 | `dim` | A disabled control, a disabled send control's icon included; a wait time, a Running row's duration, and the asked time and no-Undo line of a Handled row |
@@ -117,10 +117,10 @@ tint of one or a text shade of one.
 | `popover` | Background of a card's response footer band |
 | `chrome` | The Inbox button at rest, as Herdr draws its own panel buttons; the shade over a view behind a merge's sheet, with the alpha `a6`, 65 percent, appended |
 | `selected` | The Inbox button while the Inbox is open; the later steps of a Running row's bar |
-| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, the Handled today line, a reading block, a receipt; the Merged today bar's upper edge, the Inbox header's bottom edge, the Running heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Open Decisions, a compact card's Open, a Retro card's Open in Decisions) |
+| `border` | Outline of a Needs you card, a Retro card, a Running row, the header's close control and its keycap, a detail well, an option tile, the Handled today line, a reading block, a receipt; the Merged today bar's upper edge, the Inbox header's bottom edge, the Running heading's and each Handled row's bottom edge, the footer's top edge; the send control and the outlined controls (Open Decisions, a compact card's Open, a stopped job card's two controls, a Retro card's Open in Decisions) |
 | `accent` | The chip tint of a suggested card's chip; the Merging step of a Running row's bar; a focused main answer's background and outline |
 | `accent_foreground` | A focused main answer's text |
-| `blocked` | The hero's dot while something waits; the header's Refresh icon, in its text shade, after a failed read; the bar and pill of a Blocked card; the chip tint of a waiting menu's and a failure's chip |
+| `blocked` | The hero's dot while something waits; the header's Refresh icon, in its text shade, after a failed read; the bar and pill of a Blocked, Stopped or Parked card; the chip tint of a waiting menu's and a failure's chip |
 | `working` | The header's Refresh icon, in its text shade, while a read runs; a Running row's spinner and the current step of its bar before Merging; the spinner in a detail well while its decision card is read; the bar and pill of a Permission card; the chip tint of a usage-limit stop's chip; the text shade of a permission's "$ " prompt; the send control's spinner |
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
@@ -161,8 +161,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - The Inbox is one scrolling list on `canvas` under a fixed header on `surface`. The header's hero, in `foreground` at
   13 semibold, reads "<n> need you" while something waits, else "Inbox"; it never reads a zero count, which a session or
   a project the panel cannot read could make untrue. The dot before it is `blocked` while something waits and `done`
-  while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: a session or the saved queue
-  cannot be read, the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the
+  while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: a session, the stopped jobs or
+  the saved queue cannot be read, the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the
   hero short first.
 - At the header's other end are six ghost controls. Four show only the icon of
   [their view button](DESIGN-SYSTEM-VIEWS.md#the-shared-header), are labelled and tooltipped "Decisions", "Floor",
@@ -176,14 +176,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   Retry. It also reads at a press of Refresh, never on a timer, and an ordinary question starts no read. A failed read is
   a "Refresh failed:" line at the top of the list.
 - Needs you has no heading. It draws each blocked session, each working Codex session or Antigravity Coordinator with a
-  verified pending question, one that was not delivered included, and then each weekly retro in the saved queue with no
-  handled mark. Running, under its heading, follows Needs you, and the Handled today line follows Running. The hero counts each session and
-  retro once, a retro whose card cannot be drawn included. Herdr's next and previous agent follow the drawn order of the
-  sessions, Needs you then Running, and skip retros. A session in none of the three is not drawn. An unreadable session
-  counts in "Herdr reported <n> sessions this panel cannot read".
+  verified pending question, one that was not delivered included, then each stopped job, and then each weekly retro in the
+  saved queue with no handled mark. Running, under its heading, follows Needs you, and the Handled today line follows
+  Running. The hero counts each session, stopped job and retro once, a retro whose card cannot be drawn included. Herdr's
+  next and previous agent follow the order Needs you, stopped jobs, Running, and skip retros. Any other session is not
+  drawn. An unreadable session counts in "Herdr reported <n> sessions this panel cannot read".
 - With nothing in Needs you the list opens with one muted line: "Nobody needs you. <n> running.", or "No session needs
-  you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while a session or
-  the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need
+  you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while a session,
+  the stopped jobs or the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need
   the owner. While the queue loads a muted line reads "Reading the queue", and with no saved queue "No queue read yet";
   any waiting session still draws.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
@@ -204,6 +204,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   questions the question groups come first, then any problem line, then the row ending in "Send answers". Open selects
   the session's space, tab and pane. A session that has asked no menu is a compact card on `surface` in the Blocked
   role: its pill, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the meta line.
+- A stopped job is a compact card too, its pill Stopped or Parked: the project's folder name and card number at 12.5
+  semibold, the card's title at 12 where the saved queue holds it, the summary at 12, then the outlined Open job tab and
+  Open Coordinator, each off with its reason in a line under them. It takes no answer.
 - A Retro card is a box on `surface` in a `border` outline with no bar: the "Weekly retro" chip and the project's folder
   name in `muted`, the retro's title, then one outlined control, "Open in Decisions", which opens Decisions with a fresh
   read and does not select the retro there. The retro is answered in Decisions.
@@ -212,14 +215,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   | Kind | Role |
   |---|---|
   | Awaiting your yes | `done` |
-  | Blocked, Run failed, Coordinator waiting | `blocked` |
+  | Blocked, Run failed, Coordinator waiting, Stopped, Parked | `blocked` |
   | Question, Plan | `ansi5` |
   | Permission | `working` |
   | Suggested | `accent` |
 
   Herdr's `done` is blue in its themes, so the panel draws `done` as a known palette's green, else as `ansi2`, a theme role as `ansi5` is for purple.
 
-  The Inbox draws Awaiting your yes, Permission, Plan, Question, Blocked and, on a Retro card's chip, Weekly retro in Suggested's role; a handoff that was not delivered is
+  The Inbox draws Awaiting your yes, Permission, Plan, Question, Blocked, Stopped, Parked and, on a Retro card's chip, Weekly retro in Suggested's role; a handoff that was not delivered is
   Blocked whatever its kind. The bar and the pill of a card share its role, and the role colour is never text. Decisions' kind chips take this table's roles for the same kinds: a merge awaiting a yes in `done`, a blocking
   question in `ansi5`, a usage-limit stop in `working`, a suggested card in `accent`, and a failed run and a waiting
   menu in `blocked`.
@@ -467,7 +470,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 |---|---|
 | No Needs you item | The header reads "Inbox" beside a `done` dot and the list opens with "Nobody needs you. <n> running." |
 | No Needs you item and a saved queue with a problem | The header reads "Inbox" beside an `idle` dot and the list opens with "No session needs you. <n> running. Some projects were not read." |
-| No Needs you item and a session or a saved queue the panel cannot read | The header reads "Inbox" beside an `idle` dot and the list draws the problem line and no empty line |
+| No Needs you item and a session, stopped jobs or a saved queue the panel cannot read | The header reads "Inbox" beside an `idle` dot and the list draws the problem line and no empty line |
 | No Needs you item while the queue is loading | The header reads "Inbox" beside an `idle` dot and the list draws "Reading the queue" and no empty line |
 | No Needs you item and no saved queue | The header reads "Inbox" beside an `idle` dot and the list draws "No queue read yet" and no empty line |
 | One or more Needs you items | The header reads "<n> need you" beside a `blocked` dot |

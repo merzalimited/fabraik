@@ -313,6 +313,9 @@ const BOARD_ID = "fabraik-queue-board-";
 const NEEDS_INCOMPLETE = "Not every card was read, so more may be waiting on you";
 const PROBLEMS_UNREADABLE = "Project problems unreadable: the queue entry is not a list";
 const NO_BOARD = "No board read for this project";
+const NO_JOB_TAB = "No open tab of this job was found";
+// The kinds of stopped job `queue.mjs menus` prints as items.
+const STOPPED_KINDS = ["unknown", "report", "parked"];
 const HOME_UNREAD = "This project's Home could not be read";
 // A saved list of problem lines: an absent list is none; a present one that is not a list is a line saying so.
 const listedProblems = (list) => (list === undefined ? [] : Array.isArray(list) ? list : [PROBLEMS_UNREADABLE]);
@@ -588,12 +591,20 @@ const problemTexts = ({ problems, items }) => [
   ...items.filter((item) => item.category === "problem").map((item) => `${folderName(item.repository)}: ${item.problem}`),
 ];
 
-// The queue receives the status used by Claude menus, plus the minimal generation evidence for held questions.
+// The queue receives the status used by Claude menus, plus the minimal generation evidence for held questions and, for a job
+// labelled as stopped, its life state, its role, card and stopped labels and the folder of its local space.
 function menuTerminalReports() {
   try {
-    return terminals().map(({ address, report, pid, foreground, created_ms, state }) => HELD_APPS.includes(report?.app)
-      ? { address, report: { state: report.state, app: report.app }, pid, foreground: foreground && { pid: foreground.pid }, created_ms, state }
-      : { address, report: report && { state: report.state } });
+    return terminals().map(({ address, report, pid, foreground, created_ms, state, labels }) => {
+      const record = HELD_APPS.includes(report?.app)
+        ? { address, report: { state: report.state, app: report.app }, pid, foreground: foreground && { pid: foreground.pid }, created_ms, state }
+        : { address, report: report && { state: report.state } };
+      const stopped = labels?.["fabraik.stopped"];
+      if (labels?.["fabraik.role"] !== "job" || stopped === undefined || stopped === "") return record;
+      const own = spaces().filter((space) => space.id === labels["fabraik.space"] && space.machine === null);
+      return { ...record, state, project: own.length === 1 ? own[0].folder : null,
+        labels: { "fabraik.role": labels["fabraik.role"], "fabraik.card": labels["fabraik.card"], "fabraik.stopped": stopped } };
+    });
   } catch (error) {
     return { unread: String(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
   }
@@ -614,25 +625,34 @@ function inboxAgents() {
 }
 const workingHeldAgent = (agent) => HELD_APPS.includes(agent.app) && agent.status === "working";
 
-// An ask may be published before its session reports working. A replaced session can reuse its address.
+// An ask may be published before its session reports working. A replaced session can reuse its address. A stopped job's
+// label, status, life state or project may change while no session does.
 function menuReadKey({ blocked, running }, reports) {
+  const listed = Array.isArray(reports) ? reports : [];
   return JSON.stringify([
     blocked.map((agent) => agent.address).sort(),
     running.filter(workingHeldAgent).map(({ address }) => {
-      const terminal = reports.find((entry) => entry.address === address);
+      const terminal = listed.find((entry) => entry.address === address);
       return [address, terminal?.pid, terminal?.foreground?.pid, terminal?.created_ms, terminal?.state, terminal?.report?.state];
     }).sort(),
+    Array.isArray(reports)
+      ? reports.filter((entry) => entry.labels).map(({ address, state, report, labels, project }) => [address, state, report?.state, labels, project]).sort()
+      : "unread",
   ]);
 }
 
-// What a run of `queue.mjs menus` printed, as `{ menus }`, the `{ items, problems }` it read, each item a waiting menu with
-// the fields the inbox finds it by, or `{ failure }`, why the panel cannot read it.
+// What a run of `queue.mjs menus` printed, as `{ menus }`, the `{ items, problems, stopped }` it read, each item a waiting menu
+// with the fields the inbox finds it by and `stopped` the `{ items, problems }` of the stopped jobs, each item with the fields
+// its card draws, or `{ failure }`, why the panel cannot read it.
 // A menu item's `approvals`, when it has one, maps each approving label to the queue's refusal or null.
 const isApprovals = (approvals) => approvals === undefined
   || (typeof approvals === "object" && approvals !== null && !Array.isArray(approvals) && Object.values(approvals).every((verdict) => verdict === null || typeof verdict === "string"));
 const isMenuItem = (item) => typeof item === "object" && item !== null && item.category === "menu"
   && typeof item.key === "string" && typeof item.terminal === "string" && typeof item.askId === "string" && Number.isFinite(item.askedAt)
   && isApprovals(item.approvals);
+const isStoppedItem = (item) => typeof item === "object" && item !== null
+  && ["key", "terminal", "card", "summary"].every((field) => isText(item[field])) && STOPPED_KINDS.includes(item.kind)
+  && (item.project === null || isText(item.project));
 function readMenusOutput(stdout) {
   let read;
   try {
@@ -641,6 +661,8 @@ function readMenusOutput(stdout) {
     return { failure: "the queue printed no JSON" };
   }
   return Array.isArray(read?.items) && read.items.every(isMenuItem) && Array.isArray(read.problems) && read.problems.every(isText)
+    && Array.isArray(read.stopped?.items) && read.stopped.items.every(isStoppedItem)
+    && Array.isArray(read.stopped.problems) && read.stopped.problems.every(isText)
     ? { menus: read } : { failure: "the queue printed no list of waiting menus" };
 }
 
@@ -2251,7 +2273,7 @@ export default class Queue extends View {
     // The inbox's waiting menus: what the latest `queue.mjs menus` read printed (null before one lands or where it failed),
     // why the latest read or a watch failed, the eligible sessions the latest read was given (null before the first), whether
     // a read runs and whether a change during it asks for one more; and the watches it keeps, which `close` cancels.
-    /** @type {{ items: any[], problems: unknown[] } | null} any because the items and problems are parsed collector JSON read field by field. */
+    /** @type {{ items: any[], problems: unknown[], stopped: { items: any[], problems: string[] } } | null} any because the items and problems are parsed collector JSON read field by field. */
     this.menus = null;
     /** @type {string | null} */
     this.menusFailure = null;
@@ -2323,7 +2345,7 @@ export default class Queue extends View {
       return;
     }
     this.menusReading = true;
-    this.menusReadKey = menuReadKey(inbox, Array.isArray(reports) ? reports : []);
+    this.menusReadKey = menuReadKey(inbox, reports);
     const began = Date.now();
     cx.spawn(async (cx) => {
       const { failure, stdout } = await this.run("menus", JSON.stringify(reports));
@@ -3758,14 +3780,14 @@ export default class Queue extends View {
     if (shown !== null) area.scroll.scroll_to_item(0);
   }
 
-  // Closes this copy's overlay, or, in Settings opened from a Board, replaces it with that Board, its Coordinator controls
+  // Closes this copy's overlay, of which the panel has none, or, in Settings opened from a Board, replaces it with that Board, its Coordinator controls
   // open; the one keyed overlay is replaced in place, so nothing is closed. The keyboard stays with Herdr, which refuses a
   // focus during render, and the Board gives it to Project settings once it loads.
   // A Lightbox marks its close for the copy that opened it.
   closeView() {
     if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
     if (this.returnsToBoard()) openView("board", this.repository, { controls: true });
-    else closeOverlay(this.overlay);
+    else if (this.view !== "panel") closeOverlay(this.overlay);
   }
 
   // Hides the panel in Herdr's layout, which keeps this copy alive.
@@ -5191,7 +5213,7 @@ export default class Queue extends View {
       return drawnFor === undefined || session?.address === drawnFor ? session : undefined;
     };
     const off = find() === undefined;
-    return { label: "Open job tab", off, said: off ? "No open tab of this job was found" : undefined,
+    return { label: "Open job tab", off, said: off ? NO_JOB_TAB : undefined,
       open: (cx) => {
         const session = find();
         if (session === undefined) { cx.notify(); return; }
@@ -6854,13 +6876,49 @@ export default class Queue extends View {
       .child(svg(this.handledOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted));
   }
 
+  // The saved queue's one board whose repository or folder is `folder`, undefined where none or several are.
+  folderBoard(folder) {
+    if (!isText(folder) || folder === "") return undefined;
+    const boards = this.state.kind === "read" && Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [];
+    const matches = boards.filter((board) => isProject(board) && [board.repository, board.folder].includes(folder));
+    return matches.length === 1 ? matches[0] : undefined;
+  }
+
   // The saved queue's card `number` of the one project the local space `id` opens, undefined where none is read.
   spaceCard(id, number) {
-    const space = spaces().find((entry) => entry.id === id && entry.machine === null);
-    if (space === undefined || !isText(space.folder) || space.folder === "") return undefined;
-    const boards = this.state.kind === "read" && Array.isArray(this.state.cache.boards) ? this.state.cache.boards : [];
-    const matches = boards.filter((board) => isProject(board) && [board.repository, board.folder].includes(space.folder));
-    return matches.length === 1 && boardCause(matches[0]) === null ? matches[0].cards.find((card) => String(card.card) === number) : undefined;
+    const board = this.folderBoard(spaces().find((entry) => entry.id === id && entry.machine === null)?.folder);
+    return board !== undefined && boardCause(board) === null ? board.cards.find((card) => String(card.card) === number) : undefined;
+  }
+
+  // A stopped or parked job's Needs you card, compact and taking no answer: its kind's pill, project and card number, its
+  // card's title where the saved queue holds it, why it stopped, then Open job tab and Open Coordinator, each control's reason
+  // or result in a line under them.
+  stoppedCard(t, { key, terminal, project, card, kind, summary }) {
+    const folder = project === null ? "Project not read" : folderName(project);
+    const board = this.folderBoard(project);
+    const title = board !== undefined && boardCause(board) === null ? board.cards.find((entry) => String(entry.card) === card)?.title : undefined;
+    const session = () => agents().filter(isAgent).find((agent) => agent.address === terminal);
+    const absent = session() === undefined;
+    const job = { id: "job", label: "Open job tab", off: absent, said: absent ? NO_JOB_TAB : undefined,
+      open: (cx) => {
+        const agent = session();
+        if (agent === undefined) cx.notify();
+        else this.goTo(agent);
+      } };
+    const coordinator = { id: "coordinator", ...(board === undefined ? { label: "Open Coordinator", off: true, said: NO_BOARD, open: undefined }
+      : this.coordinatorAction(board.repository)) };
+    return h_flex().w_full().items_stretch().rounded(10).bg(t.surface).border_1().border_color(t.border).overflow_hidden().text_size(12.5)
+      .child(div().flex_none().w(3).bg(t.blocked))
+      .child(v_flex().flex_1().min_w(0).px(12).py(10).gap(6)
+        .child(h_flex().w_full().flex_wrap().items_center().gap(8)
+          .child(roleChip(t, t.blocked, kind === "parked" ? "Parked" : "Stopped", true))
+          .child(div().min_w(0).text_size(12.5).font_semibold().child(`${folder} #${card}`)))
+        .when(isText(title), (el) => el.child(div().w_full().text_size(12).font_medium().child(title)))
+        .child(div().w_full().text_size(12).child(summary))
+        .child(h_flex().flex_wrap().gap(6).children([job, coordinator].map(({ id, label, off, open }) =>
+          controlButton(t, `fabraik-queue-stopped-${id}-${key}`, label, (_event, cx) => open?.(cx), off)
+            .accessibility_label(`${label} for ${folder} card ${card}`))))
+        .children([job, coordinator].filter(({ said }) => said !== undefined).map(({ said }) => div().w_full().text_size(12).child(said))));
   }
 
   // How far the job `job`, as `jobRun` reads it, of the terminal at `address` has got and how long it has run. The step is
@@ -6943,14 +7001,15 @@ export default class Queue extends View {
         .when(known, (line) => line.child(monoSpan(job.duration).flex_none().text_color(t.dim).accessibility_label(`Running for ${job.duration}`)))));
   }
 
-  // What the header and the list draw: the sessions that need the owner, with the open retros, those whose ask is handled and
-  // those running, which Herdr's agent navigation follows without the retros. `waiting` counts the first two, and `unsure`
-  // says that a session, the saved queue or a project in it was not read, so more may wait.
+  // What the header and the list draw: the sessions that need the owner, with the stopped jobs and the open retros, those whose
+  // ask is handled and those running; Herdr's agent navigation follows the sessions without the retros. `waiting` counts the
+  // first three, and `unsure` says that a session, the stopped jobs, the saved queue or a project in it was not read, so more
+  // may wait.
   inboxItems(cx) {
     const inbox = inboxAgents();
-    const reports = inbox.running.some(workingHeldAgent) ? menuTerminalReports() : undefined;
+    const reports = menuTerminalReports();
     const local = Array.isArray(reports) ? reports : [];
-    if (this.menusReadKey !== null && menuReadKey(inbox, local) !== this.menusReadKey) this.readAsks(cx, inbox, reports);
+    if (this.menusReadKey !== null && menuReadKey(inbox, reports) !== this.menusReadKey) this.readAsks(cx, inbox, reports);
     const needs = [];
     const handled = [];
     for (const agent of inbox.blocked) {
@@ -6973,11 +7032,13 @@ export default class Queue extends View {
       else running.push(agent);
     }
     const retros = this.openRetros();
+    const stopped = this.menus?.stopped.items ?? [];
+    const stoppedUnread = Boolean(this.menusFailure) || (this.menus?.stopped.problems.length ?? 0) > 0;
     const unreadProjects = this.state.kind === "read" && problemTexts(this.state.cache).length > 0;
     return {
-      needs, retros, handled, running, unreadable: inbox.unreadable, unreadProjects,
-      waiting: needs.length + retros.length,
-      unsure: inbox.unreadable > 0 || unreadProjects || this.state.kind !== "read",
+      needs, stopped, retros, handled, running, unreadable: inbox.unreadable, unreadProjects, stoppedUnread,
+      waiting: needs.length + stopped.length + retros.length,
+      unsure: inbox.unreadable > 0 || stoppedUnread || unreadProjects || this.state.kind !== "read",
     };
   }
 
@@ -7001,10 +7062,12 @@ export default class Queue extends View {
         .child(closeControl(t, "fabraik-queue-panel-close", "Close Side Panel", "Close (Esc)", () => this.hidePanel(), true)));
   }
 
-  // A session or a saved queue the panel has not read may still need the owner, so the empty state is not drawn then, and
-  // it claims only the sessions while a project was not read.
-  inboxLines(t, { needs, retros, handled, running, unreadable, unreadProjects, waiting }) {
-    setAgentOrder([...needs.map(({ agent }) => agent), ...running].map((agent) => agent.address));
+  // A session, the stopped jobs or a saved queue the panel has not read may still need the owner, so the empty state is not
+  // drawn then, and it claims only the sessions while a project was not read.
+  inboxLines(t, { needs, stopped, retros, handled, running, unreadable, unreadProjects, stoppedUnread, waiting }) {
+    const listed = new Set(agents().filter(isAgent).map((agent) => agent.address));
+    setAgentOrder([...new Set([...needs.map(({ agent }) => agent.address),
+      ...stopped.map((item) => item.terminal).filter((address) => listed.has(address)), ...running.map((agent) => agent.address)])]);
     const empty = unreadProjects ? `No session needs you. ${running.length} running. Some projects were not read.`
       : `Nobody needs you. ${running.length} running.`;
     const { jobs, cause } = this.runningJobs(running);
@@ -7012,14 +7075,16 @@ export default class Queue extends View {
       ...(this.menusFailure ? [problemLine(t, `Waiting menus unread: ${this.menusFailure}`)] : []),
       ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
+      ...(this.menus?.stopped.problems ?? []).map((text) => problemLine(t, text)),
       ...this.storeNotices(t, HANDLED),
       ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
       ...(Object.hasOwn(QUEUE_PENDING, this.state.kind) ? [mutedLine(t, QUEUE_PENDING[this.state.kind])] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
       ...(cause !== null && running.length > 0 ? [problemLine(t, `Job steps not read: ${cause}`)] : []),
-      ...(waiting === 0 && (unreadable > 0 || this.state.kind !== "read") ? [] : [v_flex().gap(12)
+      ...(waiting === 0 && (unreadable > 0 || stoppedUnread || this.state.kind !== "read") ? [] : [v_flex().gap(12)
         .children(waiting === 0 ? [mutedLine(t, empty)]
-          : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...retros.map((item) => this.retroCard(t, item))])]),
+          : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...stopped.map((item) => this.stoppedCard(t, item)),
+            ...retros.map((item) => this.retroCard(t, item))])]),
       // Running: its heading with its count at the right, over its rows.
       ...(running.length === 0 ? [] : [v_flex()
         .child(h_flex().w_full().justify_between().items_center().px(2).pb(6).border_b(1).border_color(t.border)
