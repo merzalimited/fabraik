@@ -42,7 +42,7 @@ decision is still unanswered and no ask of its own waits, after following **Rele
 [Deliver](deliver-reserve.md).
 
 Before asking a Class-B checkpoint, or acting on an answer marked as Chief's, read
-[Chief delegation](owner-answer.md#chief-delegation) whole.
+[Chief delegation](chief-delegation.md) whole.
 
 A button or free text in an ordinary question only answers that question. Tool and plan authorizations use their
 permission or plan prompts. The marker release, and the picks that record an approval and cannot be made in the
