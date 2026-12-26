@@ -1752,31 +1752,38 @@ async function placesTaken(hc, now, proveCodexProcess) {
 
 // Whether the counted job of `record` has merged in its current run: `merged` where the one merged pull request of its card's
 // branch holds every head its clone shows and merged after the run started, not `merged` where there is none, it is older or
-// the record names no card, and `unverified`, saying why, where that cannot be told. The clone is the home list's entry of
-// the record's `fabraik.repository` label, whose live origin must be that entry's repository by name and ID, else the record's
-// folder. GitHub must confirm the origin's name, in any letter case, and the merge is read under GitHub's own spelling. The
-// current run starts at the later of the terminal's creation and its `fabraik.continued` label.
+// the record names no card, and `unverified`, saying why, where that cannot be told, which includes a label that is not text
+// and a record naming no repository. The repository is the record's `fabraik.repository` label, else its `fabraik.origin`; the
+// clone is the home list's entry of `fabraik.repository`, whose live origin must be that entry's repository by name, else the
+// record's folder, and it must be absolute. GitHub must confirm the origin's name, in any letter case, and that repository's ID,
+// and the merge is read under GitHub's own spelling. The current run starts at the later of the terminal's creation and its
+// `fabraik.continued` label.
 /** @returns {{ merged?: boolean, unverified?: string }} */
 function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
-  const { 'fabraik.card': label, 'fabraik.repository': repository, 'fabraik.continued': continued } = record.labels ?? {};
+  const { 'fabraik.card': label, 'fabraik.repository': repository, 'fabraik.origin': started, 'fabraik.continued': continued } = record.labels ?? {};
+  if ([label, repository, started, continued].some((value) => value !== undefined && typeof value !== 'string')) {
+    return { unverified: 'its record has a label that is not text' };
+  }
   if (!/^[1-9]\d*$/.test(label)) return { merged: false };
   const card = Number(label);
   const branch = `job/${card}`;
-  const { dirname, join } = platform === 'win32' ? win32 : posixPath;
+  const { dirname, isAbsolute, join } = platform === 'win32' ? win32 : posixPath;
+  const repositoryId = repository ?? started;
+  if (repositoryId === undefined) return { unverified: 'its record names no repository' };
   let cause = 'its clone could not be read';
   try {
     const entry = repository === undefined ? undefined : listedProjects(coordinatorRoot)?.find(({ repositoryId }) => repositoryId === repository);
     if (repository !== undefined && !entry) return { unverified: 'the home list has no project of its repository' };
     const clone = entry ? entry.path : record.cwd;
-    // Without a folder, Git would read this process's own.
-    if (!nonempty(clone)) return { unverified: cause };
+    // Without an absolute folder, Git would read one under this process's own.
+    if (!nonempty(clone) || !isAbsolute(clone)) return { unverified: cause };
     const cloneGit = sameFolder(clone, root, platform) ? git
       : defaultRunner(gitExecutable({ platform }), 'git.exe', { cwd: clone, env: gitEnvironment() });
     const origin = readOrigin({ git: cloneGit });
     const slug = deliveryOriginSlug(origin);
     cause = `its clone's origin could not be confirmed ${entry ? "as the home list's repository" : 'on GitHub'}`;
     if (entry && !sameGitHubName(slug, entry.repository)) return { unverified: cause };
-    const { nameWithOwner: repo } = verifyDeliveryOrigin({ git: cloneGit, gh, origin, slug, binding: undefined, bound: repository });
+    const { nameWithOwner: repo } = verifyDeliveryOrigin({ git: cloneGit, gh, origin, slug, binding: undefined, bound: repositoryId });
     const layouts = entry ? [join(coordinatorRoot, 'worktrees', entry.name)] : [];
     cause = 'its job branch could not be read';
     const tip = jobBranchCards(cloneGit).has(card) ? cloneGit(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).trim() : undefined;
@@ -5273,7 +5280,20 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
         }
         return launched;
       };
+      // A home's job is bound to its verified repository; any other records its clone's, and starts without it where unreadable.
+      const readRepositoryLabels = () => {
+        if (verified) return [`fabraik.repository=${verified.id}`];
+        try {
+          const origin = readOrigin({ git });
+          const { id } = verifyDeliveryOrigin({ git, gh: gate.gh, origin, slug: deliveryOriginSlug(origin), binding: undefined, bound: undefined });
+          return [`fabraik.origin=${id}`];
+        } catch {
+          return [];
+        }
+      };
       const marks = jobLaunchMarks(card, runStart, workflowRoot, verified?.id);
+      // Read before a predecessor is stopped, so no GitHub read stands between the last checks and the launch.
+      const repositoryLabels = readRepositoryLabels();
       if (codexPreflight) {
         const { executable, codexHome, verifyExecutable } = codexPreflight;
         const thread = predecessor?.binding.threadId;
@@ -5302,8 +5322,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
           }
         }
         verifyExecutable();
-        // Every Codex job carries its workflow version as a label, and a home's also its repository.
-        const bound = [...(verified ? [`fabraik.repository=${verified.id}`] : []), `fabraik.workflow=${workflow}`];
+        // Every Codex job carries its workflow version as a label.
+        const bound = [...repositoryLabels, `fabraik.workflow=${workflow}`];
         const launched = await launch(['fabraik.runtime=codex', `fabraik.codexhome=${codexHome}`, ...(choice ? [`fabraik.model=${choice.model}`, `fabraik.effort=${choice.effort}`] : []), ...bound], argv);
         if (launched.code !== 0) throw new Error(`hc run failed: ${failed(launched)}`);
         if (predecessor) {
@@ -5328,7 +5348,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       // Windows has no /usr/bin/env: its tab runs the pinned version's launch-job command, which sets the same marks.
       const launcher = platform === 'win32' ? [node, win32.join(workflowRoot, 'scripts', 'coordinator.mjs'), 'launch-job'] : marks.slice(0, 1);
       const run = (claude) => launch([`fabraik.session=${session}`, `fabraik.workflow=${workflow}`, `fabraik.model=${model}`, `fabraik.effort=${effort}`,
-        ...(verified ? [`fabraik.repository=${verified.id}`] : [])], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
+        ...repositoryLabels], [...launcher, ...marks.slice(1), `ANTHROPIC_MODEL=${model}`,
         `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', ...claude]);
       if (!recorded) {
         const launched = await run(['--session-id', session, '--', entry ? homeJobPrompt(card, entry.name) : jobPrompt(card)]);

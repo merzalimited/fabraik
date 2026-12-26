@@ -647,10 +647,10 @@ test('a coordinator start counts running places from Herdr, and a job waiting on
   const spaces = () => [space('spproject1', 'fabraik', [['tb1', '1']], null, root)];
   // Two jobs run, one waits on the owner at a question menu, and a kept terminal holds a shell where Claude ran.
   const crowd = (job) => {
-    job.addJob('t11', 11, 'claude', 'working');
+    job.addJob('t11', 11, 'claude', 'working', { 'fabraik.origin': 'R_fabraik' });
     job.addJob('t12', 12, 'claude', 'blocked');
     job.addJob('t13', 13, 'bash');
-    job.addJob('t14', 14, 'claude', 'done');
+    job.addJob('t14', 14, 'claude', 'done', { 'fabraik.origin': 'R_fabraik' });
   };
 
   // At the cap of two the waiting job and the shell take no place: cards 11 and 14 do, so the start is refused and launches nothing.
@@ -682,7 +682,7 @@ test('a coordinator start counts running places from Herdr, and a job waiting on
   // A job just launched still shows the launch form's `env` in the foreground and no status: it takes a place at a cap of one, so
   // two quick starts cannot both take it.
   const starting = jobFixture({ root, spaces: spaces(), pages: READY_BOARD() });
-  starting.addJob('t11', 11, 'env', null);
+  starting.addJob('t11', 11, 'env', null, { 'fabraik.origin': 'R_fabraik' });
   assert.equal(await starting.start(5, { cap: () => 1 }), 1);
   assert.deepEqual(starting.lines, ['Card 5 not started: 1 of 1 running places are taken (cards 11); a job waiting on the owner takes none.']);
   assert.deepEqual(starting.runs(), []);
@@ -714,7 +714,7 @@ test("ANTI-REGRESSION: 609 a coordinator start counts only this machine's jobs, 
     },
   })) {
     const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
-    job.addJob('t11', 11, 'claude', 'working', { 'fabraik.space': 'spother' });
+    job.addJob('t11', 11, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.origin': 'R_fabraik' });
     arrange(job);
     const code = await job.start(5, { cap: () => 1 });
     outcomes[row] = { code, launches: job.runs().length, refusal: code === 0 ? undefined : job.lines.join('\n') };
@@ -763,7 +763,7 @@ test('a coordinator start does not count a stopped job\'s place, and counts it a
   const root = fabraikRepository(t);
   const arrange = (status) => {
     const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: [leanBoardPage([issue(12)])] });
-    job.addJob('t11', 11, 'claude', status, { 'fabraik.stopped': 'context' });
+    job.addJob('t11', 11, 'claude', status, { 'fabraik.stopped': 'context', 'fabraik.origin': 'R_fabraik' });
     return job;
   };
 

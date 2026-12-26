@@ -1431,7 +1431,7 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
   for (const [row, { reads: [before, locked, later], occupied, refusal }] of Object.entries(rows)) {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     job.machines = [{ name: 'worker', state: 'needs_login' }, { name: 'spare', state: 'needs_login' }];
-    if (occupied) job.addJob('t11', 11, 'claude', 'working');
+    if (occupied) job.addJob('t11', 11, 'claude', 'working', { 'fabraik.repository': 'R_enrolled' });
     let current = before;
     let inLock = false;
     let capReads = 0;
@@ -1476,7 +1476,7 @@ function secondProjectMerge(t) {
   const pull = { number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
   // `record` replaces the repository label and the folder of card 21's record.
   const start = async (identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` }, repo = `${ENROLLED_OWNER}/second`,
-    record = { label: { 'fabraik.repository': 'R_second' }, cwd: home }) => {
+    /** @type {{ label: Record<string, string>, cwd: string }} */ record = { label: { 'fabraik.repository': 'R_second' }, cwd: home }) => {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
       others: [space('spsecond', 'second', [['tbsecondjob21', 'job 21']], null, second)] });
     job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', ...record.label });
