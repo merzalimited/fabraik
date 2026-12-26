@@ -1190,8 +1190,9 @@ function mergedForcePushes(number, { exec, repository }) {
 
 // Whether `covers` accepts any deferral approval in the whole status history of `head`, the one read the report makes of
 // a head, since a later status may have replaced the one that stood at the merge. An entry, in any state, not recorded
-// strictly before `mergedAt` throws, since it hides what stood then; where either time is unreadable a later read may
-// settle it. `shown` says the force pushes show a deferral status there, so a history holding none conflicts with them.
+// strictly before `mergedAt` throws, since the report does not judge a status it cannot place before the merge; where
+// either time is unreadable a later read may settle it. `shown` says the force pushes show a deferral status there, so
+// a history holding none conflicts with them.
 function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
   const unreadable = `the status history of ${head} is unreadable`;
   let history;

@@ -5166,13 +5166,13 @@ const CARD_FAILURE = 'gh: HTTP 504 Gateway Timeout on the card read';
 
 // The gh `report` reads through, each call recorded: the board repository as configuredRepository reads it, the pull
 // requests associated with a commit, card MERGED_CARD's read and its label history, which holds `events`, the commit
-// status and the status history of MERGED_HEAD, EARLIER_HEAD and OLDER_HEAD, `statuses` holding a head's history newest
-// first and the status each context's first entry, taken from `combined` instead for a head it names, and the pull
-// request's force pushes `pushes`, with earlier pages where `hasPreviousPage`. `fail` names the read that fails: `pull`,
-// `card` and `statusHistory` throw, and `history`, the label history's, and `pushes` answer text that is not JSON.
+// status history of MERGED_HEAD, EARLIER_HEAD and OLDER_HEAD, `statuses` holding a head's history newest first and the
+// status each context's first entry, and the pull request's force pushes `pushes`, with earlier pages where
+// `hasPreviousPage`. `fail` names the read that fails: `pull`, `card` and `statusHistory` throw, and `history`, the
+// label history's, and `pushes` answer text that is not JSON.
 /** @param {{ nodes?: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string,
- *   statuses?: Record<string, unknown[]>, combined?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
-function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, combined = {}, pushes = [], hasPreviousPage = false }) {
+ *   statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
+function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, pushes = [], hasPreviousPage = false }) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
@@ -5187,12 +5187,6 @@ function reportExec({ nodes, comments, labels, events = [], fail, statuses = {},
       if (fail === 'card') throw new Error(CARD_FAILURE);
       assert.ok(args.includes(`number=${MERGED_CARD}`), `unexpected card read: ${call}`);
       return JSON.stringify(cardRead('R_report', MERGED_CARD, MERGED_CARD_TITLE, comments, labels));
-    }
-    const head = [MERGED_HEAD, EARLIER_HEAD, OLDER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/status?per_page=100`);
-    if (head !== undefined) {
-      const history = /** @type {{ context: string }[]} */ (combined[head] ?? statuses[head] ?? []);
-      const latest = history.filter(({ context }, at) => history.findIndex((entry) => entry.context === context) === at);
-      return JSON.stringify({ sha: head, total_count: latest.length, statuses: latest });
     }
     const listed = [MERGED_HEAD, EARLIER_HEAD, OLDER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/statuses?per_page=100`);
     if (listed !== undefined) {
@@ -5243,12 +5237,12 @@ const WHEN_NEEDED_AT_PARENT = mergeGit({ parentText: levelText('when-needed'), f
 /**
  * @typedef {[string, (repository: Record<string, any>) => void]} Alter any because a typed repository fails tsc where `nodes.at(-1)` is read (TS2532 'possibly undefined' at the closing-card edit, TS2345 at `lastEvent`) and `timelineItems.nodes` is both set to null and read (TS18047), without changing the assertions
  * @typedef {{ nodes: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string, shots?: Record<string, () => unknown>,
- *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>, combined?: Record<string, unknown[]>,
+ *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>,
  *   pushes?: unknown[], hasPreviousPage?: boolean }} ReportOptions
  * @param {ReportOptions} options
  */
-async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter, statuses, combined, pushes, hasPreviousPage }) {
-  const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail, statuses, combined, pushes, hasPreviousPage });
+async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter, statuses, pushes, hasPreviousPage }) {
+  const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail, statuses, pushes, hasPreviousPage });
   const exec = alter === undefined ? read : (args) => {
     const reply = read(args);
     if (!args.some((arg) => arg.startsWith('query=') && arg.includes(alter[0]))) return reply;
@@ -5476,10 +5470,9 @@ test('ANTI-REGRESSION: a merge report is unread where an owner approval could co
       { ...atEarlierHead(approvalEntry(ONE_DEFERRED)), pushes: [forcePush(EARLIER_HEAD, null)] }, lasting(covering(EARLIER_HEAD))],
     ['earlier pages of force pushes behind an approval of 2 findings', DEFERRED_BODY,
       { ...atMergedHead(approvalEntry(TWO_DEFERRED)), hasPreviousPage: true }, lasting(gone)],
-    // The commit status shows the deferral status the force push names, which the history's 100 entries leave out.
     ['an earlier status history of 100 entries of other checks', DEFERRED_BODY,
       { statuses: { [EARLIER_HEAD]: [...otherChecks, approvalEntry('Passed', { context: 'ci/other' })] },
-        combined: { [EARLIER_HEAD]: [failure] }, pushes: [forcePush(EARLIER_HEAD, 'FAILURE')] }, lasting(longHistory(EARLIER_HEAD))],
+        pushes: [forcePush(EARLIER_HEAD, 'FAILURE')] }, lasting(longHistory(EARLIER_HEAD))],
     ['an earlier approval with an Actions run URL', DEFERRED_BODY,
       atEarlierHead(approvalEntry(ONE_DEFERRED, { target_url: 'https://github.com/example/project/actions/runs/123' })),
       lasting(`${statusOf(EARLIER_HEAD)} has a malformed URL`)],
