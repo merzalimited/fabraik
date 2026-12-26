@@ -1,0 +1,165 @@
+# Chief delegation
+
+This file is part of the `resume` skill: a section number or quoted heading in it names a section of
+[its SKILL.md](../SKILL.md).
+
+The owner can open a window in which the home's Chief answers a few bounded engineering checkpoints for the jobs of his
+Herdr home. Delegation is off until he turns it on, and it settles only the Class-B checkpoint a Chief answer
+names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral, testing gaps or a
+settings change, answers a Class-A question or pushes anything, and every other question waits for the owner. Delegation works only on Linux.
+
+**The two classes.**
+
+- **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
+  money; external accounts, external repositories and real user data outside the job worktree; publishing releases or packages, and deploys;
+  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral and acceptance of testing gaps. A
+  Class-A question stays untouched in the Queue until the owner confirms it directly.
+- **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
+  on converging work, removing work the card did not ask for, once for a job, at a Repair stop, and resolving internal
+  engineering checkpoints strictly within the card's approved outcome, scope and reversibility, such as a plan, a repair,
+  a test list, a documentation alignment or a scope choice.
+
+Any ambiguous, unclassified or unreadable question is Class A. A checkpoint's kind is a routing hint and never decides
+who answers: code checks an ask's form and never its meaning, so Chief checks each question against the approved card,
+its scope and its reversibility, and refuses what it cannot settle. The relay and the job's hook take a Chief answer
+only for an ask from a job, not the Coordinator, that every tab passes, or the whole ask is Class A and waits for the
+owner:
+
+- Each tab is single-select, with 2 to 4 options.
+- Each tab's header is one of `B plan`, `B repair`, `B test list`, `B doc align` or `B scope`. Alternatively the whole ask
+  is one tab holding an exact fixed template, its choices in this order: `B extra pass` with `Run one more pass` and
+  `Park the card`, or `B simplify` with `Remove as proposed` and `Park the card`.
+- No tab offers `Yes, deliver`, `Merge and defer these findings`, `Merge and accept these testing gaps`, `Approve this settings change` or `I removed the
+  marker`, ends on an `Approval covers` line, or carries a `version`. A mixed menu with one such tab is refused whole.
+- No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
+
+The delegation boundary mechanically refuses to Chief only those shapes: every runtime permission or plan prompt, every
+owner approval, marker and delivery option, and every mixed menu. The meaning-level Class-A doors, money, external
+accounts and repositories, publishing releases or packages, and deploys, and the owner's direction, rest on Chief's charter, which
+refuses ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
+
+The residual limit: code cannot read the words of the question, so what a choice means lives in the job's text. Chief is
+trusted but fallible, and everything a job writes into an ask is untrusted. Owner-only approval is a workflow guarantee
+within the supported delegation routes (`answer-menu`, `delegate check` and the job's hook), not authenticated human
+identity: Chief's own shell could rewrite the queue's files, run an approval writer or answer outside those routes. Chief's
+charter, the rationale it gives, the morning digest and every guarded Class-A action staying guarded bound it.
+
+**The job's rules.** A job that asks a Class-B checkpoint, or acts on an answer marked as Chief's, follows these.
+
+- Ask only a checkpoint of a listed kind, or one exact fixed template alone, and put everything else in an
+  ordinary question to the owner. A Class-A question is the owner's whatever header it carries.
+- A Chief answer never authorises a Class-A action. The job takes the answer for its one checkpoint and, where the action
+  needs the owner, asks the owner.
+- Record each Chief answer in the worklog: each tab's header and choice, Chief's rationale and the `askId`.
+- A Chief answer marks itself: on Claude Code each tab's value is `Chief, under Class-B delegation: <label>`, on Codex
+  the answer starts `Chief answered a delegated Class-B checkpoint in Fabraik Queue:`. It answers that checkpoint only.
+- A question Chief refuses or whose answer is set aside stays with the owner. Chief does not retry it.
+- **`B extra pass`** is for one more converging pass past the cap of the **Repair stop** in
+  [repair-stop.md](repair-stop.md). It buys one pass in all for the job, once, and only while that rule
+  allows it. A second is refused with `the job's one extra pass is spent`. It is not counted in the cap
+  below.
+- **`B simplify`** is for one trim at a Repair stop, only where [repair-stop.md](repair-stop.md) lets the strike go to
+  Chief. The question names what is removed. The job never asks a trim under another header, and Chief refuses one that
+  is not a pure removal keeping every acceptance criterion, required test, guard and product meaning. A sign-off card's
+  trim is eligible; removing or loosening a guard is Class A. It buys no extra pass and resets no strike. Every other
+  choice at a non-converging stop is the owner's.
+
+**Turning delegation on and off.** Only the owner's own message turns it on, and the Coordinator runs the command with
+`--home "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"`. That is `<dir>` below: the Herdr app config directory, never a
+Fabraik Home repository checkout. Every `delegate` command and Chief's `answer-menu` refuse a home inside a Git checkout
+or without an installed queue panel. A job never turns it on: the guard refuses a Herdr job's plain attempt with
+`a Herdr job never turns on Chief delegation: the owner does`.
+
+- `node .agents/herdr/fabraik-queue/queue.mjs delegate on <terminal> <until> --home <dir>` opens a window bound to the
+  Chief process running in `<terminal>`, which must be live with a runtime running, not a shell. `<until>` is ISO 8601
+  with an offset, in the future and at most 24 hours ahead. It prints `{"on":true,"window":<id>,"chief":...,"until":...}`.
+  A window already open is closed first. Off Linux it refuses with `Chief delegation needs Linux, where the Chief process
+  can be proved; delegation stays off`.
+- `delegate off` closes the window at once and prints `{"on":false,"window":<id>,"closedAt":<iso>}`. `delegate status`
+  prints `{"on":true,...}`, or `{"on":false,"why":...}` where it was never turned on, was turned off or has expired.
+- Exit 1 from `on`, `off` or `status` never proves a window closed: the Coordinator reports the refusal to the owner.
+  After a refused `off` it forwards nothing until a later `off` or `on` succeeds.
+- Once `on` has replaced a window already open, the Coordinator first gives the owner the command for the id its alarm
+  noted, as **The digest** says. It then notes the new window id beside `until` in its earliest-deadline alarm.
+
+**Forwarding.** Nothing polls and no code forwards. On each wake the Coordinator already takes, while `delegate status`
+prints `"on":true`, it forwards each waiting Class-B ask. Those wakes are native notes, watcher `blocked` notices, the
+anonymous Codex wake, the reconciliation after the owner answers the Coordinator and startup. For each live job in scope
+that waits on an ask:
+
+1. Run `node .agents/herdr/fabraik-queue/queue.mjs delegate check <terminal> --home <dir>`. It prints
+   `{"window":<id>,"chief":"t3","terminal":<t>,"askId":<id>,"card":<N>,"checkpoint":<header>}` only for a waiting Class-B
+   ask while the window's Chief is still the live process that opened it, and its job would stay within the cap below
+   and, for a `B simplify`, has had no trim;
+   `<header>` is the ask's tab headers joined by `, `. On exit 1 it forwards nothing, and the ask stays with the owner.
+2. Send `hc send <chief> "Delegated checkpoint: terminal <t> ask <askId>, card #<N>, <checkpoint>."`, once for each
+   (window, askId) pair. It keeps the pairs it has sent.
+
+A wake skipped while the Coordinator waits on an owner question is not lost: the reconciliation after the answer checks
+and forwards the ask. An ask still waiting when another window opens is a new pair.
+
+**The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one, as the owner's
+morning ledger of Chief's answers. Its header is `Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]:
+<n> recorded answer attempt(s)`, with `attempt` plural unless `<n>` is 1, or `…: no recorded answer attempts`. Each
+attempt then has a numbered entry, `<k>. card #<N>, answered at <iso>`, with labelled lines for `repository`,
+`checkpoint`, `options shown`, `choice picked`, `rationale`, `answer delivery` and `change`; an ask of several tabs
+repeats `checkpoint` to `choice picked` for each. Text a job or Chief wrote is one JSON string, so it never reads as
+another line, or `withheld: <why>` where it holds an `Authorization` header. A field that cannot be shown reads
+`unavailable: <why>`, as `options shown` and `rationale` do for an answer recorded before the audit kept them.
+
+`change` names each pull request from the repository's own branch `job/<N>`, never a fork's: `merged at <iso>, commit
+<sha>`, `open, not merged` or `closed without merging`. It is read as the command runs, from the GitHub repository the
+folder points to now; the audit does not record which one that was then. Before reverting one, open it and check that it
+holds the decision. A change delivered any other way reads as none found. `answer delivery` is about the job receiving
+the answer, never the merge, and is one of:
+
+- `delivered`: the folder's `answer.json` still hashes to the audited answer and `end.json` is the runtime's own
+  receipt, `{"reason":"delivered","via":"panel"}` for a Claude Code ask or `{"reason":"sent-to-codex","via":"chief"}`
+  for a Codex ask;
+- `taken, delivery unconfirmed`: the job's hook took it, with no such receipt;
+- `withdrawn`: the relay audited it and then failed to publish it;
+- `not delivered`: no job took it;
+- `delivery unknown`: the ask's folder cannot be read.
+
+An invalid audit line fails the command with exit 1 and prints nothing. At the earliest-deadline alarm for `until` the
+Coordinator runs `delegate status`, and on the owner's message turning it off, `delegate off`. Only once that prints
+`"on":false` does it tell him the window ended and give him this command for his own terminal, with absolute paths and
+the id the alarm noted or `off` printed, never the newest window:
+`node <root>/.agents/herdr/fabraik-queue/queue.mjs delegate digest <window> --home <dir>`. It never runs it, or reads
+or posts its output, which may hold a credential no check knows.
+
+**Chief's answer.** Chief answers from its own tab, because the relay checks that the answer comes from inside the
+Chief process that opened the window. It reads the ask with `waiting-menu <terminal>` and the window id with `delegate
+status`, then runs
+`node .agents/herdr/fabraik-queue/queue.mjs answer-menu <terminal> <askId> --answer '<json>' --home <dir>` with one
+entry keyed by the native `id` Codex gives, the `q<n>` id the Antigravity hook prints in `waiting-menu`, or Claude
+Code's exact question text, as printed. The answer carries a `rationale`, 1 to 300 printable characters with no
+credential and not blank, saying why Chief chose as it did:
+
+```json
+{"format":1,"askId":"<askId>","by":"chief","window":"<window>","answers":{"<id or question text>":{"choices":["<label>"]}},"rationale":"<why>"}
+```
+
+An ask with several tabs takes one entry for each. The relay refuses a Chief answer for any ask that is not eligible as
+above, one with no rationale or a bad one (`Chief's answer gives no rationale`, `Chief's rationale must be 1 to 300
+printable characters with no credential`), a tab whose choices are not distinct labels with text descriptions
+(`a tab's choices are not distinct labels with text descriptions`), an audit with no opening line for the open window
+(`the Chief delegation audit holds no opening line for this window`), a closed, expired or other window, a caller
+that is not the window's Chief terminal and process, a second attempt on the same ask in the window, whether the
+first was withdrawn or uncertain, a second `B extra pass` for the same job, a second `B simplify` for the same job
+(`the job's one Chief trim is spent`), an ask that no longer waits when the relay holds the queue's lock (`the question
+could not be confirmed as still waiting, so nothing was recorded`), a job past the cap, any `panel` or `coordinator`
+answer sent from Chief's terminal, and a decision record over 2048 bytes (`its decision record is over 2048 bytes`). A
+refused ask stays with the owner, and Chief does not retry it.
+
+The cap is 10 ordinary decisions for a job in a window, where a job is its main checkout and card. Each question of an
+ask is one decision, a withdrawn answer is not counted, an answer whose delivery is uncertain is, and a `B extra pass`
+in either audit shape is left out. An ask that would take the job past 10 is refused at forwarding, by the relay and by
+the hook, and goes to the owner. A new window starts at zero. A `B simplify` counts as one of the ten and is also
+limited to one for a job in all windows together. Either choice spends it, as does an answer whose delivery is uncertain
+or that the hook set aside, even where the same ask still waits in a later window; a withdrawn one does not.
+
+The relay records the answer in the window's audit before it publishes it: one line for the attempt, holding each tab's
+header, its options with their descriptions and the choice, and the rationale. The job's hook recomputes that line from
+the ask and the answer it checked and takes the answer only while the same window is open and the line matches, so an
+answer after the window closes or expires, or one whose line does not match, is set aside and the ask keeps waiting.

@@ -53,8 +53,8 @@ repair with any check it needs completes that pass; where none remains, they are
 rebase check is an ordinary pass.
 
 **Splits.** Only a split of the card the owner approves starts a new set of scopes, `2/Plan` onward, with fresh
-budgets and baselines. The job-wide correction ceiling and what is spent of it, the rebase checks used, the Chief pass
-and the strikes carry over.
+budgets and baselines. The job-wide correction ceiling and what is spent of it, the rebase checks used, the Chief pass,
+the Chief trim and the strikes carry over.
 
 ## When a scope stops converging
 
@@ -81,10 +81,14 @@ A scope is non-converging as soon as one of these holds:
   refusal, tests or machinery that the card does not need and `AGENTS.md` does not let ride along.
 
 That scope is struck, once however often it stops, and the strike stays. Repair stops at once, budget left or not. The
-job asks the owner, never Chief, to choose between parking the card and the smallest design that drops any such
+job asks the owner to choose between parking the card and the smallest design that drops any such
 addition, still meets every acceptance criterion and keeps every required test and constraint, and says what it gives
 up. Where that design needs a round no budget covers, whether or not a seat checks it, the question names that one
-round and any exception to the correction ceiling, and his pick buys it. The job builds his pick, which ends the stop.
+round and any exception to the correction ceiling, and his pick buys it. Once for the job, while a delegation window is
+open, Chief may answer instead, through the exact `B simplify` question in [Chief delegation](chief-delegation.md), only
+where the design does nothing but remove work the card did not ask for, keeps every acceptance criterion, required test,
+guard and product meaning, and needs no round outside its budget and no exception to the ceiling. That trim buys no pass
+and resets no strike. The job builds the pick, which ends the stop.
 A finding the design removes is settled by removal, once any check **Repair** requires has run. The scope keeps its
 name, what it spent and its finding history, and the triggers above apply to any check the pick needs; every later
 scope starts clean.
@@ -98,7 +102,7 @@ check. For any other repair, that check, or a review that would spend a pass, th
 recommends parking the card.
 
 **Extra passes.** An extra pass is one named round past one converging scope's cap. The owner's yes to that round buys
-it. So does the job's one Chief answer of `Run one more pass`, as [Chief delegation](owner-answer.md#chief-delegation)
+it. So does the job's one Chief answer of `Run one more pass`, as [Chief delegation](chief-delegation.md)
 says, while fewer than two scopes of the job are struck. An owner yes renews no budget, and a push approval, a marker
 release or a deferral approval buys no pass. Approving optional machinery adds no acceptance criterion.
 
@@ -143,7 +147,7 @@ the choice made, not its text. The session leaves out any value, a label include
 the machine, and the proof it held reads `unverified`.
 
 The ledger does not travel with the branch. A local session that takes up a cloud draft opens a new one that counts as
-spent Plan, Build with its correction ceiling, both rebase checks and the Chief pass, marked `unverified`. A draft
-with a `Reviewed commit:` line counts Final as spent too: its Review findings block is evidence only of what it
-records, and the next check the owner buys sets Final's baseline. A draft without one still owes its review of the
+spent Plan, Build with its correction ceiling, both rebase checks, the Chief pass and the Chief trim, marked
+`unverified`. A draft with a `Reviewed commit:` line counts Final as spent too: its Review findings block is evidence only
+of what it records, and the next check the owner buys sets Final's baseline. A draft without one still owes its review of the
 final tree, so Final starts fresh. Any further round in a spent scope needs the owner's yes.

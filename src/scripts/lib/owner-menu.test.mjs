@@ -1814,6 +1814,42 @@ test("ANTI-REGRESSION: a Codex job's hook sets aside Chief's answer to a held me
   }
 });
 
+// Expectations from card #636's acceptance criteria 1 and 2: the hook takes a job's one `B simplify` trim and leaves a
+// second one the owner's.
+// new behaviour
+test("ANTI-REGRESSION: a Codex job's hook takes Chief's one trim and sets a second one aside", async (t) => {
+  const trim = { id: 'trim', header: 'B simplify', question: 'Remove the unused flag?',
+    options: [{ label: 'Remove as proposed', description: 'Drop the flag' }, { label: 'Park the card', description: 'Stop and park it' }] };
+  const picks = [[trim, 'Remove as proposed']];
+  const first = codexMenuFixture(t, 'job');
+  openChiefWindow(first);
+  const taken = await waitOn(first, codexInput(first.cwd, [trim]), (ask) => [
+    () => chiefPicks(first, ask.id, picks, { key: 'id' }),
+    () => { first.state.clock = START + 86_340_000; },
+  ]);
+  // The job asks again after an earlier trim of its own.
+  const second = codexMenuFixture(t, 'job');
+  openChiefWindow(second);
+  const refused = await waitOn(second, codexInput(second.cwd, [trim]), (ask) => [
+    () => {
+      const earlier = { ...second.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
+      appendFileSync(chiefAuditFile(second), chiefLine(second, earlier, chiefDecisions(picks), 'an earlier answer'));
+      chiefPicks(second, ask.id, picks, { key: 'id' });
+    },
+    () => (existsSync(second.file(ask.id, 'answer.json')) ? AGAIN : undefined),
+    () => { second.state.clock = START + 86_340_000; },
+  ]);
+  const did = (fx, id) => ({ writes: fx.writes, taken: existsSync(fx.file(id, 'taken.json')),
+    end: existsSync(fx.file(id, 'end.json')) ? fx.json(id, 'end.json') : 'no end', setAside: setAsideWhy(fx, id) });
+  assert.deepEqual({ first: did(first, taken.id), second: did(second, refused.id) }, {
+    first: { writes: [{ hookSpecificOutput: {
+      hookEventName: 'PreToolUse', permissionDecision: 'deny',
+      permissionDecisionReason: 'Chief answered a delegated Class-B checkpoint in Fabraik Queue: {"answers":{"trim":{"answers":["Remove as proposed"]}}}',
+    } }], taken: true, end: { reason: 'sent-to-codex', via: 'chief' }, setAside: 'nothing was set aside' },
+    second: { writes: [], taken: false, end: 'no end', setAside: "the job's one Chief trim is spent" },
+  });
+});
+
 // new behaviour
 test("ANTI-REGRESSION: a job's hook takes Chief's multi-tab answer only where its audit line matches the checked ask and answer, marks every tab as Chief's, and sets aside a mismatched line", async (t) => {
   const testList = chiefQuestion('B test list', ['Keep both', 'Drop the slow one', 'Merge them']);
@@ -1919,6 +1955,25 @@ test("ANTI-REGRESSION: a job's hook sets aside a Chief answer that would take it
     'the eleventh decision': 'set aside, the ask waits',
     'two tabs past the cap': 'set aside, the ask waits',
   }, "the hook takes Chief's answer only within the job's cap");
+
+  // A trim is one of the ten: a job at its cap with no earlier trim is refused it for the cap, and a recorded trim with nine
+  // plans leaves no room for a plan.
+  const trim = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
+  // Why the hook set aside Chief's `label` to `question` after ten earlier decisions, the last `tenth` overriding its line.
+  const pastTen = async (question, label, tenth = {}) => {
+    const fx = menuFixture(t);
+    openChiefWindow(fx);
+    for (let n = 1; n <= 10; n += 1) {
+      appendFileSync(chiefAuditFile(fx), earlierLine(fx, { askId: n.toString(16).padStart(2, '0').repeat(16), ...(n === 10 && tenth) }));
+    }
+    const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [question] }), (ask) => [
+      () => chiefAnswer(fx, ask.id, question, label), () => (existsSync(fx.file(ask.id, 'answer.json')) ? AGAIN : undefined), tabEnds(fx, ask),
+    ]);
+    return setAsideWhy(fx, waited.id);
+  };
+  assert.equal(await pastTen(trim, 'Remove as proposed'), 'it would take its job past 10 Chief decisions in this window', 'a trim counts as one of the ten decisions');
+  assert.equal(await pastTen(PLAN, 'Park the card', { decisions: chiefDecisions([[trim, 'Remove as proposed']]) }),
+    'it would take its job past 10 Chief decisions in this window', 'a recorded trim counts as one of the ten decisions');
 });
 
 // An earlier answer of the same job to another ask, as the relay writes it; `fields` override the line.

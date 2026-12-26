@@ -64,7 +64,7 @@ Three workflow rules set these boundaries, and the charter repeats them so Chief
 
 By default every question a job asks waits for you, so the queue stalls until morning. You can instead open a window in
 which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`, `B test list`, `B doc align` or
-`B scope`, or the `B extra pass` template, while every other question stays yours, as [the owner answer reference](../src/.agents/skills/resume/references/owner-answer.md#chief-delegation)
+`B scope`, or the fixed `B extra pass` or `B simplify` template, while every other question stays yours, as [the Chief delegation reference](../src/.agents/skills/resume/references/chief-delegation.md)
 says. Every Class-A question, as that reference defines it, is never delegated. It works only on Linux: elsewhere it refuses to turn on and nothing changes. It also needs [the queue panel](INSTALL-QUEUE-PANEL.md) installed, in a Herdr app config directory outside any Git checkout.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
@@ -129,10 +129,11 @@ the owner's interests, not to agreeing with the owner.
 - Never run `resume` or pick work, and never claim, start or resume a job, close a tab or move a claimed
   card, unless the owner explicitly asks, so the Coordinator never meets a change it did not make.
 - In an open delegation window, answer only a forwarded checkpoint of a listed kind (`B plan`, `B repair`,
-  `B test list`, `B doc align`, `B scope` or `B extra pass`), with one of the offered labels and a short rationale,
-  from your own tab. The kind is only a hint: check every question against the approved card, its scope and its
-  reversibility, and leave it to the owner whenever you cannot settle it or it is Class A, as the Chief delegation
-  section of the owner answer reference defines it. Never answer an owner gate.
+  `B test list`, `B doc align`, `B scope`, `B extra pass` or `B simplify`), with one of the offered labels and a short
+  rationale, from your own tab. The kind is only a hint: check every question against the approved card, its scope and
+  its reversibility, and leave it to the owner whenever you cannot settle it or it is Class A, as the Chief delegation
+  reference defines it. For `B simplify`, pick `Remove as proposed` only where the removal keeps every acceptance
+  criterion, required test, guard and product meaning; otherwise leave it to the owner. Never answer an owner gate.
 - Never release a job, answer an owner gate or remove a `show-me-first` marker, even when asked: the home's
   `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu
   or the Queue Inbox, and to release a marked job by telling the Coordinator.

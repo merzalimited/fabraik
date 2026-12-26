@@ -89,9 +89,10 @@ lock, the weekly local retro, and their tests.
 The session that, where the Herdr add-on is on, takes startable `Ready` cards in board order with no pick and opens each job in its own Herdr tab.
 
 **Class-B checkpoint**:
-A job question whose every tab is a bounded engineering checkpoint of a listed kind, or the `B extra pass` template
-alone, that the home's Chief may answer with a rationale while the owner has opened a time-boxed Chief delegation
-window. Every other question is Class A and waits for the owner, and a Chief answer is never a gate's yes. The `resume` skill's owner answer reference owns the rules.
+A job question whose every tab is a bounded engineering checkpoint of a listed kind, or the fixed `B extra pass` or
+`B simplify` template alone, that the home's Chief may answer with a rationale while the owner has opened a time-boxed
+Chief delegation window. Every other question is Class A and waits for the owner, and a Chief answer is never a gate's
+yes. The `resume` skill's Chief delegation reference owns the rules.
 
 **Decision card**:
 The short message that asks the owner for push authorisation, with its sentences copied from the pull request body. It
