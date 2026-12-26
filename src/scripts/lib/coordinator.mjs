@@ -1754,7 +1754,8 @@ async function placesTaken(hc, now, proveCodexProcess) {
 // branch holds every head its clone shows and merged after the run started, not `merged` where there is none, it is older or
 // the record names no card, and `unverified`, saying why, where that cannot be told. The clone is the home list's entry of
 // the record's `fabraik.repository` label, whose live origin must be that entry's repository by name and ID, else the record's
-// folder and its origin. The current run starts at the later of the terminal's creation and its `fabraik.continued` label.
+// folder. GitHub must confirm the origin's name, in any letter case, and the merge is read under GitHub's own spelling. The
+// current run starts at the later of the terminal's creation and its `fabraik.continued` label.
 /** @returns {{ merged?: boolean, unverified?: string }} */
 function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
   const { 'fabraik.card': label, 'fabraik.repository': repository, 'fabraik.continued': continued } = record.labels ?? {};
@@ -1773,12 +1774,9 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
       : defaultRunner(gitExecutable({ platform }), 'git.exe', { cwd: clone, env: gitEnvironment() });
     const origin = readOrigin({ git: cloneGit });
     const slug = deliveryOriginSlug(origin);
-    if (entry) {
-      cause = "its clone's origin could not be confirmed as the home list's repository";
-      if (!sameGitHubName(slug, entry.repository)) return { unverified: cause };
-      const identity = originRepository({ git: cloneGit, exec: gh, origin });
-      if (!deliveryIdentity(identity) || !sameGitHubName(identity.nameWithOwner, entry.repository) || identity.id !== repository) return { unverified: cause };
-    }
+    cause = `its clone's origin could not be confirmed ${entry ? "as the home list's repository" : 'on GitHub'}`;
+    if (entry && !sameGitHubName(slug, entry.repository)) return { unverified: cause };
+    const { nameWithOwner: repo } = verifyDeliveryOrigin({ git: cloneGit, gh, origin, slug, binding: undefined, bound: repository });
     const layouts = entry ? [join(coordinatorRoot, 'worktrees', entry.name)] : [];
     cause = 'its job branch could not be read';
     const tip = jobBranchCards(cloneGit).has(card) ? cloneGit(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).trim() : undefined;
@@ -1792,7 +1790,7 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
     if (records.some((worktree) => worktree.branch !== undefined && worktree.branch !== `refs/heads/${branch}`
       && folders.some((folder) => sameFolder(worktree.path, folder, platform)))) return { unverified: 'its checkout is on another branch' };
     cause = 'its merged pull requests could not be read';
-    const listed = JSON.parse(gh(['pr', 'list', '--repo', `github.com/${slug}`, '--state', 'merged', '--head', branch, '--json', 'number,headRefOid']));
+    const listed = JSON.parse(gh(['pr', 'list', '--repo', `github.com/${repo}`, '--state', 'merged', '--head', branch, '--json', 'number,headRefOid']));
     if (!Array.isArray(listed) || !listed.every((row) => positiveNumber(row?.number) && typeof row.headRefOid === 'string' && FULL_COMMIT.test(row.headRefOid))) {
       return { unverified: cause };
     }
@@ -1803,7 +1801,7 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
       return { unverified: matches.length ? 'more than one merged pull request matches it' : 'no merged pull request matches its branch and checkout' };
     }
     cause = 'its pull request could not be confirmed';
-    const pull = exactDeliveryPull(gh, slug, { pr: matches[0].number, head: matches[0].headRefOid, branch, base: 'main' });
+    const pull = exactDeliveryPull(gh, repo, { pr: matches[0].number, head: matches[0].headRefOid, branch, base: 'main' });
     if (pull.state !== 'MERGED') return { unverified: cause };
     if (!validMergeTimestamp(pull.mergedAt)) return { unverified: 'its merge time is not a canonical UTC time' };
     const starts = [record.created_ms, ...(continued === undefined ? [] : [/^\d+$/.test(continued) ? Number(continued) : NaN])];

@@ -1601,7 +1601,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "ae9e7bf9a750724daf4ba0da5e0bf6e45b520149a10c49f0eb40106d46e5099b"
+      "sha256": "817e08c38b04bfd4f8e0b068346fa568dd4a174c3ac6c513b2d90d6c03291fd7"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1697,7 +1697,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "2b64a8f5696db0fd121adc3211ecdbdf7c401d9b1792c778cd8290b7b910a208"
+      "sha256": "595e4fd982a94bb7e51b1227adb6020d5924e48154955153ca9057c0144924fc"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
