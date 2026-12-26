@@ -367,7 +367,7 @@ function branchIdentity(git, card, tip) {
 }
 
 /** @typedef {{ liveStopAllowed: (raw: unknown, witness: { runtime: 'claude' | 'codex', sessionId?: string }, selector: { cls?: string } | undefined) => (() => void) | undefined, print: (line: string) => void }} CleanupWake */
-/** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, launchRoot: string, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => string, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
+/** @typedef {{ folder: string, root: ReturnType<typeof directoryIdentity>, launchRoot: string, origin: string, native: Awaited<ReturnType<typeof localNativeInventory>>, verifyRoot: () => void, wake?: CleanupWake, pendingCards?: number[] }} LocalCleanupScope */
 
 // The same lock protects the first durable record and the existing local effect checks. `launch`, given only for an
 // enrolled project's Home sweep, names the Home its jobs were launched in and the repository ID their terminals carry.
@@ -379,14 +379,26 @@ export async function withLocalCleanup(root, git, work, held, wake, launch) {
     const lock = await lockLeadFile(join(folder, 'cleanup.lock'));
     if (!lock) throw withClears(new Error('the repository cleanup.lock is held'), 'the other cleanup ends');
     try {
-      const verifyRoot = () => clearing(REPOSITORY_CHECK, () => {
+      const readRoot = () => clearing(REPOSITORY_CHECK, () => {
         lock.check();
         if (!isCanonicalLeadFolder(folder)) throw new Error('the cleanup state directory is no longer owned and private');
         if (!isDeepStrictEqual(first, directoryIdentity(root))) throw new Error('the integration root identity changed');
         integrationGitDir(root, git);
         return deliveryOriginSlug(readOrigin({ git })).toLowerCase();
       });
-      const origin = verifyRoot();
+      const origin = readRoot();
+      // Every job shares this check, so its first failure stands: one job's proof may report it as that job's own hold.
+      /** @type {unknown} */
+      let failed;
+      const verifyRoot = () => {
+        if (failed) throw failed;
+        try {
+          if (readRoot() !== origin) throw withClears(new Error('the integration root origin changed'), REPOSITORY_CHECK);
+        } catch (error) {
+          failed = error;
+          throw error;
+        }
+      };
       const launchRoot = launch?.root ?? root;
       const native = await localNativeInventory(root, launch ?? { root }, wake);
       const pendingCards = wake && readdirSync(folder).map((name) => Number(/^card-([1-9]\d*)\.json$/.exec(name)?.[1])).filter(positiveInteger);
@@ -583,7 +595,7 @@ export const localCleanupProof = (scope, observation, git, reserveOuter) => clea
     }
   };
   const verifyRepository = () => {
-    if (verifyRoot() !== origin) throw withClears(new Error('the integration root origin changed'), REPOSITORY_CHECK);
+    verifyRoot();
     requireSnapshot(witnessPath, witnessed);
   };
   const physical = () => {
