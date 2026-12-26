@@ -60,11 +60,12 @@ where it is repaired. Callers without a pinned job keep the bullets above.
 
 ## A merged job's running place
 
-A job's running place frees at its merge, without cleanup or card closure. At the cap, `start` frees the place of each
-job whose exact pull request merged in its current run, one at a time until fewer places than the cap are taken. Where
-it then refuses, it adds `Card <N> keeps its place: its merge could not be verified: <reason>.` for each job whose merge
-it could not verify. A job's current run starts at the later of its terminal's `created_ms` and its `fabraik.continued`
-label, which `start` writes when it continues a stopped job.
+The place of a job a home started, one whose record carries `fabraik.repository`, frees at its merge, without cleanup or
+card closure. Any other job keeps its place until it ends, stops or waits on the owner. At the cap, `start` frees the
+place of each home job whose exact pull request merged in its current run, one at a time until fewer places than the cap
+are taken. Where it then refuses, it adds `Card <N> keeps its place: its merge could not be verified: <reason>.` for each
+home job whose merge it could not verify. A home job's current run starts at the later of its terminal's `created_ms` and
+its `fabraik.continued` label, which `start` writes when it continues a stopped job.
 
 These limits affect the count only; nothing is stopped or removed:
 
@@ -75,9 +76,6 @@ These limits affect the count only; nothing is stopped or removed:
 - An owner's answer continues the current run and starts no new one. A job that does new work on such an answer after
   its merge takes no place.
 - A job that `start` continues after its merge, for example to finish closeout, keeps its place until it ends.
-- A job outside a home list whose branch and checkout are both gone keeps its place until it ends.
-- A job outside a home list whose clone's origin is changed, while it runs, to a copy of the repository frees its place
-  on a merge there of its exact commit.
 
 ## Retry an evicted entry
 

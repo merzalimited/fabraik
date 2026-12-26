@@ -98,8 +98,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   just started or resumed, takes a place. A blocked job or working Codex job with a verified, active
   unanswered question frees its place; on a worker that question frees none. So does `fabraik.stopped=<kind>`
   outside `working`, or a kept shell, `resting` in `classifyTerminal` (`scripts/lib/board-claim.mjs`).
-  At the cap, `start` first frees the place of each job whose exact pull request merged in its current run
-  and names the rest. `cap` in
+  At the cap, `start` first frees the place of each home job whose exact pull request merged in its current run
+  and names each home job whose merge it could not verify. `cap` in
   `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` sets it: 1 or more (5 if unset) or `"off"`, no count;
   `node scripts/settings.mjs machine cap=<n|off>` saves it.
 - **Confirm a start.** Fresh Claude Code prints `Card <N>'s job session <name> is starting in tab job <N> with session

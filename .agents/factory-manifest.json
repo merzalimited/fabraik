@@ -303,7 +303,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "ae70081995682d02c47769c76d5c2dd6d06095c9e9b27f7cbebd492d5ecf1c02"
+      "sha256": "bd8a660d501a31cad047bb7f3946638bd795da92506e899b8d1ad06be4902822"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -319,7 +319,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-recovery.md",
-      "sha256": "fdd1139bc50bc75ca7cb22b0e2c97e7f5e379933ede8078deaf16ead8fc63237"
+      "sha256": "005055b5ce0765150cc9d3e0836c543a0145f5e8e9d63dc9daa90c2f89883b51"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "ae70081995682d02c47769c76d5c2dd6d06095c9e9b27f7cbebd492d5ecf1c02"
+      "sha256": "bd8a660d501a31cad047bb7f3946638bd795da92506e899b8d1ad06be4902822"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1003,7 +1003,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-recovery.md",
-      "sha256": "fdd1139bc50bc75ca7cb22b0e2c97e7f5e379933ede8078deaf16ead8fc63237"
+      "sha256": "005055b5ce0765150cc9d3e0836c543a0145f5e8e9d63dc9daa90c2f89883b51"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",
@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "8d03dd2ac0e142ada673f8a12301cd2f775e59677760cf30dbdd6ab9efbf12d6"
+      "sha256": "639d3f1c10af67409591186704a27f2217b16394b5d8c36410ff609d0d3c9fe5"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
@@ -1697,11 +1697,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "bf7032b381db28bdb4403efda0d4669f2e5c57fe34012754f4090d9dc9863db0"
+      "sha256": "f135899e2341d1d96a9c8412f33e6dce572dd40e77e6bbd1a40e61d0343494a0"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "fdf987b1d29ed5b0cf356b995d3c696995232052c86b0cb7d9d87d972e0353d2"
+      "sha256": "b6cb9a1b3759a3b44f2bb7d454d50ec0901c6b552b4b75b58d4edb71629dc47f"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

@@ -1700,7 +1700,7 @@ export const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card
 export const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], origin?: string, repository?: { id: string, nameWithOwner: string }, tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
-export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin = 'https://github.com/example/fabraik.git', repository, tabNew, onLaunch }) {
+export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
   const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
   const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
     machines: /** @type {{ name: string, state: string }[]} */ ([]),
@@ -1807,13 +1807,13 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
   // Its `hc get` status is `status` (a real Herdr state: `working`, `blocked` at a question menu, `done`), or null where the session is still starting.
   // `labels` are further labels of its record, such as the `fabraik.stopped` kind. A test sets `replies['send <address>']` to make
   // `hc send` answer otherwise than exit 0, and `replies['read <address>']` to answer `hc read`, which fails otherwise;
-  // `hc label <address> k=v` (or `k=`), one or several, sets each label on the record. The record was launched from the
-  // fixture's root by the coordinator t0 at 2026-11-19T10:00:00Z, two hours before the fixture's clock.
+  // `hc label <address> k=v` (or `k=`), one or several, sets each label on the record. The record was created at
+  // 2026-11-19T10:00:00Z, two hours before the fixture's clock.
   fixture.addJob = (address, card, foreground, status = 'done', labels = {}) => {
     const name = `fabraik-job-${card}`;
     const pid = 1000 + Number(address.slice(address.lastIndexOf('/') + 2));
     fixture.terminals.push({ address, agent: 'claude', cwd: ROOT, name, parent: 't0', state: 'live', turn: 1 });
-    fixture.details[address] = { address, name, state: 'live', keep: true, pid, cwd: root, parent: 't0', created_ms: Date.parse('2026-11-19T10:00:00Z'), argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
+    fixture.details[address] = { address, name, state: 'live', keep: true, pid, created_ms: Date.parse('2026-11-19T10:00:00Z'), argv: foreground === 'bash' ? ['/usr/bin/bash'] : ['/usr/bin/env', 'claude'],
       foreground: { name: foreground, pid }, status: status === null ? null : { app: 'claude-code', state: status },
       labels: { 'fabraik.role': 'job', 'fabraik.space': 'spproject1', 'fabraik.card': String(card), ...labels } };
   };

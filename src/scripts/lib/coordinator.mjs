@@ -1750,17 +1750,16 @@ async function placesTaken(hc, now, proveCodexProcess) {
   return taken;
 }
 
-// Whether the counted job of `record` has merged in its current run: `merged` where the one merged pull request of its card's
-// branch holds every head its clone shows and merged after the run started, not `merged` where there is none, it is older or
-// the record names no card, and `unverified`, saying why, where that cannot be told, which includes a label that is not text.
-// The clone is the home list's entry of `fabraik.repository`, else the record's folder, and its path must be absolute, on
-// Windows with a drive or share. GitHub must confirm the live origin; an entry's job must also match its repository's name,
-// in any letter case, and ID, and the merge is read under GitHub's spelling. A record outside a home list needs a head, its
-// local branch or registered checkout, since nothing else ties the merge to the job; a home's is tied by that ID. The run
-// starts at the later of the terminal's creation and its `fabraik.continued` label.
+// Whether the counted job of `record` has merged in its current run. Only a home's job, one with a `fabraik.repository`
+// label, is read; any other keeps its place unread. Its clone is the home list's entry of that ID, and GitHub must confirm
+// the clone's origin by the entry's repository name, in any letter case, checked before GitHub is asked, and by the ID.
+// `merged` where the one merged pull request of its card's branch holds every head the clone shows and merged after the run
+// started, at the later of the terminal's creation and its `fabraik.continued` label; not `merged` where there is none, it
+// is older or the record names no card; `unverified`, saying why, where that cannot be told.
 /** @returns {{ merged?: boolean, unverified?: string }} */
 function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
   const { 'fabraik.card': label, 'fabraik.repository': repository, 'fabraik.continued': continued } = record.labels ?? {};
+  if (repository === undefined) return { merged: false };
   if ([label, repository, continued].some((value) => value !== undefined && typeof value !== 'string')) {
     return { unverified: 'its record has a label that is not text' };
   }
@@ -1770,28 +1769,25 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
   const { dirname, join } = platform === 'win32' ? win32 : posixPath;
   let cause = 'its clone could not be read';
   try {
-    const entry = repository === undefined ? undefined : listedProjects(coordinatorRoot)?.find(({ repositoryId }) => repositoryId === repository);
-    if (repository !== undefined && !entry) return { unverified: 'the home list has no project of its repository' };
-    const clone = entry ? entry.path : record.cwd;
-    // Without an absolute folder, Git would read one under this process's own.
-    const absolute = platform === 'win32' ? windowsAbsolutePath(clone) : nonempty(clone) && posixPath.isAbsolute(clone);
-    if (!absolute) return { unverified: cause };
+    const entry = listedProjects(coordinatorRoot)?.find(({ repositoryId }) => repositoryId === repository);
+    if (!entry) return { unverified: 'the home list has no project of its repository' };
+    const clone = entry.path;
     const cloneGit = sameFolder(clone, root, platform) ? git
       : defaultRunner(gitExecutable({ platform }), 'git.exe', { cwd: clone, env: gitEnvironment() });
     const origin = readOrigin({ git: cloneGit });
     const slug = deliveryOriginSlug(origin);
-    cause = `its clone's origin could not be confirmed ${entry ? "as the home list's repository" : 'on GitHub'}`;
-    if (entry && !sameGitHubName(slug, entry.repository)) return { unverified: cause };
+    cause = "its clone's origin could not be confirmed as the home list's repository";
+    if (!sameGitHubName(slug, entry.repository)) return { unverified: cause };
     const { nameWithOwner: repo } = verifyDeliveryOrigin({ git: cloneGit, gh, origin, slug, binding: undefined, bound: repository });
-    const layouts = entry ? [join(coordinatorRoot, 'worktrees', entry.name)] : [];
+    const layout = join(coordinatorRoot, 'worktrees', entry.name);
     cause = 'its job branch could not be read';
     const tip = jobBranchCards(cloneGit).has(card) ? cloneGit(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).trim() : undefined;
     cause = 'its worktrees could not be read';
     const listing = cloneGit(['worktree', 'list', '--porcelain', '-z']);
-    const checkout = registeredJobWorktrees(clone, () => listing, platform, layouts).get(card);
+    const checkout = registeredJobWorktrees(clone, () => listing, platform, [layout]).get(card);
     // A checkout attached to another branch is not found by card, so the card's job folders are read too.
     const folders = [join(clone, '.claude', 'worktrees', `job-${card}`), join(dirname(clone), 'jobs', `${card}`),
-      ...layouts.flatMap((layout) => [join(layout, `job-${card}`), join(layout, `${card}`)])];
+      join(layout, `job-${card}`), join(layout, `${card}`)];
     const records = /** @type {import('./job-cards.mjs').WorktreeRecord[]} */ (parseWorktreeList(listing, platform));
     if (records.some((worktree) => worktree.branch !== undefined && worktree.branch !== `refs/heads/${branch}`
       && folders.some((folder) => sameFolder(worktree.path, folder, platform)))) return { unverified: 'its checkout is on another branch' };
@@ -1802,7 +1798,6 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
     }
     if (listed.length === 0) return { merged: false };
     const heads = [tip, checkout?.head].filter((head) => head !== undefined);
-    if (!entry && heads.length === 0) return { unverified: 'its branch and checkout are both gone' };
     const matches = listed.filter(({ headRefOid }) => heads.every((head) => head === headRefOid));
     if (matches.length !== 1) {
       return { unverified: matches.length ? 'more than one merged pull request matches it' : 'no merged pull request matches its branch and checkout' };
@@ -4756,8 +4751,8 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // only on the verdict `continue` or `stopped`, `hostname` naming this machine, and is refused, naming its verdict, on any other or where a
 // read fails; a card with none needs a startable Ready card or a verified same-parent Codex stale claim. Under `capLock`, with a
 // whole-number cap, it counts running places, this machine's live job terminals running that are not blocked on the owner, and refuses at
-// that many of them, first freeing, one at a time until fewer remain, the place of each job merged in its current run (see
-// mergedJob) and naming each whose merge could not be verified; a cap of `off` skips the count. The cap is the one `fleet` gives, or `cap()` for a caller without `fleet`. It verifies the parent is the project's sole running Coordinator on an installed
+// that many of them, first freeing, one at a time until fewer remain, the place of each home job whose merge is verified in its
+// current run (see mergedJob) and naming each whose merge could not be verified; a cap of `off` skips the count. The cap is the one `fleet` gives, or `cap()` for a caller without `fleet`. It verifies the parent is the project's sole running Coordinator on an installed
 // runtime and rereads recorded jobs and registered worktree holders before choosing the runtime. A new job uses the
 // requested runtime, else its named model's runtime, else the live Coordinator's runtime, except that under an Antigravity Coordinator a fresh job runs Claude Code (Codex where Claude Code is not installed) and a Claude job there uses Opus at medium (`jobRuntimeUnder`, `claudeSessionOf`). Existing jobs keep their runtime. A conflicting request refuses
 // before any mutation. Launching Codex requires a preflight and binding reader. An unreadable reply, record, cap or
