@@ -115,6 +115,11 @@ const init = (dir) => {
   commit(dir, '--allow-empty');
   return dir;
 };
+const initApart = (dir) => {
+  git(dirname(dir), 'init', '-q', '-b', 'main', '--separate-git-dir', `${dir}.git`, dir);
+  commit(dir, '--allow-empty');
+  return dir;
+};
 const commit = (dir, ...args) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'x', ...args);
 const scratchFolder = (t) => {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), 'checkout-context-')));
@@ -276,17 +281,35 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose ow
   quiet(t);
   const scratch = scratchFolder(t);
   const home = init(join(scratch, 'home'));
-  const listed = init(join(scratch, 'listed'));
-  put(home, HOME_LIST, listing(['listed', listed]));
+  put(home, HOME_LIST, listing());
+  const carrier = initApart(join(scratch, 'carrier'));
   const linked = join(scratch, 'linked');
-  git(listed, 'worktree', 'add', '-q', linked, '-b', 'topic');
-  const notes = join(listed, 'notes');
+  git(carrier, 'worktree', 'add', '-q', linked, '-b', 'topic');
+  const notes = join(carrier, 'notes');
   mkdirSync(notes);
-  refuses(home, listed, 'as it stands', COMMIT);
-  for (const [label, folder] of [['naming a linked worktree', linked], ['naming a subfolder', notes]]) {
-    git(listed, 'config', 'core.worktree', folder);
-    refuses(home, listed, label, COMMIT);
+  const copy = join(scratch, 'copy');
+  cpSync(carrier, copy, { recursive: true });
+  // On disk only: neither the index nor HEAD tells, so only the folder the configuration hides shows the marker.
+  put(carrier, '.agents/factory-settings.json', '{}');
+  refuses(home, carrier, 'as it stands', COMMIT);
+  for (const [label, folder] of [['naming a linked worktree', linked], ['naming a subfolder', notes], ['naming a copy of the folder', copy]]) {
+    git(carrier, 'config', 'core.worktree', folder);
+    refuses(home, carrier, label, COMMIT);
   }
+});
+
+test('ANTI-REGRESSION: 704 branch work stays refused in every root checkout that opens the Git directory of a listed project', (t) => {
+  quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  const listed = initApart(join(scratch, 'listed'));
+  put(home, HOME_LIST, listing(['listed', listed]));
+  const copy = join(scratch, 'copy');
+  cpSync(listed, copy, { recursive: true });
+  refuses(home, listed, 'as it stands', COMMIT);
+  refuses(home, copy, 'a copy of its folder', COMMIT);
+  git(listed, 'config', 'core.worktree', copy);
+  refuses(home, listed, 'naming a copy of its folder', COMMIT);
 });
 
 test('ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved', (t) => {
@@ -299,7 +322,7 @@ test('ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the 
   put(home, HOME_LIST, listing(['looped', 'projects/looped', true]));
   const vault = init(join(scratch, 'vault'));
   refuses(home, vault, 'a listed path that loops', COMMIT);
-  assert.match(mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /cannot tell whether Fabraik manages .*vault.*looped/);
+  assert.match(mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /cannot tell whether Fabraik manages .*vault.*ELOOP.*looped/);
 });
 
 test('704 a listed clone that is gone keeps no other repository refused', (t) => {
@@ -314,14 +337,13 @@ test('704 a listed clone that is gone keeps no other repository refused', (t) =>
 
 test('704 a Home whose Git directory is separate frees a repository its list does not name', (t) => {
   const scratch = scratchFolder(t);
-  const home = join(scratch, 'home');
-  mkdirSync(join(scratch, 'store'));
-  git(scratch, 'init', '-q', '-b', 'main', '--separate-git-dir', join(scratch, 'store', 'home.git'), home);
-  commit(home, '--allow-empty');
+  const home = initApart(join(scratch, 'home'));
   const listed = init(join(scratch, 'listed'));
   put(home, HOME_LIST, listing(['listed', listed]));
   const vault = init(join(scratch, 'vault'));
   assert.equal(judged(home, vault, 'git commit -m x'), '', 'a repository on no list');
+  const apart = initApart(join(scratch, 'apart'));
+  assert.equal(judged(home, apart, 'git commit -m x'), '', 'a repository on no list whose own Git directory is separate');
   refuses(home, listed, 'the listed clone', COMMIT);
 });
 
