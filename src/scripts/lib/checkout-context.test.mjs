@@ -330,7 +330,8 @@ test('704 a listed clone that is gone keeps no other repository refused', (t) =>
   const home = init(join(scratch, 'home'));
   mkdirSync(join(home, 'projects'));
   symlinkSync(join(scratch, 'gone'), join(home, 'projects', 'moved'), 'junction');
-  put(home, HOME_LIST, listing(['moved', 'projects/moved', true]));
+  mkdirSync(join(scratch, 'emptied'));
+  put(home, HOME_LIST, listing(['moved', 'projects/moved', true], ['emptied', join(scratch, 'emptied')]));
   const vault = init(join(scratch, 'vault'));
   assert.equal(judged(home, vault, 'git commit -m x'), '');
 });
