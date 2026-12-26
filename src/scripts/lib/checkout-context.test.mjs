@@ -272,6 +272,36 @@ test("ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose ow
   refuses(home, carrier, "naming another repository's files", COMMIT);
 });
 
+test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another folder of the same repository', (t) => {
+  quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  const listed = init(join(scratch, 'listed'));
+  put(home, HOME_LIST, listing(['listed', listed]));
+  const linked = join(scratch, 'linked');
+  git(listed, 'worktree', 'add', '-q', linked, '-b', 'topic');
+  const notes = join(listed, 'notes');
+  mkdirSync(notes);
+  refuses(home, listed, 'as it stands', COMMIT);
+  for (const [label, folder] of [['naming a linked worktree', linked], ['naming a subfolder', notes]]) {
+    git(listed, 'config', 'core.worktree', folder);
+    refuses(home, listed, label, COMMIT);
+  }
+});
+
+test('ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved', (t) => {
+  const mock = quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  mkdirSync(join(home, 'projects'));
+  symlinkSync(join(home, 'projects', 'loop-end'), join(home, 'projects', 'looped'), 'junction');
+  symlinkSync(join(home, 'projects', 'looped'), join(home, 'projects', 'loop-end'), 'junction');
+  put(home, HOME_LIST, listing(['looped', 'projects/looped', true]));
+  const vault = init(join(scratch, 'vault'));
+  refuses(home, vault, 'a listed path that loops', COMMIT);
+  assert.match(mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /cannot tell whether Fabraik manages .*vault.*looped/);
+});
+
 test('704 a listed clone that is gone keeps no other repository refused', (t) => {
   const scratch = scratchFolder(t);
   const home = init(join(scratch, 'home'));
