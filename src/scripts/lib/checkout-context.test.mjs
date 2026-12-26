@@ -142,9 +142,8 @@ const listing = (...entries) => JSON.stringify({ projects: entries.map(([name, p
 })) });
 const ROOT_RULE = /in the integration checkout: the root stays on main/;
 const FREED_WORK = ['git commit -m x', 'git branch topic', 'git switch -c topic'];
-/** @type {(cwd: string, operatingRoot: string) => ReturnType<typeof checkoutContext>} */
-const contextFor = checkoutContext;
-const judged = (operatingRoot, cwd, command) => blockReason(command, contextFor(cwd, operatingRoot).checkout);
+const COMMIT = ['git commit -m x'];
+const judged = (operatingRoot, cwd, command) => blockReason(command, checkoutContext(cwd, operatingRoot).checkout);
 const refuses = (operatingRoot, cwd, label, commands = FREED_WORK) => {
   for (const command of commands) assert.match(judged(operatingRoot, cwd, command), ROOT_RULE, `${label}: ${command}`);
 };
@@ -157,8 +156,8 @@ test("ANTI-REGRESSION: 704 branch work stays refused in the root checkout of the
   git(root, 'worktree', 'add', '-q', job, '-b', 'job/1');
   mkdirSync(join(root, 'src'));
   refuses(root, root, 'the root');
-  refuses(root, join(root, 'src'), 'a subfolder');
-  refuses(job, root, 'a hook installed in a linked worktree');
+  refuses(root, join(root, 'src'), 'a subfolder', COMMIT);
+  refuses(job, root, 'a hook installed in a linked worktree', COMMIT);
   assert.equal(judged(root, job, 'git commit -m x'), '', 'a linked worktree stays free');
 });
 
@@ -171,9 +170,9 @@ test('ANTI-REGRESSION: 704 branch work stays refused in the root checkout of eve
   symlinkSync(aliased, join(home, 'projects', 'aliased'), 'junction');
   put(home, HOME_LIST, listing(['placed', 'projects/placed', true], ['aliased', 'projects/aliased', true], ['absolute', absolute], ['uncloned', 'projects/uncloned']));
   refuses(home, placed, "from the Home's hook, a clone in projects/");
-  refuses(home, aliased, "from the Home's hook, the physical path of a clone linked into projects/");
-  refuses(home, absolute, "from the Home's hook, an uncoordinated clone listed elsewhere");
-  refuses(placed, aliased, "from another project's hook, the physical path of a clone linked into projects/");
+  refuses(home, aliased, "from the Home's hook, the physical path of a clone linked into projects/", COMMIT);
+  refuses(home, absolute, "from the Home's hook, an uncoordinated clone listed elsewhere", COMMIT);
+  refuses(placed, aliased, "from another project's hook, the physical path of a clone linked into projects/", COMMIT);
 });
 
 for (const marker of ['.agents/factory-settings.json', '.agents/factory-manifest.json']) {
@@ -189,14 +188,14 @@ for (const marker of ['.agents/factory-settings.json', '.agents/factory-manifest
     const inherited = process.env.GIT_INDEX_FILE;
     t.after(() => { if (inherited === undefined) delete process.env.GIT_INDEX_FILE; else process.env.GIT_INDEX_FILE = inherited; });
     process.env.GIT_INDEX_FILE = join(scratch, 'empty-index');
-    refuses(home, carrier, 'in the index only, with another index in the environment');
+    refuses(home, carrier, 'in the index only, with another index in the environment', COMMIT);
     delete process.env.GIT_INDEX_FILE;
     commit(carrier);
     git(carrier, 'rm', '-q', '--cached', marker);
-    refuses(home, carrier, 'in HEAD only');
+    refuses(home, carrier, 'in HEAD only', COMMIT);
     git(carrier, 'replace', 'HEAD', 'HEAD~1');
     assert.equal(git(carrier, 'ls-tree', '-r', '--name-only', 'HEAD'), '', 'the plant is live: a read that follows the replacement finds no marker');
-    refuses(home, carrier, 'in HEAD only, behind a replacement object');
+    refuses(home, carrier, 'in HEAD only, behind a replacement object', COMMIT);
   });
 }
 
@@ -207,33 +206,18 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout that can
   const vault = init(join(scratch, 'vault'));
   refuses(home, vault, 'a hook that knows no Home');
   put(home, HOME_LIST, '{');
-  refuses(home, vault, 'a malformed project list');
+  refuses(home, vault, 'a malformed project list', COMMIT);
   put(home, HOME_LIST, listing());
   for (const [name, value] of [['GIT_DIR', join(home, '.git')], ['GIT_COMMON_DIR', join(vault, '.git')], ['GIT_WORK_TREE', home], ['GIT_REFERENCE_BACKEND', 'files']]) {
     const inherited = process.env[name];
     t.after(() => { if (inherited === undefined) delete process.env[name]; else process.env[name] = inherited; });
     process.env[name] = value;
-    refuses(home, vault, `an environment holding ${name}`);
+    refuses(home, vault, `an environment holding ${name}`, COMMIT);
     delete process.env[name];
   }
-  refuses(home, partialClone(scratch), 'a partial clone whose HEAD tree would have to be fetched');
+  refuses(home, partialClone(scratch), 'a partial clone whose HEAD tree would have to be fetched', COMMIT);
   put(vault, '.git/packed-refs', 'no reference');
-  refuses(home, vault, 'a repository whose HEAD Git cannot read');
-});
-
-test('ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage', (t) => {
-  const scratch = scratchFolder(t);
-  const home = init(join(scratch, 'home'));
-  put(home, HOME_LIST, listing());
-  refuses(home, init(join(scratch, 'vault')), 'an unmanaged repository', ['git checkout -- notes.md', 'git checkout -B main topic',
-    'git merge topic', 'git cherry-pick topic', 'git revert HEAD', 'git rebase topic', 'git am patch.mbox']);
-});
-
-test('ANTI-REGRESSION: 704 branch work behind env named by its path stays refused in the root checkout of a repository Fabraik does not manage', (t) => {
-  const scratch = scratchFolder(t);
-  const home = init(join(scratch, 'home'));
-  put(home, HOME_LIST, listing());
-  refuses(home, init(join(scratch, 'vault')), 'an unmanaged repository', FREED_WORK.map((command) => `/usr/bin/env ${command}`));
+  refuses(home, vault, 'a repository whose HEAD Git cannot read', COMMIT);
 });
 
 test('ANTI-REGRESSION: 704 judging branch work in a repository starts no file monitor that repository names', (t) => {
@@ -249,6 +233,63 @@ test('ANTI-REGRESSION: 704 judging branch work in a repository starts no file mo
   rmSync(started);
   for (const command of FREED_WORK) judged(home, vault, command);
   assert.ok(!existsSync(started), 'no monitor started');
+});
+
+test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose branch file is damaged', (t) => {
+  quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  put(home, HOME_LIST, listing());
+  const carrier = init(join(scratch, 'carrier'));
+  const marker = '.agents/factory-settings.json';
+  put(carrier, marker, '{}');
+  git(carrier, 'add', '.');
+  commit(carrier);
+  git(carrier, 'rm', '-q', '--cached', marker);
+  rmSync(join(carrier, marker));
+  for (const [damage, content] of [['an empty branch file', ''], ['a branch file holding no object id', 'garbage\n']]) {
+    writeFileSync(join(carrier, '.git', 'refs', 'heads', 'main'), content);
+    refuses(home, carrier, damage, ['git commit -m x', 'git switch --orphan topic']);
+  }
+});
+
+test("ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another repository's files", (t) => {
+  quiet(t);
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  put(home, HOME_LIST, listing());
+  const carrier = init(join(scratch, 'carrier'));
+  const marker = '.agents/factory-settings.json';
+  put(carrier, marker, '{}');
+  git(carrier, 'add', '.');
+  rmSync(join(carrier, marker));
+  const other = init(join(scratch, 'other'));
+  refuses(home, carrier, 'as it stands', COMMIT);
+  git(carrier, 'config', 'core.worktree', other);
+  refuses(home, carrier, "naming another repository's files", COMMIT);
+});
+
+test('704 a listed clone that is gone keeps no other repository refused', (t) => {
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  mkdirSync(join(home, 'projects'));
+  symlinkSync(join(scratch, 'gone'), join(home, 'projects', 'moved'), 'junction');
+  put(home, HOME_LIST, listing(['moved', 'projects/moved', true]));
+  const vault = init(join(scratch, 'vault'));
+  assert.equal(judged(home, vault, 'git commit -m x'), '');
+});
+
+test('704 a Home whose Git directory is separate frees a repository its list does not name', (t) => {
+  const scratch = scratchFolder(t);
+  const home = join(scratch, 'home');
+  mkdirSync(join(scratch, 'store'));
+  git(scratch, 'init', '-q', '-b', 'main', '--separate-git-dir', join(scratch, 'store', 'home.git'), home);
+  commit(home, '--allow-empty');
+  const listed = init(join(scratch, 'listed'));
+  put(home, HOME_LIST, listing(['listed', listed]));
+  const vault = init(join(scratch, 'vault'));
+  assert.equal(judged(home, vault, 'git commit -m x'), '', 'a repository on no list');
+  refuses(home, listed, 'the listed clone', COMMIT);
 });
 
 // Git prints a checkout's long form, so a list that names it by its 8.3 alias still lists it.
@@ -287,12 +328,6 @@ test('704 commit, branch and switch pass in the root checkout of a repository Fa
   }
   assert.equal(judged(home, home, `git -C "${vault}" commit -m x`), '', 'reached from the Home root');
   assert.match(judged(home, vault, `git -C "${home}" commit -m x`), ROOT_RULE, 'the Home root reached from it');
-  assert.equal(judged(home, vault, 'git commit --amend -m x'), '', 'a form that rewrites history');
-  assert.equal(judged(home, vault, 'git switch --discard-changes topic'), '', 'a form that discards changes');
-  assert.equal(judged(home, vault, 'git commit -m GIT_DIR=notes'), '', 'an assignment that is only the message');
-  assert.match(judged(home, vault, 'GIT_AUTHOR_NAME=x git commit -m x'), ROOT_RULE, 'a variable in front');
-  assert.match(judged(home, vault, 'env git commit -m x'), ROOT_RULE, 'the env wrapper in front');
-  assert.match(judged(home, vault, 'git commit --no-verify -m x'), /skips the pre-commit gates/);
 });
 
 test('704 a root checkout that cannot be shown to be unmanaged is refused with its cause on stderr', (t) => {
@@ -349,8 +384,10 @@ test('704 a Git too old to refuse a lazy fetch keeps the refusal, names the opti
   assert.throws(() => git(partial, 'ls-tree', 'HEAD'));
   assert.ok(existsSync(started), 'the plant is live: a read that may fetch starts the transport');
   rmSync(started);
+  refuses(home, partial, 'a partial clone read by this Git', COMMIT);
+  assert.ok(!existsSync(started), 'this Git starts no transport');
   useOlderGit(t, join(scratch, 'older-git'));
-  refuses(home, partial, 'a partial clone read by an older Git', ['git commit -m x']);
+  refuses(home, partial, 'a partial clone read by an older Git', COMMIT);
   assert.match(mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /cannot tell whether Fabraik manages .*--no-lazy-fetch/);
   assert.ok(!existsSync(started), 'no transport started');
 });

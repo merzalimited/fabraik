@@ -875,6 +875,43 @@ test('ANTI-REGRESSION: branch work behind an env prefix is refused in the root c
   assert.equal(blockReason(`env cd "${JOB}" && git commit -m "wip"`, inRoot), rootReason('commit'));
 });
 
+const inUnmanagedRoot = { ...inRoot, isUnmanaged: () => true };
+
+test('ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage', () => {
+  const branchWork = {
+    'git checkout -- notes.md': 'checkout',
+    'git checkout -B main topic': 'checkout',
+    'git merge topic': 'merge',
+    'git cherry-pick topic': 'cherry-pick',
+    'git revert HEAD': 'revert',
+    'git rebase topic': 'rebase',
+    'git am patch.mbox': 'am',
+  };
+  for (const [command, subcommand] of Object.entries(branchWork)) {
+    assert.equal(blockReason(command, inUnmanagedRoot), rootReason(subcommand), command);
+  }
+});
+
+test('ANTI-REGRESSION: 704 branch work behind env named by its path stays refused in the root checkout of a repository Fabraik does not manage', () => {
+  const branchWork = {
+    '/usr/bin/env git commit -m x': 'commit',
+    '/usr/bin/env git branch topic': 'branch',
+    '/usr/bin/env git switch -c topic': 'switch',
+  };
+  for (const [command, subcommand] of Object.entries(branchWork)) {
+    assert.equal(blockReason(command, inUnmanagedRoot), rootReason(subcommand), command);
+  }
+});
+
+test('704 the forms of commit, branch and switch an unmanaged root checkout frees and refuses', () => {
+  assert.equal(blockReason('git commit --amend -m x', inUnmanagedRoot), '', 'a form that rewrites history');
+  assert.equal(blockReason('git switch --discard-changes topic', inUnmanagedRoot), '', 'a form that discards changes');
+  assert.equal(blockReason('git commit -m GIT_DIR=notes', inUnmanagedRoot), '', 'an assignment that is only the message');
+  assert.equal(blockReason('GIT_AUTHOR_NAME=x git commit -m x', inUnmanagedRoot), rootReason('commit'), 'a variable in front');
+  assert.equal(blockReason('env git commit -m x', inUnmanagedRoot), rootReason('commit'), 'the env wrapper in front');
+  assert.equal(blockReason('git commit --no-verify -m x', inUnmanagedRoot), REASON_COMMIT_NO_VERIFY);
+});
+
 test('pulling main forward, deleting branches, worktree upkeep, and reads pass in the root checkout', () => {
   for (const command of [
     'git pull',
