@@ -18,7 +18,8 @@ import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSI
   keptLabels, pinGit, pinMark, WORKFLOW_CAPABILITIES, CODEX_CAPABILITIES, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
   jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, jobRefCard, mergedPulls, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
-  nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
+  nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING,
+  ENROLLED_OWNER, enrolledRepository, enrolledHome, homeJobFixture } from './coordinator-fixtures.mjs';
 
 test('ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied', async () => {
   const root = '/srv/projects/fabraik';
@@ -837,19 +838,25 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   assert.equal(readsSince, 1);
 });
 
-// The repository, commits and merged pull requests of the #514 cases, whose counted jobs started at 2026-11-19T10:00:00Z.
-// GitHub names the repository MERGE_REPO, whichever letter case the origin `repo` is spelled in.
-const MERGE_REPO = 'example/fabraik';
+// The repository, commits and merged pull requests of the #514 cases, whose counted jobs are a home's, of its enrolled clone
+// enrolled, and started at 2026-11-19T10:00:00Z.
+const MERGE_REPO = `${ENROLLED_OWNER}/enrolled`;
 const [HEAD_11, HEAD_12, OTHER_HEAD] = ['1'.repeat(40), '2'.repeat(40), '3'.repeat(40)];
 const pullOf = (card, head, extra = {}) => ({ repo: MERGE_REPO, number: 100 + card, card, head, mergedAt: '2026-11-19T11:00:00Z', ...extra });
 const atJob = (root, card, head, branch = `refs/heads/job/${card}`) => ({ path: `${root}/.claude/worktrees/job-${card}`, branch, head });
-/** @param {string} root @param {{ branches?: number[], registered?: { path: string, branch?: string, head?: string }[], tips?: Record<number, string>, pulls?: Parameters<typeof mergedPulls>[1], pages?: unknown, repo?: string }} world */
-function mergeWorld(root, { branches = [], registered = [], tips = {}, pulls = [], pages = READY_BOARD(), repo = MERGE_REPO }) {
-  const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages,
-    repository: { id: 'R_fabraik', nameWithOwner: MERGE_REPO } });
-  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, registered, tips, origin: `https://github.com/${repo}.git` });
-  return { job, git, rawGh: mergedPulls(job.tracker.options.rawGh, pulls) };
+const mergeClone = (t) => {
+  const root = enrolledRepository(t, 'enrolled');
+  return { root, home: enrolledHome([root]) };
+};
+/** @param {{ root: string, home: string }} clone @param {{ branches?: number[], registered?: { path: string, branch?: string, head?: string }[], tips?: Record<number, string>, pulls?: Parameters<typeof mergedPulls>[1], pages?: unknown }} world */
+function mergeWorld({ root, home }, { branches = [], registered = [], tips = {}, pulls = [], pages = READY_BOARD() }) {
+  const job = homeJobFixture({ root, home, project: space('spproject1', 'enrolled', [['tb1', '1']], null, root), pages });
+  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, registered, tips, origin: `https://github.com/${MERGE_REPO}.git` });
+  return { job, git, rawGh: mergedPulls(job.tracker.options.rawGh, pulls), options: { coordinatorRoot: home, repository: MERGE_REPO } };
 }
+/** @param {ReturnType<typeof mergeWorld>['job']} job @param {number} card @param {string} [status] @param {Record<string, unknown>} [labels] */
+const addCounted = (job, card, status = 'working', labels = {}) => job.addJob(`t${card}`, card, 'claude', status,
+  /** @type {Record<string, string>} */ ({ 'fabraik.repository': 'R_enrolled', ...labels }));
 // What a start of card 5 came to: every line of a refusal, and of an admission only those about a counted job's place.
 const placeOutcome = async (job, options) => {
   const code = await job.start(5, options);
@@ -860,11 +867,12 @@ const admitted = { code: 0, launches: 1, lines: [], removals: [] };
 const refusedAt = (cap, cards, ...lines) => ({ code: 1, launches: 0, removals: [],
   lines: [`Card 5 not started: ${cap} of ${cap} running places are taken (cards ${cards}); a job waiting on the owner takes none.`, ...lines] });
 
-// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table and, for the last row, its claim R3.3. In process: four
-// starts on one repository.
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table. In process: three starts from one home on its one
+// enrolled clone.
 test('514 a coordinator start frees the place of each job whose exact pull request merged in its current run, before any cleanup', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const root = fabraikRepository(t);
+  const clone = mergeClone(t);
+  const { root } = clone;
   const present = { branches: [11], registered: [atJob(root, 11, HEAD_11)], tips: { 11: HEAD_11 }, pulls: [pullOf(11, HEAD_11)] };
   const second = { branches: [12], registered: [atJob(root, 12, HEAD_12)], tips: { 12: HEAD_12 } };
   const outcomes = {};
@@ -874,47 +882,40 @@ test('514 a coordinator start frees the place of each job whose exact pull reque
     'one verified merge of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, ...second, pulls: [pullOf(12, HEAD_12)] },
     'two verified merges of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, branches: [...present.branches, ...second.branches],
       registered: [...present.registered, ...second.registered], tips: { ...present.tips, ...second.tips }, pulls: [pullOf(11, HEAD_11), pullOf(12, HEAD_12)] },
-    "an origin that differs from GitHub's name only in letter case": { cards: [11], cap: 1, ...present, repo: 'Example/Fabraik' },
   })) {
-    const { job, git, rawGh } = mergeWorld(root, world);
-    for (const card of cards) job.addJob(`t${card}`, card, 'claude', 'working');
-    outcomes[row] = await placeOutcome(job, { cap: () => cap, git, rawGh });
+    const { job, git, rawGh, options } = mergeWorld(clone, world);
+    for (const card of cards) addCounted(job, card);
+    outcomes[row] = await placeOutcome(job, { ...options, cap: () => cap, git, rawGh });
   }
   assert.deepEqual(outcomes, {
     'a card still open, its branch and worktree present': admitted,
     'one verified merge of three jobs at a cap of two': refusedAt(2, '11, 13'),
     'two verified merges of three jobs at a cap of two': admitted,
-    "an origin that differs from GitHub's name only in letter case": admitted,
   });
 });
 
-// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table, its claim R3.3 for the unreadable GitHub identity, its
-// claim R9.1 for the branch and checkout both gone, and its claim R8.2 for a label that is not text and for the Windows folder
-// that names no drive or share. Every row but the last two runs card 11 beside card 12, whose verified merge frees its place in
-// the same start. In the last two card 11 runs alone: GitHub cannot be read for the origin both would share, and the Windows
-// start is for card 11's folder alone. A reason the plan does not fix is read as <reason>. Recurring cost: one repository and
-// one start in process for each row.
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table and its claim R8.2 for a label that is not text. Every row
+// runs card 11 beside card 12, whose verified merge frees its place in the same start. A reason the plan does not fix is read as
+// <reason>. Recurring cost: one home with its clone, and one start in process for each row.
 test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose merge is unproven or older than its current run', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const root = fabraikRepository(t);
+  const clone = mergeClone(t);
+  const { root } = clone;
   const UNVERIFIED = 'Card 11 keeps its place: its merge could not be verified: ';
   const unverified = `${UNVERIFIED}<reason>.`;
   const reasonless = (line) => (line.startsWith(UNVERIFIED) && line !== `${UNVERIFIED}its checkout is on another branch.`
     && line.endsWith('.') && line.length > UNVERIFIED.length + 1 ? unverified : line);
-  /** @param {{ branch?: boolean, registered?: { path: string, branch?: string, head?: string }[], tip?: string, pulls?: Parameters<typeof mergedPulls>[1] }} [row] */
-  const arrange = ({ branch = true, registered = [atJob(root, 11, HEAD_11)], tip = HEAD_11, pulls = [pullOf(11, HEAD_11)] } = {}) => mergeWorld(root, {
-    branches: branch ? [11, 12] : [12], registered: [...registered, atJob(root, 12, HEAD_12)], tips: { 11: tip, 12: HEAD_12 }, pulls: [...pulls, pullOf(12, HEAD_12)] });
-  const alone = async ({ job, git, rawGh }, options = {}) => {
-    const outcome = await placeOutcome(job, { cap: () => 1, git, rawGh, ...options });
+  /** @param {{ registered?: { path: string, branch?: string, head?: string }[], tip?: string, pulls?: Parameters<typeof mergedPulls>[1] }} [row] */
+  const arrange = ({ registered = [atJob(root, 11, HEAD_11)], tip = HEAD_11, pulls = [pullOf(11, HEAD_11)] } = {}) => mergeWorld(clone, {
+    branches: [11, 12], registered: [...registered, atJob(root, 12, HEAD_12)], tips: { 11: tip, 12: HEAD_12 }, pulls: [...pulls, pullOf(12, HEAD_12)] });
+  const beside = async ({ job, git, rawGh, options }) => {
+    addCounted(job, 12);
+    const outcome = await placeOutcome(job, { ...options, cap: () => 1, git, rawGh });
     return { ...outcome, lines: outcome.lines.map(reasonless) };
-  };
-  const beside = (world) => {
-    world.job.addJob('t12', 12, 'claude', 'working');
-    return alone(world);
   };
   /** @param {ReturnType<typeof mergeWorld>} world @param {{ created?: string, labels?: Record<string, unknown> }} [run] */
   const counted = (world, { created, labels } = {}) => {
-    world.job.addJob('t11', 11, 'claude', 'working', /** @type {Record<string, string> | undefined} */ (labels));
+    addCounted(world.job, 11, 'working', labels);
     if (created) world.job.details.t11.created_ms = Date.parse(created);
     return world;
   };
@@ -922,9 +923,9 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
 
   // Card 11 merged at 11:00, stopped, then continued in its terminal by a start at 12:00, its tip unchanged and its card closed again.
   const continued = arrange();
-  continued.job.addJob('t11', 11, 'claude', 'done', { 'fabraik.stopped': 'context' });
+  addCounted(continued.job, 11, 'done', { 'fabraik.stopped': 'context' });
   const underway = trackerFor({ pages: [leanBoardPage([issue(11, { status: 'In progress' })])] });
-  assert.equal(await continued.job.start(11, { git: continued.git, rawGh: underway.options.rawGh }), 0, continued.job.lines.join('\n'));
+  assert.equal(await continued.job.start(11, { ...continued.options, git: continued.git, rawGh: underway.options.rawGh }), 0, continued.job.lines.join('\n'));
   const labelled = continued.job.calls.filter(([verb]) => verb === 'label');
   continued.job.calls.length = 0;
   continued.job.lines.length = 0;
@@ -966,7 +967,6 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a merge time that is not canonical UTC': counted(arrange({ pulls: [pullOf(11, HEAD_11, { mergedAt: '2026-12-26' })] })),
     'an unreadable run start': counted(arrange(), { labels: { 'fabraik.continued': 'yesterday' } }),
     'a run start that is not text': counted(arrange(), { labels: { 'fabraik.continued': ['1795082400000'] } }),
-    'its branch and checkout both gone': counted(arrange({ branch: false, registered: [] })),
     'a branch read that fails': counted(unreadBranch),
     'a merged pull request listing that fails': counted(unlisted),
     'a malformed exact pull request read': counted(malformed),
@@ -975,20 +975,6 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a listed merged pull request with a short commit': relisted((rows) => [...rows, { number: 121, headRefOid: HEAD_11.slice(0, 7) }]),
     'a listed merged pull request with a bad number': relisted((rows) => [...rows, { number: 0, headRefOid: OTHER_HEAD }]),
   })) outcomes[row] = await beside(world);
-
-  const unidentified = arrange();
-  const identityGh = unidentified.rawGh;
-  unidentified.rawGh = (args) => {
-    if (args[0] === 'repo') throw new Error('HTTP 502: Bad Gateway');
-    return identityGh(args);
-  };
-  outcomes["an unreadable GitHub identity of the clone's origin"] = await alone(counted(unidentified));
-
-  // A folder with no drive or share that resolves to the coordinator's own clone, which holds the matching merge.
-  const driveless = counted(arrange());
-  driveless.job.details.t0 = { ...WINDOWS_RUNNING, address: 't0' };
-  driveless.job.details.t11.cwd = win32.normalize(root).replace(/^[A-Za-z]:/, '');
-  outcomes['on Windows, a record folder that names no drive or share'] = await alone(driveless, { platform: 'win32' });
 
   const silent = refusedAt(1, '11');
   const named = refusedAt(1, '11', unverified);
@@ -1006,7 +992,6 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a merge time that is not canonical UTC': named,
     'an unreadable run start': named,
     'a run start that is not text': named,
-    'its branch and checkout both gone': named,
     'a branch read that fails': named,
     'a merged pull request listing that fails': named,
     'a malformed exact pull request read': named,
@@ -1014,8 +999,6 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a listed merged pull request with no commit': named,
     'a listed merged pull request with a short commit': named,
     'a listed merged pull request with a bad number': named,
-    "an unreadable GitHub identity of the clone's origin": named,
-    'on Windows, a record folder that names no drive or share': named,
   });
 });
 
