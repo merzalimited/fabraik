@@ -1191,7 +1191,7 @@ function mergedForcePushes(number, { exec, repository }) {
 // Whether `covers` accepts any deferral approval in the whole status history of `head`, the one read the report makes of
 // a head, since a later status may have replaced the one that stood at the merge. An entry, in any state, not recorded
 // strictly before `mergedAt` throws, since the report does not judge a status it cannot place before the merge; where
-// either time is unreadable a later read may settle it. `shown` says the force pushes show a deferral status there, so
+// either time is unreadable a later read may settle it. `shown` says some force push shows a deferral status there, so
 // a history holding none conflicts with them.
 function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
   const unreadable = `the status history of ${head} is unreadable`;
@@ -1220,7 +1220,8 @@ function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
 // Why a merged pull request's held `check` cannot be called unapproved, as { cause, lasting }, `lasting` where no later
 // read changes it, or undefined where GitHub shows that no owner approval could have covered `own`, its own review. An
 // approval that covers it is a cause too, since this proves neither its part in the merge nor a carry. As in the live
-// carry, only an approval of a count carries; every earlier head is read, whatever the heads before it held.
+// carry, only an approval of a count carries, so only then are the force pushes read, before any history. The merged head
+// and then each earlier head they name are read once each, whatever the heads before it held.
 /** @returns {{ cause: string, lasting?: true } | undefined} */
 export function unverifiedApproval({ number, url, headRefOid, mergedAt }, own, { exec, repository }) {
   const runners = { exec, repository, mergedAt: utcSecond(mergedAt) };
@@ -1231,13 +1232,14 @@ export function unverifiedApproval({ number, url, headRefOid, mergedAt }, own, {
   const recordedAt = (head) => ({ cause: `the ${DEFERRAL_CONTEXT} status of ${head} records an approval of this review, which this report does not verify`, lasting: true });
   try {
     if (!isText(headRefOid) || !COMMIT.test(headRefOid)) throw new Error(`the merged head of pull request #${number} is unreadable`);
-    if (historyCovers(headRefOid, covers, false, runners)) return recordedAt(headRefOid);
-    if (own.count === 0n) return undefined;
-    const { nodes, pageInfo } = mergedForcePushes(number, runners);
+    const { nodes, pageInfo } = own.count === 0n ? { nodes: [], pageInfo: { hasPreviousPage: false } } : mergedForcePushes(number, runners);
+    const earlier = nodes.toReversed().map((push) => push.beforeCommit);
+    const shown = new Set(earlier.filter((commit) => commit?.status?.context).map((commit) => commit.oid));
     const gone = `an earlier head of pull request #${number} cannot be read, with any owner approval it held`;
-    for (const { beforeCommit: before } of nodes.toReversed()) {
-      if (before === null) throw new UnusableApproval(gone);
-      if (before.oid !== headRefOid && historyCovers(before.oid, covers, before.status?.context, runners)) return recordedAt(before.oid);
+    // A null earlier head has no oid: it stays in its place as undefined.
+    for (const oid of new Set([headRefOid, ...earlier.map((commit) => commit?.oid)])) {
+      if (oid === undefined) throw new UnusableApproval(gone);
+      if (historyCovers(oid, covers, shown.has(oid), runners)) return recordedAt(oid);
     }
     if (pageInfo.hasPreviousPage) throw new UnusableApproval(gone);
     return undefined;
