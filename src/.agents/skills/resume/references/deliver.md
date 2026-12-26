@@ -193,12 +193,21 @@ arguments, inline rerun reason and outcome fields for private details before sel
 `reasons:` lines stay private. Only place the selected raw lines outside comments and code fences.
 
 Use `--render` for selected, validated runner artifacts on this head. Pass `--tier`, the selected
-`--review-attempt <name>` values and settled counts as applicable. For native Codex proof requiring coordinator
+`--review-attempt <name>` values and the finding record as applicable. For native Codex proof requiring coordinator
 verification, use `--codex-native-verified` only after the
 [native result check](codex.md#verify-the-native-result). For a validated manual review (including Windows and
 own-family routes), coordinator-settled repair, carried review, documented fallback or seat unavailability, or
 direct delivery, use `--render-evidence` with the validated Review record. Follow the
 [review routes](review-routes.md) for the required evidence and declarations.
+
+Keep the finding record beside the worklog as `job_<card>-dispositions.json` and pass it with `--dispositions <file>`:
+`{"format":1,"findings":[{"id":"F1","disposition":"fixed"},{"id":"F2","disposition":"deferred","followUp":214}]}`.
+List each `fixed`, `dismissed` or `deferred` finding once, in `F<number>` order, never renumbered. Leave out upstream
+findings and advisories. Only a deferral takes `followUp`, its follow-up card in this repository; where it has none,
+one the owner set aside included, file that card first. Add `--raised <n>` where merged duplicates leave fewer entries
+than the artifacts report. The review totals come from the record. With `--render-evidence`, copy the printed block directly
+under the Review findings summary and the printed totals into the `Review:` line. The delivery judgement refuses a
+damaged saved record; a body without one keeps its usual route.
 
 Exit 0 renders the selected receipts and current head, plus validated structured review output in full mode.
 Evidence-only rendering leaves review validation to the session. Exit 3 or 2 emits no publishable blocks. Settle

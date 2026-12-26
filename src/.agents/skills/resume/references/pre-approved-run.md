@@ -191,4 +191,4 @@ read each whole too.
    `gh pr edit --base`, `gh api` and every other GitHub write are not judged. The git settings gh reads to choose a
    draft's head are not checked, and ready and merge admit any pull request in the repository that holds no settings change past Tier 2 the owner has not approved, which they judge at the pull request's own head. Neither guard hook
    entry sets a timeout, and a Claude Code hook that times out does not block. The guard reads no write-up, except a
-   Herdr job's `Reviewed commit:` line, as **What the guard checks** in [merge-on-evidence.md](merge-on-evidence.md) says.
+   Herdr job's, as **What the guard checks** in [merge-on-evidence.md](merge-on-evidence.md) says.

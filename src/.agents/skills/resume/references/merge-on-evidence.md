@@ -120,7 +120,7 @@ is unreadable, never clear.
 card's marker, and no pull request, except that a Herdr job's deferred finding can need its card's one open pull request, pushed as [the merge route](herdr-job.md#the-merge-route) says. It prints `merges <card>` where nothing holds, or `waits <card>: ` followed by the
 held reasons in that order and, at `always`, the line `every card waits for you: waitForOwner is always`, joined by a
 semicolon and a space. It exits 0 for a judgement, 1 with its usage for a rejected argument, and 2 for a level,
-write-up or board it cannot read, or a card the board does not hold, naming it on stderr as `unreadable <card>:
+write-up, a damaged review findings record in it included, or board it cannot read, or a card the board does not hold, naming it on stderr as `unreadable <card>:
 <cause>`. The session runs it; the git guard does not. A held reason stops a pre-approved run's card session for good: no
 card record clears it, so the owner answers in the run session, which shows and delivers the work as **Batch review**
 under "7. Push authorisation" says.
@@ -164,7 +164,10 @@ merge, `--auto` or not, must carry `--match-head-commit <that head>`, so GitHub 
 guard also refuses a raw write of the `fabraik/owner-settings` status in every session and a Herdr job's own
 `approve-settings`. For a Herdr job it also
 refuses unless the pull request's head is `HEAD` and the saved write-up and the published body each name `HEAD` on
-their one `Reviewed commit:` line. At a Herdr merge it also refuses an owner-deferred finding the owner's approval, at `HEAD` or carried to it, does not cover, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
+their one `Reviewed commit:` line, and unless both carry the same whole review findings record or neither carries one.
+At a Herdr merge it also refuses an owner-deferred finding the owner's approval, at `HEAD` or carried to it, does not cover, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
+Outside a Herdr job, a pre-approved run included, nothing automatic at ready or merge compares the published record with
+the saved one.
 
 **What the settings hold does not stop.** Under one shared GitHub login the hold is an accident-catcher: a deliberate bypass, a
 spelling the guard does not read, a write through the web page or the API, or a permission mode that skips prompts is
