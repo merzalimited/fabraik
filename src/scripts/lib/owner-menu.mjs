@@ -958,8 +958,8 @@ function windowRecord(text) {
 // the window's `opened` line and one unwithdrawn `answered` line for the answer with the SHA-256 of `bytes`, equal whole to
 // the line this hook computes, an extra pass and a trim must each be the job's first, and the job's ordinary decisions in the
 // window within CHIEF_DECISION_CAP.
-// It then runs `duringTake` and writes `taken.json`. Returns false, taking nothing, where the lock stays busy, and throws why
-// the answer is set aside.
+// It then runs `duringTake`, checks the window's end again at the time it records and writes `taken.json`. Returns false,
+// taking nothing, where the lock stays busy, and throws why the answer is set aside.
 function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
   const queue = join(dirname(dirname(dirname(store))), QUEUE_FOLDER);
   const read = (name, max, what) => {
@@ -1004,7 +1004,10 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
       && other.card === ask.card && !withdrawn(other)).reduce((sum, other) => sum + ordinaryDecisions(other.decisions), 0);
     if (spent > CHIEF_DECISION_CAP) throw new Error(`it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`);
     duringTake();
-    writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
+    // The checks above can outlast the window.
+    const takenAt = now();
+    if (takenAt >= window.until) throw new Error('the delegation window has expired');
+    writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt })}\n`);
     return true;
   });
 }

@@ -3030,11 +3030,14 @@ function waitingAsk(home, terminal, askId) {
 }
 
 // Whether `ask` still waits exactly as it was read, a held one's terminal read live before its file is read again; false
-// where either read fails.
+// where either read fails. A held one is verified against that terminal last, so its deadline is checked after both reads,
+// which can outlast it.
 function stillWaits(home, ask) {
   try {
-    if (isHeldMenu(ask)) verifyHeldMenu(ask, checkCurrentHeldMenu(ask));
-    return isDeepStrictEqual(waitingAsk(home, ask.terminal, ask.id), ask);
+    const live = isHeldMenu(ask) ? checkCurrentHeldMenu(ask) : undefined;
+    if (!isDeepStrictEqual(waitingAsk(home, ask.terminal, ask.id), ask)) return false;
+    if (live !== undefined) verifyHeldMenu(ask, live);
+    return true;
   } catch {
     return false;
   }
