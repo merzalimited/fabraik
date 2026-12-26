@@ -134,7 +134,7 @@ PR / Card: #419
 
 On card #419 the owner approved that the required `test` check passes a change made only of release notes
 without any shard job, where before such a change ran every suite: both quality shards, which run `npm run lint`, the
-site type check and the script suite, and the six installed shards are skipped, as on `suites=inert`. `reach` reports
+site type check and the script suite, and the installed shards are skipped, as on `suites=inert`. `reach` reports
 `suites=notes` only where the lane engine and policy on fetched `main` judge the change route `release-notes`, bound to
 main and the tested commit with every kind prose, and every path over the engine's own commit range is exactly
 a stable release note, `docs/releases/v<major>.<minor>.<patch>.md`, in that case, with no subfolder and no prerelease suffix. It does so only on a tested commit whose first parent is that `main`; any other takes the full suites, with `docs_check` required beside them.

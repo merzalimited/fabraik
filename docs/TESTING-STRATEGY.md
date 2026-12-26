@@ -337,25 +337,27 @@ commit. It reports `suites=notes`, with a notice, only for such a verdict with r
 verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
 judged with it. On `suites=inert` and `suites=notes` every shard job is skipped and the `docs_check` job installs the production packages
 with lifecycle scripts off and runs `tree:lint:docs` in the composed tree, and on `suites=notes` the release-note trial builds this document's suites paragraph above names; the required `test` check then passes only when `reach` and
-`docs_check` succeeded and all eight shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
+`docs_check` succeeded and all nine shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
 or `merge_group` workflow from the candidate's own commit, so a candidate that edits a workflow file runs its own copy.
 On the reviewed route such an edit, which the lane engine holds at the sign-off lane, still requires the full suites,
 sign-off and security review; review enforces that, not the workflow. Closing that route needs a ruleset-pinned required
 workflow, which this repository does not use. The workflow sets `cache-mode: none`, so no job restores or saves an
 Actions cache, because measured restores saved less than uploads cost. On `suites=full`, the required `test` check
-passes only when reach classification and all eight shard jobs succeeded: `quality_shard_1` and `quality_shard_2`,
-`installed_linux_shard_1` and `installed_linux_shard_2`, `installed_macos_shard_1` and `installed_macos_shard_2`, and
+passes only when reach classification and all nine shard jobs succeeded: `quality_shard_1` and `quality_shard_2`,
+`installed_linux_shard_1`, `installed_linux_shard_2` and `installed_linux_shard_3`, `installed_macos_shard_1` and `installed_macos_shard_2`, and
 `installed_windows_shard_1` and `installed_windows_shard_2`. Where `reach` wrote `notes_base`, `docs_check` must have succeeded too. The Windows pair may instead be skipped, only on a pull
 request and only with `reach` saying Windows was not reached, which the check reports in a notice; a merge group on
 `suites=full` always runs Windows, and the check refuses a skipped Windows pair there. On `suites=full` every shard job
 is required, and completeness comes from one job per shard: the gate reads each shard's own result, so a failed,
-cancelled or skipped shard fails `test` however its sibling ended. The two shards of a lane together partition the
-unchanged `package.json` selection (`test:scripts` for quality, `test:installed` for the installed lanes), through
-Node's native `--test-shard`, which assigns whole test files to a shard, so the shards need not hold equal numbers of
-files. The Windows hook step runs, on the second Windows shard, exactly when the change reaches the hooks, so a failing
+cancelled or skipped shard fails `test` however its siblings ended. The shards of a lane together partition the
+unchanged `package.json` selection (`test:scripts` for quality, `test:installed` for the installed lanes). The quality,
+macOS and Windows lanes use Node's native `--test-shard`, which assigns whole test files to a shard by their place in
+sorted order, so the shards need not hold equal numbers of files. The Linux installed lane names its files instead, as
+[Linux installed shards](#linux-installed-shards) says.
+The Windows hook step runs, on the second Windows shard, exactly when the change reaches the hooks, so a failing
 hook step fails that shard; the hook test files the `existing-manual` profile receives run in its installed suite
 instead, as described below. The quality shards and the installed shards on Linux, macOS and Windows use Node.js
-26.15.1; each installed shard runs its share of the `test:installed` selection, and between them the two shards of a platform
+26.15.1; each installed shard runs its share of the `test:installed` selection, and between them the shards of a platform
 run all five samples. All five samples per platform retain fresh init and installation acceptance; full child suites run
 in the selected profiles and the separate real Git-hook observer. The [installation
 matrix](INSTALL.md#installation-matrix-and-evidence) names the samples, configured platform coverage and proof limits;
@@ -537,6 +539,26 @@ checks the child archive needs (`child-dispatch-hook`, the tests that need the a
 the update records the executable bit through git's index. The PowerShell cases in `scripts/lib/static-checks.test.mjs`
 run only on Windows, the one place PSScriptAnalyzer runs, so `installed_windows_shard_2` runs that file and the static
 checks on every run, and `installed_macos_shard_1` runs the static checks.
+
+### Linux installed shards
+
+Each Linux installed job lists its test files in `INSTALLED_FILES` in `.github/workflows/tests.yml`. Each slow file runs
+alone in its shard, and `installed_linux_shard_3` runs every other file. A slow file runs alone because `node --test`
+starts named files in sorted order, whatever order the command gives, so beside other files it could start late and end
+near the job's limit. The `ANTI-REGRESSION` test in `scripts/lib/ci-gate.test.mjs` that names these shards fails when a
+file in `scripts/integration/` is missing from the lists, listed twice or listed under an old name, or when a file in
+its `SLOW_INSTALLED_FILES` shares a shard. Node itself does not report a listed file that no longer exists while another
+listed file does.
+
+- Add a new or renamed file to `installed_linux_shard_3`; a renamed slow file keeps its own shard, and its name changes
+  in `SLOW_INSTALLED_FILES` too. Its name uses only letters, digits, dots, hyphens and underscores, because Node reads a
+  listed name as a glob pattern and could skip the file without an error; the same test refuses any other name.
+- The test cannot know how long a file takes. Read the job's duration and its `per-file duration` lines in the ready
+  pull request's run. Where `installed_linux_shard_3` takes more than 900 seconds, three quarters of its limit, move its
+  slowest file to a new Linux shard and add it to `SLOW_INSTALLED_FILES`. A new shard also joins the `test` job's `needs`,
+  environment and both conditions, and the shard lists and counts that test file pins.
+- Where a shard that runs one file takes more than 900 seconds, split or trim that file, as the Test economics standard
+  in [CODING-STANDARDS.md](CODING-STANDARDS.md) says.
 
 ### Local suite worker limit
 

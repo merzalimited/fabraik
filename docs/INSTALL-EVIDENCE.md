@@ -17,7 +17,7 @@ in the following table, after composing the installed layout from `src/` with `s
 or merge group that `reach` reports `suites=inert` or `suites=notes`, as [Which suites run
 where](TESTING-STRATEGY.md#6-which-suites-run-where) says, including its limit for a candidate that edits a workflow. It
 also skips the Windows jobs on a pull request whose base is `main` and whose every changed path is on the skip list of
-its `reach` job; any other merge group always requires Windows. Each platform runs in two shard jobs that together run
+its `reach` job; any other merge group always requires Windows. Linux runs in three shard jobs, and macOS and Windows in two each; a platform's jobs together run
 all five samples with Node.js 26.15.1. The workflow requires all fifteen combinations for any other pull request and for
 every other merge group.
 
