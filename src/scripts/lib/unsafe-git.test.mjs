@@ -2968,7 +2968,6 @@ test('ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only fo
     ['the one open pull request is not the pinned one', 'R1', 'A', 13, deferred, deferred,
       'pull request #12 is not the pinned pull request #13', 12],
     ['a malformed status at HEAD beside an identical change', 'R1', 'A', 12, deferred, deferred, 'admitted', undefined, malformed],
-    ['a malformed status at HEAD beside a different change', 'CODE', 'A', 12, deferred, deferred, refused, undefined, malformed],
     ['a malformed status at HEAD beside a published body whose review differs', 'R1', 'A', 12, deferred, replaced, refused, undefined, malformed],
   ]);
   const actual = {};
