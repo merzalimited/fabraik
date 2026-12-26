@@ -36,13 +36,24 @@ const present = (path) => {
   }
 };
 const sameDirectory = (path, other) => sameFolder(longRealpath(path), longRealpath(other), process.platform);
+// `path` resolved, or null where nothing stands there, a link to a missing folder included.
+const resolvedIfPresent = (path) => {
+  try {
+    return longRealpath(path);
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    return null;
+  }
+};
 
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
-// it: the hook's main checkout, or the Home whose projects/ holds that checkout. Throws where a read fails, where the
-// target's .agents is a link, which could lead to a network location, and where the hook has no Home of its own, since a
-// clone a Home enrolls carries no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another
-// Home lists reads as unmanaged, wherever it stands.
+// it: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed clone that is gone lists nothing.
+// Throws where a read fails, where the files the target's configuration names are no checkout of it, where the target's
+// .agents is a link, which could lead to a network location, and where the hook has no Home of its own, since a clone a
+// Home enrolls carries no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another Home
+// lists reads as unmanaged, wherever it stands.
 function isManaged(dir, operatingRoot) {
   // Each of these makes the command act on another repository, or on its refs or files.
   const redirected = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_REFERENCE_BACKEND'].find((name) => process.env[name] !== undefined);
@@ -52,8 +63,11 @@ function isManaged(dir, operatingRoot) {
   const read = (folder, ...args) => git(['--no-replace-objects', '-c', 'core.fsmonitor=false', '-C', folder, ...args]).replace(/\r?\n$/, '');
   const commonDir = (folder) => read(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const ownCommonDir = commonDir(operatingRoot);
-  if (sameDirectory(commonDir(dir), ownCommonDir)) return true;
+  const targetCommonDir = commonDir(dir);
+  if (sameDirectory(targetCommonDir, ownCommonDir)) return true;
   const top = read(dir, 'rev-parse', '--show-toplevel');
+  // `core.worktree` in a repository's own configuration can name files in another repository, which the reads below would judge.
+  if (!sameDirectory(commonDir(top), targetCommonDir)) throw new Error(`${top}, which its configuration names as its files, is not a checkout of the same repository`);
   const agents = join(top, '.agents');
   if (lstatSync(agents, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${agents} is a link, which the guard does not follow`);
   if (FABRAIK_MARKERS.some((path) => present(join(top, path)))) return true;
@@ -65,14 +79,25 @@ function isManaged(dir, operatingRoot) {
     readTop('rev-parse', '--verify', '--quiet', 'HEAD');
   } catch (error) {
     if (/** @type {{ status?: number }} */ (error).status !== 1) throw error;
-    born = false;
+    const branch = readTop('symbolic-ref', 'HEAD');
+    try {
+      readTop('show-ref', '--exists', branch);
+    } catch (absent) {
+      // git show-ref documents exit 2 for a missing reference; a damaged branch file answers otherwise.
+      if (/** @type {{ status?: number }} */ (absent).status !== 2) throw absent;
+      born = false;
+    }
   }
   if (born && readTop('ls-tree', '--full-tree', '--name-only', 'HEAD', '--', ...FABRAIK_MARKERS) !== '') return true;
-  const ownRoot = dirname(ownCommonDir);
+  // A separate Git directory does not stand in its checkout, so only a linked worktree's root is derived from it.
+  const ownRoot = isMainWorkingTree(operatingRoot) ? operatingRoot : dirname(ownCommonDir);
   const ownHomes = basename(dirname(ownRoot)) === 'projects' ? [ownRoot, dirname(dirname(ownRoot))] : [ownRoot];
   const lists = ownHomes.map((home) => listedProjects(home)).filter((list) => list !== null);
   if (lists.length === 0) throw new Error(`${ownRoot} is no Home and is in no Home's projects folder, so no project list says whether a Home enrolls it`);
-  return lists.flat().some((entry) => present(entry.path) && sameDirectory(entry.path, top));
+  return lists.flat().some((entry) => {
+    const clone = resolvedIfPresent(entry.path);
+    return clone !== null && sameDirectory(clone, top);
+  });
 }
 
 // Returns { checkout } for blockReason, carrying the platform whose path rules the walk resolves

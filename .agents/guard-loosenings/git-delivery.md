@@ -276,8 +276,9 @@ own lists are those of its main checkout and of the Home whose `projects/` folde
 nothing above the target repository, so an unlisted repository with no Fabraik file is unmanaged in a Home's `projects/`
 folder too. The refusal stands, with its cause on stderr, where any of this cannot be read without a fetch, where the
 hook's environment points Git at another repository, and where the hook finds no list of its own. It also stands,
-with its cause, where the repository's own `.agents` is a link or a Windows junction, which the guard does not follow.
-Checkout, merge, cherry-pick, revert, rebase and am stay refused in every root checkout. Every other git guard refusal, and
+with its cause, where the repository's own `.agents` is a link or a Windows junction, which the guard does not follow. The
+same holds where the repository's configuration names files outside it, and where its branch file is damaged. The rules for
+checkout, merge, cherry-pick, revert, rebase and am are the same in every root checkout. Every other git guard refusal, and
 a home's Codex job's containment in its bound worktree, is unchanged.
 
 The owner allowed every form of the three commands, those that rewrite history or discard changes included, such as
@@ -302,8 +303,10 @@ Guard test:
 - `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a repository carrying .agents/factory-settings.json` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a repository carrying .agents/factory-manifest.json` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused in a root checkout that cannot be shown to be unmanaged` in `scripts/lib/checkout-context.test.mjs`
-- `ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
-- `ANTI-REGRESSION: 704 branch work behind env named by its path stays refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 checkout, merge, cherry-pick, revert, rebase and am stay refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/unsafe-git.test.mjs`
+- `ANTI-REGRESSION: 704 branch work behind env named by its path stays refused in the root checkout of a repository Fabraik does not manage` in `scripts/lib/unsafe-git.test.mjs`
 - `ANTI-REGRESSION: 704 judging branch work in a repository starts no file monitor that repository names` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose branch file is damaged` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another repository's files` in `scripts/lib/checkout-context.test.mjs`
 - `short name: 704 branch work stays refused in the root checkout of a project a Home lists by its 8.3 alias` in `scripts/lib/checkout-context.test.mjs`
 - `704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
