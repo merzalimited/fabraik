@@ -16,7 +16,10 @@ screen line alone supplies no authority to retire a terminal.
   (Herdr also wakes the coordinator on `error`), is eligibility for inspection, never a start; a `running` job whose
   status is `working` or `blocked` is left alone, except under [A quiet working job](#a-quiet-working-job). A `held`
   job with a live terminal whose status is `done` is eligible too, only to check it for
-  [a chat-only ask](#a-chat-only-ask): it gets no label, start or continue. Before any
+  [a chat-only ask](#a-chat-only-ask) or a parked card: it gets no start or continue, and no label except `parked`. Where it shows no
+  chat-only ask, its card is open in `Backlog` and its pull request is not merged, label it `fabraik.stopped=parked`,
+  which shows it in the owner's Inbox. Clear that label with `hc label <address> fabraik.stopped=` once its card closes;
+  `start` clears it when the card returns to Ready. Before any
   send or start, read `hc get <address> --json` for its state, foreground, `status.state` and `status.msg`, then
   `hc read <address> --lines 40` and the job's
   worklog under its worktree's `.claude/worklog/job_<N>*`, or for a Home job under
@@ -35,7 +38,11 @@ screen line alone supplies no authority to retire a terminal.
   | A chat-only ask, a way forward beyond the card included | `question` | Redirected as [A chat-only ask](#a-chat-only-ask) says |
   | A turn ended `done` with the worklog showing slice work still to do, and no failure text | none | Continue once; if it stops `done` again at the same point, unknown |
   | A `continue` verdict whose live job terminal holds only its kept shell, by the test `start` uses in [herdr-stale-claim.md](herdr-stale-claim.md), or a job with no terminal, with the worklog showing work still to do | none | Run `start <N> --login <login>` for the eligible card. With a retained terminal record it recovers the job's session as below; with none, it opens a fresh session. |
-  | Anything else or unreadable | unknown | Report what it shows; change nothing |
+  | Anything else or unreadable | `unknown` | Report what it shows once; change nothing but the label, and never continue it. Inspect it again at each wake and write the new kind when it shows one |
+
+  `unknown`, `report` and `parked` show the job in the owner's Inbox until it works again, its label is cleared or its
+  terminal is retired, so none of them needs a question from the Coordinator. [A quiet working job](#a-quiet-working-job)
+  keeps its own questions. A failed `hc` read still labels nothing.
 
   Continue with `start <N> --login <login>`. For a `stopped` verdict with a free running place, it clears the label
   and sends `Carry on with card #<N>.` into that terminal. A failed send exits 1 and the job counts again.
