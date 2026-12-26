@@ -1823,10 +1823,10 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
 export const READY_BOARD = () => [leanBoardPage([issue(5), issue(6), issue(7), issue(9, { blockers: [{ number: 20, state: 'OPEN' }] })])];
 
 // The exact `hc run` of card `card`'s job session in the tab `tab` of space spproject1, from the coordinator t0, started from
-// the real repository `root` under its local main. `origin` is the repository ID GitHub gives the clone's origin, null where
-// the start cannot read one.
+// the real repository `root` under its local main. `origin` is the owner and name of the clone's origin, null where the start
+// cannot read a github.com origin.
 /** @param {string} name @param {number} card @param {string} tab @param {string} root @param {string | null} [origin] */
-export const jobRunArgs = (name, card, tab, root, origin = 'R_fabraik') => {
+export const jobRunArgs = (name, card, tab, root, origin = 'example/fabraik') => {
   const main = pinGit(root, 'rev-parse', 'refs/heads/main');
   return ['run', '--bg', '--keep', '--parent', 't0', '--outlive-parent', '--name', name, '--cwd', root,
     '--label', 'herdr.space=spproject1', '--label', `herdr.tab=${tab}`, '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1',
