@@ -792,8 +792,8 @@ function checkoutWitness({ root, card, terminalAddress, terminalCreatedMs, paren
     bytes: Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'), observed };
 }
 
-// Startup alone passes `expected`, the checkout and Git administration directory identities it verified, and `confirm`,
-// its second proof of the job, awaited under the lock before the record is published.
+// Startup alone passes `expected`, the checkout and Git administration directory identities it took before verifying them,
+// and `confirm`, its second proof of the job, awaited under the lock before the record is published.
 /** @typedef {{ worktree: string, admin: string, git: (args: string[]) => string, verify: () => void,
  *   expected?: ReturnType<typeof directoryIdentity>[], confirm?: () => Promise<void> }} CheckoutWitnessObservation */
 async function recordCheckoutWitness(job, /** @type {CheckoutWitnessObservation} */ { worktree, admin, git, verify, expected, confirm }) {
@@ -998,13 +998,15 @@ function descendsFrom(pid) {
   return false;
 }
 
+// The identities of the checkout `worktree` and of its Git administration directory as they stand now.
+export const registrationIdentities = ({ root, worktree }) =>
+  [worktree, linkedAdmin(root, worktree, witnessGit(root))].map(directoryIdentity);
+
 // Records, for the checkout `worktree` that job startup has just created and verified, the witness its HEAD check would.
-// Startup cannot tell a root session from its child, so the live job and the checkout are what it proves. The identities
-// are taken before the first await, so a checkout replaced during a read records nothing. `root` is the integration
-// clone and `launchRoot` the folder the job was launched in.
-export async function recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime }) {
-  const admin = linkedAdmin(root, worktree, witnessGit(root));
-  const expected = [directoryIdentity(worktree), directoryIdentity(admin)];
+// Startup cannot tell a root session from its child, so the live job and the checkout are what it proves. `expected` holds
+// the registrationIdentities startup took before that verification, so a checkout replaced since records nothing. `root` is
+// the integration clone and `launchRoot` the folder the job was launched in.
+export async function recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected }) {
   const address = process.env.HC_TERMINAL_ID;
   if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('HC_TERMINAL_ID must name a local terminal');
   const claudeProof = () => claudeCheckoutProof({ root, launchRoot, worktree, code: process.env.FABRAIK_WORKFLOW_ROOT, folder: launchRoot,

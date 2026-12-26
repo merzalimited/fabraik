@@ -203,15 +203,28 @@ function checkRepoWorktreeHooks(git, target) {
   }
 }
 
-// Records the card's checkout witness for the coordinated Herdr job that has just created and verified `worktree`, so a
-// startup that fails later still leaves one. No failure here changes startup's result.
-async function recordRegistrationWitness({ root, launchRoot, worktree, runtime }, output, env, platform) {
-  if (platform !== 'linux' || env.FABRAIK_COORDINATED_JOB !== '1') return;
+// What records the card's checkout witness for the coordinated Herdr job that has just created `worktree`, or undefined where
+// none is recorded. It takes the checkout's identities now, before startup verifies the checkout, so the witness names only
+// what was verified. A failure here is thrown by the returned function, for recordRegistrationWitness to report.
+function prepareRegistrationWitness({ root, launchRoot, worktree, runtime }, env, platform) {
+  if (platform !== 'linux' || env.FABRAIK_COORDINATED_JOB !== '1') return undefined;
   try {
-    if (!treeSettings(launchRoot).herdr) return;
-    // Loaded synchronously, so the recorder takes the checkout's identities before any await.
-    const { recordRegistrationCheckoutWitness } = createRequire(import.meta.url)('./herdr-cleanup.mjs');
-    await recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime });
+    if (!treeSettings(launchRoot).herdr) return undefined;
+    // Loaded only here, because the module is absent where Herdr is off.
+    const { recordRegistrationCheckoutWitness, registrationIdentities } = createRequire(import.meta.url)('./herdr-cleanup.mjs');
+    const expected = registrationIdentities({ root, worktree });
+    return () => recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected });
+  } catch (error) {
+    return async () => { throw error; };
+  }
+}
+
+// Runs what prepareRegistrationWitness returned, once startup has verified the checkout, so a startup that fails later
+// still leaves a witness. No failure here changes startup's result.
+/** @param {(() => Promise<void>) | undefined} record @param {Pick<Console, 'error'>} output */
+async function recordRegistrationWitness(record, output) {
+  try {
+    await record?.();
   } catch (error) {
     // Fixed text only: the error can quote a record's content.
     const fault = /** @type {{ witnessFault?: 'lock' | 'existing' } | null | undefined} */ (error)?.witnessFault;
@@ -266,8 +279,9 @@ async function runRepoStartup({ issue, runtime, commit }, output, { cwd = proces
     const jobGit = gitAt(target);
     const identity = { target, commonDir, branch, commit, platform };
     step = 'worktree identity';
+    const recordWitness = prepareRegistrationWitness({ root, launchRoot: root, worktree: target, runtime }, env, platform);
     verifyJobWorktree(jobGit, identity);
-    await recordRegistrationWitness({ root, launchRoot: root, worktree: target, runtime }, output, env, platform);
+    await recordRegistrationWitness(recordWitness, output);
     // npm prepare can set core.hooksPath, so check it before installing as well as after.
     step = 'worktree hooks configuration';
     checkRepoWorktreeHooks(jobGit, target);
@@ -402,8 +416,9 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     const held = homeConfigPreflight(jobGit, { strict: true });
     if (held) throw new Error(held.reason);
     step = 'worktree identity';
+    const recordWitness = prepareRegistrationWitness({ root: clone, launchRoot: home, worktree: target, runtime }, env, platform);
     verifyJobWorktree(jobGit, { target, commonDir, branch, commit, platform });
-    await recordRegistrationWitness({ root: clone, launchRoot: home, worktree: target, runtime }, output, env, platform);
+    await recordRegistrationWitness(recordWitness, output);
     step = 'fetched worktree tree';
     checkHomeTree(jobGit, commit.length);
     step = 'worktree restore';

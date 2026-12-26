@@ -29,10 +29,11 @@ import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordin
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { aclGrantsOthers, changeableAncestor, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
-import { awaitRequiredSet, cardIneligibility, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
+import { awaitRequiredSet, cardIneligibility, defaultRunner, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
+import { gitExecutable } from './posix-shell.mjs';
 import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 import { isWorkerHome, MACHINE } from './settings-state.mjs';
@@ -1752,8 +1753,8 @@ async function placesTaken(hc, now, proveCodexProcess) {
 // Whether the counted job of `record` has merged in its current run: `merged` where the one merged pull request of its card's
 // branch holds every head its clone shows and merged after the run started, not `merged` where there is none, it is older or
 // the record names no card, and `unverified`, saying why, where that cannot be told. The clone is the home list's entry of
-// the record's `fabraik.repository` label, else the record's folder and its origin. The current run starts at the later of the
-// terminal's creation and its `fabraik.continued` label.
+// the record's `fabraik.repository` label, whose live origin must be that entry's repository by name and ID, else the record's
+// folder and its origin. The current run starts at the later of the terminal's creation and its `fabraik.continued` label.
 /** @returns {{ merged?: boolean, unverified?: string }} */
 function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
   const { 'fabraik.card': label, 'fabraik.repository': repository, 'fabraik.continued': continued } = record.labels ?? {};
@@ -1769,8 +1770,15 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
     // Without a folder, Git would read this process's own.
     if (!nonempty(clone)) return { unverified: cause };
     const cloneGit = sameFolder(clone, root, platform) ? git
-      : (args) => execFileSync('git', args, { cwd: clone, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
-    const slug = entry ? entry.repository : deliveryOriginSlug(readOrigin({ git: cloneGit }));
+      : defaultRunner(gitExecutable({ platform }), 'git.exe', { cwd: clone, env: gitEnvironment() });
+    const origin = readOrigin({ git: cloneGit });
+    const slug = deliveryOriginSlug(origin);
+    if (entry) {
+      cause = "its clone's origin could not be confirmed as the home list's repository";
+      if (!sameGitHubName(slug, entry.repository)) return { unverified: cause };
+      const identity = originRepository({ git: cloneGit, exec: gh, origin });
+      if (!deliveryIdentity(identity) || !sameGitHubName(identity.nameWithOwner, entry.repository) || identity.id !== repository) return { unverified: cause };
+    }
     const layouts = entry ? [join(coordinatorRoot, 'worktrees', entry.name)] : [];
     cause = 'its job branch could not be read';
     const tip = jobBranchCards(cloneGit).has(card) ? cloneGit(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).trim() : undefined;
@@ -1785,6 +1793,9 @@ function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
       && folders.some((folder) => sameFolder(worktree.path, folder, platform)))) return { unverified: 'its checkout is on another branch' };
     cause = 'its merged pull requests could not be read';
     const listed = JSON.parse(gh(['pr', 'list', '--repo', `github.com/${slug}`, '--state', 'merged', '--head', branch, '--json', 'number,headRefOid']));
+    if (!Array.isArray(listed) || !listed.every((row) => positiveNumber(row?.number) && typeof row.headRefOid === 'string' && FULL_COMMIT.test(row.headRefOid))) {
+      return { unverified: cause };
+    }
     if (listed.length === 0) return { merged: false };
     const heads = [tip, checkout?.head].filter((head) => head !== undefined);
     const matches = listed.filter(({ headRefOid }) => heads.every((head) => head === headRefOid));
