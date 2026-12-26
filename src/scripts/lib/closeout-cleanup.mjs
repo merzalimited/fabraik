@@ -574,8 +574,10 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       removeWorktree(context, retainWorktree, () => recheck() ?? /** @type {NonNullable<typeof docker>} */ (docker).verify(), { forced, head, contents }, stopped);
     }
     if (!worktree) report.absent('worktree', job);
-    else if (worktree.retained) report.retained('worktree', worktree.path, worktree.retained);
-    else {
+    else if (worktree.retained) {
+      holdCard(worktree.retained === REPLACED ? REPLACED_HOLD : null, worktree.path);
+      report.retained('worktree', worktree.path, worktree.retained);
+    } else {
       report.removed('worktree', worktree.path);
       // Removal can expose a replacement branch before the next local effect.
       const branchFailure = branchPresent && branchProofHold();
@@ -2477,7 +2479,7 @@ function checkoutWithin(path, allowGit) {
 // its reason; with no receipts in the published record every other target retained; else each temporary worktree as
 // removeTemporaryWorktree says, then, against the worktree list read again, each entry as named scratch is, with
 // `context.sharedHold`, the check every card shares, then temporaryContents its final checks. An entry that is one of the
-// job's worktrees, `own`, has its line already.
+// job's worktrees, `own`, has its line already. A target retained as replaced is the card's hold too.
 function removeTemporary({ entries, worktrees, conflicts }, { unrecorded, reach, delivered, own }, context, report) {
   for (const { path, reason } of conflicts) report.retained('temporary worktree', path, reason);
   if (unrecorded) {
@@ -2487,6 +2489,7 @@ function removeTemporary({ entries, worktrees, conflicts }, { unrecorded, reach,
   }
   for (const target of worktrees) {
     const retained = removeTemporaryWorktree(target, reach, delivered, context, report);
+    context.holdCard(retained === REPLACED ? REPLACED_HOLD : null, target.path);
     if (retained) report.retained('temporary worktree', target.path, retained);
     else report.removed('temporary worktree', target.path);
   }
@@ -2499,6 +2502,7 @@ function removeTemporary({ entries, worktrees, conflicts }, { unrecorded, reach,
     }
     const { absent, retained } = removeScratch(path, { ...context, records }, identity,
       () => context.sharedHold() ?? temporaryContents(path, identity, context.seams, { allowGit: false }));
+    context.holdCard(retained === REPLACED ? REPLACED_HOLD : null, path);
     if (absent) report.absent('temporary', path);
     else if (retained) report.retained('temporary', path, retained);
     else report.removed('temporary', path);
