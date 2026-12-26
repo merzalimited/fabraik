@@ -36,7 +36,7 @@ import {
   UNSUPPORTED_PLATFORM_REASON,
 } from './closeout-target-use.mjs';
 import { gitEnvironment, githubRepositoryOf, isGithubRepository } from './factory-sync.mjs';
-import { coordinatedHomeProjects, enrolledClone, homeRepositories, launchableEntryAt, localHomeProject } from './home-project.mjs';
+import { coordinatedHomeProjects, enrolledClone, homeRepositories, launchableEntryAt, localHomeProject, shownText } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
@@ -238,6 +238,17 @@ function createReport() {
   };
 }
 
+// Why something is held and, where the check that held it knows, what clears it.
+/** @typedef {{ reason: string, clears?: string }} Hold */
+const REPOSITORY_CHECK = 'the sweep can complete the repository check';
+const TERMINAL_CHECK = 'the sweep can complete the original terminal check';
+const PROOF_CHECK = 'the sweep can complete the original cleanup proof check';
+const BACKGROUND_CHECK = 'the sweep can complete the background process check';
+const heldText = (/** @type {Hold} */ { reason, clears = 'the sweep can complete the cleanup check' }) => `${reason}; clears when ${clears}`;
+/** @returns {Hold} */
+const errorHold = (/** @type {unknown} */ error, reason = errorReason(error)) => ({ reason, clears: /** @type {{ clears?: string }} */ (error).clears });
+const clearableError = (/** @type {string} */ reason, /** @type {string} */ clears) => Object.assign(new Error(reason), { clears });
+
 const failure = (message) => ({ lines: [`closeout-cleanup: ${message}`], exitCode: 1 });
 
 // The reason the whole run retains every target, or null: the job branch is the main worktree's, the command is
@@ -287,10 +298,10 @@ function jobRecord(linked, job, path, platform) {
 
 // A one-card sweep runs cleanup in the repository transaction that verifies its local proof.
 export async function sweepJob(request, seams) {
-  const display = (reason) => heldSingle(request, reason);
+  const display = (/** @type {Hold} */ held) => heldSingle(request, held);
   const initial = inspectJob(request, seams);
   if ('failure' in initial) return failure(initial.failure);
-  if ('held' in initial) return display(initial.held);
+  if (initial.held) return display(initial.held);
   if (initial.refusal) return prepareJob(request, seams, initial).finish();
   return repositoryCleanup(seams, initial.records[0].path, async (operating, scope) => {
     const job = prepareJob(request, operating, scope ? undefined : initial);
@@ -312,7 +323,7 @@ function unchangedSince(job, { path, head, tip, temporary }, requestPath, git, p
 
 /**
  * @typedef {{ issue: string, cls: string, path?: string, repository?: string | null, unchanged: () => boolean,
- *   backgroundDeliveryHold: () => string | null | undefined }} ClassedJob
+ *   backgroundDeliveryHold: () => Hold | null | undefined }} ClassedJob
  */
 
 function inspectJob(request, seams) {
@@ -325,7 +336,7 @@ function inspectJob(request, seams) {
     try {
       path = registeredJobWorktrees(seams.root ?? mainRecord.path, () => inventory.listing, seams.platform).get(Number(request.issue))?.path;
     } catch (error) {
-      return { held: errorReason(error) };
+      return { held: errorHold(error) };
     }
   }
   const record = jobRecord(linked, job, path, seams.platform);
@@ -351,7 +362,8 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     const failed = failure(inventory.failure);
     return { finish: () => failed };
   }
-  if ('held' in inventory) return { finish: () => heldSingle(request, inventory.held) };
+  const { held } = inventory;
+  if (held) return { finish: () => heldSingle(request, held) };
   const { records, tip, record, worktree } = inventory;
   const branchPresent = tip !== null;
   // Called only once the job has a worktree.
@@ -393,17 +405,17 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       verify?.();
       return null;
     } catch (error) {
-      return /** @type {Error} */ (error).message;
+      return errorHold(error, /** @type {Error} */ (error).message);
     }
   };
-  const branchProofHold = () => proofHold(proof?.verifyBranch);
+  const branchProofHold = () => proofHold(proof?.verifyBranch)?.reason;
   const unchanged = () => !proofHold() && unchangedSince(job, { path: record?.path, head, tip, temporary: extras }, inventory.path, git, seams.platform);
   const classedJob = (cls, facts = {}) => present ? {
     issue: request.issue, cls, path: record?.path, repository: facts.repository, unchanged,
     // Undefined means there is no witnessed delivery to recheck.
     backgroundDeliveryHold: () => proof?.verifyDelivery && proofHold(proof.verifyDelivery),
   } : undefined;
-  const hold = (reason, preserveClass = false) => heldSingle(request, reason, sweep.subject, preserveClass ? sweep.cls : undefined);
+  const hold = (/** @type {Hold} */ held, preserveClass = false) => heldSingle(request, held, sweep.subject, preserveClass ? sweep.cls : undefined);
   const local = {
     card: Number(request.issue), path: record?.path,
     commits: { head: head ?? null, tip, temporary: extras.map(({ path, head }) => ({ path, head })).sort((a, b) => a.path.localeCompare(b.path)) },
@@ -515,7 +527,7 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
       const original = proof?.paths.find((entry) => entry.kind === 'scratch' && entry.path === path)?.identity;
       const expected = original && `${original.dev}:${original.ino}`;
       const { absent, retained, forms } = removeScratch(path, context, expected,
-        proof && (() => proofHold(() => proof?.verifyScratch(path))));
+        proof && (() => proofHold(() => proof?.verifyScratch(path))?.reason ?? null));
       if (absent) {
         report.absent('scratch', path);
       } else if (!retained) {
@@ -541,7 +553,7 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     if (worktree && !worktree.retained) {
       const contents = inTemporary ? () => temporaryContents(worktree.path, ownTarget?.identity, seams, { allowGit: true }) : undefined;
       // The snapshot is always taken when the job has a worktree.
-      removeWorktree(context, retainWorktree, () => proofHold() ?? /** @type {NonNullable<typeof docker>} */ (docker).verify(), { forced, head, contents }, stopped);
+      removeWorktree(context, retainWorktree, () => proofHold()?.reason ?? /** @type {NonNullable<typeof docker>} */ (docker).verify(), { forced, head, contents }, stopped);
     }
     if (!worktree) report.absent('worktree', job);
     else if (worktree.retained) report.retained('worktree', worktree.path, worktree.retained);
@@ -831,10 +843,17 @@ function summaryLines(classes, outer, left, unswept = 0, unresolved = 0, tempora
   return { lines, incomplete };
 }
 
-function heldSingle(request, reason, subject = `job/${request.issue}`, cls = 'unknown') {
+// A job held whole, its card line and cleanup lines finished here.
+/** @param {{ issue: string }} request @param {Hold} held */
+function heldSingle(request, held, subject = `job/${request.issue}`, cls = 'unknown') {
+  const reason = heldText(held);
   const report = createReport();
   report.retained('job', subject, reason);
-  return { ...report.finish(), sweep: { issue: request.issue, subject, cls, reason } };
+  const result = report.finish();
+  /** @type {{ issue: string, subject: string, cls: string, reason: string, line?: string }} */
+  const sweep = { issue: request.issue, subject, cls, reason };
+  sweep.line = shownText(cardLine({ ...result, sweep }));
+  return { ...result, lines: result.lines.map(shownText), sweep };
 }
 
 // A one-card sweep's report: the card's line, its cleanup lines indented beneath it, then the summary.
@@ -884,23 +903,26 @@ export async function sweepJobs(seams, selection) {
         } catch (error) {
           outer.unknown ??= "the home's projects could not verify their cleanup targets";
           tally.unswept += 1;
-          tally.lines.push(`cleanup sweep: the home's projects could not be read: ${errorReason(error)}`);
+          tally.lines.push(shownText(`cleanup sweep: the home's projects could not be read: ${heldText(errorHold(error))}`));
         }
         for (const { name, root } of projects) await sweepProject(name, root, inventory.main, operating, tally, folder, outer);
+        requireShared(scope);
         sweepOuterFolders(inventory.records, operating, tally, outer);
       }
-      scope?.verifyRoot();
-    }, (reason) => {
+      requireShared(scope);
+    }, (held) => {
       const folder = readTemporaryFolder(seams, initial.main, tally);
       const temporary = readTemporary(folder, folder.origin, initial, seams.uid);
       for (const line of temporary.held) holdTemporary(tally, line);
-      const cards = cleanupCards(initial, temporary);
-      for (const card of cards) tallyJob(tally, initial.main, card, heldSingle({ issue: String(card) }, reason, initial.worktrees.get(card)?.path));
+      // A card this sweep already reported keeps that one report.
+      const reported = tally.outcomes.get(initial.main);
+      const cards = cleanupCards(initial, temporary).filter((card) => !reported?.get(card)?.local);
+      for (const card of cards) tallyJob(tally, initial.main, card, heldSingle({ issue: String(card) }, held, initial.worktrees.get(card)?.path));
       if (!cards.length) {
         tally.left += 1;
-        tally.lines.push(`cleanup sweep: repository ${initial.main}: held: ${reason}`);
+        tally.lines.push(shownText(`cleanup sweep: repository ${initial.main}: held: ${heldText(held)}`));
       }
-      if (!wake) sweepOuterFolders(initial.records, seams, tally, { ...outer, unknown: reason });
+      if (!wake) sweepOuterFolders(initial.records, seams, tally, { ...outer, unknown: held.reason });
     }, wake);
   }
   const summary = summaryLines(tally.classes, tally.outer, tally.left, tally.unswept, tally.unresolved, tally.held.size, tally.nativeHolds);
@@ -944,7 +966,7 @@ const HOME_HERDR_OFF = "an enrolled project's job is removed only on its Herdr w
 // removal takes the Herdr witness path or holds, never ordinary cleanup. Without it, a clone of a launchable entry holds,
 // so a Home-launched job leaves only through its Home's project sweep; so does one whose Home cannot be read or whose
 // entry records a repositoryId but fails a launch check. Only a legacy entry with no repositoryId keeps ordinary cleanup.
-/** @param {SweepWake} [wake] @param {{ home: string, repositoryId: string }} [launch] */
+/** @param {(held: Hold) => unknown} held @param {SweepWake} [wake] @param {{ home: string, repositoryId: string }} [launch] */
 async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) {
   const homeRuntimes = (home) => {
     const read = cleanupSettings(seams, home);
@@ -956,36 +978,36 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) 
     try {
       enrolled = enrolledClone(expectedRoot, homeRuntimes);
     } catch (error) {
-      return held(`${HOME_SWEEP_ONLY}: ${errorReason(error)}`);
+      return held(errorHold(error, `${HOME_SWEEP_ONLY}: ${errorReason(error)}`));
     }
-    if (enrolled) return held(HOME_SWEEP_ONLY);
+    if (enrolled) return held({ reason: HOME_SWEEP_ONLY });
   }
   const settings = cleanupSettings(seams, launch?.home);
   if (launch) {
-    if (settings.reason) return held(`${HOME_HERDR_OFF}: ${settings.reason}`);
+    if (settings.reason) return held({ reason: `${HOME_HERDR_OFF}: ${settings.reason}` });
     try {
       launchableEntryAt(launch.home, expectedRoot, settings.runtimes);
     } catch (error) {
-      return held(errorReason(error));
+      return held(errorHold(error));
     }
-    if (!settings.enabled) return held(HOME_HERDR_OFF);
+    if (!settings.enabled) return held({ reason: HOME_HERDR_OFF });
   }
-  if (settings.reason) return held(settings.reason);
+  if (settings.reason) return held({ reason: settings.reason });
   if (!settings.enabled) return work(seams);
   const location = canonicalPath(expectedRoot);
-  if (!location.path) return held(`the repository integration root could not be resolved: ${location.unresolved}`);
+  if (!location.path) return held({ reason: `the repository integration root could not be resolved: ${location.unresolved}`, clears: REPOSITORY_CHECK });
   let implementation;
   try {
     implementation = await import('./herdr-cleanup.mjs');
   } catch {
-    return held('Herdr is enabled but its cleanup implementation is unavailable; install the Herdr add-on files, then retry');
+    return held({ reason: 'Herdr is enabled but its cleanup implementation is unavailable; install the Herdr add-on files, then retry' });
   }
   const operating = { ...seams, root: location.path };
   if (wake) {
     try {
       await wake.authorize();
     } catch (error) {
-      return held(errorReason(error));
+      return held(errorHold(error));
     }
   }
   const nativeWake = wake && { liveStopAllowed: wake.liveStopAllowed, print: wake.print };
@@ -999,6 +1021,12 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) 
 
 // `enrolled` marks a scope bound to its Home by the project sweep of an entry that records a repositoryId.
 /** @typedef {import('./herdr-cleanup.mjs').LocalCleanupScope & { proof: typeof import('./herdr-cleanup.mjs').localCleanupProof, enrolled: boolean }} CleanupScope */
+
+// Refuses unless the repository is the one the sweep began with. Every card shares it, so its failure is never one card's hold.
+/** @param {CleanupScope} [scope] */
+function requireShared(scope) {
+  if (scope && scope.verifyRoot() !== scope.origin) throw clearableError('the integration root origin changed', REPOSITORY_CHECK);
+}
 
 /** @returns {{ paths: Map<string, string>, unknown?: string }} */
 const outerProtection = () => ({ paths: new Map() });
@@ -1015,8 +1043,8 @@ async function admitLocalJob(scope, job, seams, outer, wake) {
   try {
     const proof = await scope.proof(scope, job.local, gitReader(seams), reserve);
     if (!proof) {
-      if (scope.enrolled) throw new Error("the enrolled job's original terminal generation could not be proven");
-      if (wake?.pending) throw new Error('the pending cleanup record has no verified original generation');
+      if (scope.enrolled) throw clearableError("the enrolled job's original terminal generation could not be proven", TERMINAL_CHECK);
+      if (wake?.pending) throw clearableError('the pending cleanup record has no verified original generation', TERMINAL_CHECK);
       return job;
     }
     job.protect?.(proof);
@@ -1024,14 +1052,14 @@ async function admitLocalJob(scope, job, seams, outer, wake) {
       await proof.beforeLocal?.();
       return { ...job, retire: proof.retire };
     }
-    if (wake?.pending) wake.hold('the pending cleanup has no admitted local result');
+    if (wake?.pending) wake.hold({ reason: 'the pending cleanup has no admitted local result' });
     return job;
   } catch (error) {
-    const reason = /** @type {Error} */ (error).message;
-    if (!identified) outer.unknown ??= `a Herdr cleanup candidate is held: ${reason}`;
-    wake?.hold(reason);
+    const held = errorHold(error, /** @type {Error} */ (error).message);
+    if (!identified) outer.unknown ??= `a Herdr cleanup candidate is held: ${held.reason}`;
+    wake?.hold(held);
     if (!job.local.effects || (wake && !wake.hasLocal)) return { ...job, item: undefined };
-    return { result: job.hold(reason, Boolean(wake)) };
+    return { result: job.hold(held, Boolean(wake)) };
   }
 }
 
@@ -1069,7 +1097,7 @@ function tallyJob(tally, root, card, result) {
   if (!('sweep' in result)) {
     tally.classes.unknown += 1;
     tally.left += 1;
-    tally.lines.push(`sweep #${card} unknown: held: job/${card}: ${result.lines.join('; ').replace(/^closeout-cleanup: /, '')}`);
+    tally.lines.push(shownText(`sweep #${card} unknown: held: job/${card}: ${heldText({ reason: result.lines.join('; ').replace(/^closeout-cleanup: /, '') })}`));
   } else if (result.sweep.cls) {
     tally.classes[result.sweep.cls] += 1;
     if (result.exitCode === 4) tally.left += 1;
@@ -1081,86 +1109,114 @@ function tallyJob(tally, root, card, result) {
 async function reportLegacyWake(scope, card, run, hold) {
   const state = readCardState(String(card), scope.origin, run);
   if (state === 'OPEN') return;
-  if (state !== 'CLOSED') return hold('the legacy native record has no readable closed card');
+  if (state !== 'CLOSED') return hold({ reason: 'the legacy native record has no readable closed card' });
   const address = scope.native.addressForCard(card);
-  if (!address) return hold('the closed card has no unambiguous original native generation');
+  if (!address) return hold({ reason: 'the closed card has no unambiguous original native generation', clears: TERMINAL_CHECK });
   try {
     const record = await readRecord(herdrCommand('hc', 5_000), address, 'identify the legacy cleanup record', (raw) => raw);
     if (record?.address !== address || record.cwd !== scope.root.path || !['live', 'finished'].includes(record.state)) {
-      throw new Error('the legacy native record has no verified identity for this repository');
+      throw clearableError('the legacy native record has no verified identity for this repository', TERMINAL_CHECK);
     }
-    hold('the closed card has no original local cleanup checkpoint');
+    hold({ reason: 'the closed card has no original local cleanup checkpoint', clears: PROOF_CHECK });
   } catch (error) {
-    hold(errorReason(error));
+    hold(errorHold(error));
   }
 }
 
 // Classify and admit each card before background cleanup, then run local removals and any proved native retirement.
-/** @param {CleanupScope} [scope] */
-async function sweepCards(inventory, seams, tally, temporary, scope, outer = outerProtection()) {
+// `heldCards` names each card whose worktree at `path` failed its checks: it is reported held and nothing else reads or
+// touches its targets. A card's own unexpected failure holds that card; a failure every card shares stops the repository.
+/** @param {CleanupScope} [scope] @param {Map<number, { path: string, held: Hold }>} [heldCards] */
+async function sweepCards(inventory, seams, tally, temporary, scope, outer = outerProtection(), heldCards = new Map()) {
   const { main, records, worktrees } = inventory;
   for (const line of temporary.held) holdTemporary(tally, line);
   const targets = (/** @type {Map<number, TemporaryTarget[]>} */ map, /** @type {number} */ card) => map.get(card) ?? [];
   const cards = new Set(cleanupCards(inventory, temporary));
   const pending = new Set(scope?.pendingCards);
-  const hold = (card, path, reason) => {
+  const hold = (card, path, /** @type {Hold} */ held) => {
     const recorded = scope?.native.addressForCard(card, path);
     const address = typeof recorded === 'string' && LOCAL_HERDR_TERMINAL.test(recorded) ? recorded : `job/${card}`;
-    tally.lines.push(`sweep record ${address}: held: ${reason}`);
+    tally.lines.push(shownText(`sweep record ${address}: held: ${heldText(held)}`));
     tally.nativeHolds.set(card, address);
-    cardOutcome(tally, main, card).native = { held: reason };
+    cardOutcome(tally, main, card).native = { held: held.reason };
+  };
+  // An unverified card's outer folder is unknown, so every marker-only one is kept.
+  const heldCard = (card, /** @type {Hold} */ held, path) => {
+    outer.unknown ??= `the cleanup targets of #${card} could not be verified`;
+    return heldSingle({ issue: String(card) }, held, path);
   };
   const jobs = [];
   for (const card of [...new Set([...cards, ...pending])].sort((a, b) => a - b)) {
+    requireShared(scope);
     const path = worktrees.get(card)?.path;
-    const job = prepareJob({ issue: String(card), scratch: [], path, temporary: {
-      root: temporary.root, entries: targets(temporary.byCard, card), worktrees: targets(temporary.worktrees, card), conflicts: targets(temporary.conflicts, card),
-    } }, seams);
     const hasLocal = cards.has(card);
-    const wake = scope?.wake && { hasLocal, pending: pending.has(card), hold: (reason) => hold(card, path, reason) };
-    if (scope && !job.local) {
-      outer.unknown ??= `the cleanup targets of #${card} could not be read`;
-      wake?.hold(outer.unknown);
+    const failed = heldCards.get(card);
+    if (failed) {
+      jobs.push({ card, path, hasLocal, job: { result: heldCard(card, failed.held, failed.path) } });
+      continue;
     }
-    const admitted = scope && job.local && (!wake || wake.pending || job.local.effects)
-      ? await admitLocalJob(scope, job, seams, outer, wake) : job;
-    jobs.push({ card, path, hasLocal, job: admitted });
+    try {
+      const job = prepareJob({ issue: String(card), scratch: [], path, temporary: {
+        root: temporary.root, entries: targets(temporary.byCard, card), worktrees: targets(temporary.worktrees, card), conflicts: targets(temporary.conflicts, card),
+      } }, seams);
+      const wake = scope?.wake && { hasLocal, pending: pending.has(card), hold: (/** @type {Hold} */ held) => hold(card, path, held) };
+      if (scope && !job.local) {
+        outer.unknown ??= `the cleanup targets of #${card} could not be read`;
+        wake?.hold({ reason: outer.unknown });
+      }
+      const admitted = scope && job.local && (!wake || wake.pending || job.local.effects)
+        ? await admitLocalJob(scope, job, seams, outer, wake) : job;
+      jobs.push({ card, path, hasLocal, job: admitted });
+    } catch (error) {
+      const held = errorHold(error);
+      jobs.push({ card, path, hasLocal, job: { result: heldCard(card, held, path) } });
+      if (!hasLocal) hold(card, path, held);
+    }
   }
   // Ordinary cleanup still protects a marker-only outer folder after its Git targets disappear.
   for (const card of scope?.native.cards ?? []) {
     if (cards.has(card) || pending.has(card)) continue;
-    if (scope?.wake) await reportLegacyWake(scope, card, seams.run, (reason) => hold(card, undefined, reason));
+    requireShared(scope);
+    if (scope?.wake) await reportLegacyWake(scope, card, seams.run, (held) => hold(card, undefined, held));
     else await admitLocalJob(scope, { local: { card }, hold: () => undefined }, seams, outer);
   }
   const items = jobs.flatMap(({ job: { item } }) => (item ? [item] : []));
   // No process is signalled in a temporary worktree whose attribution is held.
   const claimed = new Set([...temporary.conflicts.values()].flat().map(({ path }) => path));
-  const background = await endFinishedJobProcesses(items.find(({ repository }) => repository)?.repository, items, records, seams, claimed);
+  const background = await endFinishedJobProcesses(items.find(({ repository }) => repository)?.repository, items, records, seams, claimed, scope);
   tally.lines.push(...background.lines);
   tally.unresolved += background.unresolved;
+  if (background.shared) throw background.shared;
   for (const { card, path, hasLocal, job } of jobs) {
+    requireShared(scope);
     const issue = String(card);
     const blocked = background.blocked.get(issue);
-    const local = hasLocal
-      ? job.result ?? (blocked ? job.hold(blocked, Boolean(scope?.wake)) : job.finish(background.retain.get(issue)))
-      : undefined;
-    if (local) tallyJob(tally, main, card, local);
+    let local;
+    if (hasLocal) {
+      try {
+        local = job.result ?? (blocked ? job.hold(blocked, Boolean(scope?.wake)) : job.finish(background.retain.get(issue)));
+      } catch (error) {
+        local = heldCard(card, errorHold(error), path);
+      }
+      tallyJob(tally, main, card, local);
+    }
     if (!job.retire) continue;
     if (local?.exitCode === 4) {
-      hold(card, path, 'local cleanup retained the original targets');
+      hold(card, path, { reason: 'local cleanup retained the original targets', clears: `a sweep removes every target its sweep #${card} lines retain` });
       continue;
     }
     try {
       await job.retire();
       cardOutcome(tally, main, card).native = 'retired';
     } catch (error) {
-      hold(card, path, errorReason(error));
+      hold(card, path, errorHold(error));
     }
   }
 }
 
 const BACKGROUND_NOT_CHECKED = 'sweep background processes: not checked: working folders are read only on Linux';
 const RECORD_ROLES = /** @type {const} */ (['watch', 'launcher', 'forwarder']);
+const JOB_RECHECK = 'the sweep can complete the job recheck';
 const RECORD_NOT_CLEARED = 'its merge watch record is not cleared';
 const ENDED_UNATTRIBUTED = "its merge watch has ended and no finished job's process it names was running; run node scripts/merge-watch.mjs <pull request> in the job that ran it";
 
@@ -1173,13 +1229,15 @@ const ENDED_UNATTRIBUTED = "its merge watch has ended and no finished job's proc
 // after rechecking physical identity and any witnessed delivery, and only while each still has the start time and
 // arguments read. Recovery checks the original record and hook when a named process is ended or the attributed watch
 // exits during delivery verification. A failed recovery retains the worktree. A recorded process no finished job owns
-// and a dead record nothing ended are reported. `blocked` holds all remaining effects for a job whose witnessed
-// delivery verification failed.
-/** @param {string | null | undefined} repo @param {ClassedJob[]} items @param {WorktreeRecord[]} records @param {Set<string>} claimed */
-async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
+// and a dead record nothing ended are reported. `blocked` holds all remaining effects for a job whose recheck or
+// witnessed delivery verification failed. `shared` is the first failure of the check every card shares: nothing is
+// signalled or recovered after it, and a process already signalled counts as not ended.
+/** @param {string | null | undefined} repo @param {ClassedJob[]} items @param {WorktreeRecord[]} records @param {Set<string>} claimed @param {CleanupScope} [scope]
+ * @returns {Promise<{ lines: string[], unresolved: number, retain: Map<string, string>, blocked: Map<string, Hold>, shared?: unknown }>} */
+async function endFinishedJobProcesses(repo, items, records, seams, claimed, scope) {
   /** @type {Map<string, string>} */
   const retain = new Map();
-  /** @type {Map<string, string>} */
+  /** @type {Map<string, Hold>} */
   const blocked = new Map();
   if (seams.platform !== 'linux') return { lines: [BACKGROUND_NOT_CHECKED], unresolved: 0, retain, blocked };
   // Known limit: with no classifiable job the origin is not read, and the next merge watch's start reports a stale record.
@@ -1194,7 +1252,7 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
     rows = readTable();
     retained = watch.readRetainedWatch(stateDir, repo, rows, seams.platform);
   } catch (error) {
-    return { lines: [`sweep background processes: held: ${errorReason(error)}`], unresolved: 1, retain, blocked };
+    return { lines: [shownText(`sweep background processes: held: ${heldText({ reason: errorReason(error), clears: BACKGROUND_CHECK })}`)], unresolved: 1, retain, blocked };
   }
   const lines = [];
   let unresolved = 0;
@@ -1217,6 +1275,7 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
     ?? (watch.isHoldDelivery(row.args) ? 'hold' : undefined);
   const finished = (item) => Boolean(item && REMOVABLE.has(item.cls));
   const named = ({ row, role, item }) => `sweep process pid ${row.pid} (${role}) of #${item.issue}`;
+  const exited = (pid) => `process ${pid} has ended`;
 
   const targets = [];
   for (const row of rows) {
@@ -1226,32 +1285,67 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
     if (finished(item)) targets.push({ row, role, item });
     else if (role !== 'hold' && !retained?.live && !item) {
       unresolved += 1;
-      lines.push(`sweep process pid ${row.pid} (${role}): held: not attributable to a finished job: ${folder}`);
+      lines.push(shownText(`sweep process pid ${row.pid} (${role}): held: ${heldText({ reason: `not attributable to a finished job: ${folder}`, clears: exited(row.pid) })}`));
     }
   }
+  const changed = heldText({ reason: CHANGED, clears: JOB_RECHECK });
   /** @type {Map<ClassedJob, boolean>} */
   const rechecked = new Map();
   const ending = targets.filter((target) => {
-    if (!rechecked.has(target.item)) rechecked.set(target.item, target.item.unchanged());
-    if (rechecked.get(target.item)) return true;
+    const { item } = target;
+    if (!rechecked.has(item)) {
+      try {
+        rechecked.set(item, item.unchanged());
+      } catch (error) {
+        // It stays a target its block keeps from every signal.
+        blocked.set(item.issue, errorHold(error));
+        rechecked.set(item, true);
+      }
+    }
+    if (rechecked.get(item)) return true;
     unresolved += 1;
-    lines.push(`${named(target)}: held: ${CHANGED}`);
+    lines.push(`${named(target)}: held: ${changed}`);
     return false;
   });
   const byPid = new Map(ending.map((target) => [target.row.pid, target]));
-  const blockBackground = (item, reason) => {
-    blocked.set(item.issue, reason);
-    throw new Error(reason);
+  /** @type {unknown} */
+  let shared;
+  // The first shared failure, kept: a later read that succeeds never clears it.
+  const sharedFailure = () => {
+    if (!shared) {
+      try {
+        requireShared(scope);
+      } catch (error) {
+        shared = error;
+      }
+    }
+    return shared;
+  };
+  if (sharedFailure()) return { lines, unresolved, retain, blocked, shared };
+  const blockBackground = (item, /** @type {Hold} */ held) => {
+    blocked.set(item.issue, held);
+    sharedFailure();
+    throw new Error(held.reason);
   };
   const requireBackgroundDelivery = (item) => {
-    const reason = blocked.get(item.issue) ?? item.backgroundDeliveryHold();
-    if (reason) blockBackground(item, reason);
-    return reason === null;
+    const held = blocked.get(item.issue) ?? item.backgroundDeliveryHold();
+    if (held) blockBackground(item, held);
+    return held === null;
+  };
+  const requireUnchangedJob = (item) => {
+    let same;
+    try {
+      same = item.unchanged();
+    } catch (error) {
+      blockBackground(item, errorHold(error));
+    }
+    if (!same) blockBackground(item, { reason: CHANGED, clears: JOB_RECHECK });
   };
   const withheld = new Set();
   let unsignalledWatch;
   let watchSignalAttempted = false;
-  const eligible = (pid) => !blocked.has(byPid.get(pid).item.issue) && !withheld.has(pid);
+  const signalled = new Set();
+  const eligible = (pid) => !shared && !blocked.has(byPid.get(pid).item.issue) && !withheld.has(pid);
   const matchingPlace = (row, target) => row.started === target.row.started && row.args === target.row.args
     ? place(row.pid) : undefined;
   // The eligible targets still running with the start time and arguments read, in the same job's worktree.
@@ -1274,15 +1368,15 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
         const target = byPid.get(pid);
         if (requireBackgroundDelivery(target.item)) {
           // The provider lookup may outlast either the original checkout or the process found by stopProcesses.
-          if (!target.item.unchanged()) blockBackground(target.item, CHANGED);
+          requireUnchangedJob(target.item);
           let row;
           try {
             row = readTable().find((row) => row.pid === pid);
           } catch (error) {
-            blockBackground(target.item, `could not recheck the process table: ${errorReason(error)}`);
+            blockBackground(target.item, { reason: `could not recheck the process table: ${errorReason(error)}`, clears: BACKGROUND_CHECK });
           }
           const position = row && matchingPlace(row, target);
-          if (position?.folder === 'unreadable') blockBackground(target.item, 'could not recheck the background process working folder');
+          if (position?.folder === 'unreadable') blockBackground(target.item, { reason: 'could not recheck the background process working folder', clears: BACKGROUND_CHECK });
           if (position?.item !== target.item) {
             if (target.role === 'watch' && !watchSignalAttempted && (!row || row.started !== target.row.started)) {
               unsignalledWatch = target;
@@ -1291,18 +1385,28 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
             throw new Error('the attributed background process changed before the signal');
           }
         }
+        // stopProcesses drops what this throws, so the kept failure is read once it returns.
+        if (sharedFailure()) throw shared;
         if (target.role === 'watch') watchSignalAttempted = true;
         kill(pid, signal);
+        signalled.add(pid);
       },
       sleep: seams.sleep, processesUsing: rescan,
     })
     : { stopped: [], survivors: [] };
+  if (shared) {
+    for (const pid of signalled) {
+      unresolved += 1;
+      lines.push(`${named(byPid.get(pid))}: held: signalled before the repository check failed; its end was not confirmed`);
+    }
+    return { lines, unresolved, retain, blocked, shared };
+  }
   // Exclusion after a delivery refusal is not evidence that even an earlier signalled process exited.
   const stopped = signalledAndGone.filter(eligible);
   for (const pid of stopped) lines.push(`${named(byPid.get(pid))}: ended`);
   for (const pid of survivors.filter(eligible)) {
     unresolved += 1;
-    lines.push(`${named(byPid.get(pid))}: held: still running after SIGKILL`);
+    lines.push(`${named(byPid.get(pid))}: held: ${heldText({ reason: 'still running after SIGKILL', clears: exited(pid) })}`);
   }
 
   if (retained) {
@@ -1326,6 +1430,8 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
         endProcess: () => Promise.reject(new Error('a process the watch record names still runs')),
         verifyBeforeHookDelete() {
           for (const item of owners) requireBackgroundDelivery(item);
+          // The delivery reads may outlast the repository's origin, and only the watch record's recheck follows this.
+          if (sharedFailure()) throw shared;
         },
       };
       try {
@@ -1339,9 +1445,11 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
         await watch.clearRetainedWatch(watchOptions);
         lines.push(`sweep watch record of ${repo}: cleared, its forwarding webhook removed`);
       } catch (error) {
+        if (sharedFailure()) return { lines, unresolved, retain, blocked, shared };
         unresolved += 1;
         lines.push(`sweep watch record ${recordPath}: held: ${errorReason(error)}`);
-        for (const item of owners) retain.set(item.issue, RECORD_NOT_CLEARED);
+        const notCleared = shownText(heldText({ reason: RECORD_NOT_CLEARED, clears: `${recordPath} is gone` }));
+        for (const item of owners) retain.set(item.issue, notCleared);
       }
     }
   }
@@ -1351,54 +1459,81 @@ async function endFinishedJobProcesses(repo, items, records, seams, claimed) {
 // A coordinated clone of the home at `home`: the preflight in the clone, its entry's checks, its inventory with the
 // home's job folder for it, its targets in the temporary `folder`, the preflight again in each job worktree and each
 // worktree registered in the temporary folder, the latter only while it is the folder read, then its jobs with every git
-// command run in the clone. A hold, failed read or throw prints its cause naming the clone and counts the project not swept.
+// command run in the clone. A worktree that fails its preflight, or is no longer the folder read, holds each card that claims
+// it. The clone's own hold, failed read or throw, which every job there shares, prints its cause naming the clone and counts
+// the project not swept.
 // Only the scoped project sweep, the one given `wake`, binds a clone whose entry records a repositoryId to its Home; the
 // unscoped sweep counts such a project not swept, wherever its clone lives, before any read in the clone's job worktrees,
 // so only `sweep --project` removes its jobs.
 /** @param {SweepWake} [wake] */
 async function sweepProject(name, clone, home, seams, tally, folder, outer, wake) {
-  const notSwept = (cause) => {
-    outer.unknown ??= `project ${name} could not verify its cleanup targets: ${cause}`;
+  const notSwept = (/** @type {Hold} */ held) => {
+    outer.unknown ??= `project ${name} could not verify its cleanup targets: ${held.reason}`;
     tally.unswept += 1;
-    tally.lines.push(`cleanup sweep: project ${name} at ${clone}: not swept: ${cause}`);
+    tally.lines.push(shownText(`cleanup sweep: project ${name} at ${clone}: not swept: ${heldText(held)}`));
   };
   try {
     const held = preflight(clone, seams);
     if (held) return notSwept(held);
     const { repository, repositoryId } = localHomeProject({ home, name, git: gitReader(seams) });
-    if (!wake && repositoryId !== undefined) return notSwept(HOME_SWEEP_ONLY);
+    if (!wake && repositoryId !== undefined) return notSwept({ reason: HOME_SWEEP_ONLY });
     const project = { ...seams, root: clone };
     await repositoryCleanup(project, clone, async (operating, scope) => {
-      if (scope && scope.origin !== repository.toLowerCase()) return notSwept('the selected clone origin changed while waiting for its cleanup lock');
+      if (scope && scope.origin !== repository.toLowerCase()) return notSwept({ reason: 'the selected clone origin changed while waiting for its cleanup lock', clears: REPOSITORY_CHECK });
       const inventory = readJobInventory(operating, [join(home, 'worktrees', name)]);
-      if ('failure' in inventory) return notSwept(inventory.failure);
-      if (wake && inventory.main !== operating.root) return notSwept('the enrolled checkout is not its integration root');
+      if ('failure' in inventory) return notSwept({ reason: /** @type {string} */ (inventory.failure) });
+      if (wake && inventory.main !== operating.root) return notSwept({ reason: 'the enrolled checkout is not its integration root', clears: REPOSITORY_CHECK });
       const freshFolder = scope || !folder ? readTemporaryFolder(seams, home, tally) : folder;
       const temporary = readTemporary(freshFolder, repository, inventory, seams.uid);
+      /** @type {Map<number, { path: string, held: Hold }>} */
+      const heldCards = new Map();
       for (const path of unique([...[...inventory.worktrees.values()].map((worktree) => worktree.path), ...temporary.identities.keys()])) {
-        const where = temporary.identities.has(path) ? 'temporary' : 'job';
         // Known limit: a temporary worktree replaced between this check and its preflight's own git reads is not seen.
-        if (where === 'temporary' && identityAt(path) !== temporary.identities.get(path)) return notSwept(`in its temporary worktree ${path}: ${REPLACED}`);
-        const worktreeHeld = preflight(path, seams);
-        if (worktreeHeld) return notSwept(`in its ${where} worktree ${path}: ${worktreeHeld}`);
+        const replaced = temporary.identities.has(path) && identityAt(path) !== temporary.identities.get(path);
+        const held = replaced ? { reason: REPLACED, clears: 'the next sweep records the current folder' } : preflight(path, seams);
+        if (!held) continue;
+        // One no card claims already has its held line.
+        const claims = [...[...inventory.worktrees].map(([card, worktree]) => ({ card, targets: [worktree] })),
+          ...[...temporary.worktrees, ...temporary.conflicts].map(([card, targets]) => ({ card, targets }))];
+        for (const { card, targets } of claims) {
+          if (!heldCards.has(card) && targets.some((target) => target.path === path)) heldCards.set(card, { path, held });
+        }
       }
-      await sweepCards(inventory, operating, tally, temporary, scope, outer);
-      scope?.verifyRoot();
+      await sweepCards(inventory, operating, tally, temporary, scope, outer, heldCards);
+      requireShared(scope);
     }, notSwept, wake, repositoryId !== undefined ? { home, repositoryId } : undefined);
   } catch (error) {
-    notSwept(errorReason(error));
+    notSwept(errorHold(error));
   }
 }
 
 const PREFLIGHT_CONFIG = [['--get', 'core.hooksPath'], ['--get-regexp', '^hook\\.'], ['--get', 'core.fsmonitor']];
 
+// What clears the settings `git config --show-origin -z` printed: each one's key and origin. `--get` prints
+// `<origin>\0<value>\0`, `--get-regexp` `<origin>\0<key>\n<value>\0`, with no `\n` for a key that has no value.
+/** @param {string[]} key @param {string} output */
+function settingsUnset([mode, setting], output) {
+  const fields = output.split('\0');
+  const settings = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [source, entry] = fields.slice(index, index + 2);
+    settings.push({ source, key: mode === '--get' ? setting : entry.split('\n')[0] });
+  }
+  if (fields.length < 3 || fields.length % 2 === 0 || fields.at(-1) !== '' || settings.some(({ source, key }) => !source || !key)) {
+    return 'the sweep can complete the Git settings check';
+  }
+  return unique(settings.map(({ source, key }) => `${key} is unset in ${source}`)).join(' and ');
+}
+
 // These reads come first so neither startup nor the sweep can activate the project's hooks or file monitor.
-// Return the failed check, or null when hook and submodule configuration passes.
+// Return the failed check, or null when hook and submodule configuration passes. `clears` is absent where only the caller
+// knows the folder that could not be read. A setting's value is never returned.
+/** @returns {Hold | null} */
 export function homeConfigPreflight(readGit, { strict = false } = {}) {
-  const failed = (message, read) => strict ? message : `${message}: ${describe(read)}`;
+  const failed = (message, read) => ({ reason: strict ? message : `${message}: ${describe(read)}` });
   for (const key of PREFLIGHT_CONFIG) {
     const read = readGit('config', '--show-origin', '-z', ...key);
-    if (read.status === 0) return `git config ${key.join(' ')} is set`;
+    if (read.status === 0) return { reason: `git config ${key.join(' ')} is set`, clears: settingsUnset(key, read.stdout) };
     if (read.status !== 1 || (strict && (read.stdout !== '' || read.stderr !== ''))) {
       return failed(`git config ${key.join(' ')} could not be read`, read);
     }
@@ -1412,23 +1547,33 @@ export function homeConfigPreflight(readGit, { strict = false } = {}) {
       entries = readdirSync(path);
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') continue;
-      return `its ${name} folder ${path} could not be read: ${errorReason(error)}`;
+      return { reason: `its ${name} folder ${path} could not be read: ${errorReason(error)}`, clears: `${path} can be read` };
     }
     const found = entries.filter((entry) => !allowed(entry)).sort();
-    if (found.length) return `its ${name} folder ${path} ${holds(found)}`;
+    if (found.length) return { reason: `its ${name} folder ${path} ${holds(found)}`, clears: found.map((entry) => `${join(path, entry)} is removed`).join(' and ') };
   }
   return null;
 }
 
+// Why no other git command may run in `folder`, a failed or thrown read included, or null.
+/** @returns {Hold | null} */
 function preflight(folder, seams) {
-  const git = (...args) => seams.run(seams.git.command, ['-C', folder, ...args], { env: seams.git.env });
-  const held = homeConfigPreflight(git);
-  if (held) return held;
-  if (lstatSync(join(folder, '.gitmodules'), { throwIfNoEntry: false })) return 'it has a .gitmodules file';
-  const index = git('ls-files', '--stage', '-z');
-  if (index.status !== 0) return `git ls-files --stage could not be read: ${describe(index)}`;
-  if (index.stdout.split('\0').some((entry) => entry.startsWith('160000 '))) return 'git ls-files --stage lists a submodule';
-  return null;
+  const unread = `${folder} can be read`;
+  try {
+    const git = (...args) => seams.run(seams.git.command, ['-C', folder, ...args], { env: seams.git.env });
+    const held = homeConfigPreflight(git);
+    if (held) return { clears: unread, ...held };
+    const modules = join(folder, '.gitmodules');
+    if (lstatSync(modules, { throwIfNoEntry: false })) return { reason: 'it has a .gitmodules file', clears: `${modules} is removed` };
+    const index = git('ls-files', '--stage', '-z');
+    if (index.status !== 0) return { reason: `git ls-files --stage could not be read: ${describe(index)}`, clears: unread };
+    const gitlinks = index.stdout.split('\0').filter((entry) => entry.startsWith('160000 ')).map((entry) => entry.slice(entry.indexOf('\t') + 1));
+    if (!gitlinks.length) return null;
+    return { reason: 'git ls-files --stage lists a submodule',
+      clears: unique(gitlinks).map((entry) => `${entry} is removed from the index of ${folder}`).join(' and ') };
+  } catch (error) {
+    return { reason: errorReason(error), clears: unread };
+  }
 }
 
 // A marker-only outer folder this young may be a Codex start that has not yet registered its worktree.

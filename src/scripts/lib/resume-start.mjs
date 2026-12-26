@@ -149,7 +149,7 @@ function startupGitExecutable(platform, env, cloneRoots) {
 
 function preflightClone(folder, git, platform) {
   const held = homeConfigPreflight(git, { strict: true });
-  if (held) throw new Error(held);
+  if (held) throw new Error(held.reason);
   const physical = (flag, check) => {
     const path = homeGitPath(git('rev-parse', '--path-format=absolute', flag));
     if (!path) throw new Error(`could not read the clone's ${check}`);
@@ -378,7 +378,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     const jobGit = gitAt(target);
     step = 'worktree configuration';
     const held = homeConfigPreflight(jobGit, { strict: true });
-    if (held) throw new Error(held);
+    if (held) throw new Error(held.reason);
     step = 'worktree identity';
     verifyJobWorktree(jobGit, { target, commonDir, branch, commit, platform });
     step = 'fetched worktree tree';
