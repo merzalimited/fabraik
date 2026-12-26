@@ -4442,7 +4442,7 @@ test('ANTI-REGRESSION: a full render writes the review findings record its Revie
     ['a deferral without its card', [flag, unfollowedPath],
       `dispositions file ${unfollowedPath}: finding 2 must hold only id, disposition and, only where deferred, followUp`],
     ['a missing file', ['--dispositions', absent], `dispositions file: ENOENT: no such file or directory, open '${absent}'`],
-    ['a folder', ['--dispositions', join(dir, '.claude', 'worklog')], 'dispositions file: expected a bounded regular file'],
+    ['a folder', ['--dispositions', join(dir, '.claude', 'worklog')], `dispositions file: ${join(dir, '.claude', 'worklog')} is unreadable: expected a bounded regular file`],
     ['raised alone', ['--raised', '2'], 'supply --dispositions <file> with --raised'],
   ])) {
     assert.deepEqual(runRecord(dir, '--render', options), { status: EXIT_INVALID, stdout: '', stderr: `job-evidence: ${message}` }, name);
