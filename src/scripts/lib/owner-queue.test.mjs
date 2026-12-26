@@ -5051,9 +5051,10 @@ const PULL_TITLE = 'Each merged line opens its report';
 const PULL_URL = `https://github.com/${BOARD_SLUG}/pull/${PULL}`;
 const MERGED_CARD = 801;
 const MERGED_CARD_TITLE = 'Merged work shows its report';
-// The merged pull request's last head, and one it had before a force push.
+// The merged pull request's last head, one it had before a force push, and one it had before that.
 const MERGED_HEAD = 'c'.repeat(40);
 const EARLIER_HEAD = 'e'.repeat(40);
+const OLDER_HEAD = 'a1'.repeat(20);
 const OPENED = '2026-11-14T09:00:00Z';
 const MERGED_AT = '2026-11-14T12:00:00Z';
 const CLAIM = { body: 'Claim: machine-a, Claude Code, 2026-11-14T08:00Z', createdAt: '2026-11-14T08:00:00Z' };
@@ -5165,13 +5166,13 @@ const CARD_FAILURE = 'gh: HTTP 504 Gateway Timeout on the card read';
 
 // The gh `report` reads through, each call recorded: the board repository as configuredRepository reads it, the pull
 // requests associated with a commit, card MERGED_CARD's read and its label history, which holds `events`, the commit
-// status and the status history of MERGED_HEAD and EARLIER_HEAD, `statuses` holding a head's history newest first and the
-// status each context's first entry, and the pull request's force pushes `pushes`, with earlier pages where
-// `hasPreviousPage`. `fail` names the read that fails: `pull`, `card`, `status` and `statusHistory` throw, and `history`,
-// the label history's, and `pushes` answer text that is not JSON.
+// status and the status history of MERGED_HEAD, EARLIER_HEAD and OLDER_HEAD, `statuses` holding a head's history newest
+// first and the status each context's first entry, taken from `combined` instead for a head it names, and the pull
+// request's force pushes `pushes`, with earlier pages where `hasPreviousPage`. `fail` names the read that fails: `pull`,
+// `card` and `statusHistory` throw, and `history`, the label history's, and `pushes` answer text that is not JSON.
 /** @param {{ nodes?: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string,
- *   statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
-function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, pushes = [], hasPreviousPage = false }) {
+ *   statuses?: Record<string, unknown[]>, combined?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
+function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, combined = {}, pushes = [], hasPreviousPage = false }) {
   const calls = [];
   const exec = (args) => {
     calls.push(args);
@@ -5187,14 +5188,13 @@ function reportExec({ nodes, comments, labels, events = [], fail, statuses = {},
       assert.ok(args.includes(`number=${MERGED_CARD}`), `unexpected card read: ${call}`);
       return JSON.stringify(cardRead('R_report', MERGED_CARD, MERGED_CARD_TITLE, comments, labels));
     }
-    const head = [MERGED_HEAD, EARLIER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/status?per_page=100`);
+    const head = [MERGED_HEAD, EARLIER_HEAD, OLDER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/status?per_page=100`);
     if (head !== undefined) {
-      if (fail === 'status') throw new Error('gh: HTTP 502 Bad Gateway on the status read');
-      const history = /** @type {{ context: string }[]} */ (statuses[head] ?? []);
+      const history = /** @type {{ context: string }[]} */ (combined[head] ?? statuses[head] ?? []);
       const latest = history.filter(({ context }, at) => history.findIndex((entry) => entry.context === context) === at);
       return JSON.stringify({ sha: head, total_count: latest.length, statuses: latest });
     }
-    const listed = [MERGED_HEAD, EARLIER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/statuses?per_page=100`);
+    const listed = [MERGED_HEAD, EARLIER_HEAD, OLDER_HEAD].find((sha) => call === `api repos/${BOARD_SLUG}/commits/${sha}/statuses?per_page=100`);
     if (listed !== undefined) {
       if (fail === 'statusHistory') throw new Error('gh: HTTP 502 Bad Gateway on the status history read');
       return JSON.stringify(statuses[listed] ?? []);
@@ -5243,11 +5243,12 @@ const WHEN_NEEDED_AT_PARENT = mergeGit({ parentText: levelText('when-needed'), f
 /**
  * @typedef {[string, (repository: Record<string, any>) => void]} Alter any because a typed repository fails tsc where `nodes.at(-1)` is read (TS2532 'possibly undefined' at the closing-card edit, TS2345 at `lastEvent`) and `timelineItems.nodes` is both set to null and read (TS18047), without changing the assertions
  * @typedef {{ nodes: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string, shots?: Record<string, () => unknown>,
- *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} ReportOptions
+ *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>, combined?: Record<string, unknown[]>,
+ *   pushes?: unknown[], hasPreviousPage?: boolean }} ReportOptions
  * @param {ReportOptions} options
  */
-async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter, statuses, pushes, hasPreviousPage }) {
-  const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail, statuses, pushes, hasPreviousPage });
+async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter, statuses, combined, pushes, hasPreviousPage }) {
+  const { exec: read, calls } = reportExec({ nodes, comments, labels, events, fail, statuses, combined, pushes, hasPreviousPage });
   const exec = alter === undefined ? read : (args) => {
     const reply = read(args);
     if (!args.some((arg) => arg.startsWith('query=') && arg.includes(alter[0]))) return reply;
@@ -5401,10 +5402,13 @@ const OTHER_PULL_URL = `https://github.com/${BOARD_SLUG}/pull/813`;
 const approvalEntry = (description, changes = {}) => ({ context: 'fabraik/owner-deferral', state: 'success', description, target_url: PULL_URL,
   created_at: '2026-11-14T11:00:00Z', ...changes });
 const atMergedHead = (...entries) => ({ statuses: { [MERGED_HEAD]: entries } });
+// The force push that replaced head `oid`, its deferral context in `state`, or showing no status where `state` is null.
+const forcePush = (oid, /** @type {string | null} */ state = 'SUCCESS', targetUrl = PULL_URL) => ({ beforeCommit: { oid,
+  status: state === null ? null : { context: { state, targetUrl } } } });
 // The earlier head's `entry`, any `older` ones behind it, and the one force push that replaced that head, its context in
 // `state`.
 const atEarlierHead = (entry, state = 'SUCCESS', ...older) => ({ statuses: { [EARLIER_HEAD]: [entry, ...older] },
-  pushes: [{ beforeCommit: { oid: EARLIER_HEAD, status: { context: { state, targetUrl: entry.target_url } } } }] });
+  pushes: [forcePush(EARLIER_HEAD, state, entry.target_url)] });
 /** @type {(fields: Record<string, unknown>) => Alter} */
 const mergedPullWith = (fields) => ['associatedPullRequests', (repository) => { Object.assign(repository.object.associatedPullRequests.nodes.at(-1), fields); }];
 
@@ -5416,7 +5420,7 @@ test('ANTI-REGRESSION: a merge report is unread where an owner approval could co
   const untimed = `${statusOf(MERGED_HEAD)} is not shown to be recorded before the merge`;
   const gone = `an earlier head of pull request #${PULL} cannot be read, with any owner approval it held`;
   const unreadHistory = (head) => `the status history of ${head} is unreadable`;
-  const longHistory = `the status history of ${MERGED_HEAD} is longer than one read, so an earlier owner approval cannot be ruled out`;
+  const longHistory = (head) => `the status history of ${head} is longer than one read, so an earlier owner approval cannot be ruled out`;
   const lasting = (cause) => ({ outcome: 'unread', cause, lasting: true });
   const retried = (cause) => ({ outcome: 'unread', cause });
   const failureAfterMerge = approvalEntry(ONE_DEFERRED, { state: 'failure', created_at: '2026-11-14T12:00:01Z' });
@@ -5441,7 +5445,6 @@ test('ANTI-REGRESSION: a merge report is unread where an owner approval could co
     ['no merge time', DEFERRED_BODY, { ...atMergedHead(approvalEntry(TWO_DEFERRED)), alter: mergedPullWith({ mergedAt: 'not a time' }) }, retried(untimed)],
     ['an earlier failure recorded after the merge', DEFERRED_BODY, atEarlierHead(failureAfterMerge, 'FAILURE'),
       lasting(`${statusOf(EARLIER_HEAD)} is not shown to be recorded before the merge`)],
-    ['a failed status read', DEFERRED_BODY, { fail: 'status' }, retried(`the commit status of ${MERGED_HEAD} is unreadable`)],
     ['an earlier head that is gone', DEFERRED_BODY, { pushes: [{ beforeCommit: null }] }, lasting(gone)],
     ['earlier pages of force pushes', DEFERRED_BODY, { hasPreviousPage: true }, lasting(gone)],
     ['unreadable force pushes', DEFERRED_BODY, { fail: 'pushes' }, retried(`the force pushes of pull request #${PULL} are unreadable`)],
@@ -5456,13 +5459,30 @@ test('ANTI-REGRESSION: a merge report is unread where an owner approval could co
     ['a malformed approval replaced before the merge', DEFERRED_BODY, atMergedHead(failure, approvalEntry(MALFORMED)),
       lasting(`${statusOf(MERGED_HEAD)} has a malformed description`)],
     ['a failed status history read', DEFERRED_BODY, { ...atMergedHead(failure), fail: 'statusHistory' }, retried(unreadHistory(MERGED_HEAD))],
-    ['a status history of 100 entries', DEFERRED_BODY, atMergedHead(failure, ...otherChecks), lasting(longHistory)],
+    ['a status history of 100 entries', DEFERRED_BODY, atMergedHead(failure, ...otherChecks), lasting(longHistory(MERGED_HEAD))],
     ['an earlier status only the force pushes show', DEFERRED_BODY,
       { pushes: [{ beforeCommit: { oid: EARLIER_HEAD, status: { context: { state: 'SUCCESS', targetUrl: PULL_URL } } } }] },
       retried(unreadHistory(EARLIER_HEAD))],
     ['a truncated status time', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: '2026' })), retried(untimed)],
     ['an impossible status date', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: '2026-02-30T11:00:00Z' })), retried(untimed)],
     ['a truncated merge time', DEFERRED_BODY, { ...atMergedHead(approvalEntry(TWO_DEFERRED)), alter: mergedPullWith({ mergedAt: '2027' }) }, retried(untimed)],
+    ['an earlier covering approval behind a merged-head approval of 2 findings', DEFERRED_BODY, { ...atEarlierHead(approvalEntry(ONE_DEFERRED)),
+      statuses: { ...atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: '2026-11-14T11:30:00Z' })).statuses,
+        ...atEarlierHead(approvalEntry(ONE_DEFERRED)).statuses } }, lasting(covering(EARLIER_HEAD))],
+    ['a covering approval two heads back', DEFERRED_BODY,
+      { statuses: { [EARLIER_HEAD]: [approvalEntry(TWO_DEFERRED)], [OLDER_HEAD]: [approvalEntry(ONE_DEFERRED)] },
+        pushes: [forcePush(OLDER_HEAD), forcePush(EARLIER_HEAD)] }, lasting(covering(OLDER_HEAD))],
+    ['an earlier covering approval the force pushes do not show', DEFERRED_BODY,
+      { ...atEarlierHead(approvalEntry(ONE_DEFERRED)), pushes: [forcePush(EARLIER_HEAD, null)] }, lasting(covering(EARLIER_HEAD))],
+    ['earlier pages of force pushes behind an approval of 2 findings', DEFERRED_BODY,
+      { ...atMergedHead(approvalEntry(TWO_DEFERRED)), hasPreviousPage: true }, lasting(gone)],
+    // The commit status shows the deferral status the force push names, which the history's 100 entries leave out.
+    ['an earlier status history of 100 entries of other checks', DEFERRED_BODY,
+      { statuses: { [EARLIER_HEAD]: [...otherChecks, approvalEntry('Passed', { context: 'ci/other' })] },
+        combined: { [EARLIER_HEAD]: [failure] }, pushes: [forcePush(EARLIER_HEAD, 'FAILURE')] }, lasting(longHistory(EARLIER_HEAD))],
+    ['an earlier approval with an Actions run URL', DEFERRED_BODY,
+      atEarlierHead(approvalEntry(ONE_DEFERRED, { target_url: 'https://github.com/example/project/actions/runs/123' })),
+      lasting(`${statusOf(EARLIER_HEAD)} has a malformed URL`)],
   ];
   const observed = [];
   for (const [row, body, given] of rows) {
@@ -5488,6 +5508,7 @@ test('ANTI-REGRESSION: a merge report still disagrees where no owner approval co
     ['an earlier failure recorded before the merge', DEFERRED_BODY, atEarlierHead(approvalEntry(ONE_DEFERRED, { state: 'failure' }), 'FAILURE')],
     ['replaced approvals that never covered this review', DEFERRED_BODY, atMergedHead(approvalEntry(TWO_DEFERRED, { created_at: '2026-11-14T11:30:00Z' }),
       approvalEntry(`Owner approved 1 deferred finding at review ${'0'.repeat(64)}`))],
+    ['an earlier head that never held an approval', DEFERRED_BODY, { pushes: [forcePush(EARLIER_HEAD, null)] }],
   ];
   // Checks no approval lifts, so no status is read: unsettled counts and a blank Failed: line.
   /** @type {[string, string, Partial<ReportOptions>][]} */
