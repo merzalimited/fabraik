@@ -3,6 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { appendFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -365,8 +367,9 @@ test("ANTI-REGRESSION: the relay and the job's hook take Chief's answer to an or
 test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permission or plan ask, a Coordinator ask, an owner approval, the marker answer, a delivery option on a Claude or Codex held menu, a mixed menu, a free-text answer, an unread checkout, a credential or control character and a purchase choice offering an owner-only option stay waiting for the owner at forwarding, relay and hook", async (t) => {
   const CLASS_A = 'Chief answers only a Class-B checkpoint, and ';
   // Each Class-A ask: the fields the relay reads, the call the hook holds and the answer Chief gives. `forwarded: false` marks
-  // an ask refused only for its answer, which forwarding never sees; `hooked: false` one the hook's call cannot carry; `anyRefusal`
-  // one the relay may refuse for a reason other than its class.
+  // an ask the forwarding step leaves out: one refused only for its answer, which forwarding never sees, or a `B simplify`
+  // variant or the trade-off menu, which the relay and hook still refuse; `hooked: false` one the hook's call cannot carry;
+  // `anyRefusal` one the relay may refuse for a reason other than its class.
   const questionCall = (questions) => ({ fields: { questions }, call: { tool_name: 'AskUserQuestion', tool_input: { questions } } });
   const single = (q, body = /** @type {object} */ (choose(q, q.options[0].label))) => ({ ...questionCall([q]), body });
   const tabs = (picks) => ({ ...questionCall(picks.map(([q]) => q)), body: chooseEach(picks) });
@@ -382,10 +385,11 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'the header B extra-pass': single(chiefQuestion('B extra-pass', passLabels)),
     'the label Run two more passes': single(chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])),
     'B simplify with an altered first choice': single(chiefQuestion('B simplify', ['Keep both', 'Park the card'])),
-    'B simplify with its choices reversed': single(chiefQuestion('B simplify', ['Park the card', 'Remove as proposed'])),
-    'B simplify with a plain third choice': single(chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])),
+    'B simplify with its choices reversed': { ...single(chiefQuestion('B simplify', ['Park the card', 'Remove as proposed'])), forwarded: false },
+    'B simplify with a plain third choice':
+      { ...single(chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])), forwarded: false },
     'the exact B simplify template beside a B plan tab': tabs([[SIMPLIFY, 'Remove as proposed'], [PLAN, 'Option A']]),
-    'the exact B trade-off menu': single(TRADE_OFF),
+    'the exact B trade-off menu': { ...single(TRADE_OFF), forwarded: false },
     'the marker answer under B plan': single(chiefQuestion('B plan', ['I removed the marker', 'Park the card'])),
     'a Yes, deliver choice under B plan': single(chiefQuestion('B plan', ['Option A', 'Option B', 'Yes, deliver'])),
     'a deferral approval under B repair': single(chiefQuestion('B repair', ['Fix it now', 'Merge and defer these findings'])),
@@ -829,6 +833,12 @@ test("ANTI-REGRESSION: Chief's ordinary decisions are capped at 10 per job per w
   for (let n = 0; n < 10; n += 1) earlier(trimmed.state, [PLAN]);
   const trim = asked(trimmed, 't1', 1, [SIMPLIFY]);
   firstTrims.relay = relayedOrRefused(trim, chiefRecord(trim.id, firstOptions([SIMPLIFY])));
+  // A recorded trim is one of the ten too: with nine plan decisions it leaves no room for another.
+  const afterTrim = chiefHome(t);
+  for (let n = 0; n < 9; n += 1) earlier(afterTrim.state, [PLAN]);
+  earlier(afterTrim.state, [SIMPLIFY]);
+  const planAfterTrim = asked(afterTrim, 't1', 1, [PLAN]);
+  const afterTrimOutcome = relayedOrRefused(planAfterTrim, chiefRecord(planAfterTrim.id, firstOptions([PLAN])));
 
   // Forwarding keeps the same count.
   if (process.platform === 'linux') {
@@ -894,6 +904,7 @@ test("ANTI-REGRESSION: Chief's ordinary decisions are capped at 10 per job per w
   const PAST_CAP = 'refused: it would take its job past 10 Chief decisions in this window';
   assert.deepEqual(firstTrims, { relay: PAST_CAP, ...(process.platform === 'linux' && { forwarding: PAST_CAP }) },
     'a trim counts as one of the ten decisions');
+  assert.equal(afterTrimOutcome, PAST_CAP, 'a recorded trim counts as one of the ten decisions');
 });
 
 // Expectations from card #464's first repair plan, R1 to R7, which come from its criteria and its first review's findings:
@@ -906,18 +917,21 @@ const forwardedOrRefused = (checked, askId) => {
   if (checked.status === 1 && checked.stdout === '' && checked.stderr.startsWith('queue: ')) return `refused: ${checked.stderr.slice('queue: '.length).trimEnd()}`;
   return `exit ${checked.status}: ${checked.stdout}${checked.stderr}`;
 };
-// What the relay did with Chief's answer `record` to the ask `at`: `relayed` where it published it, `refused: <why>` where it
-// threw and wrote no answer and no audit line, or what it wrote.
+// What the relay did with Chief's answer `record` to the ask `at`: `relayed` where it published it and audited it,
+// `refused: <why>` where it threw and wrote no answer and no audit line, or what it wrote or left out.
 const relayedOrRefused = (at, record) => {
   const audit = chiefAuditText(at.state);
-  let outcome = 'relayed';
+  let refusal;
   try {
     relay({ home: at.home, terminal: at.terminal, askId: at.id, record });
   } catch (error) {
-    outcome = `refused: ${/** @type {Error} */ (error).message.replace(`${at.terminal}/${at.id}: `, '')}`;
+    refusal = `refused: ${/** @type {Error} */ (error).message.replace(`${at.terminal}/${at.id}: `, '')}`;
   }
-  const written = existsSync(join(at.folder, 'answer.json')) || chiefAuditText(at.state) !== audit;
-  return outcome === 'relayed' || !written ? outcome : `${outcome}; an answer or an audit line was written`;
+  const answered = existsSync(join(at.folder, 'answer.json'));
+  const audited = chiefAuditText(at.state) !== audit;
+  if (refusal !== undefined) return answered || audited ? `${refusal}; an answer or an audit line was written` : refusal;
+  if (!answered) return audited ? 'audited, but no answer was written' : 'no answer and no audit line was written';
+  return audited ? 'relayed' : 'answered, but no audit line was written';
 };
 // What the job's hook did with Chief's answer, as hookOnChief resolves it: `taken` where it took `expected`, `refused: <why>`
 // where it set the answer aside and the ask waits, or what it did.
@@ -936,14 +950,15 @@ test('ANTI-REGRESSION: Chief answers the exact Repair-stop trim once per job at 
   const OTHER_WINDOW = 'e7'.repeat(16);
   const decided = (q, label) => chiefDecisions({ toolName: 'AskUserQuestion', questions: [q] }, choose(q, label));
   // Each case: the question asked, Chief's pick, what the one earlier answer changes from a trim of the same job in the open
-  // window, whether that answer was withdrawn, and whether it leaves the trim spent.
-  /** @type {Record<string, { question?: ReturnType<typeof chiefQuestion>, label?: string, earlier?: (ask: { id: string }) => object, withdrawn?: boolean, spent?: boolean }>} */
+  // window, whether that answer was withdrawn, and whether it leaves the trim spent. `forwarded` marks the cases also run at
+  // forwarding, which starts one command each; the relay and the hook run every case.
+  /** @type {Record<string, { question?: ReturnType<typeof chiefQuestion>, label?: string, earlier?: (ask: { id: string }) => object, withdrawn?: boolean, spent?: boolean, forwarded?: boolean }>} */
   const cases = {
-    'a first trim that removes': {},
+    'a first trim that removes': { forwarded: true },
     'a first trim that parks': { label: 'Park the card' },
     'a trim after a spent extra pass': { earlier: () => ({ decisions: decided(EXTRA_PASS, 'Run one more pass') }) },
-    'an extra pass after a spent trim': { question: EXTRA_PASS, label: 'Run one more pass', earlier: () => ({}) },
-    'a trim after one through another spelling of the worktree': { earlier: () => ({ worktree: '/jobs/link-857' }), spent: true },
+    'an extra pass after a spent trim': { question: EXTRA_PASS, label: 'Run one more pass', earlier: () => ({}), forwarded: true },
+    'a trim after one through another spelling of the worktree': { earlier: () => ({ worktree: '/jobs/link-857' }), spent: true, forwarded: true },
     'a trim after one that parked the card': { earlier: () => ({ decisions: decided(SIMPLIFY, 'Park the card') }), spent: true },
     'a trim after a legacy trim line': { earlier: () => ({ decisions: undefined, rationale: undefined, checkpoint: 'B simplify', label: 'Remove as proposed' }),
       spent: true },
@@ -990,7 +1005,8 @@ test('ANTI-REGRESSION: Chief answers the exact Repair-stop trim once per job at 
     assert.equal(opened.status, 0, opened.stderr);
     const { window } = JSON.parse(opened.stdout);
     for (const [n, [name, entry]] of Object.entries(cases).entries()) {
-      const { question = SIMPLIFY, spent } = entry;
+      const { question = SIMPLIFY, spent, forwarded } = entry;
+      if (!forwarded) continue;
       const at = chiefAsk({ home, state }, `t${10 + n}`, n + 1, { questions: [question], card: String(900 + n) });
       seed(state, askOf(at), n, window, entry);
       outcomes[`forwarding: ${name}`] = forwardedOrRefused(run('delegate', 'check', at.terminal), at.id);
@@ -1650,7 +1666,8 @@ test("ANTI-REGRESSION: Chief's answer to an ask that stopped waiting before the 
       const window = openChiefWindow(state);
       const id = writeAsk(home, 't1', 1, { fields: { ...ask, questions: [question] } });
       const record = chiefRecord(id, { answers: { [question.id]: { choices: [question.options[0].label] } } });
-      return { at: { home, state, terminal: 't1', id, folder: askFolder(home, 't1', id) }, record, window, raw, showTerminal, path: env.PATH ?? '' };
+      return { at: { home, state, terminal: 't1', id, folder: askFolder(home, 't1', id) }, record, window, raw, showTerminal, path: env.PATH ?? '',
+        deadline: ask.deadline };
     };
     // Relays it in this process with `path` as its PATH, so the queue finds the stand-in `hc`.
     const attemptHeld = ({ at, record }, path, options) => {
@@ -1683,6 +1700,36 @@ test("ANTI-REGRESSION: Chief's answer to an ask that stopped waiting before the 
     const now = () => (jobReads() < 2 ? Date.now() : expiring.window.until + 1);
     outcomes['the window expired during the live read'] = attemptHeld(expiring, bin + delimiter + expiring.path, { now });
     expected['the window expired during the live read'] = refused(`the delegation window expired at ${new Date(expiring.window.until).toISOString()}`);
+
+    // The ask's deadline passes while its record is reread under the lock, after the job's live terminal read: once the relay
+    // holds the lock, which Chief's second terminal read marks, reading that ask.json moves the clock past the deadline.
+    const late = held(heldPlan);
+    assert.ok(late.deadline + 1 < late.window.until, 'the deadline passes well inside the window');
+    const askFile = join(late.at.folder, 'ask.json');
+    const { now: clock } = Date;
+    const { readFileSync: read } = fs;
+    let chiefReads = 0;
+    let passed = false;
+    const dateMock = t.mock.method(Date, 'now', () => (passed ? late.deadline + 1 : clock()));
+    const readMock = t.mock.method(fs, 'readFileSync', (path, options) => {
+      if (chiefReads >= 2 && path === askFile) passed = true;
+      return read(path, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      outcomes["a held question's deadline passed while its record was reread"] = attemptHeld(late, late.path, {
+        readTerminal: () => {
+          chiefReads += 1;
+          return CHIEF_HC;
+        },
+      });
+    } finally {
+      readMock.mock.restore();
+      dateMock.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.ok(passed, 'the relay reread the ask under its lock');
+    expected["a held question's deadline passed while its record was reread"] = refused(GONE);
 
     // The control: an unchanged held question, here the trim, is relayed.
     const unchanged = held(heldTrim);
@@ -1722,6 +1769,17 @@ test("ANTI-REGRESSION: turning delegation off and a job's hook taking a Chief an
   assert.deepEqual(closed, { on: false, window: CHIEF_WINDOW, closedAt: closed.closedAt });
   assert.ok(Date.parse(closed.closedAt) >= from && Date.parse(closed.closedAt) <= to, 'the window closed once the hook let go');
   assert.equal(recordState(), 'off');
+});
+
+// new behaviour
+test("ANTI-REGRESSION: a job's hook sets aside Chief's trim when the delegation window ends while the take is checked, and records no take", async (t) => {
+  const hook = chiefHookHome(t);
+  const { until } = JSON.parse(readFileSync(join(hook.state, 'delegation.json'), 'utf8'));
+  let at = MENU_START;
+  const duringTake = () => { at = until; };
+  const taken = await hookOnChief(hook, { tool_name: 'AskUserQuestion', tool_input: { questions: [SIMPLIFY] } },
+    (ask) => ({ record: chiefRecord(ask.id, choose(SIMPLIFY, 'Remove as proposed')) }), { duringTake, now: () => at });
+  assert.equal(takenOrRefused(taken, chiefAllow(SIMPLIFY, 'Remove as proposed')), 'refused: the delegation window has expired');
 });
 
 // new behaviour
