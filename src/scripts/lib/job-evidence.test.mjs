@@ -493,23 +493,23 @@ test('buildReviewLine enforces zero-invention, explicit deduplication, and grept
     'Review: tier=code rounds=2 raised=0 fixed=0 dismissed=0 deferred=0',
   );
   assert.equal(
-    buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 3, fixed: 2, dismissed: 0, deferred: 0, raised: 2, greptile: false }),
+    buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 3, findings: [{ id: 'F1', disposition: 'fixed' }, { id: 'F2', disposition: 'fixed' }], raised: 2, greptile: false }),
     'Review: tier=code rounds=2 raised=2 fixed=2 dismissed=0 deferred=0',
   );
   assert.equal(
-    buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 2, fixed: 2, dismissed: 1, deferred: 0, greptile: true, greptileRounds: 1, greptileRaised: 1, greptileTrue: 1 }),
+    buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 2, findings: [{ id: 'F1', disposition: 'fixed' }, { id: 'F2', disposition: 'fixed' }, { id: 'F3', disposition: 'dismissed' }], greptile: true, greptileRounds: 1, greptileRaised: 1, greptileTrue: 1 }),
     'Review: tier=sign-off rounds=3 raised=3 fixed=2 dismissed=1 deferred=0 greptile_rounds=1 greptile_raised=1 greptile_true=1',
   );
 
   // Never invents counts when findings exist without explicit dispositions
   assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 2, greptile: false }), /disposition|--fixed/i);
   // Rejects silent undercounting when dispositions < recorded findings without explicit --raised
-  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 3, fixed: 1, dismissed: 0, deferred: 0, greptile: false }), /--raised/i);
+  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 3, findings: [{ id: 'F1', disposition: 'fixed' }], greptile: false }), /--raised/i);
   // Rejects inconsistent totals
-  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 2, fixed: 1, dismissed: 0, deferred: 0, raised: 2, greptile: false }), /equal/i);
+  assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 2, findings: [{ id: 'F1', disposition: 'fixed' }], raised: 2, greptile: false }), /equal/i);
   // Rejects partial greptile flags and excess raised when greptileRaised > 0
   assert.throws(() => buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 0, greptile: true, greptileRounds: 1 }), /together/i);
-  assert.throws(() => buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 1, fixed: 3, dismissed: 0, deferred: 0, greptile: true, greptileRounds: 1, greptileRaised: 1, greptileTrue: 1 }), /exceeds/i);
+  assert.throws(() => buildReviewLine({ tier: 'sign-off', rounds: 3, rawFindings: 1, findings: [{ id: 'F1', disposition: 'fixed' }, { id: 'F2', disposition: 'fixed' }, { id: 'F3', disposition: 'fixed' }], greptile: true, greptileRounds: 1, greptileRaised: 1, greptileTrue: 1 }), /exceeds/i);
   // Rejects greptile flags when add-on is off
   assert.throws(() => buildReviewLine({ tier: 'code', rounds: 2, rawFindings: 0, greptile: false, greptileRounds: 1 }), /greptile/i);
 });
@@ -670,7 +670,7 @@ test('rendered Evidence and Review Markdown retains mutation-red proof receipts,
     ...approved.slice(0, 7), '  reasons: private mutation diagnostics', approved[7], unselected, markup, '',
   ].join('\n'));
 
-  const render = ['--render', '--codex-native-verified', '--fixed', '1', '--dismissed', '1', '--deferred', '0'];
+  const render = ['--render', '--codex-native-verified', ...recordOption(dir, [{ id: 'F1', disposition: 'fixed' }, { id: 'F2', disposition: 'dismissed' }])];
   // Observe the trial's existing publication path before supplying the new selection options.
   const unfiltered = runFixtureCli(dir, render);
   assert.ok(!unfiltered.stdout.includes(privateMarker), 'full renderer exposed the private verdict marker');
@@ -1985,7 +1985,7 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
   // Greptile add-on: 2 local seats + 1 Greptile round = rounds=3
   const greptileRender = runFixtureCli(dir, [
     '--render', ...FIXTURE_PUBLISH_ARGS, '--tier', 'sign-off', '--codex-native-verified',
-    '--fixed', '1', '--dismissed', '0', '--deferred', '0',
+    ...recordOption(dir, [{ id: 'F1', disposition: 'fixed' }]),
     '--greptile-rounds', '1', '--greptile-raised', '1', '--greptile-true', '1',
   ]);
   assert.equal(greptileRender.status, EXIT_OK, greptileRender.stderr);
@@ -2000,7 +2000,7 @@ test('subprocess wire proof: paired seat enforcement from fetched main, outage s
 
   // Unresolved failing focused command on clean HEAD holds --render with exit 3
   assert.equal(spawnSync(process.execPath, [RUN_LOG, 'failing probe', '--', process.execPath, '-e', 'process.exit(1)'], { cwd: dir, encoding: 'utf8' }).status, 1);
-  const heldByFail = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--tier', 'sign-off', '--codex-native-verified', '--fixed', '1', '--dismissed', '0', '--deferred', '0', '--greptile-rounds', '1', '--greptile-raised', '1', '--greptile-true', '1']);
+  const heldByFail = runFixtureCli(dir, ['--render', ...FIXTURE_PUBLISH_ARGS, '--tier', 'sign-off', '--codex-native-verified', ...recordOption(dir, [{ id: 'F1', disposition: 'fixed' }]), '--greptile-rounds', '1', '--greptile-raised', '1', '--greptile-true', '1']);
   assert.equal(heldByFail.status, EXIT_OWED);
   assert.match(heldByFail.stderr, /failing probe/);
 });
@@ -2126,7 +2126,7 @@ test("ANTI-REGRESSION: a Home job's fetched main policy comes from the Home, not
   const env = { ...process.env, ...lockHomeLane(git, home, base) };
   commitNote(git, worktree);
 
-  const run = runCli(worktree, ['--no-checks', '--tier', 'document', '--format', 'json', '--fixed', '0', '--dismissed', '0', '--deferred', '0',
+  const run = runCli(worktree, ['--no-checks', '--tier', 'document', '--format', 'json',
     '--greptile-rounds', '0', '--greptile-raised', '0', '--greptile-true', '0'], '', env);
 
   assert.doesNotMatch(run.stderr, /greptile is off/, 'the Home has the Greptile add-on on');
@@ -2220,7 +2220,7 @@ test("job-evidence: a light-code job's evidence carries one Light shadow line co
     writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'claude', model: 'sonnet' }));
   };
   const shadowLines = () => [
-    runCli(dir, [...RENDER, '--codex-native-verified', '--fixed', '0', '--dismissed', '1', '--deferred', '0']),
+    runCli(dir, [...RENDER, '--codex-native-verified', ...recordOption(dir, [{ id: 'F1', disposition: 'dismissed' }])]),
     runCli(dir, ['--render-evidence', '--no-checks']),
   ].map((run) => {
     assert.equal(run.status, EXIT_OK, said(run));
@@ -2290,7 +2290,7 @@ test('job-evidence: the Light shadow needs both Full seats valid on its head and
     writeFileSync(join(lightDir, 'light.json'), JSON.stringify({ runtime: 'codex', model: 'gpt-6.1-terra' }));
   };
   const shadowLines = () => [
-    runCli(dir, [...RENDER, '--codex-native-verified', '--fixed', '0', '--dismissed', '1', '--deferred', '0']),
+    runCli(dir, [...RENDER, '--codex-native-verified', ...recordOption(dir, [{ id: 'F1', disposition: 'dismissed' }])]),
     runCli(dir, ['--render-evidence', '--no-checks']),
   ].map((run) => {
     assert.equal(run.status, EXIT_OK, said(run));
