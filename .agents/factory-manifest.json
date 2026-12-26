@@ -1601,7 +1601,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "8e33ae48b72afe6248d76524a1c253cd35213bc99e067401a2ab4f91aa64d9b8"
+      "sha256": "a36f57e76923f82380c364100ff802484a629071ce7146f2644ac416c4168875"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",

@@ -569,14 +569,13 @@ function prepareJob(request, seams, inventory = inspectJob(request, seams)) {
     /** @type {Map<string, string>} */
     const stopped = new Map();
     if (worktree && !worktree.retained) {
-      const inUse = useChecks(worktree.path, [worktree.path, worktree.canonical], true, true, context, stopped);
-      if (inUse) retainWorktree(inUse.reason);
+      const unremovable = recheck() ?? useChecks(worktree.path, [worktree.path, worktree.canonical], true, true, context, stopped)?.reason;
+      if (unremovable) retainWorktree(unremovable);
     }
     const codexFolder = worktree && !worktree.retained ? codexOuterFolder(worktree, seams) : null;
     if (worktree && !worktree.retained) {
       const contents = inTemporary ? () => temporaryContents(worktree.path, ownTarget?.identity, seams, { allowGit: true }) : undefined;
-      // The snapshot is always taken when the job has a worktree.
-      removeWorktree(context, retainWorktree, () => recheck() ?? /** @type {NonNullable<typeof docker>} */ (docker).verify(), { forced, head, contents }, stopped);
+      removeWorktree(context, retainWorktree, { forced, head, contents }, stopped);
     }
     if (!worktree) report.absent('worktree', job);
     else if (worktree.retained) {
@@ -2224,9 +2223,10 @@ function readIgnoredLink(relative, worktree, records) {
 // worktree holds a removal of ignored entries too. Forced removal still refuses a locked worktree. `head` is the HEAD the sweep
 // read; the worktree must still be at it just before the removal. `stopped` holds the stopped containers the in-use
 // check passed over, each read again just before the removal. `contents`, a temporary worktree's, is its final check of its
-// own: the reason to retain it, or null. `verify` holds the shared check, and sharedCheck's order governs the rest, so
-// the contents read are those the removal finds. The folder is forgotten once git confirms it removed.
-function removeWorktree({ git, worktree, records, seams, docker, foldersHold, forget }, retainWorktree, verify, { forced, head, contents }, stopped) {
+// own: the reason to retain it, or null. The caller makes the shared check, then the in-use check, just before this, and
+// these are the rest of the target's own checks in sharedCheck's order, the contents last. The Docker snapshot in
+// `docker` is always taken when there is a worktree. The folder is forgotten once git confirms it removed.
+function removeWorktree({ git, worktree, records, seams, docker, foldersHold, forget }, retainWorktree, { forced, head, contents }, stopped) {
   const status = git('-C', worktree.path, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching');
   if (status.status !== 0) return retainWorktree(`git status failed: ${describe(status)}`);
   const entries = parseStatusEntries(status.stdout);
@@ -2262,7 +2262,7 @@ function removeWorktree({ git, worktree, records, seams, docker, foldersHold, fo
       return retainWorktree('git index flags are hidden or unreadable; inspect git ls-files -v, resolve index flags and review local changes before retrying');
     }
   }
-  const unverified = verify();
+  const unverified = docker.verify();
   if (unverified) return retainWorktree(unverified);
   for (const link of links) {
     const after = readIgnoredLink(link.relative, worktree, records);
@@ -2315,7 +2315,9 @@ function runFolderPaths(canonicalRoot, seams) {
 }
 
 // Stop carriers before the scratch checks. A surviving carrier retains the run folder and its worktree, as does a
-// failure of the check every card shares, made in sharedCheck's order before each signal and the removal.
+// failure of the check every card shares, made in sharedCheck's order before each signal and the removal. The first
+// refusal of a signal, carriers that cannot be read again included, stands for that run folder: stopProcesses would
+// otherwise go on to SIGKILL a process it never sent SIGTERM. A carrier that merely left is no refusal.
 /** @param {string[]} [verifiedPaths] */
 function removeRunFolders(canonicalRoot, context, report, verifiedPaths) {
   const { tmpdir: folder = tmpdir(), procRoot, platform, kill = (pid, signal) => process.kill(pid, signal), sleep } = context.seams;
@@ -2337,11 +2339,13 @@ function removeRunFolders(canonicalRoot, context, report, verifiedPaths) {
       const { stopped, survivors } = stopProcesses(carriers, {
         kill(pid, signal) {
           // stopProcesses drops what this throws and leaves the process unsignalled.
-          retained = context.sharedHold();
-          if (retained) throw new Error(retained);
-          const carrying = scan();
-          if (carrying === 'unchecked' || !carrying.includes(pid)) throw new Error('not seen carrying the folder just before the signal');
-          retained = context.foldersHold();
+          retained ??= context.sharedHold();
+          if (!retained) {
+            const carrying = scan();
+            if (carrying === 'unchecked') retained = 'the processes carrying it could not be read again';
+            else if (!carrying.includes(pid)) throw new Error('it no longer carries the run folder');
+            else retained = context.foldersHold();
+          }
           if (retained) throw new Error(retained);
           kill(pid, signal);
         },
@@ -2636,12 +2640,12 @@ function removeTemporaryWorktree(target, reach, delivered, context, report) {
   /** @type {Map<string, string>} */
   const stopped = new Map();
   if (!worktree.retained) {
-    const inUse = useChecks(target.path, [target.path, worktree.canonical], true, true, own, stopped);
-    if (inUse) retain(inUse.reason);
+    const unremovable = sharedHold() ?? useChecks(target.path, [target.path, worktree.canonical], true, true, own, stopped)?.reason;
+    if (unremovable) retain(unremovable);
   }
   if (!worktree.retained) {
     const contents = () => temporaryContents(target.path, target.identity, context.seams, { allowGit: true });
-    removeWorktree(own, retain, () => sharedHold() ?? context.docker.verify(), { forced: false, head: target.head, contents }, stopped);
+    removeWorktree(own, retain, { forced: false, head: target.head, contents }, stopped);
   }
   return worktree.retained;
 }
