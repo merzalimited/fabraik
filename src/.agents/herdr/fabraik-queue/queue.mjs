@@ -7,7 +7,8 @@
 //   node queue.mjs refresh [<terminals>] --home <dir>
 //                                                rebuild the cache from each repository's collector
 //   node queue.mjs menus [<terminals>] --home <dir>
-//                                                print the waiting menus as JSON `{ items, problems }`, writing nothing
+//                                                print the waiting menus as JSON `{ items, problems }` and, as `stopped`
+//                                                `{ items, problems }`, the stopped or parked jobs, writing nothing
 //   node queue.mjs clear-digest --home <dir>     mark each repository's newest merge as read and drop the digest
 //   node queue.mjs act <key> <action> <version> [<reply>|<proposal>] --home <dir>
 //                                                hand a panel answer on the cached item `key` to its repository
@@ -2962,6 +2963,41 @@ function readMenus(home, terminals) {
   return { items, problems };
 }
 
+// What each `fabraik.stopped` label that waits for the owner says of its job.
+const STOPPED_SUMMARIES = new Map([
+  ['unknown', 'The Coordinator could not tell why it stopped.'],
+  ['report', 'It stopped at a failure the Coordinator cannot clear, such as a sign-in or a billing limit.'],
+  ['parked', 'It parked its card in Backlog and ended without merging.'],
+]);
+const COORDINATOR_STOPPED = new Set(['limit', 'tracker', 'overload', 'question']);
+
+// The stopped or parked job items and problem lines of the terminal list `terminals`, without a job whose terminal one of the
+// menu `items` names with an active ask, one answerable or with an answer on its way. A problem never repeats a label's text.
+export function stoppedJobs(terminals, items) {
+  const problems = [];
+  const stopped = [];
+  const asking = new Set(items.filter(({ answerable, delivery }) => answerable === true || delivery === 'queued' || delivery === 'sent')
+    .map(({ terminal }) => terminal));
+  const live = menuTerminals(terminals);
+  if (live === undefined) problems.push(`Stopped jobs: ${TERMINALS_UNREAD}, so a stopped or parked job may be missing`);
+  for (const [address, { labels, state, report, project }] of live ?? []) {
+    if (labels?.['fabraik.role'] !== 'job' || (state !== undefined && state !== 'live')) continue;
+    const kind = labels['fabraik.stopped'];
+    // A working job has resumed, whatever its label still says, and one with an active ask is already that question's card.
+    if (kind === undefined || kind === '' || report?.state === 'working' || asking.has(address) || COORDINATOR_STOPPED.has(kind)) continue;
+    const sentence = STOPPED_SUMMARIES.get(kind);
+    const card = labels['fabraik.card'];
+    if (sentence === undefined) problems.push(`Stopped job at ${address}: its stopped label cannot be read`);
+    else if (!isCardNumber(card)) problems.push(`Stopped job at ${address}: its card label cannot be read`);
+    else {
+      const status = report === null ? 'Herdr reports no status for it.' : `Herdr shows it as ${report.state}.`;
+      stopped.push({ key: `stopped:${address}`, terminal: address, project: isString(project) ? project : null, card, kind,
+        summary: `${sentence} ${status}` });
+    }
+  }
+  return { items: stopped, problems };
+}
+
 /**
  * The ask `askId` of `terminal` where it still waits: its file is valid, it holds no answer, take or end, its hook is alive and
  * no ask of its terminal replaces it or ties it for newest for a held question. It throws why not, naming the terminal and the ask.
@@ -3974,7 +4010,10 @@ const DELEGATE = {
 const COMMANDS = {
   notify: ({ home, operands }) => operands.length === 0 ? notificationTick({ home }) : initializeNotifications({ home }),
   refresh: ({ home, operands: [terminals] }) => refresh({ home, terminals }),
-  menus: ({ home, operands: [terminals] }) => JSON.stringify(readMenus(home, terminals)),
+  menus: ({ home, operands: [terminals] }) => {
+    const menus = readMenus(home, terminals);
+    return JSON.stringify({ ...menus, stopped: stoppedJobs(terminals, menus.items) });
+  },
   'clear-digest': ({ home }) => clearDigest({ home }),
   act: ({ home, operands: [key, action, version, reply] }) => act({ home, key, action, version, reply }),
   undo: ({ home, operands: [key, action, record] }) => undo({ home, key, action, record }),

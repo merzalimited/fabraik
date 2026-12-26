@@ -14,12 +14,18 @@ The panel is the Inbox. The install adds an Inbox button beside Files in Herdr's
 stay as they are. The Inbox reads Herdr's live agent list and the saved queue. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
 with a verified pending question, with the waiting menu and its answers. A question that was not delivered says so and
 offers Dismiss where it can no longer be answered. After the sessions, Needs you shows each open weekly retro as a card with "Open in Decisions", where you
-answer it. The remaining working sessions appear under
+answer it. Between them, Needs you shows each coordinated job on this computer that stopped or parked and is still
+unresolved: one the Coordinator labelled `unknown`, `report` or `parked`. Its card names the project, the card and why it
+stopped, and has "Open job tab" and "Open Coordinator". A stopped job with a waiting question shows as that question, and
+a blocked one with none shows as the stopped card alone. One whose answer was not delivered shows both cards and counts once.
+The stopped card takes no answer and leaves by itself once the job works again, its label is cleared or its terminal is
+retired. A job you leave parked keeps its card until then. A job on another computer is not shown. The remaining working
+sessions appear under
 Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
 reads "Answer in its tab". A native fallback opens the question in the original tab. For a deferral, testing-gaps or settings question, a job's own tab
 shows a direction to this panel or the Coordinator in place of the approving choice. The Inbox reads waiting menus with
-`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change. It reads the tracker when you press Refresh, and once by
+`queue.mjs menus` at startup, when the folder of asks changes, or when the blocked sessions change. It also reads them when the working Codex sessions or Antigravity Coordinators change, or when a stopped job's label or status changes. It reads the tracker when you press Refresh, and once by
 itself for each answerable review question: a deliver question or a Show me first marker question. It does so for one that arrives,
 or is already waiting as the Inbox starts. Questions found together share one read, and those that arrive during a read
 get one queued follow-up. It does not read by itself twice for the same question; only Retry on its card reads again. An
@@ -31,16 +37,17 @@ column or the job's own delivery report gives, and never moves back during a run
 can still read Merging. A row reads "Step not read" where the job's labels cannot be read, or where neither they nor the
 saved queue give a step. "Card title not read" means the saved queue has no readable board holding that card.
 
-The Inbox's header reads "<n> need you", counting the sessions and retros that wait, or "Inbox". Its dot is in the
+The Inbox's header reads "<n> need you", counting the sessions, stopped jobs and retros that wait, or "Inbox". Its dot is in the
 blocked colour while something waits and in the done colour while nothing does. It is in the idle colour while nothing is
-known to wait and the panel could not read a session, the saved queue or a project in it, or has no saved queue loaded.
+known to wait and the panel could not read a session, the stopped jobs, the saved queue or a project in it, or has no saved queue loaded.
 Beside it are icon buttons for Decisions, Floor, Board and Settings, then Refresh, whose tooltip gives the time of the
 last read, then Close. Board opens the first project the saved queue lists and is off while it lists none. Close or Esc
 hides the panel and keeps what you typed in an answer box; the Inbox button shows the panel again.
 
 With nothing in Needs you the list says "Nobody needs you" and how many sessions run. While the saved queue has a
-problem it says "No session needs you" and that some projects were not read. While a session or the saved queue cannot be
-read it says neither, and a problem line names what was not read. While the queue is still loading it says "Reading the
+problem it says "No session needs you" and that some projects were not read. While the waiting menus are being read it says
+neither. While a session, the stopped jobs or the saved queue cannot be read it says neither, and a problem line names what
+was not read. While the queue is still loading it says "Reading the
 queue", and where none is saved "No queue read yet", in place of either; any waiting session still shows.
 
 An ask you have answered leaves Needs you and the header count. It is counted on one line under Running, "Handled today

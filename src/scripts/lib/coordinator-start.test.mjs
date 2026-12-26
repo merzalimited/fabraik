@@ -2381,6 +2381,7 @@ test('ANTI-REGRESSION: 675 unfinished tells a remote Claude job from a kept shel
 });
 
 // new behaviour: card #675, criterion 3. Oracle: the plan's output table. In process.
+// The two rows for `unknown` and `parked` are new behaviour for card #562, claim 3a; oracle: the verdict order in herdr-stopped-job.md and the card's stopped kinds.
 test("ANTI-REGRESSION: 675 unfinished lists a placed project's live remote jobs beside local ones", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const held = { details: { 21: ['Needs owner: Pick the panel colours.'] } };
@@ -2408,6 +2409,8 @@ test("ANTI-REGRESSION: 675 unfinished lists a placed project's live remote jobs 
     'a job stopped by overload': [{}, stopped('overload'), '#21 stopped: overload, terminal macbook/t10'],
     'a job stopped at its report': [{}, stopped('report'), '#21 stopped: report, terminal macbook/t10'],
     'a job stopped at a question': [{}, stopped('question'), '#21 stopped: question, terminal macbook/t10'],
+    'a job stopped for an unknown reason': [{}, stopped('unknown'), '#21 stopped: unknown, terminal macbook/t10'],
+    'a job that parked its card': [held, stopped('parked'), '#21 held: its card has a Needs owner: comment, terminal macbook/t10 stopped: parked'],
     'a kept shell with no other source': [{}, kept, '#21 continue: terminal macbook/t10 no longer runs its job'],
     'a kept shell and a local branch': [{ branches: [21] }, kept, '#21 continue: branch job/21, terminal macbook/t10 no longer runs its job'],
     'a held card with a kept shell': [held, kept, '#21 held: its card has a Needs owner: comment, terminal macbook/t10 no longer runs its job'],

@@ -7,13 +7,13 @@ import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, 
   writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
-import { refresh, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
+import { refresh, stoppedJobs, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collectorDocument, terminal, terminalList, ENROLLED, textOf, labelOf, OK,
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
   panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
-  controlName, sendName, storedShot } from './herdr-queue-fixtures.mjs';
+  controlName, sendName, storedShot, jobTerminal } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -739,8 +739,11 @@ const permissionAnswer = (id) => ({ format: 1, askId: id, by: 'panel', choice: '
 
 const DELIVERY_STATES = ['sent', 'delivered', 'undelivered'];
 
-// `queue.mjs menus [<terminals>] --home <dir>` prints what a refresh lists of the waiting menus, `{ items, problems }`, as JSON,
-// and writes nothing; any other argument shape exits 2 with the usage line. Written by hand from the plan's S3b.
+// The `stopped` of a call whose terminal list is missing or unreadable.
+const UNLISTED = { items: [], problems: ["Stopped jobs: Herdr's terminal list could not be read, so a stopped or parked job may be missing"] };
+
+// `queue.mjs menus [<terminals>] --home <dir>` prints what a refresh lists of the waiting menus, `{ items, problems }`, and
+// beside them `stopped`, as JSON, and writes nothing; any other argument shape exits 2 with the usage line. Written by hand from the plan's S3b.
 test('queue menus prints the waiting menus as JSON, writes nothing and refuses any other argument shape', (t) => {
   const home = temporaryFolder(t, 'herdr-queue-home-');
   const id = writeAsk(home, 't1', 1);
@@ -759,6 +762,7 @@ test('queue menus prints the waiting menus as JSON, writes nothing and refuses a
   const unlisted = JSON.parse(listless.stdout);
   assert.ok(unlisted.items.every((item) => item.answerable !== true), 'without a terminal list no ask is answerable');
   assert.equal(unlisted.problems.length, 1, 'and one problem line says the terminal list was not read');
+  assert.deepEqual(unlisted.stopped, UNLISTED, 'and the stopped jobs say so too');
   assert.deepEqual(files(), before, 'menus writes nothing');
 
   for (const shape of [[blockedAt('t1'), 'more', '--home', home], ['--terminals', '--home', home], [blockedAt('t1')], ['--home'], ['--home', home, '--all']]) {
@@ -813,6 +817,106 @@ test('queue menus prints the waiting menus as JSON, writes nothing and refuses a
     assert.deepStrictEqual(replacedLines, [`Waiting menu t17/${hidden}: a newer ask record of the job replaced it`],
       'the panel says a newer record replaced it, in exactly one line');
   }
+});
+
+// A job's terminal as the panel passes it to `menus`, reporting `state`, or no status where it is null.
+const stoppedTerminal = (address, state, labels) => ({ ...jobTerminal(address, labels), report: state === null ? null : { state, app: 'claude-code' } });
+
+// new behaviour: `menus` prints beside its items `stopped`, `{ items, problems }`: one item for each live job terminal of this
+// computer labelled unknown, report or parked, whether or not any ask folder exists. Written by hand from card #562's rules.
+test('queue menus lists each live job labelled unknown, report or parked as a stopped job', (t) => {
+  const home = temporaryFolder(t, 'herdr-queue-home-');
+  const id = writeAsk(home, 't6', 1);
+  const list = terminalList([
+    { ...stoppedTerminal('t1', 'idle', { 'fabraik.card': '21', 'fabraik.stopped': 'unknown' }), project: '/projects/widgets' },
+    stoppedTerminal('t2', 'error', { 'fabraik.card': '22', 'fabraik.stopped': 'report' }),
+    // Herdr's record may leave out `state`, which counts as live.
+    { ...stoppedTerminal('t3', 'done', { 'fabraik.card': '23', 'fabraik.stopped': 'parked' }), state: undefined },
+    stoppedTerminal('t4', null, { 'fabraik.card': '24', 'fabraik.stopped': 'parked' }),
+    // Reading blocked is by itself no reason to leave a job out: only t6 has an ask that waits for an answer.
+    stoppedTerminal('t5', 'blocked', { 'fabraik.card': '25', 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t6', 'blocked', { 'fabraik.card': '26', 'fabraik.stopped': 'report' }),
+  ]);
+
+  const read = spawnSync(process.execPath, [QUEUE, 'menus', list, '--home', home], { encoding: 'utf8' });
+
+  assert.equal(read.status, 0, read.stderr);
+  assert.equal(read.stderr, '');
+  const printed = JSON.parse(read.stdout);
+  assert.deepEqual(printed.stopped, { items: [
+    { key: 'stopped:t1', terminal: 't1', project: '/projects/widgets', card: '21', kind: 'unknown',
+      summary: 'The Coordinator could not tell why it stopped. Herdr shows it as idle.' },
+    { key: 'stopped:t2', terminal: 't2', project: null, card: '22', kind: 'report',
+      summary: 'It stopped at a failure the Coordinator cannot clear, such as a sign-in or a billing limit. Herdr shows it as error.' },
+    { key: 'stopped:t3', terminal: 't3', project: null, card: '23', kind: 'parked',
+      summary: 'It parked its card in Backlog and ended without merging. Herdr shows it as done.' },
+    { key: 'stopped:t4', terminal: 't4', project: null, card: '24', kind: 'parked',
+      summary: 'It parked its card in Backlog and ended without merging. Herdr reports no status for it.' },
+    { key: 'stopped:t5', terminal: 't5', project: null, card: '25', kind: 'report',
+      summary: 'It stopped at a failure the Coordinator cannot clear, such as a sign-in or a billing limit. Herdr shows it as blocked.' },
+  ], problems: [] });
+  assert.equal(menuItem(printed, id)?.answerable, true, "t6's ask is its own answerable menu");
+});
+
+// new behaviour: a job that works, waits at a native prompt, is cleared or retired, runs elsewhere, is not coordinated or is
+// the Coordinator's to handle is no stopped item, nor is one whose answer is on its way. An ask that was not delivered and
+// cannot be answered hides nothing. A plain `report` job stays listed, so an empty result cannot pass.
+test('queue menus lists no stopped job that works, waits at an ask, is cleared, retired, remote or handled by the Coordinator', () => {
+  const listed = (control) => terminalList([
+    stoppedTerminal('t1', 'working', { 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t2', 'blocked', { 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t3', 'idle', { 'fabraik.stopped': '' }),
+    stoppedTerminal('t4', 'idle', {}),
+    { ...stoppedTerminal('t5', 'idle', { 'fabraik.stopped': 'report' }), state: 'retired' },
+    stoppedTerminal('macbook/t6', 'idle', { 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t7', 'idle', { 'fabraik.role': 'coordinator', 'fabraik.stopped': 'report' }),
+    { ...stoppedTerminal('t8', 'idle', {}), labels: { 'fabraik.card': '7', 'fabraik.stopped': 'report' } },
+    ...['limit', 'tracker', 'overload', 'question'].map((kind, index) => stoppedTerminal(`t${9 + index}`, 'idle', { 'fabraik.stopped': kind })),
+    stoppedTerminal('t13', 'idle', { 'fabraik.stopped': control }),
+    stoppedTerminal('t14', 'idle', { 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t15', 'idle', { 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t16', 'idle', { 'fabraik.stopped': control }),
+  ]);
+  const asks = [
+    { terminal: 't2', answerable: true },
+    { terminal: 't14', answerable: false, delivery: 'sent' },
+    { terminal: 't15', answerable: false, delivery: 'queued' },
+    { terminal: 't16', answerable: false, delivery: 'undelivered' },
+  ];
+
+  assert.deepEqual(stoppedJobs(listed('report'), asks), { items: [
+    { key: 'stopped:t13', terminal: 't13', project: null, card: '7', kind: 'report',
+      summary: 'It stopped at a failure the Coordinator cannot clear, such as a sign-in or a billing limit. Herdr shows it as idle.' },
+    { key: 'stopped:t16', terminal: 't16', project: null, card: '7', kind: 'report',
+      summary: 'It stopped at a failure the Coordinator cannot clear, such as a sign-in or a billing limit. Herdr shows it as idle.' },
+  ], problems: [] });
+  assert.deepEqual(stoppedJobs(listed(''), asks), { items: [], problems: [] });
+});
+
+// new behaviour: what cannot be read is a problem line of `stopped`, never an item, and no line repeats a label's text.
+test('ANTI-REGRESSION: queue menus says when a stopped job or the terminal list cannot be read, and repeats no label', (t) => {
+  const home = temporaryFolder(t, 'herdr-queue-home-');
+  assert.deepEqual(stoppedJobs(undefined, []), UNLISTED, 'no list argument');
+  assert.deepEqual(stoppedJobs('not a list', []), UNLISTED, 'a list that is not JSON');
+
+  const list = terminalList([
+    stoppedTerminal('t1', 'idle', { 'fabraik.stopped': 'sk-ant-abc123' }),
+    stoppedTerminal('t2', 'idle', { 'fabraik.stopped': 5 }),
+    stoppedTerminal('t3', 'idle', { 'fabraik.card': '04', 'fabraik.stopped': 'report' }),
+    stoppedTerminal('t4', 'idle', { 'fabraik.card': '7; rm', 'fabraik.stopped': 'parked' }),
+  ]);
+  const read = spawnSync(process.execPath, [QUEUE, 'menus', list, '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  assert.equal(read.stderr, '');
+  const { stdout } = read;
+  assert.deepEqual(JSON.parse(stdout).stopped, { items: [], problems: [
+    'Stopped job at t1: its stopped label cannot be read',
+    'Stopped job at t2: its stopped label cannot be read',
+    'Stopped job at t3: its card label cannot be read',
+    'Stopped job at t4: its card label cannot be read',
+  ] });
+  assert.ok(!stdout.includes('sk-ant-abc123'), `no stopped label is repeated: ${stdout}`);
+  assert.ok(!stdout.includes('rm'), `no card label is repeated: ${stdout}`);
 });
 
 test("a menu answer reads delivered only once the job's own hook signal shows it, and an interrupted or superseded one stays listed as not delivered with its words", async (t) => {

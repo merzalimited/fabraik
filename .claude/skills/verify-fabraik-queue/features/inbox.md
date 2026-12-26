@@ -1,19 +1,24 @@
 # Inbox
 
 The Inbox is the Fabraik Queue panel's home view. It opens in the panel area of the `fabraik` layout and lists the
-sessions that need the owner and the open weekly retros as cards on a recessed list, then the running sessions under
-Running as boxes and one Handled today line that opens to the answered asks as flat rows. Its header holds the icon buttons that open the other views, Refresh and Close.
+sessions that need the owner, the stopped or parked jobs and the open weekly retros as cards on a recessed list, then
+the running sessions under Running as boxes and one Handled today line that opens to the answered asks as flat rows. Its
+header holds the icon buttons that open the other views, Refresh and Close.
 
 ## Sub-features
 
-- `inbox.header`: the hero, "<n> need you" while a session or a retro waits and "Inbox" when none does, behind a round dot; then the
-  Decisions, Floor, Board and Settings icon buttons, each opening its view over the window, Refresh, and the x and "Esc"
-  close control.
+- `inbox.header`: the hero, "<n> need you" while a session, a stopped job or a retro waits and "Inbox" when none does,
+  behind a round dot; then the Decisions, Floor, Board and Settings icon buttons, each opening its view over the window,
+  Refresh, and the x and "Esc" close control.
 - `inbox.hide`: the close control and Esc each hide the panel, and the Inbox button shows it again.
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when nothing waits, or "No session needs you. N running. Some projects were not read." while the saved queue has a
-  problem. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
+  problem, and neither while nothing waits but the waiting menus are being read or the stopped jobs cannot be read. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
 - `inbox.retro`: an open weekly retro's card, with "Open in Decisions".
+- `inbox.stopped`: a stopped or parked job's card, with its project, card number, summary, "Open job tab" and "Open
+  Coordinator". A stopped job with a waiting question shows as that question, and a blocked one with none as this card
+  alone. "Open job tab" also reaches an open pane whose agent has ended. It leaves once the job works, its label is
+  cleared or its terminal is retired.
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card: while the Inbox reads for its decision card, where
   it finds none or fails, and once it shows the card.
@@ -61,6 +66,18 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
 - Retro (`inbox.retro`), on a scene whose saved queue holds an open weekly retro: the hero counts it, and its card, after
   any session's, shows the "Weekly retro" chip, the project's folder name, the title and "Open in Decisions" alone. Press
   that: Decisions opens over the window and reads. Capture the card as `<slice>-inbox-retro`.
+- Stopped jobs (`inbox.stopped`): start three stand-in job terminals as the Running drive does, each reporting `done`,
+  with cards of the scene's board, the label `fabraik.space=<space id>` and `fabraik.stopped=` set to `unknown`, `report`
+  and `parked`. In place of `$R/job.sh`, each runs `sh $R/stopped.sh $P/work-<n>`, where `$R/stopped.sh` holds `printf
+  '\033]7501;state=done:app=claude\007'`, `while [ ! -e "$1" ]; do sleep 1; done`, `printf
+  '\033]7501;state=working:app=claude\007'` and `sleep 3600`, each on its own line; `<space id>` is what `space.new`
+  prints. The hero counts three, and each card shows its Stopped or Parked pill, project, card number, summary and two
+  controls. A card's title, and "Open Coordinator", need a saved queue: where none is saved, the control reads "No board
+  read for this project" until Refresh has run once. Press "Open job tab": that tab is selected. "Open Coordinator" is on,
+  or its reason shows under it; do not press it where it would start a real Coordinator. Capture as
+  `<slice>-inbox-stopped`. Then clear one label with `hc label <address> fabraik.stopped=`, make one report `working`
+  with `touch $P/work-<n>`, and end one with `hc kill <address>`: each card leaves without Refresh. Capture as
+  `<slice>-inbox-stopped-cleared`. Close each terminal with `hc kill` and `hc rm`.
 - Look of a card, where a session waits: a bar and pill in one role per kind, anchors in monospace, the agent's icon after the
   space and tab, a footer band under the card's body, and quiet ghost controls. Check the kind against the mapping in the design system's Queue
   panel. A drive that cannot meet a waiting agent leaves this unverified.

@@ -878,10 +878,11 @@ export const herdrAgent = (address, status, n) => ({
 });
 export const READ_IN_DECISIONS = "Read it in Decisions";
 // A queue whose `menus` prints `printed()`, a document or raw text, as it stands at each run; every other command succeeds.
+// A document that names no stopped jobs prints an empty `stopped` list, as the queue always prints one; text is printed as is.
 export const menusPrint = (/** @type {() => unknown} */ printed) => (/** @type {string} */ _program, /** @type {string[]} */ args) => {
   if (args[1] !== 'menus') return OK;
   const now = printed();
-  return { code: 0, stdout: typeof now === 'string' ? now : `${JSON.stringify(now)}\n`, stderr: '' };
+  return { code: 0, stdout: typeof now === 'string' ? now : `${JSON.stringify({ stopped: { items: [], problems: [] }, .../** @type {object} */ (now) })}\n`, stderr: '' };
 };
 export const commandsRun = (host) => ran(host).map(({ args }) => args[1]);
 

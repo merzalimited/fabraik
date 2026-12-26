@@ -1700,7 +1700,7 @@ function firstWorkerJob(workers, projects) {
 
 // The stopped kinds herdr-stopped-job.md defines, the only ones a worker's label is printed for.
 /** @type {Set<unknown>} */
-const STOPPED_KINDS = new Set(['limit', 'tracker', 'overload', 'report', 'question']);
+const STOPPED_KINDS = new Set(['limit', 'tracker', 'overload', 'report', 'question', 'unknown', 'parked']);
 
 /** @typedef {{ address: string, program: 'claude' | 'shell', stopped: unknown }} RemoteJob */
 
