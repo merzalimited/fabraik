@@ -1458,8 +1458,9 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
 
 // Card 21 of the project second holds the only place while card 5 of enrolled starts, its pull request merged at `head`, the
 // commit of its branch and of its checkout, detached in the home's folder for second. `start` runs that start with GitHub
-// giving the origin URL of second's clone as the repository `identity`, second's own unless given, and the pull request's
-// repository as `repo`; `asked` then holds which reads of that clone's identity and of card 21's merged pull requests GitHub got.
+// giving any address but enrolled's as the repository `identity`, second's own unless given, and the pull request's
+// repository as `repo`; `asked` then holds the arguments of every GitHub call, `identityOf` picks those reading second's
+// identity and `aboutSecond` those and the ones for card 21's merged pull requests.
 // An `identity` that is an error is what GitHub throws for that read. Its origin reads as GitHub's address, not a local folder,
 // so the rewrite enrolledRepository adds is removed.
 function secondProjectMerge(t) {
@@ -1474,8 +1475,10 @@ function secondProjectMerge(t) {
   const checkout = join(home, 'worktrees', 'second', 'job-21');
   pinGit(second, 'worktree', 'add', '--detach', checkout, head);
   const pull = { number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
-  /** @type {string[]} */
+  /** @type {string[][]} */
   const asked = [];
+  const identityOf = (args) => args[0] === 'repo' && args[1] === 'view' && args.at(-1) !== `https://github.com/${ENROLLED_OWNER}/enrolled.git`;
+  const aboutSecond = (args) => identityOf(args) || (args[0] === 'pr' && args.includes('job/21'));
   // `record` replaces the repository label and the folder of card 21's record.
   const start = async (/** @type {{ id: string, nameWithOwner: string } | Error} */ identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` },
     repo = `${ENROLLED_OWNER}/second`,
@@ -1485,8 +1488,6 @@ function secondProjectMerge(t) {
     job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', ...record.label });
     Object.assign(job.terminals[0], { name: 'second-job-21', cwd: second });
     Object.assign(job.details.t20, { name: 'second-job-21', cwd: record.cwd });
-    const origin = pinGit(second, 'config', '--get', 'remote.origin.url');
-    const identityOf = (args) => args[0] === 'repo' && args[1] === 'view' && args.at(-1) === origin;
     const rawGh = (args) => {
       if (!identityOf(args)) return job.tracker.options.rawGh(args);
       if (identity instanceof Error) throw identity;
@@ -1495,12 +1496,12 @@ function secondProjectMerge(t) {
     const gh = mergedPulls(rawGh, [{ ...pull, repo }]);
     asked.length = 0;
     const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1, rawGh: (args) => {
-      if (identityOf(args) || (args[0] === 'pr' && args.includes('job/21'))) asked.push(args.slice(0, 2).join(' '));
+      asked.push(args);
       return gh(args);
     } });
     return { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place')) : job.lines };
   };
-  return { second, head, checkout, asked, start };
+  return { second, head, checkout, asked, identityOf, aboutSecond, start };
 }
 
 // new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
@@ -1508,20 +1509,25 @@ function secondProjectMerge(t) {
 // table. The rows of another ID and of another repository each break one half of that identity while the enrolled name still has
 // the matching merge. Oracle of the letter case row: the plan's claim R3.3. Oracle of the row with no repository: the plan's claim
 // R10.1, a record with no fabraik.repository is never read for a merge, though its folder is a clone holding the matching merge.
+// Oracle of the SSH username row: the plan's claim R11.1, GitHub is asked only at the address built from the home list entry.
 // Oracle of the unreadable identity: the plan's rule that the clone's live origin must be confirmed on GitHub. Oracle of the
 // checkout and both gone rows: the plan's claim R10.1, a record with the repository's ID keeps its outcomes, so it frees with its
 // checkout alone, or with neither branch nor checkout. Recurring cost: one start in process over second's real Git for each row.
 test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const { second, head, checkout, asked, start } = secondProjectMerge(t);
+  const { second, head, checkout, asked, identityOf, aboutSecond, start } = secondProjectMerge(t);
   const reasonless = (outcome) => ({ ...outcome,
     lines: outcome.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) });
   const outcomes = { 'on the merged commit': reasonless(await start()) };
   const url = pinGit(second, 'config', '--get', 'remote.origin.url');
-  outcomes['its record names no repository'] = { ...reasonless(await start(undefined, undefined, { label: {}, cwd: second })), asked: [...asked] };
+  outcomes['its record names no repository'] = { ...reasonless(await start(undefined, undefined, { label: {}, cwd: second })), asked: asked.filter(aboutSecond) };
   const spelled = `${ENROLLED_OWNER}/Second`;
   pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/SECOND.git`);
   outcomes["its origin, entry and GitHub's name differ only in letter case"] = reasonless(await start({ id: 'R_second', nameWithOwner: spelled }, spelled));
+  pinGit(second, 'remote', 'set-url', 'origin', `ssh://synthetic-marker@github.com/${ENROLLED_OWNER}/second.git`);
+  outcomes['its origin is an SSH address with a username'] = { ...reasonless(await start()),
+    marked: asked.filter((args) => args.some((arg) => arg.includes('synthetic-marker'))),
+    viewed: asked.filter(identityOf).map((args) => args.at(-1)) };
   pinGit(second, 'remote', 'set-url', 'origin', url);
   pinGit(checkout, 'checkout', '--quiet', '--detach', pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work'));
   outcomes['on another commit'] = reasonless(await start());
@@ -1542,6 +1548,8 @@ test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that jo
     'its record names no repository': { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.'],
       asked: [] },
     "its origin, entry and GitHub's name differ only in letter case": { code: 0, launches: 1, lines: [] },
+    'its origin is an SSH address with a username': { code: 0, launches: 1, lines: [], marked: [],
+      viewed: [`https://github.com/${ENROLLED_OWNER}/second.git`] },
     'on another commit': kept,
     'its origin has another ID': kept,
     'its origin names another repository': kept,

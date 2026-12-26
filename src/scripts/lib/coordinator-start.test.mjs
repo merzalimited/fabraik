@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
@@ -894,9 +894,10 @@ test('514 a coordinator start frees the place of each job whose exact pull reque
   });
 });
 
-// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table and its claim R8.2 for a label that is not text. Every row
-// runs card 11 beside card 12, whose verified merge frees its place in the same start. A reason the plan does not fix is read as
-// <reason>. Recurring cost: one home with its clone, and one start in process for each row.
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table. Every row but the Windows ones runs card 11 beside card
+// 12, whose verified merge frees its place in the same start. Oracle of the two Windows rows, which run card 11 alone: the plan's
+// claim R11.2, a home list path with no drive or share frees no place and one on a share is read. A reason the plan does not fix
+// is read as <reason>. Recurring cost: one home with its clone, and one start in process for each row.
 test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose merge is unproven or older than its current run', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const clone = mergeClone(t);
@@ -976,6 +977,24 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a listed merged pull request with a bad number': relisted((rows) => [...rows, { number: 0, headRefOid: OTHER_HEAD }]),
   })) outcomes[row] = await beside(world);
 
+  const listPath = join(clone.home, '.agents', 'home-projects.json');
+  const list = readFileSync(listPath);
+  // A Windows start with card 11 counted alone, the home list giving its project's folder as `path`.
+  const listedAt = async (path, { job, git, rawGh, options }) => {
+    const { projects } = JSON.parse(String(list));
+    projects[0].path = path;
+    writeFileSync(listPath, JSON.stringify({ projects }));
+    job.details.t0 = { ...WINDOWS_RUNNING, address: 't0', cwd: clone.home };
+    addCounted(job, 11);
+    const outcome = await placeOutcome(job, { ...options, platform: 'win32', cap: () => 1, git, rawGh });
+    writeFileSync(listPath, list);
+    return { ...outcome, lines: outcome.lines.map(reasonless) };
+  };
+  outcomes['on Windows, a home list path that names no drive or share'] = await listedAt(root, arrange());
+  // Linux reads //path as the same folder and win32.parse as a share; the Git double still lists the paths normally spelt.
+  outcomes['on Windows, a home list path on a share'] = await listedAt(`/${root}`,
+    { ...mergeWorld({ root: `/${root}`, home: clone.home }, { pulls: [pullOf(11, HEAD_11)] }), git: arrange().git });
+
   const silent = refusedAt(1, '11');
   const named = refusedAt(1, '11', unverified);
   assert.deepEqual(outcomes, {
@@ -999,6 +1018,8 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a listed merged pull request with no commit': named,
     'a listed merged pull request with a short commit': named,
     'a listed merged pull request with a bad number': named,
+    'on Windows, a home list path that names no drive or share': named,
+    'on Windows, a home list path on a share': admitted,
   });
 });
 
