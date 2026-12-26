@@ -7534,6 +7534,11 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
     const { first, second } = jobs;
     s.run(holdRow(4105), first);
     s.run(holdRow(4106), second);
+    // Claim R4.4: job 5's run folder, and a process seen only through it, having no table row and no working folder.
+    const runFolder = join(s.root, 'fixture-tmp', `${runFolderPrefix(realpathSync.native(first))}a1b2c3`);
+    placeFile(join(runFolder, 'left-behind.txt'));
+    mkdirSync(join(s.procRoot, '4107'));
+    writeFileSync(join(s.procRoot, '4107', 'environ'), `TMPDIR=${runFolder}\0`);
     const docker = present(s.state.docker);
     docker.containers = [containerRecord(ID_A, { running: true, mounts: [bindMount(first)] })];
     let replacements = 0;
@@ -7555,6 +7560,7 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
       { steps: [], signals: [[4106, 'SIGTERM']] }, result.report);
     assert.deepEqual(docker.containers.map(({ Id, State }) => [Id, State.Running]), [[ID_A, true]], result.report);
     assert.ok(existsSync(join(first, 'kept.txt')), result.report);
+    assert.ok(existsSync(join(runFolder, 'left-behind.txt')), result.report);
     assertOnlyFirstHeld(result, jobs, '; clears when ');
     assert.deepEqual(s.unexpected, []);
   });
