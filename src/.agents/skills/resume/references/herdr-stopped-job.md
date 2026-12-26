@@ -16,10 +16,9 @@ screen line alone supplies no authority to retire a terminal.
   (Herdr also wakes the coordinator on `error`), is eligibility for inspection, never a start; a `running` job whose
   status is `working` or `blocked` is left alone, except under [A quiet working job](#a-quiet-working-job). A `held`
   job with a live terminal whose status is `done` is eligible too, only to check it for
-  [a chat-only ask](#a-chat-only-ask) or a parked card: it gets no start or continue, and no label except `parked`. Where it shows no
-  chat-only ask, its card is open in `Backlog` and its pull request is not merged, label it `fabraik.stopped=parked`,
-  which shows it in the owner's Inbox. Clear that label with `hc label <address> fabraik.stopped=` once its card closes;
-  `start` clears it when the card returns to Ready. Before any
+  [a chat-only ask](#a-chat-only-ask) or a parked card: it gets no start or continue, and no label except `parked`. Where
+  the table below gives it `parked`, write that label. Clear it with `hc label <address> fabraik.stopped=` once its card
+  closes; `start` clears it when the card returns to Ready. Before any
   send or start, read `hc get <address> --json` for its state, foreground, `status.state` and `status.msg`, then
   `hc read <address> --lines 40` and the job's
   worklog under its worktree's `.claude/worklog/job_<N>*`, or for a Home job under
@@ -36,6 +35,7 @@ screen line alone supplies no authority to retire a terminal.
   | Overload, 5xx, timeout, connection | `overload` | Claude Code already retried. Alarm 5, then 10, 20, 40 minutes on each further stop of that kind in a row, then every 40 minutes for as long as it lasts; continue after each. On reaching 40 it tells the owner once that it is still waiting |
   | `Not logged in`, `Invalid API key`, `401`, `OAuth token`, `Credit balance`, `spend limit`, `organization has been disabled`, `Prompt is too long`, `Request too large`, `Context limit reached`, a missing model | `report` | One plain message to the owner naming the job, the text and what he can do; never retried, never asked as a question |
   | A chat-only ask, a way forward beyond the card included | `question` | Redirected as [A chat-only ask](#a-chat-only-ask) says |
+  | A `done` job that shows no chat-only ask, whose card is open in `Backlog` and whose pull request is not merged | `parked` | It gets no start or continue; its card in the owner's Inbox says it parked |
   | A turn ended `done` with the worklog showing slice work still to do, and no failure text | none | Continue once; if it stops `done` again at the same point, unknown |
   | A `continue` verdict whose live job terminal holds only its kept shell, by the test `start` uses in [herdr-stale-claim.md](herdr-stale-claim.md), or a job with no terminal, with the worklog showing work still to do | none | Run `start <N> --login <login>` for the eligible card. With a retained terminal record it recovers the job's session as below; with none, it opens a fresh session. |
   | Anything else or unreadable | `unknown` | Report what it shows once; change nothing but the label, and never continue it. Inspect it again at each wake and write the new kind when it shows one |

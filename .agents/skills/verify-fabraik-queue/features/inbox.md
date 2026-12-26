@@ -13,10 +13,12 @@ header holds the icon buttons that open the other views, Refresh and Close.
 - `inbox.hide`: the close control and Esc each hide the panel, and the Inbox button shows it again.
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when nothing waits, or "No session needs you. N running. Some projects were not read." while the saved queue has a
-  problem, and neither while nothing waits but the stopped jobs cannot be read. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
+  problem, and neither while nothing waits but the waiting menus are being read or the stopped jobs cannot be read. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
 - `inbox.retro`: an open weekly retro's card, with "Open in Decisions".
 - `inbox.stopped`: a stopped or parked job's card, with its project, card number, summary, "Open job tab" and "Open
-  Coordinator". It leaves once the job works, its label is cleared or its terminal is retired.
+  Coordinator". A stopped job with a waiting question shows as that question, and a blocked one with none as this card
+  alone. "Open job tab" also reaches an open pane whose agent has ended. It leaves once the job works, its label is
+  cleared or its terminal is retired.
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card: while the Inbox reads for its decision card, where
   it finds none or fails, and once it shows the card.

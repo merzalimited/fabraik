@@ -161,8 +161,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - The Inbox is one scrolling list on `canvas` under a fixed header on `surface`. The header's hero, in `foreground` at
   13 semibold, reads "<n> need you" while something waits, else "Inbox"; it never reads a zero count, which a session or
   a project the panel cannot read could make untrue. The dot before it is `blocked` while something waits and `done`
-  while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: a session, the stopped jobs or
-  the saved queue cannot be read, the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the
+  while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: the waiting menus are being
+  read, a session, the stopped jobs or the saved queue cannot be read, the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the
   hero short first.
 - At the header's other end are six ghost controls. Four show only the icon of
   [their view button](DESIGN-SYSTEM-VIEWS.md#the-shared-header), are labelled and tooltipped "Decisions", "Floor",
@@ -177,13 +177,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   a "Refresh failed:" line at the top of the list.
 - Needs you has no heading. It draws each blocked session, each working Codex session or Antigravity Coordinator with a
   verified pending question, one that was not delivered included, then each stopped job, and then each weekly retro in the
-  saved queue with no handled mark. Running, under its heading, follows Needs you, and the Handled today line follows
+  saved queue with no handled mark. A stopped job with a waiting question shows as that question, and a blocked one with
+  none as its stopped card alone. Running, under its heading, follows Needs you, and the Handled today line follows
   Running. The hero counts each session, stopped job and retro once, a retro whose card cannot be drawn included. Herdr's
   next and previous agent follow the order Needs you, stopped jobs, Running, and skip retros. Any other session is not
   drawn. An unreadable session counts in "Herdr reported <n> sessions this panel cannot read".
 - With nothing in Needs you the list opens with one muted line: "Nobody needs you. <n> running.", or "No session needs
-  you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while a session,
-  the stopped jobs or the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need
+  you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while the waiting
+  menus are being read, while a session, the stopped jobs or the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need
   the owner. While the queue loads a muted line reads "Reading the queue", and with no saved queue "No queue read yet";
   any waiting session still draws.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
@@ -206,7 +207,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   role: its pill, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the meta line.
 - A stopped job is a compact card too, its pill Stopped or Parked: the project's folder name and card number at 12.5
   semibold, the card's title at 12 where the saved queue holds it, the summary at 12, then the outlined Open job tab and
-  Open Coordinator, each off with its reason in a line under them. It takes no answer.
+  Open Coordinator, each off with its reason in a line under them. Open job tab also reaches an open pane on this computer
+  whose agent has ended. It takes no answer.
 - A Retro card is a box on `surface` in a `border` outline with no bar: the "Weekly retro" chip and the project's folder
   name in `muted`, the retro's title, then one outlined control, "Open in Decisions", which opens Decisions with a fresh
   read and does not select the retro there. The retro is answered in Decisions.
@@ -471,6 +473,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 | No Needs you item | The header reads "Inbox" beside a `done` dot and the list opens with "Nobody needs you. <n> running." |
 | No Needs you item and a saved queue with a problem | The header reads "Inbox" beside an `idle` dot and the list opens with "No session needs you. <n> running. Some projects were not read." |
 | No Needs you item and a session, stopped jobs or a saved queue the panel cannot read | The header reads "Inbox" beside an `idle` dot and the list draws the problem line and no empty line |
+| No Needs you item while the waiting menus are being read | The header reads "Inbox" beside an `idle` dot and the list draws no empty line |
 | No Needs you item while the queue is loading | The header reads "Inbox" beside an `idle` dot and the list draws "Reading the queue" and no empty line |
 | No Needs you item and no saved queue | The header reads "Inbox" beside an `idle` dot and the list draws "No queue read yet" and no empty line |
 | One or more Needs you items | The header reads "<n> need you" beside a `blocked` dot |

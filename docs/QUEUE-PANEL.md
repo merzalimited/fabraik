@@ -16,8 +16,9 @@ with a verified pending question, with the waiting menu and its answers. A quest
 offers Dismiss where it can no longer be answered. After the sessions, Needs you shows each open weekly retro as a card with "Open in Decisions", where you
 answer it. Between them, Needs you shows each coordinated job on this computer that stopped or parked and is still
 unresolved: one the Coordinator labelled `unknown`, `report` or `parked`. Its card names the project, the card and why it
-stopped, and has "Open job tab" and "Open Coordinator". It takes no answer and leaves by itself once the job works again,
-its label is cleared or its terminal is retired. A job you leave parked keeps its card until then. A job on another
+stopped, and has "Open job tab" and "Open Coordinator". A stopped job with a waiting question shows as that question, and
+a blocked one with none shows as the stopped card alone. The stopped card takes no answer and leaves by itself once the job
+works again, its label is cleared or its terminal is retired. A job you leave parked keeps its card until then. A job on another
 computer is not shown. The remaining working sessions appear under
 Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
@@ -43,8 +44,9 @@ last read, then Close. Board opens the first project the saved queue lists and i
 hides the panel and keeps what you typed in an answer box; the Inbox button shows the panel again.
 
 With nothing in Needs you the list says "Nobody needs you" and how many sessions run. While the saved queue has a
-problem it says "No session needs you" and that some projects were not read. While a session, the stopped jobs or the saved
-queue cannot be read it says neither, and a problem line names what was not read. While the queue is still loading it says "Reading the
+problem it says "No session needs you" and that some projects were not read. While the waiting menus are being read it says
+neither. While a session, the stopped jobs or the saved queue cannot be read it says neither, and a problem line names what
+was not read. While the queue is still loading it says "Reading the
 queue", and where none is saved "No queue read yet", in place of either; any waiting session still shows.
 
 An ask you have answered leaves Needs you and the header count. It is counted on one line under Running, "Handled today

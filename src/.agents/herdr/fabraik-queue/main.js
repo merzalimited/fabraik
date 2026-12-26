@@ -6892,18 +6892,29 @@ export default class Queue extends View {
 
   // A stopped or parked job's Needs you card, compact and taking no answer: its kind's pill, project and card number, its
   // card's title where the saved queue holds it, why it stopped, then Open job tab and Open Coordinator, each control's reason
-  // or result in a line under them.
+  // or result in a line under them. Open job tab goes to the job's session, or else to a pane on this computer that holds its
+  // terminal.
   stoppedCard(t, { key, terminal, project, card, kind, summary }) {
     const folder = project === null ? "Project not read" : folderName(project);
     const board = this.folderBoard(project);
     const title = board !== undefined && boardCause(board) === null ? board.cards.find((entry) => String(entry.card) === card)?.title : undefined;
-    const session = () => agents().filter(isAgent).find((agent) => agent.address === terminal);
-    const absent = session() === undefined;
+    const place = () => {
+      const agent = agents().filter(isAgent).find((entry) => entry.address === terminal);
+      if (agent !== undefined) return agent;
+      const local = spaces().filter((space) => space.machine === null && Array.isArray(space.tabs));
+      for (const pane of panes()) {
+        if (pane?.terminal !== terminal) continue;
+        const space = local.find((entry) => entry.tabs.some((tab) => tab?.id === pane.tab));
+        if (space !== undefined) return { space: space.id, tab: pane.tab, address: terminal };
+      }
+      return undefined;
+    };
+    const absent = place() === undefined;
     const job = { id: "job", label: "Open job tab", off: absent, said: absent ? NO_JOB_TAB : undefined,
       open: (cx) => {
-        const agent = session();
-        if (agent === undefined) cx.notify();
-        else this.goTo(agent);
+        const target = place();
+        if (target === undefined) cx.notify();
+        else this.goTo(target);
       } };
     const coordinator = { id: "coordinator", ...(board === undefined ? { label: "Open Coordinator", off: true, said: NO_BOARD, open: undefined }
       : this.coordinatorAction(board.repository)) };
@@ -7004,7 +7015,7 @@ export default class Queue extends View {
   // What the header and the list draw: the sessions that need the owner, with the stopped jobs and the open retros, those whose
   // ask is handled and those running; Herdr's agent navigation follows the sessions without the retros. `waiting` counts the
   // first three, and `unsure` says that a session, the stopped jobs, the saved queue or a project in it was not read, so more
-  // may wait.
+  // may wait. The stopped jobs are unread while a read of the waiting menus is pending, too.
   inboxItems(cx) {
     const inbox = inboxAgents();
     const reports = menuTerminalReports();
@@ -7012,9 +7023,12 @@ export default class Queue extends View {
     if (this.menusReadKey !== null && menuReadKey(inbox, reports) !== this.menusReadKey) this.readAsks(cx, inbox, reports);
     const needs = [];
     const handled = [];
+    const stopped = this.menus?.stopped.items ?? [];
     for (const agent of inbox.blocked) {
       const ask = this.askOf(agent.address);
       const entry = { agent, ask: isHeldMenu(ask) ? undefined : ask };
+      // A stopped job with no ask to draw has its stopped card alone.
+      if (entry.ask === undefined && stopped.some((item) => item.terminal === agent.address)) continue;
       (entry.ask !== undefined && this.answeredAsk(entry.ask) ? handled : needs).push(entry);
     }
     const running = [];
@@ -7032,8 +7046,7 @@ export default class Queue extends View {
       else running.push(agent);
     }
     const retros = this.openRetros();
-    const stopped = this.menus?.stopped.items ?? [];
-    const stoppedUnread = Boolean(this.menusFailure) || (this.menus?.stopped.problems.length ?? 0) > 0;
+    const stoppedUnread = this.menusReading || this.menus === null || this.menus.stopped.problems.length > 0;
     const unreadProjects = this.state.kind === "read" && problemTexts(this.state.cache).length > 0;
     return {
       needs, stopped, retros, handled, running, unreadable: inbox.unreadable, unreadProjects, stoppedUnread,
@@ -7062,8 +7075,8 @@ export default class Queue extends View {
         .child(closeControl(t, "fabraik-queue-panel-close", "Close Side Panel", "Close (Esc)", () => this.hidePanel(), true)));
   }
 
-  // A session, the stopped jobs or a saved queue the panel has not read may still need the owner, so the empty state is not
-  // drawn then, and it claims only the sessions while a project was not read.
+  // A session, the stopped jobs or a saved queue the panel has not read, a pending read of the waiting menus included, may
+  // still need the owner, so the empty state is not drawn then, and it claims only the sessions while a project was not read.
   inboxLines(t, { needs, stopped, retros, handled, running, unreadable, unreadProjects, stoppedUnread, waiting }) {
     const listed = new Set(agents().filter(isAgent).map((agent) => agent.address));
     setAgentOrder([...new Set([...needs.map(({ agent }) => agent.address),

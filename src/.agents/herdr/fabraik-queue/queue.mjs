@@ -2971,28 +2971,31 @@ const STOPPED_SUMMARIES = new Map([
 ]);
 const COORDINATOR_STOPPED = new Set(['limit', 'tracker', 'overload', 'question']);
 
-// The stopped or parked job items and problem lines of the terminal list `terminals`. A problem never repeats a label's text.
-function stoppedJobs(terminals) {
+// The stopped or parked job items and problem lines of the terminal list `terminals`, without a job whose terminal one of the
+// menu `items` names with an active ask, one answerable or with an answer on its way. A problem never repeats a label's text.
+export function stoppedJobs(terminals, items) {
   const problems = [];
-  const items = [];
+  const stopped = [];
+  const asking = new Set(items.filter(({ answerable, delivery }) => answerable === true || delivery === 'queued' || delivery === 'sent')
+    .map(({ terminal }) => terminal));
   const live = menuTerminals(terminals);
   if (live === undefined) problems.push(`Stopped jobs: ${TERMINALS_UNREAD}, so a stopped or parked job may be missing`);
   for (const [address, { labels, state, report, project }] of live ?? []) {
     if (labels?.['fabraik.role'] !== 'job' || (state !== undefined && state !== 'live')) continue;
     const kind = labels['fabraik.stopped'];
-    // A working job has resumed, whatever its label still says, and a blocked one is already a Needs you card.
-    if (kind === undefined || kind === '' || report?.state === 'working' || report?.state === 'blocked' || COORDINATOR_STOPPED.has(kind)) continue;
+    // A working job has resumed, whatever its label still says, and one with an active ask is already that question's card.
+    if (kind === undefined || kind === '' || report?.state === 'working' || asking.has(address) || COORDINATOR_STOPPED.has(kind)) continue;
     const sentence = STOPPED_SUMMARIES.get(kind);
     const card = labels['fabraik.card'];
     if (sentence === undefined) problems.push(`Stopped job at ${address}: its stopped label cannot be read`);
     else if (!isCardNumber(card)) problems.push(`Stopped job at ${address}: its card label cannot be read`);
     else {
       const status = report === null ? 'Herdr reports no status for it.' : `Herdr shows it as ${report.state}.`;
-      items.push({ key: `stopped:${address}`, terminal: address, project: isString(project) ? project : null, card, kind,
+      stopped.push({ key: `stopped:${address}`, terminal: address, project: isString(project) ? project : null, card, kind,
         summary: `${sentence} ${status}` });
     }
   }
-  return { items, problems };
+  return { items: stopped, problems };
 }
 
 /**
@@ -4007,7 +4010,10 @@ const DELEGATE = {
 const COMMANDS = {
   notify: ({ home, operands }) => operands.length === 0 ? notificationTick({ home }) : initializeNotifications({ home }),
   refresh: ({ home, operands: [terminals] }) => refresh({ home, terminals }),
-  menus: ({ home, operands: [terminals] }) => JSON.stringify({ ...readMenus(home, terminals), stopped: stoppedJobs(terminals) }),
+  menus: ({ home, operands: [terminals] }) => {
+    const menus = readMenus(home, terminals);
+    return JSON.stringify({ ...menus, stopped: stoppedJobs(terminals, menus.items) });
+  },
   'clear-digest': ({ home }) => clearDigest({ home }),
   act: ({ home, operands: [key, action, version, reply] }) => act({ home, key, action, version, reply }),
   undo: ({ home, operands: [key, action, record] }) => undo({ home, key, action, record }),

@@ -1065,8 +1065,9 @@ test('a blocked session is a Needs you card on the next render, with its waiting
   assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2'], "Herdr's next and previous agent follow the drawn order");
 
   host.agentList = [herdrAgent('t1', 'working', 1), herdrAgent('t2', 'working', 2)];
-  tree = host.render();
+  await host.task(() => { tree = host.render(); });
   assert.deepEqual(itemButtons(tree, ask.key), [], 'no card once the session works');
+  tree = host.render();
   assert.ok(strings(tree).includes('Nobody needs you. 2 running.'), `the empty state counts the running sessions: ${strings(tree).join(' | ')}`);
   assert.deepEqual(host.timers.map(({ ms }) => ms), [60000], "the inbox's one timer is its minute redraw");
   assert.ok(commandsRun(host).every((command) => command === 'menus'), `the inbox runs only menus: ${commandsRun(host).join(' ')}`);
