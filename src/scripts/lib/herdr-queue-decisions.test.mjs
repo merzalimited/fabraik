@@ -5959,7 +5959,7 @@ test('the Inbox draws each stopped or parked job as a card with its project, car
     const card = stoppedCardOf(tree, key);
     const lines = strings(card);
     assert.deepEqual(lines.filter((line) => line === 'Stopped' || line === 'Parked'), [pill], `${key}: its pill reads ${pill}: ${lines.join(' | ')}`);
-    assert.ok(flatText(card).includes(head), `${key}: it names ${head}: ${lines.join(' | ')}`);
+    assert.ok(lines.includes(head), `${key}: it names ${head}: ${lines.join(' | ')}`);
     assert.ok(lines.includes(items[at].summary), `${key}: it says why it stopped: ${lines.join(' | ')}`);
     assert.deepEqual(lines.filter((line) => titles.includes(line) || line === 'Card title not read'), title === null ? [] : [title],
       `${key}: it draws a title only where the saved queue holds it`);
@@ -6215,6 +6215,30 @@ test('a stopped job that reads blocked with no ask has only its stopped card', a
   assert.ok(nodeWithId(tree, 'fabraik-queue-go-t2'), 'the other blocked session has its Blocked card');
   assert.ok(!nodeWithId(tree, 'fabraik-queue-go-t1'), "the stopped job's session has no Blocked card beside its stopped one");
   assert.ok(strings(tree).includes('2 need you'), `each is counted once: ${strings(tree).join(' | ')}`);
+});
+
+// new behaviour (card #562, review repair r2 I): a stopped job whose answer was not delivered keeps its stopped card and
+// its undelivered card, which holds the owner's words and Dismiss, and the header counts the job once. The delivered
+// scene is the control: it draws the stopped card alone.
+test('ANTI-REGRESSION: a stopped job whose answer was not delivered keeps both cards and counts once', async () => {
+  const items = [stoppedItem(1, 'report', '7', '/repos/a', `${WHY_REPORT} Herdr shows it as blocked.`)];
+  // t2's job is not stopped and has no ask, so it is the second of the two that need the owner.
+  const scene = (ask) => stoppedScene({ printed: () => ({ ...printedStopped(items), items: [ask] }),
+    agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2)],
+    terminals: [stoppedTerminal(1, 'report', '7', { report: { state: 'blocked', app: 'claude-code' } }), jobTerminal('t2')],
+    spaces: [herdrSpace('space-1', '/repos/a', [])] });
+
+  const delivered = (await scene(waitingMenu(1, { card: '7', answerable: false, delivery: 'delivered', handledAt: 1 }))).render();
+  assert.deepEqual(stoppedKeys(delivered), ['stopped:t1'], 'delivered: the stopped job has its card');
+  assert.ok(!nodeWithId(delivered, 'fabraik-queue-go-t1'), 'delivered: and no other card in Needs you');
+  assert.ok(strings(delivered).includes('2 need you'), `delivered: each is counted once: ${strings(delivered).join(' | ')}`);
+
+  const ask = waitingMenu(1, { card: '7', answerable: false, delivery: 'undelivered', cause: 'the job did not read it', words: 'yes please' });
+  const tree = (await scene(ask)).render();
+  assert.deepEqual(stoppedKeys(tree), ['stopped:t1'], 'undelivered: the stopped job has its card');
+  assert.ok(nodeWithId(tree, 'fabraik-queue-go-t1'), 'undelivered: and its undelivered card beside it');
+  assert.ok(buttonOf(tree, ask.key, 'Dismiss'), 'undelivered: with its Dismiss control');
+  assert.ok(strings(tree).includes('2 need you'), `undelivered: the stopped job is counted once: ${strings(tree).join(' | ')}`);
 });
 
 // new behaviour (card #562, review repair r1 C): a job whose agent has ended is still reached through the one pane on this
