@@ -18,7 +18,7 @@ import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSI
   keptLabels, pinGit, pinMark, WORKFLOW_CAPABILITIES, CODEX_CAPABILITIES, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
   jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, jobRefCard, mergedPulls, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
-  nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
+  runLabels, nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
 
 test('ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied', async () => {
   const root = '/srv/projects/fabraik';
@@ -877,7 +877,7 @@ test('514 a coordinator start frees the place of each job whose exact pull reque
     "an origin that differs from GitHub's name only in letter case": { cards: [11], cap: 1, ...present, repo: 'Example/Fabraik' },
   })) {
     const { job, git, rawGh } = mergeWorld(root, world);
-    for (const card of cards) job.addJob(`t${card}`, card, 'claude', 'working');
+    for (const card of cards) job.addJob(`t${card}`, card, 'claude', 'working', { 'fabraik.origin': 'R_fabraik' });
     outcomes[row] = await placeOutcome(job, { cap: () => cap, git, rawGh });
   }
   assert.deepEqual(outcomes, {
@@ -893,6 +893,8 @@ test('514 a coordinator start frees the place of each job whose exact pull reque
 // the last runs card 11 beside card 12, whose verified merge frees its place in the same start; in the last, GitHub cannot be
 // read for the origin both would share, so card 11 runs alone. A reason the plan does not fix is read as <reason>. In process,
 // one repository.
+// new behaviour: card #514, the three rows of a record with another or no fabraik.origin and a run start that is not text.
+// Oracle: the plan's claims R7.1 and R7.2. Recurring cost: three more starts in process.
 test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose merge is unproven or older than its current run', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const root = fabraikRepository(t);
@@ -908,12 +910,12 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     return { ...outcome, lines: outcome.lines.map(reasonless) };
   };
   const beside = (world) => {
-    world.job.addJob('t12', 12, 'claude', 'working');
+    world.job.addJob('t12', 12, 'claude', 'working', { 'fabraik.origin': 'R_fabraik' });
     return alone(world);
   };
-  /** @param {ReturnType<typeof mergeWorld>} world @param {{ created?: string, labels?: Record<string, string> }} [run] */
-  const counted = (world, { created, labels } = {}) => {
-    world.job.addJob('t11', 11, 'claude', 'working', labels);
+  /** @param {ReturnType<typeof mergeWorld>} world @param {{ created?: string, labels?: Record<string, unknown>, origin?: string | null }} [run] */
+  const counted = (world, { created, labels, origin = 'R_fabraik' } = {}) => {
+    world.job.addJob('t11', 11, 'claude', 'working', /** @type {Record<string, string>} */ ({ ...(origin && { 'fabraik.origin': origin }), ...labels }));
     if (created) world.job.details.t11.created_ms = Date.parse(created);
     return world;
   };
@@ -921,7 +923,7 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
 
   // Card 11 merged at 11:00, stopped, then continued in its terminal by a start at 12:00, its tip unchanged and its card closed again.
   const continued = arrange();
-  continued.job.addJob('t11', 11, 'claude', 'done', { 'fabraik.stopped': 'context' });
+  continued.job.addJob('t11', 11, 'claude', 'done', { 'fabraik.stopped': 'context', 'fabraik.origin': 'R_fabraik' });
   const underway = trackerFor({ pages: [leanBoardPage([issue(11, { status: 'In progress' })])] });
   assert.equal(await continued.job.start(11, { git: continued.git, rawGh: underway.options.rawGh }), 0, continued.job.lines.join('\n'));
   const labelled = continued.job.calls.filter(([verb]) => verb === 'label');
@@ -964,6 +966,9 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a pull request onto another base': counted(arrange({ pulls: [pullOf(11, HEAD_11, { base: 'release' })] })),
     'a merge time that is not canonical UTC': counted(arrange({ pulls: [pullOf(11, HEAD_11, { mergedAt: '2026-12-26' })] })),
     'an unreadable run start': counted(arrange(), { labels: { 'fabraik.continued': 'yesterday' } }),
+    'a run start that is not text': counted(arrange(), { labels: { 'fabraik.continued': ['1795082400000'] } }),
+    "a record naming another repository's ID": counted(arrange(), { origin: 'R_other' }),
+    'a record with neither repository label': counted(arrange(), { origin: null }),
     'a branch read that fails': counted(unreadBranch),
     'a merged pull request listing that fails': counted(unlisted),
     'a malformed exact pull request read': counted(malformed),
@@ -996,6 +1001,9 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a pull request onto another base': named,
     'a merge time that is not canonical UTC': named,
     'an unreadable run start': named,
+    'a run start that is not text': named,
+    "a record naming another repository's ID": named,
+    'a record with neither repository label': named,
     'a branch read that fails': named,
     'a merged pull request listing that fails': named,
     'a malformed exact pull request read': named,
@@ -1005,6 +1013,57 @@ test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose me
     'a listed merged pull request with a bad number': named,
     "an unreadable GitHub identity of the clone's origin": named,
   });
+});
+
+// new behaviour: card #514. Oracle: the plan's claim R7.1, every standalone launch names the repository GitHub gives its clone's
+// origin, and an identity that cannot be read adds neither a label nor a line. Recurring cost: two repositories and six starts
+// in process.
+test("514 a standalone start records the GitHub ID of its clone's repository on each job it launches", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const origin = 'https://github.com/example/fabraik.git';
+  const settings = settingsText({ runtimes: ['claude', 'codex'], coordinator: { runtime: 'claude', model: 'sonnet', effort: 'high' } });
+  const root = fabraikRepository(t);
+  const main = pinGit(root, 'rev-parse', 'refs/heads/main');
+  const pin = pinnedProject(t);
+  const launches = {
+    'a fresh Claude launch': () => {
+      const job = jobFixture({ root, spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, root)], pages: READY_BOARD() });
+      return { job, start: (rawGh) => job.start(5, { rawGh }) };
+    },
+    'a resumed Claude launch': () => {
+      const job = resumeFixture(root);
+      addKept(job, 't11', 5, 'finished');
+      launchesReplacement(job, 't20', workflowLabels(main));
+      return { job, start: (rawGh) => job.start(5, { rawGh, ...resumeOptions('file') }) };
+    },
+    'a Codex launch': () => {
+      const fresh = codexJobFixture(false, undefined, pin);
+      fresh.launch('t14g', 't90', RUN_AT);
+      const git = gitFor(settings, [], { root: pin.root, origin });
+      return { job: fresh.job, start: (rawGh) => fresh.start({ git, rawGh }) };
+    },
+  };
+  const outcomes = {};
+  const expected = {};
+  for (const [name, arrange] of Object.entries(launches)) {
+    const lines = {};
+    for (const readable of [true, false]) {
+      const { job, start } = arrange();
+      const reply = job.tracker.options.rawGh;
+      const code = await start((args) => {
+        if (args[0] !== 'repo') return reply(args);
+        if (!readable) throw new Error('HTTP 502: Bad Gateway');
+        return JSON.stringify({ id: 'R_origin', nameWithOwner: 'example/fabraik', defaultBranchRef: { name: 'main' } });
+      });
+      lines[readable] = job.lines;
+      outcomes[`${name}, identity ${readable ? 'read' : 'unreadable'}`] = { code,
+        origins: job.runs().map((run) => runLabels(run).filter((label) => label.startsWith('fabraik.origin='))) };
+    }
+    assert.deepEqual(lines.false, lines.true, `${name}: an unreadable identity prints no other line`);
+    expected[`${name}, identity read`] = { code: 0, origins: [['fabraik.origin=R_origin']] };
+    expected[`${name}, identity unreadable`] = { code: 0, origins: [[]] };
+  }
+  assert.deepEqual(outcomes, expected);
 });
 
 test('ANTI-REGRESSION: a coordinator start whose running places or cap cannot be read starts nothing and says why', async (t) => {
@@ -1075,7 +1134,7 @@ test('513 a coordinator start names a job Herdr shows with no foreground and sta
 // the real repository `root` under the workflow version `commit`.
 const resumeRunArgs = (card, tab, root, commit) => ['run', '--bg', '--keep', '--parent', 't0', '--outlive-parent', '--name', `fabraik-job-${card}`, '--cwd', root,
   '--label', 'herdr.space=spproject1', '--label', `herdr.tab=${tab}`, '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1',
-  '--label', `fabraik.card=${card}`, '--label', `fabraik.session=${KEPT_SESSION}`, '--label', `fabraik.workflow=${commit}`, '--label', 'fabraik.model=sonnet', '--label', 'fabraik.effort=high', '--label', `fabraik.runstart=${KEPT_RUN}`,
+  '--label', `fabraik.card=${card}`, '--label', `fabraik.session=${KEPT_SESSION}`, '--label', `fabraik.workflow=${commit}`, '--label', 'fabraik.model=sonnet', '--label', 'fabraik.effort=high', '--label', 'fabraik.origin=R_fabraik', '--label', `fabraik.runstart=${KEPT_RUN}`,
   '--json', '--', '/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${KEPT_RUN}`, `PRE_APPROVED_RUN_CARD=${card}`, 'FABRAIK_COORDINATED_JOB=1', pinMark(root, commit),
   'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude', '--permission-mode', 'auto', '--resume', KEPT_SESSION, '--', RESUME_PROMPT(card)];
 
@@ -1492,7 +1551,7 @@ test('929 routes fresh jobs from their verified current coordinator', async (t) 
   const root = fabraikRepository(t);
   const claude = ready(root);
   assert.equal(await claude.start(5, { git: settings('codex') }), 0, claude.lines.join('\n'));
-  assert.deepEqual(claude.runs(), [jobRunArgs('fabraik-job-5', 5, 'tbjob5', root)], 'the live Claude Coordinator supplies the unchanged child even when Codex is saved');
+  assert.deepEqual(claude.runs(), [jobRunArgs('fabraik-job-5', 5, 'tbjob5', root, null)], 'the live Claude Coordinator supplies the unchanged child even when Codex is saved');
 
   const codex = ready();
   codex.details.t0 = { ...observedCodex, address: 't0' };
@@ -2427,7 +2486,7 @@ test('929 refuses a live holder in a registered sibling worktree', async (t) => 
   const prefixOnly = job(root);
   addHolder(prefixOnly, `${branched.path}-other/src`);
   assert.equal(await prefixOnly.start(11, { git: registered(branched) }), 0, prefixOnly.lines.join('\n'));
-  assert.deepEqual(prefixOnly.runs(), [jobRunArgs('fabraik-job-11', 11, 'tbjob11', root)], 'a similarly prefixed sibling does not hold the worktree');
+  assert.deepEqual(prefixOnly.runs(), [jobRunArgs('fabraik-job-11', 11, 'tbjob11', root, null)], 'a similarly prefixed sibling does not hold the worktree');
 
   const malformed = job();
   const correct = registered(branched);

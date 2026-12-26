@@ -163,6 +163,8 @@ test("coordinator home: two enrolled projects each start card 5 under the home's
     const launched = run.slice(run.indexOf('--json') + 2);
     assert.deepEqual(launched.filter((word) => word.startsWith('PRE_APPROVED_RUN_REPO=')), [`PRE_APPROVED_RUN_REPO=${id}`], `${name}: ${launched.join(' ')}`);
     assert.deepEqual(labels.filter((label) => label.startsWith('fabraik.repository=')), [`fabraik.repository=${id}`], `${name}: ${labels.join(' ')}`);
+    // new behaviour: card #514. Oracle: the plan's claim R7.1, a home's launch carries no fabraik.origin. No further start.
+    assert.ok(!labels.some((label) => label.startsWith('fabraik.origin=')), `${name}: ${labels.join(' ')}`);
     bound.push(id);
   }
   assert.notEqual(bound[0], bound[1], 'each project binds its own repository id');
@@ -1472,12 +1474,14 @@ function secondProjectMerge(t) {
   const checkout = join(home, 'worktrees', 'second', 'job-21');
   pinGit(second, 'worktree', 'add', '--detach', checkout, head);
   const pull = { number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
-  const start = async (identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` }, repo = `${ENROLLED_OWNER}/second`) => {
+  // `record` replaces the repository label and the folder of card 21's record.
+  const start = async (identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` }, repo = `${ENROLLED_OWNER}/second`,
+    record = { label: { 'fabraik.repository': 'R_second' }, cwd: home }) => {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
       others: [space('spsecond', 'second', [['tbsecondjob21', 'job 21']], null, second)] });
-    job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', 'fabraik.repository': 'R_second' });
+    job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', ...record.label });
     Object.assign(job.terminals[0], { name: 'second-job-21', cwd: second });
-    Object.assign(job.details.t20, { name: 'second-job-21', cwd: home });
+    Object.assign(job.details.t20, { name: 'second-job-21', cwd: record.cwd });
     const origin = pinGit(second, 'config', '--get', 'remote.origin.url');
     const rawGh = (args) => (args[0] === 'repo' && args[1] === 'view' && args.at(-1) === origin
       ? JSON.stringify({ ...identity, defaultBranchRef: { name: 'main' } }) : job.tracker.options.rawGh(args));
@@ -1514,6 +1518,23 @@ test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that jo
     'its origin has another ID': kept,
     'its origin names another repository': kept,
   });
+});
+
+// new behaviour: card #514. Oracle: the plan's claim R7.2, a record folder that is not absolute is unverified, even where this
+// process stands in a clone holding the matching merge. Recurring cost: one start in process over second's real Git.
+test('514 a home start keeps the place of a job whose record names its folder relatively', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { second, start } = secondProjectMerge(t);
+  const folder = process.cwd();
+  process.chdir(second);
+  try {
+    const { code, launches, lines } = await start(undefined, undefined, { label: { 'fabraik.origin': 'R_second' }, cwd: '.' });
+    assert.deepEqual({ code, launches, lines: lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) },
+      { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.',
+        'Card 21 keeps its place: its merge could not be verified: <reason>.'] });
+  } finally {
+    process.chdir(folder);
+  }
 });
 
 // new behaviour: card #514, criterion 1. Oracle: the plan's Rule table, for the merge the test above frees, now among 50,000 job

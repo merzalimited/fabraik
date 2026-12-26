@@ -1823,12 +1823,14 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
 export const READY_BOARD = () => [leanBoardPage([issue(5), issue(6), issue(7), issue(9, { blockers: [{ number: 20, state: 'OPEN' }] })])];
 
 // The exact `hc run` of card `card`'s job session in the tab `tab` of space spproject1, from the coordinator t0, started from
-// the real repository `root` under its local main.
-export const jobRunArgs = (name, card, tab, root) => {
+// the real repository `root` under its local main. `origin` is the repository ID GitHub gives the clone's origin, null where
+// the start cannot read one.
+/** @param {string} name @param {number} card @param {string} tab @param {string} root @param {string | null} [origin] */
+export const jobRunArgs = (name, card, tab, root, origin = 'R_fabraik') => {
   const main = pinGit(root, 'rev-parse', 'refs/heads/main');
   return ['run', '--bg', '--keep', '--parent', 't0', '--outlive-parent', '--name', name, '--cwd', root,
     '--label', 'herdr.space=spproject1', '--label', `herdr.tab=${tab}`, '--label', 'fabraik.role=job', '--label', 'fabraik.space=spproject1',
-    '--label', `fabraik.card=${card}`, '--label', `fabraik.session=${SESSION}`, '--label', `fabraik.workflow=${main}`, '--label', 'fabraik.model=sonnet', '--label', 'fabraik.effort=high', '--label', `fabraik.runstart=${RUN_AT}`,
+    '--label', `fabraik.card=${card}`, '--label', `fabraik.session=${SESSION}`, '--label', `fabraik.workflow=${main}`, '--label', 'fabraik.model=sonnet', '--label', 'fabraik.effort=high', ...(origin ? ['--label', `fabraik.origin=${origin}`] : []), '--label', `fabraik.runstart=${RUN_AT}`,
     '--json', '--', '/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_AT}`, `PRE_APPROVED_RUN_CARD=${card}`, 'FABRAIK_COORDINATED_JOB=1', pinMark(root, main),
     'ANTHROPIC_MODEL=sonnet', 'CLAUDE_CODE_EFFORT_LEVEL=high', 'claude', '--permission-mode', 'auto', '--session-id', SESSION, '--', JOB_PROMPT(card)];
 };
