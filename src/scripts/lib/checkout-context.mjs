@@ -50,7 +50,7 @@ const resolvedIfPresent = (path) => {
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
 // it: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed clone that is gone lists nothing.
-// Throws where a read fails, where the files the target's configuration names are no checkout of it, where the target's
+// Throws where a read fails, where the files the target's configuration names are not its own checkout, where the target's
 // .agents is a link, which could lead to a network location, and where the hook has no Home of its own, since a clone a
 // Home enrolls carries no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another Home
 // lists reads as unmanaged, wherever it stands.
@@ -66,8 +66,9 @@ function isManaged(dir, operatingRoot) {
   const targetCommonDir = commonDir(dir);
   if (sameDirectory(targetCommonDir, ownCommonDir)) return true;
   const top = read(dir, 'rev-parse', '--show-toplevel');
-  // `core.worktree` in a repository's own configuration can name files in another repository, which the reads below would judge.
-  if (!sameDirectory(commonDir(top), targetCommonDir)) throw new Error(`${top}, which its configuration names as its files, is not a checkout of the same repository`);
+  // `core.worktree` in a repository's own configuration can name another folder, a linked worktree or subfolder of the same
+  // repository included, which the reads below would judge.
+  if (!sameDirectory(read(top, 'rev-parse', '--resolve-git-dir', join(top, '.git')), targetCommonDir)) throw new Error(`${top}, which its configuration names as its files, is not its own checkout`);
   const agents = join(top, '.agents');
   if (lstatSync(agents, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${agents} is a link, which the guard does not follow`);
   if (FABRAIK_MARKERS.some((path) => present(join(top, path)))) return true;
