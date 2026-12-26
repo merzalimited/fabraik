@@ -908,7 +908,7 @@ test("ANTI-REGRESSION: an owner's deferral approval counts only for the pull req
 });
 
 // new behaviour: card #702. Oracle: the card's second acceptance criterion, that a malformed status at HEAD does not mask a
-// valid carried approval, within the boundary of loosening L57 (.agents/guard-loosenings/review-holds.md): the identical
+// valid carried approval, within the boundary of loosening L57: the identical
 // change, the same pull request and the same count and review fingerprint. Any other unreadable status still stops at HEAD.
 test('ANTI-REGRESSION: a malformed deferral status at HEAD never masks a carried approval and is named where none covers the work', (t) => {
   const world = carryWorld(t);

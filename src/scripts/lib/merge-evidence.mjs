@@ -716,16 +716,19 @@ export const reviewFingerprint = (body, source) => {
   return createHash('sha256').update(`${[...disclosedLines(body, source), ...lines.slice(start, end)].join('\n')}\n`).digest('hex');
 };
 
-// An approval status that no later read makes usable: a trusted reply's one successful entry is malformed. It approves
-// nothing and refuses nothing.
+// An approval that no later read makes usable: a trusted reply's one successful entry is malformed, or, for a merged pull
+// request, its latest entry was not recorded before the merge or an earlier head that could have held one cannot be read.
+// It approves nothing and refuses nothing.
 class UnusableApproval extends Error {}
 
 // The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
 // `target_url` (null where it has none), as { fields, url }, or null where no status has that context or its latest state
 // is not success. It throws a one-line reason for a reply it cannot trust, a URL that is neither absent nor text or a
 // description that does not match, so an unreadable approval never reads as given or as absent. The throw for a
-// malformed description or URL is an UnusableApproval.
-function readApproval(head, context, description, { exec, repository }) {
+// malformed description or URL is an UnusableApproval. Given mergedAt, a merged pull request's merge time, it also throws
+// for an entry in any state not recorded strictly before it, since that entry hides the one before it; where either time
+// is unreadable a later read may settle it.
+function readApproval(head, context, description, { exec, repository, mergedAt = undefined }) {
   const unreadable = `the commit status of ${head} is unreadable`;
   let reply;
   try {
@@ -741,6 +744,12 @@ function readApproval(head, context, description, { exec, repository }) {
   }
   const entries = statuses.filter((status) => status.context.toLowerCase() === context);
   if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${context} entry`);
+  if (entries.length === 1 && mergedAt !== undefined) {
+    const recorded = isText(entries[0].created_at) ? Date.parse(entries[0].created_at) : NaN;
+    if (!(recorded < mergedAt)) {
+      throw new (recorded >= mergedAt ? UnusableApproval : Error)(`the ${context} status of ${head} is not shown to be recorded before the merge`);
+    }
+  }
   if (entries[0]?.state !== 'success') return null;
   const fields = isText(entries[0].description) ? description.exec(entries[0].description) : null;
   if (!fields) throw new UnusableApproval(`the ${context} status of ${head} has a malformed description`);
@@ -773,6 +782,8 @@ function readNamedApproval(head, runners) {
   return approval;
 }
 const CHECK_STATES = ['EXPECTED', 'ERROR', 'FAILURE', 'PENDING', 'SUCCESS'];
+// The force pushes both queries below read, each with the deferral approval's state and URL of the head it replaced.
+const FORCE_PUSH_NODES = `nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid status { context(name: "${DEFERRAL_CONTEXT}") { state targetUrl } } } } }`;
 // The open pull requests of one branch and each one's newest 100 force pushes, oldest first, with the deferral approval's
 // state and URL of the head each replaced.
 const DEFERRAL_CARRY_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
@@ -782,8 +793,21 @@ const DEFERRAL_CARRY_QUERY = `query($owner: String!, $name: String!, $branch: St
       nodes {
         number url baseRefName headRefOid isCrossRepository
         timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
-          nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid status { context(name: "${DEFERRAL_CONTEXT}") { state targetUrl } } } } }
+          ${FORCE_PUSH_NODES}
         }
+      }
+    }
+  }
+}`;
+// The newest 100 force pushes of one pull request, merged or not, as DEFERRAL_CARRY_QUERY reads them, and whether GitHub
+// holds earlier ones.
+const MERGED_PUSHES_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    id
+    pullRequest(number: $number) {
+      timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+        pageInfo { hasPreviousPage }
+        ${FORCE_PUSH_NODES}
       }
     }
   }
@@ -1122,6 +1146,66 @@ export function deferralCovered(body, source, approval) {
   const covered = counted && approval.fingerprint === reviewFingerprint(body, source);
   if (!covered && approval.malformed !== undefined) throw approval.malformed;
   return covered;
+}
+
+// The approval that would cover the write-up's own review, or null where its fingerprint cannot be taken, so none can.
+/** @returns {ProposedApproval | null} */
+export function ownReviewApproval(body, source) {
+  try {
+    return { count: deferredFindings(readable(body), source), fingerprint: reviewFingerprint(body, source) };
+  } catch {
+    return null;
+  }
+}
+
+// The force pushes MERGED_PUSHES_QUERY reads for pull request `number`, as { nodes, pageInfo }.
+function mergedForcePushes(number, { exec, repository }) {
+  const [owner, name] = repository.nameWithOwner.split('/');
+  try {
+    const reply = JSON.parse(decodeReviewText(exec(['api', 'graphql', '-f', `query=${MERGED_PUSHES_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+      '-F', `number=${number}`]), 'the force-push read'));
+    const { nodes, pageInfo } = reply.data.repository.pullRequest.timelineItems;
+    if (reply.errors === undefined && reply.data.repository.id === repository.id && nodes.every(isForcePush)
+      && typeof pageInfo.hasPreviousPage === 'boolean') return { nodes, pageInfo };
+  } catch {
+    // Unreadable, as a reply of another shape is.
+  }
+  throw new Error(`the force pushes of pull request #${number} are unreadable`);
+}
+
+// Why a merged pull request's held `check` cannot be called unapproved, as { cause, lasting }, `lasting` where no later
+// read changes it, or undefined where GitHub shows that no owner approval could have covered `own`, its own review. An
+// approval that covers it is a cause too, since this proves neither its part in the merge nor a carry. As in the live
+// carry, only an approval of a count carries, and only the newest approved earlier head is read.
+/** @returns {{ cause: string, lasting?: true } | undefined} */
+export function unverifiedApproval({ number, url, headRefOid, mergedAt }, own, { exec, repository }) {
+  const runners = { exec, repository, mergedAt: Date.parse(mergedAt) };
+  try {
+    if (!isText(headRefOid) || !COMMIT.test(headRefOid)) throw new Error(`the merged head of pull request #${number} is unreadable`);
+    let at = headRefOid;
+    let approved = readNamedApproval(at, runners);
+    // Only at the merged head may an approval name no pull request, as at a live HEAD.
+    let named = approved?.pull === null || approved?.pull === url;
+    if (approved === null && own.count > 0n) {
+      const { nodes, pageInfo } = mergedForcePushes(number, { exec, repository });
+      const gone = `an earlier head of pull request #${number} cannot be read, with any owner approval it held`;
+      // Every earlier head with this context is read, not only one now in state success, since a later status hides the
+      // one that stood at the merge.
+      for (const { beforeCommit: before } of nodes.toReversed()) {
+        if (before === null) throw new UnusableApproval(gone);
+        if (before.oid === headRefOid || !before.status?.context) continue;
+        at = before.oid;
+        approved = readNamedApproval(at, runners);
+        if (approved !== null) break;
+      }
+      if (approved === null && pageInfo.hasPreviousPage) throw new UnusableApproval(gone);
+      named = approved?.pull === url;
+    }
+    if (approved === null || !named || approved.count !== own.count || approved.fingerprint !== own.fingerprint) return undefined;
+    return { cause: `the ${DEFERRAL_CONTEXT} status of ${at} records an approval of this review, which this report does not verify`, lasting: true };
+  } catch (error) {
+    return { cause: /** @type {Error} */ (error).message, ...(error instanceof UnusableApproval && { lasting: true }) };
+  }
 }
 
 // The counts of a review line's fields, and whether they hold: at least one round, the raised count exactly the fixed,
