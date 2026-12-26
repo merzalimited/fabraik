@@ -1605,7 +1605,8 @@ export const issue = (number, { status = 'Ready', blockers = [] } = {}) =>
 // (`drafts`) answers `drafts`, each `{ number, headRefName }`. Where `details` or `drafts` is a function, its read answers what
 // the function returns, or fails with what it throws. A direct read of one card's issue (`issue` in the log) answers that card's
 // state from `issues` by card number, only for the exact `--repo <board repository> --json state` form, and fails as GitHub does for a card it does not name.
-// With `repository`, `repo view --json id,nameWithOwner,defaultBranchRef -- <url>` answers its id and nameWithOwner on the default branch main.
+// `repo view --json id,nameWithOwner,defaultBranchRef -- <url>` answers its id and nameWithOwner on the default branch main: `repository` when given, else
+// a GitHub address's own owner and name with the id `R_<name>`, as the fake gh gives a repository it is asked for.
 /** @typedef {Record<number, string[] | { newest: string[], older: number }> | ((args: string[]) => string)} DetailReplies */
 /** @typedef {{ number: number, headRefName: string }[] | ((args: string[]) => string)} DraftReplies */
 /** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, repository?: { id: string, nameWithOwner: string } }} options */
@@ -1621,8 +1622,10 @@ export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = fa
       log.gh.push('probe');
       return JSON.stringify({ resources: { graphql: { limit: 5000, remaining: refuseSecondPage || refuseDetails || refuseOlder ? 0 : 4999, reset: RESET_SECONDS } } });
     }
-    if (repository && args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6) {
-      return JSON.stringify({ ...repository, defaultBranchRef: { name: 'main' } });
+    if (args.slice(0, 5).join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef --' && args.length === 6) {
+      const named = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(\.git)?$/.exec(args[5]);
+      if (repository) return JSON.stringify({ ...repository, defaultBranchRef: { name: 'main' } });
+      if (named) return JSON.stringify({ id: `R_${named[2]}`, nameWithOwner: `${named[1]}/${named[2]}`, defaultBranchRef: { name: 'main' } });
     }
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('--draft')) {
       log.gh.push('drafts');
