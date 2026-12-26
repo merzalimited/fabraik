@@ -739,8 +739,8 @@ const permissionAnswer = (id) => ({ format: 1, askId: id, by: 'panel', choice: '
 
 const DELIVERY_STATES = ['sent', 'delivered', 'undelivered'];
 
-// `queue.mjs menus [<terminals>] --home <dir>` prints what a refresh lists of the waiting menus, `{ items, problems }`, as JSON,
-// and writes nothing; any other argument shape exits 2 with the usage line. Written by hand from the plan's S3b.
+// `queue.mjs menus [<terminals>] --home <dir>` prints what a refresh lists of the waiting menus, `{ items, problems }`, and
+// beside them `stopped`, as JSON, and writes nothing; any other argument shape exits 2 with the usage line. Written by hand from the plan's S3b.
 test('queue menus prints the waiting menus as JSON, writes nothing and refuses any other argument shape', (t) => {
   const home = temporaryFolder(t, 'herdr-queue-home-');
   const id = writeAsk(home, 't1', 1);
