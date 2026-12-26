@@ -101,3 +101,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L74](guard-loosenings/cloud-review.md#l74) | `cloud-review` | A coordinated job's direct Codex review reads its seat and adapter from its snapshot | #606 | review-pair.test.mjs |
 | [L75](guard-loosenings/herdr-process.md#l75) | `herdr-process` | Root update advances past a settled Linux Codex job | #607 | coordinator.test.mjs, coordinator-codex-follow.test.mjs, coordinator-home-follow.test.mjs |
 | [L76](guard-loosenings/review-holds.md#l76) | `review-holds` | Malformed approval status at HEAD no longer stops a carried deferral | #702 | merge-evidence.test.mjs, unsafe-git.test.mjs |
+| [L77](guard-loosenings/git-delivery.md#l77) | `git-delivery` | Commit, branch and switch in the root checkout of a repository Fabraik does not manage | #704 | checkout-context.test.mjs, unsafe-git.test.mjs |

@@ -695,7 +695,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "f9d195fdf452d2aeb0f47af27ffe93214d6b5cce2ed63f19e6e742822521420a"
+      "sha256": "14277f3f3a898986b204180c0b7172d92463b39303de87e42cb9d7e849e6dc3a"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -1207,7 +1207,7 @@
     },
     {
       "path": ".codex/hooks/block-unsafe-git.mjs",
-      "sha256": "b656311219b2a02c6d7000b2c2c9116f35f7c4dd63a642bcedaadb32b24d7945"
+      "sha256": "fc4956edd2e9f6b600c89d5f9f391f460c786a29971b2a0dd62452a4b404cd81"
     },
     {
       "path": ".codex/hooks/check-builder-handoff.mjs",
@@ -1387,7 +1387,7 @@
     },
     {
       "path": "scripts/antigravity-guard.mjs",
-      "sha256": "249de6b0edb19699999f78c580df60c3731fb14838fcf026b2609c51b0f8bc60"
+      "sha256": "4efe76adcfa9c5495211279a130609dce545fbdf96a65b7ab429a7440356679e"
     },
     {
       "path": "scripts/antigravity-owner-menu.mjs",
@@ -1577,11 +1577,11 @@
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
-      "sha256": "a98ab6cfcbfb28463845f34162a23aa92e61aa9c57a13236c8b2461d7609b5cb"
+      "sha256": "bb4d69c69a5fb13fadd539ce2eaa0dd7aeff941fc64b0d91f1aa7e4466d9ec86"
     },
     {
       "path": "scripts/lib/checkout-context.test.mjs",
-      "sha256": "fa622fd0caeb6bae4a61c9a0d1ba316334c113438961e7b3a4a21d5f470f1777"
+      "sha256": "423fa8aa5e1f6c56a02d08b3d48a9bc5d869b8261a7f2f4c6f693403186e5132"
     },
     {
       "path": "scripts/lib/cli-flags.mjs",
@@ -2013,11 +2013,11 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "6d029aaac69301a837c87a5c42c99f5d82612c810dc14e01c178a12b852a614e"
+      "sha256": "80d36dfa32be98fb616a52b79a71d714f5d8d3050b9d9fd23dfbf894080cbcb4"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "2089c737a4b03fb1060c750483dee15b88a1dfce635bda74de4cdc8abe95d2b8"
+      "sha256": "67bd80da28d0eafc1d9e0d19b0d3a5da5578ebbb79c30262aa1e13ae1a3057ae"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

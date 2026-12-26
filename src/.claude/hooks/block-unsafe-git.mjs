@@ -136,7 +136,7 @@ process.stdin.on("end", async () => {
   if (!hasCwd) console.error("block-unsafe-git: no string cwd; cleanup permission unavailable.");
   // The process directory preserves the existing Git-check fallback, never cleanup approval.
   const sessionCwd = hasCwd ? payload.cwd : process.cwd();
-  const { checkout, unresolved } = checkoutContext(sessionCwd);
+  const { checkout, unresolved } = checkoutContext(sessionCwd, installedRoot);
   if (unresolved) {
     console.error(`block-unsafe-git: ${unresolved.slice(0, 400)}; the integration-checkout rule is NOT applied to this call.`);
   }

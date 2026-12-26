@@ -79,7 +79,7 @@ async function judge(raw, {
   }
   const binding = herdr && (cmd === CODEX_HERDR_BIND || payload?.tool_input?.command === CODEX_HERDR_BIND);
   // Binding checks the actual integration root and never opens a cwd supplied by the submitted command.
-  const { checkout, unresolved } = binding ? {} : checkoutContext(codexCwdForGuard(payload) || sessionCwd);
+  const { checkout, unresolved } = binding ? {} : checkoutContext(codexCwdForGuard(payload) || sessionCwd, operatingRoot);
   if (unresolved) {
     const message = connection === null ? unresolved : "git cannot resolve the command working directory";
     console.error(`block-unsafe-git: ${message} — the integration-checkout rule is NOT applied to this call.`);

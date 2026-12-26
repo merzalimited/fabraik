@@ -5,10 +5,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
-import { dirname, isAbsolute, join } from 'node:path';
-import { githubRepositoryOf, gitEnvironment, longRealpath } from './factory-sync.mjs';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { githubRepositoryOf, gitEnvironment, gitRunner, longRealpath, MANIFEST_PATH } from './factory-sync.mjs';
+import { listedProjects } from './home-project.mjs';
+import { sameFolder } from './job-cards.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { kindOf } from './runtimes.mjs';
+import { kindOf, SETTINGS_PATH } from './runtimes.mjs';
 
 const isMainWorkingTree = (dir) => {
   // By path on Windows, whose bare-name search reaches the working directory first.
@@ -22,12 +24,85 @@ const isMainWorkingTree = (dir) => {
   return gitDir === commonDir;
 };
 
+const FABRAIK_MARKERS = [SETTINGS_PATH, MANIFEST_PATH];
+
+// Whether anything stands at `path`. A parent that is a file holds nothing.
+const present = (path) => {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOTDIR') return false;
+    throw error;
+  }
+};
+// A disk that ignores letter case resolves a path without correcting its spelling, so off Windows the disk itself is asked.
+const sameDirectory = (path, other) => {
+  if (process.platform === 'win32') return sameFolder(longRealpath(path), longRealpath(other), process.platform);
+  const [one, two] = [path, other].map((folder) => statSync(folder, { bigint: true }));
+  return one.dev === two.dev && one.ino === two.ino;
+};
+
+// Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
+// runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
+// it, recognised by its folder: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed
+// clone that is gone lists nothing.
+// Throws where a read fails, where the target's configuration sets core.worktree, where the target's .agents is a link,
+// which could lead to a network location, and where the hook has no Home of its own, since a clone a Home enrolls carries
+// no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another Home lists reads as
+// unmanaged, wherever it stands, as does another folder opening a listed project's Git directory.
+function isManaged(dir, operatingRoot) {
+  // Each of these makes the command act on another repository, or on its refs or files.
+  const redirected = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_REFERENCE_BACKEND'].find((name) => process.env[name] !== undefined);
+  if (redirected) throw new Error(`${redirected} is set, so the command may act on another repository`);
+  // No read uses an inherited index, follows a replacement or starts a file monitor.
+  const git = gitRunner(dir);
+  const read = (folder, ...args) => git(['--no-replace-objects', '-c', 'core.fsmonitor=false', '-C', folder, ...args]).replace(/\r?\n$/, '');
+  const commonDir = (folder) => read(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir');
+  const ownCommonDir = commonDir(operatingRoot);
+  const targetCommonDir = commonDir(dir);
+  if (sameDirectory(targetCommonDir, ownCommonDir)) return true;
+  // The setting can name any folder, and the reads below would judge that one.
+  if (/^core\.worktree$/m.test(read(dir, 'config', '--list', '--name-only'))) throw new Error('its configuration sets core.worktree, so its files may be in another folder');
+  const top = read(dir, 'rev-parse', '--show-toplevel');
+  const agents = join(top, '.agents');
+  if (lstatSync(agents, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${agents} is a link, which the guard does not follow`);
+  if (FABRAIK_MARKERS.some((path) => present(join(top, path)))) return true;
+  // The reads that can open an object fetch none: a Git older than 2.45 rejects the option, so the refusal stands.
+  const readTop = (...args) => read(top, '--no-lazy-fetch', ...args);
+  if (readTop('ls-files', '--', ...FABRAIK_MARKERS) !== '') return true;
+  let born = true;
+  try {
+    readTop('rev-parse', '--verify', '--quiet', 'HEAD');
+  } catch (error) {
+    if (/** @type {{ status?: number }} */ (error).status !== 1) throw error;
+    const branch = readTop('symbolic-ref', 'HEAD');
+    try {
+      readTop('show-ref', '--exists', branch);
+    } catch (absent) {
+      // git show-ref documents exit 2 for a missing reference; a damaged branch file answers otherwise.
+      if (/** @type {{ status?: number }} */ (absent).status !== 2) throw absent;
+      born = false;
+    }
+  }
+  if (born && readTop('ls-tree', '--full-tree', '--name-only', 'HEAD', '--', ...FABRAIK_MARKERS) !== '') return true;
+  // A separate Git directory does not stand in its checkout, so only a linked worktree's root is derived from it.
+  const ownRoot = isMainWorkingTree(operatingRoot) ? operatingRoot : dirname(ownCommonDir);
+  const ownHomes = basename(dirname(ownRoot)) === 'projects' ? [ownRoot, dirname(dirname(ownRoot))] : [ownRoot];
+  const lists = ownHomes.map((home) => listedProjects(home)).filter((list) => list !== null);
+  if (lists.length === 0) throw new Error(`${ownRoot} is no Home and is in no Home's projects folder, so no project list says whether a Home enrolls it`);
+  // `.git` is looked for because a listed folder that is gone, a link to a missing one included, cannot be compared.
+  // Not join, which would drop a link before `..` that the disk follows.
+  return lists.flat().some(({ path }) => present(`${path}/.git`) && sameDirectory(path, top));
+}
+
 // Returns { checkout } for blockReason, carrying the platform whose path rules the walk resolves
 // with, or { unresolved } naming why the hook's working directory could not be read (git missing,
 // not a repository, a directory that does not exist). The hook then applies every other rule and
 // says on stderr that this one was not applied: the guard is an accident-catcher, and wedging
 // every Bash call on an unreadable directory is the wrong failure.
-export function checkoutContext(cwd) {
+// With `operatingRoot`, the root the hook runs for, isUnmanaged answers whether Fabraik manages none of the repository at a
+// root checkout. A failure to tell answers false, so the refusal stands, and its cause goes to stderr.
+export function checkoutContext(cwd, operatingRoot) {
   try {
     isMainWorkingTree(cwd);
   } catch {
@@ -44,7 +119,16 @@ export function checkoutContext(cwd) {
       return false;
     }
   };
-  return { checkout: { cwd, isRootCheckout, platform: process.platform } };
+  const isUnmanaged = (dir) => {
+    if (operatingRoot === undefined) return false;
+    try {
+      return !isManaged(dir, operatingRoot);
+    } catch (error) {
+      console.error(`git guard: cannot tell whether Fabraik manages the repository at ${dir}, so the integration-checkout rule applies: ${/** @type {Error} */ (error).message.slice(0, 400)}`);
+      return false;
+    }
+  };
+  return { checkout: { cwd, isRootCheckout, isUnmanaged, platform: process.platform } };
 }
 
 const JOB_BRANCH = /^refs\/heads\/job\/[1-9]\d*$/;

@@ -125,11 +125,11 @@
 //   gh pr merge --admin      -> merges past the required checks, in every session, quoted or escaped
 //                                included
 //   git commit / checkout / switch / branch <new> / merge (not --ff-only) / cherry-pick / revert /
-//   rebase / am in the root checkout
+//   rebase / am in the root checkout; commit, branch and switch pass in one Fabraik does not manage
 //                            -> the root is the integration checkout: it stays on main and
 //                                nothing is branched, switched, or committed there; a job runs in
 //                                a linked worktree. Judged only when the hook passes
-//                                `checkout` ({ cwd, isRootCheckout(dir), platform }, resolved in
+//                                `checkout` ({ cwd, isRootCheckout(dir), isUnmanaged(dir), platform }, resolved in
 //                                scripts/lib/checkout-context.mjs); `git switch main`,
 //                                `git branch -d`, pulls, and worktree upkeep stay allowed
 //   branch work, claims and startups from a Codex job a home launched for an enrolled project
@@ -381,7 +381,7 @@ function apiClearsMarker(args) {
 }
 
 // Returns a reason string when `cmd` should be blocked, or "" when it's allowed. `checkout` is the
-// hook's working-directory context, `{ cwd, isRootCheckout(dir), platform }`, whose platform picks the
+// hook's working-directory context, `{ cwd, isRootCheckout(dir), isUnmanaged(dir), platform }`, whose platform picks the
 // path rules the walk resolves with; without it the root-checkout rule is not judged, and every other
 // rule is unchanged. `preApproved`, `{ boundCard, coordinated }` plus the optional `appJob`, `codexHerdr`, `bound` and
 // runner injections publishCheck takes, identifies a pre-approved run; a `start` or `tracker` it carries is not read.
@@ -406,7 +406,7 @@ function apiClearsMarker(args) {
 
 /**
  * @param {string | undefined} cmd
- * @param {{ cwd?: string, isRootCheckout: (dir: string) => boolean, platform?: NodeJS.Platform }} [checkout]
+ * @param {{ cwd?: string, isRootCheckout: (dir: string) => boolean, isUnmanaged?: (dir: string) => boolean, platform?: NodeJS.Platform }} [checkout]
  * @param {BlockOptions} [options]
  */
 export function blockReason(cmd, checkout, {
@@ -862,8 +862,14 @@ export function blockReason(cmd, checkout, {
   // `cd x || exit 1; git commit` keeps the old directory as a candidate although the exit would have
   // taken it, and so does `cd <root>; cd <worktree>; git commit`, because a `;`-chained cd is never
   // known to have succeeded. All are visible and recoverable: chain with `&&`.
+  // The one exception: commit, branch and switch pass in the root checkout of a repository Fabraik does
+  // not manage, as `checkout.isUnmanaged` answers.
   const CD_SEGMENT = /^cd(?:\s+(\S+))?(?:\s|$)/;
   const GIT_BRANCH_WORK = new RegExp(String.raw`${GIT_START}\s+((?:${GIT_OPT_WITH_ARG}|-\S+\s+)*)(commit|checkout|switch|branch|merge|cherry-pick|revert|rebase|am|pull|reset|clean)(?=\s|$)(.*)$`);
+  // Free in the root checkout of a repository Fabraik does not manage, unless a variable assignment or `env` stands before
+  // git, which could point it at another one. A `checkout` without isUnmanaged frees nothing.
+  const UNMANAGED_ROOT_WORK = ['commit', 'branch', 'switch'];
+  const PREFIXED = new RegExp(String.raw`^(?:\w+=|${EXEC_PATH}${ci('env')}\s)`);
   const onWindows = checkout?.platform === 'win32';
   const { isAbsolute, resolve, sep } = onWindows ? win32 : posix;
   const relocate = (from, target) => {
@@ -914,7 +920,7 @@ export function blockReason(cmd, checkout, {
   // unresolved directory, --git-dir or --work-tree, or a job without that worktree refuses.
   // A symlinked directory is judged by its spelling, a known limit of this accident-catcher.
   const insideBound = (dir) => dir !== null && (dir === homeCodex?.worktree || dir.startsWith(`${homeCodex?.worktree}${sep}`));
-  const rootCheckoutReason = (s) => {
+  const rootCheckoutReason = (s, raw) => {
     const invocation = checkout || homeCodex ? GIT_BRANCH_WORK.exec(s) : null;
     if (!invocation) return '';
     const [, options, subcommand, args] = invocation;
@@ -924,7 +930,8 @@ export function blockReason(cmd, checkout, {
     const at = dirs.map((dir) => hops.reduce(relocate, dir));
     if (homeCodex && (unknown || !homeCodex.worktree || !at.every(insideBound))) return homeCodexRefusal(homeCodex, REASON_HOME_CODEX_WORKTREE);
     if (unknown || !checkout) return '';
-    if (!at.some((dir) => dir !== null && checkout.isRootCheckout(dir))) return '';
+    const freed = UNMANAGED_ROOT_WORK.includes(subcommand) && !PREFIXED.test(raw);
+    if (!at.some((dir) => dir !== null && checkout.isRootCheckout(dir) && !(freed && checkout.isUnmanaged?.(dir)))) return '';
     return `git ${subcommand} in the integration checkout: the root stays on main and nothing is branched, switched, or committed there — open a job checkout with git worktree add and run it from there`;
   };
   // The separator AFTER each segment is kept: the integration-checkout walk needs to know whether a
@@ -943,7 +950,7 @@ export function blockReason(cmd, checkout, {
       const moved = dirs.map((dir) => relocate(dir, relocation[1]));
       dirs = [...new Set(after === '&&' ? moved : [...dirs, ...moved])];
     }
-    const hit = rootCheckoutReason(s) || ruleReason(s, raw, plain, plainRaw);
+    const hit = rootCheckoutReason(s, raw) || ruleReason(s, raw, plain, plainRaw);
     if (hit) return hit;
   }
   return '';
