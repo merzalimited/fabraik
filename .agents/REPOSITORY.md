@@ -68,9 +68,10 @@ verify the trusted previous release before replacing or removing shared files. C
 ## Grounding
 
 Authorities: official Claude Code and Codex documentation for runtime behaviour; Herdr's native manuals, read live from
-the installed build with `hc --skill`, `hc schema`, `herdr-app --skill` and `herdr-app commands`, for terminals, agent
-sessions, windows and other machines; GitHub documentation for rulesets, Actions and Projects; the vendored upstream
-source and its licence for vendored skills; the private capture record referenced in
+the installed build with `hc --skill`, `herdr-app --skill`, `herdr-app commands` and, only while
+[a core is already live](../src/.agents/skills/herdr-setup/SKILL.md#2-start-the-core-with-a-clean-environment),
+`hc schema`, for terminals, agent sessions, windows and other machines; GitHub documentation for rulesets, Actions and
+Projects; the vendored upstream source and its licence for vendored skills; the private capture record referenced in
 [the extraction record](../docs/EXTRACTION-RECORD.md) for what the workflow must keep doing; `GLOSSARY.md` for terms.
 
 ## Conventions
