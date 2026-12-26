@@ -5166,10 +5166,10 @@ const CARD_FAILURE = 'gh: HTTP 504 Gateway Timeout on the card read';
 
 // The gh `report` reads through, each call recorded: the board repository as configuredRepository reads it, the pull
 // requests associated with a commit, card MERGED_CARD's read and its label history, which holds `events`, the commit
-// status history of MERGED_HEAD, EARLIER_HEAD and OLDER_HEAD, `statuses` holding a head's history newest first and the
-// status each context's first entry, and the pull request's force pushes `pushes`, with earlier pages where
-// `hasPreviousPage`. `fail` names the read that fails: `pull`, `card` and `statusHistory` throw, and `history`, the
-// label history's, and `pushes` answer text that is not JSON.
+// status history of MERGED_HEAD, EARLIER_HEAD and OLDER_HEAD, `statuses` holding a head's history newest first, and the
+// pull request's force pushes `pushes`, with earlier pages where `hasPreviousPage`. `fail` names the read that fails:
+// `pull`, `card` and `statusHistory` throw, and `history`, the label history's, and `pushes` answer text that is
+// not JSON.
 /** @param {{ nodes?: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string,
  *   statuses?: Record<string, unknown[]>, pushes?: unknown[], hasPreviousPage?: boolean }} options */
 function reportExec({ nodes, comments, labels, events = [], fail, statuses = {}, pushes = [], hasPreviousPage = false }) {
@@ -5237,8 +5237,8 @@ const WHEN_NEEDED_AT_PARENT = mergeGit({ parentText: levelText('when-needed'), f
 /**
  * @typedef {[string, (repository: Record<string, any>) => void]} Alter any because a typed repository fails tsc where `nodes.at(-1)` is read (TS2532 'possibly undefined' at the closing-card edit, TS2345 at `lastEvent`) and `timelineItems.nodes` is both set to null and read (TS18047), without changing the assertions
  * @typedef {{ nodes: unknown[], comments?: unknown[], labels?: unknown[], events?: unknown[], fail?: string, shots?: Record<string, () => unknown>,
- *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>,
- *   pushes?: unknown[], hasPreviousPage?: boolean }} ReportOptions
+ *   git?: (args: string[]) => string, alter?: Alter, statuses?: Record<string, unknown[]>, pushes?: unknown[],
+ *   hasPreviousPage?: boolean }} ReportOptions
  * @param {ReportOptions} options
  */
 async function reporting({ nodes, comments = [CLAIM], labels = [], events, fail, shots = {}, git = WHEN_NEEDED_AT_PARENT, alter, statuses, pushes, hasPreviousPage }) {
