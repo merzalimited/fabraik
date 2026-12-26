@@ -362,6 +362,19 @@ test('ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a p
   refuses(home, listed, 'the listed clone');
 });
 
+test('ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a project a Home lists by a link and its parent folder', {
+  skip: process.platform === 'win32' && 'Windows drops a link before .. without following it',
+}, (t) => {
+  const scratch = scratchFolder(t);
+  const home = init(join(scratch, 'home'));
+  const listed = init(join(scratch, 'disk', 'listed'));
+  mkdirSync(join(scratch, 'disk', 'nested'));
+  symlinkSync(join(scratch, 'disk', 'nested'), join(home, 'link'), 'junction');
+  // Not join, which would remove the part under test.
+  put(home, HOME_LIST, listing(['listed', `${home}/link/../listed`]));
+  refuses(home, listed, 'the listed clone', COMMIT);
+});
+
 test('704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage', (t) => {
   const scratch = scratchFolder(t);
   const home = init(join(scratch, 'homes', 'home'));

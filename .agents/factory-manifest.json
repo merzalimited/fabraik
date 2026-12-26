@@ -1577,11 +1577,11 @@
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
-      "sha256": "34db5d88961852d423b2f109a9eadda9f42249384753be317dbd40da2ad84df0"
+      "sha256": "bb4d69c69a5fb13fadd539ce2eaa0dd7aeff941fc64b0d91f1aa7e4466d9ec86"
     },
     {
       "path": "scripts/lib/checkout-context.test.mjs",
-      "sha256": "c2f9c9537175642d2dcfad44414b3fcd09e2a84eb499bf478f3a78ff5b0ce749"
+      "sha256": "423fa8aa5e1f6c56a02d08b3d48a9bc5d869b8261a7f2f4c6f693403186e5132"
     },
     {
       "path": "scripts/lib/cli-flags.mjs",

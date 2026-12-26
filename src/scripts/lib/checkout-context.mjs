@@ -91,7 +91,8 @@ function isManaged(dir, operatingRoot) {
   const lists = ownHomes.map((home) => listedProjects(home)).filter((list) => list !== null);
   if (lists.length === 0) throw new Error(`${ownRoot} is no Home and is in no Home's projects folder, so no project list says whether a Home enrolls it`);
   // `.git` is looked for because a listed folder that is gone, a link to a missing one included, cannot be compared.
-  return lists.flat().some(({ path }) => present(join(path, '.git')) && sameDirectory(path, top));
+  // Not join, which would drop a link before `..` that the disk follows.
+  return lists.flat().some(({ path }) => present(`${path}/.git`) && sameDirectory(path, top));
 }
 
 // Returns { checkout } for blockReason, carrying the platform whose path rules the walk resolves
