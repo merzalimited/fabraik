@@ -95,8 +95,9 @@ to clean the others.
 A line that holds a control, formatting or line-separator character prints it as `\u{<hex>}` and doubles each backslash,
 so one hold stays on one line. A Git setting's value is never printed.
 
-**The accepted exception.** Cleanup pauses for the whole project when the sweep cannot tell whose terminal it is, and when
-Herdr returns any local terminal record damaged, even one in a known job's tab.
+**The accepted exception.** Cleanup pauses for the whole project when the sweep cannot tell whose terminal it is, when
+Herdr returns any local terminal record damaged, even one in a known job's tab, and when a job's folder is replaced,
+moved or deleted while the sweep runs. The next sweep starts afresh.
 
 These limits also keep targets in place:
 
