@@ -64,22 +64,22 @@ export function gitFor(text, calls, { root = ROOT, branches = [], worktrees = []
 export const jobRefCard = (args) => args.map((word) => /^(?:refs\/heads\/)?job\/(\d+)(?:\^\{commit\})?$/.exec(word)?.[1]).find(Boolean);
 
 // A provider runner that answers the two reads of a job branch's merged pull request from `pulls`, and every other call as
-// `rawGh` does: the listing of a branch's merged pulls and the exact view of one. A pull is merged, within its repository and
-// onto main unless it says otherwise.
+// `rawGh` does: the listing of a branch's merged pulls and the exact view of one. As GitHub does, it finds a repository in any
+// letter case and spells the `url` as `repo` does. A pull is merged, within its repository and onto main unless it says otherwise.
 /** @param {(args: string[]) => string} rawGh @param {{ repo: string, number: number, card: number, head: string, mergedAt: string, cross?: boolean, base?: string }[]} pulls */
 export function mergedPulls(rawGh, pulls) {
   return (args) => {
     if (args[0] !== 'pr' || args.includes('--draft')) return rawGh(args);
     const flag = (name) => args[args.indexOf(name) + 1];
-    const repo = flag('--repo')?.replace(/^github\.com\//, '');
+    const repo = flag('--repo')?.replace(/^github\.com\//, '').toLowerCase();
     if (args[1] === 'list') {
       assert.equal(flag('--state'), 'merged', args.join(' '));
-      return JSON.stringify(pulls.filter((pull) => pull.repo === repo && `job/${pull.card}` === flag('--head'))
+      return JSON.stringify(pulls.filter((pull) => pull.repo.toLowerCase() === repo && `job/${pull.card}` === flag('--head'))
         .map(({ number, head }) => ({ number, headRefOid: head })));
     }
-    const pull = pulls.find((each) => each.repo === repo && args.includes(String(each.number)));
+    const pull = pulls.find((each) => each.repo.toLowerCase() === repo && args.includes(String(each.number)));
     assert.ok(args[1] === 'view' && pull, `unexpected provider call: ${args.join(' ')}`);
-    return JSON.stringify({ number: pull.number, url: `https://github.com/${repo}/pull/${pull.number}`, state: 'MERGED', isDraft: false,
+    return JSON.stringify({ number: pull.number, url: `https://github.com/${pull.repo}/pull/${pull.number}`, state: 'MERGED', isDraft: false,
       isCrossRepository: pull.cross ?? false, headRefName: `job/${pull.card}`, headRefOid: pull.head, baseRefName: pull.base ?? 'main',
       autoMergeRequest: null, mergedAt: pull.mergedAt, mergeCommit: { oid: 'f'.repeat(40) } });
   };

@@ -3524,6 +3524,15 @@ esac
 `;
 // The verified local endpoint, listing the one container FIXTURE_RECORD describes.
 const DOCKER_ONE = `${DOCKER_LOCAL}${REMOTE_DOCKER.slice(REMOTE_DOCKER.indexOf('case "$*"'))}`;
+// The verified local endpoint, listing the container IDs in the file `docker-ids` beside it, each described by the file
+// `docker-<ID>`. A stop or a removal of one succeeds and leaves it listed.
+const DOCKER_FILES = `${DOCKER_LOCAL}case "$*" in
+  'container ls --all --quiet --no-trunc') cat "$0-ids" ;;
+  'inspect --type container --format {{json .}} '*) shift 5; for id; do cat "$0-$id" || exit 1; done ;;
+  'stop '*|'rm '*) [ -f "$0-$2" ] ;;
+  *) echo "unexpected docker call: $*" >&2; exit 99 ;;
+esac
+`;
 
 test('ANTI-REGRESSION: the CLI retains every target when a remote Docker bind matches the local worktree path', { skip: SKIP_POSIX }, async (t) => {
   for (const [name, environment] of /** @type {Array<[string, { DOCKER_HOST?: string, DOCKER_CONTEXT?: string }]>} */ ([
@@ -6397,10 +6406,11 @@ async function cleanupLockHolder(path, options) {
 // With `enrolled`, the repository is the clone at projects/workflow of a Home at the fixture root, whose fetched main
 // enables Herdr and coordinates it with the repository ID R_workflow. With `neighbour`, card 24 is a second removable job
 // with its own checkout and no terminal, so no witness. `holds` are delivery holds [pid, card], in process table order.
-// With `container`, Docker lists one running container bound at card 23's worktree.
+// `containers` names the worktrees Docker lists a running container bound at, card 23's `job` and `temporary` ones and card
+// 24's `neighbour`: the first has ID_A, the second ID_B.
 function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch = true, liveWatch = false, enrolled = false,
-  neighbour = false, container = false, holds = /** @type {Array<[number, 23 | 24]>} */ ([]) } = {}) {
-  const f = cliFixture(t, container ? DOCKER_ONE : DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true,
+  neighbour = false, containers = /** @type {Array<'job' | 'temporary' | 'neighbour'>} */ ([]), holds = /** @type {Array<[number, 23 | 24]>} */ ([]) } = {}) {
+  const f = cliFixture(t, containers.length ? DOCKER_FILES : DOCKER_EMPTY, {}, ['.codex', 'worktrees', 'job-23', 'repository'], true,
     enrolled ? ['projects', 'workflow'] : undefined);
   const root = enrolled ? dirname(dirname(f.repository)) : dirname(f.repository);
   const slug = 'example/workflow';
@@ -6426,6 +6436,10 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   if (temporary) git('worktree', 'add', '-q', '--detach', temporary, 'origin/main');
   const neighbourPath = join(root, 'job-24');
   if (neighbour) git('worktree', 'add', '-q', '-b', 'job/24', neighbourPath, 'HEAD');
+  const bound = { job: f.worktree, temporary, neighbour: neighbourPath };
+  const listed = containers.map((name, index) => containerRecord([ID_A, ID_B][index], { running: true, mounts: [bindMount(bound[name])] }));
+  writeFileSync(join(f.bin, 'docker-ids'), listed.map(({ Id }) => `${Id}\n`).join(''));
+  for (const record of listed) writeFileSync(join(f.bin, `docker-${record.Id}`), `${JSON.stringify(record)}\n`);
   const neighbourTargets = () => ({
     checkout: existsSync(neighbourPath) ? cleanupIdentity(neighbourPath) : null,
     contents: readPresent(join(neighbourPath, 'kept.txt')),
@@ -6562,15 +6576,16 @@ function cleanupGateFixture(t, { enabled = true, extra = false, backgroundWatch 
   symlinkSync(realGit, join(f.bin, 'git'));
   const options = f.commandOptions({ PATH: f.bin, CODEX_HOME: join(root, '.codex'), XDG_CONFIG_HOME: join(root, 'config'),
     XDG_CACHE_HOME: join(root, 'cache'), GH_CONFIG_DIR: join(root, 'gh-config'), FIXTURE_HOOKS: hooks,
-    NODE_OPTIONS: undefined, HC_TERMINAL_ID: undefined,
-    ...(container && { FIXTURE_RECORD: JSON.stringify(containerRecord(ID_A, { running: true, mounts: [bindMount(f.worktree)] })) }) });
+    NODE_OPTIONS: undefined, HC_TERMINAL_ID: undefined });
   const journal = () => (readPresent(trace) ?? '').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   // `changeOrigin` names the moment the repository's origin changes, once: `delivery`, card 23's first card read after its
   // checkpoint is published; `branch-delete`, its successful branch deletion; `signal`, its first signal, which its process
-  // survives; `hook-delivery`, its card read after the webhook relist. `failed-read` instead fails the first origin read
+  // survives; `hook-delivery`, its card read after the webhook relist; `container-stop`, the first successful `docker stop`
+  // of any card. `failed-read` instead fails the first origin read
   // after that last card read, and no other; `failed-proof-read` fails the first after the `delivery` read, and no other.
-  // `changeProofOnStop` changes card 23's checkpoint once a `docker stop` has succeeded.
-  const start = (args, { changeOrigin = '', changeProofOnStop = false, barrier = false, blockRemoval = false, unwritable = false, replaceBranch = false,
+  // `changeProofOnStop` changes card 23's checkpoint once a `docker stop` has succeeded, and
+  // `changeProofOnTemporaryRemoval` once Git has removed its temporary worktree.
+  const start = (args, { changeOrigin = '', changeProofOnStop = false, changeProofOnTemporaryRemoval = false, barrier = false, blockRemoval = false, unwritable = false, replaceBranch = false,
     scratchDuringDocker = false, reopenOnHookRead = 0, replaceWatchOn = '', exitWatchOnDelivery = '', reopenOnWatchTerm = false } = {}) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', `
 import fs from 'node:fs';
@@ -6679,7 +6694,10 @@ process.exitCode = await main(${JSON.stringify(args)}, {
       return { status: 1, stdout: '', stderr: 'fixture fails one origin read' };
     }
     const result = runCommand(command, args, environment);
-    if (${changeProofOnStop} && command === 'docker' && args[2] === 'stop' && result.status === 0) {
+    const dockerStopped = command === 'docker' && args[2] === 'stop' && result.status === 0;
+    if (dockerStopped) changeOriginAt('container-stop');
+    if ((${changeProofOnStop} && dockerStopped) || (${changeProofOnTemporaryRemoval} && gitEffect && gitArgs[1] === 'remove'
+        && gitArgs.at(-1) === ${JSON.stringify(temporary)} && result.status === 0)) {
       fs.appendFileSync(${JSON.stringify(checkpoint)}, '\\n');
       record({ command: 'fixture-proof-changed' });
     }
@@ -7304,6 +7322,8 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
   const bothHolds = /** @type {Array<[number, 23 | 24]>} */ ([[4123, 23], [4124, 24]]);
   const signals = (f) => f.effects().filter(({ command }) => command === 'signal').map(({ args }) => args);
   const cardLines = (result, card) => result.stdout.split('\n').filter((line) => line.startsWith(`sweep #${card} `));
+  const temporaryEntry = (f) => join(f.root, 'tmp', 'workflow-23-notes.Ab');
+  const containerSteps = (f) => f.dockerCalls().filter((call) => / (?:stop|rm) /.test(call)).map((call) => call.replace('--host unix:///fixture/proof.sock ', ''));
   // Neither the DELETE nor a clearing of the watch record ran.
   const assertHookKept = (f, result, before) => {
     assert.deepEqual(f.effects().filter(({ command }) => command === 'gh'), [], result.report);
@@ -7350,6 +7370,16 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
       assert.deepEqual(f.targets(), f.original, result.report);
       assert.deepEqual(cardLines(result, 24), [`sweep #24 unknown: held: ${join(f.root, 'job-24')}: ${cause}`], result.report);
     }],
+    // Oracle of the next two rows: the plan's claim R3.1.
+    ["at the stop of card 23's own container, before its temporary targets", { extra: true, backgroundWatch: false, containers: ['job', 'temporary'] }, 'container-stop', (f, result) => {
+      assert.deepEqual(containerSteps(f), [`stop ${ID_A}`], result.report);
+      assert.deepEqual(f.targets(), f.original, result.report);
+      assert.equal(readPresent(temporaryEntry(f)), 'scratch\n', result.report);
+    }],
+    ["at the stop of the container of card 24, which has no witness", { neighbour: true, backgroundWatch: false, containers: ['neighbour'] }, 'container-stop', (f, result) => {
+      assert.deepEqual(containerSteps(f), [`stop ${ID_A}`], result.report);
+      assert.equal(cardLines(result, 23).filter((line) => line.startsWith('sweep #23 nothing-own: removed: ')).length, 1, result.report);
+    }],
     ["at the last card's branch deletion, before the outer folder sweep", { backgroundWatch: false }, 'branch-delete', (f, result) => {
       const lines = result.stdout.split('\n');
       const unrelated = join(f.root, '.codex', 'worktrees', 'unrelated');
@@ -7361,6 +7391,7 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
     await t.test(name, async (t) => {
       const f = cleanupGateFixture(t, fixture);
       if (!fixture.neighbour && fixture.backgroundWatch === false) markerFolder(f, 'unrelated', true);
+      if (fixture.extra) placeFile(temporaryEntry(f));
       const neighbour = f.neighbourTargets();
       assert.equal(neighbour.registered, Boolean(fixture.neighbour));
       const before = f.background();
@@ -7423,12 +7454,12 @@ test('ANTI-REGRESSION: 514 sweep: a container also bound in a worktree the sweep
 });
 
 // Oracle: the plan's claim R1.2. The checkpoint changes once `docker stop` has succeeded, so the job's own proof is false
-// while the Docker endpoint's stays true. The control passes before the change. Recurring cost: two command runs and one
-// in-process sweep.
+// while the Docker endpoint's stays true. The control passes before the change. Recurring cost: two command runs and two
+// in-process sweeps.
 test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps leaves the container', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   for (const changeProofOnStop of [true, false]) {
     await t.test(changeProofOnStop ? 'the checkpoint changes after the stop' : 'control: an unchanged proof removes the container', async (t) => {
-      const f = cleanupGateFixture(t, { backgroundWatch: false, container: true });
+      const f = cleanupGateFixture(t, { backgroundWatch: false, containers: ['job'] });
       const result = await f.start(['--sweep'], { changeProofOnStop }).result;
       const steps = f.dockerCalls().filter((call) => / (?:stop|rm) /.test(call));
       const [stop, rm] = ['stop', 'rm'].map((step) => `--host unix:///fixture/proof.sock ${step} ${ID_A}`);
@@ -7451,6 +7482,30 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
       assert.equal(result.status, 4, result.report);
     });
   }
+  // Oracle: the plan's claim R3.1. The job is an ordinary one with no Herdr proof.
+  await t.test('the job worktree of a job with no Herdr proof is replaced during the Docker inventory', async (t) => {
+    const s = processScenario(t);
+    derivedProof(s);
+    const docker = present(s.state.docker);
+    docker.containers = [containerRecord(ID_A, { running: true, mounts: [bindMount(s.worktree)] })];
+    let replacements = 0;
+    s.state.onDocker = ([verb]) => {
+      if (verb !== 'container' || replacements) return;
+      replacements += 1;
+      renameSync(s.worktree, join(s.root, 'aside-job'));
+      mkdirSync(s.worktree);
+      placeFile(join(s.worktree, 'kept.txt'));
+    };
+    const result = await s.sweep();
+    assert.equal(replacements, 1, result.report);
+    assert.deepEqual([...dockerCalls(s, 'stop'), ...dockerCalls(s, 'rm')], [], result.report);
+    assert.deepEqual(docker.containers.map(({ Id, State }) => [Id, State.Running]), [[ID_A, true]], result.report);
+    assert.ok(existsSync(join(s.worktree, 'kept.txt')), result.report);
+    assert.deepEqual(worktreeRemovals(s), [], result.report);
+    assert.ok(cardBlock(result.out, 23).includes(`retained worktree ${s.worktree}: it was replaced since it was recorded`), result.report);
+    assert.equal(result.exitCode, 4, result.report);
+    assert.deepEqual(s.unexpected, []);
+  });
   // existing behaviour: this row passes before repair R2. The temporary worktree is replaced once `docker stop` has succeeded.
   await t.test('a temporary worktree is replaced after the stop', async (t) => {
     const s = processScenario(t);
@@ -7489,7 +7544,7 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
   });
 });
 
-// Oracle: the plan's claim R1.4 conditions, written here as literal lines. Recurring cost: in process.
+// Oracle: the plan's claims R1.4 and R3.2, written here as literal lines. Recurring cost: in process, and two command runs.
 test('ANTI-REGRESSION: 514 sweep: every held card line names what clears it', { skip: SKIP_POSIX }, async (t) => { // new behaviour
   for (const [name, configure, expected] of /** @type {Array<[string, (s: ProcessScenario) => void, string]>} */ ([
     ['missing receipts', (s) => { s.state.prs = [listedPr({ body: '## Verification\n\nChecks ran.\n' })]; },
@@ -7511,6 +7566,24 @@ test('ANTI-REGRESSION: 514 sweep: every held card line names what clears it', { 
       assertWorktreeNotRemoved(s);
       assert.equal(result.exitCode, 4, result.report);
       assert.deepEqual(s.unexpected, []);
+    });
+  }
+  // The checkpoint changes once Git has removed the temporary worktree, after the check that follows the job worktree's
+  // removal, so the first proof to fail is the branch's own.
+  for (const cls of ['merged-pr', 'nothing-own']) {
+    await t.test(`a branch proof that fails after the worktree's removal, ${cls}`, CLEANUP_GATE_LINUX, async (t) => {
+      const f = cleanupGateFixture(t, { extra: true, backgroundWatch: false });
+      if (cls === 'merged-pr') f.pulls([listedPr({ headRefOid: f.head, mergeCommit: { oid: f.temporaryHead } })]);
+      const result = await f.start(['--sweep'], { changeProofOnTemporaryRemoval: true }).result;
+      assert.equal(f.journal().filter(({ command }) => command === 'fixture-proof-changed').length, 1, result.report);
+      const lines = result.stdout.split('\n');
+      assert.ok(cardBlock(lines, 23).includes(`removed worktree ${f.worktree}`), result.report);
+      assert.ok(cardBlock(lines, 23).includes('retained branch job/23: card-23.json changed after it was checked'), result.report);
+      assert.equal(f.targets().tip, f.tip, result.report);
+      const held = lines.filter((line) => line.startsWith('sweep #23 '));
+      assert.deepEqual(held, [`sweep #23 ${cls}: held: ${f.worktree}: card-23.json changed after it was checked; clears when the sweep can complete the original cleanup proof check`], result.report);
+      assert.equal(held[0].split('; clears when ').length, 2, result.report);
+      assert.equal(result.status, 4, result.report);
     });
   }
 });

@@ -1458,8 +1458,8 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
 
 // Card 21 of the project second holds the only place while card 5 of enrolled starts, its pull request merged at `head`, the
 // commit of its branch and of its checkout, detached in the home's folder for second. `start` runs that start with GitHub
-// giving the origin URL of second's clone as the repository `identity`, second's own unless given. Its origin reads as GitHub's
-// address, not a local folder, so the rewrite enrolledRepository adds is removed.
+// giving the origin URL of second's clone as the repository `identity`, second's own unless given, and the pull request's
+// repository as `repo`. Its origin reads as GitHub's address, not a local folder, so the rewrite enrolledRepository adds is removed.
 function secondProjectMerge(t) {
   const enrolled = enrolledRepository(t, 'enrolled');
   const second = join(dirname(enrolled), 'second');
@@ -1471,8 +1471,8 @@ function secondProjectMerge(t) {
   pinGit(second, 'branch', 'job/21', head);
   const checkout = join(home, 'worktrees', 'second', 'job-21');
   pinGit(second, 'worktree', 'add', '--detach', checkout, head);
-  const pull = { repo: `${ENROLLED_OWNER}/second`, number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
-  const start = async (identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` }) => {
+  const pull = { number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
+  const start = async (identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` }, repo = `${ENROLLED_OWNER}/second`) => {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
       others: [space('spsecond', 'second', [['tbsecondjob21', 'job 21']], null, second)] });
     job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', 'fabraik.repository': 'R_second' });
@@ -1481,7 +1481,7 @@ function secondProjectMerge(t) {
     const origin = pinGit(second, 'config', '--get', 'remote.origin.url');
     const rawGh = (args) => (args[0] === 'repo' && args[1] === 'view' && args.at(-1) === origin
       ? JSON.stringify({ ...identity, defaultBranchRef: { name: 'main' } }) : job.tracker.options.rawGh(args));
-    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1, rawGh: mergedPulls(rawGh, [pull]) });
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1, rawGh: mergedPulls(rawGh, [{ ...pull, repo }]) });
     return { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place')) : job.lines };
   };
   return { second, head, checkout, start };
@@ -1489,14 +1489,16 @@ function secondProjectMerge(t) {
 
 // new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
 // list's clone of that ID, its rule that the clone's live origin must be that entry's repository by name and ID, and its Rule
-// table. Each of the last two rows breaks one half of that identity while the enrolled name still has the matching merge. In
-// process over second's real Git.
+// table. Each of the last two rows breaks one half of that identity while the enrolled name still has the matching merge.
+// Oracle of the letter case row: the plan's claim R3.3. In process over second's real Git.
 test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { second, head, checkout, start } = secondProjectMerge(t);
   const reasonless = (outcome) => ({ ...outcome,
     lines: outcome.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) });
   const outcomes = { 'on the merged commit': reasonless(await start()) };
+  const spelled = `${ENROLLED_OWNER}/Second`;
+  outcomes["its origin and entry differ from GitHub's name only in letter case"] = reasonless(await start({ id: 'R_second', nameWithOwner: spelled }, spelled));
   pinGit(checkout, 'checkout', '--quiet', '--detach', pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work'));
   outcomes['on another commit'] = reasonless(await start());
   pinGit(checkout, 'checkout', '--quiet', '--detach', head);
@@ -1507,6 +1509,7 @@ test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that jo
     'Card 21 keeps its place: its merge could not be verified: <reason>.'] };
   assert.deepEqual(outcomes, {
     'on the merged commit': { code: 0, launches: 1, lines: [] },
+    "its origin and entry differ from GitHub's name only in letter case": { code: 0, launches: 1, lines: [] },
     'on another commit': kept,
     'its origin has another ID': kept,
     'its origin names another repository': kept,
