@@ -1681,6 +1681,10 @@ const REFUSED_PREPARATIONS = [
     intactCopy(git, home, pin);
     chmodSync(join(pin, 'notes.md'), 0o644);
   }],
+  ['an intact pin whose top folder alone is still writable', 'pin-damaged', ({ home, pin }, { git }) => {
+    intactCopy(git, home, pin);
+    chmodSync(pin, 0o700);
+  }],
   ['a pin that is a link to an intact read-only copy', 'pin-damaged', ({ folder, home, pin }, { git }) => {
     intactCopy(git, home, join(folder, 'elsewhere'));
     symlinkSync(join(folder, 'elsewhere'), pin);
