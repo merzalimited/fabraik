@@ -7230,6 +7230,16 @@ function replaceFolder(s, path) {
   placeFile(join(path, 'kept.txt'));
 }
 
+// Job 24 of the scenario's own repository, finished with no commits of its own, whose checkout holds work.txt.
+/** @param {Scenario | ProcessScenario} s */
+function secondOrdinaryJob(s) {
+  const path = join(s.root, 'job-24');
+  placeFile(join(path, 'work.txt'));
+  s.state.records.push({ path, branch: 'refs/heads/job/24' });
+  s.state.jobs = { 24: { tip: HEAD, prs: [] } };
+  return path;
+}
+
 // Job 5 is held once, on one line that names `cause`, and keeps its checkout and branch; job 6 is removed.
 function assertOnlyFirstHeld(result, { alpha, first, second }, cause) {
   const own = sweepItems(result.out).filter((line) => line.startsWith('sweep #5 '));
@@ -7469,6 +7479,49 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
       assert.equal(result.status, 4, result.report);
     });
   }
+  // Oracle: the plan's claims R5.2 and R5.4 of card #514. Recurring cost: one command run and one real Git clone.
+  await t.test("at card 23's successful branch deletion in a home with a project whose job is finished", async (t) => {
+    const f = cleanupGateFixture(t, { neighbour: true, backgroundWatch: false, holds: [[4124, 24]] });
+    const alpha = join(f.root, 'alpha');
+    const job = join(f.root, 'alpha-job-5');
+    const git = (/** @type {string[]} */ ...args) => {
+      const result = f.git(['-C', alpha, ...args]);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout.trim();
+    };
+    placeFile(join(alpha, 'kept.txt'));
+    git('init', '-q', '-b', 'main');
+    git('add', '--', 'kept.txt');
+    git('-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'project');
+    git('remote', 'add', 'origin', 'https://github.com/example/alpha.git');
+    git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    git('worktree', 'add', '-q', '-b', 'job/5', job, 'HEAD');
+    writeFileSync(join(f.repository, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'alpha', path: alpha,
+      repository: 'example/alpha', board: { tracker: 'github', owner: 'example', project: 1 }, coordinated: true }] }));
+    const gh = join(f.bin, 'gh');
+    writeFileSync(gh, readFileSync(gh, 'utf8').replace('case "$*" in\n', (opening) => `${opening}  'issue view 5 --repo github.com/example/alpha --json state,stateReason') printf '%s' '{"state":"CLOSED","stateReason":"COMPLETED"}'; exit 0 ;;\n`
+      + `  'pr list --repo github.com/example/alpha --head job/5 --state merged --json ${LISTED_PR_FIELDS.join(',')}') printf '%s' '[]'; exit 0 ;;\n`));
+    // The one background process runs in the project's job.
+    const cwd = join(f.root, 'proc', '4124', 'cwd');
+    rmSync(cwd);
+    symlinkSync(job, cwd);
+    const project = () => ({ checkout: cleanupIdentity(job), worktrees: git('worktree', 'list', '--porcelain'), tip: git('rev-parse', 'refs/heads/job/5') });
+    const before = project();
+    const neighbour = f.neighbourTargets();
+    const result = await f.start(['--sweep'], { changeOrigin: 'branch-delete' }).result;
+    assert.deepEqual(f.journal().filter(({ command }) => command === 'fixture-origin-changed').map(({ moment }) => moment), ['branch-delete'], result.report);
+    assert.ok(existsSync(job), result.report);
+    assert.deepEqual(project(), before, result.report);
+    assert.deepEqual(signals(f), [], result.report);
+    assert.deepEqual(f.neighbourTargets(), neighbour, result.report);
+    const lines = result.stdout.split('\n');
+    assert.deepEqual(sweepItems(lines), [
+      `sweep #23 nothing-own: removed: ${f.worktree}: ${NOTHING_OWN}`,
+      `sweep #24 unknown: held: ${join(f.root, 'job-24')}: the integration root origin changed; clears when the sweep can complete the repository check`,
+    ], result.report);
+    assert.deepEqual(lines.filter((line) => line.includes('alpha')), [], result.report);
+    assert.equal(result.status, 4, result.report);
+  });
 });
 
 // Oracle: the plan's claim R1.1, written here as literal lines. The two controls pass before the change: they show that the
@@ -7522,7 +7575,7 @@ test('ANTI-REGRESSION: 514 sweep: a container also bound in a worktree the sweep
 
 // Oracle: the plan's claim R1.2. The checkpoint changes once `docker stop` has succeeded, so the job's own proof is false
 // while the Docker endpoint's stays true. The control passes before the change. The rows after it replace a folder, and their
-// whole lines are the plan's claims R5.1 to R5.3. Recurring cost: five command runs and eleven in-process sweeps.
+// whole lines are the plan's claims R5.1 to R5.4. Recurring cost: five command runs and thirteen in-process sweeps.
 test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps leaves the container', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   const notSwept = (/** @type {string[]} */ out) => out.filter((line) => line.includes(': not swept: '));
   for (const changeProofOnStop of [true, false]) {
@@ -7714,6 +7767,43 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
     assert.equal(result.exitCode, 4, result.report);
     assert.deepEqual(s.unexpected, []);
   });
+  // Oracle: the plan's claim R5.4 of card #514. The container loop's check is the first to fail; the in-use check of job 5's
+  // run folder then puts the original back, before that folder's own check and every step of job 6.
+  await t.test("a job's replaced folder is put back after the first failed check", async (t) => {
+    const s = processScenario(t);
+    const { alpha, first, second } = twoFinishedJobs(s);
+    const original = cleanupIdentity(first);
+    const runFolder = join(s.root, 'fixture-tmp', `${runFolderPrefix(realpathSync.native(first))}a1b2c3`);
+    placeFile(join(runFolder, 'left-behind.txt'));
+    const docker = present(s.state.docker);
+    docker.containers = [containerRecord(ID_A, { running: true, mounts: [bindMount(second)] })];
+    const moves = /** @type {string[]} */ ([]);
+    s.state.onDocker = ([verb]) => {
+      if (verb !== 'container' || moves.length) return;
+      moves.push('replaced');
+      replaceFolder(s, first);
+    };
+    const run = runAfter({ ...s, run: s.command }, (name, args) => {
+      if (name !== 'lsof' || args.at(-1) !== runFolder || moves.length !== 1) return;
+      moves.push('put back');
+      rmSync(first, { recursive: true });
+      renameSync(join(s.root, `aside-${basename(first)}`), first);
+    });
+    const result = await s.sweep(['--sweep'], { run });
+    assert.deepEqual(moves, ['replaced', 'put back'], result.report);
+    assert.deepEqual(cleanupIdentity(first), original, result.report);
+    assert.deepEqual([...dockerCalls(s, 'stop'), ...dockerCalls(s, 'rm')], [], result.report);
+    assert.deepEqual(docker.containers.map(({ Id, State }) => [Id, State.Running]), [[ID_A, true]], result.report);
+    assert.ok(existsSync(second), result.report);
+    assert.ok(existsSync(join(runFolder, 'left-behind.txt')), result.report);
+    assert.deepEqual(alpha.tips, { 5: OWN_TIP, 6: OWN_TIP }, result.report);
+    assert.deepEqual(sweepItems(result.out),
+      [`sweep #5 nothing-own: held: ${first}: ${first} was replaced since it was recorded; clears when the next sweep records the current folder`], result.report);
+    assert.deepEqual(notSwept(result.out),
+      [`cleanup sweep: project alpha at ${alpha.root}: not swept: ${first} was replaced since it was recorded; clears when the next sweep records the current folder`], result.report);
+    assert.equal(result.exitCode, 4, result.report);
+    assert.deepEqual(s.unexpected, []);
+  });
   // Oracle of the next three rows: the plan's claim R5.2. Each folder is replaced at its own card's first read, before any
   // removal in its repository.
   for (const own of [false, true]) {
@@ -7751,10 +7841,7 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
   await t.test("a job's folder is replaced in an ordinary repository with Herdr off", async (t) => {
     const s = processScenario(t);
     derivedProof(s);
-    const second = join(s.root, 'job-24');
-    placeFile(join(second, 'work.txt'));
-    s.state.records.push({ path: second, branch: 'refs/heads/job/24' });
-    s.state.jobs = { 24: { tip: HEAD, prs: [] } };
+    const second = secondOrdinaryJob(s);
     let replacements = 0;
     const run = runAfter({ ...s, run: s.command }, (name, args) => {
       if (name !== 'gh' || args.slice(0, 3).join(' ') !== 'issue view 23' || replacements) return;
@@ -7769,6 +7856,30 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
     assert.deepEqual(sweepItems(result.out), [
       `sweep #23 unknown: held: ${s.worktree}: ${s.worktree} was replaced since it was recorded; clears when the next sweep records the current folder`,
       `sweep #24 unknown: held: ${second}: ${s.worktree} was replaced since it was recorded; clears when the next sweep records the current folder`,
+    ], result.report);
+    assert.equal(result.exitCode, 4, result.report);
+    assert.deepEqual(s.unexpected, []);
+  });
+  // Oracle: the plan's claim R5.4 of card #514. The HEAD read just before the swap comes after every other shared check.
+  await t.test("another job's folder is replaced during the mount table read just before a worktree's removal", async (t) => {
+    const s = processScenario(t);
+    derivedProof(s);
+    const second = secondOrdinaryJob(s);
+    /** @type {string[] | undefined} */
+    let before;
+    const run = runAfter({ ...s, run: s.command }, (name, args) => {
+      if (name !== 'cat' || args[0] !== '/proc/self/mountinfo' || before) return;
+      before = s.calls.at(-1);
+      replaceFolder(s, second);
+    });
+    const result = await s.sweep(['--sweep'], { run });
+    assert.deepEqual(before, ['git', '-C', s.worktree, 'rev-parse', 'HEAD'], result.report);
+    assert.deepEqual(worktreeRemovals(s), [], result.report);
+    assert.ok(existsSync(s.worktree) && existsSync(join(second, 'kept.txt')), result.report);
+    assert.deepEqual([s.state.branch, s.state.jobs[24].tip], [true, HEAD], result.report);
+    assert.deepEqual(sweepItems(result.out), [
+      `sweep #23 merged-pr: held: ${s.worktree}: ${second} was replaced since it was recorded; clears when the next sweep records the current folder`,
+      `sweep #24 unknown: held: ${second}: ${second} was replaced since it was recorded; clears when the next sweep records the current folder`,
     ], result.report);
     assert.equal(result.exitCode, 4, result.report);
     assert.deepEqual(s.unexpected, []);
@@ -8834,6 +8945,62 @@ test('ANTI-REGRESSION: sweep: a temporary entry of another repository, another u
     assert.equal(s.state.branch, true, report);
     assert.deepEqual(sweepItems(result.out),
       [`sweep #23 unknown: held: ${s.worktree}: ${checkout} was replaced since it was recorded; clears when the next sweep records the current folder`], report);
+    assert.equal(result.exitCode, 4, report);
+    assert.deepEqual(s.unexpected, []);
+  });
+  // Oracle: the plan's claim R5.4 of card #514.
+  await t.test('an entry replaced by a new folder that holds its original checkout', async (t) => {
+    const s = scenario(t);
+    homeClones(s, []);
+    derivedProof(s);
+    s.state.commits = { [TEMP_HEAD]: { inMain: reply(0) } };
+    const checkout = temporaryWorktree(s, ['workflow-23-hold.k', 'copy']);
+    const entry = dirname(checkout);
+    const original = cleanupIdentity(checkout);
+    let replacements = 0;
+    const run = runAfter(s, (name, args) => {
+      if (name !== 'gh' || args.slice(0, 3).join(' ') !== 'issue view 23' || replacements) return;
+      replacements += 1;
+      replaceFolder(s, entry);
+      renameSync(join(s.root, `aside-${basename(entry)}`, 'copy'), checkout);
+    });
+    const result = await s.cleanup(['--sweep'], { run });
+    const report = JSON.stringify(result);
+    assert.equal(replacements, 1, report);
+    assert.deepEqual(worktreeRemovals(s), [], report);
+    assert.deepEqual(cleanupIdentity(checkout), original, report);
+    assert.ok(existsSync(join(entry, 'kept.txt')) && existsSync(s.worktree), report);
+    assert.equal(s.state.branch, true, report);
+    assert.deepEqual(sweepItems(result.out),
+      [`sweep #23 unknown: held: ${s.worktree}: ${entry} was replaced since it was recorded; clears when the next sweep records the current folder`], report);
+    assert.equal(result.exitCode, 4, report);
+    assert.deepEqual(s.unexpected, []);
+  });
+  // Oracle: the plan's claim R5.4 of card #514. The entry's in-use check comes after card 23's worktree is removed and every
+  // earlier shared check, and before the entry's own.
+  await t.test("another job's folder replaced during an entry's in-use check", async (t) => {
+    const s = scenario(t);
+    homeClones(s, []);
+    derivedProof(s);
+    const second = secondOrdinaryJob(s);
+    const entry = temporaryFolder(s, 'workflow-23-notes.k');
+    let replacements = 0;
+    const run = runAfter(s, (name, args) => {
+      if (name !== 'lsof' || args.at(-1) !== entry || replacements || existsSync(s.worktree)) return;
+      replacements += 1;
+      replaceFolder(s, second);
+    });
+    const result = await s.cleanup(['--sweep'], { run });
+    const report = JSON.stringify(result);
+    assert.equal(replacements, 1, report);
+    assert.ok(existsSync(join(entry, 'notes.md')), report);
+    assert.ok(existsSync(join(second, 'kept.txt')), report);
+    assert.deepEqual([s.state.branch, s.state.jobs[24].tip], [true, HEAD], report);
+    assert.deepEqual(sweepItems(result.out), [
+      `sweep #23 merged-pr: held: ${entry}: ${second} was replaced since it was recorded; clears when the next sweep records the current folder`,
+      `sweep #24 unknown: held: ${second}: ${second} was replaced since it was recorded; clears when the next sweep records the current folder`,
+    ], report);
+    assert.ok(cardBlock(result.out, 23).includes(`retained temporary ${entry}: ${second} was replaced since it was recorded`), report);
     assert.equal(result.exitCode, 4, report);
     assert.deepEqual(s.unexpected, []);
   });
