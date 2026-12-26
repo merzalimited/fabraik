@@ -799,7 +799,7 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   // With a place free the label goes first, then the message is sent to the same terminal with no force, and no session launches.
   const room = arrange();
   assert.equal(await room.start(11, { cap: () => 1 }), 0, room.lines.join('\n'));
-  assert.deepEqual(changes(room), [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
+  assert.deepEqual(changes(room), [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #11.']]);
   assert.equal(room.details.t11.labels['fabraik.stopped'], '');
   assert.deepEqual(room.app.filter((args) => args[1] === 'tab.new'), [], 'no tab opens');
 
@@ -810,7 +810,7 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   Object.assign(unlabelled.terminals[0], { cwd: worktreeOf(11) });
   unlabelled.details.t11.labels = { 'fabraik.stopped': 'overload' };
   assert.equal(await unlabelled.start(11, { cap: () => 1 }), 0, unlabelled.lines.join('\n'));
-  assert.deepEqual(changes(unlabelled), [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
+  assert.deepEqual(changes(unlabelled), [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #11.']]);
   assert.deepEqual(unlabelled.app.filter((args) => args[1] === 'tab.new'), [], 'no tab opens');
 
   // Herdr stops showing the job's foreground after the start has judged it under the cap lock: refused, and nothing changes.
@@ -1613,7 +1613,7 @@ test('1127 a runtime request cannot switch a recorded job', async (t) => {
   stopped.lines.length = 0;
   assert.equal(await stopped.start(11), 0, stopped.lines.join('\n'));
   assert.deepEqual(stopped.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
-    [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
+    [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #11.']]);
 });
 
 // Make the stop marker and the current Herdr records observable through the real start command. With `workflow` a Codex job's
@@ -1657,7 +1657,7 @@ async function assertStoppedRuntimeChoice(job, purpose, options, continued) {
   }
   assert.equal(status, 0, output);
   assert.deepEqual(job.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
-    [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']], purpose);
+    [['label', 't15', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't15', 'Carry on with card #5.']], purpose);
   assert.equal(job.details.t15.labels['fabraik.stopped'], '', purpose);
   assert.deepEqual(job.app.filter(([kind]) => kind !== 'ls'), [], purpose);
   assert.deepEqual(trackerWrites(job), [], purpose);
@@ -1777,7 +1777,7 @@ async function stoppedWindowsLauncherChoice(script, mark = win32.join(WINDOWS_RO
     observed: {
       code,
       continued: isDeepStrictEqual(job.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
-        [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']]),
+        [['label', 't15', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't15', 'Carry on with card #5.']]),
       refused: /the recorded job runtime at t15 could not be verified/i.test(output),
     },
     output,
@@ -2052,7 +2052,7 @@ test('25 a stopped Codex job is told its drift and how to withdraw, in a replace
     refused: refused.seen,
   }, {
     replaced: { code: 0, told: [true] },
-    continued: { code: 0, state: 'live', stopped: '', acts: [{ args: ['label', 't10', 'fabraik.stopped='], intact: true },
+    continued: { code: 0, state: 'live', stopped: '', acts: [{ args: ['label', 't10', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], intact: true },
       { args: ['send', 't10', `Carry on with card #5. ${notice}`], intact: true }] },
     refused: { code: 1, state: 'live', stopped: 'overload', acts: [] },
   }, `replaced: ${replaced.job.lines.join('\n')}\ncontinued: ${continued.said}\nrefused: ${refused.said}`);

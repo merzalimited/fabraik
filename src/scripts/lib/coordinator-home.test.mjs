@@ -267,7 +267,7 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
     const carried = job.calls.filter(([verb]) => ['label', 'send'].includes(verb));
     if (binding === 'R_enrolled') {
       assert.equal(status, 0, said);
-      assert.deepEqual(carried, [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']], said);
+      assert.deepEqual(carried, [['label', 't15', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't15', 'Carry on with card #5.']], said);
     } else {
       assert.deepEqual(carried, [], `${label}: no label cleared and no carry-on sent`);
       assert.equal(status, 1, said);
@@ -792,7 +792,7 @@ test('ANTI-REGRESSION: 25 a Home Codex job resumes and continues on its recorded
   }, {
     resumed: { code: 0, labels: [`fabraik.workflow=${resumed.homeMain}`], marks: [`FABRAIK_WORKFLOW_ROOT=${join(resumed.store, resumed.homeMain)}`],
       guided: [true], removed: [['rm', 't11']] },
-    continued: { code: 0, acts: [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #5.']] },
+    continued: { code: 0, acts: [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #5.']] },
   }, `resumed: ${resumed.job.lines.join('\n')}\ncontinued: ${continued.job.lines.join('\n')}`);
 });
 

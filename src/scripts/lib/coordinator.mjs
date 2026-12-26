@@ -16,11 +16,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { classifyTerminal, herdrCommand, hiddenCause, isHerdrTimeout, isLive, jobTerminalListing, jobTerminals, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
-import { jobSeams, sweepJobs } from './closeout-cleanup.mjs';
+import { jobSeams, sweepJobs, validMergeTimestamp } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, nativeCodexLaunch, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
 import { RESUMED_LABELS, verifyCodexCheckoutWitness } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
@@ -1732,7 +1732,8 @@ async function placedJobs({ fleet, workerReads, project }) {
   return remote;
 }
 
-// The cards of this machine's job terminals that take a running place (see takesPlace). A job's exact record decides, so one that
+// This machine's job terminals that take a running place (see takesPlace), each as its card `name` and its exact record. That
+// record decides, so one that
 // ended after it was listed takes none. Codex reports an active native question as working; only the exact unanswered ask frees its place,
 // and for a job Herdr shows with no foreground only when `proveCodexProcess` also proves its process.
 // A job just started takes a place. A terminal with no card label in its `hc get` record is named by its address.
@@ -1742,10 +1743,64 @@ async function placesTaken(hc, now, proveCodexProcess) {
     if (remoteMachine(address) !== undefined || !isLive(address, state)) continue;
     const { record, job } = await readJob(hc, address);
     if (takesPlace(job) && !codexQuestionFreesPlace(record, address, now, proveCodexProcess)) {
-      taken.push(job.labels?.['fabraik.card'] ?? address);
+      taken.push({ name: job.labels?.['fabraik.card'] ?? address, record });
     }
   }
   return taken;
+}
+
+// Whether the counted job of `record` has merged in its current run: `merged` where the one merged pull request of its card's
+// branch holds every head its clone shows and merged after the run started, not `merged` where there is none, it is older or
+// the record names no card, and `unverified`, saying why, where that cannot be told. The clone is the home list's entry of
+// the record's `fabraik.repository` label, else the record's folder and its origin. The current run starts at the later of the
+// terminal's creation and its `fabraik.continued` label.
+/** @returns {{ merged?: boolean, unverified?: string }} */
+function mergedJob(record, { root, coordinatorRoot, git, gh, platform }) {
+  const { 'fabraik.card': label, 'fabraik.repository': repository, 'fabraik.continued': continued } = record.labels ?? {};
+  if (!/^[1-9]\d*$/.test(label)) return { merged: false };
+  const card = Number(label);
+  const branch = `job/${card}`;
+  const { dirname, join } = platform === 'win32' ? win32 : posixPath;
+  let cause = 'its clone could not be read';
+  try {
+    const entry = repository === undefined ? undefined : listedProjects(coordinatorRoot)?.find(({ repositoryId }) => repositoryId === repository);
+    if (repository !== undefined && !entry) return { unverified: 'the home list has no project of its repository' };
+    const clone = entry ? entry.path : record.cwd;
+    // Without a folder, Git would read this process's own.
+    if (!nonempty(clone)) return { unverified: cause };
+    const cloneGit = sameFolder(clone, root, platform) ? git
+      : (args) => execFileSync('git', args, { cwd: clone, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
+    const slug = entry ? entry.repository : deliveryOriginSlug(readOrigin({ git: cloneGit }));
+    const layouts = entry ? [join(coordinatorRoot, 'worktrees', entry.name)] : [];
+    cause = 'its job branch could not be read';
+    const tip = jobBranchCards(cloneGit).has(card) ? cloneGit(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]).trim() : undefined;
+    cause = 'its worktrees could not be read';
+    const listing = cloneGit(['worktree', 'list', '--porcelain', '-z']);
+    const checkout = registeredJobWorktrees(clone, () => listing, platform, layouts).get(card);
+    // A checkout attached to another branch is not found by card, so the card's job folders are read too.
+    const folders = [join(clone, '.claude', 'worktrees', `job-${card}`), join(dirname(clone), 'jobs', `${card}`),
+      ...layouts.flatMap((layout) => [join(layout, `job-${card}`), join(layout, `${card}`)])];
+    const records = /** @type {import('./job-cards.mjs').WorktreeRecord[]} */ (parseWorktreeList(listing, platform));
+    if (records.some((worktree) => worktree.branch !== undefined && worktree.branch !== `refs/heads/${branch}`
+      && folders.some((folder) => sameFolder(worktree.path, folder, platform)))) return { unverified: 'its checkout is on another branch' };
+    cause = 'its merged pull requests could not be read';
+    const listed = JSON.parse(gh(['pr', 'list', '--repo', `github.com/${slug}`, '--state', 'merged', '--head', branch, '--json', 'number,headRefOid']));
+    if (listed.length === 0) return { merged: false };
+    const heads = [tip, checkout?.head].filter((head) => head !== undefined);
+    const matches = listed.filter(({ headRefOid }) => heads.every((head) => head === headRefOid));
+    if (matches.length !== 1) {
+      return { unverified: matches.length ? 'more than one merged pull request matches it' : 'no merged pull request matches its branch and checkout' };
+    }
+    cause = 'its pull request could not be confirmed';
+    const pull = exactDeliveryPull(gh, slug, { pr: matches[0].number, head: matches[0].headRefOid, branch, base: 'main' });
+    if (pull.state !== 'MERGED') return { unverified: cause };
+    if (!validMergeTimestamp(pull.mergedAt)) return { unverified: 'its merge time is not a canonical UTC time' };
+    const starts = [record.created_ms, ...(continued === undefined ? [] : [/^\d+$/.test(continued) ? Number(continued) : NaN])];
+    if (!starts.every(positiveNumber)) return { unverified: 'the start of its current run could not be read' };
+    return { merged: Date.parse(pull.mergedAt) > Math.max(...starts) };
+  } catch {
+    return { unverified: cause };
+  }
 }
 
 // Whether a Codex binding matches a job record's card, creation time, parent and run start.
@@ -4685,13 +4740,15 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // only on the verdict `continue` or `stopped`, `hostname` naming this machine, and is refused, naming its verdict, on any other or where a
 // read fails; a card with none needs a startable Ready card or a verified same-parent Codex stale claim. Under `capLock`, with a
 // whole-number cap, it counts running places, this machine's live job terminals running that are not blocked on the owner, and refuses at
-// that many of them; a cap of `off` skips the count. The cap is the one `fleet` gives, or `cap()` for a caller without `fleet`. It verifies the parent is the project's sole running Coordinator on an installed
+// that many of them, first freeing, one at a time until fewer remain, the place of each job merged in its current run (see
+// mergedJob) and naming each whose merge could not be verified; a cap of `off` skips the count. The cap is the one `fleet` gives, or `cap()` for a caller without `fleet`. It verifies the parent is the project's sole running Coordinator on an installed
 // runtime and rereads recorded jobs and registered worktree holders before choosing the runtime. A new job uses the
 // requested runtime, else its named model's runtime, else the live Coordinator's runtime, except that under an Antigravity Coordinator a fresh job runs Claude Code (Codex where Claude Code is not installed) and a Claude job there uses Opus at medium (`jobRuntimeUnder`, `claudeSessionOf`). Existing jobs keep their runtime. A conflicting request refuses
 // before any mutation. Launching Codex requires a preflight and binding reader. An unreadable reply, record, cap or
 // lock refuses, naming its cause. Exit 0 started the session.
-// On `stopped` it continues that live terminal under the same cap check: it removes the `fabraik.stopped` label, then sends
-// `Carry on with card #N.` with no force; a failed label or send prints its cause and exits 1, the label not put back.
+// On `stopped` it continues that live terminal under the same cap check: in one `hc label` call it removes the `fabraik.stopped`
+// label and records the continuation as `fabraik.continued`, then sends `Carry on with card #N.` with no force; a failed label or
+// send prints its cause and exits 1, no label put back.
 // A Codex job not proven to be unpinned first passes the hook preflight and its binding, process and version checks,
 // has that version's store copy repaired, and is told of any drift in the same message.
 // After a restart, Claude resumes the recorded session and removes the old records after the replacement's labels match.
@@ -4843,8 +4900,18 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       if (limit !== 'off') {
         if (!Number.isInteger(limit) || limit < 1) throw new Error(`the cap must be a whole number of at least 1 or "off", not ${JSON.stringify(limit)}`);
         const taken = await placesTaken(hc, now, proveCodexProcess);
+        const unverified = [];
+        for (const job of [...taken]) {
+          if (taken.length < limit) break;
+          const merge = mergedJob(job.record, { root, coordinatorRoot, git, gh: gate.gh, platform });
+          if (merge.merged) taken.splice(taken.indexOf(job), 1);
+          else if (merge.unverified) unverified.push(`Card ${job.name} keeps its place: its merge could not be verified: ${merge.unverified}.`);
+        }
         if (taken.length >= limit) {
-          print(`Card ${card} not started: ${taken.length} of ${limit} running places are taken (cards ${taken.join(', ')}); a job waiting on the owner takes none.`);
+          const ended = gate.ended(print);
+          if (ended !== undefined) return ended;
+          print(`Card ${card} not started: ${taken.length} of ${limit} running places are taken (cards ${taken.map(({ name }) => name).join(', ')}); a job waiting on the owner takes none.`);
+          unverified.forEach((line) => print(line));
           return 1;
         }
       }
@@ -5013,8 +5080,8 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
             return 1;
           }
         }
-        // The label goes first and is not put back: a failed send leaves the job counted again, the safe side.
-        const cleared = await hc(['label', stopped.address, 'fabraik.stopped=']);
+        // The labels go first and are not put back: a failed send leaves the job counted again, the safe side.
+        const cleared = await hc(['label', stopped.address, 'fabraik.stopped=', `fabraik.continued=${now()}`]);
         const sent = cleared.code === 0 ? await hc(['send', stopped.address, `Carry on with card #${card}.${driftNotice ? ` ${driftNotice}` : ''}`]) : cleared;
         if (sent.code !== 0) {
           print(`Card ${card} not continued: hc ${cleared.code === 0 ? 'send' : 'label'} ${stopped.address} failed: ${sent.stderr.trim() || `exit ${sent.code}`}${sent.code === 9 ? ' (blocked)' : ''}.`);

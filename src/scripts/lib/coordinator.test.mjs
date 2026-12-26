@@ -3071,6 +3071,8 @@ test('cap lock: two coordinator starts at a cap of one launch one job and refuse
   second.details.t1 = { ...liveRecord({ foregroundPid: 101 }), address: 't1', cwd: rootB };
   delete second.details.t0;
   second.launch = { code: 0, stdout: JSON.stringify({ address: 't20' }), stderr: '' };
+  // The refused start reads the winner's job for a merge in that job's own clone, which names its origin.
+  for (const root of [rootA, rootB]) pinGit(root, 'remote', 'add', 'origin', 'https://github.com/example/fabraik.git');
 
   // Each contender lists the jobs of both fixtures, waiting up to 1 s for the other to reach its own listing first.
   const listed = [];

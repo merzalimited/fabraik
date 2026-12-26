@@ -1628,6 +1628,8 @@ export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = fa
       log.gh.push('drafts');
       return typeof drafts === 'function' ? drafts(args) : JSON.stringify(drafts);
     }
+    // No job branch has a merged pull request, unless a case answers through mergedPulls.
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('merged') && args.includes('number,headRefOid')) return '[]';
     if (args[0] === 'issue' && args[1] === 'view') {
       log.gh.push('issue');
       if (JSON.stringify(args) !== JSON.stringify(['issue', 'view', args[2], '--repo', `${BOARD_OWNER}/${BOARD_REPOSITORY}`, '--json', 'state'])) {
@@ -1695,7 +1697,7 @@ export const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card
 export const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], origin?: string, repository?: { id: string, nameWithOwner: string }, tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
-export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
+export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin = 'https://github.com/example/fabraik.git', repository, tabNew, onLaunch }) {
   const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
   const fixture = { terminals: /** @type {{ address: string, state?: string, labels?: Record<string, string>, [field: string]: unknown }[]} */ ([]),
     machines: /** @type {{ name: string, state: string }[]} */ ([]),
