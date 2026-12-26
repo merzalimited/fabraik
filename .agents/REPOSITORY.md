@@ -67,10 +67,11 @@ verify the trusted previous release before replacing or removing shared files. C
 
 ## Grounding
 
-Authorities: official Claude Code and Codex documentation for runtime behaviour; GitHub documentation for rulesets,
-Actions and Projects; the vendored upstream source and its licence for vendored skills; the private capture record
-referenced in [the extraction record](../docs/EXTRACTION-RECORD.md) for what the workflow must keep doing;
-`GLOSSARY.md` for terms.
+Authorities: official Claude Code and Codex documentation for runtime behaviour; Herdr's native manuals, read live from
+the installed build with `hc --skill`, `hc schema`, `herdr-app --skill` and `herdr-app commands`, for terminals, agent
+sessions, windows and other machines; GitHub documentation for rulesets, Actions and Projects; the vendored upstream
+source and its licence for vendored skills; the private capture record referenced in
+[the extraction record](../docs/EXTRACTION-RECORD.md) for what the workflow must keep doing; `GLOSSARY.md` for terms.
 
 ## Conventions
 
