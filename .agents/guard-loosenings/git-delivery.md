@@ -271,13 +271,14 @@ PR / Card: #704
 
 `git commit`, `git branch` and `git switch` pass in the root checkout of a repository Fabraik does not manage. A repository
 is managed when it is the hook's own; when it holds `.agents/factory-settings.json` or `.agents/factory-manifest.json` on
-disk, in the index or in `HEAD`; or when a project list of the hook's own names its clone, coordinated or not. The hook's
-own lists are those of its main checkout and of the Home whose `projects/` folder holds that checkout. The guard looks at
-nothing above the target repository, so an unlisted repository with no Fabraik file is unmanaged in a Home's `projects/`
-folder too. The refusal stands, with its cause on stderr, where any of this cannot be read without a fetch, where the
-hook's environment points Git at another repository, and where the hook finds no list of its own. It also stands,
-with its cause, where the repository's own `.agents` is a link or a Windows junction, which the guard does not follow. The
-same holds where the repository's configuration names another folder as its files, and where its branch file is damaged.
+disk, in the index or in `HEAD`; or when a project list of the hook's own names a clone, coordinated or not, that opens
+the same Git directory. The hook's own lists are those of its main checkout and of the Home whose `projects/` folder holds
+that checkout. The guard looks at nothing above the target repository, so an unlisted repository with no Fabraik file is
+unmanaged in a Home's `projects/` folder too. The refusal stands, with its cause on stderr, where any of this cannot be
+read without a fetch, where the hook's environment points Git at another repository, and where the hook finds no list of
+its own. It also stands, with its cause, where the repository's own `.agents` is a link or a Windows junction, which the
+guard does not follow. The same holds where the repository's configuration sets `core.worktree`, as a Git submodule's
+does, and where its branch file is damaged.
 The rules for checkout, merge, cherry-pick, revert, rebase and am are the same in every root checkout. Every other git
 guard refusal, and a home's Codex job's containment in its bound worktree, is unchanged.
 
@@ -309,6 +310,7 @@ Guard test:
 - `ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose branch file is damaged` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another repository's files` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another folder of the same repository` in `scripts/lib/checkout-context.test.mjs`
+- `ANTI-REGRESSION: 704 branch work stays refused in every root checkout that opens the Git directory of a listed project` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved` in `scripts/lib/checkout-context.test.mjs`
 - `short name: 704 branch work stays refused in the root checkout of a project a Home lists by its 8.3 alias` in `scripts/lib/checkout-context.test.mjs`
 - `704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`

@@ -49,11 +49,12 @@ const resolvedIfPresent = (path) => {
 
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
-// it: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed clone that is gone lists nothing.
-// Throws where a read fails, where the files the target's configuration names are not its own checkout, where the target's
-// .agents is a link, which could lead to a network location, and where the hook has no Home of its own, since a clone a
-// Home enrolls carries no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another Home
-// lists reads as unmanaged, wherever it stands.
+// it, recognised by its Git directory: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed
+// clone that is gone lists nothing.
+// Throws where a read fails, where the target's configuration sets core.worktree, where the target's .agents is a link,
+// which could lead to a network location, and where the hook has no Home of its own, since a clone a Home enrolls carries
+// no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another Home lists reads as
+// unmanaged, wherever it stands.
 function isManaged(dir, operatingRoot) {
   // Each of these makes the command act on another repository, or on its refs or files.
   const redirected = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_REFERENCE_BACKEND'].find((name) => process.env[name] !== undefined);
@@ -65,10 +66,9 @@ function isManaged(dir, operatingRoot) {
   const ownCommonDir = commonDir(operatingRoot);
   const targetCommonDir = commonDir(dir);
   if (sameDirectory(targetCommonDir, ownCommonDir)) return true;
+  // The setting can name any folder, and the reads below would judge that one.
+  if (/^core\.worktree$/m.test(read(dir, 'config', '--list', '--name-only'))) throw new Error('its configuration sets core.worktree, so its files may be in another folder');
   const top = read(dir, 'rev-parse', '--show-toplevel');
-  // `core.worktree` in a repository's own configuration can name another folder, a linked worktree or subfolder of the same
-  // repository included, which the reads below would judge.
-  if (!sameDirectory(read(top, 'rev-parse', '--resolve-git-dir', join(top, '.git')), targetCommonDir)) throw new Error(`${top}, which its configuration names as its files, is not its own checkout`);
   const agents = join(top, '.agents');
   if (lstatSync(agents, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${agents} is a link, which the guard does not follow`);
   if (FABRAIK_MARKERS.some((path) => present(join(top, path)))) return true;
@@ -95,9 +95,11 @@ function isManaged(dir, operatingRoot) {
   const ownHomes = basename(dirname(ownRoot)) === 'projects' ? [ownRoot, dirname(dirname(ownRoot))] : [ownRoot];
   const lists = ownHomes.map((home) => listedProjects(home)).filter((list) => list !== null);
   if (lists.length === 0) throw new Error(`${ownRoot} is no Home and is in no Home's projects folder, so no project list says whether a Home enrolls it`);
+  // Another folder can open the same Git directory, so the folder's path alone does not tell; a listed folder that holds
+  // no `.git` is no clone.
   return lists.flat().some((entry) => {
     const clone = resolvedIfPresent(entry.path);
-    return clone !== null && sameDirectory(clone, top);
+    return clone !== null && present(join(clone, '.git')) && sameDirectory(commonDir(clone), targetCommonDir);
   });
 }
 
