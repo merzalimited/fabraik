@@ -932,6 +932,8 @@ export async function sweepJobs(seams, selection) {
       }
     };
     if (selection && selection.root !== initial.main) return failure('the selected integration root changed before the sweep');
+    // Set once the outer folders are reported, so a repository check that fails after them does not report them again.
+    let outersSwept = false;
     await repositoryCleanup(seams, initial.main, async (operating, scope) => {
       const inventory = scope ? readJobInventory(operating) : initial;
       if ('failure' in inventory) throw new Error(inventory.failure);
@@ -967,6 +969,7 @@ export async function sweepJobs(seams, selection) {
         sweepOuterFolders(inventory.records, operating, tally, outer, {
           sharedHold: () => failedCheck(shared.verify)?.reason ?? null, foldersHold: () => failedCheck(shared.verifyFolders)?.reason ?? null,
         });
+        outersSwept = true;
       }
       await untilReplaced(shared.verify);
     }, (held) => {
@@ -975,7 +978,7 @@ export async function sweepJobs(seams, selection) {
       for (const line of temporary.held) holdTemporary(tally, line);
       holdUnreported(initial, temporary, held);
       const reason = () => held.reason;
-      if (!wake) sweepOuterFolders(initial.records, seams, tally, { ...outer, unknown: held.reason }, { sharedHold: reason, foldersHold: reason });
+      if (!wake && !outersSwept) sweepOuterFolders(initial.records, seams, tally, { ...outer, unknown: held.reason }, { sharedHold: reason, foldersHold: reason });
     }, wake);
   }
   const summary = summaryLines(tally.classes, tally.outer, tally.left, tally.unswept, tally.unresolved, tally.held.size, tally.nativeHolds);
