@@ -247,10 +247,13 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose br
   commit(carrier);
   git(carrier, 'rm', '-q', '--cached', marker);
   rmSync(join(carrier, marker));
+  const commands = ['git commit -m x', 'git switch --orphan topic'];
   for (const [damage, content] of [['an empty branch file', ''], ['a branch file holding no object id', 'garbage\n']]) {
     writeFileSync(join(carrier, '.git', 'refs', 'heads', 'main'), content);
-    refuses(home, carrier, damage, ['git commit -m x', 'git switch --orphan topic']);
+    refuses(home, carrier, damage, commands);
   }
+  put(carrier, '.git/HEAD', 'ref: refs/heads/main/topic\n');
+  refuses(home, carrier, 'a HEAD naming a branch below another branch file', commands);
 });
 
 test("ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another repository's files", (t) => {
