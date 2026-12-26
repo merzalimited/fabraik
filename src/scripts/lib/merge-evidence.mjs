@@ -1293,6 +1293,88 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
   return assessReviewBody(body, screenshots, source).reasons;
 }
 
+// A line that opens or begins a review findings record, however damaged.
+const RECORD_CLAIM = /^\s*(?:`{3,}[^`]*fabraik-review-findings[^`]*$|~{3,}.*fabraik-review-findings|\{"format":1,"findings":)/;
+const RECORD_PLACE = ['<details>', '', '<summary>Review findings</summary>', ''];
+const DISPOSITIONS = ['fixed', 'dismissed', 'deferred'];
+const holdsOnly = (value, keys) => typeof value === 'object' && value !== null && !Array.isArray(value)
+  && Object.keys(value).sort().join() === [...keys].sort().join();
+
+// The findings of a record's JSON text, or a throw saying why it is not one. Every key is closed and ids rise.
+export function parseReviewFindings(text) {
+  let record;
+  try {
+    record = JSON.parse(text);
+  } catch {
+    throw new Error('it is not valid JSON');
+  }
+  if (!holdsOnly(record, ['format', 'findings']) || record.format !== 1 || !Array.isArray(record.findings)) {
+    throw new Error('it must hold only "format":1 and a "findings" list');
+  }
+  let last = 0;
+  return record.findings.map((entry, at) => {
+    const refuse = (why) => new Error(`finding ${at + 1} ${why}`);
+    const deferred = entry?.disposition === 'deferred';
+    if (!holdsOnly(entry, deferred ? ['id', 'disposition', 'followUp'] : ['id', 'disposition'])) {
+      throw refuse('must hold only id, disposition and, only where deferred, followUp');
+    }
+    const { id, disposition, followUp } = entry;
+    if (!DISPOSITIONS.includes(disposition)) throw refuse('has a disposition other than fixed, dismissed or deferred');
+    const number = typeof id === 'string' && /^F[1-9]\d{0,5}$/.test(id) ? Number(id.slice(1)) : 0;
+    if (number <= last) throw refuse('needs an id F<number> above the one before it');
+    last = number;
+    if (deferred && !(Number.isSafeInteger(followUp) && followUp > 0)) throw refuse('needs its follow-up card number');
+    return deferred ? { id, disposition, followUp } : { id, disposition };
+  });
+}
+
+export const renderReviewRecord = (findings) =>
+  ['```json fabraik-review-findings', JSON.stringify({ format: 1, findings }), '```'].join('\n');
+
+// The raised, fixed, dismissed and deferred counts of the findings.
+export const dispositionCounts = (findings) =>
+  [findings.length, ...DISPOSITIONS.map((name) => findings.filter(({ disposition }) => disposition === name).length)];
+
+// The write-up's review findings record, or null where no line claims to be one; it throws, naming the write-up as
+// `source`, unless the one record is whole, canonical, in its place and counted by the one visible Review: line.
+function reviewRecord(body, source) {
+  const claims = body.split(LINE_BREAK).filter((line) => RECORD_CLAIM.test(line)).length;
+  if (claims === 0) return null;
+  const refuse = (why) => new Error(`${source} has a damaged review findings record: ${why}. Render it again with node scripts/job-evidence.mjs and copy the whole block`);
+  const raw = body.split(/\r?\n/);
+  const at = raw.findIndex((line) => RECORD_CLAIM.test(line));
+  const masked = maskedComments(body).split(/\r?\n/);
+  const plain = unfencedIndices(masked);
+  const heading = plain.findLast((line) => line < at && masked[line].startsWith('## '));
+  if (claims !== 2 || !RECORD_CLAIM.test(raw[at + 1] ?? '') || heading === undefined
+    || raw.indexOf('## Review') !== heading || raw.lastIndexOf('## Review') !== heading
+    || !RECORD_PLACE.every((line, index) => masked[at - 4 + index] === line && plain.includes(at - 4 + index))) {
+    throw refuse('it must stand once, whole, directly under the Review findings summary');
+  }
+  let findings;
+  try {
+    findings = parseReviewFindings(raw[at + 1]);
+  } catch (error) {
+    throw refuse(/** @type {Error} */ (error).message);
+  }
+  const block = renderReviewRecord(findings);
+  if (masked.slice(at, at + 3).join('\n') !== block) throw refuse('it is not in the form the renderer writes');
+  const text = readable(body);
+  const section = sectionLines(text, 'Review', source) ?? [];
+  const { stray, depth } = detailsBalance(section.join('\n'));
+  if (stray > 0 || depth > 0) throw refuse('its Review section must close every <details> block it opens');
+  const labels = text.split(LINE_BREAK).filter((line) => LABEL_START.exec(line)?.[1] === 'Review');
+  const { reviewLine, fields } = reviewFields(section);
+  if (labels.length !== 1 || section.find((line) => line.trim() !== '') !== reviewLine || !detailsBalancedBefore(text, 'Review')) {
+    throw refuse('the body needs one visible Review: line, first in its Review section');
+  }
+  if (fields?.slice(3, 7).join() !== dispositionCounts(findings).join()) throw refuse('its entries do not match the counts of the Review: line');
+  return block;
+}
+
+const recordMismatch = (saved, published) =>
+  `${saved} and ${published} carry different review findings records: publish the saved write-up again`;
+
 /** @typedef {{ greptile: boolean, head?: string }} SignOffFallback */
 
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
@@ -1307,6 +1389,7 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
   const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
   if (hasUnclosedHtmlComment(body)) throw new Error(`${source} has an unclosed HTML comment`);
+  const recordBlock = reviewRecord(body, source);
   const text = readable(body);
   const failed = lineValues(text, 'Failed', source);
   const untested = lineValues(text, 'Untested', source);
@@ -1343,7 +1426,7 @@ export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, opt
   if (/^Review: tier=sign-off /m.test(text)) held.add('sign-off');
   if (undo.some((value) => value.startsWith('hard'))) held.add('hard-to-undo');
   return { reasons: WAIT_REASONS.filter((reason) => held.has(reason)), settled, reviewLine, fallback, greptileSkip, onScreen, reviewed, postReady,
-    acceptedSignOffFallback, unprovenSignOffFallback: historical && acceptedSignOffFallback === true };
+    acceptedSignOffFallback, unprovenSignOffFallback: historical && acceptedSignOffFallback === true, recordBlock };
 }
 
 // The screenshot files among `names`, in numeric order.
@@ -1424,7 +1507,8 @@ export function savedIdentity(card, cwd, head, git) {
 // A declared post-Ready check holds the bare path, permits Ready on a current pending or passing record, and
 // permits merge only after the current passing record matches a verified pull request snapshot.
 // Given `pull`, { number, headRefOid }, its head must be HEAD and reasons in the published body hold too, since the
-// owner and the review read that body. Fallback declarations must match. The sign-off fallback Review line must
+// owner and the review read that body. Both copies must carry the same review findings record or neither one, or it
+// throws. Fallback declarations must match. The sign-off fallback Review line must
 // also match for Antigravity or with Greptile off. Work on screen, declared by either copy, waits under screenshot while an image
 // `screenshot-<k> <hash>` of the folder is missing from that body, as unattachedAlt reads it. The work is on screen
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
@@ -1435,7 +1519,8 @@ export function savedIdentity(card, cwd, head, git) {
 // assessed is judged with it; a
 // settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
 // throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
-// published body the assessor cannot read, a settings change it cannot judge, or an approval reply it cannot trust.
+// published body the assessor cannot read, a damaged review findings record included, a settings change it cannot judge,
+// or an approval reply it cannot trust.
 /** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean, herdr?: boolean }} WaitEvidenceOptions */
 
 /** @type {(card, cwd, runners: { git, exec? }, pull, options: WaitEvidenceOptions) =>
@@ -1469,6 +1554,7 @@ function pullReviewHolds(saved, { body: published, bytes }, number, assessment, 
   const { reasons, screenshots } = saved;
   const source = `the published body of pull request #${number}`;
   const publishedReview = assessReviewBody(published, screenshots, source, assessment);
+  if (saved.recordBlock !== publishedReview.recordBlock) throw new Error(recordMismatch(SAVED_WRITE_UP, source));
   // Ordinary delivery checks encoding for this exception; pinned delivery checks every body before head validation.
   if (publishedReview.acceptedSignOffFallback) {
     if (bytes !== undefined) decodeReviewText(bytes, source);
@@ -1517,7 +1603,7 @@ function postReadyPull(card, number, head, { git, exec }) {
 
 // The bytes of `file`, refused unless it is a regular file with one link, opened without following a link, no larger
 // than MAX_OUTPUT_BYTES and unchanged while it is read; a throw names the file and why.
-function boundedBytes(file) {
+export function boundedBytes(file) {
   const descriptor = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const entry = fstatSync(descriptor);
@@ -1721,13 +1807,15 @@ const reviewTextOutsideBlock = (text, source) => {
  *
  * At `ready` and `merge` it runs a Herdr job's publication checks in order and returns the first finding alone, its
  * detail the guard's refusal: both bodies name `head` as their reviewed commit, the published body carries a run-log
- * receipt and, at `merge`, the deferral, label-line, Review block, testing-gaps approval and run-before-merge checks.
+ * receipt, both carry the same review findings record or neither carries one, a damaged record throwing, and, at
+ * `merge`, the deferral, label-line, Review block, testing-gaps approval and run-before-merge checks.
  * `approval` and `staleApproval` are the caller's thunks giving the owner's approval for the head (deferralApprovalFor)
  * and the approval status at the head (readDeferralApproval), each called only where the check reaches it, so a refusal
  * before it reads no status.
  *
  * At `approval` it returns every finding, saved body before published within each check: reviewed-commit, receipt,
- * review-unreadable (the first throw of the assessor, then the review fingerprint), label-line, review-unsettled,
+ * review-unreadable (the first throw of the assessor, a damaged review findings record's included, then the review
+ * fingerprint), label-line, review-unsettled,
  * review-layout (text outside the collapsed block, then a stray closing details tag, then a details block left open),
  * disclosure, body-drift, run-before-merge (the sentinel without a matching pending record, then a record that has not
  * passed without the sentinel, then records the two bodies carry differently where neither reads the sentinel) and
@@ -1876,6 +1964,9 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
     ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), head);
   if (lapse) return finding('reviewed-commit', lapse);
   if (!hasPublishedReceipt(published)) return finding('receipt', `publishes nothing: ${publishedSource} carries no run-log receipt`);
+  if (reviewRecord(saved, savedSource) !== reviewRecord(publishedText, publishedSource)) {
+    return finding('review-record', `publishes nothing: ${recordMismatch(savedSource, publishedSource)}`);
+  }
   if (stage !== 'merge') return undefined;
   // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
   // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
