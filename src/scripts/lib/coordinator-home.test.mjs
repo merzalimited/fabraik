@@ -1458,11 +1458,14 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
 
 // Card 21 of the project second holds the only place while card 5 of enrolled starts, its pull request merged at `head`, the
 // commit of its branch and of its checkout, detached in the home's folder for second. `start` runs that start with GitHub
-// giving the origin URL of second's clone as the repository `identity`, second's own unless given.
+// giving the origin URL of second's clone as the repository `identity`, second's own unless given. Its origin reads as GitHub's
+// address, not a local folder, so the rewrite enrolledRepository adds is removed.
 function secondProjectMerge(t) {
   const enrolled = enrolledRepository(t, 'enrolled');
   const second = join(dirname(enrolled), 'second');
-  renameSync(enrolledRepository(t, 'second'), second);
+  const cloned = enrolledRepository(t, 'second');
+  renameSync(cloned, second);
+  pinGit(second, 'config', '--unset', `url.${dirname(dirname(dirname(cloned)))}.insteadOf`);
   const home = enrolledHome([enrolled, second]);
   const head = pinGit(second, 'rev-parse', 'refs/heads/main');
   pinGit(second, 'branch', 'job/21', head);
