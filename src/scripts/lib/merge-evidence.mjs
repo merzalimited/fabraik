@@ -1293,8 +1293,9 @@ export function waitReasons(body, screenshots, source = SAVED_WRITE_UP) {
   return assessReviewBody(body, screenshots, source).reasons;
 }
 
-// A line that opens or begins a review findings record, however damaged.
-const RECORD_CLAIM = /^\s*(?:`{3,}[^`]*fabraik-review-findings[^`]*$|~{3,}.*fabraik-review-findings|\{"format":1,"findings":)/;
+// A line that opens or begins a review findings record, however damaged. Each branch scans the line once, so a long
+// malformed one cannot stall the guard: the lookahead refuses a stray backtick before the label is sought.
+const RECORD_CLAIM = /^\s*(?:`{3,}(?=[^`]*$)[^`]*fabraik-review-findings|~{3}.*fabraik-review-findings|\{"format":1,"findings":)/;
 const RECORD_PLACE = ['<details>', '', '<summary>Review findings</summary>', ''];
 const DISPOSITIONS = ['fixed', 'dismissed', 'deferred'];
 const holdsOnly = (value, keys) => typeof value === 'object' && value !== null && !Array.isArray(value)
