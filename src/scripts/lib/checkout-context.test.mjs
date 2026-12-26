@@ -262,7 +262,7 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose br
 });
 
 test("ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another repository's files", (t) => {
-  quiet(t);
+  const mock = quiet(t);
   const scratch = scratchFolder(t);
   const home = init(join(scratch, 'home'));
   put(home, HOME_LIST, listing());
@@ -275,6 +275,7 @@ test("ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose ow
   refuses(home, carrier, 'as it stands', COMMIT);
   git(carrier, 'config', 'core.worktree', other);
   refuses(home, carrier, "naming another repository's files", COMMIT);
+  assert.match(mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /cannot tell whether Fabraik manages .*carrier.*core\.worktree/);
 });
 
 test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose own configuration names another folder of the same repository', (t) => {
@@ -298,20 +299,6 @@ test('ANTI-REGRESSION: 704 branch work stays refused in a root checkout whose ow
   }
 });
 
-test('ANTI-REGRESSION: 704 branch work stays refused in every root checkout that opens the Git directory of a listed project', (t) => {
-  quiet(t);
-  const scratch = scratchFolder(t);
-  const home = init(join(scratch, 'home'));
-  const listed = initApart(join(scratch, 'listed'));
-  put(home, HOME_LIST, listing(['listed', listed]));
-  const copy = join(scratch, 'copy');
-  cpSync(listed, copy, { recursive: true });
-  refuses(home, listed, 'as it stands', COMMIT);
-  refuses(home, copy, 'a copy of its folder', COMMIT);
-  git(listed, 'config', 'core.worktree', copy);
-  refuses(home, listed, 'naming a copy of its folder', COMMIT);
-});
-
 test('ANTI-REGRESSION: 704 branch work stays refused, with its cause, while the path of a listed project cannot be resolved', (t) => {
   const mock = quiet(t);
   const scratch = scratchFolder(t);
@@ -330,8 +317,7 @@ test('704 a listed clone that is gone keeps no other repository refused', (t) =>
   const home = init(join(scratch, 'home'));
   mkdirSync(join(home, 'projects'));
   symlinkSync(join(scratch, 'gone'), join(home, 'projects', 'moved'), 'junction');
-  mkdirSync(join(scratch, 'emptied'));
-  put(home, HOME_LIST, listing(['moved', 'projects/moved', true], ['emptied', join(scratch, 'emptied')]));
+  put(home, HOME_LIST, listing(['moved', 'projects/moved', true]));
   const vault = init(join(scratch, 'vault'));
   assert.equal(judged(home, vault, 'git commit -m x'), '');
 });

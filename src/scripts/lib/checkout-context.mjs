@@ -39,12 +39,12 @@ const sameDirectory = (path, other) => sameFolder(longRealpath(path), longRealpa
 
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
-// it, recognised by its Git directory: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed
+// it, recognised by its folder: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed
 // clone that is gone lists nothing.
 // Throws where a read fails, where the target's configuration sets core.worktree, where the target's .agents is a link,
 // which could lead to a network location, and where the hook has no Home of its own, since a clone a Home enrolls carries
 // no Fabraik file. Known limit: nothing above the target is looked at, so a clone only another Home lists reads as
-// unmanaged, wherever it stands.
+// unmanaged, wherever it stands, as does another folder opening a listed project's Git directory.
 function isManaged(dir, operatingRoot) {
   // Each of these makes the command act on another repository, or on its refs or files.
   const redirected = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_REFERENCE_BACKEND'].find((name) => process.env[name] !== undefined);
@@ -85,9 +85,8 @@ function isManaged(dir, operatingRoot) {
   const ownHomes = basename(dirname(ownRoot)) === 'projects' ? [ownRoot, dirname(dirname(ownRoot))] : [ownRoot];
   const lists = ownHomes.map((home) => listedProjects(home)).filter((list) => list !== null);
   if (lists.length === 0) throw new Error(`${ownRoot} is no Home and is in no Home's projects folder, so no project list says whether a Home enrolls it`);
-  // Another folder can open the same Git directory, so the folder's path alone does not tell; a listed folder that holds
-  // no `.git` is no clone.
-  return lists.flat().some(({ path }) => present(join(path, '.git')) && sameDirectory(commonDir(path), targetCommonDir));
+  // `.git` is looked for because a listed folder that is gone, a link to a missing one included, cannot be compared.
+  return lists.flat().some(({ path }) => present(join(path, '.git')) && sameDirectory(path, top));
 }
 
 // Returns { checkout } for blockReason, carrying the platform whose path rules the walk resolves
