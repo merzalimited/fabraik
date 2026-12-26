@@ -1014,15 +1014,21 @@ test("a menu item carries its ask's repository, or why that was not read, and wh
 });
 
 // A deliver ask records the version its job asked about, the head and the identity of its saved write-up, or why the job
-// could not read it. A menu item carries each as its ask holds it, for the panel to match against the merge it shows.
+// could not read it. A menu item carries each as its ask holds it, for the panel to match against the merge it shows. A
+// cause that is not text is carried as a malformed version, whatever version stands beside it.
 test('a deliver menu item carries the version its ask records, or why the job could not read it', async (t) => {
   const repository = temporaryFolder(t, 'herdr-queue-repo-');
   const { home, cache } = releasedHome(t, [repository]);
   const VERSION = { head: '1'.repeat(40), identity: ['2'.repeat(40), '3'.repeat(40)].join(',') };
   const UNREAD = 'fatal: ambiguous argument HEAD';
+  const MALFORMED = 'its recorded version is malformed';
   const asks = {
     1: { fields: { version: VERSION }, expect: { version: VERSION } },
     2: { fields: { versionUnread: UNREAD }, expect: { versionUnread: UNREAD } },
+    // new behaviour (card #616, repair 1)
+    3: { fields: { versionUnread: null }, expect: { versionUnread: MALFORMED } },
+    4: { fields: { versionUnread: 7 }, expect: { versionUnread: MALFORMED } },
+    5: { fields: { version: VERSION, versionUnread: null }, expect: { versionUnread: MALFORMED } },
   };
   for (const [n, { fields }] of Object.entries(asks)) writeAsk(home, `t${n}`, Number(n), { fields: { questions: [DELIVER_QUESTION], ...fields } });
 
