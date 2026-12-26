@@ -74,7 +74,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, ownReviewApproval, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, unverifiedApproval, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -1446,7 +1446,7 @@ const PULLS_QUERY = `query($owner: String!, $name: String!, $oid: GitObjectID!) 
       ... on Commit {
         associatedPullRequests(first: 10) {
           nodes {
-            number title url body bodyHTML createdAt mergedAt merged baseRefName mergeCommit { oid }
+            number title url body bodyHTML createdAt mergedAt merged baseRefName headRefOid mergeCommit { oid }
             closingIssuesReferences(first: 2) { nodes { number } }
           }
         }
@@ -1607,7 +1607,9 @@ function labelsAtMerge(number, names, merged, { executor, repository }) {
 // at the card's newest `Claim:` comment made no later than the merge, since a card's work starts at its claim, which can
 // come before the pull request opens, and its earlier pull requests' records come before that claim; where there is no
 // such comment it opens with the pull request. The judgement reads the card's labels as they stood at the merge, as the
-// deliver step did.
+// deliver step did. The owner's approval status is read only where it could lift a held `check`: the merge is then
+// `unread`, with the cause, unless GitHub shows that no approval could have covered it or another hold stands on every
+// route, and an approval found is never reported as given.
 function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled }) {
   if (read.issue === undefined) return { outcome: 'unread', cause: read.cause, ...(read.lasting && { lasting: true }) };
   const merged = Date.parse(pull.mergedAt);
@@ -1625,12 +1627,19 @@ function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, reposito
     const { waitForOwner: level, greptile } = settings;
     const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
     const autoReviewFallback = authorizedAutoReviewFallback(settings);
-    const { reasons, unprovenSignOffFallback } = assessReviewBody(pull.body, alts, `pull request #${pull.number}`, { signOffFallback: { greptile }, claudeReviewFallback, autoReviewFallback });
+    const source = `pull request #${pull.number}`;
+    const assess = (deferralApproval) => assessReviewBody(pull.body, alts, source, { signOffFallback: { greptile }, claudeReviewFallback, autoReviewFallback, deferralApproval });
+    const unapproved = assess();
+    const own = unapproved.reasons.includes('check') ? ownReviewApproval(pull.body, source) : null;
+    const lifted = own === null ? unapproved : assess(own);
+    const unverified = own === null || lifted.reasons.includes('check') ? undefined : unverifiedApproval(pull, own, { exec: executor, repository });
+    const { reasons, unprovenSignOffFallback } = unverified === undefined ? unapproved : lifted;
     const atMerge = labelsAtMerge(read.card.number, labelNames(read.card.number, read.issue), merged, { executor, repository });
     const marked = showFirstAmong(read.card.number, atMerge);
     const holds = withHolds(reasons, { level, onScreen: !noScreen, marked });
     const { free, dependent } = splitByRoute(holds);
     if (free.length > 0) return { outcome: 'disagrees', level, holds };
+    if (unverified !== undefined) return { outcome: 'unread', ...unverified };
     if (unprovenSignOffFallback) {
       return { outcome: 'unread', lasting: true, cause: 'the saved sign-off fallback and the reviewed pull request head at delivery cannot be verified from this merge report' };
     }
@@ -1750,7 +1759,10 @@ async function screenshotOf(alt, src, fetch) {
  * `testReceipts` gives it. Writes nothing. Reads the pull request through GitHub GraphQL in the board
  * repository, or `repositoryName` where a Home gives an enrolled project's, with `executor`, its card through readCard, the settings file at the merge's
  * first parent through `run(args)` (git) and the card's label history through `executor` only where no waiting record
- * answers, and each screenshot through `fetch`. A pull request read that fails rejects with its cause; every other part
+ * answers, the owner's approval status through `executor` only where it could lift a held `check`, and each screenshot
+ * through `fetch`. A merge whose `check` such an approval could lift is `unread`, with the cause, unless GitHub shows
+ * that none could have covered it or another hold stands on every route; an approval found is never reported as given.
+ * A pull request read that fails rejects with its cause; every other part
  * it cannot read names its cause in place. No output holds a screenshot's signed address.
  */
 export async function report({ sha, executor, run, fetch, repositoryName }) {

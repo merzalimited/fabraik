@@ -661,6 +661,8 @@ export const balancedDeferred = (body, source) => {
 export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
 const DEFERRAL_DESCRIPTION = /^Owner (?:approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
+const isStatus = (status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state);
+const ofContext = (statuses, context) => statuses.filter((status) => status.context.toLowerCase() === context);
 
 const DISCLOSED_LINE = /^(Failed|Untested):[ \t]*(.*?)[ \t]*$/;
 // The label and value of each line among `lines` that discloses a Failed or Untested result: `none`, with an optional
@@ -716,10 +718,22 @@ export const reviewFingerprint = (body, source) => {
   return createHash('sha256').update(`${[...disclosedLines(body, source), ...lines.slice(start, end)].join('\n')}\n`).digest('hex');
 };
 
+// An approval that no later read makes usable: a trusted reply's successful entry is malformed, or, for a merged pull
+// request, an entry was not recorded before the merge, a head's status history is longer than one read or an earlier head
+// that could have held one cannot be read. It approves nothing and refuses nothing.
+class UnusableApproval extends Error {}
+
+// `text`'s time in milliseconds, or NaN unless it is exactly a whole UTC second, as GitHub writes one, on a real date.
+const utcSecond = (text) => {
+  const time = isText(text) && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(text) ? Date.parse(text) : NaN;
+  return Number.isFinite(time) && new Date(time).toISOString() === text.replace('Z', '.000Z') ? time : NaN;
+};
+
 // The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
 // `target_url` (null where it has none), as { fields, url }, or null where no status has that context or its latest state
 // is not success. It throws a one-line reason for a reply it cannot trust, a URL that is neither absent nor text or a
-// description that does not match, so an unreadable approval never reads as given or as absent.
+// description that does not match, so an unreadable approval never reads as given or as absent. The throw for a
+// malformed description or URL is an UnusableApproval.
 function readApproval(head, context, description, { exec, repository }) {
   const unreadable = `the commit status of ${head} is unreadable`;
   let reply;
@@ -730,17 +744,21 @@ function readApproval(head, context, description, { exec, repository }) {
   }
   const statuses = reply?.statuses;
   if (reply?.sha !== head || !Number.isInteger(reply.total_count) || reply.total_count < 0 || reply.total_count > 100
-    || !Array.isArray(statuses) || statuses.length !== reply.total_count
-    || !statuses.every((status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state))) {
+    || !Array.isArray(statuses) || statuses.length !== reply.total_count || !statuses.every(isStatus)) {
     throw new Error(unreadable);
   }
-  const entries = statuses.filter((status) => status.context.toLowerCase() === context);
+  const entries = ofContext(statuses, context);
   if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${context} entry`);
-  if (entries[0]?.state !== 'success') return null;
-  const fields = isText(entries[0].description) ? description.exec(entries[0].description) : null;
-  if (!fields) throw new Error(`the ${context} status of ${head} has a malformed description`);
-  const url = entries[0].target_url ?? null;
-  if (url !== null && !isText(url)) throw new Error(`the ${context} status of ${head} has a malformed URL`);
+  return statusApproval(entries[0], { head, context, description });
+}
+
+// What one status entry of `context` at `head` records, or undefined for no entry, as readApproval answers it.
+function statusApproval(entry, { head, context, description }) {
+  if (entry?.state !== 'success') return null;
+  const fields = isText(entry.description) ? description.exec(entry.description) : null;
+  if (!fields) throw new UnusableApproval(`the ${context} status of ${head} has a malformed description`);
+  const url = entry.target_url ?? null;
+  if (url !== null && !isText(url)) throw new UnusableApproval(`the ${context} status of ${head} has a malformed URL`);
   return { fields, url };
 }
 
@@ -749,16 +767,35 @@ function readApproval(head, context, description, { exec, repository }) {
 // count 0n, and one naming no pull request throws as malformed, since only the older approval of a count names none.
 /** @returns {{ count: bigint, fingerprint: string, pull: string | null } | null} */
 export function readDeferralApproval(head, runners) {
-  const approval = readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners);
+  return deferralOf(head, readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners));
+}
+
+/** @returns {ReturnType<typeof readDeferralApproval>} */
+function deferralOf(head, approval) {
   if (!approval) return null;
   const count = BigInt(approval.fields[1] ?? approval.fields[2] ?? 0);
-  if (count === 0n && approval.url === null) throw new Error(`the ${DEFERRAL_CONTEXT} status of ${head} is malformed: its approval of testing gaps names no pull request`);
+  if (count === 0n && approval.url === null) throw new UnusableApproval(`the ${DEFERRAL_CONTEXT} status of ${head} is malformed: its approval of testing gaps names no pull request`);
   return { count, fingerprint: approval.fields[3], pull: approval.url };
 }
 
 // A pull request's URL, as the owner's approval records it.
 export const PULL_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/;
+// readDeferralApproval's approval, where a URL that is not a pull request's is malformed too. The commands that ask for
+// and write an approval read such a URL as naming another pull request, so that a new approval can replace it.
+function readNamedApproval(head, runners) {
+  return namedApproval(head, readDeferralApproval(head, runners));
+}
+
+/** @param {ReturnType<typeof readDeferralApproval>} approval */
+function namedApproval(head, approval) {
+  if (approval !== null && approval.pull !== null && !PULL_URL.test(approval.pull)) {
+    throw new UnusableApproval(`the ${DEFERRAL_CONTEXT} status of ${head} has a malformed URL`);
+  }
+  return approval;
+}
 const CHECK_STATES = ['EXPECTED', 'ERROR', 'FAILURE', 'PENDING', 'SUCCESS'];
+// The force pushes both queries below read, each with the deferral approval's state and URL of the head it replaced.
+const FORCE_PUSH_NODES = `nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid status { context(name: "${DEFERRAL_CONTEXT}") { state targetUrl } } } } }`;
 // The open pull requests of one branch and each one's newest 100 force pushes, oldest first, with the deferral approval's
 // state and URL of the head each replaced.
 const DEFERRAL_CARRY_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
@@ -768,20 +805,36 @@ const DEFERRAL_CARRY_QUERY = `query($owner: String!, $name: String!, $branch: St
       nodes {
         number url baseRefName headRefOid isCrossRepository
         timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
-          nodes { ... on HeadRefForcePushedEvent { beforeCommit { oid status { context(name: "${DEFERRAL_CONTEXT}") { state targetUrl } } } } }
+          ${FORCE_PUSH_NODES}
         }
       }
     }
   }
 }`;
+// The newest 100 force pushes of one pull request, merged or not, as DEFERRAL_CARRY_QUERY reads them, and whether GitHub
+// holds earlier ones.
+const MERGED_PUSHES_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    id
+    pullRequest(number: $number) {
+      timelineItems(last: 100, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {
+        pageInfo { hasPreviousPage }
+        ${FORCE_PUSH_NODES}
+      }
+    }
+  }
+}`;
+
+// Whether `event` is a force push naming its earlier head: null, or a commit.
+const namesEarlierHead = (event) => isObject(event) && event.beforeCommit !== undefined
+  && (event.beforeCommit === null || (isText(event.beforeCommit.oid) && COMMIT.test(event.beforeCommit.oid)));
 
 // Whether `event` is a force push as DEFERRAL_CARRY_QUERY reads it: its earlier head null, or a commit with no status, no
 // deferral status or one in a known state whose URL is null or a pull request's.
 const isForcePush = (event) => {
-  if (!isObject(event) || event.beforeCommit === undefined) return false;
+  if (!namesEarlierHead(event)) return false;
   if (event.beforeCommit === null) return true;
-  const { oid, status } = event.beforeCommit;
-  if (!isText(oid) || !COMMIT.test(oid)) return false;
+  const { status } = event.beforeCommit;
   const context = status?.context;
   return status === null || context === null || (isObject(context) && CHECK_STATES.includes(context.state)
     && (context.targetUrl === null || (isText(context.targetUrl) && PULL_URL.test(context.targetUrl))));
@@ -801,18 +854,16 @@ function mergeBases(git, commit) {
 const rawChange = (git, base, commit) => git(['--no-replace-objects', '-c', 'core.quotePath=true', 'diff-tree', '-r', '--raw', '--no-abbrev',
   '--no-renames', '--ignore-submodules=none', base, commit]);
 
-// The owner's approval of deferred findings for the head `head` of card `card`'s one open pull request, as { count,
-// fingerprint }, or null. An older approval at `head` that names no pull request counts, as it always did. Otherwise the
-// pull request is read once from GitHub, with the earlier heads of its force pushes and their approval; an approval at
-// `head` counts where it names this pull request, and else the newest earlier head with an approval of a count naming it
-// counts where git shows the identical change at both heads, each against its one merge base with fetched main; an
-// approval of testing gaps never carries from an earlier head. `number` is the
-// pinned pull request's, undefined where the caller has none. It throws one line for a reply it cannot trust, a pull
-// request that is not exactly one on main at `head` with that number, or an approved commit that is not local.
-/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: { id: string, nameWithOwner: string } }} runners @returns {{ count: bigint, fingerprint: string } | null} */
-function deferralApprovalFor(head, card, number, { git, exec, repository }) {
-  const atHead = readDeferralApproval(head, { exec, repository });
-  if (atHead?.pull === null) return { count: atHead.count, fingerprint: atHead.fingerprint };
+// The approval of deferred findings the one open pull request of card `card` holds for its head `head`, given `atHead`,
+// the usable approval at `head` naming a pull request, or null where `head` has no usable one. The pull request is read once from
+// GitHub, with the earlier heads of its force pushes and their approval; `atHead` counts where it names this pull request,
+// and with none the newest earlier head with an approval of a count naming it counts where git shows the identical change
+// at both heads, each against its one merge base with fetched main; an approval of testing gaps never carries from an
+// earlier head. `number` is the pinned pull request's, undefined where the caller has none. It throws one line for a reply
+// it cannot trust, a pull request that is not exactly one on main at `head` with that number, or an approved commit that is
+// not local.
+/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {ReturnType<typeof readDeferralApproval>} atHead @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: { id: string, nameWithOwner: string } }} runners @returns {{ count: bigint, fingerprint: string } | null} */
+function pullApproval(head, card, number, atHead, { git, exec, repository }) {
   const unreadable = `the open pull requests of job/${card} are unreadable`;
   const [owner, name] = repository.nameWithOwner.split('/');
   let reply;
@@ -853,6 +904,31 @@ function deferralApprovalFor(head, card, number, { git, exec, repository }) {
   if (approvedBases.length !== 1 || headBases.length !== 1
     || rawChange(git, approvedBases[0], earlier.oid) !== rawChange(git, headBases[0], head)) return null;
   return { count: approved.count, fingerprint: approved.fingerprint };
+}
+
+// The owner's approval of deferred findings for the head `head` of card `card`, as { count, fingerprint }, or null. An
+// older approval at `head` that names no pull request counts, as it always did; every other answer is pullApproval's. A
+// malformed status at `head` does not end the read: a carried approval is returned with that error as `malformed`, which
+// deferralCovered throws for a write-up it does not cover, and where none carries the error is thrown, with the cause
+// added where the carry itself cannot be read.
+/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {Parameters<typeof pullApproval>[4]} runners @returns {{ count: bigint, fingerprint: string, malformed?: Error } | null} */
+function deferralApprovalFor(head, card, number, runners) {
+  let atHead;
+  try {
+    atHead = readNamedApproval(head, runners);
+  } catch (error) {
+    if (!(error instanceof UnusableApproval)) throw error;
+    let carried;
+    try {
+      carried = pullApproval(head, card, number, null, runners);
+    } catch (unread) {
+      throw new Error(`${error.message}; no earlier approval could be read: ${/** @type {Error} */ (unread).message}`);
+    }
+    if (carried === null) throw error;
+    return { ...carried, malformed: error };
+  }
+  if (atHead?.pull === null) return { count: atHead.count, fingerprint: atHead.fingerprint };
+  return pullApproval(head, card, number, atHead, runners);
 }
 
 // The owner's approval of a settings change past Tier 2: a commit status of this context on the approved head, naming
@@ -1076,12 +1152,100 @@ export function approveSettings({ pull, head, base, url, git, exec, print }) {
 
 // Whether `approval` covers the write-up: an approval of a count names its deferred count, and an approval of testing
 // gaps, count 0n, a write-up testingGapsEligible admits; either names its review fingerprint. An approval of a count never
-// covers a body deferring none or with an unreadable review line, since it counts at least one.
-/** @param {{ count: bigint, fingerprint: string } | null} approval */
+// covers a body deferring none or with an unreadable review line, since it counts at least one. An approval carried past a
+// malformed status, `malformed`, throws that error for a write-up it does not cover.
+/** @param {{ count: bigint, fingerprint: string, malformed?: Error } | null} approval */
 export function deferralCovered(body, source, approval) {
   if (approval === null) return false;
   const counted = approval.count === 0n ? testingGapsEligible(body, source) : approval.count === deferredFindings(readable(body), source);
-  return counted && approval.fingerprint === reviewFingerprint(body, source);
+  const covered = counted && approval.fingerprint === reviewFingerprint(body, source);
+  if (!covered && approval.malformed !== undefined) throw approval.malformed;
+  return covered;
+}
+
+// The approval that would cover the write-up's own review, or null where its fingerprint cannot be taken, so none can.
+/** @returns {ProposedApproval | null} */
+export function ownReviewApproval(body, source) {
+  try {
+    return { count: deferredFindings(readable(body), source), fingerprint: reviewFingerprint(body, source) };
+  } catch {
+    return null;
+  }
+}
+
+// The force pushes MERGED_PUSHES_QUERY reads for pull request `number`, as { nodes, pageInfo }.
+function mergedForcePushes(number, { exec, repository }) {
+  const [owner, name] = repository.nameWithOwner.split('/');
+  try {
+    const reply = JSON.parse(decodeReviewText(exec(['api', 'graphql', '-f', `query=${MERGED_PUSHES_QUERY}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+      '-F', `number=${number}`]), 'the force-push read'));
+    const { nodes, pageInfo } = reply.data.repository.pullRequest.timelineItems;
+    if (reply.errors === undefined && reply.data.repository.id === repository.id && nodes.every(namesEarlierHead)
+      && typeof pageInfo.hasPreviousPage === 'boolean') return { nodes, pageInfo };
+  } catch {
+    // Unreadable, as a reply of another shape is.
+  }
+  throw new Error(`the force pushes of pull request #${number} are unreadable`);
+}
+
+// Whether `covers` accepts any deferral approval in the whole status history of `head`, the one read the report makes of
+// a head, since a later status may have replaced the one that stood at the merge. An entry, in any state, not recorded
+// strictly before `mergedAt` throws, since the report does not judge a status it cannot place before the merge; where
+// either time is unreadable a later read may settle it. `shown` says some force push shows a deferral status there, so
+// a history holding none conflicts with them.
+function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
+  const unreadable = `the status history of ${head} is unreadable`;
+  let history;
+  try {
+    history = JSON.parse(decodeReviewText(exec(['api', `repos/${repository.nameWithOwner}/commits/${head}/statuses?per_page=100`]), 'the status history'));
+  } catch {
+    throw new Error(unreadable);
+  }
+  if (!Array.isArray(history) || !history.every(isStatus)) throw new Error(unreadable);
+  const entries = ofContext(history, DEFERRAL_CONTEXT);
+  const judged = { head, context: DEFERRAL_CONTEXT, description: DEFERRAL_DESCRIPTION };
+  const covered = entries.some((entry) => {
+    const recorded = utcSecond(entry.created_at);
+    if (!(recorded < mergedAt)) {
+      throw new (recorded >= mergedAt ? UnusableApproval : Error)(`the ${DEFERRAL_CONTEXT} status of ${head} is not shown to be recorded before the merge`);
+    }
+    return covers(namedApproval(head, deferralOf(head, statusApproval(entry, judged))), head);
+  });
+  if (covered) return true;
+  if (history.length >= 100) throw new UnusableApproval(`the status history of ${head} is longer than one read, so an earlier owner approval cannot be ruled out`);
+  if (shown && entries.length === 0) throw new Error(unreadable);
+  return false;
+}
+
+// Why a merged pull request's held `check` cannot be called unapproved, as { cause, lasting }, `lasting` where no later
+// read changes it, or undefined where GitHub shows that no owner approval could have covered `own`, its own review. An
+// approval that covers it is a cause too, since this proves neither its part in the merge nor a carry. As in the live
+// carry, only an approval of a count carries, so only then are the force pushes read, before any history. The merged head
+// and then each earlier head they name are read once each, whatever the heads before it held.
+/** @returns {{ cause: string, lasting?: true } | undefined} */
+export function unverifiedApproval({ number, url, headRefOid, mergedAt }, own, { exec, repository }) {
+  const runners = { exec, repository, mergedAt: utcSecond(mergedAt) };
+  // Only at the merged head may an approval name no pull request, as at a live HEAD.
+  const covers = (approval, head) => approval !== null && (approval.pull === url || (head === headRefOid && approval.pull === null))
+    && approval.count === own.count && approval.fingerprint === own.fingerprint;
+  /** @returns {{ cause: string, lasting: true }} */
+  const recordedAt = (head) => ({ cause: `the ${DEFERRAL_CONTEXT} status of ${head} records an approval of this review, which this report does not verify`, lasting: true });
+  try {
+    if (!isText(headRefOid) || !COMMIT.test(headRefOid)) throw new Error(`the merged head of pull request #${number} is unreadable`);
+    const { nodes, pageInfo } = own.count === 0n ? { nodes: [], pageInfo: { hasPreviousPage: false } } : mergedForcePushes(number, runners);
+    const earlier = nodes.toReversed().map((push) => push.beforeCommit);
+    const shown = new Set(earlier.filter((commit) => commit?.status?.context).map((commit) => commit.oid));
+    const gone = `an earlier head of pull request #${number} cannot be read, with any owner approval it held`;
+    // A null earlier head has no oid: it stays in its place as undefined.
+    for (const oid of new Set([headRefOid, ...earlier.map((commit) => commit?.oid)])) {
+      if (oid === undefined) throw new UnusableApproval(gone);
+      if (historyCovers(oid, covers, shown.has(oid), runners)) return recordedAt(oid);
+    }
+    if (pageInfo.hasPreviousPage) throw new UnusableApproval(gone);
+    return undefined;
+  } catch (error) {
+    return { cause: /** @type {Error} */ (error).message, ...(error instanceof UnusableApproval && { lasting: true }) };
+  }
 }
 
 // The counts of a review line's fields, and whether they hold: at least one round, the raised count exactly the fixed,
@@ -1385,7 +1549,7 @@ const recordMismatch = (saved, published) =>
 // for the body's own review, which lifts only the deferral cause and the disclosed Failed and Untested lines its
 // fingerprint covers. `settled` is whether the Review block settles under that approval and the fallback policy.
 /** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
- *   autoReviewFallback?: boolean, deferralApproval?: { count: bigint, fingerprint: string } | null }} ReviewAssessment */
+ *   autoReviewFallback?: boolean, deferralApproval?: { count: bigint, fingerprint: string, malformed?: Error } | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
   const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
@@ -1469,7 +1633,8 @@ export function decodeReviewText(value, source) {
 
 // Read the saved card's review folder, screenshot names and body assessment for the given head. Given `deferral`, a
 // write-up that defers a finding, or defers none and discloses a Failed or Untested line, is assessed with the approval
-// it reads, which the result carries as deferralApproval.
+// it reads, which the result carries as deferralApproval; one carried past a malformed status throws where it does not
+// cover the write-up, as deferralCovered says.
 /** @param {ReviewAssessment} assessment @param {() => ReviewAssessment['deferralApproval']} [deferral] */
 function savedCard(card, cwd, head, assessment, strictText, deferral) {
   const folder = jobReviewFolder(card, cwd, head);
@@ -1521,7 +1686,8 @@ export function savedIdentity(card, cwd, head, git) {
 // settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
 // throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
 // published body the assessor cannot read, a damaged review findings record included, a settings change it cannot judge,
-// or an approval reply it cannot trust.
+// an approval reply it cannot trust, or a malformed approval status at HEAD where no carried approval covers each body
+// assessed.
 /** @typedef {{ beforeReady?: boolean, beforeMerge?: number, greptile?: boolean, claudeReviewFallback?: ClaudeReviewFallback, autoReviewFallback?: boolean, herdr?: boolean }} WaitEvidenceOptions */
 
 /** @type {(card, cwd, runners: { git, exec? }, pull, options: WaitEvidenceOptions) =>
@@ -1749,7 +1915,7 @@ function readPinnedPull(number, origin, exec) {
 }
 
 /** @typedef {{ reason: string, detail: string }} ReadinessFinding */
-/** @typedef {{ count: bigint, fingerprint: string }} ProposedApproval */
+/** @typedef {{ count: bigint, fingerprint: string, malformed?: Error }} ProposedApproval */
 
 // The finding a ready, merge or approval meets on pull request `pull` of card `card`, or undefined where none: one that
 // is not open from job/<card> of the repository `repositoryId` into main, and one carrying an auto-merge request or a
@@ -1812,7 +1978,8 @@ const reviewTextOutsideBlock = (text, source) => {
  * `merge`, the deferral, label-line, Review block, testing-gaps approval and run-before-merge checks.
  * `approval` and `staleApproval` are the caller's thunks giving the owner's approval for the head (deferralApprovalFor)
  * and the approval status at the head (readDeferralApproval), each called only where the check reaches it, so a refusal
- * before it reads no status.
+ * before it reads no status. An approval carried past a malformed status that does not cover a body throws that status's
+ * error, as deferralCovered says.
  *
  * At `approval` it returns every finding, saved body before published within each check: reviewed-commit, receipt,
  * review-unreadable (the first throw of the assessor, a damaged review findings record's included, then the review

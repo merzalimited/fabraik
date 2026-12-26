@@ -2895,6 +2895,8 @@ test('ANTI-REGRESSION: a Herdr merge of testing gaps refuses a published Unteste
 // fixture's ANSWERED_COMMIT the earlier head the owner approved and 'a' x 40 fetched main, each mapped to the real commit
 // in what git is asked and what it answers. The settings reads stay the fixture's. The gh stand-in answers the one force-push
 // read of the pull request, whose earlier head carries an approval naming pull request 12.
+// Card #702: a malformed approval status at HEAD does not mask that carried approval, and the refusal names it where the
+// carry proves nothing.
 test('ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only for the identical change in the same pull request', (t) => {
   const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
   const finding = '- The retry message names no cause; deferred to #214.';
@@ -2906,6 +2908,9 @@ test('ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only fo
   const pullUrl = (number) => `https://github.com/acme/widgets/pull/${number}`;
   const approval = (sha, url) => JSON.stringify({ sha, total_count: 1, statuses: [{ context: 'fabraik/owner-deferral', state: 'success', target_url: url,
     description: `Owner approved 1 deferred finding at review ${createHash('sha256').update(`## Review\n${section}`).digest('hex')}` }] });
+  const malformed = JSON.stringify({ sha: HEAD_COMMIT, total_count: 1, statuses: [{ context: 'fabraik/owner-deferral', state: 'success',
+    target_url: pullUrl(12), description: 'Owner approved 1 deferred findings at review x' }] });
+  const refused = `${PRE_APPROVED}publishes nothing: the fabraik/owner-deferral status of ${HEAD_COMMIT} has a malformed description`;
 
   // This file keeps its own small builder, since importing merge-evidence.test.mjs would run its tests here too.
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'guard-carry-')));
@@ -2954,23 +2959,26 @@ test('ANTI-REGRESSION: a Herdr merge accepts a carried deferral approval only fo
   const forced = (url) => ({ beforeCommit: { oid: ANSWERED_COMMIT, status: { context: { state: 'SUCCESS', targetUrl: url } } } });
 
   // Each row: its label, the real head and approved commits, the pinned pull request, the saved and published write-ups
-  // and the outcome.
-  const rows = /** @type {[string, string, string, number, string, string, string, number?][]} */ ([
+  // and the outcome, then where the row needs them the number of the listed pull request and the status reply at HEAD.
+  const rows = /** @type {[string, string, string, number, string, string, string, number?, string?][]} */ ([
     ['an identical change in the same pull request', 'R1', 'A', 12, deferred, deferred, 'admitted'],
     ['a different change', 'CODE', 'A', 12, deferred, deferred, 'held'],
     ['a published body whose review differs from the approved one', 'R1', 'A', 12, deferred, replaced, 'held'],
     ['a different pinned pull request at the same head', 'R1', 'A', 13, deferred, deferred, 'held'],
     ['the one open pull request is not the pinned one', 'R1', 'A', 13, deferred, deferred,
       'pull request #12 is not the pinned pull request #13', 12],
+    ['a malformed status at HEAD beside an identical change', 'R1', 'A', 12, deferred, deferred, 'admitted', undefined, malformed],
+    ['a malformed status at HEAD beside a published body whose review differs', 'R1', 'A', 12, deferred, replaced, refused, undefined, malformed],
   ]);
   const actual = {};
   const expected = {};
   for (const [mark, options] of HERDR_MARKS) {
-    for (const [label, head, approved, number, saved, published, outcome, listed = number] of rows) {
+    for (const [label, head, approved, number, saved, published, outcome, listed = number, atHead] of rows) {
       const cwd = sessionDirectory({ 'body.md': saved }, (remove) => t.after(remove));
       const command = `gh pr merge --squash --delete-branch --match-head-commit ${HEAD_COMMIT} ${number}`;
       const fixture = { pinnedPull: { ...PINNED_PULL, number }, pinnedNumber: number, carryNumber: listed, cwd, pullBody: published,
-        statuses: { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT, pullUrl(12)) }, carryEvents: [forced(pullUrl(12))],
+        statuses: { [ANSWERED_COMMIT]: approval(ANSWERED_COMMIT, pullUrl(12)), ...(atHead && { [HEAD_COMMIT]: atHead }) },
+        carryEvents: [forced(pullUrl(12))],
         settingsReads: { git: gitFor(head, approved), exec: CLEAR_SETTINGS_READS.exec } };
       const { reason } = pinnedDelivery(command, fixture, options);
       actual[`${mark}: ${label}`] = reason === '' ? 'admitted' : reason === HOLD ? 'held' : outcome.startsWith('pull request') && reason.includes(outcome) ? outcome : reason;

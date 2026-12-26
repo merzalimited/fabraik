@@ -1501,11 +1501,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "03dc5da80989df81f1e50123e7c65eb5af5b60dfb7612852007041e7b8361ec6"
+      "sha256": "6e06f5ca50a75ed734544b5f72b640044ae90c4f54ad8f96e8109b860507bd3d"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "082ce500ca872e18ba3b8a9a3db89d3767310b197d10f4efd5317708580dcb4e"
+      "sha256": "e732a8d4b9524aac0dc1408b549519e788012c3436db5f5e55c952201c85f3b0"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1873,11 +1873,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "03f3821bfb3e2c7a8a08c77bcbb279b6d5bc822953df4a10b6defd110bedd215"
+      "sha256": "0c401b6fd9a8c8a6692e2d71d09f2c372fb8a9b0ced22954c56752a7e209284f"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "221b546d3ff5c1e3703784aa323acc52516a663684b38e16b9ef8f3f3189d971"
+      "sha256": "307535c0f01a6f52fb5d138a99ef0d427527d08e02f74b1124007458529c4038"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -2017,7 +2017,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "6e2530dec1b5696cbfed5d8ad23231d0838bb5ed6c3a3569d0dce9754c872907"
+      "sha256": "2089c737a4b03fb1060c750483dee15b88a1dfce635bda74de4cdc8abe95d2b8"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
