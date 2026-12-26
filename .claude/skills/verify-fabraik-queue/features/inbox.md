@@ -21,7 +21,7 @@ header holds the icon buttons that open the other views, Refresh and Close.
   cleared or its terminal is retired.
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card: while the Inbox reads for its decision card, where
-  it finds none or fails, and once it shows the card.
+  it finds none or fails, once it shows the card, and where the job asked about the saved version or another.
 - `inbox.pull-link`: the open pull requests of a Needs you card's board card, each a link under its meta line.
 - `inbox.handled`: the Handled today line. Answer a card, see it leave Needs you and be counted on the line, open the
   line to its row with its receipt and the time it was asked, and press its Undo where one is offered.
@@ -105,6 +105,13 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
     Escape closes it alone and leaves the Inbox showing, with the keyboard on the screenshot.
   - A merge drawn while the phase is before, a control drawn while the read runs, or "Retry" or "Read it in Decisions"
     still drawn once the card shows, fails the proof.
+  - Exact version: have the stand-in read give 951's merge a `head` and an `identity` and append a line to a read log
+    each time it runs, then press Refresh. With the earlier ask folder removed, save the ask under a new id with a
+    `version` of that `head` and `identity`. The card shows the title, the decision card and the screenshot, with no
+    "Retry", and the read log gains no line. Capture as `<slice>-inbox-marker-exact` and record the read count.
+  - Other version: save it again the same way with another 40 hex `head`. Once the one new read ends, the well reads
+    "The saved decision card is not the version the job asked about", with no title, decision card or screenshot, and
+    "Retry" and "Read it in Decisions" show beside the tiles. Capture as `<slice>-inbox-marker-other-version`.
 - Pull request links (`inbox.pull-link`), where a waiting card's board card has open pull requests: a row under its meta
   line holds "PR #<n>", or "PR #<n>, draft", for each, the same links its Decisions card shows, or "No pull request link:
   <cause>" where the read gives no address. Do not press one in a stand-in scene, since it opens the owner's browser.
