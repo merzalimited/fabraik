@@ -13,8 +13,9 @@ it links.
 - **The installed release of the workflow**, where its files match their recorded fingerprints.
 - **GitHub**, for enforcing rulesets and required checks.
 - **The owner's personal devices and enrolled Herdr workers**, for doing what they are documented to do. One owner
-  operates one dispatching Home machine and the personal devices and worker machines its lead file names, connected over
-  his private network. The owner approved this on [#707](https://github.com/merzalimited/fabraik/issues/707).
+  operates one dispatching Home machine and the personal devices and worker machines its lead file names, which nobody
+  else uses, connected over his private network. The owner approved this on
+  [#707](https://github.com/merzalimited/fabraik/issues/707).
   - **Trusted:** their operating systems, the owner's signed-in accounts, the local environment, the dispatcher's
     private state directory, and the tools and runtimes the owner installs. Those are Node.js, Git, the GitHub command
     line tool, Herdr's daemons and command line tool, Claude Code, Codex, and Antigravity for the Coordinator, the Chief
@@ -156,9 +157,9 @@ this on [#676](https://github.com/merzalimited/fabraik/issues/676).
 ### R5: a worker's lasting access to the Coordinator's terminal
 
 Herdr makes a program started from a terminal that terminal's child unless told otherwise. When a Coordinator's terminal
-launches a job that way on a worker the owner enrolled, Herdr gives that whole worker machine `RunGrant` access to that
-terminal: `send`, `get`, `read`, `wait` and `notes`. The access lasts as long as the terminal does, even after the job
-ends or after a launch whose result is unclear. The owner accepted this on
+launches a job that way on a worker the owner enrolled and only he uses, Herdr gives that whole worker machine
+`RunGrant` access to that terminal: `send`, `get`, `read`, `wait` and `notes`. The access lasts as long as the terminal
+does, even after the job ends or after a launch whose result is unclear. The owner accepted this on
 [#707](https://github.com/merzalimited/fabraik/issues/707).
 [Place projects on worker machines](INSTALL-WORKFLOW.md#place-projects-on-worker-machines) says whether a job can start
 on a worker.
