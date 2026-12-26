@@ -7370,15 +7370,29 @@ test('ANTI-REGRESSION: 514 sweep: a repository origin that changes during the sw
       assert.deepEqual(f.targets(), f.original, result.report);
       assert.deepEqual(cardLines(result, 24), [`sweep #24 unknown: held: ${join(f.root, 'job-24')}: ${cause}`], result.report);
     }],
-    // Oracle of the next two rows: the plan's claim R3.1.
+    // Oracle: the plan's claims R3.1 and, for the whole card line, R4.2.
     ["at the stop of card 23's own container, before its temporary targets", { extra: true, backgroundWatch: false, containers: ['job', 'temporary'] }, 'container-stop', (f, result) => {
       assert.deepEqual(containerSteps(f), [`stop ${ID_A}`], result.report);
       assert.deepEqual(f.targets(), f.original, result.report);
       assert.equal(readPresent(temporaryEntry(f)), 'scratch\n', result.report);
+      assert.deepEqual(cardLines(result, 23),
+        [`sweep #23 nothing-own: held: ${f.worktree}: the integration root origin changed; clears when the sweep can complete the repository check`], result.report);
     }],
+    // Oracle: the plan's claim R4.3. existing behaviour: this row passes before repair R4.
+    ["at the stop of card 23's temporary worktree's own container", { extra: true, backgroundWatch: false, containers: ['temporary'] }, 'container-stop', (f, result) => {
+      assert.deepEqual(containerSteps(f), [`stop ${ID_A}`], result.report);
+      const { temporary, registrations } = f.targets();
+      assert.ok(temporary, result.report);
+      assert.deepEqual(temporary, f.original.temporary, result.report);
+      assert.deepEqual(registrations, [`worktree ${f.temporary}\nHEAD ${f.temporaryHead}\ndetached`], result.report);
+      assert.equal(readPresent(temporaryEntry(f)), 'scratch\n', result.report);
+    }],
+    // Oracle: the plan's claims R3.1 and, for the whole card line, R4.2.
     ["at the stop of the container of card 24, which has no witness", { neighbour: true, backgroundWatch: false, containers: ['neighbour'] }, 'container-stop', (f, result) => {
       assert.deepEqual(containerSteps(f), [`stop ${ID_A}`], result.report);
       assert.equal(cardLines(result, 23).filter((line) => line.startsWith('sweep #23 nothing-own: removed: ')).length, 1, result.report);
+      assert.deepEqual(cardLines(result, 24),
+        [`sweep #24 nothing-own: held: ${join(f.root, 'job-24')}: the integration root origin changed; clears when the sweep can complete the repository check`], result.report);
     }],
     ["at the last card's branch deletion, before the outer folder sweep", { backgroundWatch: false }, 'branch-delete', (f, result) => {
       const lines = result.stdout.split('\n');
@@ -7454,8 +7468,8 @@ test('ANTI-REGRESSION: 514 sweep: a container also bound in a worktree the sweep
 });
 
 // Oracle: the plan's claim R1.2. The checkpoint changes once `docker stop` has succeeded, so the job's own proof is false
-// while the Docker endpoint's stays true. The control passes before the change. Recurring cost: two command runs and two
-// in-process sweeps.
+// while the Docker endpoint's stays true. The control passes before the change. The whole card lines are the plan's claim
+// R4.2. Recurring cost: four command runs and three in-process sweeps.
 test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps leaves the container', CLEANUP_GATE_LINUX, async (t) => { // new behaviour
   for (const changeProofOnStop of [true, false]) {
     await t.test(changeProofOnStop ? 'the checkpoint changes after the stop' : 'control: an unchanged proof removes the container', async (t) => {
@@ -7479,9 +7493,71 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
         `retained worktree ${f.worktree}: card-23.json changed after it was checked`,
       ]) assert.equal(block.filter((entry) => entry === line).length, 1, `${line}\n${result.report}`);
       assert.deepEqual(f.targets(), f.original, result.report);
+      assert.deepEqual(result.stdout.split('\n').filter((line) => line.startsWith('sweep #23 ')),
+        [`sweep #23 nothing-own: held: ${f.worktree}: card-23.json changed after it was checked; clears when the sweep can complete the original cleanup proof check`], result.report);
       assert.equal(result.status, 4, result.report);
     });
   }
+  // Oracle of the next three rows: the plan's claim R4.1.
+  for (const [name, arg] of [['the one-card command', '23'], ['the sweep', '--sweep']]) {
+    await t.test(`the checkout of a job with no proof is replaced while ${name} waits for the cleanup lock`, async (t) => {
+      const f = cleanupGateFixture(t, { backgroundWatch: false, containers: ['job'] });
+      // Without its terminal and tab no native generation names the job, so the absent witness leaves it no proof.
+      rmSync(f.witnessPath);
+      writeFileSync(f.roster, '{"hidden_finished":0,"machines":[],"terminals":[]}');
+      const app = JSON.parse(readFileSync(f.inventory, 'utf8'));
+      app.spaces[0].tabs = app.spaces[0].tabs.filter(({ id }) => id !== f.placement[1]);
+      writeFileSync(f.inventory, JSON.stringify(app));
+      const release = await cleanupLockHolder(f.lock, f.options);
+      const running = f.start([arg], { barrier: true });
+      let replacement;
+      try {
+        if (await running.waited) replacement = f.recreate();
+      } finally {
+        await release();
+      }
+      const result = await running.result;
+      assert.ok(replacement, `cleanup did not reach real cleanup.lock contention\n${result.report}`);
+      // A run that holds the job before any Docker call leaves no log.
+      const steps = (readPresent(join(f.root, 'docker.log')) ?? '').split('\n').filter((call) => / (?:stop|rm) /.test(call));
+      assert.deepEqual(steps, [], result.report);
+      assert.deepEqual(f.effects(), [], result.report);
+      assert.deepEqual(f.targets(), replacement, result.report);
+      assert.deepEqual(result.stdout.split('\n').filter((line) => line.startsWith('sweep #23 ')),
+        [`sweep #23 nothing-own: held: ${f.worktree}: it was replaced since it was recorded; clears when the next sweep records the current folder`], result.report);
+      assert.equal(result.status, 4, result.report);
+    });
+  }
+  await t.test("a job's folder is replaced while the next job's folder is preflighted", async (t) => {
+    const s = processScenario(t);
+    const jobs = twoFinishedJobs(s);
+    const { first, second } = jobs;
+    s.run(holdRow(4105), first);
+    s.run(holdRow(4106), second);
+    const docker = present(s.state.docker);
+    docker.containers = [containerRecord(ID_A, { running: true, mounts: [bindMount(first)] })];
+    let replacements = 0;
+    let preflighted = false;
+    const run = (/** @type {string} */ command, /** @type {string[]} */ args, options = {}) => {
+      if (args[1] === second && !replacements) {
+        replacements += 1;
+        preflighted = s.calls.some((call) => call[2] === first && call.includes('ls-files'));
+        renameSync(first, join(s.root, 'aside-first'));
+        mkdirSync(first);
+        placeFile(join(first, 'kept.txt'));
+      }
+      return s.command(command, args, options);
+    };
+    const result = await s.sweep(['--sweep'], { run });
+    assert.equal(replacements, 1, result.report);
+    assert.ok(preflighted, result.report);
+    assert.deepEqual({ steps: [...dockerCalls(s, 'stop'), ...dockerCalls(s, 'rm')], signals: s.kills },
+      { steps: [], signals: [[4106, 'SIGTERM']] }, result.report);
+    assert.deepEqual(docker.containers.map(({ Id, State }) => [Id, State.Running]), [[ID_A, true]], result.report);
+    assert.ok(existsSync(join(first, 'kept.txt')), result.report);
+    assertOnlyFirstHeld(result, jobs, '; clears when ');
+    assert.deepEqual(s.unexpected, []);
+  });
   // Oracle: the plan's claim R3.1. The job is an ordinary one with no Herdr proof.
   await t.test('the job worktree of a job with no Herdr proof is replaced during the Docker inventory', async (t) => {
     const s = processScenario(t);
@@ -7503,10 +7579,12 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
     assert.ok(existsSync(join(s.worktree, 'kept.txt')), result.report);
     assert.deepEqual(worktreeRemovals(s), [], result.report);
     assert.ok(cardBlock(result.out, 23).includes(`retained worktree ${s.worktree}: it was replaced since it was recorded`), result.report);
+    assert.deepEqual(sweepItems(result.out).filter((line) => line.startsWith('sweep #23 ')),
+      [`sweep #23 merged-pr: held: ${s.worktree}: it was replaced since it was recorded; clears when the next sweep records the current folder`], result.report);
     assert.equal(result.exitCode, 4, result.report);
     assert.deepEqual(s.unexpected, []);
   });
-  // existing behaviour: this row passes before repair R2. The temporary worktree is replaced once `docker stop` has succeeded.
+  // The temporary worktree is replaced once `docker stop` has succeeded. Only its whole card line is new behaviour.
   await t.test('a temporary worktree is replaced after the stop', async (t) => {
     const s = processScenario(t);
     homeClones(s, []);
@@ -7539,6 +7617,8 @@ test('ANTI-REGRESSION: 514 sweep: a job proof that fails between container steps
     assert.notDeepEqual(cleanupIdentity(worktree), original, result.report);
     assert.ok(existsSync(join(worktree, 'kept.txt')), result.report);
     assert.deepEqual(worktreeRemovals(s).filter((call) => call.at(-1) === worktree), [], result.report);
+    assert.deepEqual(sweepItems(result.out).filter((line) => line.startsWith('sweep #23 ')),
+      [`sweep #23 merged-pr: held: ${worktree}: it was replaced since it was recorded; clears when the next sweep records the current folder`], result.report);
     assert.equal(result.exitCode, 4, result.report);
     assert.deepEqual(s.unexpected, []);
   });
