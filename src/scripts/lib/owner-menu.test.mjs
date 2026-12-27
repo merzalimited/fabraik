@@ -1670,12 +1670,13 @@ test('ANTI-REGRESSION: held Codex markers bind the verified worktree review', as
       () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers }),
     ], (input, seams) => ownerMenu(input, {
       ...seams, root: home, git, wakeJobQuestion: undefined,
-      identifyCodex: async () => ({ role: 'job', repository: home, productRepository: clone, worktree, card: CARD,
+      identifyCodex: async (_input, { root }) => ({ role: 'job', repository: root, productRepository: clone, worktree, card: CARD,
         terminal: TERMINAL, terminalPid: fx.terminal.pid, terminalCreatedMs: fx.terminal.created_ms }),
     }));
     assert.ok(id, 'the hook published the held question');
     const record = fx.json(id, 'ask.json');
-    assert.partialDeepStrictEqual(record, { repository: home, productRepository: clone, worktree });
+    assert.equal(realOf(record.repository), realOf(home));
+    assert.partialDeepStrictEqual(record, { productRepository: clone, worktree });
     assert.ok(existsSync(fx.file(id, 'taken.json')), 'the answer survived the identity recheck');
     return record;
   };
