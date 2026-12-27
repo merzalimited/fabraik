@@ -1506,13 +1506,14 @@ function secondProjectMerge(t) {
 
 // new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
 // list's clone of that ID, its rule that the clone's live origin must be that entry's repository by name and ID, and its Rule
-// table. The rows of another ID and of another repository each break one half of that identity while the enrolled name still has
-// the matching merge. Oracle of the letter case row: the plan's claim R3.3. Oracle of the row with no repository: the plan's claim
-// R10.1, a record with no fabraik.repository is never read for a merge, though its folder is a clone holding the matching merge.
-// Oracle of the SSH username row: the plan's claim R11.1, GitHub is asked only at the address built from the home list entry.
-// Oracle of the unreadable identity: the plan's rule that the clone's live origin must be confirmed on GitHub. Oracle of the
-// checkout and both gone rows: the plan's claim R10.1, a record with the repository's ID keeps its outcomes, so it frees with its
-// checkout alone, or with neither branch nor checkout. Recurring cost: one start in process over second's real Git for each row.
+// table. The row of another ID breaks GitHub's half of that identity, and the row of another repository the clone's half with
+// GitHub confirming the entry, while the enrolled name still has the matching merge. Oracle of the letter case row: the plan's
+// claim R3.3. Oracle of the row with no repository: the plan's claim R10.1, a record with no fabraik.repository is never read for
+// a merge, though its folder is a clone holding the matching merge. Oracle of the SSH username row: the plan's claim R11.1,
+// GitHub is asked only at the address built from the home list entry. Oracle of the unreadable identity: the plan's rule that the
+// clone's live origin must be confirmed on GitHub. Oracle of the checkout and both gone rows: the plan's claim R10.1, a record with
+// the repository's ID keeps its outcomes, so it frees with its checkout alone, or with neither branch nor checkout. Recurring cost:
+// one start in process over second's real Git for each row.
 test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const { second, head, checkout, asked, identityOf, aboutSecond, start } = secondProjectMerge(t);
@@ -1534,7 +1535,7 @@ test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that jo
   pinGit(checkout, 'checkout', '--quiet', '--detach', head);
   outcomes['its origin has another ID'] = reasonless(await start({ id: 'R_other', nameWithOwner: `${ENROLLED_OWNER}/second` }));
   pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other.git`);
-  outcomes['its origin names another repository'] = reasonless(await start({ id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/other` }));
+  outcomes['its origin names another repository'] = reasonless(await start());
   pinGit(second, 'remote', 'set-url', 'origin', url);
   outcomes['an unreadable GitHub identity of its origin'] = reasonless(await start(new Error('HTTP 502: Bad Gateway')));
   pinGit(second, 'branch', '-D', 'job/21');
