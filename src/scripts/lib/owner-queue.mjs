@@ -1206,11 +1206,11 @@ function checkChiefChange({ git, head, baseline, repository, exec }) {
  * it wrote nothing; an older status that names no pull request is written again. Throws one line, writing nothing, for
  * any other pull request, head or review, a finding, an unreadable or incomplete reply, or a failed write.
  *
- * With `kind` `testing-gaps` it instead writes the description `Owner accepted disclosed testing gaps at review
- * <review>` where the body is testingGapsEligible, and the Failed and Untested lines of `shown`, the question the owner
- * was shown, equal the body's disclosed lines one for one in order, a repeated line counted at its first occurrence, as
- * where a Decision card mirrors them. With all three Chief coordinates, only a delivered Claude answer covering
- * Untested gaps can authorize a write. Even a lost response is reconciled once, by reading back the exact status.
+ * With `kind` `testing-gaps` the description names the actor who accepted the gaps and the review fingerprint.
+ * The body must be testingGapsEligible. The Failed and Untested lines of the question `shown` must match the body's
+ * disclosed lines in order, counting a repeated line at its first occurrence where a Decision card mirrors it.
+ * With all three Chief coordinates, only a delivered Claude answer covering Untested gaps can authorize a write
+ * naming Chief. Even a lost response is reconciled once, by reading back the exact status.
  * @param {{ terminal?: string, askId?: string, window?: string, card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
  */
 export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, terminal, askId, window, output, executor, repositoryName, root, run }) {
@@ -1282,7 +1282,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
 }
 
 /**
- * What the owner's approval of card `card`'s `kind` (`deferral`, `testing-gaps` or `settings`) needs before he is asked,
+ * What approval of card `card`'s `kind` (`deferral`, `testing-gaps` or `settings`) needs before the job asks,
  * read as approveDeferral reads it and writing nothing: the one open pull request of `job/<card>`, which openJobPull
  * checks is well formed, its URL a plain host the URL parser reads, github.com for an enrolled project, then the
  * repository and its number, its head, the saved
@@ -1669,7 +1669,7 @@ function labelsAtMerge(number, names, merged, { executor, repository }) {
 // at the card's newest `Claim:` comment made no later than the merge, since a card's work starts at its claim, which can
 // come before the pull request opens, and its earlier pull requests' records come before that claim; where there is no
 // such comment it opens with the pull request. The judgement reads the card's labels as they stood at the merge, as the
-// deliver step did. The owner's approval status is read only where it could lift a held `check`: the merge is then
+// deliver step did. The approval status is read only where it could lift a held `check`: the merge is then
 // `unread`, with the cause, unless GitHub shows that no approval could have covered it or another hold stands on every
 // route, and an approval found is never reported as given.
 function mergeOutcome(pull, read, { sha, run, alts, noScreen, executor, repository, enrolled }) {
@@ -1821,7 +1821,7 @@ async function screenshotOf(alt, src, fetch) {
  * `testReceipts` gives it. Writes nothing. Reads the pull request through GitHub GraphQL in the board
  * repository, or `repositoryName` where a Home gives an enrolled project's, with `executor`, its card through readCard, the settings file at the merge's
  * first parent through `run(args)` (git) and the card's label history through `executor` only where no waiting record
- * answers, the owner's approval status through `executor` only where it could lift a held `check`, and each screenshot
+ * answers, the approval status through `executor` only where it could lift a held `check`, and each screenshot
  * through `fetch`. A merge whose `check` such an approval could lift is `unread`, with the cause, unless GitHub shows
  * that none could have covered it or another hold stands on every route; an approval found is never reported as given.
  * A pull request read that fails rejects with its cause; every other part

@@ -2640,7 +2640,7 @@ test('967 a Herdr publication needs the head its review named', (t) => {
 // card #213's acceptance criteria 1 and 2, card #486's acceptance criteria 1 to 3 and card #522's.
 test("ANTI-REGRESSION: a Herdr merge of owner-deferred findings needs the owner's approval of that review at HEAD", (t) => {
   const HOLD = `${PRE_APPROVED}merges nothing while an owner-deferred finding lacks the owner's approval of that review at HEAD`;
-  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
+  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks approval of that review at HEAD`;
   const SENTINEL = `${PRE_APPROVED}merges nothing while an Untested line still reads run-before-merge`;
   const LABELS = `${PRE_APPROVED}merges nothing while a body deferring a finding lacks its Failed or Untested line`;
   const BLANK = `${PRE_APPROVED}merges nothing while a body deferring a finding leaves its Failed or Untested line blank`;
@@ -2781,9 +2781,9 @@ const lineOf = (body, line) => {
   return at + 1;
 };
 test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Review block and the owner's approval of its disclosed Failed and Untested lines at HEAD", (t) => {
-  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
+  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks approval of that review at HEAD`;
   const REVIEW_HOLD = `${PRE_APPROVED}merges nothing while a Review block it must judge is unreadable, unbalanced or unsettled`;
-  const CLEARED = `${PRE_APPROVED}merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review`;
+  const CLEARED = `${PRE_APPROVED}merges nothing while the approval of testing gaps at HEAD no longer matches its review`;
   const UNREADABLE = `the commit status of ${HEAD_COMMIT} is unreadable`;
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
   const disclosing = (body) => edit(edit(body, 'Failed: none', D[0]), 'Untested: none', D[1]);
@@ -2864,7 +2864,7 @@ test("ANTI-REGRESSION: a Herdr merge of a zero-deferred review needs a valid Rev
 // The guard fixtures of the testing-gaps merge tests below: the disclosing write-up, the owner's acceptance at HEAD over literal
 // lines, and a judge returning each Herdr mark's verdict as admitted or disclosed (no covering approval).
 function testingGapsMerge(t) {
-  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD`;
+  const DISCLOSED = `${PRE_APPROVED}merges nothing while a disclosed Failed or Untested line lacks approval of that review at HEAD`;
   const D = ['Failed: lint flake, passed on rerun', 'Untested: Windows smoke, follow-up #9'];
   const plain = `\n${REVIEW_LINE}\n`;
   const body = edit(edit(CLEAR, 'Failed: none', D[0]), 'Untested: none', D[1]);

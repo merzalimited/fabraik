@@ -36,7 +36,7 @@ card. On card #929 the owner approved the Codex Herdr job route under the existi
 #935 that a coordinated job pushes `main` directly. The guard marks a Herdr job by the launch mark of L8
 or by the Codex Herdr binding it verifies, and for that job only:
 
-- It holds only the marker, the head its review named and, at a merge, an owner-deferred finding, or a disclosed `Failed:` or `Untested:` line, the owner's approval does not cover, a deferring body lacking its `Failed:` or `Untested:` line, or an `Untested:` line still reading `run-before-merge`, as L57 bounds it, and, for a body deferring nothing, a Review block that is not valid or the owner's approval of testing gaps L67 bounds. It reads no other wait reason, `waitForOwner` level, review tier,
+- It holds only the marker, the head its review named and, at a merge, a deferred finding without the owner's approval, a disclosed `Failed:` or `Untested:` line without a covering approval, a deferring body lacking its `Failed:` or `Untested:` line, or an `Untested:` line still reading `run-before-merge`, as L57 bounds it, and, for a body deferring nothing, an invalid Review block or a testing-gaps approval that no longer matches the review under L67 and [Chief's exception in L80](chief.md#l80). It reads no other wait reason, `waitForOwner` level, review tier,
   note, receipt, menu answer, card comment or fix line: the session judges `check` and `screenshot` from
   `node scripts/board.mjs --waits <card> --herdr`, and GitHub's required checks gate the merge. Only its own card's
   labels count, so a marker the owner removed carries through every later repair, and a marker added again holds again.

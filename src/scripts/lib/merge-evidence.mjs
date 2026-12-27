@@ -2,7 +2,7 @@
 // consulting the card's marker. The guard's publishCheck keeps a run session's publish in its own checkout and origin,
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
 // only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
-// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard, the owner's
+// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard, the
 // approval writer and its preflight share.
 // Git and GitHub reads are injected at the command boundary and default to SETTINGS_READ_TIMEOUT_MS per read.
 
@@ -91,7 +91,7 @@ const POST_READY_PULL_QUERY = `query($owner: String!, $name: String!, $number: I
     }
   }
 }`;
-// The open pull requests of one branch, as the owner's approval writer reads them: the connection's totalCount shows a
+// The open pull requests of one branch, as the approval writer reads them: the connection's totalCount shows a
 // reply that lists fewer than all of them.
 export const APPROVAL_PULLS_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
@@ -675,7 +675,7 @@ const disclosures = (lines) => lines.flatMap((line, at) => {
 // The write-up's raw Failed and Untested lines that disclose a result, in body order, read outside fenced blocks with
 // HTML comments masked so the lines keep their places. It throws, naming the write-up as `source`, where a comment
 // changes such a line or the comment-free reading the assessor uses would give other lines, or where that reading
-// finds a line after a line break other than a line feed, since an approval binds to the lines the owner was shown.
+// finds a line after a line break other than a line feed, since an approval binds to the lines shown in the question.
 // A write-up with no Failed or Untested line discloses nothing.
 export const disclosedLines = (body, source) => {
   const raw = body.split(/\r?\n/);
@@ -728,7 +728,7 @@ const utcSecond = (text) => {
   return Number.isFinite(time) && new Date(time).toISOString() === text.replace('Z', '.000Z') ? time : NaN;
 };
 
-// The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
+// The fields `description` matches in the approval for context `context` at `head`, with the status's
 // `target_url` (null where it has none), as { fields, url }, or null where no status has that context or its latest state
 // is not success. It throws a one-line reason for a reply it cannot trust, a URL that is neither absent nor text or a
 // description that does not match, so an unreadable approval never reads as given or as absent. The throw for a
@@ -781,7 +781,7 @@ function deferralOf(head, approval) {
   return { actor: approval.fields[3] ?? 'Owner', count, fingerprint: approval.fields[4], pull: approval.url };
 }
 
-// A pull request's URL, as the owner's approval records it.
+// A pull request's URL, as the approval records it.
 export const PULL_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/;
 // readDeferralApproval's approval, where a URL that is not a pull request's is malformed too. The commands that ask for
 // and write an approval read such a URL as naming another pull request, so that a new approval can replace it.
@@ -1225,7 +1225,7 @@ function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
 }
 
 // Why a merged pull request's held `check` cannot be called unapproved, as { cause, lasting }, `lasting` where no later
-// read changes it, or undefined where GitHub shows that no owner approval could have covered `own`, its own review. An
+// read changes it, or undefined where GitHub shows that no approval could have covered `own`, its own review. An
 // approval that covers it is a cause too, since this proves neither its part in the merge nor a carry. As in the live
 // carry, only an approval of a count carries, so only then are the force pushes read, before any history. The merged head
 // and then each earlier head they name are read once each, whatever the heads before it held.
@@ -1310,7 +1310,7 @@ const zeroDeferredReview = (body, source) => {
   return counts.valid && counts.deferred === 0n;
 };
 
-// Whether the owner's approval of testing gaps can cover the write-up: no unclosed HTML comment anywhere, as the verdict
+// Both actors need the same write-up for testing-gaps approval: no unclosed HTML comment anywhere, as the verdict
 // and the published receipt read it, no label line read differently (labelLineConflict), a settled zeroDeferredReview
 // whose review line is first in its section, no fallback declaration or Greptile owner skip anywhere in the raw
 // write-up or the guard's reading of it, comments and fenced code included, at any tier, and both its Failed and
@@ -1690,10 +1690,10 @@ export function savedIdentity(card, cwd, head, git) {
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
 // `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. `settingsHeld` is
 // settingsOwed's verdict on HEAD, which withHolds adds on every route. In Herdr mode a saved write-up that defers a
-// finding, or defers none and discloses a Failed or Untested line, reads the owner's approval from the origin
-// repository, at HEAD or carried from an earlier head of its pull request as deferralApprovalFor says, and every body
-// assessed is judged with it; a
-// settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
+// finding, or defers none and discloses a Failed or Untested line, reads the approval from the origin
+// repository at HEAD. Only an owner's deferral approval can carry from an earlier head (deferralApprovalFor).
+// Every body assessed is judged with that approval. A settings change past Tier 2 reads the owner's settings approval
+// there on every route. Otherwise no status is read. It
 // throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
 // published body the assessor cannot read, a damaged review findings record included, a settings change it cannot judge,
 // an approval reply it cannot trust, or a malformed approval status at HEAD where no carried approval covers each body
@@ -1980,7 +1980,7 @@ const reviewTextOutsideBlock = (text, source) => {
 
 /**
  * The findings that keep the saved write-up `saved` and the published body `published`, each [source, text], from a
- * ready or merge of `head` (`stage` `ready` or `merge`) or from the owner's approval of them (`approval`). Pure: it
+ * ready or merge of `head` (`stage` `ready` or `merge`) or from approval of them (`approval`). Pure: it
  * reads nothing itself. At `ready` and `merge` a reader's throw on a body passes to the caller; at `approval` none does.
  *
  * At `ready` and `merge` it runs a Herdr job's publication checks in order and returns the first finding alone, its
@@ -2152,7 +2152,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
   // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
   // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's raw Review,
   // Failed and Untested lines to read as the guard reads them, naming the first that differs by its place, and its
-  // Review block to be one plain review deferring nothing; its disclosed lines need the owner's approval of testing
+  // Review block to be one plain review deferring nothing; its disclosed lines need approval of testing
   // gaps at HEAD naming this pull request, and clear bodies refuse an approval of testing gaps left at HEAD, which no
   // longer matches them. The run-before-merge sentinel never merges, approved or not.
   const conflict = bodies.map(([source, body]) => labelLineConflict(body, source)).find((refusal) => refusal !== undefined);
@@ -2176,10 +2176,10 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
   } else if (bodies.some(([source, body]) => disclosedLines(body, source).length > 0)) {
     const approved = approval();
     if (!bodies.every(([source, body]) => deferralCovered(body, source, approved))) {
-      return finding('approval', "merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD");
+      return finding('approval', 'merges nothing while a disclosed Failed or Untested line lacks approval of that review at HEAD');
     }
   } else if (staleApproval()?.count === 0n) {
-    return finding('approval', "merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review");
+    return finding('approval', 'merges nothing while the approval of testing gaps at HEAD no longer matches its review');
   }
   if (bodies.some(([, body]) => RUN_BEFORE_MERGE_SENTINEL.test(readable(body)))) {
     return finding('run-before-merge', 'merges nothing while an Untested line still reads run-before-merge');
@@ -2195,7 +2195,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
 // push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD or carried
 // to it (deferralApprovalFor) of that review and its disclosed Failed and Untested lines, its merge deferring nothing its
-// label lines read as plain text shows them and a valid Review block, the owner's approval of testing gaps at HEAD for
+// label lines read as plain text shows them and a valid Review block, approval of testing gaps at HEAD for
 // any disclosed line and none at HEAD for clear bodies, its merge no Untested line reading run-before-merge, and its
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
 // session's), and, judged last, its ready and merge a pinned pull request open from job/<card> of origin into main with
