@@ -1539,6 +1539,26 @@ test("a Board move press keeps the keyboard on the moved card's title", async ()
   }
 });
 
+const lastBacklogScroll = (tree) => lastCall(nodeWithId(tree, `${BOARD_ID}list-backlog`), 'track_scroll').requests.at(-1);
+
+// new behaviour
+test('Moving a Ready card back beyond the first Backlog page keeps its title in view and focused', async () => {
+  const backlog = Array.from({ length: 25 }, (_, index) => boardCard(index + 1, `Work ${index + 1}`, 'Backlog', index + 1));
+  const ready = boardCard(26, 'Returning work', 'Ready', 1, { version: versionOf(26) });
+  const host = await boardScene('/repos/a', moveCache([...backlog, ready]), async () => {
+    if (lastCommand(host) === 'refresh') host.setCache(moveCache([...backlog, { ...ready, column: 'Backlog', order: 26, version: CHANGED }]));
+    return OK;
+  });
+  await pressMove(host, 'Move card 26 back to Backlog');
+  const tree = host.render();
+  const column = boardColumnOf(tree, 'backlog');
+  const titles = titlesIn(column);
+  assert.equal(titles.length, 26, `Backlog should draw 26 titles after moving card 26, drew ${titles.length}`);
+  assert.equal(titles.at(-1), ready.title);
+  assert.ok(trackedFocused(titleOf(column, 26)), 'the moved title keeps the keyboard at the end of Backlog');
+  assert.equal(lastBacklogScroll(tree), 25, 'Backlog scrolls to the moved title');
+});
+
 test("the Board's move controls are off while the side sheet is open", async () => {
   const host = await boardScene('/repos/a', moveCache());
   // Each control is looked up on its own Board card, since the open sheet draws its card's moves too.
@@ -3388,6 +3408,7 @@ test('the Board pages Backlog in order and searches beyond the visible cards', a
     await host.click(named(host.render(), name));
     const tree = host.render();
     assert.ok(trackedFocused(titleOf(tree, number)), `the first new title, card ${number}, holds the keyboard`);
+    assert.equal(lastBacklogScroll(tree), number - 1, `Backlog scrolls to the first new title, card ${number}`);
     assert.ok(!isDisabled(named(boardCardOf(tree, number), `Move card ${number} to Ready`)), 'the newly shown card can move');
   };
 
