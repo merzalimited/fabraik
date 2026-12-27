@@ -387,7 +387,7 @@
     },
     {
       "path": ".agents/skills/resume/references/release-update.md",
-      "sha256": "8a75cd70b19b851bd866a3a6c954092c96b9103dcbadc6fb58a7711705ed57b6"
+      "sha256": "d1ae5e1c68240daa42b13370f85ecb916635521eb8aeb01e9d300f1cbf1bf2f5"
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
@@ -431,7 +431,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "5579b09c8014768e16535b278e35761018409c7a67fccfd2a27bf1b44af4c60e"
+      "sha256": "8ed57525a0ab2fe99c65338cf1ad760150692065ff2cd59aabca2d151ae0c8a8"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -1071,7 +1071,7 @@
     },
     {
       "path": ".claude/skills/resume/references/release-update.md",
-      "sha256": "8a75cd70b19b851bd866a3a6c954092c96b9103dcbadc6fb58a7711705ed57b6"
+      "sha256": "d1ae5e1c68240daa42b13370f85ecb916635521eb8aeb01e9d300f1cbf1bf2f5"
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
@@ -1115,7 +1115,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "5579b09c8014768e16535b278e35761018409c7a67fccfd2a27bf1b44af4c60e"
+      "sha256": "8ed57525a0ab2fe99c65338cf1ad760150692065ff2cd59aabca2d151ae0c8a8"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",

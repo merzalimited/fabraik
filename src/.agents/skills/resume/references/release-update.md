@@ -3,6 +3,10 @@
 This file is part of the `resume` skill: a section number or quoted heading in it names a section of
 [its SKILL.md](../SKILL.md).
 
+For a named release that replaces or removes the installed delivery-lane contract, follow
+`<distribution>/docs/INSTALL-UPDATE.md#drain-the-delivery-lane` in the destination distribution. Use its Home
+updater check where it applies, including at the pre-merge check when another shared contract also changes.
+
 A release update's own writes are the shared files and the manifest
 it writes from the verified release, for `AGENTS.md` its shared region alone, with the seat values the seat
 settings file names, the shared files it removes because the verified release no longer lists them, and the two
