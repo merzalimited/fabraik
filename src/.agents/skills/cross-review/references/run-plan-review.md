@@ -9,6 +9,10 @@ The `resume` skill's Plan step sends a plan-first card's fixed plan to the other
 seat: a Claude-written plan goes to Codex and a Codex-written plan goes to Claude. Read each seat's settings
 from its file and dispatch it as configured. The Plan step owns exceptions and their records.
 
+For [sources the reviewer cannot access](../../resume/references/plan-review.md#grounding-before-design-and-review),
+include the source material separately from the plan in the review prompt or point to a file the reviewer can read.
+For the commands below, append the material to the Codex prompt before launch or name its file in the Claude request.
+
 **From a Claude session**: plain `codex exec` again. The sandbox has no network, so the prompt carries the
 charter, the card and the whole plan. The charter writes its findings to an assigned file, which the sandbox
 cannot do, so the request assigns none and asks for the JSON object as the final message. `<plan>` is the plan
