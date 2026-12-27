@@ -67,6 +67,9 @@ verify the trusted previous release before replacing or removing shared files. C
 
 ## Grounding
 
+The [Architecture and Seams Map](../docs/ARCHITECTURE-AND-SEAMS.md) links each task to the modules, boundaries,
+state locations and native capabilities it uses.
+
 Authorities: official Claude Code and Codex documentation for runtime behaviour; Herdr's native manuals, read live from
 the installed build with `hc --skill`, `herdr-app --skill`, `herdr-app commands` and, only while
 [a core is already live](../src/.agents/skills/herdr-setup/SKILL.md#2-start-the-core-with-a-clean-environment),
