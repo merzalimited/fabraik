@@ -1677,7 +1677,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "d879bc9b1c8bdb5b44118b920760da44da73e9c446977dbdefed46e4268dd5a5"
+      "sha256": "9981eea0b770faf9494785ef583dccaa9c87c2a90a8c803b5429d65de5f36438"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",

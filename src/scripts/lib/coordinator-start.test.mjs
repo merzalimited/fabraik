@@ -3090,7 +3090,7 @@ test('ANTI-REGRESSION: 612 paired skill fingerprints follow the authored source'
     path: folder + '/skills/example/SKILL.md', sha256: wakeHash(folder === '.agents' ? authored : text),
   })) }, null, 2) + '\n';
   commit(root, { [source]: 'original', [manifest]: paired('original'),
-    'docs/TESTING-STRATEGY.md': strategy('`node scripts/lib/factory-commit.mjs`') });
+    'docs/TESTING-STRATEGY.md': strategy('`node scripts/rebuild-manifest.mjs`') });
   for (const changed of ['src/.agents/skills/other/SKILL.md', source]) {
     const matched = changed === source;
     const pair = incoming(root, { [changed]: 'updated', [manifest]: paired('updated', matched ? 'updated' : 'original') });
