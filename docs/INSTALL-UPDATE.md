@@ -126,9 +126,10 @@ If the update replaces or removes the installed `scripts/lib/delivery-lane-contr
 before running the update. Turning the Herdr add-on off removes that file.
 
 If the same update also changes another shared file listed in step 5 of [Run the update](#run-the-update), keep
-coordinator starts paused through merge. After review settles, repeat steps 1, 3 and 4 with fresh evidence
-immediately before each attempt to reserve delivery, including every attempt after releasing a reservation.
-On the native merge queue route, repeat them immediately before marking the pull request ready on each attempt.
+coordinator starts paused through merge. After review settles, repeat steps 1, 3 and 4 with fresh evidence on
+each delivery attempt. Check immediately before reserving delivery, including after releasing a reservation.
+Without a reservation, check immediately before marking the pull request ready, including on the native merge
+queue route. If neither step applies, check immediately before submitting the update for merge.
 
 Apply the same decision at both checks. Each requires zero reservations and watchers. After the pre-merge check,
 continue that attempt without waiting for its own later delivery records to clear.
