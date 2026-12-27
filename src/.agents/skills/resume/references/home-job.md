@@ -64,6 +64,13 @@ have checked them.
    worktree as its working folder before any edit. If the guard refuses it because the witness was not recorded, run it
    again; after a second refusal, report the cause and continue. In both paths, `<job>` is `job-<N>`.
 
+   On Linux, startup of a coordinated Herdr job also records that witness, once it has verified the new worktree and
+   before restore or installation; a `checkout witness not recorded` line names why it did not and what follows, and
+   changes nothing else about startup. The HEAD check above stays required. A startup that fails later leaves the
+   witness for the worktree it retained, so recover in that worktree: removing it and running startup again in the same
+   terminal makes a different checkout, whose witness conflicts, and cleanup then holds the job. Nothing removes the
+   first witness automatically.
+
    - Exit 0 means the worktree is ready and the skipped-build report is complete.
    - Exit 6 means installation succeeded and the worktree is ready, with a partial skipped-build report.
      Report the evidence gap.

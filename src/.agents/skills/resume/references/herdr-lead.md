@@ -93,13 +93,14 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   Codex job startup requires the versioned executable and hooks the owner has trusted in Codex's `/hooks`.
   `start` admits a startable `Ready` card, a card with a branch, worktree or draft on a `continue` or `stopped` verdict,
   or a stopped Codex job with a verified same-parent stale claim. Jobs build in parallel and [reserve delivery from their own terminal](herdr-job.md#delivery-in-the-job).
-- **Running places.** Under the cap lock, `start` lists the job terminals with `hc ls --label
-  fabraik.role=job --json` and reads each with `hc get <address> --json`. A running place is a live job
-  terminal of this machine running a program, even if just started or resumed. A blocked job or a working Codex
-  job with a verified, active unanswered question frees its place; on a worker that question frees none. So does
-  `fabraik.stopped=<kind>` outside `working`, or a kept shell, `resting` in `classifyTerminal`
-  (`scripts/lib/board-claim.mjs`), the one job-state classifier. At the cap, `start` names the cards taking places. `cap` in
-  `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` sets it: 1 or more (5 if unset) or `"off"` to not count;
+- **Running places.** Under the cap lock, `start` reads `hc ls --label fabraik.role=job --json`
+  and each `hc get <address> --json`. A live job terminal of this machine running a program, even one
+  just started or resumed, takes a place. A blocked job or working Codex job with a verified, active
+  unanswered question frees its place; on a worker that question frees none. So does `fabraik.stopped=<kind>`
+  outside `working`, or a kept shell, `resting` in `classifyTerminal` (`scripts/lib/board-claim.mjs`).
+  At the cap, `start` first frees the place of each home job whose exact pull request merged in its current run
+  and names any it cannot verify. `cap` in
+  `${XDG_CONFIG_HOME:-~/.config}/fabraik/lead.json` sets it: 1 or more (5 if unset) or `"off"`, no count;
   `node scripts/settings.mjs machine cap=<n|off>` saves it.
 - **Confirm a start.** Fresh Claude Code prints `Card <N>'s job session <name> is starting in tab job <N> with session
   <id>, requesting model <model> at effort <effort>, not yet confirmed: hc get <name> --json shows it.` Fresh Codex prints `Card

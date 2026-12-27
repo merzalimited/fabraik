@@ -1,4 +1,5 @@
-// herdr-binding.mjs: Codex bind records, job launch marks and a bound job's placement in the Herdr roster. It loads
+// herdr-binding.mjs: Codex bind records, job launch marks, the checks that tie a live Codex job to its binding and a bound
+// job's placement in the Herdr roster. It loads
 // without coordinator.mjs, so the cleanup, the guards and review read a job's binding without the whole coordinator.
 
 import { createHash } from 'node:crypto';
@@ -146,6 +147,49 @@ export async function readLiveCodexBinding({ root, hc }) {
   if (labels['fabraik.runstart'] !== binding.runStart) throw new Error('the live Herdr run start differs from the bind record');
   if (thread !== binding.threadId) throw new Error('CODEX_THREAD_ID differs from the bind record thread');
   return binding;
+}
+
+// The binding must record this live job, its launch and the root thread; a mismatch throws.
+export function checkedBindingIdentity(binding, job, thread) {
+  if (binding.card !== job.card || binding.runStart !== job.runStart || binding.terminalCreatedMs !== job.created
+      || binding.parentAddress !== job.parent || binding.threadId !== thread) throw new Error('binding identity mismatch');
+}
+
+// Whether `commit` is a full commit and `workflowRoot` its canonical path in the workflow store at `root`.
+export async function namesStoredVersion(root, commit, workflowRoot) {
+  const { workflowStore } = await import('./workflow-pin.mjs');
+  return typeof commit === 'string' && FULL_COMMIT.test(commit) && workflowRoot === join(workflowStore(root), commit);
+}
+
+// A standalone job's version 3 binding, its label and its launch mark name one workflow version; beside a version 1
+// binding neither the label nor the mark exists. A mismatch throws.
+export async function checkedStandaloneBinding(binding, job, launch, root) {
+  if (binding.version === 1 && job.workflow === undefined && launch.workflowRoot === undefined) return;
+  if (binding.version !== 3 || job.workflow !== binding.workflow || !await namesStoredVersion(root, binding.workflow, launch.workflowRoot)) {
+    throw new Error('standalone binding mismatch');
+  }
+}
+
+// A version 2 binding must match the job's labels and its launch marks; a mismatch throws.
+export async function checkedHomeBinding(binding, job, launch, root) {
+  if (binding.version !== 2 || job.space !== binding.spaceId || job.tab !== binding.tabId || job.workflow !== binding.workflow
+      || job.repository !== binding.repositoryId || launch.repositoryId !== binding.repositoryId
+      || !await namesStoredVersion(root, binding.workflow, launch.workflowRoot)) {
+    throw new Error('home binding mismatch');
+  }
+}
+
+// The home-launched job's registered worktree: the project's `job/<card>` branch checked out at the home's
+// worktrees/<name>/job-<card>, with `git` reading the project's clone.
+export async function checkedHomeJobCheckout(root, projectRoot, card, repositoryId, git) {
+  const { checkedJobCheckout } = await import('./herdr-checkout.mjs');
+  const { homeJobOf } = await import('./home-project.mjs');
+  const checkout = checkedJobCheckout(projectRoot, card, git);
+  const homeJob = homeJobOf(checkout.worktree, root);
+  if (!homeJob || homeJob.worktree !== checkout.worktree || homeJob.entry.repositoryId !== repositoryId
+      || projectRoot !== join(root, 'projects', homeJob.entry.name)
+      || checkout.worktree !== join(root, 'worktrees', homeJob.entry.name, `job-${card}`)) throw new Error('unverified home job worktree');
+  return checkout;
 }
 
 // A home's Codex job stays where it was bound: the native roster, not its labels, lists its terminal exactly once, in the

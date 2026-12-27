@@ -2,7 +2,8 @@
 
 This file is part of the `resume` skill: a section number or quoted heading in it names a section of
 [its SKILL.md](../SKILL.md). It holds a coordinated Herdr job's stopped-delivery recovery under
-[Delivery in the job](herdr-job.md#delivery-in-the-job).
+[Delivery in the job](herdr-job.md#delivery-in-the-job), and when a
+[merged job's running place](#a-merged-jobs-running-place) frees.
 
 The job row shows the waiting or stopped reason. Follow the case it names.
 
@@ -56,6 +57,25 @@ after the owner reviewed the definitions in `/hooks`, or when he declines to tru
 
 A pinned Claude Code job checks itself: an accidentally replaced frozen copy is caught only at the next start or resume,
 where it is repaired. Callers without a pinned job keep the bullets above.
+
+## A merged job's running place
+
+The place of a job a home started, one whose record carries `fabraik.repository`, frees at its merge, without cleanup or
+card closure. Any other job keeps its place until it ends, stops or waits on the owner. At the cap, `start` frees the
+place of each home job whose exact pull request merged in its current run, one at a time until fewer places than the cap
+are taken. Where it then refuses, it adds `Card <N> keeps its place: its merge could not be verified: <reason>.` for each
+home job whose merge it could not verify. A home job's current run starts at the later of its terminal's `created_ms` and
+its `fabraik.continued` label, which `start` writes when it continues a stopped job.
+
+These limits affect the count only; nothing is stopped or removed:
+
+- The run start uses this machine's clock and the merge uses GitHub's, so a difference between them can misjudge a merge
+  that falls that close to the run's start.
+- A message the workflow does not document, typed into a job after its merge, records no continuation, so the earlier
+  merge can free its place while it works.
+- An owner's answer continues the current run and starts no new one. A job that does new work on such an answer after
+  its merge takes no place.
+- A job that `start` continues after its merge, for example to finish closeout, keeps its place until it ends.
 
 ## Retry an evicted entry
 

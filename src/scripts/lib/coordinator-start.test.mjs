@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
@@ -16,9 +16,10 @@ import { classifyCard } from './closeout-cleanup.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSION, RUN_AT, committedRoot, KEPT_SESSION, KEPT_RUN, RESUME_PROMPT,
   keptLabels, pinGit, pinMark, WORKFLOW_CAPABILITIES, CODEX_CAPABILITIES, liveRecord, agyRecord, codexProcessProof, argvFor, flagsOf, opened, issue, trackerFor, JOB_PROMPT, escaped,
-  jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
+  jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, jobRefCard, mergedPulls, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
-  nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING } from './coordinator-fixtures.mjs';
+  nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING,
+  ENROLLED_OWNER, enrolledRepository, enrolledHome, homeJobFixture } from './coordinator-fixtures.mjs';
 
 test('ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied', async () => {
   const root = '/srv/projects/fabraik';
@@ -799,7 +800,7 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   // With a place free the label goes first, then the message is sent to the same terminal with no force, and no session launches.
   const room = arrange();
   assert.equal(await room.start(11, { cap: () => 1 }), 0, room.lines.join('\n'));
-  assert.deepEqual(changes(room), [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
+  assert.deepEqual(changes(room), [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #11.']]);
   assert.equal(room.details.t11.labels['fabraik.stopped'], '');
   assert.deepEqual(room.app.filter((args) => args[1] === 'tab.new'), [], 'no tab opens');
 
@@ -810,7 +811,7 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   Object.assign(unlabelled.terminals[0], { cwd: worktreeOf(11) });
   unlabelled.details.t11.labels = { 'fabraik.stopped': 'overload' };
   assert.equal(await unlabelled.start(11, { cap: () => 1 }), 0, unlabelled.lines.join('\n'));
-  assert.deepEqual(changes(unlabelled), [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
+  assert.deepEqual(changes(unlabelled), [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #11.']]);
   assert.deepEqual(unlabelled.app.filter((args) => args[1] === 'tab.new'), [], 'no tab opens');
 
   // Herdr stops showing the job's foreground after the start has judged it under the cap lock: refused, and nothing changes.
@@ -835,6 +836,191 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   assert.deepEqual(changes(lost), []);
   assert.equal(lost.details.t11.labels['fabraik.stopped'], 'context');
   assert.equal(readsSince, 1);
+});
+
+// The repository, commits and merged pull requests of the #514 cases, whose counted jobs are a home's, of its enrolled clone
+// enrolled, and started at 2026-11-19T10:00:00Z.
+const MERGE_REPO = `${ENROLLED_OWNER}/enrolled`;
+const [HEAD_11, HEAD_12, OTHER_HEAD] = ['1'.repeat(40), '2'.repeat(40), '3'.repeat(40)];
+const pullOf = (card, head, extra = {}) => ({ repo: MERGE_REPO, number: 100 + card, card, head, mergedAt: '2026-11-19T11:00:00Z', ...extra });
+const atJob = (root, card, head, branch = `refs/heads/job/${card}`) => ({ path: `${root}/.claude/worktrees/job-${card}`, branch, head });
+const mergeClone = (t) => {
+  const root = enrolledRepository(t, 'enrolled');
+  return { root, home: enrolledHome([root]) };
+};
+/** @param {{ root: string, home: string }} clone @param {{ branches?: number[], registered?: { path: string, branch?: string, head?: string }[], tips?: Record<number, string>, pulls?: Parameters<typeof mergedPulls>[1], pages?: unknown }} world */
+function mergeWorld({ root, home }, { branches = [], registered = [], tips = {}, pulls = [], pages = READY_BOARD() }) {
+  const job = homeJobFixture({ root, home, project: space('spproject1', 'enrolled', [['tb1', '1']], null, root), pages });
+  const git = gitFor(settingsText({ coordinator: { model: 'sonnet', effort: 'high' } }), [], { root, branches, registered, tips, origin: `https://github.com/${MERGE_REPO}.git` });
+  return { job, git, rawGh: mergedPulls(job.tracker.options.rawGh, pulls), options: { coordinatorRoot: home, repository: MERGE_REPO } };
+}
+/** @param {ReturnType<typeof mergeWorld>['job']} job @param {number} card @param {string} [status] @param {Record<string, unknown>} [labels] */
+const addCounted = (job, card, status = 'working', labels = {}) => job.addJob(`t${card}`, card, 'claude', status,
+  /** @type {Record<string, string>} */ ({ 'fabraik.repository': 'R_enrolled', ...labels }));
+// What a start of card 5 came to: every line of a refusal, and of an admission only those about a counted job's place.
+const placeOutcome = async (job, options) => {
+  const code = await job.start(5, options);
+  return { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place')) : [...job.lines],
+    removals: job.calls.filter(([verb]) => verb === 'kill' || verb === 'rm') };
+};
+const admitted = { code: 0, launches: 1, lines: [], removals: [] };
+const refusedAt = (cap, cards, ...lines) => ({ code: 1, launches: 0, removals: [],
+  lines: [`Card 5 not started: ${cap} of ${cap} running places are taken (cards ${cards}); a job waiting on the owner takes none.`, ...lines] });
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table. In process: three starts from one home on its one
+// enrolled clone.
+test('514 a coordinator start frees the place of each job whose exact pull request merged in its current run, before any cleanup', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const clone = mergeClone(t);
+  const { root } = clone;
+  const present = { branches: [11], registered: [atJob(root, 11, HEAD_11)], tips: { 11: HEAD_11 }, pulls: [pullOf(11, HEAD_11)] };
+  const second = { branches: [12], registered: [atJob(root, 12, HEAD_12)], tips: { 12: HEAD_12 } };
+  const outcomes = {};
+  for (const [row, { cards, cap, ...world }] of Object.entries({
+    'a card still open, its branch and worktree present': { cards: [11], cap: 1, ...present,
+      pages: [leanBoardPage([issue(5), issue(11, { status: 'In progress' })])] },
+    'one verified merge of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, ...second, pulls: [pullOf(12, HEAD_12)] },
+    'two verified merges of three jobs at a cap of two': { cards: [11, 12, 13], cap: 2, branches: [...present.branches, ...second.branches],
+      registered: [...present.registered, ...second.registered], tips: { ...present.tips, ...second.tips }, pulls: [pullOf(11, HEAD_11), pullOf(12, HEAD_12)] },
+  })) {
+    const { job, git, rawGh, options } = mergeWorld(clone, world);
+    for (const card of cards) addCounted(job, card);
+    outcomes[row] = await placeOutcome(job, { ...options, cap: () => cap, git, rawGh });
+  }
+  assert.deepEqual(outcomes, {
+    'a card still open, its branch and worktree present': admitted,
+    'one verified merge of three jobs at a cap of two': refusedAt(2, '11, 13'),
+    'two verified merges of three jobs at a cap of two': admitted,
+  });
+});
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table. Every row but the Windows ones runs card 11 beside card
+// 12, whose verified merge frees its place in the same start. Oracle of the two Windows rows, which run card 11 alone: the plan's
+// claim R11.2, a home list path with no drive or share frees no place and one on a share is read. A reason the plan does not fix
+// is read as <reason>. Recurring cost: one home with its clone, and one start in process for each row.
+test('ANTI-REGRESSION: 514 a coordinator start keeps the place of a job whose merge is unproven or older than its current run', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const clone = mergeClone(t);
+  const { root } = clone;
+  const UNVERIFIED = 'Card 11 keeps its place: its merge could not be verified: ';
+  const unverified = `${UNVERIFIED}<reason>.`;
+  const reasonless = (line) => (line.startsWith(UNVERIFIED) && line !== `${UNVERIFIED}its checkout is on another branch.`
+    && line.endsWith('.') && line.length > UNVERIFIED.length + 1 ? unverified : line);
+  /** @param {{ registered?: { path: string, branch?: string, head?: string }[], tip?: string, pulls?: Parameters<typeof mergedPulls>[1] }} [row] */
+  const arrange = ({ registered = [atJob(root, 11, HEAD_11)], tip = HEAD_11, pulls = [pullOf(11, HEAD_11)] } = {}) => mergeWorld(clone, {
+    branches: [11, 12], registered: [...registered, atJob(root, 12, HEAD_12)], tips: { 11: tip, 12: HEAD_12 }, pulls: [...pulls, pullOf(12, HEAD_12)] });
+  const beside = async ({ job, git, rawGh, options }) => {
+    addCounted(job, 12);
+    const outcome = await placeOutcome(job, { ...options, cap: () => 1, git, rawGh });
+    return { ...outcome, lines: outcome.lines.map(reasonless) };
+  };
+  /** @param {ReturnType<typeof mergeWorld>} world @param {{ created?: string, labels?: Record<string, unknown> }} [run] */
+  const counted = (world, { created, labels } = {}) => {
+    addCounted(world.job, 11, 'working', labels);
+    if (created) world.job.details.t11.created_ms = Date.parse(created);
+    return world;
+  };
+  const outcomes = {};
+
+  // Card 11 merged at 11:00, stopped, then continued in its terminal by a start at 12:00, its tip unchanged and its card closed again.
+  const continued = arrange();
+  addCounted(continued.job, 11, 'done', { 'fabraik.stopped': 'context' });
+  const underway = trackerFor({ pages: [leanBoardPage([issue(11, { status: 'In progress' })])] });
+  assert.equal(await continued.job.start(11, { ...continued.options, git: continued.git, rawGh: underway.options.rawGh }), 0, continued.job.lines.join('\n'));
+  const labelled = continued.job.calls.filter(([verb]) => verb === 'label');
+  continued.job.calls.length = 0;
+  continued.job.lines.length = 0;
+  outcomes['merged, then continued in the same terminal'] = { labelled, ...await beside(continued) };
+
+  const unreadBranch = arrange({ registered: [] });
+  const branchGit = unreadBranch.git;
+  unreadBranch.git = (args) => {
+    if (args[0] === 'rev-parse' && jobRefCard(args) === '11') throw new Error('fatal: unable to read the branch');
+    return branchGit(args);
+  };
+  const unlisted = arrange();
+  const listingGh = unlisted.rawGh;
+  unlisted.rawGh = (args) => {
+    if (args[1] === 'list' && args.includes('job/11')) throw new Error('HTTP 502: Bad Gateway');
+    return listingGh(args);
+  };
+  const malformed = arrange();
+  const viewingGh = malformed.rawGh;
+  malformed.rawGh = (args) => (args[1] === 'view' && args.includes('111') ? '{' : viewingGh(args));
+  // The listing of card 11's merged pull requests rewritten by `change`; its one valid row stays the one that matches.
+  const relisted = (change) => {
+    const world = arrange();
+    const listing = world.rawGh;
+    world.rawGh = (args) => (args[1] === 'list' && args.includes('job/11') ? JSON.stringify(change(JSON.parse(listing(args)))) : listing(args));
+    return counted(world);
+  };
+
+  for (const [row, world] of Object.entries({
+    'a new terminal on the old tip': counted(arrange(), { created: '2026-11-19T11:30:00Z' }),
+    'merged at the instant the run started': counted(arrange(), { created: '2026-11-19T11:00:00Z' }),
+    'no merged pull request': counted(arrange({ pulls: [] })),
+    'its checkout detached on another commit': counted(arrange({ registered: [{ path: `${root}/.claude/worktrees/job-11`, head: OTHER_HEAD }] })),
+    'its checkout on another branch': counted(arrange({ registered: [atJob(root, 11, HEAD_11, 'refs/heads/spike')] })),
+    'a moved tip': counted(arrange({ registered: [], tip: OTHER_HEAD })),
+    'two matching merged pull requests': counted(arrange({ pulls: [pullOf(11, HEAD_11), pullOf(11, HEAD_11, { number: 121 })] })),
+    'a pull request from a fork': counted(arrange({ pulls: [pullOf(11, HEAD_11, { cross: true })] })),
+    'a pull request onto another base': counted(arrange({ pulls: [pullOf(11, HEAD_11, { base: 'release' })] })),
+    'a merge time that is not canonical UTC': counted(arrange({ pulls: [pullOf(11, HEAD_11, { mergedAt: '2026-12-26' })] })),
+    'an unreadable run start': counted(arrange(), { labels: { 'fabraik.continued': 'yesterday' } }),
+    'a run start that is not text': counted(arrange(), { labels: { 'fabraik.continued': ['1795082400000'] } }),
+    'a branch read that fails': counted(unreadBranch),
+    'a merged pull request listing that fails': counted(unlisted),
+    'a malformed exact pull request read': counted(malformed),
+    'a merged pull request listing that is not an array': relisted((rows) => ({ length: 0, rows })),
+    'a listed merged pull request with no commit': relisted((rows) => [...rows, { number: 121 }]),
+    'a listed merged pull request with a short commit': relisted((rows) => [...rows, { number: 121, headRefOid: HEAD_11.slice(0, 7) }]),
+    'a listed merged pull request with a bad number': relisted((rows) => [...rows, { number: 0, headRefOid: OTHER_HEAD }]),
+  })) outcomes[row] = await beside(world);
+
+  const listPath = join(clone.home, '.agents', 'home-projects.json');
+  const list = readFileSync(listPath);
+  // A Windows start with card 11 counted alone, the home list giving its project's folder as `path`.
+  const listedAt = async (path, { job, git, rawGh, options }) => {
+    const { projects } = JSON.parse(String(list));
+    projects[0].path = path;
+    writeFileSync(listPath, JSON.stringify({ projects }));
+    job.details.t0 = { ...WINDOWS_RUNNING, address: 't0', cwd: clone.home };
+    addCounted(job, 11);
+    const outcome = await placeOutcome(job, { ...options, platform: 'win32', cap: () => 1, git, rawGh });
+    writeFileSync(listPath, list);
+    return { ...outcome, lines: outcome.lines.map(reasonless) };
+  };
+  outcomes['on Windows, a home list path that names no drive or share'] = await listedAt(root, arrange());
+  // Linux reads //path as the same folder and win32.parse as a share; the Git double still lists the paths normally spelt.
+  outcomes['on Windows, a home list path on a share'] = await listedAt(`/${root}`,
+    { ...mergeWorld({ root: `/${root}`, home: clone.home }, { pulls: [pullOf(11, HEAD_11)] }), git: arrange().git });
+
+  const silent = refusedAt(1, '11');
+  const named = refusedAt(1, '11', unverified);
+  assert.deepEqual(outcomes, {
+    'merged, then continued in the same terminal': { labelled: [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000']], ...silent },
+    'a new terminal on the old tip': silent,
+    'merged at the instant the run started': silent,
+    'no merged pull request': silent,
+    'its checkout detached on another commit': named,
+    'its checkout on another branch': refusedAt(1, '11', `${UNVERIFIED}its checkout is on another branch.`),
+    'a moved tip': named,
+    'two matching merged pull requests': named,
+    'a pull request from a fork': named,
+    'a pull request onto another base': named,
+    'a merge time that is not canonical UTC': named,
+    'an unreadable run start': named,
+    'a run start that is not text': named,
+    'a branch read that fails': named,
+    'a merged pull request listing that fails': named,
+    'a malformed exact pull request read': named,
+    'a merged pull request listing that is not an array': named,
+    'a listed merged pull request with no commit': named,
+    'a listed merged pull request with a short commit': named,
+    'a listed merged pull request with a bad number': named,
+    'on Windows, a home list path that names no drive or share': named,
+    'on Windows, a home list path on a share': admitted,
+  });
 });
 
 test('ANTI-REGRESSION: a coordinator start whose running places or cap cannot be read starts nothing and says why', async (t) => {
@@ -1477,7 +1663,7 @@ test('1127 a runtime request cannot switch a recorded job', async (t) => {
   stopped.lines.length = 0;
   assert.equal(await stopped.start(11), 0, stopped.lines.join('\n'));
   assert.deepEqual(stopped.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
-    [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #11.']]);
+    [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #11.']]);
 });
 
 // Make the stop marker and the current Herdr records observable through the real start command. With `workflow` a Codex job's
@@ -1521,7 +1707,7 @@ async function assertStoppedRuntimeChoice(job, purpose, options, continued) {
   }
   assert.equal(status, 0, output);
   assert.deepEqual(job.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
-    [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']], purpose);
+    [['label', 't15', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't15', 'Carry on with card #5.']], purpose);
   assert.equal(job.details.t15.labels['fabraik.stopped'], '', purpose);
   assert.deepEqual(job.app.filter(([kind]) => kind !== 'ls'), [], purpose);
   assert.deepEqual(trackerWrites(job), [], purpose);
@@ -1641,7 +1827,7 @@ async function stoppedWindowsLauncherChoice(script, mark = win32.join(WINDOWS_RO
     observed: {
       code,
       continued: isDeepStrictEqual(job.calls.filter(([kind]) => !['ls', 'get'].includes(kind)),
-        [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']]),
+        [['label', 't15', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't15', 'Carry on with card #5.']]),
       refused: /the recorded job runtime at t15 could not be verified/i.test(output),
     },
     output,
@@ -1916,7 +2102,7 @@ test('25 a stopped Codex job is told its drift and how to withdraw, in a replace
     refused: refused.seen,
   }, {
     replaced: { code: 0, told: [true] },
-    continued: { code: 0, state: 'live', stopped: '', acts: [{ args: ['label', 't10', 'fabraik.stopped='], intact: true },
+    continued: { code: 0, state: 'live', stopped: '', acts: [{ args: ['label', 't10', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], intact: true },
       { args: ['send', 't10', `Carry on with card #5. ${notice}`], intact: true }] },
     refused: { code: 1, state: 'live', stopped: 'overload', acts: [] },
   }, `replaced: ${replaced.job.lines.join('\n')}\ncontinued: ${continued.said}\nrefused: ${refused.said}`);

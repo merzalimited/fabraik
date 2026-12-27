@@ -19,7 +19,7 @@ import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, RUN_AT, 
   deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_CAPABILITIES, CODEX_JOB_PROMPT, CODEX_PINNED_GUIDANCE, jobFixture, READY_BOARD, worktreeOf, addKept,
   launchesReplacement, resumeOptions, advanceMain, retainedArgv, workflowLabels, addRetained, trackerWrites, assertStartReadsOnly, codexExecutable,
   CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, commitCodexContracts, pinnedProject, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
-  enrolledHome, homeJobFixture, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
+  enrolledHome, homeJobFixture, mergedPulls, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
 
 // A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
 // `origin` included, as the fake git of `job` does.
@@ -267,7 +267,7 @@ test('coordinator home: an enrolled recorded session resumes only under its reco
     const carried = job.calls.filter(([verb]) => ['label', 'send'].includes(verb));
     if (binding === 'R_enrolled') {
       assert.equal(status, 0, said);
-      assert.deepEqual(carried, [['label', 't15', 'fabraik.stopped='], ['send', 't15', 'Carry on with card #5.']], said);
+      assert.deepEqual(carried, [['label', 't15', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't15', 'Carry on with card #5.']], said);
     } else {
       assert.deepEqual(carried, [], `${label}: no label cleared and no carry-on sent`);
       assert.equal(status, 1, said);
@@ -792,7 +792,7 @@ test('ANTI-REGRESSION: 25 a Home Codex job resumes and continues on its recorded
   }, {
     resumed: { code: 0, labels: [`fabraik.workflow=${resumed.homeMain}`], marks: [`FABRAIK_WORKFLOW_ROOT=${join(resumed.store, resumed.homeMain)}`],
       guided: [true], removed: [['rm', 't11']] },
-    continued: { code: 0, acts: [['label', 't11', 'fabraik.stopped='], ['send', 't11', 'Carry on with card #5.']] },
+    continued: { code: 0, acts: [['label', 't11', 'fabraik.stopped=', 'fabraik.continued=1795089600000'], ['send', 't11', 'Carry on with card #5.']] },
   }, `resumed: ${resumed.job.lines.join('\n')}\ncontinued: ${continued.job.lines.join('\n')}`);
 });
 
@@ -1429,7 +1429,7 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
   for (const [row, { reads: [before, locked, later], occupied, refusal }] of Object.entries(rows)) {
     const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled) });
     job.machines = [{ name: 'worker', state: 'needs_login' }, { name: 'spare', state: 'needs_login' }];
-    if (occupied) job.addJob('t11', 11, 'claude', 'working');
+    if (occupied) job.addJob('t11', 11, 'claude', 'working', { 'fabraik.repository': 'R_enrolled' });
     let current = before;
     let inLock = false;
     let capReads = 0;
@@ -1454,6 +1454,127 @@ test('609 coordinator home: a local project starts while a worker is unknown, an
     expected[row] = { code: refusal ? 1 : 0, launches: refusal ? 0 : 1, refusal, workerListings: 0, capReads: 0 };
   }
   assert.deepEqual(outcomes, expected);
+});
+
+// Card 21 of the project second holds the only place while card 5 of enrolled starts, its pull request merged at `head`, the
+// commit of its branch and of its checkout, detached in the home's folder for second. `start` runs that start with GitHub
+// giving any address but enrolled's as the repository `identity`, second's own unless given, and the pull request's
+// repository as `repo`; `asked` then holds the arguments of every GitHub call, `identityOf` picks those reading second's
+// identity and `aboutSecond` those and the ones for card 21's merged pull requests.
+// An `identity` that is an error is what GitHub throws for that read. Its origin reads as GitHub's address, not a local folder,
+// so the rewrite enrolledRepository adds is removed.
+function secondProjectMerge(t) {
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const second = join(dirname(enrolled), 'second');
+  const cloned = enrolledRepository(t, 'second');
+  renameSync(cloned, second);
+  pinGit(second, 'config', '--unset', `url.${dirname(dirname(dirname(cloned)))}.insteadOf`);
+  const home = enrolledHome([enrolled, second]);
+  const head = pinGit(second, 'rev-parse', 'refs/heads/main');
+  pinGit(second, 'branch', 'job/21', head);
+  const checkout = join(home, 'worktrees', 'second', 'job-21');
+  pinGit(second, 'worktree', 'add', '--detach', checkout, head);
+  const pull = { number: 221, card: 21, head, mergedAt: '2026-11-19T11:00:00Z' };
+  /** @type {string[][]} */
+  const asked = [];
+  const identityOf = (args) => args[0] === 'repo' && args[1] === 'view' && args.at(-1) !== `https://github.com/${ENROLLED_OWNER}/enrolled.git`;
+  const aboutSecond = (args) => identityOf(args) || (args[0] === 'pr' && args.includes('job/21'));
+  // `record` replaces the repository label and the folder of card 21's record.
+  const start = async (/** @type {{ id: string, nameWithOwner: string } | Error} */ identity = { id: 'R_second', nameWithOwner: `${ENROLLED_OWNER}/second` },
+    repo = `${ENROLLED_OWNER}/second`,
+    /** @type {{ label: Record<string, string>, cwd: string }} */ record = { label: { 'fabraik.repository': 'R_second' }, cwd: home }) => {
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled),
+      others: [space('spsecond', 'second', [['tbsecondjob21', 'job 21']], null, second)] });
+    job.addJob('t20', 21, 'claude', 'working', { 'fabraik.space': 'spsecond', ...record.label });
+    Object.assign(job.terminals[0], { name: 'second-job-21', cwd: second });
+    Object.assign(job.details.t20, { name: 'second-job-21', cwd: record.cwd });
+    const rawGh = (args) => {
+      if (!identityOf(args)) return job.tracker.options.rawGh(args);
+      if (identity instanceof Error) throw identity;
+      return JSON.stringify({ ...identity, defaultBranchRef: { name: 'main' } });
+    };
+    const gh = mergedPulls(rawGh, [{ ...pull, repo }]);
+    asked.length = 0;
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`, cap: () => 1, rawGh: (args) => {
+      asked.push(args);
+      return gh(args);
+    } });
+    return { code, launches: job.runs().length, lines: code === 0 ? job.lines.filter((line) => line.includes('keeps its place')) : job.lines };
+  };
+  return { second, head, checkout, asked, identityOf, aboutSecond, start };
+}
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's clone rule, a record labelled fabraik.repository is read in the home
+// list's clone of that ID, its rule that the clone's live origin must be that entry's repository by name and ID, and its Rule
+// table. The row of another ID breaks GitHub's half of that identity, and the row of another repository the clone's half with
+// GitHub confirming the entry, while the enrolled name still has the matching merge. Oracle of the letter case row: the plan's
+// claim R3.3. Oracle of the row with no repository: the plan's claim R10.1, a record with no fabraik.repository is never read for
+// a merge, though its folder is a clone holding the matching merge. Oracle of the SSH username row: the plan's claim R11.1,
+// GitHub is asked only at the address built from the home list entry. Oracle of the unreadable identity: the plan's rule that the
+// clone's live origin must be confirmed on GitHub. Oracle of the checkout and both gone rows: the plan's claim R10.1, a record with
+// the repository's ID keeps its outcomes, so it frees with its checkout alone, or with neither branch nor checkout. Recurring cost:
+// one start in process over second's real Git for each row.
+test("ANTI-REGRESSION: 514 a home start reads a counted job's merge from that job's own repository", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { second, head, checkout, asked, identityOf, aboutSecond, start } = secondProjectMerge(t);
+  const reasonless = (outcome) => ({ ...outcome,
+    lines: outcome.lines.map((line) => line.replace(/^(Card 21 keeps its place: its merge could not be verified: ).+\.$/, '$1<reason>.')) });
+  const outcomes = { 'on the merged commit': reasonless(await start()) };
+  const url = pinGit(second, 'config', '--get', 'remote.origin.url');
+  outcomes['its record names no repository'] = { ...reasonless(await start(undefined, undefined, { label: {}, cwd: second })), asked: asked.filter(aboutSecond) };
+  const spelled = `${ENROLLED_OWNER}/Second`;
+  pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/SECOND.git`);
+  outcomes["its origin, entry and GitHub's name differ only in letter case"] = reasonless(await start({ id: 'R_second', nameWithOwner: spelled }, spelled));
+  pinGit(second, 'remote', 'set-url', 'origin', `ssh://synthetic-marker@github.com/${ENROLLED_OWNER}/second.git`);
+  outcomes['its origin is an SSH address with a username'] = { ...reasonless(await start()),
+    marked: asked.filter((args) => args.some((arg) => arg.includes('synthetic-marker'))),
+    viewed: asked.filter(identityOf).map((args) => args.at(-1)) };
+  pinGit(second, 'remote', 'set-url', 'origin', url);
+  pinGit(checkout, 'checkout', '--quiet', '--detach', pinGit(second, 'commit-tree', `${head}^{tree}`, '-p', head, '-m', 'Unmerged work'));
+  outcomes['on another commit'] = reasonless(await start());
+  pinGit(checkout, 'checkout', '--quiet', '--detach', head);
+  outcomes['its origin has another ID'] = reasonless(await start({ id: 'R_other', nameWithOwner: `${ENROLLED_OWNER}/second` }));
+  pinGit(second, 'remote', 'set-url', 'origin', `https://github.com/${ENROLLED_OWNER}/other.git`);
+  outcomes['its origin names another repository'] = reasonless(await start());
+  pinGit(second, 'remote', 'set-url', 'origin', url);
+  outcomes['an unreadable GitHub identity of its origin'] = reasonless(await start(new Error('HTTP 502: Bad Gateway')));
+  pinGit(second, 'branch', '-D', 'job/21');
+  outcomes['only its checkout left'] = reasonless(await start());
+  pinGit(second, 'worktree', 'remove', checkout);
+  outcomes['its branch and checkout both gone'] = reasonless(await start());
+  const kept = { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.',
+    'Card 21 keeps its place: its merge could not be verified: <reason>.'] };
+  assert.deepEqual(outcomes, {
+    'on the merged commit': { code: 0, launches: 1, lines: [] },
+    'its record names no repository': { code: 1, launches: 0, lines: ['Card 5 not started: 1 of 1 running places are taken (cards 21); a job waiting on the owner takes none.'],
+      asked: [] },
+    "its origin, entry and GitHub's name differ only in letter case": { code: 0, launches: 1, lines: [] },
+    'its origin is an SSH address with a username': { code: 0, launches: 1, lines: [], marked: [],
+      viewed: [`https://github.com/${ENROLLED_OWNER}/second.git`] },
+    'on another commit': kept,
+    'its origin has another ID': kept,
+    'its origin names another repository': kept,
+    'an unreadable GitHub identity of its origin': kept,
+    'only its checkout left': { code: 0, launches: 1, lines: [] },
+    'its branch and checkout both gone': { code: 0, launches: 1, lines: [] },
+  });
+});
+
+// new behaviour: card #514, criterion 1. Oracle: the plan's Rule table, for the merge the test above frees, now among 50,000 job
+// branches. Recurring cost: one packed-refs file of about 3 MB and one start in process over second's real Git.
+test("514 a home start reads a counted job's clone whose job branches exceed Node's default output limit", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { second, head, start } = secondProjectMerge(t);
+  const packed = join(second, '.git', 'packed-refs');
+  const [header, ...remotes] = readFileSync(packed, 'utf8').split('\n');
+  assert.match(header, /^# pack-refs with:.* sorted/);
+  assert.ok(remotes.every((line) => line === '' || line.includes(' refs/remotes/')), 'the job branches sort before every packed ref');
+  writeFileSync(packed, [header, ...Array.from({ length: 50_000 }, (_, index) => `${head} refs/heads/job/${1_000_000 + index}`),
+    ...remotes].join('\n'));
+  const listed = execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/heads/job/'],
+    { cwd: second, env: gitEnvironment(), stdio: 'pipe', maxBuffer: 8 * 1024 * 1024 });
+  assert.ok(listed.length > 1024 * 1024, `the job branch listing is ${listed.length} bytes`);
+  assert.deepEqual(await start(), { code: 0, launches: 1, lines: [] });
 });
 
 // new behaviour: card #609, criterion 3. Oracle: the plan's `follow-main --project` rule, an exit 7 where any known worker holds a

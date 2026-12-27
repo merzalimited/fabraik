@@ -36,7 +36,7 @@ screen line alone supplies no authority to retire a terminal.
   | `Not logged in`, `Invalid API key`, `401`, `OAuth token`, `Credit balance`, `spend limit`, `organization has been disabled`, `Prompt is too long`, `Request too large`, `Context limit reached`, a missing model | `report` | One plain message to the owner naming the job, the text and what he can do; never retried, never asked as a question |
   | A chat-only ask, a way forward beyond the card included | `question` | Redirected as [A chat-only ask](#a-chat-only-ask) says |
   | A `done` job that shows no chat-only ask, whose card is open in `Backlog` and whose pull request is not merged | `parked` | It gets no start or continue; its card in the owner's Inbox says it parked |
-  | A turn ended `done` with the worklog showing slice work still to do, and no failure text | none | Continue once; if it stops `done` again at the same point, unknown |
+  | A turn ended `done` with the worklog showing slice work still to do, and no failure text | none | For a job a home started, whose record carries `fabraik.repository`, read when its pull request merged, if it did. If that is later than both the terminal's `created_ms` and its `fabraik.continued` label (ignore an absent label), or a read fails, leave the job as it is and report it. Otherwise, and for any other job, continue once; if it stops `done` again at the same point, unknown |
   | A `continue` verdict whose live job terminal holds only its kept shell, by the test `start` uses in [herdr-stale-claim.md](herdr-stale-claim.md), or a job with no terminal, with the worklog showing work still to do | none | Run `start <N> --login <login>` for the eligible card. With a retained terminal record it recovers the job's session as below; with none, it opens a fresh session. |
   | Anything else or unreadable | `unknown` | Report what it shows once; change nothing but the label, and never continue it. Inspect it again at each wake and write the new kind when it shows one |
 
@@ -137,7 +137,9 @@ finding changes.
 ## Verified coordinator wake retirement
 
 The verified wake's sweep owns retirement. GitHub remains authoritative for the closed issue, exact delivery
-and published receipts. The guarded worktree entry witnesses the exact native generation and original checkout.
+and published receipts. On Linux, a coordinated job's startup records a witness of the exact native generation and
+original checkout once it has created and verified the worktree, before it restores files or installs dependencies. The
+job's guarded worktree HEAD check stays required: it confirms that witness, and records it where startup did not.
 Before effects, the sweep saves a checkpoint with that association, the original commits and local target
 identities. The checkpoint copies no receipt. If startup or one-card closeout already removed a verified
 local target, the wake uses the saved original commits to rederive the same delivery, verifies surviving

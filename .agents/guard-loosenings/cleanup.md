@@ -114,3 +114,13 @@ Guard test:
 - `ANTI-REGRESSION: sweep: a finished job's named folder and its registered worktree in the temporary folder are removed, and so is a closed card's folder whose job is already gone` in `scripts/lib/closeout-cleanup.test.mjs`
 - `ANTI-REGRESSION: sweep: an open card's folder, another job's folder and a worktree with untracked changes or commits outside main in the temporary folder are kept and reported` in `scripts/lib/closeout-cleanup.test.mjs`
 - `ANTI-REGRESSION: sweep: a temporary entry of another repository, another user, a link, an ambiguous name, a git repository or a non-job worktree is never removed, and on win32 nothing there is` in `scripts/lib/closeout-cleanup.test.mjs`
+
+## L79
+
+PR / Card: #514
+
+On Linux, the startup command that has just created and verified the bound card's checkout may record that checkout's witness for the proven live job generation, without proof that its caller is the root session rather than a child of it. A process that does not descend from that job's authenticated process, a Codex process that does not hold the bound thread's writer lock, a finished terminal, another session, card or terminal generation, a checkout replaced after that verification, and a held cleanup lock still record nothing. The hooks still refuse a child's payload.
+
+Guard test:
+
+- `ANTI-REGRESSION: 514 startup records no witness for an unproved job or a replaced checkout and prints only a fixed cause` in `scripts/lib/workflow-contract.test.mjs`

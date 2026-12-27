@@ -1,4 +1,4 @@
-// The ordinary Bash hooks witness the original checkout before cleanup can claim its identity.
+// Job startup and the ordinary Bash hooks witness the original checkout before cleanup can claim its identity.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -8,13 +8,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { herdrCommand, jobTerminalListing, LAUNCH_PROGRAM, readRecord } from './board-claim.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
-import { jobLaunchMarks, readCodexBinding } from './herdr-binding.mjs';
+import { nativeBindIdentity } from './checkout-context.mjs';
+import { checkedBindingIdentity, checkedCodexPlacement, checkedHomeBinding, checkedHomeJobCheckout, checkedStandaloneBinding,
+  jobLaunchMarks, readCodexBinding } from './herdr-binding.mjs';
 import { checkedJobCheckout, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
 import { coordinatorTerminals, herdrLaunchArgv, listSpaces } from './herdr-roster.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { deliveryOriginSlug } from './home-project.mjs';
 import { readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
+import { nativeCodexLaunch, proveCodexRecord } from './process-inspection.mjs';
 import { isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot } from './pre-approved-run.mjs';
 import { CLAUDE_SESSION, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { verifyJobPin } from './workflow-pin.mjs';
@@ -736,9 +739,16 @@ function checkoutWitness({ root, card, terminalAddress, terminalCreatedMs, paren
     bytes: Buffer.from(`${JSON.stringify(record)}\n`, 'utf8'), observed };
 }
 
-async function recordCheckoutWitness(job, { worktree, admin, git, verify }) {
+// Startup alone passes `expected`, the checkout and Git administration directory identities it took before verifying them,
+// and `confirm`, its second proof of the job, awaited under the lock before the record is published.
+/** @typedef {{ worktree: string, admin: string, git: (args: string[]) => string, verify: () => void,
+ *   expected?: ReturnType<typeof directoryIdentity>[], confirm?: () => Promise<void> }} CheckoutWitnessObservation */
+async function recordCheckoutWitness(job, /** @type {CheckoutWitnessObservation} */ { worktree, admin, git, verify, expected, confirm }) {
   const { root, card } = job;
   const { name, bytes, observed } = checkoutWitness(job, { worktree, admin, git });
+  if (expected && !isDeepStrictEqual([observed.checkout, observed.gitAdmin], expected)) {
+    throw new Error('the checkout or Git administration directory changed');
+  }
   verify();
 
   const folder = witnessFolder(root);
@@ -755,6 +765,7 @@ async function recordCheckoutWitness(job, { worktree, admin, git, verify }) {
       verify();
     };
     recheck();
+    if (confirm) await confirm();
     publishCleanupRecord(join(folder, name), bytes, recheck);
   } finally {
     lock.release();
@@ -798,9 +809,17 @@ function claudeProcess(pid, folder, argv) {
   return start;
 }
 
-// `root` is the integration clone, `launchRoot` the folder the job was launched in (a Home for an enrolled project's job,
-// otherwise `root`) and `worktree` the job checkout the read named; the Claude process works in `payload.cwd`.
-export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, code, payload, marks }) {
+// Local Git at the integration clone, for a witness.
+function witnessGit(root) {
+  const env = gitEnvironment(5000);
+  const executable = gitExecutable({ env });
+  if (!executable) throw new Error('local Git is unavailable');
+  return (args) => execFileSync(executable, args, { cwd: root, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+}
+
+// The live Claude job in this terminal, with its registered checkout `worktree`, its Claude process working in `folder`.
+// `asks` judges the job's session against the caller's request and `runs` the pinned workflow root against its code.
+async function claudeCheckoutProof({ root, launchRoot, worktree, code, marks, folder, asks = (_sessionId) => true, runs = (_pinRoot) => true }) {
   const address = process.env.HC_TERMINAL_ID;
   const hc = herdrCommand('hc', 5000);
   const terminal = await readRecord(hc, address, 'verify the witness job', (value) => value);
@@ -814,13 +833,11 @@ export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, 
       || !positiveInteger(pid) || !positiveInteger(created) || !positiveInteger(card) || marks.boundCard !== String(card)
       || !RUN_START.test(runStart) || !Number.isFinite(Date.parse(runStart)) || labels?.['fabraik.role'] !== 'job'
       || labels['fabraik.runtime'] !== undefined || labels['fabraik.runstart'] !== runStart || labels['fabraik.card'] !== String(card)
-      || !CLAUDE_SESSION.test(sessionId ?? '') || payload.session_id !== sessionId
-      || typeof payload.tool_use_id !== 'string' || !payload.tool_use_id.trim()
-      || Object.hasOwn(payload, 'agent_id') || Object.hasOwn(payload, 'agent_type')
+      || !CLAUDE_SESSION.test(sessionId ?? '') || !asks(sessionId)
       || typeof parent !== 'string' || !LOCAL_HERDR_TERMINAL.test(parent) || parent === address
       || typeof spaceId !== 'string' || !spaceId || labels['herdr.space'] !== spaceId || typeof tabId !== 'string' || !tabId
       || terminal.status?.app !== 'claude-code' || foreground?.name !== 'claude' || foreground.pid !== pid
-      || foreground.cwd !== payload.cwd) throw new Error('the native Claude job or Bash event could not be verified');
+      || foreground.cwd !== folder) throw new Error('the native Claude job or Bash event could not be verified');
 
   const prefix = jobLaunchMarks(card, runStart, code, marks.boundRepository);
   const launch = Array.isArray(argv) ? argv.slice(prefix.length + 2) : [];
@@ -834,13 +851,13 @@ export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, 
       || !Array.isArray(current) || typeof current[0] !== 'string' || basename(current[0]) !== 'claude'
       || !isDeepStrictEqual(current.slice(1), launch.slice(1))) throw new Error('the Claude launch does not match its session and marks');
 
-  const start = claudeProcess(pid, payload.cwd, current);
+  const start = claudeProcess(pid, folder, current);
   const verify = () => {
-    if (claudeProcess(pid, payload.cwd, current) !== start) throw new Error('the Claude foreground process generation changed');
+    if (claudeProcess(pid, folder, current) !== start) throw new Error('the Claude foreground process generation changed');
   };
 
   const pin = verifyJobPin({ env: process.env, cwd: worktree, drift: false });
-  if (pin.root !== code || !isAbsolute(code) || realpathSync.native(code) !== code || pin.commit !== labels['fabraik.workflow']) {
+  if (!runs(pin.root) || pin.commit !== labels['fabraik.workflow']) {
     throw new Error('the active Claude hook does not match the native job workflow pin');
   }
 
@@ -862,12 +879,93 @@ export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, 
     throw new Error('the native Claude job and parent placement could not be verified');
   }
 
-  const env = gitEnvironment(5000);
-  const executable = gitExecutable({ env });
-  if (!executable) throw new Error('local Git is unavailable');
-  const git = (args) => execFileSync(executable, args, { cwd: root, env, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] });
+  const git = witnessGit(root);
   const { worktree: registered, admin } = checkedJobCheckout(root, card, git);
   if (registered !== worktree) throw new Error('the native Claude foreground does not match its registered worktree');
-  await recordCheckoutWitness({ root, card, terminalAddress: address, terminalCreatedMs: created, parentAddress: parent,
-    launchFolder, runStart, runtime: 'claude', sessionId }, { worktree, admin, git, verify });
+  return { pid, job: { root, card, terminalAddress: address, terminalCreatedMs: created, parentAddress: parent,
+    launchFolder, runStart, runtime: 'claude', sessionId }, observation: { worktree, admin, git, verify } };
+}
+
+// The live Codex job in this terminal, with its bound checkout `worktree`: the checks of the adapter's checkedNativeJob
+// without its payload ones. Startup is the caller, so nothing here proves a root callback; the thread is its shell's,
+// proven by the writer lock the job's process holds.
+async function codexCheckoutProof({ launchRoot, worktree }) {
+  const address = process.env.HC_TERMINAL_ID;
+  const hc = herdrCommand('hc', 5000);
+  const terminal = await readRecord(hc, address, 'verify the witness job', (value) => value);
+  if (terminal?.address !== address || terminal.state !== 'live') throw new Error('unverified terminal');
+  const job = nativeBindIdentity(terminal, launchRoot);
+  const launch = nativeCodexLaunch(terminal.argv);
+  if (launch?.card !== job.card || launch.runStart !== job.runStart) throw new Error('unverified native launch');
+  const { foreground, pid } = terminal;
+  if (foreground != null && foreground.pid !== pid) throw new Error('unverified Codex job foreground');
+  const thread = process.env.CODEX_THREAD_ID;
+  const verifyProcess = proveCodexRecord({ native: terminal, codexHome: process.env.CODEX_HOME ?? join(homedir(), '.codex'), thread });
+
+  const readBinding = () => readCodexBinding({ root: launchRoot, address: job.address });
+  const binding = readBinding();
+  checkedBindingIdentity(binding, job, thread);
+  const home = launch.repositoryId !== undefined;
+  let projectRoot = launchRoot;
+  if (home) {
+    await checkedHomeBinding(binding, job, launch, launchRoot);
+    await checkedCodexPlacement(binding, { herdrApp: herdrCommand('herdr-app', 5000), hc });
+    projectRoot = /** @type {string} */ (binding.projectRoot);
+  } else {
+    await checkedStandaloneBinding(binding, job, launch, launchRoot);
+  }
+  const git = witnessGit(projectRoot);
+  const { admin } = home
+    ? await checkedHomeJobCheckout(launchRoot, projectRoot, job.card, binding.repositoryId, git)
+    : checkedJobCheckout(projectRoot, job.card, git);
+  const verify = () => {
+    verifyProcess();
+    if (!isDeepStrictEqual(readBinding(), binding)) throw new Error('binding changed');
+  };
+  return { pid, job: codexWitnessJob(binding), observation: { worktree, admin, git, verify } };
+}
+
+// `root` is the integration clone, `launchRoot` the folder the job was launched in (a Home for an enrolled project's job,
+// otherwise `root`) and `worktree` the job checkout the read named; the Claude process works in `payload.cwd`.
+export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, code, payload, marks }) {
+  const { job, observation } = await claudeCheckoutProof({ root, launchRoot, worktree, code, marks, folder: payload.cwd,
+    asks: (sessionId) => payload.session_id === sessionId && typeof payload.tool_use_id === 'string' && Boolean(payload.tool_use_id.trim())
+      && !Object.hasOwn(payload, 'agent_id') && !Object.hasOwn(payload, 'agent_type'),
+    runs: (pinRoot) => pinRoot === code && isAbsolute(code) && realpathSync.native(code) === code });
+  await recordCheckoutWitness(job, observation);
+}
+
+// Whether this process descends from `pid`. queue.mjs holds its own walk, because it is standalone.
+function descendsFrom(pid) {
+  for (let current = process.ppid; current > 1;) {
+    if (current === pid) return true;
+    const stat = readFileSync(`/proc/${current}/stat`, 'utf8');
+    current = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+  }
+  return false;
+}
+
+// The identities of the checkout `worktree` and of its Git administration directory as they stand now.
+export const registrationIdentities = ({ root, worktree }) =>
+  [worktree, linkedAdmin(root, worktree, witnessGit(root))].map(directoryIdentity);
+
+// Records, for the checkout `worktree` that job startup has just created and verified, the witness its HEAD check would.
+// Startup cannot tell a root session from its child, so the live job and the checkout are what it proves. `expected` holds
+// the registrationIdentities startup took before that verification, so a checkout replaced since records nothing. `root` is
+// the integration clone and `launchRoot` the folder the job was launched in.
+export async function recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected }) {
+  const address = process.env.HC_TERMINAL_ID;
+  if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('HC_TERMINAL_ID must name a local terminal');
+  const claudeProof = () => claudeCheckoutProof({ root, launchRoot, worktree, code: process.env.FABRAIK_WORKFLOW_ROOT, folder: launchRoot,
+    marks: { boundCard: process.env.PRE_APPROVED_RUN_CARD, preApprovedStart: process.env.PRE_APPROVED_RUN_SESSION,
+      boundRepository: process.env.PRE_APPROVED_RUN_REPO } });
+  const prove = async () => {
+    const proof = await (runtime === 'codex' ? codexCheckoutProof({ launchRoot, worktree }) : claudeProof());
+    if (!descendsFrom(proof.pid)) throw new Error('startup is not a descendant of the job process');
+    return proof;
+  };
+  const proven = await prove();
+  await recordCheckoutWitness(proven.job, { ...proven.observation, expected, confirm: async () => {
+    if (!isDeepStrictEqual((await prove()).job, proven.job)) throw new Error('the job changed during registration');
+  } });
 }
