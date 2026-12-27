@@ -2965,13 +2965,8 @@ test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps,
   }
 });
 
-// new behaviour: #612. Both layouts can activate the plugin and the modules its guard loads.
-test('ANTI-REGRESSION: 612 automatic activation refers plugin guards and their dependencies', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+async function assertGuardActivationHeld(t, paths) {
   const root = fabraikRepository(t);
-  const paths = ['.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs',
-    ...['job-cards', 'workflow-pin', 'process-inspection', 'posix-shell', 'seat-settings', 'check-agents',
-      'gh-exec', 'tracker', 'run-receipt'].map((name) => 'scripts/lib/' + name + '.mjs')];
   const advanced = [];
   for (const prefix of ['', 'src/']) {
     for (const path of paths) {
@@ -2988,6 +2983,21 @@ test('ANTI-REGRESSION: 612 automatic activation refers plugin guards and their d
     }
   }
   assert.deepEqual(advanced, [], 'guard activation must wait for judgment before follow-main');
+}
+
+// new behaviour: #612. Both layouts can activate the plugin and the modules its guard loads.
+test('ANTI-REGRESSION: 612 automatic activation refers plugin guards and their dependencies', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const paths = ['.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs',
+    ...['job-cards', 'workflow-pin', 'process-inspection', 'posix-shell', 'seat-settings', 'check-agents',
+      'gh-exec', 'tracker', 'run-receipt'].map((name) => 'scripts/lib/' + name + '.mjs')];
+  await assertGuardActivationHeld(t, paths);
+});
+
+// new behaviour: #612. The push and Stop guards rely on run-log and its run-folder import to reuse checks.
+test('ANTI-REGRESSION: 612 automatic activation holds both check reuse dependencies', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  await assertGuardActivationHeld(t, ['scripts/run-log.mjs', 'scripts/lib/run-folder.mjs']);
 });
 
 // new behaviour: #612. A healthy worker needs overlap evidence when an eligible sibling appears.
@@ -3102,4 +3112,36 @@ test('ANTI-REGRESSION: 612 paired skill fingerprints follow the authored source'
     assert.equal(pinGit(root, 'rev-parse', 'HEAD'), pair[Number(matched)]);
     if (!matched) assert.match(round.file.read().pending.gaps.join(' '), /manifest/i);
   }
+});
+
+// new behaviour: #612. Acknowledging a guard change covers that commit alone, even when the path stays the same.
+test('ANTI-REGRESSION: 612 a second guard commit needs a new judgment', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const job = standalone(root);
+  const round = automaticRound(t, job);
+  const path = 'src/scripts/gates/pre-push-main';
+  const [local, first] = incoming(root, { [path]: 'first guard change\n' });
+  assert.equal(await round.run(), 4, round.report());
+  const { pending } = round.file.read();
+  assert.match(pending.gaps.join(' '), /guard|activation/i);
+  const original = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = round.file.env.XDG_STATE_HOME;
+  try {
+    assert.equal(await commands.reconciliationBatch({ ...job.startOptions, coordinatorRoot: root, command: 'ack', id: pending.id }), 0);
+  } finally {
+    if (original === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = original;
+  }
+  assert.equal(await round.run(), 4, round.report());
+  assert.equal(round.file.read().pending, null, 'the acknowledged target stays quiet');
+  const [, second] = incoming(root, { [path]: 'second guard change\n' });
+  assert.notEqual(second, first);
+  assert.equal(await round.run(), 4, round.report());
+  const changed = round.file.read().pending;
+  assert.deepEqual(changed?.gaps, pending.gaps);
+  assert.notEqual(changed.id, pending.id);
+  assert.deepEqual(round.updates, []);
+  assert.deepEqual(round.launched(), []);
+  assert.equal(pinGit(root, 'rev-parse', 'HEAD'), local);
 });

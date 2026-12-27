@@ -1462,3 +1462,120 @@ test('ANTI-REGRESSION: 612 live unmerged turn stops require judgment after the s
   assert.deepEqual(results, [['retired', 0], ['live', 1], ['unknown', 1]],
     'only proven retirement can consume a completed turn without judgment');
 });
+
+function watchRetained({ root, file, job }, stream, now = () => 0) {
+  return forwardNotes({ hc: job.hc, coordinatorRoot: root, env: file.env, wallNow: () => file.monitor.heartbeat,
+    coordinator: 't9', space: 'sp1', authenticate: async () => true, delay: immediateForwardRetries,
+    print: (line) => job.lines.push(line), events: () => stream, now });
+}
+
+// new behaviour: #612. Activity in the same turn can separate two stalls that need independent judgment.
+test('ANTI-REGRESSION: 612 a second quiet window in one turn needs a new judgment', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const fixture = retainedForwarder(t);
+  const { file, run, job, retain, notices } = fixture;
+  const resume = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  let clock = 0;
+  const stallCount = () => job.lines.filter((line) => line === stallNotice(43, 't6')).length;
+  let beforeActivity;
+  const beat = (ms) => {
+    clock = ms;
+    return String(stallBeat(ms)[1]);
+  };
+  async function* events() {
+    yield nativeForwardSnapshot([stallOwn]);
+    yield beat(0);
+    yield beat(2_700_000);
+    await resume.promise;
+    yield beat(2_715_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    beforeActivity = stallCount();
+    yield nativeForwardStatus(11, 't6', 'working');
+    yield beat(2_800_000);
+    yield beat(5_500_000);
+  }
+  const watching = watchRetained(fixture, events(), () => clock);
+  // Let the first heartbeat's asynchronous delivery settle before the monitor scans.
+  await new Promise((resolve) => setImmediate(resolve));
+  const batches = [];
+  /** @type {ReturnType<typeof run> | undefined} */
+  let ack;
+  await retain(async function* () {
+    yield nativeForwardSnapshot([stallOwn]);
+    const { pending } = file.read();
+    batches.push(pending);
+    ack = run(['ack', pending.id], { ...file.env, HC_TERMINAL_ID: 't9' });
+    resume.resolve();
+    await watching;
+    yield beat(clock);
+    batches.push(file.read().pending);
+  }, async () => 0);
+  assert.equal(ack?.status, 0, job.lines.join('\n'));
+  const [first, second] = batches;
+  assert.equal(beforeActivity, 1, 'a prolonged quiet period emits just one stall');
+  assert.equal(stallCount(), 2, 'the watcher saw both quiet windows');
+  assert.equal(notices().length, 2, 'a second quiet window needs another notice even in the same working turn');
+  assert.notEqual(first.id, second.id);
+  assert.deepEqual(first.observations.map(({ card, turn, fact }) => [card, turn, fact]), [[43, 0, 'quiet for 45 minutes while working']]);
+  assert.deepEqual(second.observations, first.observations);
+  assert.deepEqual(notices(), batches.map(({ id }) => ['send', 't9', 'Fabraik judgment batch ' + id + '.']));
+});
+
+// new behaviour: #612. A native finish alone cannot prove the sweep retired a Coordinator child.
+test('ANTI-REGRESSION: 612 only verified retirement consumes finished events', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const results = [];
+  for (const retired of [false, true]) {
+    const fixture = retainedForwarder(t);
+    const { job, file, retain, notices } = fixture;
+    const child = nativeForwardJob('t5', '5', 't9');
+    await watchRetained(fixture, (async function* () {
+      yield nativeForwardSnapshot([child]);
+      yield nativeForwardEvent(11, 'finished', 't5', NATIVE_FORWARD_FINISH);
+    })());
+    const { signals } = file.read();
+    assert.deepEqual(signals.map(({ address, card, fact }) => [address, card, fact]), [['t5', 5, 'finished']]);
+    const finished = { ...child, state: 'finished', status: null, ...NATIVE_FORWARD_FINISH };
+    job.terminals.push(finished);
+    job.details.t5 = finished;
+    await retain(async function* () { yield nativeForwardSnapshot([finished]); }, async () => {
+      if (retired) {
+        job.terminals.length = 0;
+        delete job.details.t5;
+      }
+      return 0;
+    });
+    const { pending, signals: remaining } = file.read();
+    assert.deepEqual(remaining, []);
+    if (pending) {
+      assert.deepEqual(pending.observations, signals);
+      assert.deepEqual(notices(), [['send', 't9', 'Fabraik judgment batch ' + pending.id + '.']]);
+    }
+    results.push([retired, !!pending, notices().length]);
+  }
+  assert.deepEqual(results, [[false, true, 1], [true, false, 0]], 'only a swept and absent finished terminal is routine');
+});
+
+// new behaviour: #612. A complete local listing cannot settle a stop on a disconnected machine.
+test('ANTI-REGRESSION: 612 a disconnected worker cannot prove retirement', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  for (const state of ['connected', 'disconnected']) {
+    const fixture = retainedForwarder(t);
+    const { job, file, retain, notices } = fixture;
+    const done = { ...nativeForwardJob('macbook/t5', '5', 't9'), status: { state: 'done' }, turn: 1 };
+    await watchRetained(fixture, (async function* () { yield nativeForwardSnapshot([done]); })());
+    const { signals } = file.read();
+    assert.deepEqual(signals.map(({ address, fact }) => [address, fact]), [['macbook/t5', 'done']]);
+    job.machines.push({ name: 'macbook', state });
+    await retain(async function* () { yield nativeForwardSnapshot(); }, async () => 0);
+    const { pending, signals: remaining } = file.read();
+    assert.deepEqual(remaining, []);
+    if (state === 'connected') {
+      assert.equal(pending, null);
+      assert.deepEqual(notices(), []);
+    } else {
+      assert.deepEqual(pending?.observations, signals);
+      assert.deepEqual(notices(), [['send', 't9', 'Fabraik judgment batch ' + pending.id + '.']]);
+    }
+  }
+});
