@@ -324,6 +324,23 @@ async function hookOnChief(hook, call, answer, seams = {}) {
     setAside: existsSync(rejected) ? JSON.parse(readFileSync(rejected, 'utf8')).reason : undefined };
 }
 
+function refuseCodexApproval(t, repository, worktree, question, accept, covers, id) {
+  const codex = codexJobMenuFixture(t);
+  installRelease(codex.home, [repository]);
+  const held = writeAsk(codex.home, 't1', 3, { fields: { ...codex.ask, repository, worktree, card: '857', questions: [{ ...question, id }] } });
+  const opened = codex.run('delegate', 'on', 't3', new Date(Date.now() + HOUR_MS).toISOString());
+  assert.equal(opened.status, 0, opened.stderr);
+  assert.equal(codex.run('delegate', 'check', 't1').status, 1);
+  const state = join(codex.home, 'fabraik-queue');
+  const audit = chiefAuditText(state);
+  const answer = chiefRecord(held, { answers: { [id]: { choices: [accept] } } }, JSON.parse(opened.stdout).window);
+  const relayed = spawnSync(process.execPath, [QUEUE, 'answer-menu', 't1', held, '--answer', JSON.stringify(answer),
+    `--covers=${covers}`, `--shown=${question.question}`, '--home', codex.home], { encoding: 'utf8', env: { ...codex.env, HC_TERMINAL_ID: 't3' } });
+  assert.equal(relayed.status, 1, relayed.stderr);
+  assert.equal(chiefAuditText(state), audit);
+  assert.equal(existsSync(codex.file(held, 'answer')), false);
+}
+
 // new behaviour: #490. Chief spends an ordinary decision on this one Claude approval. The hook
 // checks the same bytes independently, including the audit's hash and its whole-line comparison.
 test('490 ANTI-REGRESSION: Claude gap relay and take', async (t) => {
@@ -386,22 +403,7 @@ test('490 ANTI-REGRESSION: Claude gap relay and take', async (t) => {
     writeFileSync(join(ask.folder, 'end.json'), JSON.stringify(TAB));
   };
   await refuse(2, { toolName: undefined });
-  if (process.platform === 'linux') {
-    const codex = codexJobMenuFixture(t);
-    installRelease(codex.home, [repository]);
-    const held = writeAsk(codex.home, 't1', 3, { fields: { ...codex.ask, repository, worktree, card: '857', questions: [{ ...gap, id: 'gaps' }] } });
-    const opened = codex.run('delegate', 'on', 't3', new Date(Date.now() + HOUR_MS).toISOString());
-    assert.equal(opened.status, 0, opened.stderr);
-    assert.equal(codex.run('delegate', 'check', 't1').status, 1);
-    const state = join(codex.home, 'fabraik-queue');
-    const audit = chiefAuditText(state);
-    const answer = chiefRecord(held, { answers: { gaps: { choices: [accept] } } }, JSON.parse(opened.stdout).window);
-    const relayed = spawnSync(process.execPath, [QUEUE, 'answer-menu', 't1', held, '--answer', JSON.stringify(answer),
-      `--covers=${covers}`, `--shown=${gap.question}`, '--home', codex.home], { encoding: 'utf8', env: { ...codex.env, HC_TERMINAL_ID: 't3' } });
-    assert.equal(relayed.status, 1, relayed.stderr);
-    assert.equal(chiefAuditText(state), audit);
-    assert.equal(existsSync(codex.file(held, 'answer')), false);
-  }
+  if (process.platform === 'linux') refuseCodexApproval(t, repository, worktree, gap, accept, covers, 'gaps');
   await refuse(4, {}, gap, park);
   await refuse(5, {}, retry);
   await refuse(6, {}, reversed);
@@ -412,6 +414,66 @@ test('490 ANTI-REGRESSION: Claude gap relay and take', async (t) => {
     relaysChief(chiefAsk(home, 't2', n, { repository, worktree, questions: [PLAN] }), choose(PLAN, 'Option A'));
   }
   await refuse(19, {});
+});
+
+// new behaviour: #701. Both the relay and the hook check the restored menu independently.
+test('701 ANTI-REGRESSION: Claude deferral relay and take', async (t) => {
+  const repository = join(realpathSync(temporaryFolder(t, 'chief-deferral-')), 'clone');
+  const worktree = repositoryWithJobs(repository, ['857'])['857'];
+  const head = approvalGit(worktree, 'rev-parse', 'HEAD');
+  const pull = 'https://github.com/example/project/pull/12';
+  const review = 'd'.repeat(64);
+  const covers = `Approval covers card 857, ${pull}, commit ${head} and review ${review}.`;
+  const accept = 'Merge and defer these findings';
+  const again = 'Run one more pass';
+  const park = 'Park the card';
+  const question = chiefQuestion('Deferral', [accept, again, park], `Card 857 defers a finding to #214.\n${covers}`);
+  const home = releasedHome(t, [repository]);
+  openChiefWindow(home.state);
+  const writes = /** @type {{ root: string, args: string[] }[]} */ ([]);
+  const writers = { deferral: async (_key, root, args) => { writes.push({ root, args }); } };
+  const approval = { writers, covers, shown: question.question, coordinated: false };
+  let n = 0;
+  const ask = (questions) => chiefAsk(home, 't1', ++n, { repository, worktree, questions, askedAt: Date.now() });
+  const at = ask([question]);
+  const record = chiefRecord(at.id, choose(question, accept));
+  const beforeLink = () => queueMicrotask(() => {
+    writeFileSync(join(at.folder, 'taken.json'), JSON.stringify({ takenAt: Date.now() }));
+    writeFileSync(join(at.folder, 'end.json'), JSON.stringify(DELIVERED));
+  });
+  await relay({ home: home.home, askId: at.id, record, approval, seams: { beforeLink } });
+  const bytes = `${JSON.stringify(record)}\n`;
+  assert.equal(readFileSync(join(at.folder, 'answer.json'), 'utf8'), bytes);
+  const [line] = chiefAudit(home.state).slice(1);
+  assert.deepEqual(line.decisions, [{ header: 'Deferral', options: question.options, choice: accept }]);
+  assert.equal(line.answer, sha256(bytes));
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].root, repository);
+  assert.deepEqual([...writes[0].args].sort(), ['approve-deferral', '--card=857', `--head=${head}`, `--review=${review}`, `--pull=${pull}`,
+    '--kind=deferral', `--shown=${question.question}`, '--terminal=t1', `--ask-id=${at.id}`, `--window=${CHIEF_WINDOW}`].sort());
+
+  const take = (questions, pick) => hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions } },
+    (held) => ({ record: chiefRecord(held.id, pick) }));
+  const taken = await take([question], choose(question, accept));
+  assert.deepEqual(taken.result, chiefAllow(question, accept), taken.setAside);
+  assert.equal(taken.taken, true);
+  const refuse = async (name, questions, pick) => {
+    const held = ask(questions);
+    const audit = chiefAuditText(home.state);
+    await assert.rejects(async () => relay({ home: home.home, askId: held.id, record: chiefRecord(held.id, pick), approval }), name);
+    assert.equal(chiefAuditText(home.state), audit, name);
+    assert.equal(existsSync(join(held.folder, 'answer.json')), false, name);
+    assert.equal(writes.length, 1, name);
+    writeFileSync(join(held.folder, 'end.json'), JSON.stringify(TAB));
+    const refused = await take(questions, pick);
+    assert.deepEqual([refused.result, refused.taken, typeof refused.setAside], [undefined, false, 'string'], name);
+  };
+  await refuse('swapped choices', [chiefQuestion('Deferral', [accept, park, again], question.question)], choose(question, accept));
+  await refuse('owner-only retry', [{ ...question, header: 'Owner defer' }], choose(question, accept));
+  const gaps = chiefQuestion('Testing gaps', ['Merge and accept these testing gaps', park], `Untested: Windows\n${covers}`);
+  await refuse('mixed menu', [question, gaps], chooseEach([[question, accept], [gaps, 'Merge and accept these testing gaps']]));
+  for (const label of [again, park]) await refuse(label, [question], choose(question, label));
+  if (process.platform === 'linux') refuseCodexApproval(t, repository, worktree, question, accept, covers, 'deferral');
 });
 
 // new behaviour

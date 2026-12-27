@@ -3657,11 +3657,13 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     const url = enrolled ? ENROLLED_PULL_URL : PULL_URL;
     const head = realGit(job, 'rev-parse', 'HEAD');
     const gap = 'Untested: Windows smoke';
-    const section = `## Review\n\n${deferred ? DEFERRED_LINE : SIGN_OFF_REVIEW}\n`;
-    const lines = [...(failed ? ['Failed: lint'] : []), gap];
+    const { tracked } = options;
+    const section = tracked ?? `## Review\n\n${deferred ? DEFERRED_LINE : SIGN_OFF_REVIEW}\n`;
+    const lines = [...(failed ? ['Failed: lint'] : []), ...(!tracked || options.mixed ? [gap] : [])];
     const fingerprint = digestOf([...lines, section].join('\n'));
     const body = ['## Summary', '', `Card ${card} ships the retry.`, '', '## Evidence', '', 'Passed: focused tests.', RECEIPT,
-      `Reviewed commit: ${head}`, ...(failed ? [] : ['Failed: none']), ...lines, 'Undo: easy', '', '## Not done', '', 'Nothing', '', section].join('\n');
+      `Reviewed commit: ${head}`, ...(failed ? [] : ['Failed: none']), ...lines, ...(lines.includes(gap) ? [] : ['Untested: none']),
+      'Undo: easy', '', '## Not done', '', 'Nothing', '', section].join('\n');
     const saved = join(...(enrolled ? [enrolled.home, '.claude', 'worklog', 'enrolled'] : [job, '.claude', 'worklog']), `job_${card}-review-${head}`);
     mkdirSync(saved, { recursive: true });
     writeFileSync(join(saved, 'body.md'), body);
@@ -3673,12 +3675,14 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     const at = Date.now();
     const shown = [`Card ${card} is ready.`, ...lines.map((line) => line === gap ? shownGap ?? gap : line),
       `Approval covers card ${card}, ${url}, commit ${head} and review ${fingerprint}.`].join('\n');
-    const label = 'Merge and accept these testing gaps';
-    const question = { header: 'Testing gaps', question: shown, multiSelect: false,
-      options: [label, 'Park the card'].map((choice) => ({ label: choice, description: `Choose ${choice}` })) };
+    const deferral = tracked && !options.gapReceipt;
+    const label = deferral ? 'Merge and defer these findings' : 'Merge and accept these testing gaps';
+    const choices = deferral ? [label, 'Run one more pass', 'Park the card'] : [label, 'Park the card'];
+    const question = { header: deferral ? 'Deferral' : 'Testing gaps', question: shown, multiSelect: false,
+      options: choices.map((choice) => ({ label: choice, description: `Choose ${choice}` })) };
     const subject = { repository: root, worktree: job, card: String(card) };
     const fields = { ...subject, questions: [question], askedAt: at - 2 };
-    const rationale = 'The Windows smoke test is disclosed.';
+    const rationale = tracked ? 'The retry and cache findings each have a follow-up.' : 'The Windows smoke test is disclosed.';
     const askId = writeAsk(home, terminal, 1, { fields, files: { taken: { takenAt: at }, end: DELIVERED } });
     const folder = askFolder(home, terminal, askId);
     const bytes = JSON.stringify({ format: 1, askId, by: 'chief', window: CHIEF_WINDOW, rationale, answers: { [shown]: { choices: [label] } } }) + '\n';
@@ -3686,7 +3690,8 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     appendChiefAudit(state, { event: 'answered', window: CHIEF_WINDOW, at: at - 1, terminal, askId, ...subject, rationale,
       decisions: [{ header: question.header, options: question.options, choice: label }], answer: digestOf(bytes) });
     const expected = { endpoint: `repos/${slug}/statuses/${head}`, fields: { context: 'fabraik/owner-deferral', state: 'success',
-      description: `Chief accepted disclosed testing gaps at review ${fingerprint}`, target_url: url } };
+      description: tracked ? `Chief approved 2 tracked deferrals at review ${fingerprint}` : `Chief accepted disclosed testing gaps at review ${fingerprint}`,
+      target_url: url } };
     const written = /** @type {ReturnType<typeof statusWrite>[]} */ ([]);
     const calls = /** @type {string[]} */ ([]);
     const locked = /** @type {string[][]} */ ([]);
@@ -3698,6 +3703,26 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
         calls.push('pull');
         return JSON.stringify({ data: { repository: { id, pullRequests: { totalCount: 1, nodes: [open] } } } });
       }
+      if (query.includes('projectItems(')) {
+        assert.deepEqual(args.slice(0, 2), ['api', 'graphql']);
+        const compact = query.replace(/\s+/g, '');
+        assert.ok(compact.includes('repository(owner:"' + BOARD_OWNER + '",name:"' + BOARD_REPOSITORY + '")'), query);
+        const number = Number(/issue\(number:(\d+)\)/.exec(compact)?.[1]);
+        assert.ok(Number.isSafeInteger(number), query);
+        assert.match(query, /repository\s*\{(?=[^}]*\bid\b)(?=[^}]*\bnameWithOwner\b)/);
+        const issueFields = query.replace(/project\s*\{[^}]*\}/g, '');
+        assert.match(issueFields, /issue\([^)]*\)\s*\{(?=[\s\S]*?\bnumber\b)(?=[\s\S]*?\bstate\b)/);
+        assert.match(compact, /projectItems\((?=[^)]*first:20)(?=[^)]*includeArchived:true)/);
+        for (const field of ['totalCount', 'isArchived', 'value:fieldValueByName(name:"Status")', 'ProjectV2ItemFieldSingleSelectValue{name}']) {
+          assert.ok(compact.includes(field), field);
+        }
+        calls.push('issue ' + number);
+        const item = { ...membership('PVTI_' + number), value: { name: 'Backlog' } };
+        const reply = issueItemReply([item], { issueId: 'I_' + number });
+        const issue = Object.assign(reply.data.repository.issue, { number, state: 'OPEN', repository: { id, nameWithOwner: slug } });
+        if (number === 215 && options.second) reply.data.repository.issue = options.second(issue);
+        return JSON.stringify(reply);
+      }
       if (query.includes('issue(number:')) {
         calls.push('marker');
         return JSON.stringify({ data: { repository: { id, issue: { number: card, labels: {
@@ -3707,8 +3732,9 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
       if (args.includes(`repos/${slug}/commits/${head}/status?per_page=100`)) {
         calls.push(written.length ? 'readback' : 'status');
         if (!written.length) duringRead?.({ state, home, folder, askId, window, fields, at });
-        const status = written.length ? readback ?? written[0].fields : existing === 'owner'
-          ? { ...expected.fields, description: gapsAt(fingerprint) } : existing === 'chief' ? expected.fields : existing;
+        const status = written.length ? (typeof readback === 'function' ? readback(written[0].fields) : readback ?? written[0].fields)
+          : existing === 'owner' ? { ...expected.fields, description: tracked ? `Owner approved 2 deferred findings at review ${fingerprint}` : gapsAt(fingerprint) }
+            : existing === 'chief' ? expected.fields : existing;
         if (status === 'unreadable') return 'not JSON';
         const statuses = status && status !== 'absent' ? [status] : [];
         return JSON.stringify({ sha: head, total_count: statuses.length, statuses });
@@ -3728,8 +3754,8 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     else delete process.env.FABRAIK_COORDINATED_JOB;
     let error;
     try {
-      approveDeferral({ root, run: git, card, head, review: fingerprint, pull: url, kind: 'testing-gaps', shown,
-        terminal, askId, window: CHIEF_WINDOW, executor, repositoryName: enrolled && slug, output: { log() {} } });
+      approveDeferral({ root, run: git, card, head, review: fingerprint, pull: url, kind: tracked ? 'deferral' : 'testing-gaps', shown,
+        terminal, askId, window: CHIEF_WINDOW, ...options.coordinates, executor, repositoryName: enrolled && slug, output: { log() {} } });
     } catch (caught) {
       error = caught;
     } finally {
@@ -3742,19 +3768,92 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     assert.deepEqual(locked, [], 'all GitHub calls run outside the queue write lock');
     return { written, calls, error, expected };
   };
-  return { HEAD, PULL_URL, otherStatus, run, wire, repository, worktree, chief };
-}
-
-// new behaviour: #490. An ordinary sign-off review is eligible. The comparison is with the fetched
-// main itself, including a guard added only there, and a Home judges settings without loading product code.
-test('490 ANTI-REGRESSION: Chief writer eligibility', (t) => {
-  const { chief, repository, worktree } = deferralHarness(t);
   const commit = (cwd, path, text) => {
     mkdirSync(dirname(join(cwd, path)), { recursive: true });
     writeFileSync(join(cwd, path), text);
     realGit(cwd, 'add', '--', path);
     realGit(cwd, 'commit', '-q', '-m', path);
   };
+  return { HEAD, PULL_URL, otherStatus, run, wire, repository, worktree, chief, commit };
+}
+
+// new behaviour: #701. Change only the second reply so checking the first finding alone cannot pass.
+test('701 ANTI-REGRESSION: Chief verifies every tracked follow-up', (t) => {
+  const { chief, commit, worktree } = deferralHarness(t);
+  const record = ['```json fabraik-review-findings',
+    '{"format":1,"findings":[{"id":"F1","disposition":"deferred","followUp":214},{"id":"F2","disposition":"deferred","followUp":215}]}', '```'].join('\n');
+  const tracked = ['## Review', '', 'Review: tier=code rounds=1 raised=2 fixed=0 dismissed=0 deferred=2', '',
+    '<details>', '', '<summary>Review findings</summary>', '', record, '', '- F1 deferred: retry cause, see #214.',
+    '- F2 deferred: cache locale, see #215.', '', '</details>', ''].join('\n');
+  const valid = chief({ tracked });
+  assert.ifError(valid.error);
+  assert.deepEqual(valid.written, [valid.expected], 'one Chief status covers both deferrals');
+  assert.deepEqual(valid.calls.filter((call) => call.startsWith('issue ')).sort(), ['issue 214', 'issue 215']);
+  assert.deepEqual(valid.calls.slice(-3), ['status', 'write', 'readback']);
+  for (const existing of ['owner', 'chief']) {
+    const covered = chief({ tracked, existing });
+    assert.ifError(covered.error);
+    assert.deepEqual(covered.written, [], `preserve a covering ${existing} status`);
+  }
+
+  const refuses = (label, options, run = chief) => {
+    const { error, written, calls } = run({ tracked, ...options });
+    assert.deepEqual(written, [], label);
+    assert.ok(error instanceof Error && error.message.length > 0, label);
+    if (options.second) assert.ok(calls.includes('issue 215'), label);
+  };
+  const item = (change) => (issue) => {
+    change(issue.projectItems.nodes[0]);
+    return issue;
+  };
+  const replies = {
+    'closed but still in Backlog': (issue) => ({ ...issue, state: 'CLOSED' }),
+    'archived in Backlog': item((node) => { node.isArchived = true; }),
+    'wrong owner': item((node) => { node.project.owner.login = 'another-owner'; }),
+    'wrong project': item((node) => { node.project.number += 1; }),
+    'missing follow-up': () => null,
+    'absent from the board': (issue) => ({ ...issue, projectItems: { totalCount: 0, nodes: [] } }),
+    'wrong column': item((node) => { node.value.name = 'Ready'; }),
+    'missing Status': item((node) => { node.value = null; }),
+    'malformed archive flag': item((node) => { node.isArchived = 'false'; }),
+    'partial item list': (issue) => ({ ...issue, projectItems: { ...issue.projectItems, totalCount: 2 } }),
+    'two matching items': (issue) => ({ ...issue, projectItems: { totalCount: 2, nodes: [...issue.projectItems.nodes, ...issue.projectItems.nodes] } }),
+    'wrong repository id': (issue) => ({ ...issue, repository: { ...issue.repository, id: 'R_other' } }),
+    'wrong repository name': (issue) => ({ ...issue, repository: { ...issue.repository, nameWithOwner: 'other/project' } }),
+    'wrong issue number': (issue) => ({ ...issue, number: 214 }),
+  };
+  for (const [label, second] of Object.entries(replies)) refuses(`follow-up #215: ${label}`, { second });
+
+  refuses('self reference', { tracked: tracked.replace('"followUp":215', '"followUp":7') });
+  refuses('repeated follow-up', { tracked: tracked.replace('"followUp":215', '"followUp":214') });
+  refuses('duplicate record', { tracked: tracked.replace(record, `${record}\n\n${record}`) });
+  refuses('legacy prose only', { tracked: tracked.replace(record, '') });
+  refuses('failed checks', { failed: true });
+  refuses('mixed deferrals and testing gaps', { mixed: true });
+  refuses('a testing-gaps receipt for the same text', { gapReceipt: true });
+  refuses('missing window', { coordinates: { window: undefined } });
+  refuses('invalid ask id', { coordinates: { askId: 'not-an-id' } });
+  refuses('show-me-first', { marked: true });
+  refuses('the delegation window closes during reads', { duringRead: ({ state, window }) => {
+    writeFileSync(join(state, 'delegation.json'), JSON.stringify({ ...window, state: 'off', closedAt: Date.now() }));
+  } });
+  for (const [label, replacement] of [['wrong kind', 'Chief accepted disclosed testing gaps'], ['wrong count', 'Chief approved 1 tracked deferral']]) {
+    const result = chief({ tracked, readback: (status) => ({ ...status, description: status.description.replace('Chief approved 2 tracked deferrals', replacement) }) });
+    assert.deepEqual(result.written, [result.expected], label);
+    assert.ok(result.error instanceof Error, label);
+    assert.equal(result.calls.at(-1), 'readback', label);
+  }
+  commit(worktree, 'src/.claude/hooks/check.mjs', 'guard\n');
+  refuses('guard change', {});
+  const settings = deferralHarness(t, { settingsChange: true, settingsKeys: { planApproval: true } });
+  commit(settings.worktree, '.agents/factory-settings.json', JSON.stringify({ version: 1, seats: {}, waitForOwner: 'when-needed', planApproval: false }));
+  refuses('unapproved Tier 3 settings change', {}, settings.chief);
+});
+
+// new behaviour: #490. An ordinary sign-off review is eligible. The comparison is with the fetched
+// main itself, including a guard added only there, and a Home judges settings without loading product code.
+test('490 ANTI-REGRESSION: Chief writer eligibility', (t) => {
+  const { chief, repository, worktree, commit } = deferralHarness(t);
   const accepts = (options) => {
     const { written, expected, error } = chief(options);
     assert.ifError(error);

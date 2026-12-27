@@ -1028,7 +1028,7 @@ const journeyBody = (head, section) => ['## Summary', '', 'Card 857 ships the re
 // The fake `gh` of the approval journey, reached through BOARD_TOOLKIT_GH by every reader and writer and by the guard's
 // injected `exec`. From JOURNEY_FOLDER's facts.json, published.md and statuses.jsonl it answers the origin repository
 // view, the open pull request read of job/<card> the writer makes, the pinned pull request read, the pull request body
-// read, the deferral carry read, the head's commit status read and the card read, each naming the repository; it appends
+// read, the deferral carry read, the head's commit status, the card, the enrolled owner and its follow-up. It appends
 // a status write of the head to statuses.jsonl, refuses any other call, and logs every call to JOURNEY_CALLS.
 const JOURNEY_GH = String.raw`
 const { appendFileSync, existsSync, readFileSync } = require('node:fs');
@@ -1055,6 +1055,14 @@ if (args.join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef -- ht
   reply = { data: { repository: { id, pullRequests: { nodes: [{ number, url, baseRefName: 'main', headRefOid: head, isCrossRepository: false, timelineItems: { nodes: [] } }] } } } };
 } else if (named && /\bpullRequest\(number:/.test(query) && field('number') === String(number)) {
   reply = { data: { repository: { id, pullRequest: { ...pull, baseRefOid: head, isMergeQueueEnabled: false } } } };
+} else if (args.join(' ') === 'api users/enrolled-owner --jq .type') {
+  process.stdout.write('User\n');
+  process.exit(0);
+} else if (args[0] === 'api' && args[1] === 'graphql' && query.includes('projectItems(')
+    && /repository\(owner:\s*"enrolled-owner",\s*name:\s*"enrolled"\)/.test(query) && /issue\(number:\s*214\)/.test(query)) {
+  reply = { data: { repository: { issue: { id: 'I_214', number: 214, state: 'OPEN', repository: { id, nameWithOwner: slug }, projectItems: {
+    totalCount: 1, nodes: [{ id: 'PVTI_214', isArchived: false, project: { number: 7, owner: { login: 'enrolled-owner' } }, value: { name: 'Backlog' } }],
+  } } } } };
 } else if (named && query.includes('viewer { login }') && field('number') === card) {
   reply = { data: { viewer: { login: 'owner' }, repository: { id, issue: { state: 'OPEN', title: 'Card ' + card + ' ships the retry', body: '', lastEditedAt: null,
     comments: { pageInfo: { hasNextPage: false }, nodes: [] }, labels: { pageInfo: { hasNextPage: false }, nodes: [] } } } } };
@@ -1096,13 +1104,16 @@ function approvalJourney(t, gap = '', queueFixtures) {
   const fx = menuFixture(t);
   const { home, clone, worktree, head, realGit } = homeJobFixture(t);
   realGit(clone, 'remote', 'add', 'origin', `https://github.com/${JOURNEY_REPOSITORY}.git`);
-  const initial = gap ? '\nReview: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0' : JOURNEY_SECTION;
+  const initial = gap ? '\nReview: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0' : queueFixtures
+    ? ['', 'Review: tier=code rounds=1 raised=1 fixed=0 dismissed=0 deferred=1', '', '<details>', '', '<summary>Review findings</summary>', '',
+      '```json fabraik-review-findings', '{"format":1,"findings":[{"id":"F1","disposition":"deferred","followUp":214}]}', '```', '',
+      '- F1 deferred: the retry message names no cause. See #214.', '', '</details>'].join('\n') : JOURNEY_SECTION;
   const body = (section) => journeyBody(head, section).replace('Untested: none', gap || 'Untested: none');
   writeFileSync(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`, 'body.md'), `${body(initial)}\n\n`);
   const tests = { recursive: true, filter: (source) => !source.endsWith('.test.mjs') };
   cpSync(join(ROOT, 'scripts'), join(home, 'scripts'), tests);
   // The raw source tree's board config re-exports a path outside the copied installation.
-  if (gap) writeFileSync(join(home, 'scripts', 'lib', 'board-config.mjs'), GITHUB_TEST_CONFIG);
+  if (queueFixtures) writeFileSync(join(home, 'scripts', 'lib', 'board-config.mjs'), GITHUB_TEST_CONFIG);
   // The board configuration those scripts load reads the card kinds beside them, where the tree has the file.
   if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(home, '.agents', 'card-kinds.json'));
   const pinned = join(home, '.git', 'fabraik-workflow', realGit(home, 'rev-parse', 'HEAD'));
@@ -1110,7 +1121,7 @@ function approvalJourney(t, gap = '', queueFixtures) {
   mkdirSync(dirname(hook), { recursive: true });
   cpSync(HOOK, hook);
   cpSync(join(ROOT, 'scripts', 'lib'), join(pinned, 'scripts', 'lib'), tests);
-  if (gap) writeFileSync(join(pinned, 'scripts', 'lib', 'board-config.mjs'), GITHUB_TEST_CONFIG);
+  if (queueFixtures) writeFileSync(join(pinned, 'scripts', 'lib', 'board-config.mjs'), GITHUB_TEST_CONFIG);
   mkdirSync(join(fx.home, 'fabraik-queue'), { recursive: true });
   writeFileSync(join(fx.home, 'fabraik-queue', 'machine.json'), JSON.stringify({ format: 1, release: null, files: {}, repositories: [home] }));
   const queue = join(fx.home, 'mods', 'fabraik-queue', 'queue.mjs');
@@ -1188,8 +1199,8 @@ function approvalJourney(t, gap = '', queueFixtures) {
   };
   const chiefEnv = { HC_TERMINAL_ID: 't3', HERDR_APP_HOME: fx.home, PATH: `${bin}${delimiter}${process.env.PATH}` };
   const delegate = (...args) => command([queue, 'delegate', ...args, '--home', fx.home], dirname(fx.home), chiefEnv);
-  const relay = (id, question, window) => {
-    const record = { ...panelPick(id, question.question, DIRECTIONS[1].stored), by: 'chief', rationale: CHIEF_RATIONALE, window };
+  const relay = (id, question, window, label) => {
+    const record = { ...panelPick(id, question.question, label), by: 'chief', rationale: CHIEF_RATIONALE, window };
     return pending([queue, 'answer-menu', TERMINAL, id, '--answer', JSON.stringify(record),
       `--covers=${covers}`, `--shown=${question.question}`, '--home', fx.home], { ...chiefEnv, JOURNEY_END: fx.file(id, 'end.json') });
   };
@@ -1202,9 +1213,9 @@ function approvalJourney(t, gap = '', queueFixtures) {
   };
   const answer = (id, question, label, extra) => command([QUEUE, 'answer-menu', TERMINAL, id, '--answer',
     JSON.stringify(panelPick(id, question.question, label)), `--covers=${covers}`, '--home', fx.home], dirname(fx.home), extra);
+  const mergeCalls = fake.newCallsFile();
   const merge = () => {
-    const calls = fake.newCallsFile();
-    const env = environment(calls);
+    const env = environment(mergeCalls);
     const [shim, ...prefix] = JSON.parse(/** @type {string} */ (env.BOARD_TOOLKIT_GH));
     const exec = (args) => {
       const done = spawnSync(shim, [...prefix, ...args], { encoding: 'utf8', env });
@@ -1215,22 +1226,17 @@ function approvalJourney(t, gap = '', queueFixtures) {
       { cwd: worktree, coordinated: true, pinnedPull: { number: String(JOURNEY_PULL), head }, repository: JOURNEY_REPOSITORY, exec, env });
   };
   return { fx, clone, worktree, pullUrl, review, covers, publish, prepare, ask, tab, answer, merge, delegate, relay, post,
-    statuses: () => lines(join(state, 'statuses.jsonl')), callsOf: (run) => lines(run.calls) };
+    statuses: () => lines(join(state, 'statuses.jsonl')), callsOf: (run) => lines(run.calls), mergeReads: () => lines(mergeCalls) };
 }
 
 // The deferral question card 857 asks, offering the tab's direction and ending on the Approval covers line `covers`.
 const journeyQuestion = (covers) => ({ ...APPROVAL_QUESTIONS['the deferral question'], question: `Card ${CARD} merges with one deferred finding.\n${covers}`,
   options: directionOptions(DIRECTIONS[0]) });
 
-// new behaviour: #490. Run the installed queue alongside the pinned Claude hooks. Only the outside
-// Home writer may post, and its readback must be visible when the post-tool hook releases the job.
-test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
-  skip: withoutClaude || withoutQueue || (process.platform !== 'linux' && 'Chief process identity requires Linux /proc'),
-}, async (t) => {
+// The installed Queue and pinned Claude hooks share the delivery and settlement contract for both approval kinds.
+async function chiefSettlements(t, gap, questionOf, direction, description, retry) {
   const queueFixtures = await import('./herdr-queue-fixtures.mjs');
-  const gap = 'Untested: Windows smoke';
-  const questionOf = (covers) => ({ ...GAPS_QUESTION, question: `Card 857 is ready.\n${gap}\n${covers}`, options: directionOptions(DIRECTIONS[1]) });
-  const label = DIRECTIONS[1].stored;
+  const { stored: label, header } = direction;
   const settlements = /** @type {{ name: string, bytes: string, window: string, id: string, hash: string }[]} */ ([]);
   for (const matching of [true, false]) {
     const journey = approvalJourney(t, gap, queueFixtures);
@@ -1239,16 +1245,16 @@ test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
     assert.equal(opened.code, 0, opened.stderr);
     const { window } = JSON.parse(opened.stdout);
     const expected = [{ context: 'fabraik/owner-deferral', state: 'success', target_url: journey.pullUrl,
-      description: `Chief accepted disclosed testing gaps at review ${journey.review}` }];
+      description: `${description} at review ${journey.review}` }];
     const ask = await journey.ask(question);
     const checked = journey.delegate('check', TERMINAL);
     if (checked.code !== 0) {
       tabEnds(journey.fx, ask)();
       await ask.exited;
     }
-    assert.equal(checked.code, 0, `the installed queue forwards the eligible Claude gap: ${checked.stderr}`);
-    assert.deepEqual(JSON.parse(checked.stdout), { window, chief: 't3', terminal: TERMINAL, askId: ask.id, card: CARD, checkpoint: 'Testing gaps' });
-    const relay = journey.relay(ask.id, question, window);
+    assert.equal(checked.code, 0, `the installed queue forwards the eligible Claude ${header}: ${checked.stderr}`);
+    assert.deepEqual(JSON.parse(checked.stdout), { window, chief: 't3', terminal: TERMINAL, askId: ask.id, card: CARD, checkpoint: header });
+    const relay = journey.relay(ask.id, question, window, label);
     const first = await Promise.race([ask.exited.then(() => 'hook'), relay.exited.then(() => 'relay')]);
     assert.equal(first, 'hook', relay.output());
     assert.equal(await ask.exited, 0, ask.output());
@@ -1264,9 +1270,15 @@ test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
       const calls = journey.callsOf(relay);
       assert.equal(calls.filter(writes).length, 1);
       assert.ok(calls.at(-1).some((arg) => arg.includes('/status?per_page=100')), 'readback before resume');
-      assert.doesNotMatch(post.output(), /Owner gaps/);
+      assert.doesNotMatch(post.output(), retry);
       assert.equal(await relay.exited, 0, relay.output());
       assert.equal(journey.merge(), '', 'the guard accepts the exact Chief status');
+      if (!gap) {
+        const boardReads = (rows) => rows.flatMap((args) => args.flatMap((arg) =>
+          arg.includes('projectItems(') ? ['follow-up'] : arg === 'users/enrolled-owner' ? ['owner'] : []));
+        assert.deepEqual(boardReads(calls).sort(), ['follow-up', 'owner'], 'resolve the enrolled board only at approval');
+        assert.deepEqual(boardReads(journey.mergeReads()), [], 'later board movement cannot revoke the recorded approval');
+      }
     } else {
       await relay.exited;
       assert.equal(journey.callsOf(relay).filter(writes).length, 0, 'a different Claude answer cannot authorize a write');
@@ -1279,9 +1291,28 @@ test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
     const bytes = snapshot[name];
     const hash = sha256(snapshot['answer.json']);
     for (const field of [window, ask.id, hash]) assert.ok(bytes.includes(field), 'the settlement names the window, ask and answer');
+    if (!gap) assert.deepEqual(JSON.parse(bytes), { window, askId: ask.id, answer: hash, approved: matching });
     settlements.push({ name, bytes, window, id: ask.id, hash });
   }
+  return settlements;
+}
 
+// new behaviour: #701. A mismatched Claude receipt cannot authorize even an otherwise eligible tracked finding.
+test('701 ANTI-REGRESSION: Claude tracked deferral settlement', {
+  skip: withoutClaude || withoutQueue || (process.platform !== 'linux' && 'Chief process identity requires Linux /proc'),
+}, async (t) => {
+  await chiefSettlements(t, '', journeyQuestion, DIRECTIONS[0], 'Chief approved 1 tracked deferral', /Owner defer/);
+});
+
+// new behaviour: #490. Run the installed queue alongside the pinned Claude hooks. Only the outside
+// Home writer may post, and its readback must be visible when the post-tool hook releases the job.
+test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
+  skip: withoutClaude || withoutQueue || (process.platform !== 'linux' && 'Chief process identity requires Linux /proc'),
+}, async (t) => {
+  const gap = 'Untested: Windows smoke';
+  const questionOf = (covers) => ({ ...GAPS_QUESTION, question: `Card 857 is ready.\n${gap}\n${covers}`, options: directionOptions(DIRECTIONS[1]) });
+  const label = DIRECTIONS[1].stored;
+  const settlements = await chiefSettlements(t, gap, questionOf, DIRECTIONS[1], 'Chief accepted disclosed testing gaps', /Owner gaps/);
   const question = questionOf(`${APPROVAL_LINE} review ${'b'.repeat(64)}.`);
   const restored = { ...question, options: [choice(label, PANEL_DESCRIPTION), choice('Park the card')] };
   for (const problem of ['missing', 'failed', 'window', 'id', 'hash']) {
