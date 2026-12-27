@@ -71,7 +71,7 @@ the head.
 
   | | Deferral | Testing gaps | Settings change past Tier 2 |
   |---|---|---|---|
-  | Header | `Deferral` | `Testing gaps` | `Settings` |
+  | Header | `Deferral` | `Testing gaps`, or `Owner gaps` for the owner-only retry after failed or timed-out Chief settlement | `Settings` |
   | Options, in order | `Deferral: use the Queue panel`, `Run one more pass`, `Park the card` | `Testing gaps: use Queue panel`, `Park the card` | `Settings: use the Queue panel`, `Park the card` |
   | Text names | The card, each finding in plain words, its follow-up card, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
   | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
@@ -101,8 +101,10 @@ the head.
   whose disclosed lines differ from the body's, each listed once in body order, and otherwise writes the
   `fabraik/owner-deferral` status `Owner accepted disclosed testing gaps at review <64 hex>`. The guard refuses a job's
   own plainly written attempt with `a Herdr job never approves its own deferred findings: the owner does`, and the Queue
-  panel refuses a job's own pick with `a Herdr job never approves its own testing gaps: the owner does`; Chief and the
-  job never answer it.
+  panel refuses a job's own pick with `a Herdr job never approves its own testing gaps: the owner does`.
+  For [Claude Code testing gaps](chief-delegation.md#claude-code-testing-gaps) the Queue can instead record
+  `Chief accepted disclosed testing gaps at review <64 hex>` in that same context after delivery. Only the external
+  writer records it. A fresh owner decision can replace malformed Chief evidence in a readable status response.
 - **The settings approval.** The job reads the policy from the `covers` line `prepare-approval` prints, as **Prepare the
   approval** says. The owner's pick in the Queue panel records the approval with no permission prompt and then answers
   the job. Through the coordinator, on the owner's own message,
@@ -114,8 +116,9 @@ the head.
   writes nothing. The guard refuses a job's own plainly written approval with `a Herdr job never approves its own
   settings change: the owner does`. The approval never follows a rebase: a moved head, or a change to fetched main's
   settings file or classifier, asks again.
-- **What records nothing.** A pick in the job's own tab, a panel answer sent from a Herdr terminal and a Chief answer
-  approve nothing. Where an approval was not recorded, the job asks again, naming the Queue panel and the Coordinator.
+- **What records nothing.** A pick in the job's own tab, a panel answer sent from a Herdr terminal and Chief's
+  answer text alone approve nothing. If an approval is missing, follow step 5 under **A deferral or a settings change**
+  in [the merge route](herdr-job.md#the-merge-route).
 - **What the job does with it.** It runs `node scripts/board.mjs --waits <card> --herdr` once. On `merges <card>` it
   carries on to delivery. A declared check uses [Before Ready](merge-on-evidence.md#before-ready) for this
   judgement, including reuse of a matching same-head pass. On a line still naming `show-me-first` it asks again with `I
@@ -130,7 +133,7 @@ the head.
 | Waiting job | Who acts on the answer | Route |
 |---|---|---|
 | A Herdr job open in its tab, on either runtime, whose card carries the marker | The job session, woken by the answer `I removed the marker` once the owner has removed the marker | [Herdr job](herdr-job.md#the-merge-route) |
-| A Herdr job waiting on a deferral, testing-gaps or settings question | The job session, woken once the owner's pick in the Queue panel or his message to the coordinator has recorded the approval | [A Herdr job](#a-herdr-job) |
+| A Herdr job waiting on a deferral, testing-gaps or settings question | The job session after the owner's Queue pick or message to the coordinator, or after the hook's bounded wait for [Chief's status](chief-delegation.md#claude-code-testing-gaps) | [A Herdr job](#a-herdr-job) |
 | A pre-approved run card whose session is open in the sidebar | The run session, in its own chat; a card session merges no held work | [pre-approved-sidebar.md](pre-approved-sidebar.md), item 6 |
 | A waiting merge answered in the queue panel | The coordinator that receives the panel's line | [A queue panel answer](#a-queue-panel-answer) |
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |

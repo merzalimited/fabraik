@@ -13,7 +13,7 @@ template, where before it answered only three fixed templates. A Chief answer ca
 characters, is recorded with every tab's options, choice and rationale within 2048 bytes, and takes one attempt for each ask
 in a window; a job's ordinary decisions are capped at 10 per window, counted per question by repository and card, and the
 one-extra-pass limit stays. The delegation boundary mechanically refuses to Chief every runtime permission or plan prompt,
-every owner approval, marker and delivery option, and every mixed menu. The kind is a routing hint only. The meaning-level
+every owner approval, marker and delivery option, and every mixed menu, except as L80 permits. The kind is a routing hint only. The meaning-level
 doors (money, external accounts and repositories, releases and deploys, the owner's direction) rest on Chief's charter,
 which refuses ambiguity, and on the job rule that a Chief answer never authorises a Class-A action; no word scanner reads
 a question. Known limits: Chief is trusted with full local shell access and is fallible, and job-authored content is
@@ -46,3 +46,42 @@ Guard test:
 - `ANTI-REGRESSION: Chief's ordinary decisions are capped at 10 per job per window at forwarding and relay, counted per question by repository and card, one attempt per ask, a withdrawal excluded, an uncertain delivery counted, extra passes of both shapes left out, and a new window starting at zero` in `scripts/lib/herdr-queue-chief.test.mjs`
 - `ANTI-REGRESSION: a job's hook sets aside a Chief answer that would take its job past 10 decisions in the window` in `scripts/lib/owner-menu.test.mjs`
 - `ANTI-REGRESSION: a declared kind never makes a question Chief's: a permission or plan ask, a Coordinator ask, an owner approval, the marker answer, a delivery option on a Claude or Codex held menu, a mixed menu, a free-text answer, an unread checkout, a credential or control character and a purchase choice offering an owner-only option stay waiting for the owner at forwarding, relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
+
+## L80
+
+PR / Card: #490
+
+As an exception to L13, L64 and L67, Chief may accept a Claude Code job's disclosed `Untested:` gaps during an open
+window. Both saved and published write-ups must qualify under L67 with `Failed: none` and `deferred=0`. The exact
+single-select `AskUserQuestion` tab `Testing gaps` offers `Merge and accept these testing gaps` then `Park the card`
+after restoration. Only the first choice qualifies. The question and final approval line must match the registered
+job, pull request, head, review and disclosures. The answer costs one ordinary decision under L64 and appears in the
+morning ledger. No other runtime, mixed menu or owner-only `Owner gaps` retry qualifies.
+
+Sign-off alone does not exclude a card. The external writer refuses `show-me-first` and any guard-floor change
+(including manifest membership), threat model or guard-loosening ledger change against pinned fetched `main`.
+Tier 3 or higher settings changes need the owner's approval for the exact head and policy. The Home classifies enrolled
+projects. The writer runs no product code, disables Git lazy fetching and replacement objects and finishes all slow
+reads before the final lock. Unreadable evidence blocks the write. A covering owner or Chief approval stands.
+
+The Queue invokes the writer once outside the job after delivery. Under a brief local lock the writer verifies
+registration, the open window, exact question and answer, matching unwithdrawn audit, take and delivered Claude
+receipt. No terminal may hold a newer or tied question for the same repository and card, even an ended one.
+The writer checks expiry and the 20-second limit from the take before unlocking, then sends one
+`fabraik/owner-deferral` status, `Chief accepted disclosed testing gaps at review <64 hex>`, and checks it by
+readback even on a lost reply. No retry or rebase carry. Only that pull request, head and review qualify. L76
+still applies. The hook waits at most 30 seconds after delivery for matching settlement. On failure or timeout
+the job checks the verdict and asks the owner if the gaps still hold.
+
+L64's shell limits apply. Independent review and Chief judge whether an untested gap outside the guard floor hides
+a security defect or a finding that must be fixed under the Finding bar. A status request already in flight can
+land after the window closes.
+
+Guard test:
+
+- `490 ANTI-REGRESSION: Claude gap relay and take` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `490 ANTI-REGRESSION: Chief writer eligibility` in `scripts/lib/owner-queue.test.mjs`
+- `490 ANTI-REGRESSION: Chief writer final authority` in `scripts/lib/owner-queue.test.mjs`
+- `490 ANTI-REGRESSION: Chief exact review only` in `scripts/lib/merge-evidence.test.mjs`
+- `490 ANTI-REGRESSION: Chief exact merge only` in `scripts/lib/unsafe-git.test.mjs`
+- `490 ANTI-REGRESSION: Installed Claude gap settlement` in `scripts/lib/owner-menu.test.mjs`

@@ -61,8 +61,8 @@ including after a repair. Only `check`, `screenshot`, `settings` and `show-me-fi
 `node scripts/board.mjs --waits <card> --herdr` prints that verdict, and the guard reads the marker at the job's
 ready and at its pinned merge. The marker waits for one yes, which is the owner removing the label, himself or
 through the Herdr coordinator on his own message, and that yes carries through every later repair. A deferral, testing gaps and a
-settings change each wait for their own question, whose approving picks are the only menu answers that approve; no note
-or comment does, as [A Herdr job](owner-answer.md#a-herdr-job) says. The route is
+settings change each need a separate question and recorded approval, as [A Herdr job](owner-answer.md#a-herdr-job)
+says. No note or comment approves. The route is
 [the merge route](herdr-job.md#the-merge-route). The
 merge report and the queue say where only a merge's route decides: a Herdr job merges past `sign-off`, `hard-to-undo`,
 `beyond-card`, `on-screen` and the every-card level, and every other route waits for them.
@@ -72,10 +72,16 @@ merge report and the queue say where only a merge's route decides: a Herdr job m
 with no leading zeros. It is settled when `raised` equals `fixed` plus `dismissed` plus `deferred` and `deferred` is 0,
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
-A Herdr job's verdict lifts the `deferred` hold, and each disclosed `Failed:` or `Untested:` line's, only where the owner's approval covers them:
-the `fabraik/owner-deferral` status on HEAD, or one carried to it, names the same deferred count and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. An approval carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`. Disclosed testing gaps of a review that defers nothing hold `check` until the owner's approval at HEAD alone covers them, as [the merge route](herdr-job.md#the-merge-route) says. A job runs `prepare-approval` before asking for that approval, as **Prepare the approval** in [A Herdr job](owner-answer.md#a-herdr-job) says.
-`--before-merge` and the guard require it of both the saved write-up and the published body, so a
-changed, added or dropped finding holds `check` again. Every other `check` cause holds as before.
+For a review that defers findings, only the owner's approval lifts a Herdr job's `deferred` hold and covers any
+disclosed `Failed:` or `Untested:` lines. The `fabraik/owner-deferral` status on HEAD, or one carried to it, names the
+same deferred count and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. A deferral carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
+
+With nothing deferred, disclosed testing gaps hold `check` until that status records the owner's acceptance or
+[Chief's limited acceptance](chief-delegation.md#claude-code-testing-gaps) for this pull request, exact HEAD and
+review fingerprint. Neither carries across a rebase. Chief covers only `Untested:` disclosures. The job runs
+`prepare-approval` before asking, as [A Herdr job](owner-answer.md#a-herdr-job) says.
+`--before-merge` and the guard require coverage of both the saved write-up and the published body. A changed,
+added or dropped finding or disclosure holds `check` again. Every other `check` cause holds as before.
 [The merge route](herdr-job.md#the-merge-route) gives the delivery sequence.
 
 A declaration of how the review ran holds `check` except for a valid
