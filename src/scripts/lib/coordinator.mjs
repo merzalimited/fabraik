@@ -983,6 +983,7 @@ const FORWARD_HEALTHY_MS = 30_000;
 const FORWARD_READY_WAIT_MS = 12_000;
 const FORWARD_QUIET_MINUTES = 45;
 const FORWARD_QUIET_MS = FORWARD_QUIET_MINUTES * 60_000;
+const FORWARD_QUIET_FACT = `quiet for ${FORWARD_QUIET_MINUTES} minutes while working`;
 
 /** @typedef {(ms: number, signal?: AbortSignal) => Promise<unknown>} ForwardDelay */
 const forwardDelay = (ms, signal) => delay(ms, undefined, { signal });
@@ -1438,7 +1439,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
           job.quietSince ??= now();
           if (now() - job.quietSince < FORWARD_QUIET_MS) continue;
           job.quietSince = Infinity;
-          enqueue(job, seq, `quiet for ${FORWARD_QUIET_MINUTES} minutes while working`);
+          enqueue(job, seq, FORWARD_QUIET_FACT);
         }
       }
       if (failures && now() - started >= FORWARD_HEALTHY_MS) failures = 0;
@@ -7167,7 +7168,9 @@ export async function reconciliationBatch(options) {
     } else if (command === 'batch') {
       print(JSON.stringify(pending));
     } else {
-      state.acknowledged.push({ id, observations: pending.observations, digest: batchDigest(pending) });
+      // The watcher reports once per quiet window, and one turn can have several windows.
+      const observations = pending.observations.filter((item) => item.fact !== FORWARD_QUIET_FACT);
+      state.acknowledged.push({ id, observations, digest: batchDigest(pending) });
       trimAcknowledgments(state);
       state.pending = state.next;
       state.next = null;
@@ -7209,7 +7212,7 @@ async function notifyJudgment(options, store, expected) {
 // Only a complete post-sweep absence settles a stopped turn. A reused or unreadable address still needs judgment.
 async function observationsAfterSweep(hc, signals, swept, gaps) {
   const facts = signals.filter(({ fact }) => fact !== 'ready');
-  const stopped = (item) => (item.fact === 'done' || item.fact === 'idle') && swept.has(item.root);
+  const stopped = (item) => ['done', 'idle', 'finished'].includes(item.fact) && swept.has(item.root);
   if (!facts.some(stopped)) return facts;
   try {
     const { terminals, hiddenFinished, machines } = await jobTerminalListing(hc, ['fabraik.role=job'], true);
@@ -7388,9 +7391,9 @@ async function retainReconciliation(options) {
 }
 
 const GUARD_DEPENDENCIES = new Set([...CODEX_SHARED_CONTRACTS, '.agents/factory-settings.json',
-  '.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs', 'scripts/antigravity-owner-menu.mjs',
+  '.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs', 'scripts/antigravity-owner-menu.mjs', 'scripts/run-log.mjs',
   ...['unsafe-git', 'checkout-context', 'factory-sync', 'home-project', 'herdr-checkout', 'merge-evidence', 'herdr-cleanup',
-    'run-marks', 'runtimes', 'handoff-check', 'owner-menu', 'codex-hook-adapters', 'test-output-filter',
+    'run-marks', 'run-folder', 'runtimes', 'handoff-check', 'owner-menu', 'codex-hook-adapters', 'test-output-filter',
     'job-cards', 'seat-settings', 'check-agents', 'gh-exec', 'tracker', 'run-receipt', 'herdr-binding', 'herdr-roster',
     'review-pair-native', 'review-result', 'cap-lock', 'pre-approved-run', 'board-claim', 'board-config', 'board-rules',
     'board', 'board-move', 'cli-flags', 'job-history', 'worker-home', 'child-dispatch-archive', 'child-dispatch-store',
