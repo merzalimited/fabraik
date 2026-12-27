@@ -54,11 +54,10 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
      a file or step outside it stops and returns to the session. If the card holds more than one independently
      demonstrable outcome, return a split proposal instead of a plan. Never propose a split for size; for a card
      that came out of a split, note the concern in the plan instead of proposing another split.
-3. **Grounding** (skip only for workflow-only work): read the authorities the Grounding section of `.agents/REPOSITORY.md` names
-   and, for integrations, current official provider documentation. Read the settled research `docs/README.md`
-   indexes before re-running it. For integration work, ground the technical contract (exact scopes, endpoints,
-   auth model per call) against the vendor's OFFICIAL current docs via `WebSearch`/`WebFetch` (check dates;
-   unresolved threads are leads).
+3. Before proposing a design, follow [Grounding before design and review](../../.agents/skills/resume/references/plan-review.md#grounding-before-design-and-review).
+   Read the settled research `docs/README.md` indexes before re-running it. For integrations, verify the exact scopes,
+   endpoints and authentication model per call against the provider's current official documentation. Use
+   `WebSearch`/`WebFetch` where available. Check dates and treat unresolved threads as leads.
    Where the project has a user interface, a plan with a user-facing change reads `docs/DESIGN-SYSTEM.md` and plans
    interface work to its token blocks and component patterns; a value or pattern the document lacks is planned into the
    document, never into the site. A plan that changes how the interface looks also reads

@@ -14,6 +14,8 @@ A dispatch saying the owner asked for your opinion is the exception: answer the 
 final message, in place of the review, and end with `opinion delivered in full`. An opinion is never the review of a
 plan.
 
+Before reviewing the fixed plan, follow [Grounding before design and review](../../.agents/skills/resume/references/plan-review.md#grounding-before-design-and-review).
+
 You review a fixed plan before any builder is dispatched. You report findings; you do not revise the plan or fix
 the code. You are not the diff reviewer: nothing has been built yet.
 

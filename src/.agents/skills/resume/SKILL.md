@@ -265,6 +265,8 @@ the other startable cards build meanwhile. Where the testing strategy on the fet
 - Before any other step here, on every route into this step, run the
   [reviewer preflight](references/reviewer-preflight.md) and, where the repository's testing strategy
   at the job's base holds a `Baseline:` line, the [baseline preflight](references/merge-on-evidence.md#baselined-checks).
+- Follow [Grounding before design and review](references/plan-review.md#grounding-before-design-and-review)
+  for every plan, including the session's own short plan.
 - Plan-first surfaces are the Surfaces table's `plan-first` row. They get an `architect` plan and one read-only
   plan review before any build. Any other card whose design comes from a mockup or whose design choices are still open
   after work-pick gets an `architect` plan. Everything else gets a short plan in the pull request body.
