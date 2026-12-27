@@ -3723,7 +3723,7 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     };
     const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: gitEnvironment() });
     const before = { HERDR_APP_HOME: process.env.HERDR_APP_HOME, FABRAIK_COORDINATED_JOB: process.env.FABRAIK_COORDINATED_JOB };
-    process.env.HERDR_APP_HOME = home;
+    process.env.HERDR_APP_HOME = realpathSync(home);
     if (coordinated) process.env.FABRAIK_COORDINATED_JOB = '1';
     else delete process.env.FABRAIK_COORDINATED_JOB;
     let error;
