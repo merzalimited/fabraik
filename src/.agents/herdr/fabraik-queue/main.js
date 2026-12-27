@@ -2557,6 +2557,18 @@ export default class Queue extends View {
         if (this.view !== "panel") this.syncItems(cache.items, problemTexts(cache).length === 0, readStart(cache) ?? Infinity);
         this.state = { kind: "read", cache };
       });
+      const { boardReturn } = this;
+      if (this.view === "board" && boardReturn?.handle.is_focused() && this.searchText() === "") {
+        const { board, cause } = this.shownBoard(cache);
+        if (cause === null) {
+          const index = board.cards.filter((card) => boardColumn(card) === "backlog")
+            .findIndex((card) => `${board.repository}#${card.card}` === boardReturn.key);
+          if (index >= this.backlogShown) {
+            this.backlogShown = index + 1;
+            this.backlogScroll.scroll_to_item(index);
+          }
+        }
+      }
       const listed = new Set((Array.isArray(cache.boards) ? cache.boards : []).filter(isProject)
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
       for (const key of this.outcomes.keys()) if (!listed.has(key)) this.outcomes.delete(key);
