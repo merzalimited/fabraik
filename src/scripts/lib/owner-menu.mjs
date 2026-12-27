@@ -5,15 +5,16 @@
 // can hand off only AskUserQuestion while the project's Herdr add-on is enabled.
 //
 // PermissionRequest records the ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
-// waits for `answer.json`, which the queue panel or the coordinator writes there. A job ask records its main checkout
-// as `repository`, or why it could not be read as `repositoryUnread`. A job whose hook's operating root `root` is a Home
+// waits for `answer.json`, which the queue panel or the coordinator writes there. A Claude job ask records its main checkout
+// as `repository`, or why it could not be read as `repositoryUnread`. A Claude job whose hook's operating root `root` is a Home
 // records every ask's `worktree` and `repository`, and a deliver or marker menu's `version`, from its card's worktree of the
 // project that Home lists under PRE_APPROVED_RUN_REPO, where the ask comes from the Home, that project's clone or that
 // worktree. Where the Home names no such worktree, the ask comes from any other checkout, or the root's main checkout
 // coordinates no project PRE_APPROVED_RUN_REPO names, it records the version and the repository as unread with that cause,
-// never the Home's own.
-// A Coordinator ask records that checkout and the terminal's
-// generation, which must still match when taking an answer and when ending the ask. A permission ask records `whole`, true only where its
+// never the Home's own. A held Codex job keeps its launch root as `repository` for capacity counting and records the
+// enrolled clone separately as `productRepository`. Only a marker question binds its review to the verified worktree.
+// A Coordinator ask records its own checkout and the terminal's generation, which must still match when taking an answer
+// and when ending the ask. A permission ask records `whole`, true only where its
 // `input` is the uncut command of a Bash call or url of a WebFetch call and its one-line display is that text exactly, with
 // no newline, tab or doubled space, and records a call whose uncut text holds a
 // credential-looking token, cut or not, as words saying so instead. A valid answer for this ask becomes the decision Claude Code receives, after
@@ -64,7 +65,7 @@ export const APPROVE_LABEL = 'Yes, deliver';
 const DEFER_LABEL = 'Merge and defer these findings';
 const GAPS_LABEL = 'Merge and accept these testing gaps';
 const SETTINGS_LABEL = 'Approve this settings change';
-// The choice saying the owner's `show-me-first` marker is gone; a menu offering it records the version, as a deliver menu does.
+// A job menu offering this choice records the version, as a Claude deliver menu does.
 const MARKER_REMOVED_LABEL = 'I removed the marker';
 // The direction a job's tab offers for each, and the description the panel shows with the approving choice.
 const APPROVAL_DIRECTIONS = new Map([
@@ -137,7 +138,7 @@ const LOCK_WAIT_MS = 2_000;
 const LOCK_RETRY_MS = 50;
 
 /** @typedef {{ role: 'job' | 'coordinator', repository: string, terminal: string, terminalPid: number,
- *   terminalCreatedMs: number, card?: string, worktree?: string }} CodexQuestionIdentity */
+ *   terminalCreatedMs: number, card?: string, worktree?: string, productRepository?: string }} CodexQuestionIdentity */
 
 // Claude Code returns a hook decision. Codex writes it through the supplied seam before recording the handoff.
 /**
@@ -491,7 +492,16 @@ async function awaitHeldAnswer(input, context) {
   if (!identity || identity.role !== (job ? 'job' : 'coordinator') || identity.repository !== root || identity.terminal !== terminal
       || !positiveInteger(identity.terminalPid) || !positiveInteger(identity.terminalCreatedMs)
       || (job && (identity.card !== card || !identity.worktree))) return;
-  const published = publishHeldAsk(store, { toolName: CODEX_QUESTION, identity, worktree: identity.worktree ?? root,
+  let review;
+  if (job && questions.some((q) => offers(q, MARKER_REMOVED_LABEL))) {
+    const worktree = identity.worktree;
+    try {
+      review = { version: currentVersion({ card, git: (args) => git(['-C', worktree, ...args]) }, worktree) };
+    } catch {
+      review = { versionUnread: "the job's commit or saved review could not be read" };
+    }
+  }
+  const published = publishHeldAsk(store, { toolName: CODEX_QUESTION, identity, worktree: identity.worktree ?? root, review,
     questions: job ? restoreApproval(questions) : questions, askedAt: now(), deadline });
   if (!published) return;
   const { ask, folder } = published;
@@ -515,11 +525,11 @@ async function awaitHeldAnswer(input, context) {
 }
 
 // The hook-held ask of `toolName` written to `store`, or undefined where its deadline has passed or it is over ASK_MAX.
-function publishHeldAsk(store, { toolName, identity, worktree, questions, askedAt, deadline }) {
+function publishHeldAsk(store, { toolName, identity, worktree, questions, askedAt, deadline, review = {} }) {
   if (askedAt >= deadline) return undefined;
   const id = randomBytes(16).toString('hex');
   const folder = join(store, id);
-  const ask = { format: 1, id, pid: process.pid, kind: 'question', toolName, ...identity, worktree, questions, askedAt, deadline };
+  const ask = { format: 1, id, pid: process.pid, kind: 'question', toolName, ...identity, worktree, questions, ...review, askedAt, deadline };
   const contents = JSON.stringify(ask) + '\n';
   if (Buffer.byteLength(contents) > ASK_MAX) return undefined;
   const askFile = join(folder, 'ask.json');

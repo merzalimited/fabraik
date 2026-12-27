@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
@@ -545,7 +545,7 @@ test('coordinator lists and starts only the cards the lead\'s candidate rule tak
 });
 
 // A project other than the one starting, holding a running Codex job whose question is active, as 1126 and 331 start from. `start`
-// takes the options for the coordinator start and `edit(job)` to reshape the job before it; `bind` rewrites the binding's card.
+// takes the options for the coordinator start and `edit(job)` to reshape the job before it; `bind` takes the card and, for a Home launch, the product root.
 const codexQuestionFixture = (t) => {
   const root = fabraikRepository(t);
   const other = join(dirname(root), 'palette');
@@ -567,10 +567,11 @@ const codexQuestionFixture = (t) => {
   const created = 1_795_000_000_100;
   const parent = 't19';
   const runStart = '2026-11-19T15:01:00Z';
-  const bind = (card) => {
+  const bind = (card, projectRoot = '') => {
     const bindingKey = createHash('sha256').update(other + '\0t21').digest('hex');
     writeFileSync(join(bindDir, 'bind-' + bindingKey + '.json'), JSON.stringify({
-      version: 1, root: other, repositoryId: 'R_palette', card, runStart,
+      ...(projectRoot ? { version: 2, projectRoot, spaceId: 'sppalette', tabId: 'tb21', workflow: OID } : { version: 1 }),
+      root: other, repositoryId: 'R_palette', card, runStart,
       terminalAddress: 't21', terminalCreatedMs: 1_795_000_000_100, parentAddress: 't19',
       threadId: 'd5f5b050-364c-4c87-b7bf-1539dcbc2dc9',
     }), { mode: 0o600 });
@@ -608,29 +609,46 @@ const codexQuestionFixture = (t) => {
 
 test('1126 an active Codex question frees a running place', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const { id, folder, ask, at, created, root, start } = codexQuestionFixture(t);
+  const { id, folder, ask, at, created, root, bind, start } = codexQuestionFixture(t);
 
-  writeFileSync(join(folder, 'ask.json'), JSON.stringify(ask));
-  const available = await start();
-  assert.equal(available.code, 0, 'the other project has an active unanswered question: ' + available.said);
-  assert.equal(available.runs.length, 1);
+  const check = async (question, invalid, answers, launch) => {
+    writeFileSync(join(folder, 'ask.json'), JSON.stringify(question));
+    const available = await launch();
+    assert.equal(available.code, 0, 'the other project has an active unanswered question: ' + available.said);
+    assert.equal(available.runs.length, 1);
+    assert.ok(runLabels(available.runs[0]).includes('fabraik.card=5'));
 
-  for (const [why, fields] of Object.entries({
+    for (const [why, fields] of Object.entries({ ...invalid, answered: {} })) {
+      writeFileSync(join(folder, 'ask.json'), JSON.stringify({ ...question, ...fields }));
+      if (why === 'answered') writeFileSync(join(folder, 'answer.json'), JSON.stringify({ format: 1, askId: id, by: 'panel', answers }));
+      const occupied = await launch();
+      assert.equal(occupied.code, 1, why);
+      assert.deepEqual(occupied.runs, [], why);
+      assert.match(occupied.said, /1 of 1 running places are taken \(cards 21\)/, why);
+    }
+  };
+
+  await check(ask, {
     invalid: { questions: [] },
     expired: { deadline: at - 1 },
     repository: { repository: root },
     generation: { terminalCreatedMs: created + 1 },
-    answered: {},
-  })) {
-    writeFileSync(join(folder, 'ask.json'), JSON.stringify({ ...ask, ...fields }));
-    if (why === 'answered') writeFileSync(join(folder, 'answer.json'), JSON.stringify({
-      format: 1, askId: id, by: 'panel', answers: { palette: { choices: ['Blue'] } },
-    }));
-    const occupied = await start();
-    assert.equal(occupied.code, 1, why);
-    assert.deepEqual(occupied.runs, [], why);
-    assert.match(occupied.said, /1 of 1 running places are taken \(cards 21\)/, why);
-  }
+  }, { palette: { choices: ['Blue'] } }, start);
+
+  unlinkSync(join(folder, 'answer.json'));
+  const productRepository = join(ask.repository, 'projects', 'palette');
+  const worktree = join(ask.repository, 'worktrees', 'palette', 'job-21');
+  mkdirSync(productRepository, { recursive: true });
+  mkdirSync(worktree, { recursive: true });
+  bind(21, productRepository);
+  const marker = { ...ask, productRepository, worktree, questions: [{
+    id: 'marker', header: 'Show me first', question: 'Did you remove the marker?',
+    options: ['I removed the marker', 'Park the card'].map((label) => ({ label, description: `Choose ${label}` })),
+  }] };
+  await check(marker, { 'foreign launch': { repository: root } }, { marker: { choices: ['I removed the marker'] } },
+    () => start({}, (job) => Object.assign(job.details.t21.labels, {
+      'fabraik.repository': 'R_palette', 'fabraik.workflow': OID, 'herdr.space': 'sppalette', 'herdr.tab': 'tb21',
+    })));
 });
 
 test('331 a Codex question frees the place of a job Herdr shows with no foreground only on its proven process', async (t) => {

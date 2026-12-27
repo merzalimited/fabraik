@@ -112,6 +112,10 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   - Other version: save it again the same way with another 40 hex `head`. Once the one new read ends, the well reads
     "The saved decision card is not the version the job asked about", with no title, decision card or screenshot, and
     "Retry" and "Read it in Decisions" show beside the tiles. Capture as `<slice>-inbox-marker-other-version`.
+  - Repeat Exact version and Other version with the [enrolled Codex job](#enrolled-codex-job). Only the project's
+    decision card and screenshot may appear under its question. Check the same refusal with just the screenshot hash
+    changed in the ask. Replace `version` with `versionUnread` and a cause. The well shows "The job could not read the
+    version it asked about" and that cause in place of the decision card and screenshot.
 - Pull request links (`inbox.pull-link`), where a waiting card's board card has open pull requests: a row under its meta
   line holds "PR #<n>", or "PR #<n>, draft", for each, the same links its Decisions card shows, or "No pull request link:
   <cause>" where the read gives no address. Do not press one in a stand-in scene, since it opens the owner's browser.
@@ -163,6 +167,20 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   paste-ask`, then `hc rm paste-ask`, then remove its ask folder `$P/home/data/fabraik-asks/<terminal>/` after
   checking that it holds only the ask this run made, and nothing else. If the ask never reaches Needs you, record the
   Inbox paste and the toggle check as Untested with that cause.
+
+## Enrolled Codex job
+
+Use the [Show me first scene](decisions.md) with `$R/standin` as the registered Home. Enrol `projects/sample` under it
+in `.agents/home-projects.json` and the stand-in reader's `--projects` reply. Return the scene for `--project=sample`
+and a different card 951 with its own text and screenshot for the Home. Count only the project's reads in the read
+log. Give each merge a 40-digit lowercase hexadecimal `head` and an `identity` made of the Git blob hashes of its
+write-up and screenshot, in that order, joined by a comma.
+
+Have the sleeping terminal report `state=working:app=codex`. In the saved ask, set `toolName` to `request_user_input`,
+`role` to `job` and `card` to `"951"`. Use absolute paths for `repository` (the Home), `productRepository` (its
+`projects/sample`) and `worktree` (its `worktrees/sample/job-951`). Copy the terminal's `pid` and `created_ms` into
+`terminalPid` and `terminalCreatedMs` and set a future `deadline` in epoch milliseconds. Give the marker question
+`id` `removed` and `multiSelect` `false`. Start with the project's `head` and `identity` in the ask's `version`.
 
 ## Gotchas
 

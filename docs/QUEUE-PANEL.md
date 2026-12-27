@@ -64,12 +64,21 @@ the compact rail's tooltip. Activate the reason to see it in a Herdr notificatio
 left pane navigation to reach Agents. There, press Up or Down to select a delivery control and Enter or Space to
 activate it. Press Escape to return to the pane.
 
-A Claude Code job's deliver question and Show me first marker question each record the version they ask about. The Inbox
-and Decisions draw the card and screenshots from the one saved queue, and under such a question only where the saved card
-is that version. Where it is another version or names none, or the job's version is malformed or could not be read, the
-cause stands in their place. A deliver menu offers its Yes only where the version matches. While the Inbox reads the queue
-for it, its card says "Reading the decision card", hides any earlier decision card and offers no Yes; "No, put aside"
-stays.
+When a Home launches a Codex job for an enrolled project, the job's question records both repositories. The
+Coordinator checks the launch repository (the Home) when deciding whether the waiting job frees a running place.
+The Queue uses the verified project repository and card number to find the review and wake the right job when
+you remove the marker.
+
+A Claude Code job records the review version for deliver and Show me first questions. A Codex job records it only
+when a question offers `I removed the marker`, even on another tab of the same menu. The version identifies the commit
+in the job's worktree and the saved write-up and screenshots. For an enrolled project, the Home keeps those files.
+
+The Inbox and Decisions show the saved decision card and screenshots under a versioned question only when both the
+commit and the files match. If the saved card names no version, the versions differ or the job could not read or
+record a valid version, the panel shows the cause instead.
+
+A Claude Code deliver menu offers its Yes only where the version matches. While the Inbox reads the queue for it,
+its card says "Reading the decision card", hides any earlier decision card and offers no Yes. "No, put aside" stays.
 
 Where the read fails or finds no card, the Inbox card names the cause. Evidence saved by a read begun before the
 question is not shown, and the card says so. There, and where the version keeps the card hidden, the menu offers
@@ -83,10 +92,10 @@ for it, the card says "Reading the decision card" and shows no earlier one. Wher
 one with proof missing, or the version keeps the card hidden, the card says why and adds "Retry" and "Read it in
 Decisions". Its own choices, "Park the card" among them, stay throughout in the Inbox.
 
-A question can carry no version, as a Codex job's marker question or one asked before the panel was updated does. The
-Inbox still reads once for it and shows the saved card, with no proof that it is the version asked about. A deliver menu
-then says `The job recorded no version with this question`, offers no "Yes, deliver" and offers "Retry" and "Read it in
-Decisions".
+An older Codex question may name only the launch repository. The Queue then looks there for the card. If an older
+marker or deliver question records neither a version nor a read failure, the Inbox still reads once and shows any
+saved card without confirming its version. A Claude Code deliver menu then says
+`The job recorded no version with this question`, offers no "Yes, deliver" and offers "Retry" and "Read it in Decisions".
 
 In Decisions that card has three buttons while its job waits on the question, and in In review even where it does not:
 

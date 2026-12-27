@@ -388,7 +388,7 @@ export async function readCodexQuestionIdentity({ input, env, operatingRoot: roo
       const card = String(binding.card);
       if (env.PRE_APPROVED_RUN_CARD !== card || env.PRE_APPROVED_RUN_SESSION !== binding.runStart) return undefined;
       return { role: 'job', terminal: address, terminalPid: terminal.pid, terminalCreatedMs: binding.terminalCreatedMs,
-        repository: root, card, worktree: binding.worktree };
+        repository: root, ...(binding.version === 2 && { productRepository: binding.projectRoot }), card, worktree: binding.worktree };
     }
     if (env.FABRAIK_COORDINATED_COORDINATOR !== '1') return undefined;
     return await heldCoordinatorIdentity({ root, cwd: input.cwd, address, hc, herdrApp, platform, runtime: 'codex' });

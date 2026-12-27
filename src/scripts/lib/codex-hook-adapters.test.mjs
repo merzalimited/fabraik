@@ -1143,6 +1143,8 @@ test("ANTI-REGRESSION: a Codex job's question from a nested folder of its regist
 
   const identity = await asked(job.worktree);
   assert.equal(identity?.worktree, job.worktree, 'the registered worktree itself is identified');
+  assert.partialDeepStrictEqual(identity, { repository: job.home, productRepository: job.clone },
+    'the checked binding names the enrolled product alongside the Home that launched the job');
   assert.deepEqual(await asked(nested), identity, 'a nested folder is identified with the worktree root');
   assert.equal(await asked(foreign), undefined, 'a foreign folder is no identity');
   assert.equal(await asked(sibling), undefined, 'a prefix sibling of the worktree is no identity');

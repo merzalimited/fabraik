@@ -1926,6 +1926,47 @@ test('show-first off answers no marker question it cannot answer alone, and says
 // The version a release names: the head and the saved files' identity the panel drew.
 const RELEASED = DELIVER_VERSION;
 const RELEASE_ARGS = ['show-first', '--card=5', '--state=off', `--head=${RELEASED.head}`, `--identity=${RELEASED.identity}`];
+
+// new behaviour: a marker release uses the enrolled reader route and wakes the named product question alone.
+test('ANTI-REGRESSION: marker removal wakes only the enrolled Codex job', {
+  skip: process.platform === 'win32' && 'the stand-in hc that a held question reads its terminal through is a shebang script',
+}, (t) => {
+  const { base, homeRepository, clone, roster } = homeRoute(t);
+  const calls = join(base, 'home-calls.jsonl');
+  writeFileSync(join(homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(calls, { projects: roster, enrolled: {} }));
+  const writes = () => recordedCalls(calls).filter(({ args }) => args[0] !== '--projects');
+  const { home } = releasedHome(t, [homeRepository]);
+  const { showTerminal, run } = codexAnswerCommand(t, home);
+  const now = Date.now();
+  const status = { state: 'working', app: 'codex' };
+  const generation = { pid: 2401, created_ms: now - 2000 };
+  showTerminal({ address: 't1', state: 'live', ...generation, foreground: { name: 'codex', pid: generation.pid }, status });
+  const terminals = terminalList([{ ...terminal('t1', status, homeRepository), ...generation },
+    terminal('t2', { state: 'blocked', app: 'claude-code' }, homeRepository)]);
+  const shared = { repository: homeRepository, card: '5', version: RELEASED };
+  const id = writeAsk(home, 't1', 1, { fields: { ...shared, toolName: 'request_user_input', role: 'job', productRepository: clone,
+    worktree: join(homeRepository, 'worktrees', ENROLLED, 'job-5'), terminalPid: generation.pid, terminalCreatedMs: generation.created_ms,
+    askedAt: now - 1000, deadline: now + 60_000, questions: [{ ...MARKER, id: 'release-product' }] } });
+  const decoy = writeAsk(home, 't2', 2, { fields: { ...shared, worktree: join(homeRepository, 'job-5'), questions: [MARKER] } });
+  const answer = join(askFolder(home, 't1', id), 'answer.json');
+  const other = join(askFolder(home, 't2', decoy), 'answer.json');
+  const release = (identity) => run('show-first', `${clone}#5`, 'off', terminals, RELEASED.head, identity, 't1', id);
+  const stale = release('3'.repeat(40));
+  assert.equal(stale.status, 1, stale.stderr);
+  assert.deepEqual(writes(), [], 'a stale review cannot remove the marker');
+  assert.ok(!existsSync(answer) && !existsSync(other), 'a stale release answers neither job');
+
+  const current = release(RELEASED.identity);
+  assert.equal(current.status, 0, `the matching enrolled marker should be released: ${current.stderr}`);
+  assert.match(stale.stderr, /does not ask about the version the panel drew/);
+  assert.deepEqual(writes(), [{ cwd: homeRepository, args: [...RELEASE_ARGS, `--project=${ENROLLED}`, `--clone=${clone}`] }]);
+  assert.equal(current.stdout.trim().split('\n').at(-1), `wake: answered t1/${id}`);
+  assert.deepEqual(JSON.parse(readFileSync(answer, 'utf8')), {
+    format: 1, askId: id, by: 'panel', answers: { 'release-product': { choices: ['I removed the marker'] } },
+  });
+  assert.ok(!existsSync(other), 'the same-number Home question still waits');
+});
+
 // A Home listing one repository whose stand-in reader records each run's arguments, writes the ask `replacing`, where
 // given, as the job asking again during the write, and ends with status `exit`; `asks` are written as `markerScene`
 // writes them. `run(...operands)` is the real `show-first <key> off` with `operands` after the state.

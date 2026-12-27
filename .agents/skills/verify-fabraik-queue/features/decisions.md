@@ -192,6 +192,11 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   the version the job asked about", and the release is off under "The saved proof is commit <commit>. The job asked
   about <commit>." Capture as `<slice>-decisions-release-other-version`. A decision card or screenshot in either column,
   or a write on a press of the release, fails the proof.
+  Repeat the matching and other-version checks with the [enrolled Codex job](inbox.md#enrolled-codex-job). Select
+  the project's 951 in the rail. Only its own decision card and screenshot may appear. With just the screenshot hash
+  changed in the ask, or with `versionUnread` in place of `version`, check that the cause replaces the card, the
+  screenshot stays hidden and release stays off. On a matching release, check the Home's write log for the project's
+  `--project` and `--clone` and the ask's `answer.json` for `I removed the marker` under `answers.removed.choices`.
 - Request changes (`decisions.request-changes`), on the same scene with the ask waiting: press it with the note box empty
   and read "Request changes needs a note". Type a note and press it again: the ask folder holds an `answer.json` with the
   note, the write log gains no `show-first` and the marker file is unchanged. Capture the first as

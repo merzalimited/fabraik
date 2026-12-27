@@ -522,7 +522,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
         { status: 1, stdout: '', classA: true }, `forwarding refuses ${name} as Class A: ${checked.stderr}`);
     }
 
-    // A Codex held menu carries no version, so its Yes, deliver option alone keeps it the owner's.
+    // Without a marker choice this Codex menu carries no version, so Yes, deliver alone keeps it the owner's.
     const codex = codexJobMenuFixture(t);
     installRelease(codex.home, [A]);
     const deliver = { id: 'deliver-choice', question: 'Ship the preview now?', header: 'B plan', multiSelect: false,
