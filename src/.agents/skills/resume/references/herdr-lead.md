@@ -84,7 +84,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   A fresh job runs on `--runtime`, else its named model's runtime, else the live coordinator's; under an Antigravity
   coordinator that is Claude Code, or Codex where Claude Code is not installed. A retained job uses its recorded runtime and refuses a
   conflicting `--runtime`. For a model and effort the owner names for that card, or for every start until he changes or
-  drops it, add `--model <model> --effort <effort>`; a resumed job keeps any recorded pair.
+  drops it, follow [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides)
+  and add `--model <model> --effort <effort>`. A resumed job keeps any recorded pair.
   Codex job startup requires the versioned executable and hooks the owner has trusted in Codex's `/hooks`.
   `start` admits a startable `Ready` card, a card with a branch, worktree or draft on a `continue` or `stopped` verdict,
   or a stopped Codex job with a verified same-parent stale claim. Jobs build in parallel and [reserve delivery from their own terminal](herdr-job.md#delivery-in-the-job).
@@ -127,7 +128,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   record in place and report the cause. An eligible `Ready` card goes through the regular start round, including
   after a Coordinator restart.
 - **At its start.** Read whole any local coordinator notes the repository profile, `.agents/REPOSITORY.md`, names,
-  then start [automatic reconciliation](coordinator-runtime.md#automatic-reconciliation) and follow
+  then check [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides)
+  before starting [automatic reconciliation](coordinator-runtime.md#automatic-reconciliation). Follow
   **Moments to read the board**. Report jobs in flight with their state from `unfinished`.
   Include the details of `held` and `elsewhere` jobs at startup only. Report waiting jobs as **A job that needs the
   owner** says. Report live jobs whose `parent` differs from `HC_TERMINAL_ID` as started by an earlier Coordinator.

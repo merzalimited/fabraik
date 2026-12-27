@@ -6,7 +6,8 @@ prescribed file list, finished plan or first commit.
 
 ## Automatic starts
 
-[Automatic reconciliation](coordinator-runtime.md#automatic-reconciliation) can launch the first eligible
+Check [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides) before enabling
+automatic starts. [Automatic reconciliation](coordinator-runtime.md#automatic-reconciliation) can launch the first eligible
 `Ready` card in board order only when it can prove no other job is underway in that repository.
 It combines the board, unfinished jobs, registered worktrees, open job pulls, local and applicable worker records and
 launch reservations. A waiting job still holds files. An empty `unfinished` result alone proves nothing.

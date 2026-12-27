@@ -267,7 +267,7 @@
     },
     {
       "path": ".agents/skills/resume/references/coordinator-runtime.md",
-      "sha256": "ab6c099a0425aff9ead1be50ed266af1033ea99804dbffd0d28675a58301dadb"
+      "sha256": "3e05f2b8a0f40e5a108d8f5ad84ec2e6f9bc98c54e3ab4bda519cd5e1ef2d287"
     },
     {
       "path": ".agents/skills/resume/references/deliver-direct.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "d4b68a28d224a4b85bb155332e21c5f7d1a57c6cd1e405ee5d940c72fa7b064c"
+      "sha256": "a49be88cc501acde6ce2075eae5e9e5856b1f957aa4113b6c88c44abe8c97824"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -411,7 +411,7 @@
     },
     {
       "path": ".agents/skills/resume/references/start-overlap.md",
-      "sha256": "74e5fe3a834b9f7ba1ab1bb579ec9af6011eb589c85111a6e78b3c94804544ad"
+      "sha256": "2e6080d03586aa2e14d4f82e00b4ed58428dc23d0f623b954e54678af7397da0"
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
@@ -955,7 +955,7 @@
     },
     {
       "path": ".claude/skills/resume/references/coordinator-runtime.md",
-      "sha256": "ab6c099a0425aff9ead1be50ed266af1033ea99804dbffd0d28675a58301dadb"
+      "sha256": "3e05f2b8a0f40e5a108d8f5ad84ec2e6f9bc98c54e3ab4bda519cd5e1ef2d287"
     },
     {
       "path": ".claude/skills/resume/references/deliver-direct.md",
@@ -991,7 +991,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "d4b68a28d224a4b85bb155332e21c5f7d1a57c6cd1e405ee5d940c72fa7b064c"
+      "sha256": "a49be88cc501acde6ce2075eae5e9e5856b1f957aa4113b6c88c44abe8c97824"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1099,7 +1099,7 @@
     },
     {
       "path": ".claude/skills/resume/references/start-overlap.md",
-      "sha256": "74e5fe3a834b9f7ba1ab1bb579ec9af6011eb589c85111a6e78b3c94804544ad"
+      "sha256": "2e6080d03586aa2e14d4f82e00b4ed58428dc23d0f623b954e54678af7397da0"
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "39a1fbd49eac92ef3b7d62fb1e9681ca1202feb6e388fe5c9acee3b55763e53e"
+      "sha256": "b11c71901adff923630adeeabb42c836a8be79bb85da8623ead822d2eabd3f3d"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",

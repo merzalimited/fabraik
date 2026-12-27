@@ -1186,7 +1186,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
   let monitored = false;
   let recovery;
   let reported = new Set();
-  async function handoff(notes, supervise = false) {
+  async function handoff(notes, supervise = false, snapshot = jobs) {
     if (!store) return false;
     try {
       if (!store.exists()) {
@@ -1214,6 +1214,16 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
         if (!monitor.active) {
           if (monitored || (!monitor.proof && (state.pending || state.signals.length))) throw new Error('monitor stopped with outstanding work');
           return false;
+        }
+        if (supervise) {
+          for (const ack of state.acknowledged) {
+            ack.observations = ack.observations.filter((item) => {
+              if (item.root !== root || item.space !== space || item.repository !== repository) return true;
+              const job = snapshot.get(item.address);
+              return !!job && job.generation === item.created_ms && Number(job.card) === item.card && job.turn <= item.turn;
+            });
+          }
+          trimAcknowledgments(state);
         }
         for (const { address, generation, card, turn, fact } of notes) {
           const signal = { root, repository, space, address, created_ms: generation, card: Number(card), turn, fact };
@@ -1344,7 +1354,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
         if (!fact || fact === 'working' || (fact === 'idle' && !job.turn)) continue;
         facts.push({ ...job, fact });
       }
-      await handoff(facts, true);
+      await handoff(facts, true, refreshed);
     }
     if (!hasSnapshot) {
       jobs = refreshed;
@@ -7000,19 +7010,24 @@ export function readReconciliationState(bytes, root) {
       || !validMonitor(state.monitor)) throw malformed;
   if (state.root !== root) throw new Error('foreign reconciliation state');
   let projects;
+  const validScope = (item) => isRecord(item) && nonempty(item.root) && isAbsolute(item.root) && validSpace(item.space)
+    && nonempty(item.repository) && DELIVERY_REPO.test(item.repository) && (item.repositoryId === undefined || nonempty(item.repositoryId));
+  const enrolled = (item) => {
+    if (item.root === root) return true;
+    projects ??= listedProjects(root) ?? [];
+    return projects.some((project) => project.coordinated && project.path === item.root
+      && project.repository.toLowerCase() === item.repository.toLowerCase()
+      && (!item.repositoryId || project.repositoryId === item.repositoryId));
+  };
   const scope = (item) => {
-    if (!isRecord(item) || !validSpace(item.space) || !nonempty(item.repository) || !DELIVERY_REPO.test(item.repository)) return false;
-    if (item.root !== root) {
-      projects ??= listedProjects(root) ?? [];
-      if (!projects.some((project) => project.coordinated && project.path === item.root
-        && project.repository.toLowerCase() === item.repository.toLowerCase()
-        && (!item.repositoryId || project.repositoryId === item.repositoryId))) throw new Error('foreign reconciliation scope');
-    }
+    if (!validScope(item)) return false;
+    if (!enrolled(item)) throw new Error('foreign reconciliation scope');
     return true;
   };
   const list = (items, validate) => Array.isArray(items) && items.every(validate);
-  const observation = (item) => scope(item) && positiveNumber(item.card) && positiveNumber(item.created_ms)
+  const validTurn = (item) => positiveNumber(item.card) && positiveNumber(item.created_ms)
     && Number.isSafeInteger(item.turn) && item.turn >= 0 && nonempty(item.fact) && nonempty(item.address);
+  const observation = (item) => scope(item) && validTurn(item);
   const batch = (item) => item === null || (hasKeys(item, 'candidates,delivery,gaps,id,jobs,observations,omissions,scopes')
     && V4_UUID.test(item.id) && ['sent', 'unsent', 'uncertain'].includes(item.delivery)
     && list(item.scopes, scope) && item.scopes.length > 0
@@ -7026,9 +7041,15 @@ export function readReconciliationState(bytes, root) {
       || !list(state.reservations, (entry) => scope(entry) && positiveNumber(entry.card) && V4_UUID.test(entry.launch)
         && nonempty(entry.repositoryId) && (entry.address === undefined ? entry.created_ms === undefined
           : LOCAL_HERDR_TERMINAL.test(entry.address) && positiveNumber(entry.created_ms)))
-      || !list(state.reports, (report) => scope(report) && nonempty(report.ref) && nonempty(report.reason))
+      || !list(state.reports, (report) => validScope(report) && nonempty(report.ref) && nonempty(report.reason))
+      || (state.monitor.current !== undefined && !list(state.monitor.current, (entry) => validScope(entry)
+        && ['round', 'scan'].includes(entry.source) && typeof entry.digest === 'string' && DELIVERY_DIGEST.test(entry.digest)))
       || !list(state.acknowledged, (ack) => V4_UUID.test(ack?.id) && ack.id !== state.pending?.id && ack.id !== state.next?.id
-        && list(ack.observations, observation) && nonempty(ack.digest))) throw malformed;
+        && list(ack.observations, (item) => validScope(item) && validTurn(item)) && nonempty(ack.digest))) throw malformed;
+  state.reports = state.reports.filter(enrolled);
+  if (state.monitor.current) state.monitor.current = state.monitor.current.filter(enrolled);
+  for (const ack of state.acknowledged) ack.observations = ack.observations.filter(enrolled);
+  trimAcknowledgments(state);
   return state;
 }
 
@@ -7094,16 +7115,34 @@ async function reconciliationAuthority(options, monitor) {
   return coordinator;
 }
 
+// Keep the version 1 receipt readable by an earlier monitor across a root update.
 const batchDigest = ({ scopes, observations, candidates, jobs, omissions, gaps }) =>
   sha256(JSON.stringify({ scopes, observations, candidates, jobs, omissions, gaps }));
+
+// Keep recent duplicate receipts even after their turns have advanced. A current turn never ages out by count.
+function trimAcknowledgments(state) {
+  const recent = state.acknowledged.length - 64;
+  state.acknowledged = state.acknowledged.filter(({ observations }, index) => observations.length || index >= recent);
+}
+
+// A delivery can combine independent decisions. Compare each at its source, without changing an outstanding revision.
+function observeDecision({ monitor }, scope, source, evidence, target = '') {
+  const matches = (entry) => entry.source === source && sameScope(entry, scope);
+  const previous = monitor.current?.find(matches);
+  if (!evidence && !previous) return false;
+  const digest = evidence && sha256(JSON.stringify([target, scope, evidence.candidates, evidence.jobs, evidence.omissions, evidence.gaps],
+    (key, value) => key === 'nativeStatus' ? undefined : value));
+  if (previous?.digest === digest) return false;
+  monitor.current = (monitor.current ?? []).filter((entry) => !matches(entry));
+  if (!evidence) return false;
+  monitor.current.push({ ...scope, source, digest });
+  return true;
+}
 
 function queueJudgment(state, scope, evidence) {
   const { observations = [], candidates = [], jobs = [], omissions = [], gaps = [] } = evidence;
   const scoped = (items) => items.map((item) => ({ ...scope, ...item }));
   const content = { scopes: [scope], observations, candidates: scoped(candidates), jobs: scoped(jobs), omissions: scoped(omissions), gaps };
-  const digest = batchDigest(content);
-  if (state.acknowledged.some((entry) => entry.digest === digest)
-    || [state.pending, state.next].some((batch) => batch && batchDigest(batch) === digest)) return;
   const slot = state.pending ? 'next' : 'pending';
   const batch = state[slot] ??= { id: randomUUID(), delivery: 'unsent', ...content };
   if (batch.scopes === content.scopes) return;
@@ -7129,6 +7168,7 @@ export async function reconciliationBatch(options) {
       print(JSON.stringify(pending));
     } else {
       state.acknowledged.push({ id, observations: pending.observations, digest: batchDigest(pending) });
+      trimAcknowledgments(state);
       state.pending = state.next;
       state.next = null;
       return `Acknowledged ${id}.`;
@@ -7166,6 +7206,33 @@ async function notifyJudgment(options, store, expected) {
   });
 }
 
+// Only a complete post-sweep absence settles a stopped turn. A reused or unreadable address still needs judgment.
+async function observationsAfterSweep(hc, signals, swept, gaps) {
+  const facts = signals.filter(({ fact }) => fact !== 'ready');
+  const stopped = (item) => (item.fact === 'done' || item.fact === 'idle') && swept.has(item.root);
+  if (!facts.some(stopped)) return facts;
+  try {
+    const { terminals, hiddenFinished, machines } = await jobTerminalListing(hc, ['fabraik.role=job'], true);
+    const addresses = new Set();
+    if (hiddenFinished !== 0 || !Array.isArray(machines)) throw new Error('incomplete terminal inventory');
+    for (const { address, state } of terminals) {
+      forwardLocalAddress(address);
+      if (addresses.has(address) || !['live', 'finished'].includes(state)) throw new Error('ambiguous terminal inventory');
+      addresses.add(address);
+    }
+    return facts.filter((item) => {
+      if (!stopped(item) || addresses.has(item.address)) return true;
+      const machine = remoteMachine(item.address);
+      if (!machine) return false;
+      const workers = machines.filter((row) => row?.name === machine);
+      return workers.length !== 1 || workers[0].state !== 'connected';
+    });
+  } catch (error) {
+    gaps.push('Cannot verify stopped job retirement: ' + reasonOf(error));
+    return facts;
+  }
+}
+
 async function retainReconciliation(options) {
   const { root, commandId, login, env, print, events, wallNow = Date.now, runScope, monitorGit } = options;
   const store = reconciliationStore(root, env);
@@ -7188,7 +7255,7 @@ async function retainReconciliation(options) {
         checkMonitor(state.monitor, expected, wallNow());
         ready = true;
       } else if (!sameMonitor(state.monitor, expected) || !freshHeartbeat(state.monitor, wallNow())) {
-        state.monitor = initial;
+        state.monitor = { ...initial, current: state.monitor.current };
         if (state.pending?.delivery === 'sent') state.pending.delivery = 'uncertain';
       }
     }, options.reentry ? undefined : { version: 1, root, monitor: initial, signals: [], pending: null, next: null, acknowledged: [], reports: [], reservations: [] });
@@ -7210,9 +7277,12 @@ async function retainReconciliation(options) {
     const supervisor = await watcher();
     const scan = async (snapshot) => {
       const { signals } = snapshot;
-      const scopes = [undefined, ...(listedProjects(root) ?? []).filter(({ coordinated }) => coordinated).map(({ name }) => name)];
-      const gaps = [];
-      for (const project of scopes) {
+      const scope = { root, repository: claimRepository(), space: space.id };
+      const projects = [undefined, ...(listedProjects(root) ?? []).filter(({ coordinated }) => coordinated)];
+      const outcomes = [];
+      const swept = new Set();
+      for (const entry of projects) {
+        const project = entry?.name;
         await reconciliationAuthority(options, expected);
         checkMonitor(store.read().monitor, expected, wallNow());
         if (monitorGit) verifierCommand(root, monitorGit, root, loaded);
@@ -7222,17 +7292,22 @@ async function retainReconciliation(options) {
           refreshed = true;
           return;
         }
-        if (status === 6) {
-          gaps.push('GitHub quota exhausted. Follow the reported reset before resuming reconciliation.');
-          break;
-        }
-        if (status !== 0 && status !== 4) gaps.push(`${project ?? root}: reconciliation unavailable (exit ${status}).`);
+        const observed = entry ? { root: entry.path, repository: entry.repository, repositoryId: entry.repositoryId, space: space.id } : scope;
+        let gap;
+        if (status === 6) gap = 'GitHub quota exhausted. Follow the reported reset before resuming reconciliation.';
+        else if (status !== 0 && status !== 4) gap = `${project ?? root}: reconciliation unavailable (exit ${status}).`;
+        else swept.add(observed.root);
+        outcomes.push({ observed, gap });
+        if (status === 6) break;
       }
+      const gaps = [];
+      const facts = await observationsAfterSweep(options.hc, signals, swept, gaps);
       await store.update((state) => {
         checkMonitor(state.monitor, expected, wallNow());
         state.signals = state.signals.filter((entry) => !signals.some((signal) => isDeepStrictEqual(signal, entry)));
-        const scope = { root, repository: claimRepository(), space: space.id };
-        const facts = signals.filter(({ fact }) => !['ready', 'done', 'idle'].includes(fact));
+        for (const { observed, gap } of outcomes) {
+          if (observeDecision(state, observed, 'scan', gap ? { gaps: [gap] } : null)) gaps.push(gap);
+        }
         if (gaps.length || facts.length) {
           const scopes = [scope];
           for (const { root, repository, space } of facts) {
@@ -7313,8 +7388,13 @@ async function retainReconciliation(options) {
 }
 
 const GUARD_DEPENDENCIES = new Set([...CODEX_SHARED_CONTRACTS, '.agents/factory-settings.json',
+  '.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs', 'scripts/antigravity-owner-menu.mjs',
   ...['unsafe-git', 'checkout-context', 'factory-sync', 'home-project', 'herdr-checkout', 'merge-evidence', 'herdr-cleanup',
-    'run-marks', 'runtimes', 'handoff-check', 'owner-menu', 'codex-hook-adapters', 'test-output-filter'].map((name) => `scripts/lib/${name}.mjs`),
+    'run-marks', 'runtimes', 'handoff-check', 'owner-menu', 'codex-hook-adapters', 'test-output-filter',
+    'job-cards', 'seat-settings', 'check-agents', 'gh-exec', 'tracker', 'run-receipt', 'herdr-binding', 'herdr-roster',
+    'review-pair-native', 'review-result', 'cap-lock', 'pre-approved-run', 'board-claim', 'board-config', 'board-rules',
+    'board', 'board-move', 'cli-flags', 'job-history', 'worker-home', 'child-dispatch-archive', 'child-dispatch-store',
+    'child-dispatch-screen'].map((name) => `scripts/lib/${name}.mjs`),
   'scripts/lib/workflow-capabilities.json']);
 const MANIFEST = '.agents/factory-manifest.json';
 const diffOptions = ['--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none'];
@@ -7354,7 +7434,8 @@ function hashesOnly(git, base, head, names, fetched) {
       const line = lines[i];
       if (line.startsWith(' ')) {
         const match = /^ +"path":\s*"([^"]+)",?\s*$/.exec(line);
-        if (match) path = match[1];
+        // Both installed skill copies share one authored source.
+        if (match) path = match[1].replace(/^\.claude\/skills\//, '.agents/skills/');
       } else if (line.startsWith('-') || line.startsWith('+')) {
         if (!path || !names.includes(`src/${path}`) || !line.startsWith('-') || !digest.test(line.slice(1))
           || !lines[i + 1]?.startsWith('+') || !digest.test(lines[++i].slice(1))) return false;
@@ -7472,8 +7553,12 @@ function worktreeEvidence({ git, fetchedOid }, path, gaps, card) {
   const changes = local(['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none']).split('\0').filter(Boolean);
   const hidden = local(['ls-files', '-v', '-z']).split('\0').filter((entry) => /^[a-zS] /.test(entry));
   if (hidden.length) gaps.push(`#${card}: hidden index changes`);
-  if (changes.some((entry) => entry.includes(MANIFEST)) || (committed.includes(MANIFEST) && !hashesOnly(local, base, head, committed, fetchedOid))) {
-    gaps.push(`#${card}: manifest overlap requires judgment`);
+  try {
+    if (changes.some((entry) => entry.includes(MANIFEST)) || (committed.includes(MANIFEST) && !hashesOnly(local, base, head, committed, fetchedOid))) {
+      gaps.push(`#${card}: manifest overlap requires judgment`);
+    }
+  } catch (error) {
+    gaps.push(`#${card}: manifest proof unavailable: ${reasonOf(error)}`);
   }
   if (readHead() !== head) gaps.push(`#${card}: moving worktree head`);
   return { path, head, base, committed, modes, changes, hidden };
@@ -7482,10 +7567,16 @@ function worktreeEvidence({ git, fetchedOid }, path, gaps, card) {
 function planPaths(directory, card) {
   if (!entryAt(directory)) return [];
   if (longRealpath(directory) !== directory) throw new Error('noncanonical worklog');
-  const prefix = `job-${card}`;
+  const files = readdirSync(directory).filter((file) =>
+    (file.startsWith(`job-${card}-`) || file.startsWith(`job_${card}-`)) && /[-.]plan(?:[-.].*)?\.md$/.test(file));
+  const nested = join(directory, 'job');
+  if (entryAt(nested)) {
+    if (longRealpath(nested) !== nested) throw new Error('noncanonical job worklog');
+    const name = `${card}-plan.md`;
+    if (entryAt(join(nested, name))) files.push(join('job', name));
+  }
   const plans = [];
-  for (const file of readdirSync(directory)) {
-    if (!(file === prefix + '-plan.md' || (file.startsWith(prefix + '-') && /[-.]plan(?:[-.].*)?\.md$/.test(file)))) continue;
+  for (const file of files) {
     const path = join(directory, file);
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.size > RECONCILIATION_LIMIT) throw new Error('unreadable or oversized plan');
@@ -7575,6 +7666,8 @@ async function automaticInventory(options, scope, store, gate) {
   const { terminals, hiddenFinished } = await jobTerminalListing(hc, ['fabraik.role=job'], true);
   if (hiddenFinished !== 0) throw new Error('incomplete terminal inventory');
   const visible = new Set();
+  const liveCards = new Set();
+  const remoteGaps = [];
   for (const { address, state } of terminals) {
     if (!isLive(address, state)) {
       if (state !== 'finished') throw new Error(`unknown terminal state for ${address}`);
@@ -7589,7 +7682,13 @@ async function automaticInventory(options, scope, store, gate) {
     if (!positiveNumber(record.created_ms)) throw new Error(`unknown terminal generation for ${address}`);
     visible.add(`${address}:${record.created_ms}`);
     running.set(card, { ...running.get(card), card, address, created_ms: record.created_ms, nativeStatus: record.status?.state });
-    if (remoteMachine(address)) gaps.push(`#${card}: remote worktree at ${address} is unreadable locally`);
+    const repositoryId = labels['fabraik.repository'];
+    const machine = remoteMachine(address);
+    if (machine) remoteGaps.push(`#${card}: remote worktree at ${address} is unreadable locally`);
+    if (repositoryId === scope.repositoryId || (repositoryId === undefined && !machine && labels['fabraik.space'] === scope.space
+      && (record.cwd === root || (worktrees.has(card) && record.cwd === worktrees.get(card))))) {
+      liveCards.add(card);
+    }
   }
   const { reservations } = store.read();
   const settled = new Set();
@@ -7597,7 +7696,8 @@ async function automaticInventory(options, scope, store, gate) {
     const { card, address, created_ms: created, repositoryId, launch } = reservation;
     if (repositoryId !== scope.repositoryId) continue;
     const row = cards.get(card);
-    if (visible.has(`${address}:${created}`) || row?.state === 'CLOSED' || row?.status === 'Backlog') {
+    const accounted = address ? visible.has(`${address}:${created}`) : liveCards.has(card);
+    if (accounted || row?.state === 'CLOSED' || row?.status === 'Backlog') {
       settled.add(launch);
       continue;
     }
@@ -7633,6 +7733,7 @@ async function automaticInventory(options, scope, store, gate) {
       omissions.push({ ref: cardRef(number), reason: 'job underway' });
     } else candidates.push({ ...candidate, body: detail.body });
   }
+  if (candidates.length) gaps.push(...remoteGaps);
   const jobs = [...running.values()].map((job) => {
     const detail = details.get(job.card);
     if (!detail || detail.unavailable || detail.commentsUnavailable) gaps.push(`#${job.card}: card details unavailable`);
@@ -7708,7 +7809,8 @@ async function recordRound(options, scope, inventory, store, held) {
       if (!state.reports.some((entry) => isDeepStrictEqual(entry, report))) options.print(`${scope.repository} ${report.ref}: ${oneLine(report.reason)}`);
     }
     state.reports = [...state.reports.filter((report) => !sameScope(report, scope)), ...reports];
-    if (held) queueJudgment(state, scope, inventory);
+    const target = options.localOid === options.fetchedOid ? '' : options.fetchedOid;
+    if (observeDecision(state, scope, 'round', held ? inventory : null, target)) queueJudgment(state, scope, inventory);
   });
 }
 
@@ -7738,8 +7840,9 @@ export async function reconcileRound(input) {
     }));
     const activation = () => {
       if (root !== coordinatorRoot) {
-        const homeHold = activationHold(homeGit, homeGit(['rev-parse', 'main']).trim(), homeGit(['rev-parse', 'origin/main']).trim());
-        if (homeHold) return `Home ${homeHold}`;
+        const target = homeGit(['rev-parse', 'origin/main']).trim();
+        const homeHold = activationHold(homeGit, homeGit(['rev-parse', 'main']).trim(), target);
+        if (homeHold) return `Home ${target}: ${homeHold}`;
       }
       return activationHold(git, localOid, fetchedOid);
     };
@@ -7952,7 +8055,8 @@ export async function reconcileCoordinator(options) {
     const scope = { root, repository: options.repository ?? claimRepository(), space: (await projectSpace(options)).space?.id ?? monitor.space };
     await store.update((state) => {
       checkMonitor(state.monitor, monitor, Date.now());
-      queueJudgment(state, scope, { gaps: [reason] });
+      const evidence = { gaps: [reason] };
+      if (observeDecision(state, scope, 'round', evidence, fetchedOid)) queueJudgment(state, scope, evidence);
     });
     print(`Reconciliation ${sweep === 4 ? 'held' : 'unavailable'}: ${reason}`);
     return sweep;
@@ -7964,7 +8068,8 @@ export async function reconcileCoordinator(options) {
     const cause = 'Home main has not advanced to the verified target';
     await store.update((state) => {
       checkMonitor(state.monitor, monitor, Date.now());
-      queueJudgment(state, scope, { gaps: [cause] });
+      const evidence = { gaps: [cause] };
+      if (observeDecision(state, scope, 'round', evidence, target)) queueJudgment(state, scope, evidence);
     });
     print(`Reconciliation held: ${cause}`);
     return 4;

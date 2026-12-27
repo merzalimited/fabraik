@@ -25,7 +25,18 @@ item, and types the answer; at the deadline the native menu shows in the tab.
 
 ## Automatic reconciliation
 
-At startup the sole Coordinator retains one foreground command from its canonical root through the
+### Job model or effort overrides
+
+Automatic starts use the configured defaults. When the owner specifies a model or effort for one card
+or for all starts, use the [manual checks and start command](herdr-lead.md#coordinator) so a default
+launch cannot bypass that choice. Leave the monitor unarmed at startup. If already running, stop only
+the retained command through its saved handle, confirm it ended and reconcile outstanding launches
+and notices under [Monitor recovery](#monitor-recovery) before starting manually. Keep the job watches.
+Resume automatic reconciliation only when the override ends, following the startup checks below.
+
+### Startup
+
+At startup without an override, the sole Coordinator retains one foreground command from its canonical root through the
 runtime's background command facility. Use the login from the opening prompt. Keep the terminal and process ancestry that prove Coordinator
 ownership. A detached shell or a second Herdr terminal loses that proof.
 
@@ -101,6 +112,7 @@ remain the fallback. Never force delivery into a blocked terminal.
 
 Preserve the private registration, signals, reservations and batches on a state error, including malformed,
 foreign or oversized records. Clearing them could lose a pending decision or duplicate a launch.
-After resolving the cause and confirming the previous command has ended, repeat startup with one retained
+After resolving the cause and confirming the previous command has ended, follow
+[Job model or effort overrides](#job-model-or-effort-overrides) before repeating startup with one retained
 command. A replacement must prove survival again. Only uninterrupted re-entry under the same command and
 Coordinator after a verified root update keeps qualification.
