@@ -71,10 +71,11 @@
 // item with `reason`, `writeUp` and `proposals` as `retroFields` says, and never `scope`, so `keep` stays refused.
 
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, ownReviewApproval, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, unverifiedApproval, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, onlyUntested, ownReviewApproval, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, unverifiedApproval, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
@@ -82,7 +83,8 @@ import { boardOpeningRequests, cardDetailRequests, isContentUnresolved, newestCl
 import { readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
 import { failureReport, isGitHubLogin, readGitHubLogin, retryBudget, settledRead } from './gh-exec.mjs';
-import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy, registeredWorktree } from './home-project.mjs';
+import { MANIFEST_PATH, parseManifest } from './factory-sync.mjs';
+import { admittedHomeJob, fetchedMainEnvironment, fetchedMainGit, homeJobOf, jobWorklogDir, readJobPolicy, registeredWorktree } from './home-project.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
 import { bodyRevisions, configuredRepository, lastStateLine, readWholeCard, withLine, writeStateLine } from './pre-approved-run.mjs';
 import { isRecord, readSettingsHeader, SETTINGS_PATH, settingsChangeTiers } from './runtimes.mjs';
@@ -1159,6 +1161,35 @@ function atVersion(card, { head, identity }, { root, run }) {
   }
 }
 
+// Incomplete Chief coordinates must never fall through to an owner write.
+export function validApprovalSource({ kind, shown, terminal, askId, window }) {
+  if (terminal === undefined && askId === undefined && window === undefined) return true;
+  return kind === 'testing-gaps' && typeof shown === 'string' && shown !== ''
+    && typeof terminal === 'string' && /^[A-Za-z0-9_-]+$/.test(terminal)
+    && [askId, window].every((id) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id))
+    && process.env.FABRAIK_COORDINATED_JOB !== '1' && process.env.HC_TERMINAL_ID !== terminal;
+}
+
+// Only this route needs the lane and menu modules, which are absent from the standalone board toolkit.
+const load = createRequire(import.meta.url);
+
+// Compare the two actual trees, including changes found only on fetched main. Neither project policy nor
+// a classifier supplied by the job gets to decide whether Chief can approve the change.
+function checkChiefChange({ git, head, baseline, repository, exec }) {
+  const { parseRawDiff, normalPath, touchesGuard } = /** @type {typeof import('./lane/classify.mjs')} */ (load('./lane/classify.mjs'));
+  const entries = parseRawDiff(git(['diff-tree', '-r', '--no-commit-id', '--raw', '--no-abbrev', '-z', '--no-renames',
+    '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', baseline, head]));
+  const manifestAt = (commit) => parseManifest(git(['cat-file', 'blob', `${commit}:${MANIFEST_PATH}`]), MANIFEST_PATH);
+  if (touchesGuard({ base: baseline, head, entries }, manifestAt) || entries.some(({ path }) => {
+    const folded = normalPath(path);
+    return folded === '.agents/guard-loosenings.md' || folded?.startsWith('.agents/guard-loosenings/');
+  })) throw new Error('a guard, threat model or guard-loosening ledger change needs the owner');
+  const settings = settingsVerdict({ git, head, baseline, repository, judge: settingsChangeTiers });
+  if (settings.change === 'held' && readSettingsApproval(head, { exec, repository }) !== settings.policy) {
+    throw new Error('the settings change lacks the owner approval for this head and policy');
+  }
+}
+
 /**
  * Writes the owner's approval of card `card`'s deferred findings: the commit status DEFERRAL_CONTEXT on `head`, its
  * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown, and its
@@ -1178,10 +1209,18 @@ function atVersion(card, { head, identity }, { root, run }) {
  * With `kind` `testing-gaps` it instead writes the description `Owner accepted disclosed testing gaps at review
  * <review>` where the body is testingGapsEligible, and the Failed and Untested lines of `shown`, the question the owner
  * was shown, equal the body's disclosed lines one for one in order, a repeated line counted at its first occurrence, as
- * where a Decision card mirrors them.
- * @param {{ card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
+ * where a Decision card mirrors them. With all three Chief coordinates, only a delivered Claude answer covering
+ * Untested gaps can authorize a write. Even a lost response is reconciled once, by reading back the exact status.
+ * @param {{ terminal?: string, askId?: string, window?: string, card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
  */
-export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, output, executor, repositoryName, root, run }) {
+export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, terminal, askId, window, output, executor, repositoryName, root, run }) {
+  if (!validApprovalSource({ kind, shown, terminal, askId, window })) throw new Error('invalid Chief approval request or job caller');
+  const chief = terminal !== undefined;
+  if (chief && shown?.split('\n').at(-1) !== `Approval covers card ${card}, ${pull}, commit ${head} and review ${review}.`) {
+    throw new Error('the testing-gaps question does not cover this approval');
+  }
+  const env = chief ? fetchedMainEnvironment() : undefined;
+  const git = env ? fetchedMainGit(root, env) : run;
   const { nameWithOwner, branch, repositoryId, open } = openJobPull(card, executor, repositoryName);
   if (open.url !== pull) throw new Error(`the pull request of ${branch} is ${open.url}, not ${pull}: ask the owner about its current pull request`);
   if (open.headRefOid !== head) throw new Error(`the pull request of ${branch} is at ${open.headRefOid}, not ${head}: ask the owner about its current head`);
@@ -1190,7 +1229,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   const source = `the pull request body of ${branch}`;
   const body = decodeReviewText(open.body, source);
   const gaps = kind === 'testing-gaps';
-  const { saved, policy } = jobWriteUp(card, head, root, run);
+  const { saved, policy, worktree, job, oid } = jobWriteUp(card, head, root, git, env);
   const [finding] = approvalReadiness({ stage: 'approval', head, kind, policy, saved, published: [source, body] });
   if (finding !== undefined) throw new Error(finding.detail);
   if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
@@ -1203,22 +1242,41 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
     if (asked.length !== disclosed.length || asked.some((line, at) => line !== disclosed[at])) {
       throw new Error(`the question shown lists other Failed and Untested lines than ${source}: ask the owner about its current lines`);
     }
-    description = `Owner accepted disclosed testing gaps at review ${review}`;
+    description = `${chief ? 'Chief' : 'Owner'} accepted disclosed testing gaps at review ${review}`;
   } else {
     const deferred = /** @type {bigint} */ (balancedDeferred(body, source));
     description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
   }
   const noun = gaps ? 'testing gaps' : 'deferral';
-  const repository = { nameWithOwner };
-  const approved = readDeferralApproval(head, { exec: executor, repository });
-  if (approved?.pull === pull && deferralCovered(body, source, approved)) {
+  const repository = { nameWithOwner, id: repositoryId };
+  if (chief) {
+    if (!onlyUntested(body, source) || !onlyUntested(saved[1], saved[0])) throw new Error('only the owner can accept a Failed result');
+    if (job ? job.entry.repository !== repositoryName || job.entry.repositoryId !== repositoryId || job.entry.path !== root
+      : repositoryName !== undefined) throw new Error('the worktree does not match the enrolled repository');
+    if (readCardMarker(card, { exec: executor, repository })) throw new Error(`card ${card} carries ${SHOW_FIRST}`);
+    const baseline = job ? git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim() : oid;
+    if (!HEAD.test(baseline)) throw new Error('the fetched main commit is unreadable');
+    checkChiefChange({ git, head, baseline, repository, exec: executor });
+  }
+  const approved = readDeferralApproval(head, { exec: executor, repository }, !chief);
+  if (approved?.pull === pull && deferralCovered(body, source, approved) && deferralCovered(saved[1], saved[0], approved)) {
     output.log(`owner-queue: card ${card}: ${noun} already approved at ${head}`);
     return;
+  }
+  if (chief) {
+    const { requireChiefDelivery } = /** @type {typeof import('./owner-menu.mjs')} */ (load('./owner-menu.mjs'));
+    requireChiefDelivery({ terminal, askId, window, root, worktree, card, shown, registered: job?.home ?? root });
   }
   try {
     executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${DEFERRAL_CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=${pull}`]);
   } catch (error) {
-    throw new Error(`card ${card}: the ${noun} approval was not written: ${cause(error)}`);
+    if (!chief) throw new Error(`card ${card}: the ${noun} approval was not written: ${cause(error)}`);
+  }
+  if (chief) {
+    const confirmed = readDeferralApproval(head, { exec: executor, repository });
+    if (confirmed?.actor !== 'Chief' || confirmed.pull !== pull || confirmed.fingerprint !== review) {
+      throw new Error(`card ${card}: Chief approval could not be confirmed at ${head}`);
+    }
   }
   output.log(`owner-queue: card ${card}: ${noun} approved at ${head}`);
 }
@@ -1260,8 +1318,8 @@ export function prepareApproval({ card, kind, executor, repositoryName, root, ru
     // The readiness read the body, so neither read throws.
     value = reviewFingerprint(body, source);
     const count = kind === 'deferral' ? balancedDeferred(body, source) ?? 0n : 0n;
-    const status = readDeferralApproval(head, { exec: executor, repository });
-    approved = status?.pull === url && deferralCovered(body, source, status);
+    const status = readDeferralApproval(head, { exec: executor, repository }, true);
+    approved = status?.pull === url && deferralCovered(body, source, status) && deferralCovered(saved[1], saved[0], status);
     approval = { count: String(count), fingerprint: value };
   } else {
     value = /** @type {string} */ (settings.policy);
@@ -1315,22 +1373,26 @@ function openJobPull(card, executor, repositoryName) {
 
 // The saved write-up of card `card` at `head`, as [source, text], and the review policy, both of the job worktree that
 // `run`, git in the clone at `root`, registers on `job/<card>`.
-function jobWriteUp(card, head, root, run) {
-  const worktree = jobWorktree(root, run, `job/${card}`);
+/** @param {NodeJS.ProcessEnv} [env] */
+function jobWriteUp(card, head, root, run, env) {
+  const worktree = jobWorktree(root, run, `job/${card}`, env, env && head);
   // The review policy as board.mjs's waitsLine reads it: a Home job takes no setting-approved stand-in.
-  const home = admittedHomeJob(worktree)?.home;
-  const settings = readJobPolicy({ cwd: worktree, home });
+  const job = admittedHomeJob(worktree, env);
+  const home = job?.home;
+  const settings = env && !home ? readFetchedSettings({ git: run }) : readJobPolicy({ cwd: worktree, home, env });
   const policy = { greptile: settings.greptile, claudeReviewFallback: authorizedClaudeReviewFallback(settings), autoReviewFallback: home === undefined && authorizedAutoReviewFallback(settings) };
-  return { saved: /** @type {[string, string]} */ (['the saved write-up', savedWriteUp(card, worktree, head)]), policy };
+  return { saved: /** @type {[string, string]} */ (['the saved write-up', savedWriteUp(card, worktree, head, env)]), policy, worktree, job, oid: settings.oid };
 }
 
 // The real path of the one worktree that git, through `run` in the clone at `root`, registers on `branch`.
-function jobWorktree(root, run, branch) {
+/** @param {NodeJS.ProcessEnv} [env] @param {string} [head] */
+function jobWorktree(root, run, branch, env, head) {
   const records = parseWorktreeList(run(['worktree', 'list', '--porcelain', '-z']));
   if (records === null) throw new Error(`git worktree list of ${root} could not be read`);
   const on = records.filter((record) => record.branch === `refs/heads/${branch}`);
   if (on.length !== 1) throw new Error(`${branch} has ${on.length} worktrees registered in ${root}, not one`);
-  return registeredWorktree(root, on[0].path);
+  if (head !== undefined && (records[0].path !== root || on[0].HEAD !== head)) throw new Error(`${branch} is not at ${head} in ${root}`);
+  return registeredWorktree(root, on[0].path, env);
 }
 
 // The most of a proof part that is shown, and the most git output a diff is read from.

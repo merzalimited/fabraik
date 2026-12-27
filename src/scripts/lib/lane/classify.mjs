@@ -208,6 +208,12 @@ const guard = {
   },
 };
 
+// The external testing-gaps writer needs the guard floor alone, without loading project policy.
+export function touchesGuard(diff, manifestAt) {
+  if (diff.entries.some(({ path }) => normalPath(path) === null)) throw new Error('the change holds an unsafe path');
+  return guard.recognize(diff.entries, { diff, context: { manifestAt }, manifests: new Map() }).claimed.length > 0;
+}
+
 const inertAsset = {
   kind: 'inert-asset',
   lane: 'document',

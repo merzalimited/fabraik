@@ -30,7 +30,6 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GITHUB_TEST_CONFIG, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
-import { CHIEF_TERMINAL, installRelease, releaseReceipt } from './herdr-queue-fixtures.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { publishCheck } from './merge-evidence.mjs';
@@ -1092,7 +1091,8 @@ if (reply === undefined) {
 // `answer(id, question, label, extra)`, the Queue's `answer-menu` picking `label` with the covers line, in an environment
 // also holding `extra`; `merge()`, the guard's judgement of the pinned merge; `statuses()`, the status writes GitHub holds;
 // and `callsOf(run)`, every gh call a run made.
-function approvalJourney(t, gap = '') {
+/** @param {typeof import('./herdr-queue-fixtures.mjs')} [queueFixtures] */
+function approvalJourney(t, gap = '', queueFixtures) {
   const fx = menuFixture(t);
   const { home, clone, worktree, head, realGit } = homeJobFixture(t);
   realGit(clone, 'remote', 'add', 'origin', `https://github.com/${JOURNEY_REPOSITORY}.git`);
@@ -1114,9 +1114,9 @@ function approvalJourney(t, gap = '') {
   mkdirSync(join(fx.home, 'fabraik-queue'), { recursive: true });
   writeFileSync(join(fx.home, 'fabraik-queue', 'machine.json'), JSON.stringify({ format: 1, release: null, files: {}, repositories: [home] }));
   const queue = join(fx.home, 'mods', 'fabraik-queue', 'queue.mjs');
-  if (gap) {
-    const files = { ...releaseReceipt().files, 'queue.mjs': sha256(readFileSync(QUEUE)) };
-    installRelease(fx.home, [home], { files });
+  if (queueFixtures) {
+    const files = { ...queueFixtures.releaseReceipt().files, 'queue.mjs': sha256(readFileSync(QUEUE)) };
+    queueFixtures.installRelease(fx.home, [home], { files });
     cpSync(QUEUE, queue);
   }
   // A stand-in hc reports the terminal blocked at the menu, should the hook look before it takes the answer.
@@ -1126,7 +1126,7 @@ function approvalJourney(t, gap = '') {
     status: { app: 'claude-code', kind: 'question', msg: 'answer: a menu', state: 'blocked' } };
   writeFileSync(join(bin, 'hc'), [
     '#!' + process.execPath,
-    `if (process.argv.slice(2).join(' ') === 'get t3 --json') { console.log(${JSON.stringify(JSON.stringify(CHIEF_TERMINAL))}); process.exit(0); }`,
+    queueFixtures ? `if (process.argv.slice(2).join(' ') === 'get t3 --json') { console.log(${JSON.stringify(JSON.stringify(queueFixtures.CHIEF_TERMINAL))}); process.exit(0); }` : '',
     `if (process.argv.slice(2).join(' ') !== 'get ${TERMINAL} --json') process.exit(2);`,
     `console.log(${JSON.stringify(JSON.stringify(terminal))});`,
   ].join('\n'), { mode: 0o755 });
@@ -1227,12 +1227,13 @@ const journeyQuestion = (covers) => ({ ...APPROVAL_QUESTIONS['the deferral quest
 test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
   skip: withoutClaude || withoutQueue || (process.platform !== 'linux' && 'Chief process identity requires Linux /proc'),
 }, async (t) => {
+  const queueFixtures = await import('./herdr-queue-fixtures.mjs');
   const gap = 'Untested: Windows smoke';
   const questionOf = (covers) => ({ ...GAPS_QUESTION, question: `Card 857 is ready.\n${gap}\n${covers}`, options: directionOptions(DIRECTIONS[1]) });
   const label = DIRECTIONS[1].stored;
   const settlements = /** @type {{ name: string, bytes: string, window: string, id: string, hash: string }[]} */ ([]);
   for (const matching of [true, false]) {
-    const journey = approvalJourney(t, gap);
+    const journey = approvalJourney(t, gap, queueFixtures);
     const question = questionOf(journey.covers);
     const opened = journey.delegate('on', 't3', new Date(Date.now() + 3_600_000).toISOString());
     assert.equal(opened.code, 0, opened.stderr);
