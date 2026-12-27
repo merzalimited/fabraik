@@ -136,8 +136,8 @@ continue that attempt without waiting for its own later delivery records to clea
 If step 5 calls for pre-merge checks without a lane replacement or removal, do steps 1, 3 and 4 before merge
 with zero jobs.
 
-For a Home, check the Home and every enrolled project marked `"coordinated": true` in the operating root's
-`.agents/home-projects.json`. Each project has its own space and delivery records even though its jobs use the
+For a Home, check the Home and every enrolled project marked `"coordinated": true` in the Home's
+`home-projects.json` file. Each project has its own space and delivery records even though its jobs use the
 Home's workflow.
 
 1. Pause the repository's Herdr coordinators from starting jobs and keep starts paused through the update.
