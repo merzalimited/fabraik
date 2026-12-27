@@ -3418,6 +3418,18 @@ test('the Board pages Backlog in order and searches beyond the visible cards', a
 });
 
 // new behaviour
+test('Tab brings the Backlog Show more button into view before activation', async () => {
+  const cards = Array.from({ length: 26 }, (_, index) => boardCard(index + 1, `Work ${index + 1}`, 'Backlog', index + 1));
+  const host = await boardScene('/repos/a', moveCache(cards));
+  const list = nodeWithId(host.render(), `${BOARD_ID}list-backlog`);
+  const button = named(list, 'Show more (1 remaining)');
+  const requests = lastCall(list, 'track_scroll').requests;
+  const before = requests.length;
+  handlerOf(button, 'on_key_up')?.({ key: 'tab' }, { notify() {} });
+  assert.equal(requests.slice(before).at(-1), 25, 'Tab should scroll Backlog to Show more at index 25 before activation');
+});
+
+// new behaviour
 test("the Board's search shows the cards that match by reference, title or agent, and Clear shows them all again", async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
   const merges = [mergeOf('a'.repeat(40), 'Amber merge (#37)', '09:40'), mergeOf('b'.repeat(40), 'Birch merge (#38)', '09:30'),
