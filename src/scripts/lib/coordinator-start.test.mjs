@@ -5,12 +5,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
 import { KIND_TYPES } from './board.mjs';
 import { issueItemReply, leanBoardPage, leanNode, membership } from './board-fixtures.mjs';
+import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { listCards } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
@@ -108,6 +109,27 @@ test('coordinator lists the startable cards in build order and leaves out blocke
   assert.equal(await listCards({ ...none.options, print: (line) => said.push(line) }), 0);
   assert.deepEqual(said, ['There is no startable Ready card.', 'Omitted #9 (blocked)']);
   assert.deepEqual(none.log.gh.sort(), [...WALK].sort());
+});
+
+// new behaviour: #650 requires a reason for each omitted Ready row, with a safe reference even for a draft.
+test('650 ANTI-REGRESSION: cards explains parked, closed and unnumbered Ready rows', async (t) => {
+  const toolkit = copyToolkit(GITHUB_TEST_CONFIG.replace('PARKED_LANE = null', "PARKED_LANE = { field: 'Lane', option: 'Parked' }"));
+  t.after(toolkit.cleanup);
+  cpSync(new URL('.', import.meta.url), toolkit.script('lib'), { recursive: true, force: false, filter: (path) => !path.endsWith('.test.mjs') });
+  const board = await toolkit.load('lib/board-fixtures.mjs');
+  const coordinator = await toolkit.load('lib/coordinator.mjs');
+  const page = board.leanBoardPage([
+    board.leanNode({ id: 'PVTI_11', status: 'Ready', content: { __typename: 'Issue', number: 11, title: 'Card 11' } }),
+    board.leanNode({ id: 'PVTI_12', status: 'Ready', lane: 'Parked', content: { __typename: 'Issue', number: 12, title: 'Card 12' } }),
+    board.leanNode({ id: 'PVTI_13', status: 'Ready', content: { __typename: 'Issue', number: 13, title: 'Card 13', state: 'CLOSED' } }),
+    board.leanNode({ id: 'PVTI_draft', status: 'Ready', content: { __typename: 'DraftIssue' }, title: 'First draft' }),
+    board.leanNode({ id: 'PVTI_bad\n#14 Forged', status: 'Ready', content: { __typename: 'DraftIssue' }, title: 'Second draft' }),
+  ]);
+  const { exec } = board.boardReadExec({ board: [page] });
+  const lines = [];
+  assert.equal(await coordinator.listCards({ rawGh: board.onePageAtATime(exec), print: (line) => lines.push(line) }), 0);
+  assert.deepEqual(lines, ['#11 Card 11', 'Omitted #12 (parked)', 'Omitted #13 (closed)',
+    'Omitted item PVTI_draft (unnumbered)', 'Omitted board row 5 (unnumbered)']);
 });
 
 test('a refused coordinator read prints its reset time and exits 6 without waiting or repeating', async (t) => {
