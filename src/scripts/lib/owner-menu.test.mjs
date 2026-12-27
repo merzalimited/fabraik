@@ -1656,6 +1656,45 @@ function codexMenuFixture(t, role) {
   return { ...fx, cwd, seams, writes, woken };
 }
 
+// new behaviour: the native question opens in the Home, while the review belongs to its verified product worktree.
+test('ANTI-REGRESSION: held Codex markers bind the verified worktree review', async (t) => {
+  const fx = codexMenuFixture(t, 'job');
+  const { home, clone, worktree, head, expected, realGit } = homeJobFixture(t);
+  writeFileSync(join(home, '.agents', 'factory-settings.json'), JSON.stringify({ version: 1, seats: {}, herdr: true }));
+  realGit(home, 'commit', '-qam', 'Enable Herdr in the Home');
+  assert.notEqual(realGit(home, 'rev-parse', 'HEAD'), head);
+  const git = gitAt(realGit, home);
+  const held = async (questions) => {
+    const answers = Object.fromEntries(questions.map((q) => [q.id, { choices: [q.options.at(-1).label] }]));
+    const { id } = await waitOn(fx, codexInput(home, questions), (ask) => [
+      () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers }),
+    ], (input, seams) => ownerMenu(input, {
+      ...seams, root: home, git, wakeJobQuestion: undefined,
+      identifyCodex: async () => ({ role: 'job', repository: home, productRepository: clone, worktree, card: CARD,
+        terminal: TERMINAL, terminalPid: fx.terminal.pid, terminalCreatedMs: fx.terminal.created_ms }),
+    }));
+    assert.ok(id, 'the hook published the held question');
+    const record = fx.json(id, 'ask.json');
+    assert.partialDeepStrictEqual(record, { repository: home, productRepository: clone, worktree });
+    assert.ok(existsSync(fx.file(id, 'taken.json')), 'the answer survived the identity recheck');
+    return record;
+  };
+  const marker = { ...MARKER_QUESTION, id: 'marker', header: 'Review' };
+  const preview = { ...codexQuestions[0], id: 'preview', header: marker.header, question: 'Which palette should the preview use?' };
+  const recorded = await held([preview, marker]);
+  assert.deepEqual(recorded.version, { head, identity: expected }, 'the marker on the second tab binds the product head and Home body and screenshot');
+  assert.equal(recorded.versionUnread, undefined);
+  for (const question of [{ ...DELIVER, id: 'deliver', header: marker.header }, preview]) {
+    const ordinary = await held([question]);
+    assert.ok(!Object.hasOwn(ordinary, 'version') && !Object.hasOwn(ordinary, 'versionUnread'), question.id);
+  }
+  rmSync(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`), { recursive: true });
+  const unread = await held([marker]);
+  assert.equal(unread.version, undefined, 'the stale product copy cannot replace missing Home evidence');
+  assert.match(unread.versionUnread, /\S/);
+  assert.ok(unread.versionUnread.length <= 500, 'the unread cause fits the reply limit');
+});
+
 test('1126 Codex returns the queue answer to the exact native question', async (t) => {
   const observed = [];
   for (const role of ['job', 'coordinator']) {
@@ -1913,7 +1952,7 @@ test("ANTI-REGRESSION: a Codex job's held question takes a Chief answer only whi
 
 // existing behaviour
 test("ANTI-REGRESSION: a Codex job's hook sets aside Chief's answer to a held menu that offers Yes, deliver on any tab", async (t) => {
-  // A Codex held menu carries no version, so its Yes, deliver option alone keeps it the owner's, whichever tab offers it.
+  // Without a marker choice this held menu carries no version, so Yes, deliver alone keeps it the owner's on any tab.
   const deliver = { id: 'deliver-choice', header: 'B plan', question: 'Ship the preview now?',
     options: [{ label: 'Keep the draft', description: 'Leave it unmerged' }, { label: 'Yes, deliver', description: 'Push and merge it' }] };
   const testTab = { id: 'test-list', header: 'B test list', question: 'Which tests does the slice keep?',

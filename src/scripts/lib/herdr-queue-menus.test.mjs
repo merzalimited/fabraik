@@ -13,7 +13,7 @@ import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collec
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
   panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
-  controlName, sendName, storedShot, jobTerminal } from './herdr-queue-fixtures.mjs';
+  controlName, sendName, storedShot, jobTerminal, homeRoute, nodeWithId, flatText } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1076,7 +1076,7 @@ test('a corrupt, oversized or foreign ask or answer file is a problem line, neve
     toolName: 'AskUserQuestion', questions: [COLOUR], askedAt: MENU_START + n * 1000, ...fields,
   });
   const answer = (n) => colourAnswer(askIdOf(n), 'the green one, please');
-  // A well-formed held job question, which records no version: only a Claude ask carries one.
+  // This held colour question offers no marker removal, so it cannot carry a review version.
   const held = (n, fields) => askText(n, {
     toolName: 'request_user_input', role: 'job', terminalPid: 2401, terminalCreatedMs: MENU_START - 1000,
     deadline: MENU_START + 60_000, questions: [{ ...COLOUR, id: 'colour' }], ...fields,
@@ -1734,6 +1734,90 @@ test("a Codex job's held marker question draws its card's merge title, decision 
   assert.ok(strings(card).includes('Release the marker panel'), `the card is titled with its merge's title: ${strings(card).join(' | ')}`);
   assert.deepEqual(decisionCards(card), ['Ship the marker panel.'], "the card draws its merge's decision card");
   assert.deepEqual(nodesOf(card, 'image').map((node) => node.path), [CODEX.icon, storedShot('a')], "the card draws its runtime's icon, then its merge's screenshot");
+});
+
+// new behaviour: the Home's own card has the same number and version, so even a matching version cannot pick the repository.
+test('ANTI-REGRESSION: held Codex reviews show only their product version in Inbox and Decisions', async (t) => {
+  const { homeRepository, clone } = homeRoute(t);
+  const { home } = releasedHome(t, [homeRepository]);
+  const worktree = join(homeRepository, 'worktrees', ENROLLED, 'job-5');
+  const marker = { id: 'removed', question: 'Did you remove the marker?', header: 'Review', multiSelect: false,
+    options: [{ label: 'I removed the marker' }, { label: 'Park the card' }] };
+  const version = { head: DELIVER_VERSION.head, identity: `${DELIVER_VERSION.identity},${'3'.repeat(40)}` };
+  const changed = 'The saved decision card is not the version the job asked about';
+  const unread = 'the saved review could not be read';
+  const reviews = [
+    { fields: { version } },
+    { fields: { version: { ...version, head: '4'.repeat(40) } }, cause: changed },
+    { fields: { version: { ...version, identity: `${DELIVER_VERSION.identity},${'5'.repeat(40)}` } }, cause: changed },
+    { fields: { versionUnread: unread }, cause: `The job could not read the version it asked about: ${unread}` },
+  ];
+  const coordinator = { role: 'coordinator', card: undefined, worktree: homeRepository };
+  const invalid = [
+    { productRepository: ENROLLED },
+    { productRepository: join(homeRepository, 'projects', 'other') },
+    { productRepository: clone, worktree: join(homeRepository, 'worktrees', ENROLLED, 'job-6') },
+    { ...coordinator, productRepository: clone },
+    { ...coordinator, version },
+    { ...coordinator, versionUnread: unread },
+    { productRepository: clone, questions: [{ ...DELIVER_QUESTION, id: 'deliver', header: marker.header }], version },
+  ];
+  const now = Date.now();
+  const terminals = [];
+  const ask = (fields) => {
+    const n = terminals.length + 1;
+    const address = `t${n}`;
+    const pid = 2400 + n;
+    const created = now - 2000;
+    terminals.push({ ...terminal(address, { state: 'working', app: 'codex' }, homeRepository), pid, created_ms: created, foreground: { pid } });
+    return writeAsk(home, address, n, { fields: { toolName: 'request_user_input', role: 'job', card: '5', repository: homeRepository,
+      worktree, terminalPid: pid, terminalCreatedMs: created, askedAt: now - 1000, deadline: now + 60_000, questions: [marker], ...fields } });
+  };
+  const ids = reviews.map(({ fields }) => ask({ productRepository: clone, ...fields }));
+  const plain = ask({ worktree: join(homeRepository, 'job-5'), version });
+  const rejected = invalid.map(ask);
+  const listed = spawnSync(process.execPath, [QUEUE, 'menus', terminalList(terminals), '--home', home], { encoding: 'utf8' });
+  assert.equal(listed.status, 0, listed.stderr);
+  const menus = JSON.parse(listed.stdout);
+  const problem = (id) => menus.problems.find((line) => line.includes(id));
+  assert.partialDeepStrictEqual(menuItem(menus, plain), { repository: homeRepository, version, answerable: true },
+    `a marker can carry its version without an enrolled product: ${problem(plain)}`);
+  for (const id of rejected) {
+    assert.ok(problem(id), `the invalid held record ${id} has a problem line`);
+    assert.equal(menuItem(menus, id), undefined);
+  }
+  for (const [index, id] of ids.entries()) {
+    assert.partialDeepStrictEqual(menuItem(menus, id), { repository: clone, answerable: true, ...reviews[index].fields },
+      `the held question names its product and review: ${problem(id)}`);
+  }
+
+  const merge = (repository, title, decisionCard, shot) => queueItem('merge', 5, {
+    key: `${repository}#5`, repository, ...version, title, decisionCard, visual: undefined, screenshots: [storedShot(shot)],
+  });
+  const decoy = merge(homeRepository, 'Home release', 'Ship the Home.', 'b');
+  const product = merge(clone, 'Product release', 'Ship the product.', 'a');
+  const agents = terminals.map(({ address }, index) => ({ ...herdrAgent(address, 'working', index + 1), app: 'codex', program: CODEX }));
+  const inbox = await inboxScene({ agents, printed: () => menus, cache: panelCache([decoy, product]) });
+  inbox.terminalList = terminals;
+  await inbox.task(() => inbox.render());
+  const decisions = await itemScene([decoy, product, ...menus.items]);
+  decisions.terminalList = terminals;
+  for (const [index, id] of ids.entries()) {
+    const { key } = menuItem(menus, id);
+    const { cause } = reviews[index];
+    await selectCard(decisions, key);
+    const tree = decisions.render();
+    const reading = nodeWithId(tree, `fabraik-queue-reading:${key}`);
+    const proof = nodeWithId(tree, `fabraik-queue-proof:${key}`);
+    const card = cardOf(inbox.render(), key);
+    for (const [text, images] of [[card, card], [reading, proof]]) {
+      assert.ok(flatText(text).includes(cause ?? product.decisionCard), `${id}: ${strings(text).join(' | ')}`);
+      assert.ok(!flatText(text).includes(decoy.decisionCard));
+      if (cause) assert.ok(!flatText(text).includes(product.decisionCard));
+      const shots = nodesOf(images, 'image').map((node) => node.path).filter((path) => path !== CODEX.icon);
+      assert.deepEqual([...new Set(shots)], cause ? [] : [storedShot('a')]);
+    }
+  }
 });
 
 // new behaviour (card #414, claim 6.9): when the job recorded an answer's end is when the owner's answer was handled.
