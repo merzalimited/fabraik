@@ -3028,6 +3028,7 @@ test('ANTI-REGRESSION: 612 a live same-card job settles an addressless launch re
   assert.equal(await round.run(), 4, round.report());
   assert.deepEqual(round.file.read().reservations, reservations, 'absence does not prove the launch outcome');
   job.addJob('t6', 6, 'claude', 'working');
+  job.details.t6.cwd = root;
   job.addJob('t7', 5, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_other' });
   assert.equal(await round.run(), 4, round.report());
   assert.deepEqual(round.file.read().reservations, reservations, 'a different card or repository cannot settle the launch');
