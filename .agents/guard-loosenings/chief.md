@@ -13,7 +13,7 @@ template, where before it answered only three fixed templates. A Chief answer ca
 characters, is recorded with every tab's options, choice and rationale within 2048 bytes, and takes one attempt for each ask
 in a window; a job's ordinary decisions are capped at 10 per window, counted per question by repository and card, and the
 one-extra-pass limit stays. The delegation boundary mechanically refuses to Chief every runtime permission or plan prompt,
-every owner approval, marker and delivery option, and every mixed menu, except as L80 permits. The kind is a routing hint only. The meaning-level
+every owner approval, marker and delivery option, and every mixed menu, except as L80 and L81 permit. The kind is a routing hint only. The meaning-level
 doors (money, external accounts and repositories, releases and deploys, the owner's direction) rest on Chief's charter,
 which refuses ambiguity, and on the job rule that a Chief answer never authorises a Class-A action; no word scanner reads
 a question. Known limits: Chief is trusted with full local shell access and is fallible, and job-authored content is
@@ -85,3 +85,41 @@ Guard test:
 - `490 ANTI-REGRESSION: Chief exact review only` in `scripts/lib/merge-evidence.test.mjs`
 - `490 ANTI-REGRESSION: Chief exact merge only` in `scripts/lib/unsafe-git.test.mjs`
 - `490 ANTI-REGRESSION: Installed Claude gap settlement` in `scripts/lib/owner-menu.test.mjs`
+
+## L81
+
+PR / Card: #701
+
+As an exception to L13, L64 and the owner approval rule for deferrals in L65, Chief may approve a Claude Code
+job's tracked deferrals during an open window. Only findings eligible for deferral qualify. Both the saved and
+published reviews must contain the same single validated structured record, with at least one deferred finding
+and no disclosed failure or testing gap. Each deferred entry must name a distinct positive follow-up issue number
+other than the job's. Duplicate records and prose alone never qualify. L65 still reserves mixed disclosures for
+the owner. L80 still requires zero deferrals for testing gaps.
+
+The job's lone single-select `AskUserQuestion` tab `Deferral` must offer `Merge and defer these findings`,
+`Run one more pass` and `Park the card` in that order after restoration. Only the first choice qualifies.
+Other runtimes, mixed menus and the `Owner defer` retry stay with the owner. L64's audit, cap and shell limits
+apply. The answer costs one ordinary decision. L80's checkout, change, marker, settings, delivery and settlement
+checks apply, including the open window and the 20-second limit at the final lock. The external writer must
+match the approval kind to the delivered question, including its final review line.
+
+Before that lock, only on this route, the writer resolves the enrolled board if needed and checks each issue
+live on GitHub. Its repository identity and number must match and its state must be `OPEN`. The complete project
+item list, including archived items, must contain exactly one match for the project's owner and number with
+`isArchived=false` and single-select `Status` set to `Backlog`. Missing, partial or ambiguous evidence blocks
+the write. Chief judges whether each issue describes its finding. The checks apply at approval time only.
+Merge does not reread the board and later moves do not revoke approval.
+
+The writer uses the same `fabraik/owner-deferral` status with `Chief approved <N> tracked deferrals at review <64 hex>`
+or `1 tracked deferral` for one. Readback must confirm Chief, count, pull request URL, head and review fingerprint.
+Only that pull request, head, count and review qualify. No Chief approval carries across a rebase, even for an
+identical change. L57 and L76 still govern owner carry. A write in flight can land after the window closes.
+After failed or timed-out settlement the job checks the verdict and asks the owner if approval is still needed.
+
+Guard test:
+
+- `701 ANTI-REGRESSION: Claude deferral relay and take` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `701 ANTI-REGRESSION: Chief verifies every tracked follow-up` in `scripts/lib/owner-queue.test.mjs`
+- `701 ANTI-REGRESSION: Chief tracked deferrals never carry` in `scripts/lib/merge-evidence.test.mjs`
+- `701 ANTI-REGRESSION: Claude tracked deferral settlement` in `scripts/lib/owner-menu.test.mjs`

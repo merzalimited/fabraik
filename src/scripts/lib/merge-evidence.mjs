@@ -656,9 +656,9 @@ export const balancedDeferred = (body, source) => {
   return raised === fixed + dismissed + deferred ? deferred : null;
 };
 
-// Owner deferrals and testing gaps share this context. Chief can accept only testing gaps at the exact head.
+// Both actors share this context. Only an owner's approval of deferred findings can carry to another head.
 export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
-const DEFERRAL_DESCRIPTION = /^(?:Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|(Owner|Chief) accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
+const DEFERRAL_DESCRIPTION = /^(?:Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|Chief approved (?:(1) tracked deferral|([2-9]|[1-9]\d+) tracked deferrals)|(?:Owner|Chief) accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 const isStatus = (status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state);
 const ofContext = (statuses, context) => statuses.filter((status) => status.context.toLowerCase() === context);
@@ -766,7 +766,7 @@ function statusApproval(entry, { head, context, description }) {
 }
 
 // The approval at `head` as { actor, count, fingerprint, pull }, the pull request URL shown
-// or null for an older approval that names none, or null, as readApproval reads it. An approval of testing gaps reads as
+// or null for an older owner approval that names none, or null, as readApproval reads it. An approval of testing gaps reads as
 // count 0n, and one naming no pull request throws as malformed, since only the older approval of a count names none.
 /** @returns {{ actor: string, count: bigint, fingerprint: string, pull: string | null } | null} */
 export function readDeferralApproval(head, runners, replaceChief = false) {
@@ -776,9 +776,14 @@ export function readDeferralApproval(head, runners, replaceChief = false) {
 /** @returns {ReturnType<typeof readDeferralApproval>} */
 function deferralOf(head, approval) {
   if (!approval) return null;
-  const count = BigInt(approval.fields[1] ?? approval.fields[2] ?? 0);
-  if (count === 0n && approval.url === null) throw new UnusableApproval(`the ${DEFERRAL_CONTEXT} status of ${head} is malformed: its approval of testing gaps names no pull request`);
-  return { actor: approval.fields[3] ?? 'Owner', count, fingerprint: approval.fields[4], pull: approval.url };
+  const [description, one, many, trackedOne, trackedMany, fingerprint] = approval.fields;
+  const actor = description.startsWith('Chief ') ? 'Chief' : 'Owner';
+  const count = BigInt(one ?? many ?? trackedOne ?? trackedMany ?? 0);
+  if ((count === 0n || actor === 'Chief') && approval.url === null) {
+    const kind = count === 0n ? 'testing gaps' : 'tracked deferrals';
+    throw new UnusableApproval(`the ${DEFERRAL_CONTEXT} status of ${head} is malformed: its approval of ${kind} names no pull request`);
+  }
+  return { actor, count, fingerprint, pull: approval.url };
 }
 
 // A pull request's URL, as the approval records it.
@@ -860,7 +865,7 @@ const rawChange = (git, base, commit) => git(['--no-replace-objects', '-c', 'cor
 // The approval of deferred findings the one open pull request of card `card` holds for its head `head`, given `atHead`,
 // the usable approval at `head` naming a pull request, or null where `head` has no usable one. The pull request is read once from
 // GitHub, with the earlier heads of its force pushes and their approval; `atHead` counts where it names this pull request,
-// and with none the newest earlier head with an approval of a count naming it counts where git shows the identical change
+// and with none the newest earlier approval must be an owner's deferral naming it, with git showing the identical change
 // at both heads, each against its one merge base with fetched main; an approval of testing gaps never carries from an
 // earlier head. `number` is the pinned pull request's, undefined where the caller has none. It throws one line for a reply
 // it cannot trust, a pull request that is not exactly one on main at `head` with that number, or an approved commit that is
@@ -895,7 +900,7 @@ function pullApproval(head, card, number, atHead, { git, exec, repository }) {
   const earlier = events.map((event) => event.beforeCommit).findLast((before) => before !== null && before.oid !== head && before.status?.context?.state === 'SUCCESS');
   if (earlier === undefined || earlier.status.context.targetUrl !== pull.url) return null;
   const approved = readDeferralApproval(earlier.oid, { exec, repository });
-  if (!approved || approved.count === 0n || approved.pull !== pull.url) return null;
+  if (!approved || approved.actor === 'Chief' || approved.count === 0n || approved.pull !== pull.url) return null;
   let approvedBases;
   try {
     approvedBases = mergeBases(git, earlier.oid);
@@ -1161,7 +1166,8 @@ export function approveSettings({ pull, head, base, url, git, exec, print }) {
 export function deferralCovered(body, source, approval) {
   if (approval === null) return false;
   const counted = approval.count === 0n ? testingGapsEligible(body, source) : approval.count === deferredFindings(readable(body), source);
-  const covered = counted && (approval.actor !== 'Chief' || (approval.count === 0n && onlyUntested(body, source)))
+  const covered = counted && (approval.actor !== 'Chief' || (approval.count === 0n
+    ? onlyUntested(body, source) : trackedFollowUps(body, source) !== null))
     && approval.fingerprint === reviewFingerprint(body, source);
   if (!covered && approval.malformed !== undefined) throw approval.malformed;
   return covered;
@@ -1227,7 +1233,7 @@ function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
 // Why a merged pull request's held `check` cannot be called unapproved, as { cause, lasting }, `lasting` where no later
 // read changes it, or undefined where GitHub shows that no approval could have covered `own`, its own review. An
 // approval that covers it is a cause too, since this proves neither its part in the merge nor a carry. As in the live
-// carry, only an approval of a count carries, so only then are the force pushes read, before any history. The merged head
+// carry, only an owner's approval of a count carries, so only then are the force pushes read, before any history. The merged head
 // and then each earlier head they name are read once each, whatever the heads before it held.
 /** @returns {{ cause: string, lasting?: true } | undefined} */
 export function unverifiedApproval(pull, own, { exec, repository }) {
@@ -1327,7 +1333,7 @@ export const testingGapsEligible = (body, source) => {
 
 // Carry the validated fallback declarations for comparison between the saved and published bodies.
 // `autoReviewFallback` is whether the governing policy authorizes a code-tier `setting-approved` stand-in.
-// `deferralLifted` is whether the owner's approval covers the write-up's deferred findings, the one cause it lifts.
+// `deferralLifted` is whether the approval covers the write-up's deferred findings, the one cause it lifts.
 /** @param {boolean} [greptile] @param {ClaudeReviewFallback} [claudeReviewFallback] @param {boolean} [autoReviewFallback] @param {boolean} [deferralLifted] */
 const reviewSettled = (text, source, greptile, claudeReviewFallback, autoReviewFallback, deferralLifted = false) => {
   const lines = sectionLines(text, 'Review', source) ?? [];
@@ -1509,7 +1515,7 @@ export const renderReviewRecord = (findings) =>
 export const dispositionCounts = (findings) =>
   [findings.length, ...DISPOSITIONS.map((name) => findings.filter(({ disposition }) => disposition === name).length)];
 
-// The write-up's review findings record, or null where no line claims to be one; it throws, naming the write-up as
+// The canonical block and its findings, or null where no line claims a record; it throws, naming the write-up as
 // `source`, unless the one record is whole, canonical, in its place and counted by the one visible Review: line.
 function reviewRecord(body, source) {
   const claims = body.split(LINE_BREAK).filter((line) => RECORD_CLAIM.test(line)).length;
@@ -1543,7 +1549,15 @@ function reviewRecord(body, source) {
     throw refuse('the body needs one visible Review: line, first in its Review section');
   }
   if (fields?.slice(3, 7).join() !== dispositionCounts(findings).join()) throw refuse('its entries do not match the counts of the Review: line');
-  return block;
+  return { block, findings };
+}
+
+// Only the writer checks the live board. The structured record and disclosures remain verifiable at merge.
+export function trackedFollowUps(body, source) {
+  const record = reviewRecord(body, source);
+  if (!record || disclosedLines(body, source).length !== 0) return null;
+  const numbers = record.findings.filter(({ disposition }) => disposition === 'deferred').map(({ followUp }) => followUp);
+  return numbers.length > 0 && new Set(numbers).size === numbers.length ? numbers : null;
 }
 
 const recordMismatch = (saved, published) =>
@@ -1563,7 +1577,7 @@ const recordMismatch = (saved, published) =>
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
   const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
   if (hasUnclosedHtmlComment(body)) throw new Error(`${source} has an unclosed HTML comment`);
-  const recordBlock = reviewRecord(body, source);
+  const recordBlock = reviewRecord(body, source)?.block ?? null;
   const text = readable(body);
   const failed = lineValues(text, 'Failed', source);
   const untested = lineValues(text, 'Untested', source);
@@ -2143,12 +2157,12 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
     ?? reviewLapse(publishedSource, reviewedCommit(published, publishedSource), head);
   if (lapse) return finding('reviewed-commit', lapse);
   if (!hasPublishedReceipt(published)) return finding('receipt', `publishes nothing: ${publishedSource} carries no run-log receipt`);
-  if (reviewRecord(saved, savedSource) !== reviewRecord(publishedText, publishedSource)) {
+  if (reviewRecord(saved, savedSource)?.block !== reviewRecord(publishedText, publishedSource)?.block) {
     return finding('review-record', `publishes nothing: ${recordMismatch(savedSource, publishedSource)}`);
   }
   if (stage !== 'merge') return undefined;
-  // A merge of owner-deferred findings needs both bodies' Failed and Untested lines and the owner's approval of the
-  // exact review and disclosed lines each body carries, at HEAD or carried to it for the identical change in this
+  // A merge of deferred findings needs both bodies' Failed and Untested lines and an approval of the
+  // exact review and disclosed lines each body carries, at HEAD or carried for an owner approval of the identical change in this
   // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
   // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's raw Review,
   // Failed and Untested lines to read as the guard reads them, naming the first that differs by its place, and its
@@ -2193,7 +2207,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
 
 // The guard keeps a run session's publish in its own checkout and origin and its push on its own branch, and refuses a
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
-// push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD or carried
+// push also need the head its review named, its merge of deferred findings an approval at HEAD or an owner approval carried
 // to it (deferralApprovalFor) of that review and its disclosed Failed and Untested lines, its merge deferring nothing its
 // label lines read as plain text shows them and a valid Review block, approval of testing gaps at HEAD for
 // any disclosed line and none at HEAD for clear bodies, its merge no Untested line reading run-before-merge, and its

@@ -75,11 +75,11 @@ import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { main as moveCard } from '../board-move.mjs';
-import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, onlyUntested, ownReviewApproval, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, unfencedIndices, unverifiedApproval, withBodyFile, withHolds } from './merge-evidence.mjs';
+import { APPROVAL_PULLS_QUERY, approvalReadiness, assessReviewBody, authorizedAutoReviewFallback, authorizedClaudeReviewFallback, balancedDeferred, COMMIT_TEXT, decodeReviewText, DEFERRAL_CONTEXT, deferralCovered, disclosedLines, HERDR_HOLDS, HTML_COMMENT, labelLineConflict, onlyUntested, ownReviewApproval, pullDeliveryConflict, readable, readCard, readCardMarker, readDeferralApproval, readFetchedSettings, readSettingsApproval, REPLY_MAX, redact, reviewFingerprint, savedIdentity, savedWriteUp, saysNoVisualChange, SCREENSHOT, settingsOwed, settingsVerdict, SHOW_FIRST, showFirstAmong, trackedFollowUps, unfencedIndices, unverifiedApproval, withBodyFile, withHolds } from './merge-evidence.mjs';
 import { addIssueToBoard } from './board-add.mjs';
 import * as boardConfig from './board-config.mjs';
 import { isReady, lookupIssueBoardItem, moveCards, optionIdFor, parseSingleSelectField, placeCardAfter, singleSelectFieldQuery, wakeCoordinator } from './board-move.mjs';
-import { boardOpeningRequests, cardDetailRequests, isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } from './board.mjs';
+import { CONFIGURED_BOARD, boardOpeningRequests, cardDetailRequests, isContentUnresolved, newestClaim, normalizeItem, whatToBuildSection } from './board.mjs';
 import { readBoard, readDetails } from './board-read.mjs';
 import { detailUnread } from './board-rules.mjs';
 import { failureReport, isGitHubLogin, readGitHubLogin, retryBudget, settledRead } from './gh-exec.mjs';
@@ -1163,8 +1163,11 @@ function atVersion(card, { head, identity }, { root, run }) {
 
 // Incomplete Chief coordinates must never fall through to an owner write.
 export function validApprovalSource({ kind, shown, terminal, askId, window }) {
-  if (terminal === undefined && askId === undefined && window === undefined) return true;
-  return kind === 'testing-gaps' && typeof shown === 'string' && shown !== ''
+  const question = typeof shown === 'string' && shown !== '';
+  if (terminal === undefined && askId === undefined && window === undefined) {
+    return kind === 'deferral' ? shown === undefined : kind === 'testing-gaps' && question;
+  }
+  return (kind === 'testing-gaps' || kind === 'deferral') && question
     && typeof terminal === 'string' && /^[A-Za-z0-9_-]+$/.test(terminal)
     && [askId, window].every((id) => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id))
     && process.env.FABRAIK_COORDINATED_JOB !== '1' && process.env.HC_TERMINAL_ID !== terminal;
@@ -1190,10 +1193,27 @@ function checkChiefChange({ git, head, baseline, repository, exec }) {
   }
 }
 
+// The approval records this board check once. Later moves do not revoke it.
+function checkChiefFollowUps({ card, body, source, saved, repository, executor, resolveBoard }) {
+  const numbers = trackedFollowUps(body, source);
+  if (!numbers || numbers.includes(card) || !isDeepStrictEqual(numbers, trackedFollowUps(saved[1], saved[0]))) {
+    throw new Error('Chief needs matching structured deferrals with distinct follow-up cards outside this job and no disclosed failures or gaps');
+  }
+  const board = resolveBoard ? resolveBoard(executor) : CONFIGURED_BOARD;
+  for (const followUp of numbers) {
+    const issue = lookupIssueBoardItem(followUp, executor, { fieldName: 'Status', board, followUp: true });
+    if (issue.number !== followUp || issue.repository?.id !== repository.id
+        || typeof issue.repository.nameWithOwner !== 'string' || issue.repository.nameWithOwner.toLowerCase() !== repository.nameWithOwner.toLowerCase()
+        || issue.state !== 'OPEN' || issue.item?.isArchived !== false || issue.item.value?.name !== 'Backlog') {
+      throw new Error(`follow-up #${followUp} must be open in ${repository.nameWithOwner} and unarchived in the project's Backlog`);
+    }
+  }
+}
+
 /**
- * Writes the owner's approval of card `card`'s deferred findings: the commit status DEFERRAL_CONTEXT on `head`, its
- * description naming the deferred count and `review`, the fingerprint of the write-up the owner was shown, and its
- * `target_url` the pull request URL `pull` he was shown. It reads the open pull requests of `job/<card>` in the
+ * Writes approval of card `card`'s deferred findings: the commit status DEFERRAL_CONTEXT on `head`, its
+ * description naming the deferred count and `review`, the fingerprint of the write-up shown, and its
+ * `target_url` the pull request URL `pull` shown. It reads the open pull requests of `job/<card>` in the
  * configured repository, or `repositoryName` where a Home gives an enrolled project's, in one APPROVAL_PULLS_QUERY read
  * whose pull request openJobPull checks is well formed, its URL a plain host the URL parser reads, github.com for an
  * enrolled project, then the repository and its number, and writes
@@ -1209,15 +1229,15 @@ function checkChiefChange({ git, head, baseline, repository, exec }) {
  * With `kind` `testing-gaps` the description names the actor who accepted the gaps and the review fingerprint.
  * The body must be testingGapsEligible. The Failed and Untested lines of the question `shown` must match the body's
  * disclosed lines in order, counting a repeated line at its first occurrence where a Decision card mirrors it.
- * With all three Chief coordinates, only a delivered Claude answer covering Untested gaps can authorize a write
+ * With all three Chief coordinates, only a delivered Claude answer covering Untested gaps or tracked deferrals can authorize a write
  * naming Chief. Even a lost response is reconciled once, by reading back the exact status.
- * @param {{ terminal?: string, askId?: string, window?: string, card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
+ * @param {{ readBoard?: ReturnType<typeof import('./home-project.mjs').enrolledProject>['readBoard'], terminal?: string, askId?: string, window?: string, card: number, head: string, review: string, pull: string, kind?: 'deferral' | 'testing-gaps', shown?: string, output: QueueOutput, executor: import('./board-read.mjs').GhExecutor, repositoryName?: string, root: string, run: (args: string[]) => string }} request
  */
-export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, terminal, askId, window, output, executor, repositoryName, root, run }) {
+export function approveDeferral({ card, head, review, pull, kind = 'deferral', shown, terminal, askId, window, output, executor, repositoryName, readBoard: resolveBoard, root, run }) {
   if (!validApprovalSource({ kind, shown, terminal, askId, window })) throw new Error('invalid Chief approval request or job caller');
   const chief = terminal !== undefined;
   if (chief && shown?.split('\n').at(-1) !== `Approval covers card ${card}, ${pull}, commit ${head} and review ${review}.`) {
-    throw new Error('the testing-gaps question does not cover this approval');
+    throw new Error('the question shown does not cover this approval');
   }
   const env = chief ? fetchedMainEnvironment() : undefined;
   const git = env ? fetchedMainGit(root, env) : run;
@@ -1233,8 +1253,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   const [finding] = approvalReadiness({ stage: 'approval', head, kind, policy, saved, published: [source, body] });
   if (finding !== undefined) throw new Error(finding.detail);
   if (reviewFingerprint(body, source) !== review) throw new Error(`${source} is not review ${review}: ask the owner about its current review`);
-  let description;
-  if (gaps) {
+  if (gaps || chief) {
     const askedConflict = labelLineConflict(/** @type {string} */ (shown), 'the question shown');
     if (askedConflict !== undefined) throw new Error(askedConflict);
     const disclosed = [...new Set(disclosedLines(body, source))];
@@ -1242,21 +1261,22 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
     if (asked.length !== disclosed.length || asked.some((line, at) => line !== disclosed[at])) {
       throw new Error(`the question shown lists other Failed and Untested lines than ${source}: ask the owner about its current lines`);
     }
-    description = `${chief ? 'Chief' : 'Owner'} accepted disclosed testing gaps at review ${review}`;
-  } else {
-    const deferred = /** @type {bigint} */ (balancedDeferred(body, source));
-    description = `Owner approved ${deferred} deferred finding${deferred > 1n ? 's' : ''} at review ${review}`;
   }
+  const count = gaps ? 0n : /** @type {bigint} */ (balancedDeferred(body, source));
+  const actor = chief ? 'Chief' : 'Owner';
+  const description = gaps ? `${actor} accepted disclosed testing gaps at review ${review}`
+    : `${actor} approved ${count} ${chief ? 'tracked deferral' : 'deferred finding'}${count > 1n ? 's' : ''} at review ${review}`;
   const noun = gaps ? 'testing gaps' : 'deferral';
   const repository = { nameWithOwner, id: repositoryId };
   if (chief) {
-    if (!onlyUntested(body, source) || !onlyUntested(saved[1], saved[0])) throw new Error('only the owner can accept a Failed result');
+    if (gaps && (!onlyUntested(body, source) || !onlyUntested(saved[1], saved[0]))) throw new Error('only the owner can accept a Failed result');
     if (job ? job.entry.repository !== repositoryName || job.entry.repositoryId !== repositoryId || job.entry.path !== root
       : repositoryName !== undefined) throw new Error('the worktree does not match the enrolled repository');
     if (readCardMarker(card, { exec: executor, repository })) throw new Error(`card ${card} carries ${SHOW_FIRST}`);
     const baseline = job ? git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}']).trim() : oid;
     if (!HEAD.test(baseline)) throw new Error('the fetched main commit is unreadable');
     checkChiefChange({ git, head, baseline, repository, exec: executor });
+    if (!gaps) checkChiefFollowUps({ card, body, source, saved, repository, executor, resolveBoard });
   }
   const approved = readDeferralApproval(head, { exec: executor, repository }, !chief);
   if (approved?.pull === pull && deferralCovered(body, source, approved) && deferralCovered(saved[1], saved[0], approved)) {
@@ -1265,7 +1285,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   }
   if (chief) {
     const { requireChiefDelivery } = /** @type {typeof import('./owner-menu.mjs')} */ (load('./owner-menu.mjs'));
-    requireChiefDelivery({ terminal, askId, window, root, worktree, card, shown, registered: job?.home ?? root });
+    requireChiefDelivery({ terminal, askId, window, root, worktree, card, kind, shown, registered: job?.home ?? root });
   }
   try {
     executor(['api', `repos/${nameWithOwner}/statuses/${head}`, '-f', 'state=success', '-f', `context=${DEFERRAL_CONTEXT}`, '-f', `description=${description}`, '-f', `target_url=${pull}`]);
@@ -1274,7 +1294,7 @@ export function approveDeferral({ card, head, review, pull, kind = 'deferral', s
   }
   if (chief) {
     const confirmed = readDeferralApproval(head, { exec: executor, repository });
-    if (confirmed?.actor !== 'Chief' || confirmed.pull !== pull || confirmed.fingerprint !== review) {
+    if (confirmed?.actor !== 'Chief' || confirmed.count !== count || confirmed.pull !== pull || confirmed.fingerprint !== review) {
       throw new Error(`card ${card}: Chief approval could not be confirmed at ${head}`);
     }
   }

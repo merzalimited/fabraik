@@ -72,9 +72,12 @@ merge report and the queue say where only a merge's route decides: a Herdr job m
 with no leading zeros. It is settled when `raised` equals `fixed` plus `dismissed` plus `deferred` and `deferred` is 0,
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
-For a review that defers findings, only the owner's approval lifts a Herdr job's `deferred` hold and covers any
-disclosed `Failed:` or `Untested:` lines. The `fabraik/owner-deferral` status on HEAD, or one carried to it, names the
-same deferred count and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. A deferral carries from an earlier head only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
+For a Herdr job the owner's approval lifts the `deferred` hold and covers any disclosed `Failed:` or `Untested:`
+lines. With no such disclosures, [Chief's tracked deferral approval](chief-delegation.md#claude-code-tracked-deferrals)
+also lifts it for the named pull request at the exact head. Both bodies must still match the structured record.
+The guard does not recheck follow-up issues at merge. The `fabraik/owner-deferral` status names the deferred count
+and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. Only an owner's deferral approval
+carries from an earlier head, only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.
 
 With nothing deferred, disclosed testing gaps hold `check` until that status records the owner's acceptance or
 [Chief's limited acceptance](chief-delegation.md#claude-code-testing-gaps) for this pull request, exact HEAD and
@@ -171,7 +174,7 @@ guard also refuses a raw write of the `fabraik/owner-settings` status in every s
 `approve-settings`. For a Herdr job it also
 refuses unless the pull request's head is `HEAD` and the saved write-up and the published body each name `HEAD` on
 their one `Reviewed commit:` line, and unless both carry the same whole review findings record or neither carries one.
-At a Herdr merge it also refuses an owner-deferred finding the owner's approval, at `HEAD` or carried to it, does not cover, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
+At a Herdr merge it also refuses a deferred finding without a covering approval at `HEAD` or a carried owner approval, as **The `check` contract** above says. It reads no other wait reason than the marker and the settings hold: the session judges those, and only the fresh review and the published body show that the write-up is true.
 Outside a Herdr job, a pre-approved run included, nothing automatic at ready or merge compares the published record with
 the saved one.
 

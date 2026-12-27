@@ -10,7 +10,12 @@ Each line adds no trust beyond the rule already in force that it describes, or t
 it links.
 
 - **The owner**, for the approvals the [owner gates](../AGENTS.md#owner-gates) ask of him.
-- **Chief**, with [L64](../.agents/guard-loosenings/chief.md#l64) shell access, shares judgment of eligible Claude Code `Untested` gaps with independent review under [L80](../.agents/guard-loosenings/chief.md#l80) only during an open window, with no failures, deferrals or rebase carry. One in-flight write may land after closure.
+- **Chief**, with [L64](../.agents/guard-loosenings/chief.md#l64) shell access, may approve two kinds of Claude Code
+  review during an open window. For [L80](../.agents/guard-loosenings/chief.md#l80) Chief and independent review judge
+  `Untested` gaps with nothing deferred. For [L81](../.agents/guard-loosenings/chief.md#l81) Chief judges whether
+  each follow-up describes its deferred finding. The writer verifies distinct open, unarchived issues in the project's
+  `Backlog` at approval time only. Later board moves do not revoke approval. Neither case allows disclosed failures,
+  mixed gaps and deferrals or rebase carry. A write in flight can land after closure.
 - **The installed release of the workflow**, where its files match their recorded fingerprints.
 - **GitHub**, for enforcing rulesets and required checks.
 - **The owner's personal devices and enrolled Herdr workers**, for doing what they are documented to do. One owner

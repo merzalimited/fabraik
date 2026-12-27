@@ -71,7 +71,8 @@ the head.
 
   | | Deferral | Testing gaps | Settings change past Tier 2 |
   |---|---|---|---|
-  | Header | `Deferral` | `Testing gaps`, or `Owner gaps` for the owner-only retry after failed or timed-out Chief settlement | `Settings` |
+  | Header | `Deferral` | `Testing gaps` | `Settings` |
+  | Owner-only retry after failed or timed-out Chief settlement | `Owner defer` | `Owner gaps` | Does not apply |
   | Options, in order | `Deferral: use the Queue panel`, `Run one more pass`, `Park the card` | `Testing gaps: use Queue panel`, `Park the card` | `Settings: use the Queue panel`, `Park the card` |
   | Text names | The card, each finding in plain words, its follow-up card, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
   | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
@@ -81,17 +82,20 @@ the head.
   the job's answer. The URL is the one `gh pr view --json url` prints. Before the last line, each says: `Answer in the
   Queue panel or tell the Coordinator. An answer in this tab cannot record your approval.`
 - **The deferral approval.** The review value is the fingerprint in the `covers` line `prepare-approval` prints:
-  the lowercase 64 hex SHA-256 of those copied lines, and then the body's lines from its one `## Review` line through its last non-empty line, each followed by a line feed; empty lines ending the body change nothing, a body disclosing nothing keeps the digest of its Review alone, a blank line is never cleared, and a line an HTML comment changes or that follows a line break other than a line feed cannot be approved. Nothing checks that the question copied every disclosed line, so a question leaving one out is a review finding. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
+  the lowercase 64 hex SHA-256 of those copied lines, and then the body's lines from its one `## Review` line through its last non-empty line, each followed by a line feed; empty lines ending the body change nothing, a body disclosing nothing keeps the digest of its Review alone, a blank line is never cleared, and a line an HTML comment changes or that follows a line break other than a line feed cannot be approved. On the owner route the writer does not check that the question copied every disclosed line, so an omission is a review finding. The owner's pick in the Queue panel, or the coordinator's relay of his own message as
   [herdr-lead.md](herdr-lead.md) says under **A job that needs the owner**, records the approval and then answers the
   job. By hand the coordinator runs
   `node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint>` with
   the values of the question the owner answered, never of the current draft. Each route writes the
   `fabraik/owner-deferral` status on that head, naming the pull request, and refuses another pull request, a stale head,
   a changed review or a review with no deferral. It also refuses whatever `prepare-approval` would report as `repair-required`. The guard refuses a job's own plainly written attempt with `a Herdr job
-  never approves its own deferred findings: the owner does`. The approval follows a rebase only within its pull request
-  and only for the identical change, as **The `check` contract** in
+  never approves its own deferred findings: the owner does`. Only the owner's approval can follow a rebase, and only for the
+  identical change in the same pull request, as **The `check` contract** in
   [merge-on-evidence.md](merge-on-evidence.md#7-push-authorisation-merging-on-evidence) says; any other moved head or a
-  changed finding asks again.
+  changed finding asks again. Only the owner may approve a deferral that also discloses testing gaps or failures.
+  For [Claude Code tracked deferrals](chief-delegation.md#claude-code-tracked-deferrals) the external writer can
+  record `Chief approved <N> tracked deferrals at review <64 hex>` after delivery, with `1 tracked deferral` for one.
+  This approval covers only that pull request, head and review.
 - **The testing-gaps approval.** A review that defers nothing but discloses a `Failed:` or `Untested:` line asks this
   question, never the deferral; [the merge route](herdr-job.md#the-merge-route) says when it qualifies and holds. The
   review value is the same fingerprint, and the owner's pick records the approval as the deferral's does. By hand the
@@ -133,7 +137,7 @@ the head.
 | Waiting job | Who acts on the answer | Route |
 |---|---|---|
 | A Herdr job open in its tab, on either runtime, whose card carries the marker | The job session, woken by the answer `I removed the marker` once the owner has removed the marker | [Herdr job](herdr-job.md#the-merge-route) |
-| A Herdr job waiting on a deferral, testing-gaps or settings question | The job session after the owner's Queue pick or message to the coordinator, or after the hook's bounded wait for [Chief's status](chief-delegation.md#claude-code-testing-gaps) | [A Herdr job](#a-herdr-job) |
+| A Herdr job waiting on a deferral, testing-gaps or settings question | The job session after the owner's Queue pick or message to the coordinator, or after the hook's bounded wait for [Chief's status](chief-delegation.md#recording-either-approval) | [A Herdr job](#a-herdr-job) |
 | A pre-approved run card whose session is open in the sidebar | The run session, in its own chat; a card session merges no held work | [pre-approved-sidebar.md](pre-approved-sidebar.md), item 6 |
 | A waiting merge answered in the queue panel | The coordinator that receives the panel's line | [A queue panel answer](#a-queue-panel-answer) |
 | Any other waiting job | The coordinating session, when the owner next asks what is waiting; a named session still running is stopped first | [batch-review.md](batch-review.md), step 2 |

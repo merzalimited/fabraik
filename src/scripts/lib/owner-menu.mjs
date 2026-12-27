@@ -30,7 +30,7 @@
 //
 // PostToolUse ends the newest open ask whose questions, a job's swapped the same way, or plan this call carries by writing
 // its `end.json`. No answer it sees is recorded as approval: the owner's approval of deferred findings or of a settings
-// change is recorded only by `queue.mjs answer-menu`, before it answers the job. For Chief's Claude testing gaps,
+// change is recorded only by `queue.mjs answer-menu`, before it answers the job. For Chief's Claude review approvals,
 // the hook confirms delivery first and waits up to 30 seconds for the queue's settlement. Codex records a panel answer as
 // sent only when the hook writes the result to stdout. Antigravity gets the answer only as a deny whose reason carries it, one
 // JSON value per question, and never an approval, so its own review stays in charge.
@@ -111,7 +111,7 @@ const TRIM = 'B simplify';
 const TRIM_SPENT = "the job's one Chief trim is spent";
 // The fixed checkpoints of audit lines written before decision records, each a header and its exact choices, the
 // `B extra pass` and `B simplify` rows still the templates an extra pass and a trim must match; the checkpoint kinds each
-// tab of an ordinary Class-B checkpoint is headed with; and owner choices outside the exact Claude gap question. Mirror LEGACY_CHECKPOINTS,
+// tab of an ordinary Class-B checkpoint is headed with; and owner choices outside the exact Claude approval questions. Mirror LEGACY_CHECKPOINTS,
 // CHIEF_KINDS and OWNER_ONLY_LABELS in .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same verdict.
 const LEGACY_CHECKPOINTS = {
   [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
@@ -811,8 +811,8 @@ const ENDS_ON_APPROVAL_LINE = new RegExp(`(?:^| )${APPROVAL_LINE.source.slice(1)
 // The decision record Chief's answer `record` gives `ask`, `{ decisions, rationale }`, or throws why the ask is Class A and
 // stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice with distinct labels and
 // string descriptions where it has them, its text free of credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
-// `B extra pass` or `B simplify` template. Only the exact Claude testing-gaps question can offer an approval,
-// end on its review line and use line feeds in the question. The ask
+// `B extra pass` or `B simplify` template. Only the exact Claude deferral and testing-gaps questions can offer an approval,
+// end on their review line and use line feeds in the question. The ask
 // carries no version, its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
 // its options with any descriptions and the choice; and the answer's rationale. Mirrors `checkpointQuestions` and
 // `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
@@ -830,22 +830,23 @@ function chiefCheckpoint(ask, record) {
   }
   const [first] = questions;
   const line = first.question.split('\n').at(-1).match(APPROVAL_LINE);
-  const gap = ask.toolName === 'AskUserQuestion' && ask.role === undefined && questions.length === 1
-    && first.header === 'Testing gaps' && isDeepStrictEqual(labels(first), [GAPS_LABEL, 'Park the card'])
+  const approval = ask.toolName === 'AskUserQuestion' && ask.role === undefined && questions.length === 1
+    && ((first.header === 'Testing gaps' && isDeepStrictEqual(labels(first), [GAPS_LABEL, 'Park the card']))
+      || (first.header === 'Deferral' && isDeepStrictEqual(labels(first), [DEFER_LABEL, 'Run one more pass', 'Park the card'])))
     && line?.[1] === ask.card && line?.[5] === 'review';
   const texts = questions.flatMap((q) => [q.header,
     ...q.options.flatMap((option) => [option.label, ...(option.description === undefined ? [] : [option.description])])]);
-  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(gap ? question.replaceAll('\n', '') : question))
+  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(approval ? question.replaceAll('\n', '') : question))
       || texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
   const fixed = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header)
     && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[questions[0].header]);
-  if (!gap && !fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
+  if (!approval && !fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
     throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
   }
-  if (!gap && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
-  if ((!gap && questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question))) || ask.version !== undefined || ask.versionUnread !== undefined) {
+  if (!approval && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
+  if ((!approval && questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question))) || ask.version !== undefined || ask.versionUnread !== undefined) {
     throw classA('it carries an approval line or a version');
   }
   if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {
@@ -854,7 +855,9 @@ function chiefCheckpoint(ask, record) {
   const decisions = questions.map((q) => {
     const entry = record.answers[[CODEX_QUESTION, ANTIGRAVITY_QUESTION].includes(ask.toolName) ? q.id : q.question];
     if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
-    if (q.header === 'Testing gaps' && entry.choices[0] !== GAPS_LABEL) throw classA('Chief can only accept the disclosed testing gaps');
+    if (['Testing gaps', 'Deferral'].includes(q.header) && entry.choices[0] !== q.options[0].label) {
+      throw classA('Chief may pick only the approving choice');
+    }
     const options = q.options.map(({ label, description }) => ({ label, ...(description !== undefined && { description }) }));
     return { header: q.header, options, choice: entry.choices[0] };
   });
@@ -1051,7 +1054,7 @@ function requireLatestQuestion(stores, ask) {
 }
 
 // Called immediately before the single status write. Keep all Git, process and network reads outside this lock.
-export function requireChiefDelivery({ terminal, askId, window, root, worktree, card, shown, registered }) {
+export function requireChiefDelivery({ terminal, askId, window, root, worktree, card, kind, shown, registered }) {
   const store = terminalStore(process.env, terminal);
   if (!store) throw new Error('the question store is unavailable');
   const folder = join(store, askId);
@@ -1063,8 +1066,8 @@ export function requireChiefDelivery({ terminal, askId, window, root, worktree, 
     }
     const ask = readAsk(store, askId, readCodexFile);
     if (!ask || !Number.isSafeInteger(ask.pid) || ask.pid <= 0 || ask.terminal !== terminal || ask.repository !== root || ask.worktree !== worktree || ask.card !== String(card)
-        || !wellFormed(ask.questions) || ask.questions[0].header !== 'Testing gaps' || ask.questions[0].question !== shown) {
-      throw new Error('the delivered question is not this job’s testing-gaps question');
+        || !wellFormed(ask.questions) || ask.questions[0].header !== (kind === 'deferral' ? 'Deferral' : 'Testing gaps') || ask.questions[0].question !== shown) {
+      throw new Error('the delivered question does not match this job’s approval request');
     }
     const bytes = readCodexFile(join(folder, 'answer.json'), ANSWER_MAX);
     const record = answerRecord(ask, bytes);
@@ -1075,7 +1078,7 @@ export function requireChiefDelivery({ terminal, askId, window, root, worktree, 
     const end = JSON.parse(readCodexFile(join(folder, 'end.json'), ASK_MAX));
     if (!Number.isSafeInteger(take?.takenAt) || !isDeepStrictEqual(take, { takenAt: take.takenAt })
         || proof.line.at < Math.max(ask.askedAt, proof.window.openedAt) || take.takenAt < proof.line.at || !isDeepStrictEqual(end, DELIVERED)) {
-      throw new Error('the testing-gaps answer has no matching Claude delivery receipt');
+      throw new Error('the approval answer has no matching Claude delivery receipt');
     }
     requireLatestQuestion(dirname(store), ask);
     const now = Date.now();
@@ -1143,14 +1146,14 @@ async function endAsk(input, context) {
     const reason = coordinator ? "answered in the Coordinator's tab" : "answered in the job's tab";
     const sent = sentByPanel(ask, folder, toolInput, answers);
     writeAtomic(join(folder, 'end.json'), `${JSON.stringify(sent ? DELIVERED : { reason })}\n`);
-    if (sent && sent.record.by === 'chief' && ask.questions[0].header === 'Testing gaps') {
-      return awaitSettlement(folder, { window: sent.record.window, askId: ask.id, answer: sha256(sent.bytes), approved: true }, context);
+    if (sent && sent.record.by === 'chief' && ['Testing gaps', 'Deferral'].includes(ask.questions[0].header)) {
+      return awaitSettlement(folder, ask.questions[0].header, { window: sent.record.window, askId: ask.id, answer: sha256(sent.bytes), approved: true }, context);
     }
   }
 }
 
 // Delivery alone cannot approve a merge. Only the external writer can confirm the exact status by readback.
-async function awaitSettlement(folder, expected, { now, sleep }) {
+async function awaitSettlement(folder, header, expected, { now, sleep }) {
   const path = join(folder, 'settlement.json');
   const deadline = now() + 30_000;
   while (now() < deadline) {
@@ -1165,8 +1168,9 @@ async function awaitSettlement(folder, expected, { now, sleep }) {
     const remaining = deadline - now();
     if (remaining > 0) await sleep(Math.min(remaining, LOOK_MS));
   }
+  const retry = header === 'Deferral' ? 'Owner defer' : 'Owner gaps';
   return { hookSpecificOutput: { hookEventName: 'PostToolUse',
-    additionalContext: 'Chief approval was not confirmed. Recheck the normal approval verdict. If testing gaps still hold, ask the owner again with the header "Owner gaps" and keep all other question fields unchanged.' } };
+    additionalContext: `Chief approval was not confirmed. Recheck the normal approval verdict. If approval is still needed, ask the owner again with the header "${retry}" and keep all other question fields unchanged.` } };
 }
 
 // The answer the hook took, only if Claude received precisely its decision.

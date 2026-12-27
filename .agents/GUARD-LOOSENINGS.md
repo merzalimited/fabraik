@@ -105,3 +105,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L78](guard-loosenings/chief.md#l78) | `chief` | Chief answers one fixed Repair-stop trim per job | #636 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
 | [L79](guard-loosenings/cleanup.md#l79) | `cleanup` | Job startup records the checkout witness | #514 | workflow-contract.test.mjs |
 | [L80](guard-loosenings/chief.md#l80) | `chief` | Chief accepts eligible Claude Code testing gaps at the exact head | #490 | herdr-queue-chief.test.mjs, owner-queue.test.mjs, merge-evidence.test.mjs, unsafe-git.test.mjs, owner-menu.test.mjs |
+| [L81](guard-loosenings/chief.md#l81) | `chief` | Chief approves tracked Claude Code deferrals at the exact head | #701 | herdr-queue-chief.test.mjs, owner-queue.test.mjs, merge-evidence.test.mjs, owner-menu.test.mjs |
