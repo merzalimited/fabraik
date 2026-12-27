@@ -2458,9 +2458,9 @@ async function proof({ home, key, head, identity }) {
 // and words for older failed answers, and an older ask whose answer went through today, without its words. An answered ask carries
 // `handledAt`, when its `end.json` was written, in epoch milliseconds. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
 // while the verified generation reports working in their own app and their hook and deadline are active, with native IDs
-// for each question. Coordinator questions have no card. Only Claude delivery and marker questions attach a decision version. A
-// Claude handoff uses the hook's delivery receipt. A held question distinguishes the answer file from the hook's
-// successful output write, `sent-to-<app>` in `end.json`.
+// for each question. Coordinator questions have no card. Claude delivery questions and Claude or Codex job marker
+// questions attach a decision version. A Claude handoff uses the hook's delivery receipt. A held question distinguishes
+// the answer file from the hook's successful output write, `sent-to-<app>` in `end.json`.
 // A corrupt, oversized or mismatched record gives a problem line without answer controls.
 // `answer-menu` writes the one `answer.json` of the named ask by create-if-absent. Nothing here sends input to a terminal.
 // `waiting-menu`'s refusal ends with a clause saying the relay allows typing into the job exactly where the terminal's ask
@@ -2552,8 +2552,6 @@ function checkHeldMenuAsk(ask) {
   const name = heldName(ask);
   const codex = heldApp(ask) === 'codex';
   const job = ask.role === 'job';
-  menuOnlyKeys(ask, ['format', 'id', 'terminal', 'pid', 'worktree', 'kind', 'toolName', 'questions', 'repository', 'askedAt',
-    'role', 'terminalPid', 'terminalCreatedMs', 'deadline', ...(job ? ['card'] : [])], `the ${name} ask`);
   if ((job && (!isString(ask.card) || !/^[1-9]\d*$/.test(ask.card))) || !isCanonicalMenuPath(ask.repository)
       || !isCanonicalMenuPath(ask.worktree) || (!job && ask.worktree !== ask.repository)) {
     throw new Error(`the ${name} ask holds no verified checkout or job card`);
@@ -2580,6 +2578,17 @@ function checkHeldMenuAsk(ask) {
   }
   const fields = questions.flatMap((q) => [q.id, q.question, q.header, ...q.options.flatMap((option) => [option.label, option.description ?? ''])]);
   if (fields.some((value) => redact(value) !== value)) throw new Error(MENU_CREDENTIAL);
+  const marker = job && questions.some((q) => q.options.some((option) => option.label === MARKER_REMOVED));
+  menuOnlyKeys(ask, ['format', 'id', 'terminal', 'pid', 'worktree', 'kind', 'toolName', 'questions', 'repository', 'askedAt',
+    'role', 'terminalPid', 'terminalCreatedMs', 'deadline', ...(job ? ['card', 'productRepository'] : []),
+    ...(marker ? ['version', 'versionUnread'] : [])], `the ${name} ask`);
+  if (ask.productRepository !== undefined) {
+    const project = isCanonicalMenuPath(ask.productRepository) && basename(ask.productRepository);
+    if (!project || ask.productRepository !== join(ask.repository, 'projects', project)
+        || ask.worktree !== join(ask.repository, 'worktrees', project, `job-${ask.card}`)) {
+      throw new Error('the Codex product repository does not match the Home and job worktree');
+    }
+  }
 }
 
 // The ask record in `folder`, which must be ask `id` of `terminal`, or throws why it is not one.
@@ -2872,7 +2881,9 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
     problems.push(`Waiting menu ${ask.terminal}/${ask.id}: a file of the ask cannot be used: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`);
     return undefined;
   }
-  const where = isString(ask.repository) ? { repository: ask.repository }
+  // Match reviews and wake the product's job while the stored ask keeps the launch root for capacity counting.
+  const repository = held ? ask.productRepository ?? ask.repository : ask.repository;
+  const where = isString(repository) ? { repository }
     : { repositoryUnread: redact(ask.repositoryUnread) === ask.repositoryUnread ? ask.repositoryUnread : CAUSE_WITHHELD };
   // A present unread cause decides alone: where it is not text, a version beside it is not believed.
   const version = ask.versionUnread === undefined ? ask.version : null;
