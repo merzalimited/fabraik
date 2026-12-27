@@ -2940,10 +2940,12 @@ test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps,
   const manifest = '.agents/factory-manifest.json';
   const doc = 'src/docs/guide.md';
   const fingerprint = (body, extra = {}) => JSON.stringify({ entries: [{ path: 'docs/guide.md', sha256: wakeHash(body), ...extra }] }, null, 2) + '\n';
+  const strategy = (command) => '## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n| `.agents/factory-manifest.json` | ' + command + ' |\n';
   commit(root, { [doc]: 'original', [manifest]: fingerprint('original'),
-    'docs/TESTING-STRATEGY.md': '## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n| `.agents/factory-manifest.json` | stage the changed `src/` sources, then `node scripts/lib/factory-commit.mjs` |\n' });
+    'docs/TESTING-STRATEGY.md': strategy('`node scripts/rebuild-manifest.mjs`') });
   for (const [name, files, advances] of /** @type {const} */ ([
     ['notes', { 'notes.txt': 'routine\n' }, true],
+    ['missing rebuild command', { [doc]: 'updated', [manifest]: fingerprint('updated'), 'docs/TESTING-STRATEGY.md': strategy('') }, false],
     ['hash only', { [doc]: 'updated', [manifest]: fingerprint('updated') }, true],
     ['guard', { 'src/scripts/gates/pre-push-main': 'guard\n' }, false],
     ['structure', { [doc]: 'structural', [manifest]: fingerprint('structural', { region: 'shared' }) }, false],
