@@ -1889,11 +1889,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "058439c37fc91aeb03beefa45092505538a7a3b322b4f4bdc55efa57b66764af"
+      "sha256": "63bf1e15a4f0d20f7e91598986818d7c76b2cf00342336e7f9c14ea0ab33f6ad"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "e6263cd6f862fff6b4b1b6f470f280c6fd18d6eddd44cf3a958bd41afe47e487"
+      "sha256": "f016f617f3dea6d21a8904e7947e10f22aeb690f67ccc1eea0efccdd6acd5198"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

@@ -1182,7 +1182,7 @@ function checkChiefChange({ git, head, baseline, repository, exec }) {
   const manifestAt = (commit) => parseManifest(git(['cat-file', 'blob', `${commit}:${MANIFEST_PATH}`]), MANIFEST_PATH);
   if (touchesGuard({ base: baseline, head, entries }, manifestAt) || entries.some(({ path }) => {
     const folded = normalPath(path);
-    return folded === '.agents/guard-loosenings.md' || folded?.startsWith('.agents/guard-loosenings/');
+    return folded !== null && /^\.agents\/guard-loosenings(?:\.md$|\/)/.test(folded);
   })) throw new Error('a guard, threat model or guard-loosening ledger change needs the owner');
   const settings = settingsVerdict({ git, head, baseline, repository, judge: settingsChangeTiers });
   if (settings.change === 'held' && readSettingsApproval(head, { exec, repository }) !== settings.policy) {

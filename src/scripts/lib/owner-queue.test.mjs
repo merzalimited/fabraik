@@ -3780,8 +3780,8 @@ test('490 ANTI-REGRESSION: Chief writer eligibility', (t) => {
   commit(worktree, file, manifest([]));
   commit(repository, file, manifest([]));
   const common = realGit(repository, 'rev-parse', 'HEAD');
-  for (const path of ['src/.claude/hooks/check.mjs', 'docs/THREAT-MODEL.md', '.agents/GUARD-LOOSENINGS.md',
-    '.agents/guard-loosenings/chief.md', file]) {
+  for (const path of ['src/.claude/hooks/check.mjs', 'docs/THREAT-MODEL.md', '.agents/Guard-Loosenings.md',
+    '.agents/guard-loosenings/fixture.md', file]) {
     commit(repository, path, path === file ? manifest(['scripts/gates/check']) : 'guard\n');
     realGit(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     refuses({}, path);
