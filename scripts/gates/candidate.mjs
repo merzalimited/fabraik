@@ -1,12 +1,13 @@
 // candidate.mjs here | run <name> [arguments]: lay the installed layout from src/ over this checkout (GitHub Actions only), or run `tree:<name>` in a temporary composed copy of it.
-// Exits with the command's own status; 1 when a clone or install fails, 2 for a usage error, a refused composition, an invalid FABRAIK_TEST_CONCURRENCY or a test command that is not the shape candidate can set workers on, 128 plus the signal number when interrupted.
-// Recurring cost: every `run` pays for one local clone, one copy of the worktree and one npm install, two for a site command.
+// Exits with the command's own status; 1 when a clone or install fails, 2 for a usage error, a refused composition, an invalid test selection, worker count or test command, 128 plus the signal number when interrupted.
+// Recurring cost: each successful `run` pays for one local clone, one copy of the worktree and one npm install, two for a site command.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { availableParallelism, constants, tmpdir } from 'node:os';
-import { delimiter, dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, matchesGlob, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import { gitEnvironment, longRealpath, readManifest, REGION_END, REGION_START, regionText, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { checkContained, kindOf } from '../../src/scripts/lib/runtimes.mjs';
 import { sourcePath } from '../lib/factory-commit.mjs';
@@ -20,6 +21,13 @@ const SITE_COMMANDS = new Set(['docs:build', 'docs:preview', 'lint:site']);
 /** @type {Map<string, 'standalone' | 'installed'>} */
 const TEST_SUITES = new Map([['test:scripts', 'standalone'], ['test:installed', 'installed']]);
 const TEST_COMMAND = /^node --test --test-concurrency=2 "([^"]+)"$/;
+// These Node test options can take the next argument as their value instead of a file.
+const TEST_VALUES = Object.fromEntries([
+  'test-name-pattern', 'test-skip-pattern', 'test-reporter', 'test-reporter-destination', 'test-concurrency',
+  'test-timeout', 'test-shard', 'test-global-setup', 'test-rerun-failures', 'test-random-seed', 'test-isolation',
+  'experimental-test-isolation', 'experimental-test-tag-filter', 'test-coverage-branches', 'test-coverage-functions',
+  'test-coverage-lines', 'test-coverage-include', 'test-coverage-exclude',
+].map((name) => [name, /** @type {const} */ ({ type: 'string' })]));
 const WINDOWS = process.platform === 'win32';
 const KILL_AFTER_MS = 5000;
 
@@ -118,7 +126,22 @@ function commandEnvironment() {
 
 const signalStatus = (signal) => 128 + constants.signals[signal];
 
-// The node arguments that run a test suite with the worker count this machine allows, or undefined for any other check.
+function selectedTest(tree, pattern, operand) {
+  const path = operand.split(sep).join('/').replace(/^\.\//, '');
+  // Node expands file arguments as globs and can silently drop a missing file from a mixed selection.
+  let cause;
+  try {
+    if (!isAbsolute(path) && !path.split('/').includes('..') && !/[\\*?[\]{}]|[!+@]\(/.test(path) && matchesGlob(path, pattern)) {
+      checkContained(tree, path);
+      if (lstatSync(join(tree, path)).isFile()) return path;
+    }
+  } catch (error) {
+    cause = error;
+  }
+  throw new Refusal(`${operand}: expected a literal regular file in the composed suite ${pattern} without symlinks`, { cause });
+}
+
+// Check workers and the package command before copying. Selected files may exist only after composition.
 function testCommand(name, committed, args) {
   const kind = TEST_SUITES.get(name);
   if (kind === undefined) return undefined;
@@ -133,11 +156,21 @@ function testCommand(name, committed, args) {
   if (pattern === undefined) throw new Refusal(`tree:${name} must read node --test --test-concurrency=2 "<pattern>" for candidate to set its test workers`);
   const override = process.env.FABRAIK_TEST_CONCURRENCY;
   console.error(`candidate: tree:${name} runs up to ${workers} test files at once (${override === undefined ? `${processors} logical processors` : `FABRAIK_TEST_CONCURRENCY=${override}`})`);
-  return ['--test', `--test-concurrency=${workers}`, pattern, ...args];
+  const { tokens, positionals } = parseArgs({ args, options: TEST_VALUES, strict: false, tokens: true });
+  const flags = [];
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue;
+    if (Object.hasOwn(TEST_VALUES, token.name) && token.value === undefined) throw new Refusal(`${token.rawName} needs a value`);
+    if (token.name !== 'test-concurrency') flags.push(token.value === undefined ? token.rawName : `${token.rawName}=${token.value}`);
+  }
+  return (tree) => {
+    const files = positionals.length ? positionals.map((path) => selectedTest(tree, pattern, path)) : [pattern];
+    return ['--test', ...flags, `--test-concurrency=${workers}`, ...files];
+  };
 }
 
 async function runCheck(name, committed, args) {
-  const testArgs = testCommand(name, committed, args);
+  const suite = testCommand(name, committed, args);
   let interruptedBy;
   let endCommand = (/** @type {NodeJS.Signals} */ _signal) => {};
   for (const signal of /** @type {NodeJS.Signals[]} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
@@ -188,6 +221,7 @@ async function runCheck(name, committed, args) {
     const tree = join(folder, 'tree');
     cloneWorktree(tree);
     compose(tree);
+    const testArgs = suite?.(tree);
     const options = { cwd: tree, env: commandEnvironment() };
     for (const install of [INSTALL, ...(SITE_COMMANDS.has(name) ? [[...INSTALL, '--prefix', 'docs-site']] : [])]) {
       const status = await npm(install, options);

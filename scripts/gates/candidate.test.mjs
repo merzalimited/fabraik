@@ -5,8 +5,8 @@
 // The oracles are the manifest's fingerprints and modes and the path lists written by hand below. Nothing here imports
 // the composer or a module it uses, so a wrong mapping there cannot agree with itself here.
 //
-// Price tag: one shared local clone of this repository, fourteen small repositories, and seven runs of npm's install
-// and script commands with no dependency and no network.
+// Price tag: one shared local clone of this repository and small fixture repositories, with up to seven candidate
+// runs for file selection and seven for the other checks that install with npm. No dependencies or network.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -522,6 +522,79 @@ test('candidate: a test suite runs the worker count FABRAIK_TEST_CONCURRENCY nam
   assert.equal(mostAtOnce().length, files, `every check file ran: ${said(installed)}`);
   assert.equal(Math.max(...mostAtOnce()), workers, `${workers} files ran at once: ${said(installed)}`);
   assert.ok(installed.stderr.includes(`candidate: tree:test:installed runs up to ${workers} test files at once (FABRAIK_TEST_CONCURRENCY=${2 * workers})`), said(installed));
+});
+
+// Mark module loads separately from test bodies so a name filter cannot hide an extra file.
+function suiteRepository(t) {
+  const probe = `import { writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { test } from 'node:test';
+const mark = (suffix) => writeFileSync(join(process.env.CANDIDATE_MARKS, basename(import.meta.filename, '.test.mjs') + suffix), '');
+mark('');
+test('match', () => mark('-match'));
+test('other', () => mark('-other'));
+`;
+  const world = smallRepository(t, [{ path: 'scripts/lib/composed.test.mjs', text: probe }], {
+    ...packageFiles({
+      'tree:test:scripts': 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"',
+      'tree:test:installed': 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"',
+    }),
+    'scripts/lib/first.test.mjs': probe,
+    'scripts/lib/second.test.mjs': probe,
+    'scripts/integration/install.test.mjs': probe,
+    'scripts/integration/update.test.mjs': probe,
+  });
+  const run = (suite, ...args) => {
+    const marks = mkdtempSync(join(world.base, 'marks-'));
+    const result = world.candidate(['run', suite, ...args], { ...OUTSIDE_TEST_RUN, CANDIDATE_MARKS: marks, FABRAIK_TEST_CONCURRENCY: '8' });
+    return { ...result, marks: readdirSync(marks).sort() };
+  };
+  return { repo: world.repo, run };
+}
+
+// new behaviour
+test('candidate: explicit files replace the suite glob and flags alone keep every file', (t) => {
+  const { run } = suiteRepository(t);
+  const scripts = run('test:scripts', 'scripts/lib/first.test.mjs', 'scripts/lib/composed.test.mjs');
+  assert.equal(scripts.status, 0, said(scripts));
+  assert.deepEqual(scripts.marks, ['composed', 'composed-match', 'composed-other', 'first', 'first-match', 'first-other'],
+    `selected first and composed, observed ${scripts.marks.join(', ')}`);
+  assert.ok(scripts.stderr.includes('runs up to 8 test files at once (FABRAIK_TEST_CONCURRENCY=8)'), said(scripts));
+
+  const filter = ['--test-name-pattern', '^match$'];
+  const installed = run('test:installed', ...filter, 'scripts/integration/install.test.mjs');
+  assert.equal(installed.status, 0, said(installed));
+  assert.deepEqual(installed.marks, ['install', 'install-match']);
+  assert.ok(installed.stderr.includes('runs up to 4 test files at once (FABRAIK_TEST_CONCURRENCY=8)'), said(installed));
+
+  const all = run('test:scripts', ...filter);
+  assert.equal(all.status, 0, said(all));
+  assert.deepEqual(all.marks, ['composed', 'composed-match', 'first', 'first-match', 'second', 'second-match']);
+});
+
+// new behaviour
+test('candidate: explicit files cannot leave the selected composed suite', (t) => {
+  const { repo, run } = suiteRepository(t);
+  const refuse = (path) => {
+    const result = run('test:scripts', 'scripts/lib/first.test.mjs', path);
+    assert.equal(result.status, 2, `expected refusal of ${path}, observed ${result.marks.join(', ')}: ${said(result)}`);
+    assert.ok(result.stderr.includes(path), said(result));
+    assert.deepEqual(result.marks, [], `no file may run before refusing ${path}`);
+  };
+  refuse('scripts/integration/install.test.mjs');
+  refuse('scripts/lib/../integration/install.test.mjs');
+  // The original checkout holds a runnable test outside the temporary composed copy.
+  const outside = join(repo, 'scripts/lib/second.test.mjs');
+  refuse(outside);
+  const link = 'scripts/lib/escape.test.mjs';
+  try {
+    symlinkSync(outside, join(repo, link), 'file');
+  } catch (error) {
+    if (!WINDOWS || /** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error;
+    t.diagnostic('escaping link untested because this Windows account may not create symlinks (EPERM)');
+    return;
+  }
+  refuse(link);
 });
 
 // new behaviour
