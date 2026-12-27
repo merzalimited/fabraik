@@ -76,7 +76,8 @@ item 4a says.
   delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the
   enrolled github.com repository, and a resumed session keeps the repository its record names. A project whose pinned
   workflow version predates this binding starts no Home job until it is updated.
-- **Reads of every project.** Retain [one monitor](coordinator-runtime.md#automatic-reconciliation) at the Home
+- **Reads of every project.** For automatic checks, retain
+  [one monitor](coordinator-runtime.md#automatic-reconciliation) at the Home
   root for all scopes. It uses verified Home code for each automatic project round. Read and acknowledge
   [batches](coordinator-runtime.md#judgment-batches) at that root without `--project`. Resolve the full
   [space identity](#job-watch-scopes) for each entry before acting, even when two projects share a card number.

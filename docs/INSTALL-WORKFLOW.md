@@ -244,7 +244,8 @@ After the first dependency install, use `npm ci` for later installs from the com
 ### Running the Herdr Coordinator
 
 With Herdr enabled, open the Coordinator as [the Coordinator guide](../src/.agents/skills/resume/references/herdr-lead.md#coordinator)
-describes. Its runtime checks on each startup that the monitor survives the first turn. Until it prints
+describes. Before automatic checks begin, the runtime verifies that the monitor
+survives the first turn. Until it prints
 `reconciliation-ready`, or if monitoring fails, the Coordinator handles wakes and checks manually.
 [Startup and recovery](../src/.agents/skills/resume/references/coordinator-runtime.md#automatic-reconciliation)
 covers the retained command and the fallback.

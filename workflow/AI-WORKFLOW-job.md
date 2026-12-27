@@ -282,7 +282,8 @@ project's own space still runs a Coordinator, and it refuses a Codex job for an 
 [The Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-home.md)
 holds the rules.
 
-The Coordinator checks that its monitor survives the first turn on each startup. Once active, it can retire
+Before automatic checks begin, the Coordinator verifies that the monitor survives
+the first turn. Once active, it can retire
 verified merged jobs, advance eligible root checkouts and start work without waking the AI Coordinator.
 The monitor reacts to local Ready signals and job activity. A move on GitHub's board page appears at the
 next scan. Each project's `job notes` tab shows new or changed reasons cards remain unstarted.
