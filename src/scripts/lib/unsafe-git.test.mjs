@@ -2869,9 +2869,9 @@ function testingGapsMerge(t) {
   const plain = `\n${REVIEW_LINE}\n`;
   const body = edit(edit(CLEAR, 'Failed: none', D[0]), 'Untested: none', D[1]);
   assert.ok(body.endsWith(`## Review\n${plain}`), 'the disclosing write-up ends with its Review section');
-  const acceptedOver = (lines) => ({ [HEAD_COMMIT]: JSON.stringify({ sha: HEAD_COMMIT, total_count: 1, statuses: [
+  const acceptedOver = (lines, actor = 'Owner') => ({ [HEAD_COMMIT]: JSON.stringify({ sha: HEAD_COMMIT, total_count: 1, statuses: [
     { context: 'fabraik/owner-deferral', state: 'success', target_url: 'https://github.com/acme/widgets/pull/12',
-      description: `Owner accepted disclosed testing gaps at review ${createHash('sha256').update(lines.join('\n')).digest('hex')}` },
+      description: `${actor} accepted disclosed testing gaps at review ${createHash('sha256').update(lines.join('\n')).digest('hex')}` },
   ] }) });
   const verdict = (reason) => (reason === '' ? 'admitted' : reason === DISCLOSED ? 'disclosed' : reason);
   const judge = (rows) => {
@@ -2889,6 +2889,26 @@ function testingGapsMerge(t) {
   };
   return { D, plain, body, acceptedOver, judge };
 }
+
+// new behaviour: #490. The comment leaves the approved lines and Review suffix byte-identical.
+test('490 ANTI-REGRESSION: Chief exact merge only', (t) => {
+  const { D, plain, body, acceptedOver, judge } = testingGapsMerge(t);
+  const clear = edit(body, D[0], 'Failed: none');
+  const review = `## Review\n${plain}`;
+  const approved = acceptedOver([D[1], review], 'Chief');
+  const skipped = edit(clear, D[1], `${D[1]}\n<!-- Greptile review: skipped by owner -->`);
+  judge([['exact approval', clear, clear, approved, 'admitted']]);
+  judge([
+    ['saved skip only', skipped, clear, approved, 'disclosed'],
+    ['published skip only', clear, skipped, approved, 'disclosed'],
+    ['changed published gap', clear, edit(clear, D[1], 'Untested: macOS'), approved, 'disclosed'],
+    ['matching Failed disclosure', body, body, acceptedOver([...D, review], 'Chief'), 'disclosed'],
+    ['owner may still accept both', body, body, acceptedOver([...D, review]), 'admitted'],
+    ['another head', clear, clear, { [ANSWERED_COMMIT]: approved[HEAD_COMMIT].replace(HEAD_COMMIT, ANSWERED_COMMIT) }, 'disclosed'],
+    ['another pull', clear, clear, { [HEAD_COMMIT]: approved[HEAD_COMMIT].replace('/pull/12', '/pull/13') }, 'disclosed'],
+    ['another digest', clear, clear, acceptedOver(['Untested: macOS', review], 'Chief'), 'disclosed'],
+  ]);
+});
 
 // new behaviour: card #522, the label-line rule. A saved write-up carrying an unclosed HTML comment takes no approval of
 // testing gaps and a published body carrying one is refused for its receipt; bodies naming the Greptile owner skip in a

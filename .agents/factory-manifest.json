@@ -1477,7 +1477,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
-      "sha256": "6a3f61cfdd2fd19fecdf42ef7d0ddfcabf73bd3d0489d8616ef795433a33743b"
+      "sha256": "e06a77fbe52f71818b098f77c41e0aa8554848b01b7c01f263f2239d3b0dafa7"
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
@@ -1521,7 +1521,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "e732a8d4b9524aac0dc1408b549519e788012c3436db5f5e55c952201c85f3b0"
+      "sha256": "f4230d65703124a867470b363876092bb1eeaba58cd3aba5d2a968ebc0dcbafb"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1885,7 +1885,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "8b06bc303bbceac512cc5c4a2745a601e8b63c08a6e07c481e21f7091d1907a5"
+      "sha256": "9d016f05e9e51c92770867b937bc36955a5f8723d66d7f217a1361684b4f49d6"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
@@ -1893,7 +1893,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "307535c0f01a6f52fb5d138a99ef0d427527d08e02f74b1124007458529c4038"
+      "sha256": "e6263cd6f862fff6b4b1b6f470f280c6fd18d6eddd44cf3a958bd41afe47e487"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -2033,7 +2033,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "67bd80da28d0eafc1d9e0d19b0d3a5da5578ebbb79c30262aa1e13ae1a3057ae"
+      "sha256": "4cbdac3cd56ec5891694f9ae0e953f8f34f2c579f503a1651ab8228162777ca4"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

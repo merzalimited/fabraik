@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import childProcess, { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
-import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible, approvalReadiness } from './merge-evidence.mjs';
+import { EVERY_CARD_WAITS, SETTINGS_READ_TIMEOUT_MS, WAIT_REASONS, defaultRunner, assessReviewBody, hasPublishedReceipt, waitReasons, reviewHolds, withHolds, readCoordinator, readFetchedSettings, settingsOwed, readWaitLevel, reviewFingerprint, testingGapsEligible, approvalReadiness, unverifiedApproval } from './merge-evidence.mjs';
 import * as homeProject from './home-project.mjs';
 import { settingsChangeTiers } from './runtimes.mjs';
 
@@ -1215,9 +1215,51 @@ test("ANTI-REGRESSION: an owner's approval of a zero-deferred review clears its 
   assert.deepEqual(actual, expected);
 });
 
+const GAPS_UNTESTED = 'Untested: Windows smoke, follow-up #9';
+
+// new behaviour: #490 permits only Untested disclosures, on this pull and head. A hidden skip changes
+// eligibility without changing the digest, so a published-only failure cannot pass on a fingerprint check.
+test('490 ANTI-REGRESSION: Chief exact review only', (t) => {
+  const { head, held } = deferralFixture(t);
+  const body = edit(CLEAR, 'Untested: none', GAPS_UNTESTED);
+  const section = REVIEW_OF(`\n${REVIEW}\n`);
+  const digest = fingerprint(`${GAPS_UNTESTED}\n${section}`);
+  const description = (hash) => `Chief accepted disclosed testing gaps at review ${hash}`;
+  const approved = approvalAt(CARRY_URL, description(digest));
+  const atHead = (status) => ({ [head]: statusReply(head, [status]) });
+  const judged = (saved, published, status = approved) => held(saved, atHead(status), {}, undefined, published);
+  assert.deepEqual(judged(body, body), [], 'exact Chief approval lifts the testing-gap hold');
+  assert.deepEqual(held(body, atHead(approved)), [], 'ordinary assessment looks up the same pull');
+  assert.deepEqual(judged(body, body, { ...approved, target_url: CARRY_URL.replace('/12', '/13') }), ['check']);
+  assert.deepEqual(judged(body, body, approvalAt(CARRY_URL, description('f'.repeat(64)))), ['check']);
+  assert.throws(() => judged(body, body, approvalAt(CARRY_URL, description(digest).replace('Chief', 'Job'))), /malformed/);
+  const failed = 'Failed: lint failed on the first run';
+  const both = edit(body, 'Failed: none', failed);
+  const covering = approvalAt(CARRY_URL, description(fingerprint(`${failed}\n${GAPS_UNTESTED}\n${section}`)));
+  assert.deepEqual(judged(both, both, covering), ['check']);
+  assert.deepEqual(judged(both, both, { ...covering, description: covering.description.replace('Chief', 'Owner') }), []);
+  const skipped = edit(body, GAPS_UNTESTED, `${GAPS_UNTESTED}\n<!-- Greptile review: skipped by owner -->`);
+  assert.deepEqual(judged(skipped, body), ['check']);
+  assert.deepEqual(judged(body, skipped), ['check']);
+
+  const world = carryWorld(t);
+  const carry = (verdict, statuses) => carryJudge(world, { head: 'R1', main: 'M1', statuses, requests: [], verdict,
+    graphql: carryReply([carryNode({ head: world.sha.R1, events: [forced(world.sha.A)] })]) });
+  const rebased = edit(body, GAPS_UNTESTED, `${GAPS_UNTESTED}\nReviewed commit: ${world.sha.R1}\nReview carried from: ${world.sha.A}`);
+  assert.deepEqual(carry({ saved: rebased, options: {} }, { A: [approved] }), ['check'], 'no carry over an identical rebase');
+  const malformed = approvalAt(CARRY_URL, description('bad'));
+  assert.deepEqual(carry(carryVerdicts(world, 'R1', 'A').ordinary, { A: [approvalAt()], R1: [malformed] }), [], 'a valid owner deferral still carries');
+  const report = (status) => unverifiedApproval({ number: 12, url: CARRY_URL, headRefOid: head, mergedAt: '2026-06-02T10:00:00Z' },
+    { count: 0n, fingerprint: digest }, { repository: DEFERRAL_REPOSITORY, exec: (args) => {
+      assert.deepEqual(args, ['api', `repos/example/project/commits/${head}/statuses?per_page=100`]);
+      return JSON.stringify([{ ...status, created_at: '2026-06-02T09:00:00Z' }]);
+    } });
+  assert.match(report(approved)?.cause ?? '', /records an approval/);
+  assert.match(report(malformed)?.cause ?? '', /malformed|unreadable|cannot be read/);
+});
+
 // The testing-gaps write-up of the two tests below: CLEAR disclosing a Failed line and GAPS_UNTESTED, its review line
 // `review` followed by `later`; and the code-tier one with `line` on an Evidence line of its own after its Untested line.
-const GAPS_UNTESTED = 'Untested: Windows smoke, follow-up #9';
 const gapsWriteUp = (review, later) => edit(edit(edit(CLEAR, 'Failed: none', 'Failed: lint flake, passed on rerun'), 'Untested: none', GAPS_UNTESTED),
   REVIEW, `${review}${later}`);
 const inGapsEvidence = (line) => edit(gapsWriteUp(REVIEW, ''), GAPS_UNTESTED, `${GAPS_UNTESTED}\n${line}`);
