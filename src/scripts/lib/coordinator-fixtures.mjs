@@ -11,6 +11,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
+import * as boardConfig from './board-config.mjs';
 import { BOARD_OWNER, BOARD_REPOSITORY } from './board-config.mjs';
 import { boardReadExec, boardRequestKind, issuesPage, leanBoardPage, leanNode, onePageAtATime } from './board-fixtures.mjs';
 import * as coordinator from './coordinator.mjs';
@@ -406,7 +407,7 @@ lines.on('line', (line) => {
   Object.assign(details, Object.fromEntries(tracker.nodes.map(({ content }) => [content.number, cardDetail(content.number, tracker.comments[content.number] ?? [])])));
   const replies = { board: leanBoardPage(tracker.nodes), boards, issueStates, issues: issuesPage([]), details, drafts: tracker.drafts,
     emptyMergedHead: tracker.emptyMergedHead };
-  fake('gh', `const replies = ${JSON.stringify(replies)};
+  const trackerAnswer = `const replies = ${JSON.stringify(replies)};
 const query = args.find((arg) => arg.startsWith('query=')) ?? '';
 const say = (value) => process.stdout.write(JSON.stringify(value));
 if (args[0] === 'api' && args[1] === 'rate_limit') say({ resources: { graphql: { limit: 5000, remaining: 4999, reset: 1 }, core: ${JSON.stringify(ownerQuota ? { limit: 5000, remaining: 0, reset: RESET_SECONDS } : { limit: 5000, remaining: 4999, reset: 1 })} } });
@@ -431,14 +432,15 @@ else if (args[0] === 'issue' && args[1] === 'view' && replies.issueStates[args[2
 else if (query.includes('fragment CardDetails')) say({ data: { repository: Object.fromEntries([...query.matchAll(/\\bi(\\d+): issue\\(number:/g)].map(([, n]) => ['i' + n, replies.details[n] ?? null])) } });
 else if (/\\bissues\\(/.test(query)) say(replies.issues);
 else if (/\\bprojectV2\\(number:/.test(query) && /\\bitems\\(first:/.test(query) && !args.some((arg) => arg.startsWith('endCursor='))) say(replies.boards[/\\blogin:"([^"]+)"/.exec(query)?.[1]] ?? replies.board);
-else { process.stderr.write('fake gh: unexpected ' + args.join(' ')); process.exit(1); }`);
+else { process.stderr.write('fake gh: unexpected ' + args.join(' ')); process.exit(1); }`;
+  fake('gh', trackerAnswer);
   const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
   const run = (args, env = {}, cwd = root, command = COMMAND, timeout = 20_000) => spawnSync(process.execPath, [command, ...args], { cwd, encoding: 'utf8', timeout,
     // The temporary folder variables pass through so the command writes inside the run's own folder.
     env: { PATH: privateCommands ? bin : `${bin}:/usr/bin:/bin`, HOME: dirname(root), TMPDIR: process.env.TMPDIR, TMP: process.env.TMP, TEMP: process.env.TEMP,
       BOARD_TOOLKIT_GH: JSON.stringify([join(bin, 'gh')]), ...(privateCommands ? gitEnv : {}), ...env,
       FABRAIK_TEST_FOLLOW_MAIN_GIT: useRealGit || args[0] === 'follow-main' ? '1' : undefined } });
-  return { root, main, calls, run, fake, git, realGit };
+  return { root, main, calls, run, fake, git, realGit, trackerAnswer };
 }
 
 export const DELIVERY_REPO = 'example/one';
@@ -969,6 +971,26 @@ export const WAKE_RECEIPT = '- 2026-12-03T10:13:43.514Z | job-cards | `["node","
 export const WAKE_REPORT = 'The fixture job delivered and verified its change.';
 export const WAKE_PARENT = 't99';
 export const wakeHash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
+// The retained monitor, supervised watcher and command use the same private file across process boundaries.
+export function reconciliationFile(root, state, { address = 't9', space = 'spproject1', runtime = 'claude',
+  created_ms = 1795089982000, heartbeat = Date.now(), commandId = SESSION } = {}) {
+  const dir = join(state, 'fabraik-lead');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `reconcile-${wakeHash(root)}.json`);
+  const monitor = { address, created_ms, space, runtime, commandId, heartbeat, active: true };
+  const initial = { version: 1, root, monitor, signals: [], pending: null, next: null, acknowledged: [], reservations: [], reports: [] };
+  /** @param {object} [record] */
+  const write = (record = initial) => writeFileSync(path, JSON.stringify(record), { mode: 0o600 });
+  return { env: { XDG_STATE_HOME: state }, monitor, path, write, read: () => JSON.parse(readFileSync(path, 'utf8')) };
+}
+
+export function setReconciliationParent(job, { address, created_ms }) {
+  job.details[address] = { ...job.details.t0, address, created_ms };
+  delete job.details.t0;
+  job.coordinatorAddresses = [address];
+  job.startOptions.parent = address;
+}
+
 export const wakeBytes = (path) => existsSync(path) ? readFileSync(path, 'utf8') : null;
 export const wakeCoordinatorTab = (id) => ({ id, name: 'Coordinator', terminals: [{ terminal: WAKE_PARENT, pane: `p-${WAKE_PARENT}` }] });
 
@@ -996,8 +1018,9 @@ export function wakeIdentity(path) {
 // names the clone, its space, tab and the workflow label's commit.
 export function wakeSweepFixture(t, { local = [5], visible = local, stop = 'finished', foreground = 'claude', cascade = false,
   enrolled = '', addressPrefix = 't', lastTab = local[0] === 9, finished = false, codexJob = false, survivor = /** @type {number | undefined} */ (undefined), merges = /** @type {number[]} */ ([]),
-  homeLaunch = false, cloneFolder = '', captured = /** @type {{ binding?: Record<string, unknown>, witness?: Record<string, unknown> } | undefined} */ (undefined) } = {}) {
-  const { root: launchRoot, realGit, git, fake, calls, run } = wireFixture(t, {
+  ready = 0, homeLaunch = false, cloneFolder = '', captured = /** @type {{ binding?: Record<string, unknown>, witness?: Record<string, unknown> } | undefined} */ (undefined) } = {}) {
+  const { root: launchRoot, realGit, git, fake, calls, run, trackerAnswer } = wireFixture(t, {
+    tracker: { nodes: ready ? [issue(ready)] : [], comments: {}, drafts: [] },
     listing: () => ({ spaces: [] }), projects: enrolled ? [enrolled] : [], enrolled: homeLaunch, privateCommands: true,
   });
   const scratch = dirname(launchRoot);
@@ -1009,7 +1032,7 @@ export function wakeSweepFixture(t, { local = [5], visible = local, stop = 'fini
   }
   // The folder each job terminal is launched in.
   const launchFolder = homeLaunch ? launchRoot : root;
-  const repository = enrolled ? `${ENROLLED_OWNER}/${enrolled}` : DELIVERY_REPO;
+  const repository = enrolled ? `${ENROLLED_OWNER}/${enrolled}` : ready ? `${BOARD_OWNER}/${BOARD_REPOSITORY}` : DELIVERY_REPO;
   const origin = `https://github.com/${repository}.git`;
   const spaceId = enrolled ? `sp-${enrolled}` : 'spproject1';
   const addressOf = (card) => `${addressPrefix}${card}`;
@@ -1056,7 +1079,7 @@ export function wakeSweepFixture(t, { local = [5], visible = local, stop = 'fini
     git(launchRoot, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   } else {
     writeCoordinatedList(root, []);
-    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText());
+    writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText(ready ? { coordinator: { runtime: 'antigravity' } } : {}));
   }
   if (survivor) {
     for (const [path, text] of [['.claude/settings.json', '{"hooks":{}}\n'], ['scripts/lib/workflow-pin.mjs', '// pin\n'], [LANE_CONTRACT, '// lane\n'],
@@ -1067,8 +1090,17 @@ export function wakeSweepFixture(t, { local = [5], visible = local, stop = 'fini
     // A project ignores its job worktrees, so the root checkout stays clean while they exist.
     writeFileSync(join(root, '.git', 'info', 'exclude'), '/.claude/worktrees/\n');
   }
+  if (ready) {
+    cpSync(SCRIPTS, join(root, 'scripts'), { recursive: true });
+    // The source-layout board config points outside SCRIPTS. Install its values with the disposable checkout.
+    writeFileSync(join(root, 'scripts/lib/board-config.mjs'), Object.entries(boardConfig)
+      .map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join(''));
+    mkdirSync(join(root, '.claude'), { recursive: true });
+    writeFileSync(join(root, '.claude/settings.json'), '{"hooks":{}}\n');
+    writeFileSync(join(root, '.git/info/exclude'), '/.claude/worktrees/\n');
+  }
   if (!homeLaunch) {
-    inRoot('add', '--', ...(survivor ? ['.'] : ['.agents']));
+    inRoot('add', '--', ...(survivor || ready ? ['.'] : ['.agents']));
     inRoot('commit', '-qm', 'fixture main settings');
   }
   if (survivor) repairWorkflowSnapshot({ cwd: root, commit: inRoot('rev-parse', 'main') });
@@ -1178,10 +1210,15 @@ export function wakeSweepFixture(t, { local = [5], visible = local, stop = 'fini
     return [address, record];
   }));
   const coordinatorTab = wakeCoordinatorTab('tb1');
+  if (ready) {
+    Object.assign(records, { t8: { ...forwardWatcherRecord('t8', WAKE_PARENT, root, spaceId,
+      ['forward-watch', '--coordinator', WAKE_PARENT, '--space', spaceId]), name: `watch-${wakeHash(spaceId).slice(0, 26)}` } });
+  }
   const shell = { ...liveRecord({ foregroundPid: 101 }), address: 't1', name: 'Shell', cwd: root, parent: null };
   const keeper = enrolled ? { id: `tb-${enrolled}-shell`, name: 'Shell', terminals: [{ terminal: 't1', pane: 'p-t1' }] } : coordinatorTab;
   const project = { ...space(spaceId, enrolled || 'project', [], null, root), tabs: [
     ...(lastTab ? [] : [keeper]),
+    ...(ready ? [{ id: 'tb-job-notes', name: 'job notes', terminals: [{ terminal: 't8', pane: 'p-t8' }] }] : []),
     ...visible.map((card) => ({ id: tabOf(card), name: `job ${card}`, terminals: [{ terminal: addressOf(card), pane: paneOf(card) }] })),
   ] };
   const listings = { spaces: [project,
@@ -1226,7 +1263,7 @@ const command = args[0] === '-C' ? args.slice(2) : args;
 const localEffect = command[0] === 'worktree' && command[1] === 'remove';
 if (localEffect && !${JSON.stringify(local.map(checkout))}.includes(command.at(-1))) throw new Error('outside fixture worktree');
 record({ tool, args, command, cwd: process.cwd(), ...(localEffect && { before: snapshot(command.at(-1) === paths.worktree) }) });
-const forward = command[0] === 'fetch' ? [...${JSON.stringify(rewrite)}, ...args] : args;
+const forward = command.includes('fetch') ? [...${JSON.stringify(rewrite)}, ...args] : args;
 const result = spawnSync(${JSON.stringify(realGit)}, forward, { input: fs.readFileSync(0), maxBuffer: 64 * 1024 * 1024 });
 process.stdout.write(result.stdout);
 process.stderr.write(result.stderr);
@@ -1252,7 +1289,14 @@ if (JSON.stringify(args) === ${JSON.stringify(JSON.stringify(issueRead(selected)
     changed = { kind: changeOnBackgroundIssueRead, beforeHead, afterHead: git('rev-parse', 'HEAD') };
   }
 }
-record({ tool: 'gh', args, ...(args[0] === 'issue' && { issueReply: reply?.[1] }), ...(changed && { changed }) });
+record({ tool: 'gh', args, ...(${Boolean(ready)} && { parentPid: process.ppid }), ...(args[0] === 'issue' && { issueReply: reply?.[1] }), ...(changed && { changed }) });
+if (!reply && ${Boolean(ready)}) {
+  if (args[0] === 'pr' && args[1] === 'list' && args.includes('open')) process.stdout.write('[]');
+  else {
+    ${trackerAnswer}
+  }
+  process.exit(0);
+}
 if (!reply || reply[1] === null) { process.stderr.write('unavailable fixture gh read'); process.exit(1); }
 process.stdout.write(reply[1]);
 `, false);
@@ -1304,12 +1348,13 @@ const save = () => {
   fs.renameSync(temporary, file);
 };
 const reply = (value, before, reopened = false) => {
-  record({ tool, args, value, before, ...(reopened && { reopened }) });
+  record({ tool, args, ...(ready && { parentPid: process.ppid }), value, before, ...(reopened && { reopened }) });
   process.stdout.write(JSON.stringify(value));
 };
 const refuse = (reason, before) => { record({ tool, args, before, reason }); process.stderr.write(reason); process.exit(1); };
 const [verb, address, option, limit] = args;
-const terminal = records[address];
+const ready = ${ready};
+const terminal = records[address] ?? (ready && Object.values(records).find(record => record.name === address));
 const all = args.includes('--all');
 const selected = ${JSON.stringify(selectedAddress)};
 const inApp = listings.spaces.some(({ tabs }) => tabs.some(({ terminals }) => terminals.some(({ terminal }) => terminal === selected)));
@@ -1372,7 +1417,7 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
     save();
   }
   record({ tool, args });
-  process.stdout.write(address === 't5' ? ${JSON.stringify(`${WAKE_REPORT}\nCard 5 merged.\n`)} : '');
+  process.stdout.write(ready && address === 't8' ? 'forward-ready\\n' : address === 't5' ? ${JSON.stringify(`${WAKE_REPORT}\nCard 5 merged.\n`)} : '');
 } else if (tool === 'hc' && verb === 'kill' && args.length === 2 && terminal) {
   const before = snapshot(address === 't5');
   const stop = ${JSON.stringify(stop)};
@@ -1402,6 +1447,12 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
   } else reply(listings, snapshot(final), reopen);
 } else if (tool === 'herdr-app' && verb === 'do' && address === 'pane.close' && args.length === 3) {
   const { pane } = JSON.parse(option);
+  if (ready && pane === help['tb-new']) {
+    delete help['tb-new'];
+    save();
+    reply({});
+    process.exit(0);
+  }
   const before = snapshot(pane === 'p-' + selected);
   const space = listings.spaces.find(({ tabs }) => tabs.some(({ terminals }) => terminals.some((entry) => entry.pane === pane)));
   const tab = space?.tabs.find(({ terminals }) => terminals.some((entry) => entry.pane === pane));
@@ -1434,10 +1485,38 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
     save();
   }
   reply({}, before);
+} else if (ready && tool === 'hc' && verb === 'send') {
+  reply({});
+} else if (ready && tool === 'herdr-app' && verb === 'do' && address === 'tab.new') {
+  const flags = (${flagsOf.toString()})(args);
+  const space = listings.spaces.find(entry => entry.id === flags.space);
+  const tab = 'tb-new';
+  space.tabs.push({ id: tab, name: flags.name, terminals: [] });
+  help[tab] = 'p-help';
+  save();
+  reply({ space: space.id, tab, pane: help[tab] });
+} else if (ready && tool === 'hc' && verb === 'run') {
+  const labels = Object.fromEntries(args.filter((_, i) => args[i - 1] === '--label').map(label => label.split('=')));
+  const tab = listings.spaces.flatMap(space => space.tabs).find(entry => entry.id === labels['herdr.tab']);
+  const child = { state: 'live', labels, address: 't10', created_ms: Date.now(),
+    name: args[args.indexOf('--name') + 1], parent: args[args.indexOf('--parent') + 1], cwd: args[args.indexOf('--cwd') + 1],
+    argv: args.slice(args.indexOf('--') + 1), keep: true, pid: 210, foreground: { name: 'claude', pid: 210 }, status: null };
+  records.t10 = child;
+  tab.terminals.push({ terminal: child.address, pane: 'p-t10' });
+  save();
+  reply(child);
 } else refuse('unexpected private native command');
 `;
   for (const name of ['hc', 'herdr-app']) fake(name, nativeCommands, false);
 
+  // Record the checkout and process that actually issue each effect, even across a fresh Node invocation.
+  const observeCommand = 'data:text/javascript,' + encodeURIComponent(`
+import { appendFileSync } from 'node:fs';
+if (process.argv[1]?.endsWith('/scripts/coordinator.mjs')) {
+  appendFileSync(${JSON.stringify(join(scratch, 'calls.jsonl'))}, JSON.stringify({ tool: 'node', args: process.argv.slice(1),
+    cwd: process.cwd(), pid: process.pid }) + '\\n');
+}
+`);
   const original = new Map(local.map((card) => [card, wakeBytes(bytes(card).witness)]));
   const targets = (card) => ({
     checkout: existsSync(checkout(card)), admin: admins.has(card) && existsSync(admins.get(card)),
@@ -1450,7 +1529,7 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
     const result = run(args, { HC_TERMINAL_ID: WAKE_PARENT, HOME: home, USERPROFILE: home, CODEX_HOME: codex, XDG_STATE_HOME: state,
       XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
       TMPDIR: temporary, TMP: temporary, TEMP: temporary,
-      ...(existsSync(holderPid) && { NODE_OPTIONS: `--import=${observeSignal}` }), ...env }, launchRoot, command, 60_000);
+      ...(ready && { NODE_OPTIONS: `--import=${observeCommand}` }), ...(existsSync(holderPid) && { NODE_OPTIONS: `--import=${observeSignal}` }), ...env }, launchRoot, command, 60_000);
     const trace = calls().slice(first);
     const said = result.stdout + result.stderr;
     const writes = trace.filter(({ tool, args }) => (tool === 'hc' && !['get', 'ls', 'read'].includes(args[0]))
@@ -1601,21 +1680,29 @@ export const issue = (number, { status = 'Ready', blockers = [] } = {}) =>
 // and the `rate_limit` probe that follows answers that the allowance resets at RESET_SECONDS; without it the probe answers an
 // allowance left, so a failed read stays the failure it is. The card detail read
 // (`details` in the log) answers each card's comments from `details` by card number (see cardDetail), a complete read of none
-// for a card it does not name; a read of the older comments (`older comments`) fails. The open draft pull request list
+// for a card it does not name; older comments come from `previous` when supplied and otherwise fail. The open draft pull request list
 // (`drafts`) answers `drafts`, each `{ number, headRefName }`. Where `details` or `drafts` is a function, its read answers what
 // the function returns, or fails with what it throws. A direct read of one card's issue (`issue` in the log) answers that card's
 // state from `issues` by card number, only for the exact `--repo <board repository> --json state` form, and fails as GitHub does for a card it does not name.
 // `repo view --json id,nameWithOwner,defaultBranchRef -- <url>` answers its id and nameWithOwner on the default branch main: `repository` when given, else
 // a GitHub address's own owner and name with the id `R_<name>`, as the fake gh gives a repository it is asked for.
-/** @typedef {Record<number, string[] | { newest: string[], older: number }> | ((args: string[]) => string)} DetailReplies */
+/** @typedef {{ number: number, headRefName: string, headRefOid: string, isDraft: boolean, changedFiles: number,
+ * files: { filename: string, status: string, previous_filename?: string }[], changedHead?: string }} OpenPullReply */
+/** @typedef {Record<number, string[] | { newest: string[], older: number, previous?: string[] }> | ((args: string[]) => string)} DetailReplies */
 /** @typedef {{ number: number, headRefName: string }[] | ((args: string[]) => string)} DraftReplies */
-/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, repository?: { id: string, nameWithOwner: string } }} options */
-export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, drafts = [], issues = {}, repository }) {
+/** @param {{ pages: unknown, refuseSecondPage?: boolean, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, pulls?: OpenPullReply[], drafts?: DraftReplies, issues?: Record<number, string>, repository?: { id: string, nameWithOwner: string } }} options */
+export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = false, refuseOlder = false, details = {}, pulls, drafts = [], issues = {}, repository }) {
   const paged = onePageAtATime(boardReadExec({ board: pages }).exec);
   /** @type {{ gh: string[], calls: string[][] }} */
   const log = { gh: [], calls: [] };
   let refused = false;
   let detailsRefused = false;
+  const seenFiles = new Set();
+  /** @param {OpenPullReply} reply */
+  const summary = ({ files: _files, changedHead, ...pull }) => ({
+    ...pull, state: 'OPEN', isCrossRepository: false, baseRefName: 'main',
+    headRefOid: seenFiles.has(pull.number) && changedHead ? changedHead : pull.headRefOid,
+  });
   const rawGh = (args) => {
     log.calls.push(args);
     if (args[1] === 'rate_limit') {
@@ -1631,6 +1718,23 @@ export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = fa
       log.gh.push('drafts');
       return typeof drafts === 'function' ? drafts(args) : JSON.stringify(drafts);
     }
+    if (args[0] === 'pr' && args[1] === 'list' && args.includes('open')) {
+      if (pulls) return JSON.stringify(pulls.map(summary));
+      if (Array.isArray(drafts) && !drafts.length) return '[]';
+    }
+    if (pulls && args[0] === 'pr' && args[1] === 'view') {
+      const pull = pulls.find(({ number }) => args.includes(String(number)));
+      if (pull) return JSON.stringify(summary(pull));
+    }
+    if (pulls && args[0] === 'api') {
+      const endpoint = args.find((arg) => /^\/?repos\//.test(arg))?.replace(/^\//, '');
+      const pull = pulls.find(({ number }) => endpoint?.split('?')[0] === `repos/${repository?.nameWithOwner}/pulls/${number}/files`);
+      if (pull) {
+        const page = Number(new URLSearchParams(endpoint?.split('?')[1]).get('page') ?? 1);
+        seenFiles.add(pull.number);
+        return JSON.stringify(pull.files.slice((page - 1) * 100, page * 100));
+      }
+    }
     // No job branch has a merged pull request, unless a case answers through mergedPulls.
     if (args[0] === 'pr' && args[1] === 'list' && args.includes('merged') && args.includes('number,headRefOid')) return '[]';
     if (args[0] === 'issue' && args[1] === 'view') {
@@ -1644,6 +1748,14 @@ export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = fa
     }
     if (args.some((arg) => arg.startsWith('before='))) {
       log.gh.push('older comments');
+      const number = Number(args.find((arg) => arg.startsWith('number='))?.slice(7));
+      const page = typeof details === 'function' ? undefined : details[number];
+      if (!refuseOlder && page && !Array.isArray(page) && page.previous && args.includes(`before=older-${number}`)) {
+        const earlier = cardDetail(number, page.previous);
+        return JSON.stringify({ data: { repository: { issue: { number, comments: {
+          .../** @type {object} */ (earlier.comments), totalCount: page.older + page.newest.length,
+        } } } } });
+      }
       throw new Error(refuseOlder ? 'API rate limit exceeded for user ID 12345' : 'HTTP 502: Bad Gateway');
     }
     const query = args.find((arg) => arg.startsWith('query=')) ?? '';
@@ -1793,9 +1905,11 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
   // The options a coordinator wires beyond the tracker tools are typed loosely so the fake hands startJob what the command does.
   fixture.herdrApp = herdrApp;
   fixture.hc = hc;
-  fixture.start = (card, options = {}) => startJob(/** @type {Parameters<typeof startJob>[0]} */ ({ root, login: 'owner', card, herdrApp, hc, parent: 't0', ...tracker.options, now: () => Date.parse(RUN_AT),
+  fixture.startOptions = { root, login: 'owner', herdrApp, hc, parent: 't0', ...tracker.options, now: () => Date.parse(RUN_AT),
     newSessionId: () => SESSION, hostname: 'here', transcript: () => undefined, cap: () => 10, capLock: (work) => work(), git,
-    ...options, print: (line) => fixture.lines.push(line) }));
+    print: (line) => fixture.lines.push(line) };
+  fixture.start = (card, options = {}) => startJob(/** @type {Parameters<typeof startJob>[0]} */ ({
+    ...fixture.startOptions, card, ...options, print: fixture.startOptions.print }));
   fixture.unfinished = (options = {}) => listUnfinished(/** @type {Parameters<typeof listUnfinished>[0]} */ ({ root, login: 'owner', herdrApp, hc, ...tracker.options, hostname: 'here', git,
     ...options, print: (line) => fixture.lines.push(line) }));
   fixture.forward = (options = {}) => startForwarder(/** @type {Parameters<typeof startForwarder>[0]} */ ({ root, herdrApp, hc, parent: 't0', ...options, print: (line) => fixture.lines.push(line) }));

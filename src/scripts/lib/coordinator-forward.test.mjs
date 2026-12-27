@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { forwardNotes } from './coordinator.mjs';
 import { ROOT, space, withCoordinator, liveRecord, wireFixture, writeHomeList, NO_EXTENSIONLESS_FAKES, flagsOf, jobFixture, READY_BOARD,
-  forwardWatcherRecord, homeJobFixture } from './coordinator-fixtures.mjs';
+  forwardWatcherRecord, homeJobFixture, OFF_LINUX, reconciliationFile, setReconciliationParent, SESSION, KEPT_SESSION, wakeHash } from './coordinator-fixtures.mjs';
 
 // The `hc get --json` record of card `card`'s job terminal, a child of `parent` in space sp1, live at `status` since
 // `statusMs` unless `state` is finished.
@@ -1227,4 +1227,160 @@ test('675 forward counts only admitted remote jobs when recovery is exhausted', 
   }
   assert.deepEqual(await supervise('t3'), { code: 4, lines: [`forward-paused in space spproject1: ${paused}`] });
   assert.deepEqual(await supervise('macbook/t2'), { code: 0, lines: [`forward-empty in space spproject1: ${paused}`] });
+});
+
+// new behaviour: #612, the watcher can publish a fact but cannot grant its own dispatch authority.
+test('ANTI-REGRESSION: 612 judgment batches survive missed events, blocked sends and ambiguous delivery', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const replies = {};
+  const { root, run } = wireFixture(t, { hc: replies, listing: (name, root) => {
+    const record = { ...liveRecord({ foregroundPid: 100 }), address: 't9', cwd: root, created_ms: 1795089982000 };
+    Object.assign(replies, { get: JSON.stringify(record), ls: JSON.stringify({ hidden_finished: 0, machines: [], terminals: [record] }) });
+    return { spaces: [withCoordinator(space('sp1', name, [], null, root), ['t9'])] };
+  } });
+  let wall = Date.now() - 1_000;
+  const file = reconciliationFile(root, join(dirname(root), 'state'), { heartbeat: wall, space: 'sp1' });
+  file.write();
+  const job = jobFixture({ root, spaces: [space('sp1', 'project', [['tb-job-notes', 'job notes']], null, root)], pages: READY_BOARD() });
+  setReconciliationParent(job, file.monitor);
+  const parent = job.details.t9;
+  const watcher = forwardWatcherRecord('t8', 't9', root, 'sp1', ['forward-watch', '--coordinator', 't9', '--space', 'sp1']);
+  job.details.t8 = watcher;
+  job.replies['watch-' + wakeHash('sp1').slice(0, 26)] = { code: 0, stdout: JSON.stringify(watcher), stderr: '' };
+  job.replies['read t8'] = { code: 0, stdout: 'forward-ready\n', stderr: '' };
+  /** @type {string[][]} */
+  const messages = [];
+  const dispatches = [];
+  const scans = [];
+  let outcome = 'blocked';
+  const hc = async (args) => {
+    if (args[0] !== 'send') return job.hc(args);
+    messages.push(args);
+    dispatches.push(scans.length);
+    if (outcome === 'unknown') throw new Error('no response after send');
+    return { code: outcome === 'blocked' ? 9 : 0, stdout: '', stderr: '' };
+  };
+  const common = { hc, coordinatorRoot: root, env: file.env, wallNow: () => wall, delay: immediateForwardRetries };
+  const watch = async (...connections) => {
+    const options = { ...common, coordinator: 't9', space: 'sp1', authenticate: async () => true,
+      print: (line) => job.lines.push(line), events: async function* () { yield* connections.shift() ?? []; } };
+    await forwardNotes(options);
+  };
+  const working = nativeForwardJob('t5', '5', 't9');
+  const done = { ...working, status: { state: 'done' }, turn: 1 };
+  const doneEvent = [nativeForwardSnapshot([working]), nativeForwardStatus(11, 't5', 'done'),
+    nativeForwardEvent(12, 'turn', 't5', { turn: 1, state: 'done' })];
+  await watch(doneEvent);
+  assert.deepEqual(messages, [], 'a monitored done queues reconciliation instead of sending the watch line');
+  assert.equal(file.read().signals.length, 1);
+  const error = { ...nativeForwardJob('t6', '6'), status: { state: 'error' }, turn: 1 };
+  await watch([nativeForwardSnapshot([done]), missed(20, [done, error]), missed(21, [done, error])],
+    [nativeForwardSnapshot([done, error])]);
+  const beat = JSON.stringify({ jsonrpc: '2.0', method: 'heartbeat', params: { seq: 10 } });
+  const retain = (commandId, events) => job.forward({ ...common, parent: 't9', login: 'owner', events, commandId,
+    runScope: async () => { scans.push(file.read()); return 0; } });
+  const active = [];
+  const revisions = [];
+  const observe = () => {
+    const state = file.read();
+    active.push(state.monitor.active);
+    revisions.push(state.pending);
+  };
+  // Same command after code refresh. No second turn is needed to process the queued observations.
+  let first = true;
+  await retain(SESSION, async function* () {
+    if (!first) return;
+    first = false;
+    yield nativeForwardSnapshot([done, error]);
+    observe();
+    outcome = 'unknown';
+    wall++;
+    yield beat;
+    observe();
+  });
+  assert.ok(scans.length, job.lines.join('\n'));
+  assert.equal(active[0], true);
+  const [blocked, uncertain] = revisions;
+  assert.deepEqual(blocked.observations.filter(({ card }) => card === 6).map(({ fact }) => fact), ['error']);
+  assert.equal(blocked.delivery, 'unsent');
+  assert.equal(uncertain.id, blocked.id);
+  assert.equal(uncertain.delivery, 'uncertain');
+  const notice = ['send', 't9', 'Fabraik judgment batch ' + blocked.id + '.'];
+  assert.deepEqual(messages, [notice, notice]);
+  assert.equal(file.read().pending.id, blocked.id);
+
+  // A replacement must survive working -> idle and a fresh retained heartbeat observed by its supervisor.
+  const before = scans.length;
+  job.lines.length = 0;
+  parent.status = { state: 'working' };
+  outcome = 'success';
+  const stages = [];
+  const supervise = async () => {
+    await watch([nativeForwardSnapshot([done, error]), beat]);
+    stages.push([file.read().monitor.active, scans.length, job.lines.includes('reconciliation-ready')]);
+  };
+  let replacement = true;
+  const result = await retain(KEPT_SESSION, async function* () {
+    if (!replacement) return;
+    replacement = false;
+    yield nativeForwardSnapshot([done, error]);
+    await supervise();
+    parent.status = { state: 'idle' };
+    wall++;
+    await supervise();
+    wall++;
+    yield beat;
+    wall++;
+    await supervise();
+    yield beat;
+    observe();
+    const later = { ...nativeForwardJob('t7', '7'), status: { state: 'blocked' }, turn: 1 };
+    await watch([nativeForwardSnapshot([done, error]), missed(30, [done, error, later])]);
+    yield beat;
+  });
+  assert.deepEqual(stages.slice(0, 2), [[false, before, false], [false, before, false]]);
+  assert.equal(active.at(-1), true);
+  assert.ok(scans.length > before);
+  assert.equal(job.lines.filter((line) => line === 'reconciliation-ready').length, 1);
+  assert.equal(result, 1, 'loss of the retained stream is reported');
+  assert.match(job.lines.join('\n'), /^Reconciliation unavailable: .+/m);
+  assert.equal(file.read().monitor.active, false);
+  assert.equal(revisions.at(-1).delivery, 'sent');
+  assert.deepEqual(messages, [notice, notice, notice]);
+  assert.ok(dispatches[2] > dispatches[1], 'revalidate before retrying an uncertain delivery');
+  const { pending, next } = file.read();
+  assert.equal(pending.id, blocked.id);
+  assert.notEqual(next.id, pending.id);
+  assert.deepEqual(next.observations.map(({ card, fact }) => [card, fact]), [[7, 'blocked']]);
+  for (const expected of ['Acknowledged ', 'Already acknowledged ']) {
+    const ack = run(['ack', pending.id], { ...file.env, HC_TERMINAL_ID: 't9' });
+    assert.equal(ack.status, 0, ack.stdout + ack.stderr);
+    assert.equal(ack.stdout.trim(), expected + pending.id + '.');
+    assert.deepEqual(file.read().pending, next);
+  }
+
+  const count = scans.length;
+  job.lines.length = 0;
+  parent.status = { state: 'working' };
+  await retain(SESSION, async function* () {
+    yield nativeForwardSnapshot();
+    parent.created_ms++;
+    parent.status = { state: 'done' };
+    wall++;
+    yield beat;
+  });
+  assert.equal(scans.length, count);
+  assert.ok(!job.lines.includes('reconciliation-ready'));
+  assert.equal(file.read().monitor.active, false);
+  assert.equal(file.read().pending.id, next.id);
+
+  // Even an active flag cannot suppress fallback at the two-heartbeat boundary.
+  parent.created_ms = file.monitor.created_ms;
+  file.write({ ...file.read(), monitor: { ...file.monitor, heartbeat: wall } });
+  wall += 30_000;
+  job.lines.length = 0;
+  await watch(doneEvent);
+  assert.ok(messages.some((args) => args[2] === 'Fabraik job watch sp1: card #5 terminal t5: done.'));
+  assert.match(job.lines.join('\n'), /stale|unavailable/i);
+  assert.equal(file.read().pending.id, next.id);
 });

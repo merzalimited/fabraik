@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-command.test.mjs",
-      "sha256": "ad2d59085fe5e0968b75fb03d8658c89d35c6d050cfa2613e10bc1dd85a2c218"
+      "sha256": "0193a93678470e0c8db10ffe936ae68f95007d0f0ddee943cbbfdda7285f6b61"
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
@@ -1653,11 +1653,11 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "639d3f1c10af67409591186704a27f2217b16394b5d8c36410ff609d0d3c9fe5"
+      "sha256": "d5909029466365ce744db5ff420b3f295bd4d90ab3ffaa93126cd398e1be493b"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
-      "sha256": "f0d66e9a053e28d0a8ca5f460a66aa124605b64d3f18d7abc0b9c2788245dfe4"
+      "sha256": "723cd3d899591a5d5342de8810c3e3fa1175d74df37d3d35137e8408f72163c9"
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
@@ -1677,7 +1677,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "6eeb8db0309b6561c1a9868d36b03e5b83d3bd5ce02434c5b8df70b742792057"
+      "sha256": "621d781c52cb632e88a571df958f6a8a9b1543672a1154c63ff598a3795a149f"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
