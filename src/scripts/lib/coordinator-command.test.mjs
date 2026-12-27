@@ -16,7 +16,7 @@ import { observeCodexBinding } from './herdr-binding.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { COMMAND, OFF_LINUX, OID, settingsText, space, withCoordinator, SESSION, RUN_AT, KEPT_SESSION, pinGit, LANE_CONTRACT, liveRecord,
-  WAKE_PARENT, wakeSweepFixture, wakeAbsent, reconciliationFile, wireFixture, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, deliveryWorld, WIRE_COORDINATOR_GET, NO_TERMINALS,
+  WAKE_PARENT, wakeSweepFixture, wakeAbsent, reconciliationFile, wireFixture, writeCoordinatedList, projectFolder, ENROLLED_OWNER, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, deliveryWorld, WIRE_COORDINATOR_GET, NO_TERMINALS,
   NO_EXTENSIONLESS_FAKES, prompt, argvFor, flagsOf, issue, jobFixture, addKept, workflowRepository, advanceMain, retainedArgv, workflowLabels,
   addRetained, ROOT_ADVANCED, assertRootFollowReport, listed, newTabs, replacementRecord, forwardWatcherRecord } from './coordinator-fixtures.mjs';
 
@@ -1027,4 +1027,35 @@ test('ANTI-REGRESSION: 612 corrupt or foreign reconciliation state cannot author
   assert.equal(request('batch', id, 4), `Batch ${id} is not pending.`);
   assert.equal(file.read().pending, null);
   assert.ok(!calls().some(({ tool, args }) => tool === 'gh' || (tool === 'hc' && !['get', 'ls'].includes(args[0]))));
+});
+
+// new behaviour: #612. Departed history has no authority over current work or new actions.
+test('ANTI-REGRESSION: 612 departed project history cannot block current work or authorize foreign work', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root } = wireFixture(t, { listing: () => ({ spaces: [] }), enrolled: true, projects: ['current', 'departed'] });
+  const file = reconciliationFile(root, join(dirname(root), 'state'));
+  file.write();
+  const load = (changes) => commands.readReconciliationState(Buffer.from(JSON.stringify({ ...file.read(), ...changes })), root);
+  const scope = (name) => ({ root: projectFolder(root, name, true), repository: ENROLLED_OWNER + '/' + name,
+    repositoryId: 'R_' + name, space: 'sp' + name });
+  const current = scope('current');
+  const departed = scope('departed');
+  const fact = (entry) => ({ ...entry, address: 't5', created_ms: 1795090121000, card: 5, turn: 1, fact: 'error' });
+  const reports = [current, departed].map((entry) => ({ ...entry, ref: '#5', reason: 'parked' }));
+  const acknowledged = [current, departed].map((entry, i) => ({ id: [SESSION, KEPT_SESSION][i],
+    digest: createHash('sha256').update(entry.root).digest('hex'), observations: [fact(entry)] }));
+  const batch = (entry, id) => ({ id, scopes: [entry], observations: [fact(entry)], delivery: 'unsent',
+    candidates: [], jobs: [], omissions: [], gaps: [] });
+  const foreign = batch(departed, KEPT_SESSION);
+  const outstanding = [{ pending: foreign }, { pending: batch(current, SESSION), next: foreign },
+    { signals: [fact(departed)] }, { reservations: [{ ...departed, card: 5, launch: SESSION }] }];
+  writeCoordinatedList(root, ['current', 'departed'], true);
+  assert.deepEqual(load({ reports, acknowledged }).reports, reports);
+  for (const work of outstanding) assert.doesNotThrow(() => load(work));
+  writeCoordinatedList(root, ['current'], true);
+  for (const work of outstanding) assert.throws(() => load(work), /foreign/i);
+  const state = load({ reports, acknowledged, signals: [fact(current)] });
+  assert.deepEqual(state.reports, [reports[0]]);
+  assert.deepEqual(state.acknowledged.flatMap(({ observations }) => observations), [fact(current)]);
+  assert.deepEqual(state.signals, [fact(current)]);
 });

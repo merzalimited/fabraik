@@ -2844,11 +2844,29 @@ test('ANTI-REGRESSION: 612 waiting, reserved and unknown siblings require overla
   assert.match(JSON.stringify(unreadable.file.read().pending.gaps), /inventory|terminal|hc ls/i);
 });
 
+const standalone = (root, nodes = [issue(5)], details = {}) => jobFixture({ root, spaces: [automaticProject(root)],
+  origin: 'https://github.com/example/one.git', pages: [leanBoardPage(nodes)], details });
+const commit = (folder, files) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), text);
+    pinGit(folder, 'add', '--', path);
+  }
+  pinGit(folder, 'commit', '-qm', 'fixture revision');
+  pinGit(folder, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return pinGit(folder, 'rev-parse', 'HEAD');
+};
+const incoming = (folder, files) => {
+  const local = pinGit(folder, 'rev-parse', 'HEAD');
+  const target = commit(folder, files);
+  pinGit(folder, 'reset', '--hard', local);
+  return [local, target];
+};
+const strategy = (command) => '## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n| `.agents/factory-manifest.json` | ' + command + ' |\n';
+
 // new behaviour: #612 and the existing guarded starts. Only the held scope stops, and no automatic route can merge a card.
 test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps, drains and owner holds', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  const standalone = (root, nodes = [issue(5)], details = {}) => jobFixture({ root, spaces: [automaticProject(root)],
-    origin: 'https://github.com/example/one.git', pages: [leanBoardPage(nodes)], details });
   const noMerge = (job) => assert.deepEqual(job.tracker.log.calls.filter((args) =>
     args.includes('merge') || args.includes('--auto') || args.includes('edit') || args.some((arg) => /^query=\s*mutation\b/.test(arg))), []);
   const root = fabraikRepository(t);
@@ -2903,22 +2921,6 @@ test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps,
     noMerge(job);
   }
 
-  const commit = (folder, files) => {
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(folder, path)), { recursive: true });
-      writeFileSync(join(folder, path), text);
-      pinGit(folder, 'add', '--', path);
-    }
-    pinGit(folder, 'commit', '-qm', 'fixture revision');
-    pinGit(folder, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    return pinGit(folder, 'rev-parse', 'HEAD');
-  };
-  const incoming = (folder, files) => {
-    const local = pinGit(folder, 'rev-parse', 'HEAD');
-    const target = commit(folder, files);
-    pinGit(folder, 'reset', '--hard', local);
-    return [local, target];
-  };
   for (const scope of ['Home', 'project']) {
     const folder = scope === 'Home' ? clone.home : clone.root;
     const local = scope === 'Home'
@@ -2940,7 +2942,6 @@ test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps,
   const manifest = '.agents/factory-manifest.json';
   const doc = 'src/docs/guide.md';
   const fingerprint = (body, extra = {}) => JSON.stringify({ entries: [{ path: 'docs/guide.md', sha256: wakeHash(body), ...extra }] }, null, 2) + '\n';
-  const strategy = (command) => '## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n| `.agents/factory-manifest.json` | ' + command + ' |\n';
   commit(root, { [doc]: 'original', [manifest]: fingerprint('original'),
     'docs/TESTING-STRATEGY.md': strategy('`node scripts/rebuild-manifest.mjs`') });
   for (const [name, files, advances] of /** @type {const} */ ([
@@ -2961,5 +2962,143 @@ test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps,
     assert.deepEqual(round.launched(), [], 're-enter before a fresh start');
     if (!advances) assert.match(round.report() + JSON.stringify(round.file.read().pending), /activation|manifest|guard/i, name);
     noMerge(job);
+  }
+});
+
+// new behaviour: #612. Both layouts can activate the plugin and the modules its guard loads.
+test('ANTI-REGRESSION: 612 automatic activation refers plugin guards and their dependencies', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const paths = ['.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs',
+    ...['job-cards', 'workflow-pin', 'process-inspection', 'posix-shell', 'seat-settings', 'check-agents',
+      'gh-exec', 'tracker', 'run-receipt'].map((name) => 'scripts/lib/' + name + '.mjs')];
+  const advanced = [];
+  for (const prefix of ['', 'src/']) {
+    for (const path of paths) {
+      const name = prefix + path;
+      const [local] = incoming(root, { [name]: 'guard change\n' });
+      const round = automaticRound(t, standalone(root));
+      const status = await round.run();
+      assert.deepEqual(round.launched(), [], name);
+      if (round.updates.length || pinGit(root, 'rev-parse', 'HEAD') !== local) advanced.push(name);
+      else {
+        assert.equal(status, 4, round.report());
+        assert.match(round.file.read().pending.gaps.join(' '), /guard|activation/i, name);
+      }
+    }
+  }
+  assert.deepEqual(advanced, [], 'guard activation must wait for judgment before follow-main');
+});
+
+// new behaviour: #612. A healthy worker needs overlap evidence when an eligible sibling appears.
+test('ANTI-REGRESSION: 612 healthy remote jobs need judgment only beside a candidate', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const clone = mergeClone(t);
+  const running = enrolledIssue(21, 'In progress');
+  for (const nodes of [[running, enrolledIssue(5)], [running]]) {
+    const job = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages: automaticBoard(...nodes) });
+    job.machines.push({ name: 'macbook', state: 'connected' });
+    addWorkerJob(job, 'macbook/t21', 'R_enrolled', 'live');
+    const round = automaticRound(t, job, clone.home);
+    const status = await round.run(placedOptions(job, 'macbook'));
+    assert.deepEqual(round.launched(), []);
+    const { pending } = round.file.read();
+    if (nodes.length === 2) {
+      assert.equal(status, 4, round.report());
+      assert.deepEqual(pending.candidates.map(({ number }) => number), [5]);
+      assert.deepEqual(pending.jobs.map(({ card }) => card), [21]);
+      assert.match(pending.gaps.join(' '), /#21.*remote/i);
+    } else {
+      assert.equal(status, 0, round.report());
+      assert.equal(pending, null);
+    }
+  }
+});
+
+// new behaviour: #612. A manual start can settle an uncertain launch without starting a duplicate.
+test('ANTI-REGRESSION: 612 a live same-card job settles an addressless launch reservation', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const job = standalone(root);
+  job.launch = { code: 1, stdout: '', stderr: 'native launch failed' };
+  const round = automaticRound(t, job);
+  assert.equal(await round.run(), 4, round.report());
+  const { reservations } = round.file.read();
+  assert.deepEqual(reservations.map(({ card, address }) => [card, address]), [[5, undefined]]);
+  assert.equal(await round.run(), 4, round.report());
+  assert.deepEqual(round.file.read().reservations, reservations, 'absence does not prove the launch outcome');
+  job.addJob('t6', 6, 'claude', 'working');
+  job.addJob('t7', 5, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_other' });
+  assert.equal(await round.run(), 4, round.report());
+  assert.deepEqual(round.file.read().reservations, reservations, 'a different card or repository cannot settle the launch');
+  job.addJob('t5', 5, 'claude', 'working');
+  job.details.t5.cwd = root;
+  const status = await round.run();
+  assert.deepEqual(round.launched(), ['fabraik.card=5']);
+  assert.deepEqual(round.file.read().reservations, [], 'the matching live job accounts for the reserved place');
+  assert.equal(status, 0, round.report());
+});
+
+// new behaviour: #612. A gap in manifest proof leaves all observed changes and plan clues available.
+test('ANTI-REGRESSION: 612 overlap reads alternate plans and keeps paths without manifest proof', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const clone = mergeClone(t);
+  const tree = join(clone.home, 'worktrees/enrolled/job-11');
+  pinGit(clone.root, 'worktree', 'add', '-q', '-b', 'job/11', tree);
+  const manifest = '.agents/factory-manifest.json';
+  mkdirSync(join(tree, '.agents'), { recursive: true });
+  writeFileSync(join(tree, manifest), '{"entries":[]}\n');
+  writeFileSync(join(tree, 'sibling-change.mjs'), 'export const edited = true;\n');
+  pinGit(tree, 'add', manifest, 'sibling-change.mjs');
+  pinGit(tree, 'commit', '-qm', 'sibling without a declared manifest rebuild');
+  writeFileSync(join(tree, 'sibling-untracked.txt'), 'untracked');
+  const plans = [];
+  for (const [source, directory] of [['home', join(clone.home, '.claude/worklog/enrolled')], ['tree', join(tree, '.claude/worklog')]]) {
+    for (const [form, name] of [['underscore', 'job_11-plan.md'], ['nested', 'job/11-plan.md']]) {
+      const path = join(directory, name);
+      const marker = source + '-' + form + '.mjs';
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'Files to edit for this claim:\n\n- `' + marker + '`\n');
+      plans.push({ path, paths: [marker] });
+    }
+  }
+  const pages = automaticBoard(enrolledIssue(5), enrolledIssue(11, 'In progress'));
+  const job = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages });
+  const round = automaticRound(t, job, clone.home);
+  assert.equal(await round.run(), 4, round.report());
+  assert.deepEqual(round.launched(), []);
+  const { pending } = round.file.read();
+  assert.deepEqual(pending.candidates.map(({ number }) => number), [5]);
+  const sibling = pending.jobs.find(({ card }) => card === 11);
+  const changes = JSON.stringify(sibling.worktree ?? {});
+  const missing = [manifest, 'sibling-change.mjs', 'sibling-untracked.txt'].filter((name) => !changes.includes(name));
+  for (const { path, paths } of plans) {
+    if (!sibling.plans.some((plan) => plan.path === path && plan.paths.includes(paths[0]))) missing.push(paths[0]);
+  }
+  assert.deepEqual(missing, [], 'incomplete manifest proof must preserve the worktree and both worklogs');
+  assert.match(pending.gaps.join(' '), /#11.*manifest/i);
+});
+
+// new behaviour: #612. factory-commit.mjs records both skill copies from one authored file.
+test('ANTI-REGRESSION: 612 paired skill fingerprints follow the authored source', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const source = 'src/.agents/skills/example/SKILL.md';
+  const manifest = '.agents/factory-manifest.json';
+  const paired = (text, authored = text) => JSON.stringify({ entries: ['.agents', '.claude'].map((folder) => ({
+    path: folder + '/skills/example/SKILL.md', sha256: wakeHash(folder === '.agents' ? authored : text),
+  })) }, null, 2) + '\n';
+  commit(root, { [source]: 'original', [manifest]: paired('original'),
+    'docs/TESTING-STRATEGY.md': strategy('`node scripts/lib/factory-commit.mjs`') });
+  for (const changed of ['src/.agents/skills/other/SKILL.md', source]) {
+    const matched = changed === source;
+    const pair = incoming(root, { [changed]: 'updated', [manifest]: paired('updated', matched ? 'updated' : 'original') });
+    const round = automaticRound(t, standalone(root));
+    const status = await round.run();
+    assert.deepEqual(round.launched(), []);
+    assert.deepEqual(round.updates, matched ? [pair] : [], changed + ': ' + round.report());
+    assert.equal(status, matched ? 0 : 4, round.report());
+    assert.equal(pinGit(root, 'rev-parse', 'HEAD'), pair[Number(matched)]);
+    if (!matched) assert.match(round.file.read().pending.gaps.join(' '), /manifest/i);
   }
 });
