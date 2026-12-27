@@ -6,10 +6,10 @@
 // tracker through these tools, so a read GitHub refuses for quota reaches it as a line naming the reset.
 // scripts/coordinator.mjs is the command. Herdr and tracker calls are injected here.
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -38,7 +38,7 @@ import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRe
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 import { isWorkerHome, MACHINE } from './settings-state.mjs';
 import { cardRef } from './tracker.mjs';
-import { checkoutAtVersion, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, queueRecoveryMode, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
+import { checkoutAtVersion, CODEX_SHARED_CONTRACTS, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, queueRecoveryMode, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
 export { herdrCommand };
 export { deliveryProcessStart };
@@ -337,7 +337,7 @@ function startableCards(gh, print, board, kinds) {
       omissions.push({ ref: cardRef(card.number), reason });
     }
   }
-  return { candidates, omissions };
+  return { candidates, omissions, rows };
 }
 
 // Prints candidates in build order, then one reason per omitted Ready row. Exit 0; 1 when unknown, a coordinated
@@ -827,13 +827,16 @@ export function sweepStopAllowed(raw, witness, selector, proveCodexProcess) {
   }
 }
 
-/** @param {{ root: string, project?: string, git: (args: string[]) => string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, print: (line: string) => void, proveCodexProcess: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
-export async function sweepCoordinator({ root, project, git, herdrApp, hc, parent, print, proveCodexProcess }) {
+/** @param {{ root: string, project?: string, git: (args: string[]) => string, herdrApp: HerdrCommand, hc: HerdrCommand, recheck?: () => Promise<void>, parent?: string, print: (line: string) => void, proveCodexProcess: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+export async function sweepCoordinator({ root, project, git, herdrApp, hc, parent, print, proveCodexProcess, recheck }) {
   if (longRealpath(root) !== root) throw new Error('run sweep from the canonical integration root');
   integrationGitDir(root, git);
   const seams = jobSeams();
   if (!seams) throw new Error('Git is unavailable for cleanup');
-  const result = await sweepJobs(seams, { root, project, authorize: () => verifySweepCoordinator({ root, herdrApp, hc, parent }),
+  const result = await sweepJobs(seams, { root, project, authorize: async () => {
+    await recheck?.();
+    return verifySweepCoordinator({ root, herdrApp, hc, parent });
+  },
     liveStopAllowed: (raw, witness, selector) => sweepStopAllowed(raw, witness, selector, proveCodexProcess) });
   for (const line of result.lines) print(line);
   return result.exitCode;
@@ -846,8 +849,8 @@ const JOB_QUESTION_WAKE = 'A job is waiting for an answer in the queue.';
 // runtime its foreground runs, else its foreground.
 const programOf = ({ runtime, status, foregroundName }) => runtime && status != null ? runtime : COORDINATOR_PROGRAMS.get(foregroundName) ?? foregroundName;
 
-// A job question wakes the sole receptive live Coordinator. The Ready notice keeps its existing Claude preference.
-// Exit 0 sent; 4 no suitable target, with the reason printed; 1 a Herdr reply could not be read or the send failed.
+// A job question wakes the sole receptive live Coordinator. A Ready move queues locally or falls back to the original notice.
+// Exit 0 queued or sent; 4 no suitable target, with the reason printed; 1 a Herdr reply could not be read or the send failed.
 export async function wakeCoordinator({ root, herdrApp, hc, print, platform = process.platform, jobQuestion = false }) {
   let found;
   try {
@@ -857,6 +860,24 @@ export async function wakeCoordinator({ root, herdrApp, hc, print, platform = pr
     return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' ? 4 : 1;
   }
   const running = found.terminals.filter(({ state, running }) => state === 'live' && running);
+  if (!jobQuestion && running.length === 1) {
+    const store = reconciliationStore(root);
+    try {
+      if (store.exists() && await store.update(({ monitor, signals }) => {
+        if (!monitor.active) return false;
+        checkMonitor(monitor, monitor, Date.now());
+        verifyGeneration(monitor, running[0], programOf(running[0]));
+        if (monitor.space !== found.space?.id) throw new Error('foreign monitor space');
+        signals.push({ fact: 'ready', id: randomUUID() });
+        return true;
+      })) {
+        print('Queued Ready reconciliation.');
+        return 0;
+      }
+    } catch (error) {
+      print(`Reconciliation unavailable: ${reasonOf(error)}`);
+    }
+  }
   const claudes = running.filter((terminal) => programOf(terminal) === 'claude');
   const gated = claudes.length === 0 ? running.find((terminal) => STATUS_GATED.has(programOf(terminal))) : undefined;
   if ((jobQuestion || gated) && running.length > 1) {
@@ -972,7 +993,7 @@ const forwardDelay = (ms, signal) => delay(ms, undefined, { signal });
 // window's notice was sent. A status event counts as activity even when the state is unchanged: Herdr sends one when the
 // status message or a background record changes, as a healthy long turn does. The message is kept only to see whether a
 // refresh brought news, and is never printed or sent.
-/** @typedef {{ address: string, generation: number, stop: number, card: string, fact: string }} JobNote */
+/** @typedef {{ address: string, generation: number, stop: number, card: string, fact: string, turn: number }} JobNote */
 
 const malformedForward = (field, address = '') => new Error(`malformed ${field}${address ? ` for ${address}` : ''}.`);
 
@@ -1154,11 +1175,67 @@ function refreshedForwardFact(before, after, coordinator) {
 
 /** @typedef {{ next(): Promise<{ done?: boolean, value?: string | void }>, return?(): Promise<unknown> }} ForwardLineIterator */
 /** @param {{ hc: HerdrCommand, events: (args: string[]) => { [Symbol.asyncIterator](): ForwardLineIterator }, coordinator: string,
- *   space: string, print: (line: string) => void, authenticate: () => Promise<boolean>, now?: () => number, delay?: ForwardDelay }} options */
-export async function forwardNotes({ hc, events, coordinator, space, print, authenticate, now = () => performance.now(), delay: wait = forwardDelay }) {
+ *   space: string, print: (line: string) => void, authenticate: () => Promise<boolean>, coordinatorRoot?: string, root?: string, repository?: string,
+ *   env?: NodeJS.ProcessEnv, wallNow?: () => number, now?: () => number, delay?: ForwardDelay }} options */
+export async function forwardNotes({ hc, events, coordinator, space, print, authenticate, coordinatorRoot, root = coordinatorRoot,
+  repository = claimRepository(), env, wallNow = Date.now, now = () => performance.now(), delay: wait = forwardDelay }) {
   if (!await authenticate()) return 1;
   /** @type {Map<string, JobNote>} */
   const pending = new Map();
+  const store = coordinatorRoot && reconciliationStore(coordinatorRoot, env);
+  let monitored = false;
+  let recovery;
+  let reported = new Set();
+  async function handoff(notes, supervise = false) {
+    if (!store) return false;
+    try {
+      if (!store.exists()) {
+        if (!monitored) return false;
+        throw new Error('monitor registration disappeared');
+      }
+      if (!await authenticate()) throw new Error('watcher identity changed');
+      const parent = await readCoordinatorTerminal(hc, coordinator);
+      const result = await store.update((state) => {
+        const { monitor } = state;
+        verifyGeneration(monitor, parent, programOf(parent));
+        if (!freshHeartbeat(monitor, wallNow())) throw new Error('stale monitor heartbeat');
+        if (supervise) {
+          const current = new Set(state.reports.filter((item) => item.root === root && item.space === space)
+            .map((item) => `${item.repository} ${item.ref}: ${oneLine(item.reason)}`));
+          for (const line of current) if (!reported.has(line)) print(line);
+          if ([...current].some((line) => !reported.has(line))) print(marker);
+          reported = current;
+        }
+        if (!monitor.active && supervise && monitor.space === space) {
+          if (parent.status === 'working') monitor.supervisor = 'working';
+          if (['idle', 'done'].includes(parent.status) && monitor.supervisor === 'working') monitor.supervisor = 'idle';
+          if (monitor.supervisor === 'idle' && monitor.proof === 'alive') monitor.active = true;
+        }
+        if (!monitor.active) {
+          if (monitored || (!monitor.proof && (state.pending || state.signals.length))) throw new Error('monitor stopped with outstanding work');
+          return false;
+        }
+        for (const { address, generation, card, turn, fact } of notes) {
+          const signal = { root, repository, space, address, created_ms: generation, card: Number(card), turn, fact };
+          const known = [...state.signals, ...state.pending?.observations ?? [], ...state.next?.observations ?? [],
+            ...state.acknowledged.flatMap((entry) => entry.observations)];
+          if (!known.some((item) => isDeepStrictEqual(item, signal))) state.signals.push(signal);
+        }
+        return true;
+      });
+      monitored = result;
+      if (result) recovery = undefined;
+      return result;
+    } catch (error) {
+      const cause = reasonOf(error);
+      print(`Reconciliation unavailable: ${cause}`);
+      if (supervise && recovery !== cause && await authenticate()) {
+        const reply = await hc(['send', coordinator, 'Fabraik reconciliation unavailable. Revalidate pending work and resume manual checks.']);
+        if (reply.code === 0) recovery = cause;
+      }
+      return false;
+    }
+  }
   /** @type {JobNote[]} */
   let active = [];
   /** @type {Promise<void> | undefined} */
@@ -1189,6 +1266,12 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
             return;
           }
           if (failed) return;
+          if (store && await handoff(active)) {
+            print(line);
+            print(marker);
+            continue;
+          }
+          if (store && !await authenticate()) return unavailable('send identity could not be verified.');
           const { code } = await hc(['send', coordinator, line]);
           if (failed) return;
           if (code === 9) {
@@ -1214,9 +1297,9 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
   /** @type {Map<string, WatchedJob>} */
   const vanished = new Map();
   /** @param {WatchedJob} job */
-  function enqueue({ address, card, generation }, stop, fact) {
+  function enqueue({ address, card, generation, turn, coveredTurn }, stop, fact) {
     if (!fact || failed) return;
-    const note = { address, generation, stop, card, fact };
+    const note = { address, generation, stop, card, fact, turn: Math.max(turn, coveredTurn) };
     const key = [connection, address, generation, stop, fact].join('/');
     if (pending.has(key)) return;
     if (pending.size === PENDING_NOTES) {
@@ -1252,8 +1335,17 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
     }
   }
 
-  function refresh(snapshot) {
+  async function refresh(snapshot) {
     const refreshed = forwardSnapshot(snapshot, space);
+    if (store) {
+      const facts = [];
+      for (const job of refreshed.values()) {
+        const fact = job.lost ? 'lost' : job.state === 'finished' ? 'finished' : job.status;
+        if (!fact || fact === 'working' || (fact === 'idle' && !job.turn)) continue;
+        facts.push({ ...job, fact });
+      }
+      await handoff(facts, true);
+    }
     if (!hasSnapshot) {
       jobs = refreshed;
       hasSnapshot = true;
@@ -1293,7 +1385,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
     if (first.done) return 'hc events ended before Herdr subscribed.';
     const snapshot = forwardWireLine(first.value);
     if (snapshot.channel !== null) throw malformedForward('snapshot');
-    refresh(snapshot);
+    await refresh(snapshot);
     if (failed) return;
     let floor = snapshot.seq;
     marker = FORWARD_READY;
@@ -1308,7 +1400,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
       const { seq, type, terminal: address, data } = params;
       if (!Number.isSafeInteger(seq) || seq < 0) throw malformedForward('sequence');
       if (method !== 'heartbeat' && seq > floor) {
-        if (method === 'missed') refresh(params);
+        if (method === 'missed') await refresh(params);
         else if (FORWARD_EVENTS.has(type)) {
           const before = jobs.get(address);
           const record = type === 'labels' ? data?.record : data;
@@ -1317,7 +1409,11 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
           if (carriesRecord && !admitted) jobs.delete(address);
           else if (before || admitted) {
             const fact = observeForwardEvent(jobs, type, address, data, coordinator, space);
-            if (fact) enqueue(/** @type {WatchedJob} */ (jobs.get(address)), seq, fact);
+            const job = jobs.get(address);
+            if (fact && job) enqueue(job, seq, fact);
+            else if (store && job && ((type === 'status' && ['blocked', 'error'].includes(job.status ?? '')) || type === 'finished')) {
+              await handoff([{ ...job, fact: type === 'finished' ? 'finished' : job.status }]);
+            }
           }
           if (remoteMachine(address) !== undefined && (carriesRecord || type === 'removed')) {
             reconcileRemote(address, before, jobs.get(address), seq);
@@ -1326,6 +1422,7 @@ export async function forwardNotes({ hc, events, coordinator, space, print, auth
         floor = seq;
       }
       if (method === 'heartbeat') {
+        if (store) await handoff([], true);
         for (const job of jobs.values()) {
           if (job.state !== 'live' || job.lost || job.status !== 'working') continue;
           job.quietSince ??= now();
@@ -1478,9 +1575,12 @@ async function removeForwarder(hc, address, print) {
 // Supervises one scoped child in the project notes tab, including when the scope starts empty.
 // Exit 0 verified ready or unavailable with no live watched jobs, 4 unavailable with confirmed live ones, 1 refusal or unreadable inventory.
 /** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined,
- *   project?: string, retry?: boolean, print: (line: string) => void, now?: () => number, delay?: ForwardDelay, readinessHc?: ReadinessHc }} options */
-export async function startForwarder({ root, coordinatorRoot = root, herdrApp, hc, parent, project, print,
-  retry = false, now = () => performance.now(), delay: wait = forwardDelay, readinessHc = hc }) {
+ *   project?: string, retry?: boolean, login?: string, events?: (args: string[]) => AsyncIterable<string>, commandId?: string, wallNow?: () => number,
+ *   env?: NodeJS.ProcessEnv, runScope?: (request: { project?: string, login: string, commandId: string }) => Promise<number>, monitorGit?: (args: string[]) => string, onReady?: () => void, print: (line: string) => void, now?: () => number, delay?: ForwardDelay, readinessHc?: ReadinessHc }} options */
+export async function startForwarder(options) {
+  const { root, coordinatorRoot = root, herdrApp, hc, parent, project, print,
+    retry = false, now = () => performance.now(), delay: wait = forwardDelay, readinessHc = hc } = options;
+  if (options.login) return retainReconciliation({ ...options, coordinatorRoot, commandId: options.commandId ?? randomUUID() });
   // The parent is typed into the watch's command line, so only an address Herdr gives passes.
   if (!parent || !LOCAL_HERDR_TERMINAL.test(parent)) {
     print('Job notes not started: HC_TERMINAL_ID names no coordinator terminal.');
@@ -1514,6 +1614,7 @@ export async function startForwarder({ root, coordinatorRoot = root, herdrApp, h
         if (!named) throw new Error(`scoped watcher ${candidate.address} is already live under its earlier name.`);
         const cause = await observeForwarder({ candidate, parent, space: scope, now, delay: wait, readiness: existingReadiness });
         if (cause) return await forwardUnavailable(hc, scope, cause, print);
+        options.onReady?.();
         print(`The note forwarder ${candidate.address} is already running.`);
         return 0;
       }
@@ -1570,6 +1671,7 @@ export async function startForwarder({ root, coordinatorRoot = root, herdrApp, h
     }
     const cause = await observeForwarder({ candidate, parent, space: scope, now, delay: wait, readiness: launchedReadiness });
     if (cause) return await forwardUnavailable(hc, scope, cause, print);
+    options.onReady?.();
     print(`${launched.code === 0 ? 'Started' : 'Found'} the note forwarder ${address} in tab ${NOTES_TAB}.`);
     return 0;
   } catch (error) {
@@ -2066,7 +2168,7 @@ export async function listUnfinished({ root, herdrApp, hc, git, hostname, print,
   return 0;
 }
 
-const V4_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const V4_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const RUNTIME_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 const CODEX_JOB_FLAGS = ['--no-daemon', '--enable', 'default_mode_request_user_input'];
@@ -4360,8 +4462,8 @@ async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, 
 // `fleet` reads the machine's lead file and `workerReads` its workers, once, last before the native recheck and the write.
 // Without `project`, an unknown worker, or any record there of a project this root coordinates, holds the root. With it, the
 // name and repository ID of the project at `root`, an unknown worker holds only where that project is placed on it.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[], fleet?: () => import('./settings-state.mjs').Fleet, workerReads?: WorkerReads, project?: DependentProject, node?: string, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
-export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [], fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, project, node = process.execPath, proveCodexProcess }) {
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, recheckMain?: () => void, recheckAuthority?: () => Promise<void>, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[], fleet?: () => import('./settings-state.mjs').Fleet, workerReads?: WorkerReads, project?: DependentProject, node?: string, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, recheckMain, recheckAuthority, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [], fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, project, node = process.execPath, proveCodexProcess }) {
   const REPORT_LIMIT = 300;
   const report = (code, line) => {
     print(oneLine(line).slice(0, REPORT_LIMIT));
@@ -4649,6 +4751,7 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
 
       // Native observation can outlast the early Git checks. Verify the branch closest to the write.
       const advance = () => {
+        recheckMain?.();
         if (!recordedRefsMatch()) return hold('the recorded main refs no longer match.');
         if (status()) return hold('the root checkout is dirty.');
         if (!onMain()) return hold('the root is not attached to main.');
@@ -4675,7 +4778,8 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
       const write = async (laneHold, checkLocks) => {
         const { read: workersRead, code: workerCode } = await workerHold();
         if (workerCode !== undefined) return workerCode;
-        if (workersRead) {
+        if (recheckAuthority) await recheckAuthority();
+        if (workersRead || recheckAuthority) {
           try {
             const found = await recheckNative?.();
             if (found !== undefined) return found;
@@ -4801,8 +4905,8 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // `workerReads`), its cap is taken, or starting there is not available. The first read picks that route and the one read inside
 // the lock gives the placement, caps and workers used, so a placement that changed in between refuses. A project that runs here
 // reads the workers only where a contract or list drain is owed, which a job record there that depends on the root pauses.
-/** @param {TrackerTools & { root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
-export async function startJob({ root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, capLock, git, print, deliveryState,
+/** @param {TrackerTools & { automatic?: { recheck: () => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void> }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
+export async function startJob({ automatic, root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
   if (!parent) {
@@ -4880,6 +4984,10 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
     const ended = gate.ended(print);
     if (ended !== undefined) return ended;
     print(`Card ${card} not started: ${oneLine(/** @type {Error} */ (error).message)}`);
+    return 1;
+  }
+  if (automatic && (unfinished || earlierRecords.length)) {
+    print(`Card ${card} not started: a job already exists, automatic reconciliation cannot resume or repair it.`);
     return 1;
   }
   const prebranchCodex = !unfinished && earlierRecords.some(isCodexJobRecord);
@@ -5268,6 +5376,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       const { commit: workflow, dir: workflowRoot } = /** @type {{ commit: string, dir: string }} */ (pin);
       const driftNotice = recorded || predecessor ? workflowDriftNotice({ owner, card, commit: workflow, runtime: jobRuntime, print }) : undefined;
       if (codexPreflight) dispatchesHooks ??= pinCapabilities({ cwd: owner, commit: workflow }).has(CODEX_HOOK_DISPATCH);
+      await automatic?.recheck();
       const tabName = `job ${card}`;
       const failed = (reply) => reply.stderr.trim() || `exit ${reply.code}`;
       let tab;
@@ -5280,9 +5389,15 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       }
       const runStart = predecessor?.binding.runStart ?? recorded?.runStart ?? new Date(now()).toISOString().replace(/\.\d{3}Z$/, 'Z');
       const launch = async (runtimeLabels, argv) => {
-        const launched = await hc(['run', '--bg', '--keep', '--parent', coordinator.address, '--outlive-parent', '--name', name, '--cwd', owner,
+        const args = ['run', '--bg', '--keep', '--parent', coordinator.address, '--outlive-parent', '--name', name, '--cwd', owner,
           '--label', `herdr.space=${space.id}`, '--label', `herdr.tab=${tab.id}`, '--label', 'fabraik.role=job', '--label', `fabraik.space=${space.id}`,
-          '--label', `fabraik.card=${card}`, ...runtimeLabels.flatMap((label) => ['--label', label]), '--label', `fabraik.runstart=${runStart}`, '--json', '--', ...argv]);
+          '--label', `fabraik.card=${card}`, ...runtimeLabels.flatMap((label) => ['--label', label]), '--label', `fabraik.runstart=${runStart}`, '--json', '--', ...argv];
+        if (automatic) {
+          await automatic.recheck();
+          await automatic.reserve();
+        }
+        const launched = await hc(args);
+        if (automatic && launched.code === 0) await automatic.confirm(launchedAddress(launched, parent, 'unconfirmed job launch'), args);
         if (launched.code !== 0 || !helpPane) return launched;
         try {
           await closeAdoptedHelpPane({ root, herdrApp, space: space.id, tab: tab.id, tabName, helpPane,
@@ -6857,4 +6972,987 @@ export async function runDelivery(/** @type {DeliveryForm} */ options, dependenc
   } finally {
     controller.abort(deliveryError('the delivery command ended.'));
   }
+}
+
+// Reconciliation records are hints and receipts. Every effect still needs fresh authority and inventory.
+const RECONCILIATION_LIMIT = 1_048_576;
+const validSpace = (space) => nonempty(space) && /^[A-Za-z0-9_-]+$/.test(space);
+const validMonitor = (monitor) => isRecord(monitor) && LOCAL_HERDR_TERMINAL.test(monitor.address)
+  && positiveNumber(monitor.created_ms) && validSpace(monitor.space) && [...COORDINATOR_PROGRAMS.values()].includes(monitor.runtime)
+  && V4_UUID.test(monitor.commandId) && typeof monitor.active === 'boolean' && Number.isSafeInteger(monitor.heartbeat)
+  && monitor.heartbeat >= 0 && ['working', 'idle', 'alive', undefined].includes(monitor.proof)
+  && [undefined, 'working', 'idle'].includes(monitor.supervisor);
+const sameScope = (a, b) => a.root === b.root && a.repository === b.repository && a.space === b.space;
+const sameMonitor = (a, b) => a.address === b.address && a.created_ms === b.created_ms && a.space === b.space
+  && a.runtime === b.runtime && a.commandId === b.commandId;
+const freshHeartbeat = ({ heartbeat }, now) => heartbeat > 0 && heartbeat <= now && now - heartbeat < FORWARD_HEALTHY_MS;
+
+export function readReconciliationState(bytes, root) {
+  if (bytes.length > RECONCILIATION_LIMIT) throw new Error('oversized reconciliation state');
+  const malformed = new Error('malformed reconciliation state');
+  let state;
+  try {
+    state = JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes));
+  } catch {
+    throw malformed;
+  }
+  if (!hasKeys(state, 'acknowledged,monitor,next,pending,reports,reservations,root,signals,version') || state.version !== 1
+      || !validMonitor(state.monitor)) throw malformed;
+  if (state.root !== root) throw new Error('foreign reconciliation state');
+  let projects;
+  const scope = (item) => {
+    if (!isRecord(item) || !validSpace(item.space) || !nonempty(item.repository) || !DELIVERY_REPO.test(item.repository)) return false;
+    if (item.root !== root) {
+      projects ??= listedProjects(root) ?? [];
+      if (!projects.some((project) => project.coordinated && project.path === item.root
+        && project.repository.toLowerCase() === item.repository.toLowerCase()
+        && (!item.repositoryId || project.repositoryId === item.repositoryId))) throw new Error('foreign reconciliation scope');
+    }
+    return true;
+  };
+  const list = (items, validate) => Array.isArray(items) && items.every(validate);
+  const observation = (item) => scope(item) && positiveNumber(item.card) && positiveNumber(item.created_ms)
+    && Number.isSafeInteger(item.turn) && item.turn >= 0 && nonempty(item.fact) && nonempty(item.address);
+  const batch = (item) => item === null || (hasKeys(item, 'candidates,delivery,gaps,id,jobs,observations,omissions,scopes')
+    && V4_UUID.test(item.id) && ['sent', 'unsent', 'uncertain'].includes(item.delivery)
+    && list(item.scopes, scope) && item.scopes.length > 0
+    && list(item.observations, (fact) => observation(fact) && item.scopes.some((entry) => sameScope(fact, entry)))
+    && list(item.candidates, (card) => positiveNumber(card?.number) && item.scopes.some((entry) => sameScope(card, entry)))
+    && list(item.jobs, (job) => positiveNumber(job?.card) && item.scopes.some((entry) => sameScope(job, entry)))
+    && list(item.omissions, (itemOmitted) => nonempty(itemOmitted?.ref) && nonempty(itemOmitted.reason)
+      && item.scopes.some((entry) => sameScope(itemOmitted, entry))) && list(item.gaps, nonempty));
+  if (!batch(state.pending) || !batch(state.next) || (state.next && (!state.pending || state.pending.id === state.next.id || state.next.delivery !== 'unsent'))
+      || !list(state.signals, (signal) => signal?.fact === 'ready' ? V4_UUID.test(signal.id) : observation(signal))
+      || !list(state.reservations, (entry) => scope(entry) && positiveNumber(entry.card) && V4_UUID.test(entry.launch)
+        && nonempty(entry.repositoryId) && (entry.address === undefined ? entry.created_ms === undefined
+          : LOCAL_HERDR_TERMINAL.test(entry.address) && positiveNumber(entry.created_ms)))
+      || !list(state.reports, (report) => scope(report) && nonempty(report.ref) && nonempty(report.reason))
+      || !list(state.acknowledged, (ack) => V4_UUID.test(ack?.id) && ack.id !== state.pending?.id && ack.id !== state.next?.id
+        && list(ack.observations, observation) && nonempty(ack.digest))) throw malformed;
+  return state;
+}
+
+function reconciliationStore(root, env = process.env) {
+  const folder = join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
+  const stem = join(folder, `reconcile-${sha256(root)}`);
+  const path = stem + '.json';
+  const read = () => {
+    const fd = openLeadFile(path);
+    try {
+      if (fstatSync(fd).size > RECONCILIATION_LIMIT) throw new Error('oversized reconciliation state');
+      return readReconciliationState(readFileSync(fd), root);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  const exists = () => !!entryAt(path);
+  /** @param {Function} change @param {object} [initial] */
+  const update = async (change, initial) => {
+    if (initial) mkdirSync(folder, { mode: 0o700, recursive: true });
+    const lock = await lockLeadFile(stem + '.lock');
+    if (!lock) throw new Error('reconciliation state is locked');
+    try {
+      const state = initial && !exists() ? structuredClone(initial) : read();
+      const before = JSON.stringify(state);
+      const result = change(state);
+      const text = JSON.stringify(state);
+      if (before !== text || initial) {
+        readReconciliationState(Buffer.from(text), root);
+        const temporary = path + '.' + randomUUID();
+        writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
+        try {
+          lock.check();
+          renameSync(temporary, path);
+        } catch (error) {
+          unlinkSync(temporary);
+          throw error;
+        }
+      }
+      return result;
+    } finally {
+      lock.release();
+    }
+  };
+  return { exists, read, update };
+}
+
+function checkMonitor(monitor, expected, now) {
+  if (!sameMonitor(monitor, expected)) throw new Error('Coordinator monitor generation changed');
+  if (!freshHeartbeat(monitor, now)) throw new Error('stale reconciliation heartbeat');
+  if (!monitor.active) throw new Error('reconciliation monitor is inactive');
+}
+
+function verifyGeneration(monitor, coordinator, runtime) {
+  if (monitor.address !== coordinator.address || monitor.created_ms !== coordinator.createdMs || monitor.runtime !== runtime
+      || !coordinator.running || coordinator.state !== 'live') throw new Error('Coordinator identity or generation changed');
+}
+
+async function reconciliationAuthority(options, monitor) {
+  const root = options.coordinatorRoot;
+  const { coordinator, runtime } = await soleCoordinator({ ...options, root, space: monitor.space });
+  verifyGeneration(monitor, coordinator, runtime);
+  return coordinator;
+}
+
+const batchDigest = ({ scopes, observations, candidates, jobs, omissions, gaps }) =>
+  sha256(JSON.stringify({ scopes, observations, candidates, jobs, omissions, gaps }));
+
+function queueJudgment(state, scope, evidence) {
+  const { observations = [], candidates = [], jobs = [], omissions = [], gaps = [] } = evidence;
+  const scoped = (items) => items.map((item) => ({ ...scope, ...item }));
+  const content = { scopes: [scope], observations, candidates: scoped(candidates), jobs: scoped(jobs), omissions: scoped(omissions), gaps };
+  const digest = batchDigest(content);
+  if (state.acknowledged.some((entry) => entry.digest === digest)
+    || [state.pending, state.next].some((batch) => batch && batchDigest(batch) === digest)) return;
+  const slot = state.pending ? 'next' : 'pending';
+  const batch = state[slot] ??= { id: randomUUID(), delivery: 'unsent', ...content };
+  if (batch.scopes === content.scopes) return;
+  for (const [field, items] of Object.entries(content)) {
+    for (const item of items) if (!batch[field].some((previous) => isDeepStrictEqual(previous, item))) batch[field].push(item);
+  }
+}
+
+export async function reconciliationBatch(options) {
+  const { coordinatorRoot, id, command, print } = options;
+  const store = reconciliationStore(coordinatorRoot);
+  const { monitor } = store.read();
+  await reconciliationAuthority(options, monitor);
+  return store.update((state) => {
+    if (!sameMonitor(monitor, state.monitor)) throw new Error('Coordinator monitor generation changed');
+    const { pending } = state;
+    if (command === 'ack' && state.acknowledged.some((ack) => ack.id === id)) {
+      print(`Already acknowledged ${id}.`);
+    } else if (pending?.id !== id) {
+      print(`Batch ${id} is not pending.`);
+      return 4;
+    } else if (command === 'batch') {
+      print(JSON.stringify(pending));
+    } else {
+      state.acknowledged.push({ id, observations: pending.observations, digest: batchDigest(pending) });
+      state.pending = state.next;
+      state.next = null;
+      return `Acknowledged ${id}.`;
+    }
+    return 0;
+  }).then((result) => {
+    if (typeof result !== 'string') return result;
+    print(result);
+    return 0;
+  });
+}
+
+async function notifyJudgment(options, store, expected) {
+  const { wallNow = Date.now, hc, parent, print } = options;
+  const recipient = await reconciliationAuthority(options, expected);
+  if (recipient.status === 'blocked' || (STATUS_GATED.has(expected.runtime) && !['idle', 'done', 'working'].includes(recipient.status))) return;
+  // A crash after the send may have delivered it. Reconcile again before retrying this same revision.
+  const id = await store.update(({ monitor, pending }) => {
+    checkMonitor(monitor, expected, wallNow());
+    if (!pending || pending.delivery === 'sent') return;
+    pending.delivery = 'uncertain';
+    return pending.id;
+  });
+  if (!id) return;
+  let reply;
+  try {
+    reply = await hc(['send', parent, `Fabraik judgment batch ${id}.`]);
+  } catch {
+    print(`Delivery of judgment batch ${id} is uncertain.`);
+    return;
+  }
+  await store.update(({ monitor, pending }) => {
+    checkMonitor(monitor, expected, wallNow());
+    if (pending?.id === id) pending.delivery = reply.code === 0 ? 'sent' : reply.code === 9 ? 'unsent' : 'uncertain';
+  });
+}
+
+async function retainReconciliation(options) {
+  const { root, commandId, login, env, print, events, wallNow = Date.now, runScope, monitorGit } = options;
+  const store = reconciliationStore(root, env);
+  const unavailable = (error) => print(`Reconciliation unavailable: ${oneLine(reasonOf(error))}`);
+  let registered = false;
+  let ready = false;
+  let refreshed = false;
+  let failure;
+  let running;
+  try {
+    const loaded = monitorGit && recordedMain(monitorGit).localOid;
+    if (monitorGit) verifierCommand(root, monitorGit, root, loaded);
+    const { space } = await projectSpace(options);
+    if (!space) throw new Error('no unambiguous Coordinator space');
+    const { coordinator, runtime } = await soleCoordinator({ ...options, space: space.id });
+    const expected = { address: coordinator.address, created_ms: coordinator.createdMs, runtime, space: space.id, commandId };
+    const initial = { ...expected, heartbeat: wallNow(), active: false, proof: coordinator.status === 'working' ? 'working' : undefined };
+    await store.update((state) => {
+      if (options.reentry) {
+        checkMonitor(state.monitor, expected, wallNow());
+        ready = true;
+      } else if (!sameMonitor(state.monitor, expected) || !freshHeartbeat(state.monitor, wallNow())) {
+        state.monitor = initial;
+        if (state.pending?.delivery === 'sent') state.pending.delivery = 'uncertain';
+      }
+    }, options.reentry ? undefined : { version: 1, root, monitor: initial, signals: [], pending: null, next: null, acknowledged: [], reports: [], reservations: [] });
+    registered = true;
+    const supervise = async () => {
+      let verified = false;
+      const code = await startForwarder({ ...options, login: undefined, onReady: () => { verified = true; } });
+      if (code !== 0 || !verified) throw new Error('supervised job notes unavailable');
+    };
+    await supervise();
+    const watcher = async () => {
+      const native = await namedForwarder(options.hc, `watch-${sha256(space.id).slice(0, 26)}`);
+      const candidate = forwarderIdentity(native, expected.address, space.id);
+      if (candidate.state !== 'live' || forwardMarker(await forwardScreen(options.hc, candidate.address)) !== FORWARD_READY) {
+        throw new Error('job notes supervision lost');
+      }
+      return candidate;
+    };
+    const supervisor = await watcher();
+    const scan = async (snapshot) => {
+      const { signals } = snapshot;
+      const scopes = [undefined, ...(listedProjects(root) ?? []).filter(({ coordinated }) => coordinated).map(({ name }) => name)];
+      const gaps = [];
+      for (const project of scopes) {
+        await reconciliationAuthority(options, expected);
+        checkMonitor(store.read().monitor, expected, wallNow());
+        if (monitorGit) verifierCommand(root, monitorGit, root, loaded);
+        const status = await runScope({ project, login, commandId });
+        if (monitorGit && recordedMain(monitorGit).localOid !== loaded) {
+          // Resume the same foreground command from the new checkout before dispatching another scope.
+          refreshed = true;
+          return;
+        }
+        if (status === 6) {
+          gaps.push('GitHub quota exhausted. Follow the reported reset before resuming reconciliation.');
+          break;
+        }
+        if (status !== 0 && status !== 4) gaps.push(`${project ?? root}: reconciliation unavailable (exit ${status}).`);
+      }
+      await store.update((state) => {
+        checkMonitor(state.monitor, expected, wallNow());
+        state.signals = state.signals.filter((entry) => !signals.some((signal) => isDeepStrictEqual(signal, entry)));
+        const scope = { root, repository: claimRepository(), space: space.id };
+        const facts = signals.filter(({ fact }) => !['ready', 'done', 'idle'].includes(fact));
+        if (gaps.length || facts.length) {
+          const scopes = [scope];
+          for (const { root, repository, space } of facts) {
+            const item = { root, repository, space };
+            if (!scopes.some((entry) => sameScope(entry, item))) scopes.push(item);
+          }
+          for (const entry of scopes) {
+            const observations = facts.filter((fact) => sameScope(entry, fact));
+            if (observations.length || (entry === scope && gaps.length)) queueJudgment(state, entry, { observations, gaps: entry === scope ? gaps : [] });
+          }
+        }
+      });
+    };
+    const tick = async (first) => {
+      if (!isDeepStrictEqual(supervisor, await watcher())) throw new Error('job notes supervisor changed');
+      const current = await reconciliationAuthority(options, expected);
+      const snapshot = await store.update((state) => {
+        const { monitor } = state;
+        if (!sameMonitor(monitor, expected)) throw new Error('monitor replaced');
+        if (!freshHeartbeat(monitor, wallNow())) throw new Error('stale monitor heartbeat');
+        monitor.heartbeat = wallNow();
+        if (!monitor.active) {
+          if (current.status === 'working') monitor.proof = 'working';
+          if (['idle', 'done'].includes(current.status) && monitor.proof === 'working') monitor.proof = 'alive';
+        }
+        return state;
+      });
+      if (!snapshot.monitor.active || running) return;
+      const startup = !ready;
+      if (startup) {
+        print('reconciliation-ready');
+        ready = true;
+      }
+      const needsScan = startup || first || snapshot.signals.length || snapshot.pending?.delivery === 'uncertain';
+      if (!needsScan && snapshot.pending?.delivery !== 'unsent') return;
+      const reconcile = async () => {
+        if (needsScan) await scan(snapshot);
+        if (!refreshed) await notifyJudgment(options, store, expected);
+      };
+      if (monitorGit) {
+        // The foreground subscription continues to attest liveness while a scope process runs.
+        running = reconcile().catch((error) => { failure = error; }).finally(() => { running = undefined; });
+      } else await reconcile();
+    };
+    let first = true;
+    for await (const line of events(['events', '--json'])) {
+      const message = forwardWireLine(line);
+      if (first ? message.channel !== null || !Array.isArray(message.terminals) :
+        message.jsonrpc !== '2.0' || !Number.isSafeInteger(message.params?.seq)) throw malformedForward('monitor stream');
+      if (failure) throw failure;
+      if (refreshed) {
+        checkMonitor(store.read().monitor, expected, wallNow());
+        registered = false;
+        return 0;
+      }
+      await tick(first || message.method === 'missed');
+      first = false;
+    }
+    throw new Error('hc events ended');
+  } catch (error) {
+    unavailable(error);
+  } finally {
+    if (registered) {
+      try {
+        await store.update(({ monitor }) => {
+          if (monitor.commandId !== commandId) return;
+          monitor.active = false;
+          delete monitor.proof;
+          delete monitor.supervisor;
+        });
+      } catch (error) {
+        unavailable(error);
+      }
+    }
+    await running;
+  }
+  return 1;
+}
+
+const GUARD_DEPENDENCIES = new Set([...CODEX_SHARED_CONTRACTS, '.agents/factory-settings.json',
+  ...['unsafe-git', 'checkout-context', 'factory-sync', 'home-project', 'herdr-checkout', 'merge-evidence', 'herdr-cleanup',
+    'run-marks', 'runtimes', 'handoff-check', 'owner-menu', 'codex-hook-adapters', 'test-output-filter'].map((name) => `scripts/lib/${name}.mjs`),
+  'scripts/lib/workflow-capabilities.json']);
+const MANIFEST = '.agents/factory-manifest.json';
+const diffOptions = ['--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none'];
+const changedFiles = (git, base, head) => git(['diff', ...diffOptions, '--name-only', '-z', base, head]).split('\0').filter(Boolean);
+
+function hashesOnly(git, base, head, names, fetched) {
+  const strategy = git(['show', `${fetched}:docs/TESTING-STRATEGY.md`]);
+  const generated = strategy.split(/^## Generated files\s*$/m)[1]?.split(/^## /m)[0];
+  if (!generated?.split('\n').some((line) => line.startsWith('| `.agents/factory-manifest.json` |')
+      && line.includes('`node scripts/lib/factory-commit.mjs`'))) return false;
+  if (git(['diff', '--summary', base, head, '--', MANIFEST])) return false;
+  const patch = git(['diff', '-U2', '--no-color', '--no-ext-diff', '--no-textconv', base, head, '--', MANIFEST]);
+  const digest = /^\s*"sha256":\s*"[0-9a-f]{64}",?\s*$/;
+  let pairs = 0;
+  for (const hunk of patch.split(/^@@ .* @@.*$/m).slice(1)) {
+    let path;
+    const lines = hunk.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.startsWith(' ')) {
+        const match = /^ +"path":\s*"([^"]+)",?\s*$/.exec(line);
+        if (match) path = match[1];
+      } else if (line.startsWith('-') || line.startsWith('+')) {
+        if (!path || !names.includes(`src/${path}`) || !line.startsWith('-') || !digest.test(line.slice(1))
+          || !lines[i + 1]?.startsWith('+') || !digest.test(lines[++i].slice(1))) return false;
+        path = undefined;
+        pairs++;
+      }
+    }
+  }
+  return pairs > 0;
+}
+
+function activationHold(git, local, fetched) {
+  if (local === fetched) return;
+  const commits = git(['rev-list', '--parents', `${local}..${fetched}`]).trim().split('\n');
+  for (const commit of commits) {
+    const [head, base] = commit.split(' ');
+    if (!FULL_COMMIT.test(base) || !FULL_COMMIT.test(head)) return 'activation cannot be resolved for an incoming commit';
+    const names = changedFiles(git, base, head);
+    for (const name of names) {
+      const path = name.replace(/^src\//, '');
+      if (GUARD_DEPENDENCIES.has(path) || /^(?:\.claude\/(?:settings[^/]*\.json$|hooks\/)|\.codex\/|\.githooks\/|scripts\/gates\/)/.test(path)) {
+        return `guard activation needs judgment for ${name}`;
+      }
+      if (path === MANIFEST) {
+        try {
+          if (name === MANIFEST && hashesOnly(git, base, head, names, fetched)) continue;
+        } catch {
+          return 'manifest change is unreadable for activation';
+        }
+        return 'manifest change is structural or its hash-only proof is unavailable';
+      }
+    }
+  }
+}
+
+function checkoutRegistry(git) {
+  const records = parseWorktreeList(git(['worktree', 'list', '--porcelain', '-z']));
+  if (!records) throw new Error('unreadable checkout registry');
+  return records;
+}
+
+function cleanCheckout(git, head, owner) {
+  const [admin, common, actual] = git(['rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir', 'HEAD']).trimEnd().split('\n');
+  if (!FULL_COMMIT.test(head) || actual !== head) throw new Error('checkout HEAD changed');
+  if (!sameFolder(common, join(owner, '.git'), process.platform)) throw new Error('foreign verifier checkout');
+  for (const marker of ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG', 'rebase-apply', 'rebase-merge', 'sequencer', 'index.lock']) {
+    if (entryAt(join(admin, marker))) throw new Error(`checkout operation in progress: ${marker}`);
+  }
+  if (git(['-c', 'core.fsmonitor=false', '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'])
+      || /^[a-zS] /m.test(git(['ls-files', '-v', '-z']).split('\0').join('\n'))) throw new Error('checkout is dirty or has hidden index flags');
+}
+
+function verifyMain({ root, git, localOid, fetchedOid }) {
+  integrationGitDir(root, git);
+  const main = checkoutRegistry(git).filter(({ branch }) => branch === 'refs/heads/main');
+  if (main.length !== 1 || !sameFolder(main[0].path, root, process.platform) || main[0].HEAD !== localOid
+      || 'locked' in main[0] || 'prunable' in main[0] || git(['symbolic-ref', '--no-recurse', 'HEAD']).trim() !== 'refs/heads/main'
+      || !FULL_COMMIT.test(fetchedOid) || git(['rev-parse', '--verify', 'refs/remotes/origin/main']).trim() !== fetchedOid) {
+    throw new Error('main checkout ownership, branch or recorded commits changed');
+  }
+  cleanCheckout(git, localOid, root);
+  if (localOid === fetchedOid) return;
+  git(['merge-base', '--is-ancestor', localOid, fetchedOid]);
+  const ignored = git(['ls-files', '--others', '--ignored', '--exclude-standard', '-z']).split('\0').filter(Boolean);
+  if (ignored.length) {
+    const incoming = changedFiles(git, localOid, fetchedOid);
+    const collision = ignored.find((path) => incoming.some((name) => path === name || path.startsWith(name + '/') || name.startsWith(path + '/')));
+    if (collision) throw new Error(`incoming file collides with ignored path ${collision}`);
+  }
+}
+
+const PULL_FIELDS = 'number,state,isCrossRepository,baseRefName,headRefName,headRefOid,isDraft,changedFiles';
+
+function openJobPulls(gh, repository) {
+  const pulls = JSON.parse(gh(['pr', 'list', '--repo', `github.com/${repository}`, '--state', 'open', '--json', PULL_FIELDS, '--limit', '100']));
+  if (!Array.isArray(pulls) || pulls.length >= 100 || new Set(pulls.map((pull) => pull?.number)).size !== pulls.length
+    || pulls.some((pull) => !positiveNumber(pull?.number) || !nonempty(pull.headRefName) || pull.state !== 'OPEN'
+      || typeof pull.isCrossRepository !== 'boolean' || typeof pull.isDraft !== 'boolean' || !FULL_COMMIT.test(pull.headRefOid))) {
+    throw new Error('open pull request inventory incomplete');
+  }
+  return pulls.filter((pull) => JOB_BRANCH.test(pull.headRefName));
+}
+
+function pullPaths(gh, repository, pull) {
+  const { number, changedFiles: count } = pull;
+  if (pull.isCrossRepository || pull.baseRefName !== 'main' || !positiveNumber(count) || count > 3000) {
+    throw new Error('unverified identity, base or file count');
+  }
+  const paths = new Set();
+  const names = new Set();
+  for (let page = 1; page <= Math.ceil(count / 100); page++) {
+    const files = JSON.parse(gh(['api', '--method', 'GET', `/repos/${repository}/pulls/${number}/files?per_page=100&page=${page}`, '--hostname', 'github.com']));
+    if (!Array.isArray(files) || files.length !== Math.min(100, count - names.size)) throw new Error('incomplete file count');
+    for (const file of files) {
+      if (!nonempty(file?.filename) || names.has(file.filename) || !nonempty(file.status)
+          || (['renamed', 'copied'].includes(file.status) && !nonempty(file.previous_filename))) throw new Error('missing or duplicate file name');
+      names.add(file.filename);
+      paths.add(file.filename);
+      if (file.previous_filename) paths.add(file.previous_filename);
+    }
+  }
+  const after = JSON.parse(gh(['pr', 'view', String(number), '--repo', `github.com/${repository}`, '--json', PULL_FIELDS]));
+  if (names.size !== count || !isDeepStrictEqual(after, pull)) throw new Error('pull identity, head or count changed');
+  return { ...pull, paths: [...paths] };
+}
+
+function worktreeEvidence({ git, fetchedOid }, path, gaps, card) {
+  const local = (args) => git(['-c', 'core.fsmonitor=false', '-C', path, '--no-optional-locks', ...args]);
+  const readHead = () => local(['rev-parse', 'HEAD']).trim();
+  const head = readHead();
+  const base = local(['merge-base', 'origin/main', head]).trim();
+  if (![head, base].every((oid) => FULL_COMMIT.test(oid))) throw new Error('missing worktree head or base');
+  const committed = changedFiles(local, base, head);
+  const modes = local(['diff', ...diffOptions, '--raw', '-z', base, head]).split('\0').filter(Boolean);
+  const changes = local(['status', '--porcelain=v2', '-z', '--untracked-files=all', '--ignore-submodules=none']).split('\0').filter(Boolean);
+  const hidden = local(['ls-files', '-v', '-z']).split('\0').filter((entry) => /^[a-zS] /.test(entry));
+  if (hidden.length) gaps.push(`#${card}: hidden index changes`);
+  if (changes.some((entry) => entry.includes(MANIFEST)) || (committed.includes(MANIFEST) && !hashesOnly(local, base, head, committed, fetchedOid))) {
+    gaps.push(`#${card}: manifest overlap requires judgment`);
+  }
+  if (readHead() !== head) gaps.push(`#${card}: moving worktree head`);
+  return { path, head, base, committed, modes, changes, hidden };
+}
+
+function planPaths(directory, card) {
+  if (!entryAt(directory)) return [];
+  if (longRealpath(directory) !== directory) throw new Error('noncanonical worklog');
+  const prefix = `job-${card}`;
+  const plans = [];
+  for (const file of readdirSync(directory)) {
+    if (!(file === prefix + '-plan.md' || (file.startsWith(prefix + '-') && /[-.]plan(?:[-.].*)?\.md$/.test(file)))) continue;
+    const path = join(directory, file);
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.size > RECONCILIATION_LIMIT) throw new Error('unreadable or oversized plan');
+    const text = readFileSync(path, 'utf8');
+    // Retain possible edits as data. Only the Coordinator judges which paths are actually in scope.
+    plans.push({ path, paths: [...new Set([...text.matchAll(/`([^`\r\n]+)`/g)].map((match) => match[1]))] });
+  }
+  return plans;
+}
+
+function siblingEvidence(options, inventory, gh) {
+  const { jobs, pulls, worktrees, gaps, scope } = inventory;
+  for (const job of jobs) {
+    const { card } = job;
+    const path = worktrees.get(card);
+    const directories = [];
+    if (options.project) directories.push(join(options.coordinatorRoot, '.claude/worklog', options.project.name));
+    if (path) {
+      directories.push(join(path, '.claude/worklog'));
+      try {
+        job.worktree = worktreeEvidence(options, path, gaps, card);
+      } catch (error) {
+        gaps.push(`#${card}: worktree ${reasonOf(error)}`);
+      }
+    } else if (!job.launch) gaps.push(`#${card}: no registered local worktree, remote changes unknown`);
+    job.plans = [];
+    for (const directory of directories) {
+      try {
+        job.plans.push(...planPaths(directory, card));
+      } catch (error) {
+        gaps.push(`#${card}: worklog ${directory}: ${reasonOf(error)}`);
+      }
+    }
+    job.pulls = [];
+    for (const pull of pulls.filter((item) => item.headRefName === `job/${card}`)) {
+      try {
+        job.pulls.push(pullPaths(gh, scope.repository, pull));
+      } catch (error) {
+        gaps.push(`#${card}, pull #${pull.number}: ${reasonOf(error)}`);
+      }
+    }
+  }
+}
+
+function repositoryScope(options, gate, space) {
+  const { root, git, repository, project } = options;
+  const origin = readOrigin({ git });
+  const slug = deliveryOriginSlug(origin);
+  if (repository && slug.toLowerCase() !== repository.toLowerCase()) throw new Error('clone origin differs from enrollment');
+  const verified = originRepository({ git, exec: gate.gh, origin });
+  if (verified.nameWithOwner.toLowerCase() !== slug.toLowerCase() || verified.defaultBranch !== 'main'
+      || (project && verified.id !== project.repositoryId)) throw new Error('repository identity changed');
+  return { root, space, repository: verified.nameWithOwner, repositoryId: verified.id };
+}
+
+async function automaticInventory(options, scope, store, gate) {
+  const { root, git, hc, project, fleet, workerReads, print, hostname } = options;
+  const { gh } = gate;
+  const board = options.readBoard?.(gh);
+  const kinds = (options.cardKinds ?? configuredCardKinds)(CONFIGURED_KINDS, board);
+  if (kinds.unread) throw new Error(kinds.unread);
+  const ready = startableCards(gh, print, board, kinds.kinds);
+  if (!ready) throw new Error('unresolved board content');
+  const cards = new Map();
+  const running = new Map();
+  const gaps = [];
+  for (const row of ready.rows.map(normalizeItem)) {
+    if (!positiveNumber(row.number)) continue;
+    if (cards.has(row.number)) throw new Error(`duplicate board card #${row.number}`);
+    cards.set(row.number, row);
+    if (row.state === 'OPEN' && ['In progress', 'In review', 'Awaiting push'].includes(row.status)) running.set(row.number, { card: row.number });
+  }
+  const worktrees = registeredWorktrees(root, git);
+  const remote = await placedJobs({ fleet, workerReads, project });
+  const unfinished = await unfinishedJobs({ root, git, gate, board, hc, space: scope.space, hostname, worktrees, repository: scope.repository, remote });
+  for (const job of unfinished) {
+    if (job.detail === 'its card is closed' || cards.get(job.card)?.status === 'Backlog') continue;
+    running.set(job.card, job);
+  }
+  const pulls = openJobPulls(gh, scope.repository);
+  for (const { headRefName } of pulls) {
+    const card = Number(headRefName.slice(4));
+    if (!positiveNumber(card)) throw new Error('invalid job pull identity');
+    const row = cards.get(card);
+    if (row?.state !== 'CLOSED' && row?.status !== 'Backlog' && !running.has(card)) running.set(card, { card });
+  }
+  const { terminals, hiddenFinished } = await jobTerminalListing(hc, ['fabraik.role=job'], true);
+  if (hiddenFinished !== 0) throw new Error('incomplete terminal inventory');
+  const visible = new Set();
+  for (const { address, state } of terminals) {
+    if (!isLive(address, state)) {
+      if (state !== 'finished') throw new Error(`unknown terminal state for ${address}`);
+      continue;
+    }
+    const { record } = await readJob(hc, address, true);
+    const labels = record.labels;
+    if (labels?.['fabraik.role'] !== 'job' || !validSpace(labels['fabraik.space'])) throw new Error(`unknown terminal scope for ${address}`);
+    if (labels['fabraik.space'] !== scope.space && labels['fabraik.repository'] !== scope.repositoryId
+        && (record.cwd !== root || labels['fabraik.repository'] !== undefined) && ![...worktrees.values()].includes(record.cwd)) continue;
+    const card = Number(forwardCard(labels, address));
+    if (!positiveNumber(record.created_ms)) throw new Error(`unknown terminal generation for ${address}`);
+    visible.add(`${address}:${record.created_ms}`);
+    running.set(card, { ...running.get(card), card, address, created_ms: record.created_ms, nativeStatus: record.status?.state });
+    if (remoteMachine(address)) gaps.push(`#${card}: remote worktree at ${address} is unreadable locally`);
+  }
+  const { reservations } = store.read();
+  const settled = new Set();
+  for (const reservation of reservations) {
+    const { card, address, created_ms: created, repositoryId, launch } = reservation;
+    if (repositoryId !== scope.repositoryId) continue;
+    const row = cards.get(card);
+    if (visible.has(`${address}:${created}`) || row?.state === 'CLOSED' || row?.status === 'Backlog') {
+      settled.add(launch);
+      continue;
+    }
+    if (!row) {
+      const reply = JSON.parse(gh(['issue', 'view', String(card), '--repo', scope.repository, '--json', 'state']));
+      if (reply?.state === 'CLOSED') {
+        settled.add(launch);
+        continue;
+      }
+    }
+    running.set(card, { ...running.get(card), ...reservation });
+    if (!address) gaps.push(`#${card}: launch outcome uncertain`);
+  }
+  if (settled.size) await store.update((state) => {
+    state.reservations = state.reservations.filter(({ launch }) => !settled.has(launch));
+  });
+  const numbers = [...new Set([...ready.candidates.map(({ number }) => number), ...running.keys()])];
+  const details = fetchCardDetails(gh, numbers, undefined, board);
+  gate.check();
+  const omissions = [...ready.omissions];
+  const candidates = [];
+  for (const candidate of ready.candidates) {
+    const { number } = candidate;
+    const detail = details.get(number);
+    const missing = detail?.unavailable ?? detail?.commentsUnavailable;
+    if (!detail || missing != null) {
+      const reason = `owner comments unreadable: ${missing ?? 'missing details'}`;
+      omissions.push({ ref: cardRef(number), reason });
+      gaps.push(`#${number}: ${reason}`);
+    } else if (detail.comments.some((comment) => comment.trimStart().startsWith('Needs owner:'))) {
+      omissions.push({ ref: cardRef(number), reason: 'Needs owner: outstanding on-card hold' });
+    } else if (running.has(number)) {
+      omissions.push({ ref: cardRef(number), reason: 'job underway' });
+    } else candidates.push({ ...candidate, body: detail.body });
+  }
+  const jobs = [...running.values()].map((job) => {
+    const detail = details.get(job.card);
+    if (!detail || detail.unavailable || detail.commentsUnavailable) gaps.push(`#${job.card}: card details unavailable`);
+    const row = cards.get(job.card);
+    return { ...job, title: row?.title, status: row?.status, body: detail?.body };
+  });
+  return { scope, candidates, jobs, gaps, omissions, worktrees, pulls };
+}
+
+function automaticStart(options, scope, store, gate, inventory) {
+  const { hc, parent, monitor, wallNow = Date.now, git, fleet, cap, now } = options;
+  const card = inventory.candidates[0].number;
+  const launch = randomUUID();
+  const reservation = { ...scope, card, launch };
+  const verify = (state) => {
+    checkMonitor(state.monitor, monitor, wallNow());
+    if (state.reservations.some((entry) => entry.repositoryId === scope.repositoryId)) throw new Error('a sibling launch is reserved');
+  };
+  return {
+    recheck: async () => {
+      const lead = fleet?.();
+      if (options.project && (lead?.placement.get(options.project.name) ?? 'local') !== 'local') throw new Error('project placement changed');
+      const limit = lead?.cap ?? cap();
+      if (!isDeepStrictEqual(repositoryScope(options, gate, scope.space), scope)) throw new Error('repository changed');
+      const current = await automaticInventory(options, scope, store, gate);
+      if (current.jobs.length || !isDeepStrictEqual(current.candidates[0], inventory.candidates[0])) throw new Error('sibling inventory, owner hold or board order changed');
+      if (limit !== 'off') {
+        const taken = await placesTaken(hc, now, options.proveCodexProcess);
+        const outstanding = store.read().reservations.filter((entry) => !taken.some(({ record }) =>
+          record.address === entry.address && record.created_ms === entry.created_ms));
+        if (taken.length + outstanding.length >= limit) throw new Error('machine cap reached or a place is reserved');
+      }
+      options.verifyCode?.();
+      verifyMain(options);
+      if (readOrigin({ git }) !== options.origin) throw new Error('origin changed before launch');
+      if (options.project && (await coordinatorTerminals({ root: options.root, herdrApp: options.herdrApp, hc, platform: options.platform ?? process.platform })).terminals.some(({ running }) => running)) {
+        throw new Error('the enrolled project now runs its own Coordinator');
+      }
+      await reconciliationAuthority(options, monitor);
+      verify(store.read());
+    },
+    reserve: () => store.update((state) => {
+      verify(state);
+      state.reservations.push(reservation);
+    }),
+    confirm: async (address, args) => {
+      const record = await readRecord(hc, address, 'confirm the launched job', (native) => native);
+      const labels = args.filter((_, i) => args[i - 1] === '--label');
+      if (record?.address !== address || record.state !== 'live' || !positiveNumber(record.created_ms) || record.parent !== parent
+          || record.cwd !== options.coordinatorRoot || !record.keep || record.name !== args[args.indexOf('--name') + 1]
+          || !isDeepStrictEqual(record.argv, args.slice(args.indexOf('--') + 1)) || labels.some((pair) => {
+            const at = pair.indexOf('=');
+            return record.labels?.[pair.slice(0, at)] !== pair.slice(at + 1);
+          })) throw new Error(`#${card} launch identity could not be confirmed`);
+      await store.update((state) => {
+        checkMonitor(state.monitor, monitor, wallNow());
+        const entry = state.reservations.find((item) => item.launch === launch);
+        if (!entry) throw new Error('launch reservation disappeared');
+        Object.assign(entry, { address, created_ms: record.created_ms });
+      });
+    },
+  };
+}
+
+async function recordRound(options, scope, inventory, store, held) {
+  const { candidates, jobs, omissions, gaps } = inventory;
+  const reports = [...omissions, ...candidates.map(({ number }) => ({
+    ref: cardRef(number), reason: gaps.join(', ') || `overlap judgment with ${jobs.map(({ card }) => '#' + card).join(', ')}`,
+  }))].map((report) => ({ ...scope, ...report }));
+  await store.update((state) => {
+    checkMonitor(state.monitor, options.monitor, options.wallNow());
+    for (const report of reports) {
+      if (!state.reports.some((entry) => isDeepStrictEqual(entry, report))) options.print(`${scope.repository} ${report.ref}: ${oneLine(report.reason)}`);
+    }
+    state.reports = [...state.reports.filter((report) => !sameScope(report, scope)), ...reports];
+    if (held) queueJudgment(state, scope, inventory);
+  });
+}
+
+// Entry after the target-code sweep. Moving main ends this process's round.
+export async function reconcileRound(input) {
+  const options = { wallNow: Date.now, ...input };
+  const { root, coordinatorRoot, monitor, git, localOid, fetchedOid, print, wallNow } = options;
+  const store = reconciliationStore(coordinatorRoot, options.env);
+  const gate = trackerGate(options.rawGh);
+  let scope = { root, space: monitor.space, repository: options.repository ?? claimRepository() };
+  const unavailable = (reason) => {
+    print(`Reconciliation unavailable: ${oneLine(reason)}`);
+    return 1;
+  };
+  const authorize = async () => {
+    await reconciliationAuthority(options, monitor);
+    checkMonitor(store.read().monitor, monitor, wallNow());
+    options.verifyCode?.();
+  };
+  try {
+    await authorize();
+    const { space } = await projectSpace(options);
+    if (!space) throw new Error('project space unavailable');
+    scope.space = space.id;
+    const homeGit = options.homeGit ?? ((args) => execFileSync('git', args, {
+      cwd: coordinatorRoot, encoding: 'utf8', env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' }, stdio: 'pipe',
+    }));
+    const activation = () => {
+      if (root !== coordinatorRoot) {
+        const homeHold = activationHold(homeGit, homeGit(['rev-parse', 'main']).trim(), homeGit(['rev-parse', 'origin/main']).trim());
+        if (homeHold) return `Home ${homeHold}`;
+      }
+      return activationHold(git, localOid, fetchedOid);
+    };
+    const hold = activation();
+    if (hold) {
+      await recordRound(options, scope, { jobs: [], candidates: [], omissions: [], gaps: [hold] }, store, true);
+      print(`Reconciliation held: ${hold}`);
+      return 4;
+    }
+    verifyMain(options);
+    if (localOid !== fetchedOid) {
+      const lines = [];
+      const result = await (options.followMain ?? followMain)({ ...options, gh: gate.gh,
+        print: (line) => { print(line); lines.push(line); },
+        recheckAuthority: () => reconciliationAuthority(options, monitor),
+        recheckMain: () => {
+          checkMonitor(store.read().monitor, monitor, wallNow());
+          options.verifyCode?.();
+          verifyMain(options);
+          const reason = activation();
+          if (reason) throw new Error(reason);
+        } });
+      if (gate.ended(print)) return HELD_EXIT;
+      if (result !== 0) {
+        const reason = lines.join(' ') || `root update ${result === 7 ? 'held' : 'unavailable'}`;
+        await recordRound(options, scope, { jobs: [], candidates: [], omissions: [], gaps: [reason] }, store, true);
+        if (result !== 7) return unavailable(reason);
+        print(`Reconciliation held: ${reason}`);
+        return 4;
+      }
+      verifyMain({ ...options, localOid: fetchedOid });
+      return 0;
+    }
+    scope = repositoryScope(options, gate, space.id);
+    options.origin = readOrigin({ git });
+    const inventory = await automaticInventory(options, scope, store, gate);
+    const { candidates, jobs, gaps, omissions } = inventory;
+    if (!jobs.length && candidates.length) {
+      const card = candidates[0].number;
+      const reasons = [];
+      const automatic = automaticStart(options, scope, store, gate, inventory);
+      const result = await startJob({ ...options, card, automatic, print: (line) => { reasons.push(line); print(line); } });
+      if (result === HELD_EXIT || gate.ended(print)) return HELD_EXIT;
+      if (result !== 0) {
+        gaps.push(reasons.join(' ') || `#${card}: launch unavailable`);
+      } else {
+        candidates.shift();
+        const reserved = store.read().reservations.find((entry) => entry.repositoryId === scope.repositoryId && entry.card === card);
+        if (!reserved?.address) throw new Error(`#${card} launch unconfirmed`);
+        jobs.push(reserved);
+      }
+    }
+    if (jobs.length && candidates.length) siblingEvidence(options, inventory, gate.gh);
+    if (gate.ended(print)) return HELD_EXIT;
+    const held = gaps.length || candidates.length || omissions.some(({ reason }) => reason === 'parked');
+    await recordRound(options, scope, inventory, store, held);
+    if (held) {
+      print(`Reconciliation held: ${gaps.join(' ') || (candidates.length ? 'sibling overlap needs judgment' : 'parked card needs judgment')}`);
+      return 4;
+    }
+    print('Reconciliation complete.');
+    return 0;
+  } catch (error) {
+    if (gate.ended(print)) return HELD_EXIT;
+    try {
+      await recordRound(options, scope, { jobs: [], candidates: [], omissions: [], gaps: [reasonOf(error)] }, store, true);
+    } catch (failure) {
+      return unavailable(`${reasonOf(error)}; ${reasonOf(failure)}`);
+    }
+    return unavailable(reasonOf(error));
+  }
+}
+
+function verifierCommand(home, git, path, target) {
+  const reader = (args) => git(['-C', path, ...args]);
+  if (longRealpath(path) !== path) throw new Error('noncanonical verifier checkout');
+  cleanCheckout(reader, target, home);
+  const command = join(path, 'scripts', 'coordinator.mjs');
+  if (longRealpath(command) !== command || !/^100(?:644|755) blob /.test(reader(['ls-tree', target, '--', 'scripts/coordinator.mjs']))
+      || !readFileSync(command, 'utf8').includes('reconcile')) throw new Error('verified reconciliation command unavailable');
+  return command;
+}
+
+function recordedMain(git) {
+  const [localOid, fetchedOid] = git(['rev-parse', 'refs/heads/main^{commit}', 'refs/remotes/origin/main^{commit}']).trim().split('\n');
+  if (![localOid, fetchedOid].every((id) => FULL_COMMIT.test(id))) throw new Error('main commit unreadable');
+  return { localOid, fetchedOid };
+}
+
+/** @returns {Promise<number>} */
+async function runReconciliationProcess(command, { project, login, commandId }, revision = '', refresh = false) {
+  const args = [refresh ? 'forward' : 'reconcile', ...(project ? ['--project', project] : []), '--login', login];
+  const child = spawn(process.execPath, [command, ...args], { stdio: ['ignore', 'inherit', 'inherit'],
+    env: { ...process.env, FABRAIK_RECONCILE_COMMAND: commandId, FABRAIK_RECONCILE_REVISION: revision, GIT_NO_REPLACE_OBJECTS: '1' } });
+  return await new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (code) => resolve(code ?? 1));
+  });
+}
+
+// The runtime retains one foreground command. After an update it waits for the new observer, keeping its ancestry.
+export async function monitorCoordinator(options) {
+  const { root, monitorGit, login } = options;
+  const inherited = process.env.FABRAIK_RECONCILE_COMMAND;
+  const commandId = inherited ?? randomUUID();
+  const runScope = (scope) => runReconciliationProcess(join(root, 'scripts', 'coordinator.mjs'), scope);
+  let result = await retainReconciliation({ ...options, runScope, commandId, reentry: !!inherited });
+  if (inherited) return result;
+  while (result === 0) {
+    const { localOid, fetchedOid } = recordedMain(monitorGit);
+    verifyMain({ root, git: monitorGit, localOid, fetchedOid });
+    const command = verifierCommand(root, monitorGit, root, fetchedOid);
+    result = await runReconciliationProcess(command, { login, commandId, project: undefined }, '', true);
+  }
+  return result;
+}
+
+// The old process only selects a checkout and waits. In particular it never reads the board after advancing main.
+export async function reconcileCoordinator(options) {
+  const { coordinatorRoot: home, homeGit, git, root, project, login, print } = options;
+  const store = reconciliationStore(home);
+  const { monitor } = store.read();
+  const { commandId } = monitor;
+  const request = { login, project: project?.name, commandId };
+  const revision = process.env.FABRAIK_RECONCILE_REVISION;
+  const authorize = async () => {
+    await reconciliationAuthority(options, monitor);
+    checkMonitor(store.read().monitor, monitor, Date.now());
+    if (process.env.FABRAIK_RECONCILE_COMMAND && process.env.FABRAIK_RECONCILE_COMMAND !== commandId) throw new Error('monitor replaced');
+  };
+  await authorize();
+  integrationGitDir(home, homeGit);
+  if (project) integrationGitDir(root, git);
+  if (!revision) {
+    const origin = readOrigin({ git });
+    const slug = deliveryOriginSlug(origin);
+    if (slug.toLowerCase() !== (options.repository ?? claimRepository()).toLowerCase()) throw new Error('board and origin repository differ');
+    git(['fetch', '--no-prune', 'origin', 'main']);
+    const refs = recordedMain(git);
+    const target = project ? recordedMain(homeGit).fetchedOid : refs.fetchedOid;
+    const registry = checkoutRegistry(homeGit);
+    const jobs = new Set(registeredWorktrees(home, homeGit).values());
+    let verifier;
+    let created;
+    let result;
+    for (const record of registry) {
+      if (record.HEAD !== target || 'locked' in record || 'prunable' in record || jobs.has(record.path)
+          || (record.path !== home && !('detached' in record))) continue;
+      try {
+        verifierCommand(home, homeGit, record.path, target);
+        verifier = record.path;
+        break;
+      } catch {
+        // Leave an ineligible checkout intact and try the next registered checkout.
+      }
+    }
+    try {
+      if (!verifier) {
+        await authorize();
+        verifier = join(longRealpath(tmpdir()), `fabraik-verifier-${randomUUID()}`);
+        homeGit(['-c', 'core.hooksPath=', 'worktree', 'add', '--detach', verifier, target]);
+        created = verifier;
+      }
+      const invoke = async (directory, versions) => {
+        await authorize();
+        const command = verifierCommand(home, homeGit, directory, target);
+        return await runReconciliationProcess(command, request, JSON.stringify({ ...versions, target, origin }));
+      };
+      result = await invoke(verifier, refs);
+      if (result === 0 && refs.localOid !== refs.fetchedOid) {
+        verifyMain({ root, git, ...refs, localOid: refs.fetchedOid });
+        result = await invoke(home, { ...refs, localOid: refs.fetchedOid });
+      }
+    } finally {
+      if (created) {
+        try {
+          await authorize();
+          verifierCommand(home, homeGit, created, target);
+          homeGit(['worktree', 'remove', created]);
+        } catch (error) {
+          print(`Reconciliation unavailable: verifier preserved at ${created}: ${reasonOf(error)}`);
+          result = 1;
+        }
+      }
+    }
+    return result;
+  }
+  const { localOid, fetchedOid, target, origin } = JSON.parse(revision);
+  const path = resolve(import.meta.dirname, '..', '..');
+  const verifyCode = () => {
+    const current = recordedMain(homeGit);
+    if (current.fetchedOid !== target || origin !== readOrigin({ git })
+        || (options.repository ?? claimRepository()).toLowerCase() !== deliveryOriginSlug(origin).toLowerCase()) {
+      throw new Error('verified Coordinator revision or repository changed');
+    }
+    verifierCommand(home, homeGit, path, target);
+    if (!isDeepStrictEqual(project ? recordedMain(git) : current, { localOid, fetchedOid })) throw new Error('recorded main refs changed');
+  };
+  const recheck = async () => {
+    await authorize();
+    verifyCode();
+    checkMonitor(store.read().monitor, monitor, Date.now());
+  };
+  await recheck();
+  const reasons = [];
+  const report = (line) => { print(line); reasons.push(line); };
+  const sweep = await sweepCoordinator({ ...options, root: home, project: project?.name, git: homeGit, recheck, print: report });
+  if (sweep !== 0) {
+    const reason = reasons.join(' ') || 'incomplete sweep';
+    const scope = { root, repository: options.repository ?? claimRepository(), space: (await projectSpace(options)).space?.id ?? monitor.space };
+    await store.update((state) => {
+      checkMonitor(state.monitor, monitor, Date.now());
+      queueJudgment(state, scope, { gaps: [reason] });
+    });
+    print(`Reconciliation ${sweep === 4 ? 'held' : 'unavailable'}: ${reason}`);
+    return sweep;
+  }
+  await recheck();
+  // An enrolled project's sweep may use the isolated Home verifier while Home activation holds all fresh starts.
+  if (project && recordedMain(homeGit).localOid !== target) {
+    const scope = { root, repository: options.repository, space: (await projectSpace(options)).space?.id ?? monitor.space };
+    const cause = 'Home main has not advanced to the verified target';
+    await store.update((state) => {
+      checkMonitor(state.monitor, monitor, Date.now());
+      queueJudgment(state, scope, { gaps: [cause] });
+    });
+    print(`Reconciliation held: ${cause}`);
+    return 4;
+  }
+  let supervised = false;
+  const code = await startForwarder({ ...options, login: undefined, project: project?.name, onReady: () => { supervised = true; } });
+  if (code !== 0 || !supervised) throw new Error('job notes supervision unavailable');
+  return await reconcileRound({ ...options, monitor, localOid, fetchedOid, verifyCode });
 }

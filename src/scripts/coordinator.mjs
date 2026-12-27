@@ -16,6 +16,10 @@
 //   node scripts/coordinator.mjs launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort>
 //   node scripts/coordinator.mjs launch --runtime codex --login <GitHub login>
 //   node scripts/coordinator.mjs launch-job [NAME=value...] <program> [argument...]
+//   node scripts/coordinator.mjs forward --login <GitHub login>
+//   node scripts/coordinator.mjs reconcile [--project <name>] --login <GitHub login>
+//   node scripts/coordinator.mjs batch <id>
+//   node scripts/coordinator.mjs ack <id>
 //   node scripts/coordinator.mjs wake
 //   node scripts/coordinator.mjs sweep [--project <name>]
 //
@@ -50,7 +54,9 @@
 // `cards`, `unfinished` and `start` use that project's board under the home's own Coordinator. `start` refuses while the project's
 // own space runs a Coordinator, and refuses a Codex job. `sweep` checks the clone before reading its GitHub delivery evidence.
 //
-// `wake` types one fixed line into the project's live coordinator through `hc send`, with no tracker request. `open`
+// With live supervision, `wake` queues a Ready signal. Otherwise it sends the original fixed line, with no tracker request.
+// `forward --login` observes native events and dispatches `reconcile` from verified code. The Coordinator reads a judgment
+// revision through `batch` and confirms that exact revision with `ack`. A stale revision returns 4. `open`
 // opens the coordinator as a Coordinator tab in the project's Herdr space. The login-less route, Herdr's chooser's and the
 // queue panel's, uses the signed-in GitHub login; `open` alone opens the runtime saved as the project's default. `sweep`, run from the verified Coordinator, checks completed local jobs and retires their
 // exact native records and panes. `cards` prints the startable Ready cards in build order,
@@ -104,7 +110,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { configuredTracker } from './lib/board.mjs';
-import { classifyCard, runCommand } from './lib/closeout-cleanup.mjs';
+import { classifyCard, homeConfigPreflight, runCommand } from './lib/closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath, MANIFEST_PATH, readManifest } from './lib/factory-sync.mjs';
 import { isGitHubLogin, readGitHubLogin, runGh } from './lib/gh-exec.mjs';
 import { checkableProjectName, coordinatedHomeProjects, listedProjects, localHomeProject, readEnrollmentProject, workingHome } from './lib/home-project.mjs';
@@ -112,19 +118,19 @@ import { sameFolder } from './lib/job-cards.mjs';
 import { defaultRunner } from './lib/merge-evidence.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { proveCodexRecord } from './lib/process-inspection.mjs';
-import { checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, parseWorkerPreparation, pinCodexExecutable, prepareWorker, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
+import { reconcileCoordinator, reconciliationBatch, monitorCoordinator, V4_UUID, checkEnrollment, checkWorker, chooseCodexHome, ENVIRONMENT_WORD, followMain, forwardAuthentication, forwardNotes, FULL_COMMIT, herdrCommand, launchCoordinator, launchJob, listCards, listUnfinished, openCoordinator, parseWorkerCheck, parseWorkerPreparation, pinCodexExecutable, prepareWorker, queryCodexPackage, readMiseCodex, readReviewedHome, requirePackagedCodex, requireResponderIdentity, selectCodex, startForwarder, startJob, sweepCoordinator, wakeCoordinator } from './lib/coordinator.mjs';
 import { observeCodexBinding, readLiveCodexBinding } from './lib/herdr-binding.mjs';
 import { lockMachineCap } from './lib/cap-lock.mjs';
 import { leadFilePath, readFleet, readLead } from './lib/settings-state.mjs';
 import { COORDINATOR_RUNTIMES, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME, readJobChoice, RUNTIMES } from './lib/runtimes.mjs';
 import { repositoryRoot } from './pre-approved-run.mjs';
 
-const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open [--runtime <claude|codex|antigravity>] | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | prepare-worker --project <name> <card> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | wake';
+const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [--runtime <claude|codex|antigravity>] | open [--runtime <claude|codex|antigravity>] | check-enrollment --project <name> | check-worker --project <name> --machine <machine> --home <absolute Home folder on that machine> | prepare-worker --project <name> <card> | cards [--project <name>] --login <GitHub login> | unfinished [--project <name>] --login <GitHub login> | start [--project <name>] <card> --login <GitHub login> [--runtime <claude|codex>] [--model <model> --effort <effort>] | follow-main [--project <name>] <local-oid> <fetched-oid> (0 advanced/current, 1 unavailable/unauthorized, 2 invalid usage, 7 verified hold) | bind-job | forward [--project <name>] [--retry] | forward-watch [--project <name>] --coordinator <address> --space <space id> | launch --runtime <claude|antigravity> --login <GitHub login> --model <model> --effort <effort> | launch --runtime codex --login <GitHub login> | launch-job [NAME=value...] <program> [argument...] | sweep [--project <name>] | forward --login <GitHub login> | reconcile [--project <name>] --login <GitHub login> | batch <id> | ack <id> | wake';
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
 // The subcommands a home runs for an enrolled project, which take `--project <name>` straight after the subcommand.
-const PROJECT_COMMANDS = ['start', 'cards', 'unfinished', 'forward', 'forward-watch', 'follow-main', 'sweep'];
+const PROJECT_COMMANDS = ['start', 'cards', 'unfinished', 'forward', 'forward-watch', 'follow-main', 'sweep', 'reconcile'];
 const CODEX_HOOK_CONFIG = '.codex/hooks.json';
 const CODEX_GIT_GUARD = '.codex/hooks/block-unsafe-git.mjs';
 const CODEX_QUESTION_HOOK = '.codex/hooks/owner-menu.mjs';
@@ -349,6 +355,8 @@ function parse(args) {
   if (PROJECT_COMMANDS.includes(command) && words[0] === '--project') {
     const project = words[1];
     if (typeof project !== 'string' || project === '' || project.startsWith('-')) return undefined;
+    if (command === 'reconcile' && !checkableProjectName(project)) return undefined;
+    if (command === 'forward' && words[2] === '--login') return undefined;
     const options = parseOperands(command, words.slice(2));
     return options && { ...options, project };
   }
@@ -356,7 +364,7 @@ function parse(args) {
 }
 
 // The command and its operands, or undefined for any other shape.
-/** @returns {{ command: 'start', card: number, login: string, runtimeOverride?: 'claude' | 'codex', choice?: { model: string, effort: string } } | { command: 'follow-main', localOid: string, fetchedOid: string } | { command: 'launch-job', words: string[] } | { command: 'wake' } | { command: 'sweep' } | { command: 'bind-job' } | { command: 'forward', retry: boolean } | { command: 'forward-watch', coordinator: string, space: string } | { command: 'launch', runtime: string, login: string, model?: string, effort?: string } | { command: 'open', login?: string, runtimeOverride?: string } | { command: 'cards', login: string } | { command: 'unfinished', login: string } | undefined} */
+/** @returns {{ command: 'start', card: number, login: string, runtimeOverride?: 'claude' | 'codex', choice?: { model: string, effort: string } } | { command: 'follow-main', localOid: string, fetchedOid: string } | { command: 'launch-job', words: string[] } | { command: 'wake' } | { command: 'sweep' } | { command: 'bind-job' } | { command: 'forward', retry: boolean, login?: string } | { command: 'reconcile', login: string } | { command: 'batch', id: string } | { command: 'ack', id: string } | { command: 'forward-watch', coordinator: string, space: string } | { command: 'launch', runtime: string, login: string, model?: string, effort?: string } | { command: 'open', login?: string, runtimeOverride?: string } | { command: 'cards', login: string } | { command: 'unfinished', login: string } | undefined} */
 function parseOperands(command, rest) {
   if (command === 'follow-main' && rest.length === 2 && rest.every((oid) => FULL_COMMIT.test(oid))) {
     return { command, localOid: rest[0], fetchedOid: rest[1] };
@@ -364,6 +372,10 @@ function parseOperands(command, rest) {
   if (command === 'wake' && rest.length === 0) return { command };
   if (command === 'sweep' && rest.length === 0) return { command };
   if (command === 'bind-job' && rest.length === 0) return { command };
+  if ((command === 'batch' || command === 'ack') && rest.length === 1 && V4_UUID.test(rest[0])) return { command, id: rest[0] };
+  if ((command === 'forward' || command === 'reconcile') && rest.length === 2 && rest[0] === '--login' && isGitHubLogin(rest[1])) {
+    return command === 'forward' ? { command, login: rest[1], retry: false } : { command, login: rest[1] };
+  }
   if (command === 'forward' && (rest.length === 0 || (rest.length === 1 && rest[0] === '--retry'))) {
     return { command, retry: rest.length === 1 };
   }
@@ -415,7 +427,7 @@ function homeRoot(command, variables) {
 }
 
 // Only `gh api` takes --hostname; the origin lookup names github.com in the origin it is given.
-const githubGh = (args) => runGh(args[0] === 'api' ? [...args, '--hostname', 'github.com'] : args, { ...process.env, GH_PROMPT_DISABLED: '1' });
+const githubGh = (args) => runGh(args[0] === 'api' && !args.includes('--hostname') ? [...args, '--hostname', 'github.com'] : args, { ...process.env, GH_PROMPT_DISABLED: '1' });
 
 async function main(args) {
   const options = parse(args);
@@ -453,7 +465,10 @@ async function main(args) {
       return 2;
     }
   }
+  const automatic = options.command === 'reconcile' || options.command === 'batch' || options.command === 'ack'
+    || (options.command === 'forward' && options.login !== undefined);
   try {
+    if (automatic) process.env.GIT_NO_REPLACE_OBJECTS = '1';
     if (options.command === 'bind-job') {
       if (process.platform !== 'linux') throw new Error('Codex Herdr binding requires Linux');
       const cwd = process.cwd();
@@ -473,9 +488,25 @@ async function main(args) {
     }
     const chooser = options.command === 'open' && options.login === undefined;
     const repository = repositoryRoot();
-    const canonical = chooser || options.command === 'follow-main';
+    const canonical = automatic || chooser || options.command === 'follow-main';
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: trust, resolves Git's root for the chooser's root check, whose cwd Herdr supplies
     const coordinatorRoot = canonical ? realpathSync(repository) : repository;
+    if (automatic && longRealpath(process.cwd()) !== coordinatorRoot) throw new Error('run from the canonical Coordinator root');
+    if (options.command === 'batch' || options.command === 'ack') {
+      return await reconciliationBatch({ ...options, coordinatorRoot, herdrApp: herdrCommand('herdr-app'), hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, print });
+    }
+    if (automatic && options.project) {
+      const clone = coordinatedHomeProjects(coordinatorRoot).find(({ name }) => name === options.project)?.root;
+      if (!clone || longRealpath(clone) !== clone) throw new Error('no canonical coordinated clone');
+      const read = (...args) => runCommand('git', ['-C', clone, ...args], { env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } });
+      const hold = homeConfigPreflight(read, { strict: true });
+      if (hold) throw new Error(hold);
+      if (lstatSync(join(clone, '.gitmodules'), { throwIfNoEntry: false })) throw new Error('clone has a .gitmodules file');
+      const index = read('ls-files', '--stage', '-z');
+      const entries = index.stdout?.split('\0');
+      if (index.status !== 0 || index.stderr !== '' || !entries || entries.pop() !== '' || entries.some((entry) =>
+        !/^(?:100644|100755|120000) (?:[0-9a-f]{40}|[0-9a-f]{64}) [0-3]\t[\s\S]+$/.test(entry))) throw new Error('clone index unavailable or has a submodule');
+    }
     // A home acts for its enrolled project on that project's clone and board, from the home's own Coordinator, so the project
     // comes from the list in the checkout that Coordinator is verified in. Its board is read only by the tracker tools.
     const project = options.project === undefined ? undefined
@@ -486,20 +517,25 @@ async function main(args) {
     if (chooser && root !== realpathSync(process.cwd())) {
       throw new Error('open with the signed-in GitHub login from the repository root');
     }
-    process.chdir(root);
+    if (!automatic) process.chdir(root);
     const herdrApp = herdrCommand('herdr-app');
     if (options.command === 'wake') return await wakeCoordinator({ root, herdrApp, hc: herdrCommand('hc'), print });
-    if (options.command === 'forward') return await startForwarder({ root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'),
-      parent: process.env.HC_TERMINAL_ID, project: options.project, retry: options.retry, print,
-      readinessHc: (args, remainingMs) => herdrCommand('hc', remainingMs)(args) });
+    if (options.command === 'forward') {
+      const supervision = { root, coordinatorRoot, herdrApp, hc: herdrCommand('hc'),
+        parent: process.env.HC_TERMINAL_ID, project: options.project, retry: options.retry, print,
+        readinessHc: (args, remainingMs) => herdrCommand('hc', remainingMs)(args) };
+      if (options.login) return await monitorCoordinator({ ...supervision, login: options.login, events: herdrLines,
+        monitorGit: defaultRunner(gitExecutable(), 'git.exe', { env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } }) });
+      return await startForwarder(supervision);
+    }
     if (options.command === 'forward-watch') {
       const { coordinator, space } = options;
       const hc = herdrCommand('hc');
       const authenticate = forwardAuthentication({ root, coordinatorRoot, herdrApp, hc, coordinator, space, watcher: process.env.HC_TERMINAL_ID, print });
-      return await forwardNotes({ hc, events: herdrLines, coordinator, space, print, authenticate });
+      return await forwardNotes({ hc, events: herdrLines, coordinator, space, print, authenticate, coordinatorRoot, root, repository: project?.repository });
     }
     const gitAt = (folder) => (gitArgs) => execFileSync('git', gitArgs, { cwd: folder,
-      env: options.command === 'follow-main' ? { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } : gitEnvironment(),
+      env: automatic || options.command === 'follow-main' ? { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' } : gitEnvironment(),
       encoding: 'utf8', stdio: 'pipe', timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
     const git = gitAt(root);
     // The names a placement may hold, given only for a project-scoped command: a Home's own update must not be blocked by a
@@ -575,13 +611,20 @@ async function main(args) {
       }
       return kind;
     };
-    return await startJob({ root, coordinatorRoot, repository: project?.repository, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
+    const shared = { root, coordinatorRoot, repository: project?.repository, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, fleet: () => readLead(leadFilePath(), listedNames), workerReads,
-      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker });
+      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
+    if (options.command === 'reconcile') {
+      return await reconcileCoordinator({ ...shared, login: options.login, rawGh: githubGh,
+        project: project && { name: options.project, repositoryId: project.repositoryId },
+        enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
+    }
+    return await startJob({ ...shared, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
     const reason = /** @type {Error} */ (error).message;
     if (options.command === 'follow-main') print(`Root update unavailable: ${reason.replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 270)}`);
+    else if (automatic) print(`Reconciliation unavailable: ${reason.replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 500)}`);
     else if (options.command === 'forward-watch') print(`Job notes refused: ${reason}`);
     else print(`${command} stopped: ${reason}`);
     return 1;

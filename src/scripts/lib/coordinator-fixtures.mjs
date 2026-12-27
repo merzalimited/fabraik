@@ -1267,7 +1267,7 @@ const forward = command.includes('fetch') ? [...${JSON.stringify(rewrite)}, ...a
 const result = spawnSync(${JSON.stringify(realGit)}, forward, { input: fs.readFileSync(0), maxBuffer: 64 * 1024 * 1024 });
 process.stdout.write(result.stdout);
 process.stderr.write(result.stderr);
-process.exit(result.status ?? 1);
+process.exitCode = result.status ?? 1;
 `, false);
   fake('gh', `
 const fs = require('node:fs');
@@ -1510,9 +1510,11 @@ if (tool === 'hc' && verb === 'ls' && args.includes('--json')) {
   for (const name of ['hc', 'herdr-app']) fake(name, nativeCommands, false);
 
   // Record the checkout and process that actually issue each effect, even across a fresh Node invocation.
-  const observeCommand = 'data:text/javascript,' + encodeURIComponent(`
+  const observeCommand = (now) => 'data:text/javascript,' + encodeURIComponent(`
 import { appendFileSync } from 'node:fs';
 if (process.argv[1]?.endsWith('/scripts/coordinator.mjs')) {
+  // One healthy registration across the whole simulated round, independent of the host's speed.
+  Date.now = () => ${now};
   appendFileSync(${JSON.stringify(join(scratch, 'calls.jsonl'))}, JSON.stringify({ tool: 'node', args: process.argv.slice(1),
     cwd: process.cwd(), pid: process.pid }) + '\\n');
 }
@@ -1525,11 +1527,12 @@ if (process.argv[1]?.endsWith('/scripts/coordinator.mjs')) {
   });
   const before = new Map(visible.map((card) => [card, targets(card)]));
   const effect = (args = ['sweep'], command = COMMAND, env = {}) => {
+    const now = Date.now();
     const first = calls().length;
     const result = run(args, { HC_TERMINAL_ID: WAKE_PARENT, HOME: home, USERPROFILE: home, CODEX_HOME: codex, XDG_STATE_HOME: state,
       XDG_CONFIG_HOME: join(scratch, 'config'), XDG_CACHE_HOME: join(scratch, 'cache'),
       TMPDIR: temporary, TMP: temporary, TEMP: temporary,
-      ...(ready && { NODE_OPTIONS: `--import=${observeCommand}` }), ...(existsSync(holderPid) && { NODE_OPTIONS: `--import=${observeSignal}` }), ...env }, launchRoot, command, 60_000);
+      ...(ready && { NODE_OPTIONS: `--import=${observeCommand(now)}` }), ...(existsSync(holderPid) && { NODE_OPTIONS: `--import=${observeSignal}` }), ...env }, launchRoot, command, 60_000);
     const trace = calls().slice(first);
     const said = result.stdout + result.stderr;
     const writes = trace.filter(({ tool, args }) => (tool === 'hc' && !['get', 'ls', 'read'].includes(args[0]))
