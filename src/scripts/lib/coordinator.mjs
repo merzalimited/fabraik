@@ -7320,11 +7320,29 @@ const MANIFEST = '.agents/factory-manifest.json';
 const diffOptions = ['--no-ext-diff', '--no-textconv', '--no-renames', '--ignore-submodules=none'];
 const changedFiles = (git, base, head) => git(['diff', ...diffOptions, '--name-only', '-z', base, head]).split('\0').filter(Boolean);
 
+/** @param {string} strategy */
+function declaresManifestRebuild(strategy) {
+  const sections = strategy.split(/^## Generated files[ \t]*\r?$/m);
+  if (sections.length !== 2) return false;
+  const generated = sections[1].split(/^#/m, 1)[0];
+  if (/^[ \t]*(?:```|~~~)|<!--/m.test(generated)) return false;
+  const tables = generated.match(/^\|.*(?:\r?\n\|.*)*/gm);
+  if (tables?.length !== 1) return false;
+  const [header, divider, ...rows] = tables[0].split(/\r?\n/);
+  if (!/^\|\s*Generated file\s*\|\s*Rebuild command\s*\|\s*$/.test(header)
+    || !/^\|\s*---+\s*\|\s*---+\s*\|\s*$/.test(divider)) return false;
+  const entries = rows.filter((row) => row.includes(MANIFEST));
+  if (entries.length !== 1) return false;
+  const cells = entries[0].split('|').map((cell) => cell.trim());
+  if (cells.length !== 4 || cells[1] !== '`' + MANIFEST + '`' || cells[3]) return false;
+  const command = cells[2].replace(/^stage the changed `src\/` sources, then /, '');
+  const script = /^`node (?!-)(?:\.\/)?((?:[\w.-]+\/)*[\w.-]+\.mjs)`$/.exec(command);
+  return !!script && !script[1].split('/').some((part) => part === '.' || part === '..');
+}
+
 function hashesOnly(git, base, head, names, fetched) {
   const strategy = git(['show', `${fetched}:docs/TESTING-STRATEGY.md`]);
-  const generated = strategy.split(/^## Generated files\s*$/m)[1]?.split(/^## /m)[0];
-  if (!generated?.split('\n').some((line) => line.startsWith('| `.agents/factory-manifest.json` |')
-      && line.includes('`node scripts/lib/factory-commit.mjs`'))) return false;
+  if (!declaresManifestRebuild(strategy)) return false;
   if (git(['diff', '--summary', base, head, '--', MANIFEST])) return false;
   const patch = git(['diff', '-U2', '--no-color', '--no-ext-diff', '--no-textconv', base, head, '--', MANIFEST]);
   const digest = /^\s*"sha256":\s*"[0-9a-f]{64}",?\s*$/;
