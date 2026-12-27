@@ -1539,6 +1539,26 @@ test("a Board move press keeps the keyboard on the moved card's title", async ()
   }
 });
 
+const lastBacklogScroll = (tree) => lastCall(nodeWithId(tree, `${BOARD_ID}list-backlog`), 'track_scroll').requests.at(-1);
+
+// new behaviour
+test('Moving a Ready card back beyond the first Backlog page keeps its title in view and focused', async () => {
+  const backlog = Array.from({ length: 25 }, (_, index) => boardCard(index + 1, `Work ${index + 1}`, 'Backlog', index + 1));
+  const ready = boardCard(26, 'Returning work', 'Ready', 1, { version: versionOf(26) });
+  const host = await boardScene('/repos/a', moveCache([...backlog, ready]), async () => {
+    if (lastCommand(host) === 'refresh') host.setCache(moveCache([...backlog, { ...ready, column: 'Backlog', order: 26, version: CHANGED }]));
+    return OK;
+  });
+  await pressMove(host, 'Move card 26 back to Backlog');
+  const tree = host.render();
+  const column = boardColumnOf(tree, 'backlog');
+  const titles = titlesIn(column);
+  assert.equal(titles.length, 26, `Backlog should draw 26 titles after moving card 26, drew ${titles.length}`);
+  assert.equal(titles.at(-1), ready.title);
+  assert.ok(trackedFocused(titleOf(column, 26)), 'the moved title keeps the keyboard at the end of Backlog');
+  assert.equal(lastBacklogScroll(tree), 25, 'Backlog scrolls to the moved title');
+});
+
 test("the Board's move controls are off while the side sheet is open", async () => {
   const host = await boardScene('/repos/a', moveCache());
   // Each control is looked up on its own Board card, since the open sheet draws its card's moves too.
@@ -3353,6 +3373,82 @@ function searchBox(tree) {
   return boxes[0];
 }
 const searchFor = (host, text) => host.type(searchBox(host.render()), text);
+
+// new behaviour
+test('the Board pages Backlog in order and searches beyond the visible cards', async () => {
+  const cards = Array.from({ length: 52 }, (_, index) => {
+    const number = index + 1;
+    return boardCard(number, number === 52 ? 'Lighthouse' : `Work ${number}`, 'Backlog', number, { version: versionOf(number) });
+  });
+  const host = await boardScene('/repos/a', moveCache(cards));
+  const first = 'Show more (27 remaining)';
+  const second = 'Show more (2 remaining)';
+  const checkBacklog = (tree, expected, count, more = '') => {
+    const column = boardColumnOf(tree, 'backlog');
+    const titles = titlesIn(column);
+    assert.equal(titles.length, expected.length, `Backlog should draw ${expected.length} titles, drew ${titles.length}`);
+    assert.deepEqual(titles, expected.map((card) => card.title), 'the visible cards stay in board order');
+    assert.deepEqual(strings(column).slice(0, 2), ['BACKLOG', count]);
+    const controls = buttonsIn(column).filter((button) => nameOf(button).startsWith('Show more'));
+    assert.deepEqual(controls.map(nameOf), more ? [more] : []);
+    if (more) {
+      const button = controls[0];
+      assert.equal(labelOf(button) ?? nameOf(button), more, 'the accessible name matches the remaining count');
+      assert.equal(buttonsIn(nodeWithId(column, `${BOARD_ID}list-backlog`)).at(-1), button, 'Show more follows the cards in the scrolling list');
+    }
+  };
+  const page = (size, more = '') => checkBacklog(host.render(), cards.slice(0, size), '52', more);
+  const search = (text, expected, count, hidden) => {
+    searchFor(host, text);
+    const tree = host.render();
+    checkBacklog(tree, expected, count);
+    assert.ok(strings(tree).includes(`${hidden} hidden by the filter`), `${text} hides only non-matches`);
+  };
+  const reveal = async (name, number) => {
+    await host.click(named(host.render(), name));
+    const tree = host.render();
+    assert.ok(trackedFocused(titleOf(tree, number)), `the first new title, card ${number}, holds the keyboard`);
+    assert.equal(lastBacklogScroll(tree), number - 1, `Backlog scrolls to the first new title, card ${number}`);
+    assert.ok(!isDisabled(named(boardCardOf(tree, number), `Move card ${number} to Ready`)), 'the newly shown card can move');
+  };
+
+  page(25, first);
+  search('lighthouse', [cards[51]], '1 of 52', '51 cards');
+  search('#51', [cards[50]], '1 of 52', '51 cards');
+  search('work', cards.slice(0, 51), '51 of 52', '1 card');
+  await host.click(named(host.render(), 'Clear'));
+  page(25, first);
+  await reveal(first, 26);
+  page(50, second);
+  search('lighthouse', [cards[51]], '1 of 52', '51 cards');
+  await host.click(named(host.render(), 'Clear'));
+  page(50, second);
+
+  await host.click(titleOf(host.render(), 26));
+  const open = host.render();
+  assert.ok(nodeWithId(open, SHEET_ID), 'a revealed card opens its sheet');
+  const inert = named(open, second);
+  assert.equal(inert.click, null, 'Show more takes no press under the sheet');
+  assert.equal(lastCall(inert, 'tab_stop'), false, 'Show more takes no Tab under the sheet');
+  await host.press('escape');
+  await reveal(second, 51);
+  page(52);
+
+  const exact = cards.slice(0, 25);
+  checkBacklog((await boardScene('/repos/a', moveCache(exact))).render(), exact, '25');
+});
+
+// new behaviour
+test('Tab brings the Backlog Show more button into view before activation', async () => {
+  const cards = Array.from({ length: 26 }, (_, index) => boardCard(index + 1, `Work ${index + 1}`, 'Backlog', index + 1));
+  const host = await boardScene('/repos/a', moveCache(cards));
+  const list = nodeWithId(host.render(), `${BOARD_ID}list-backlog`);
+  const button = named(list, 'Show more (1 remaining)');
+  const requests = lastCall(list, 'track_scroll').requests;
+  const before = requests.length;
+  handlerOf(button, 'on_key_up')?.({ key: 'tab' }, { notify() {} });
+  assert.equal(requests.slice(before).at(-1), 25, 'Tab should scroll Backlog to Show more at index 25 before activation');
+});
 
 // new behaviour
 test("the Board's search shows the cards that match by reference, title or agent, and Clear shows them all again", async (t) => {

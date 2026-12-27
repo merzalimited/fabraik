@@ -13,6 +13,7 @@ Coordinator line, the search box, Open coordinator where the Coordinator runs an
 - `board.settings`: the controls' "Project settings", which opens Settings for that project and which Close and Esc there
   return from.
 - `board.card`: each open card under its column; In progress, In review and Awaiting push cards sit under "In progress".
+- `board.backlog`: Backlog starts with up to 25 cards. Show more appends up to 25 more. Search covers all cards.
 - `board.projects`: the project dropdown, each project with the count of its waiting cards or "not read"; picking one
   opens its Board.
 - `board.search`: the search box, which filters cards, Needs you entries and merges, counts "<shown> of <all>", says how
@@ -135,8 +136,8 @@ process.stdout.write(JSON.stringify({
 }));
 ```
 
-Recipe B, for the dropdown's second project, is `$R/standin-b/scripts/owner-queue.mjs`. It is the same text with `card` and
-`scope` kept, its items 911 to 915 and its digest empty:
+Recipe B, for the dropdown's second project, is `$R/standin-b/scripts/owner-queue.mjs`. Its Backlog holds proposal 915
+followed by cards 1002 through 1052. It has no merges.
 
 ```js
 // Stand-in queue reader B for the private drive: prints one fixed read and refuses every write.
@@ -162,10 +163,14 @@ process.stdout.write(JSON.stringify({
     card(913, 'Stand-in failed run', 'In progress', 2),
     card(914, 'Stand-in usage limit', 'In progress', 3),
     card(915, 'Proposed: Stand-in suggestion', 'Backlog', 1),
+    ...Array.from({ length: 50 }, (_, i) => card(1002 + i, `Ticket ${i + 2}`, 'Backlog', i + 2)),
+    card(1052, 'Lighthouse', 'Backlog', 52),
   ] },
 }));
 ```
 
+In both temporary stand-ins, replace `release: null` with `release: "<tag>"` using the installed release tag from
+Launch step 8. Leaving it null adds a second machine warning.
 Enrol both folders in the private window with `node scripts/fabraik.mjs herdr <tag> --repository
 $R/standin-a-long-project-name-for-the-header --repository $R/standin-b`, then copy the panel per
 [SKILL.md](../SKILL.md) Launch step 8. Where the launch also enrols the worktree's repository, the dropdown lists it
@@ -202,7 +207,18 @@ Steps, each capture through `node scripts/run-log.mjs`:
    - Press 901's title, then "Open full proof in Decisions" in the sheet's footer: Decisions shows a `surface` rail,
      `raised` rows with rules, 901 selected, and the Merged today bar with its green dots.
 2. In Graphite only:
-   - Open the dropdown: it lists both stand-in folders. Pick B's: B's Board shows. Pick A's again.
+   - Check that the dropdown lists both stand-in folders and pick B. Backlog counts 52. Scroll past proposal 915
+     to Ticket 25 and capture the full-width "Show more (27 remaining)" button immediately below it.
+   - Search for `Lighthouse` and then `#1051`. Each search shows the one matching card, "1 of 52" and 55 cards hidden
+     by the filter. Search for `Ticket` and check all 50 matches, "50 of 52" and 6 cards hidden. No search shows
+     Show more. Clear restores the first 25 cards.
+   - Return Backlog to the top with proposal 915 visible. Use only Tab to reach Show more. Check that the button
+     scrolls into view with its focus outline before pressing Enter. Capture the visible focus outline on Ticket 26.
+     Open its sheet, check that Move to Ready is available, and press Esc. Scroll to Ticket 50 and check
+     "Show more (2 remaining)" below it.
+     Search for `Lighthouse` and press Clear. The same 50 cards and button return.
+   - Press the button with the pointer. Capture focus on Ticket 51, with Lighthouse last and no Show more.
+     Backlog counts 52 throughout the unfiltered views. Pick A again.
    - Type `907` in the search box: only Ready 907 stays, the other columns read "No card here matches", the counts read
      "<shown> of <all>" and a line says how many cards are hidden. Press "Clear".
    - Press 901's title: its sheet's "Test results" reads "Test receipts not read: the saved queue does not name its

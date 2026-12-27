@@ -326,6 +326,7 @@ const listedProblems = (list) => (list === undefined ? [] : Array.isArray(list) 
 // The Merged column collapses to this many of the newest merges, plus any a report says does not add up.
 const MERGED_SHOWN = 3;
 const MERGED_UNCHECKED = "Not every hidden merge has been checked, so one whose record does not add up may be among them";
+const BACKLOG_PAGE_SIZE = 25;
 // The Board's columns, each a well under a 2 high rule in its role.
 const BOARD_COLUMNS = [
   { id: "needs", label: "Needs you", role: "blocked", empty: "Nothing waiting on you" },
@@ -1790,10 +1791,10 @@ const offersShowFirst = (board, card) => board.moves === true && card.showFirst 
 /**
  * @param {Handle} t
  * @param {{ id: string, label: string, role: string, note?: string, empty: string }} column
- * @param {{ count: number | null, list: Handle[], notice?: Handle | null, empty?: string | null, action?: Handle | null, footer?: Handle | null }} entries
+ * @param {{ count: number | null, list: Handle[], scroll?: Handle, notice?: Handle | null, empty?: string | null, action?: Handle | null, footer?: Handle | null }} entries
  * @param {{ marked: boolean, move: unknown, release: unknown } | null} [drop]
  */
-function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count, list, notice, empty = columnEmpty, action = null, footer = null }, drop = null) {
+function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count, list, scroll, notice, empty = columnEmpty, action = null, footer = null }, drop = null) {
   return v_flex().id(`${BOARD_ID}column-${id}`).flex_1().flex_basis(0).min_w(214).min_h(0).rounded(8).bg(t.surface).border_1().border_t(0)
     .border_color(drop?.marked ? t.accent : t.border).overflow_hidden()
     .when(drop !== null, (el) => el.on_mouse_move(drop?.move).on_mouse_up("left", drop?.release))
@@ -1806,6 +1807,7 @@ function kanbanColumn(t, { id, label, role, note, empty: columnEmpty }, { count,
       .when(Boolean(note), (el) => el.child(mutedLine(t, note).text_size(11).text_color(t.dim))))
     .when(Boolean(notice), (el) => el.child(notice.flex_none().text_size(11.5).px(12).pt(8)))
     .child(v_flex().id(`${BOARD_ID}list-${id}`).flex_1().min_h(0).overflow_y_scrollbar().p(8).gap(BOARD_LIST_GAP)
+      .when(scroll !== undefined, (el) => el.track_scroll(scroll))
       .when(drop?.marked === true, (el) => el.bg(faint(t, t.accent)))
       .children(list.length === 0 && empty !== null ? [mutedLine(t, empty)] : list))
     .when(footer !== null, (el) => el.child(div().flex_none().px(8).py(6).border_t(1).border_color(t.border).child(footer)));
@@ -2289,6 +2291,8 @@ export default class Queue extends View {
     // (`{ rank, bounds }`) the pointer was last over, and `target` where a release would land it.
     /** @type {Drag | null} */
     this.drag = null;
+    this.backlogShown = BACKLOG_PAGE_SIZE;
+    this.backlogScroll = ScrollHandle.new();
     // Whether the Merged column shows every merge, and the handle that keeps the keyboard on its Show all control.
     this.mergedExpanded = false;
     this.mergedMore = null;
@@ -2553,6 +2557,18 @@ export default class Queue extends View {
         if (this.view !== "panel") this.syncItems(cache.items, problemTexts(cache).length === 0, readStart(cache) ?? Infinity);
         this.state = { kind: "read", cache };
       });
+      const { boardReturn } = this;
+      if (this.view === "board" && boardReturn?.handle.is_focused() && this.searchText() === "") {
+        const { board, cause } = this.shownBoard(cache);
+        if (cause === null) {
+          const index = board.cards.filter((card) => boardColumn(card) === "backlog")
+            .findIndex((card) => `${board.repository}#${card.card}` === boardReturn.key);
+          if (index >= this.backlogShown) {
+            this.backlogShown = index + 1;
+            this.backlogScroll.scroll_to_item(index);
+          }
+        }
+      }
       const listed = new Set((Array.isArray(cache.boards) ? cache.boards : []).filter(isProject)
         .flatMap((board) => (Array.isArray(board.merged) ? board.merged.map((merge) => `${board.repository}@${merge?.sha}`) : [])));
       for (const key of this.outcomes.keys()) if (!listed.has(key)) this.outcomes.delete(key);
@@ -6437,7 +6453,24 @@ export default class Queue extends View {
     const drags = search === "";
     const cardColumn = (entries, options = (/** @type {number} */ _at) => ({})) => {
       const { shown, ...column } = matching(entries, ({ card }) => card.card);
-      return { ...column, list: shown.map((entry) => this.boardCard(t, board, entry, { ordered, drags, ...options(entries.indexOf(entry)) })) };
+      const visible = entries === places.backlog && search === "" ? shown.slice(0, this.backlogShown) : shown;
+      const list = visible.map((entry) => this.boardCard(t, board, entry, { ordered, drags, ...options(entries.indexOf(entry)) }));
+      const firstNewIndex = visible.length;
+      if (firstNewIndex < shown.length) {
+        const label = `Show more (${shown.length - firstNewIndex} remaining)`;
+        const press = (_event, cx) => {
+          this.backlogShown = Math.min(firstNewIndex + BACKLOG_PAGE_SIZE, shown.length);
+          this.holdBoardFocus(`${board.repository}#${shown[firstNewIndex].card.card}`, cx);
+          this.backlogScroll.scroll_to_item(firstNewIndex);
+          cx.notify();
+        };
+        list.push(controlButton(t, `${BOARD_ID}backlog-more`, label, this.sheetOpen ? null : press, false, t.muted)
+          .accessibility_label(label).min_h(26).w_full()
+          .on_key_up((event, cx) => {
+            if (event.key === "tab") this.revealRow(this.backlogScroll, firstNewIndex)(event, cx);
+          }));
+      }
+      return { ...column, list };
     };
     // Cards or sources not read may hide waiting items, so Needs you claims no count and no empty line then.
     const incomplete = problems.length > 0 || (board.waitsOnUnread ?? []).length > 0 || board.cards.some((card) => card.unread !== undefined);
@@ -6450,7 +6483,7 @@ export default class Queue extends View {
         ...(incomplete ? { notice: problemLine(t, NEEDS_INCOMPLETE), empty: null } : {}),
         ...needsEmpty,
       },
-      backlog: cardColumn(places.backlog),
+      backlog: { ...cardColumn(places.backlog), scroll: this.backlogScroll },
       ready: { ...cardColumn(places.ready, (at) => ({ rank: ordered ? at + 1 : null })),
         notice: ordered ? null : problemLine(t, `Order not read: ${orderIssue}`) },
       progress: cardColumn(places.progress),
