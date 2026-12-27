@@ -1653,7 +1653,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "a100326e49c3573cc52443f2bd48a11dac5a570807d52db43e50a93e67cb9a66"
+      "sha256": "2cdd9e69c6aa8d2cd505d19689b2c2fba337efd5275ff408f67507c069dd3e92"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
@@ -1669,7 +1669,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "6851af68813168f0265d99e97c5644e432ea57be8462a3a22d979166953da8d7"
+      "sha256": "9d9cc6aa6b207b0530b247937b555e3568275d03f365d5da8c1bb1908f64e677"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
@@ -2045,7 +2045,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "8b3d3cce3d001bd6c9446bd5e7cb8566feee77578c8ea7ab5ae83a1bb0a9743a"
+      "sha256": "7f2e24af20cf3e35959c74f850d5cedd5352ac2f4e0036ade2c4f81c0f3fad94"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

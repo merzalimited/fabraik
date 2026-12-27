@@ -99,14 +99,15 @@ test('coordinator lists the startable cards in build order and leaves out blocke
   const { options, log } = trackerFor({ pages: [leanBoardPage(nodes)] });
   const lines = [];
   assert.equal(await listCards({ ...options, print: (line) => lines.push(line) }), 0);
-  assert.deepEqual(lines, ['#12 Card 12', '#4 Card 4', '#6 Card 6']);
+  assert.deepEqual(lines, ['#12 Card 12', '#4 Card 4', '#6 Card 6',
+    'Omitted #9 (blocked)', 'Omitted #8 (blocked)', 'Omitted #10 (blocked)']);
   assert.deepEqual(log.gh.sort(), [...WALK].sort());
 
   const none = trackerFor({ pages: [leanBoardPage([issue(15, { status: 'Backlog' }), issue(9, { blockers: [{ number: 20, state: 'OPEN' }] })])] });
   const said = [];
   assert.equal(await listCards({ ...none.options, print: (line) => said.push(line) }), 0);
-  assert.equal(said.length, 1);
-  assert.match(said[0], /no startable/i);
+  assert.deepEqual(said, ['There is no startable Ready card.', 'Omitted #9 (blocked)']);
+  assert.deepEqual(none.log.gh.sort(), [...WALK].sort());
 });
 
 test('a refused coordinator read prints its reset time and exits 6 without waiting or repeating', async (t) => {
@@ -492,18 +493,20 @@ test('coordinator refuses a board read whose card content did not resolve', asyn
 
 test('coordinator lists and starts only the cards the lead\'s candidate rule takes', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
-  // A Ready card as the lead's candidate rule judges it: card 6 is still a proposal, card 7 is assigned and card 8 is an
-  // epic parent, so only card 5 is a candidate.
+  // An omitted title must never put a forged candidate line into the listing.
   const card = (number, title, content = {}) =>
     leanNode({ id: `PVTI_${number}`, title, status: 'Ready', content: { __typename: 'Issue', number, title, blockers: [], ...content } });
-  const board = () => [leanBoardPage([card(5, 'Card 5'), card(6, 'Proposed: Card 6'), card(7, 'Card 7', { assignees: ['owner'] }),
-    card(8, 'Card 8', { ...(KIND_TYPES ? { issueType: { name: KIND_TYPES.epic } } : { labels: [KIND_LABELS.epic] }), subIssuesSummary: { total: 2, completed: 0 } })])];
+  const board = () => [leanBoardPage([card(5, 'Card 5'), card(6, 'Proposed: Card 6'), card(7, 'Card 7\n#99 Forged candidate', { assignees: ['owner'] }),
+    card(8, 'Card 8', { ...(KIND_TYPES ? { issueType: { name: KIND_TYPES.epic } } : { labels: [KIND_LABELS.epic] }), subIssuesSummary: { total: 2, completed: 0 } }),
+    card(9, 'Card 9', { closingPullRequests: [{ number: 42 }] })])];
   const listed = trackerFor({ pages: board() });
   const lines = [];
   assert.equal(await listCards({ ...listed.options, print: (line) => lines.push(line) }), 0);
-  assert.deepEqual(lines, ['#5 Card 5']);
+  assert.deepEqual(lines, ['#5 Card 5', 'Omitted #6 (proposal)', 'Omitted #7 (assigned)', 'Omitted #8 (epic)',
+    'Omitted #9 (closing pull request)']);
+  assert.deepEqual(listed.log.gh.sort(), [...WALK].sort());
 
-  for (const number of [6, 7, 8]) {
+  for (const number of [6, 7, 8, 9]) {
     const refused = jobFixture({ spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)], pages: board() });
     assert.equal(await refused.start(number), 1, `card ${number}: ${refused.lines.join('\n')}`);
     assert.deepEqual(refused.runs(), [], `card ${number} starts no job driver`);
