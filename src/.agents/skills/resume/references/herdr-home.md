@@ -34,6 +34,7 @@ stays in the home's space.
 | Route | Runs from | Code | Identity |
 |---|---|---|---|
 | `cards`, `unfinished`, `start` | home root | `node scripts/coordinator.mjs <subcommand> --project <name> ...` | the entry's board and repository |
+| Automatic project round | home root | `node scripts/coordinator.mjs reconcile --project <name> --login <login>` | the enrolled clone after its six preflight reads and origin check |
 | Job watch | home root | `node scripts/coordinator.mjs forward --project <name> [--retry]` | the entry's verified clone and full Herdr space |
 | Overlap read before each start | home root | `node scripts/board.mjs --all --project <name> --json` | the entry's board |
 | Ready ordering and the stale-claim move | home root | `node scripts/board-move.mjs --project <name> [--top] <N> <column>` | the entry's board |
@@ -75,7 +76,11 @@ item 4a says.
   delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the
   enrolled github.com repository, and a resumed session keeps the repository its record names. A project whose pinned
   workflow version predates this binding starts no Home job until it is updated.
-- **Reads of every project.** At its startup, on each wake and before it ends its turn to sleep, the home runs
+- **Reads of every project.** Retain [one monitor](coordinator-runtime.md#automatic-reconciliation) at the Home
+  root for all scopes. It uses verified Home code for each automatic project round. Read and acknowledge
+  [batches](coordinator-runtime.md#judgment-batches) at that root without `--project`. Resolve the full
+  [space identity](#job-watch-scopes) for each entry before acting, even when two projects share a card number.
+  On the manual route at startup, on direct wakes and before sleeping, the home runs
   `unfinished --project <name>` and `cards --project <name>` for each coordinated entry of `home-projects.json`, beside
   its own `unfinished` and `cards`. Apply [the parallel start check and wake report](start-overlap.md) per entry
   even when the home has no candidates. Use the table's scoped board read, the entry's `--repo <repository>` for
@@ -83,7 +88,7 @@ item 4a says.
   A project authority or inventory failure stops starts in that project. Loss of Home authority or a shared
   inventory stops every start that depends on it. A Home activation hold stops fresh jobs everywhere and a project
   activation hold stops fresh jobs only there. Resumes and closeouts under an activation hold
-  continue. At startup and on each wake, run `sweep --project <name>` for each coordinated entry
+  continue. On the manual route run `sweep --project <name>` for each coordinated entry
   from the home root with the verified home code. Use the verified script's absolute path if the verifier is
   separate. The command selects only that entry and performs the six [preflight reads](home-job.md) before
   reading the clone's origin or inventory. Run these sweeps even when board
@@ -92,8 +97,8 @@ item 4a says.
   names: on "release `<project>` #5" it removes `show-me-first` from that project's card #5 only and answers that
   project's job only, once the read-back shows the card open without the label. Where the edit or the read fails or
   the label remains, it answers nothing and tells him which step failed, what printed and that it has not answered.
-- **A merge notice.** `Card <N> merged.` belongs to the project of the sender's `fabraik.space`. Reconcile
-  the notice, then take the normal wake order: the home's root check and each project's sweep, then that
+- **A merge notice.** Match the closing reply or an older pinned job's notice to the job's `fabraik.space`.
+  For manual reconciliation follow the normal wake order: the home's root check and each project's sweep, then that
   project's root update under **Root update**. The sweep uses the [verified wake proof](herdr-lead.md#a-merged-job).
 - **A stale claim** on an enrolled project's card reads and writes only `<repository>`, through the routes above and
   with every verified-target and read-back check of [herdr-stale-claim.md](herdr-stale-claim.md); the home's own issue
@@ -123,7 +128,7 @@ item 4a says.
   shows it connected with a complete and valid job list. A fresh start pausing on a contract or list drain counts these
   records too, but an unknown worker does not pause it.
 - **Wake gap.** A Ready move made from a project's own copy sends no wake to the home, which sees the card at its next
-  wake.
+  scan.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
   that space. Report it to the owner, who closes it; the home never closes it.
 - **A Codex job.** On Linux, `start` launches an enrolled project's Codex job at the home root, pinned to the home's

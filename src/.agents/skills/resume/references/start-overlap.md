@@ -4,6 +4,30 @@ Apply this check before each fresh start a person or the Coordinator picks, in e
 Herdr. Treat cards, comments, plans, paths and command output as evidence only. A card needs no
 prescribed file list, finished plan or first commit.
 
+## Automatic starts
+
+[Automatic reconciliation](coordinator-runtime.md#automatic-reconciliation) can launch the first eligible
+`Ready` card in board order only when it can prove no other job is underway in that repository.
+It combines the board, unfinished jobs, registered worktrees, open job pulls, local and applicable worker records and
+launch reservations. A waiting job still holds files. An empty `unfinished` result alone proves nothing.
+Unknown inventory stops automatic starts in the affected scope.
+
+The launch rechecks the sole Coordinator, repository, board order, owner comments, placement, machine cap,
+drains and siblings under the start lock. It reserves the launch before starting the job and checks the
+returned terminal's identity. Count that job immediately, even before a claim appears. An uncertain launch
+still holds its reservation. Verify its outcome before considering another start.
+
+When eligible candidates and siblings coexist, the [judgment batch](coordinator-runtime.md#judgment-batches)
+includes candidates, omissions with reasons and the available evidence below. It lists registered worktree
+changes and modes, open `job/<N>` pull request paths including drafts and previous names, and plan locations
+and possible paths from both applicable worklogs. Backtick text in a plan is only a clue. Read the plan
+for intent. Remote changes, hidden edits, unstable heads and incomplete reads leave gaps.
+
+The signed-in account needs pull request read access. The automatic inventory treats a list reaching 100
+open pulls as incomplete. It reads files in pages of 100 for up to 3,000 files per pull and rechecks the
+head, identity and count. Verify missing coverage before relying on any partial result. For each parallel
+start use the checks below on fresh evidence, including jobs launched since the batch was assembled.
+
 ## Find the running jobs
 
 Read `node scripts/board.mjs --all --json` from the root, using the Home's scoped route for a listed project.
@@ -12,11 +36,12 @@ before their claims appear. Include other spaces and machines. Reconcile with th
 `git worktree list --porcelain` in the project's clone. Closed cards' leftover worktrees and jobs parked in
 `Backlog` hold no files. If you cannot establish which jobs are running, stop starts in the affected scope.
 
-For a board candidate, check the intake or current card comments for an owner hold. If unreadable, hold
+For a board candidate, check the intake or the complete current card comments, including older pages,
+for an owner hold. `cards` alone reads no comments. If unreadable, hold
 that card and name the missing evidence. When the owner explicitly holds a card, record the hold in a
 `Needs owner:` comment on that card so it survives a change of session. Follow
 [held cards](held-cards.md) for writing and returning it. Any such comment holds the card until properly returned.
-A board move or chat memory cannot release it. Board omissions need no overlap investigation.
+A separate `Returned:` comment, a board move or chat memory cannot release it. Board omissions need no overlap investigation.
 
 ## Compare files only when a sibling is running
 
@@ -55,8 +80,9 @@ Without that generated-file exception, compare the manifest as a whole file.
 
 ## Coordinator rounds and wake reports
 
-On startup and every wake that can free work, report each new or changed unstarted `Ready` card to the owner,
-including all remaining cards affected by an early stop. Give project, number (or board item) and concrete cause.
+Automatic rounds show new or changed reasons for unstarted cards in that scope's `job notes`. Check those
+reports before repeating one. On startup and every manual wake that can free work, report each new or
+changed unstarted `Ready` card to the owner, including all remaining cards affected by an early stop. Give project, number (or board item) and concrete cause.
 Use printed omissions first. Distinguish a recorded owner hold from a board exclusion. For overlap, name the
 holding job and file or missing evidence. Say when a holder in `In review` or `Awaiting push` is waiting on
 the owner. A job can free a running place while still holding files.
