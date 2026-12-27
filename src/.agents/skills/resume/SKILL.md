@@ -175,11 +175,8 @@ claim in "3. Start the job" with the original intake. If the named card is alrea
 [references/exceptions.md](references/exceptions.md) before any claim. Keep the owner's explicit pick in this session's
 context for the delivery eligibility check in [references/merge-on-evidence.md](references/merge-on-evidence.md).
 The card taken, named or picked is owner gate one, which "Owner gates" in `AGENTS.md` defines; planning proceeds
-autonomously after it. One issue per branch. Where a person or the coordinator picks the cards, two issues may run in
-parallel only when their files are disjoint: a card whose files overlap a running job's waits until that job merges, and
-the other startable cards build meanwhile. Where the testing strategy on the fetched `main` lists
-`.agents/factory-manifest.json` in its **Generated files** table, the **Start** rule of
-[Generated manifest overlap](references/deliver.md#generated-manifest-overlap) decides whether two cards overlap.
+autonomously after it. One issue per branch. Before a person or the Coordinator starts a card, apply
+[the parallel start check](references/start-overlap.md) in every project, with or without Herdr.
 
 **Pre-approved run.** Its rules are in [references/pre-approved-run.md](references/pre-approved-run.md), read as **Run triggers** under "Before intake" says.
 

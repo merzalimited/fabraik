@@ -1,5 +1,5 @@
 // coordinator.mjs: the tools of a project's coordinator. `openCoordinator` opens the coordinator as a Coordinator tab in the
-// project's Herdr space; `listCards` lists the startable Ready cards in build order; `listUnfinished` lists the unfinished jobs
+// project's Herdr space; `listCards` lists Ready candidates and omissions; `listUnfinished` lists the unfinished jobs
 // with the verdict their card and Herdr give; `startJob` starts one card's job as a
 // kept session running the resume skill, in its own tab `job N`, as the verified coordinator's own hc child, or resumes the recorded
 // session of a kept job terminal whose program has gone. The coordinator reads the
@@ -15,7 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { classifyTerminal, herdrCommand, hiddenCause, isHerdrTimeout, isLive, jobTerminalListing, jobTerminals, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
-import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, pickable, sortForDisplay } from './board.mjs';
+import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, sortForDisplay } from './board.mjs';
 import { jobSeams, sweepJobs, validMergeTimestamp } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, nativeCodexLaunch, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
@@ -34,7 +34,7 @@ import { awaitRequiredSet, cardIneligibility, defaultRunner, OriginLookupUnavail
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { gitExecutable } from './posix-shell.mjs';
-import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyOnBoard } from './pre-approved-run.mjs';
+import { insideWindowsProfile, isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readyBoardOmission, readyOnBoard } from './pre-approved-run.mjs';
 import { claudeSessionOf, CODEX_MODELS, coordinatorRuntimesOf, EFFORT_LEVELS, isRecord, jobRuntimeUnder, LOCAL_HERDR_TERMINAL, MODEL_NAME, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
 import { isWorkerHome, MACHINE } from './settings-state.mjs';
 import { cardRef } from './tracker.mjs';
@@ -311,10 +311,7 @@ function trackerGate(rawGh) {
   };
 }
 
-// The startable Ready cards, `{ number, title }` in build order: the Ready cards the coordinator's own candidate rule takes on the
-// board's facts, `readyOnBoard`, that are no proposal, in the board's own order; or undefined, printed why, when the read
-// holds card content that did not resolve, so what is startable is unknown. One read of `board` through the gated `gh`, its
-// epics told by `kinds`.
+// Listing and launch use the same board walk. Unresolved content makes the whole selection unknown.
 /** @param {(args: string[]) => string} gh @param {(line: string) => void} print @param {import('./board.mjs').BoardIdentity | undefined} board
  * @param {import('./board.mjs').CardKinds} kinds */
 function startableCards(gh, print, board, kinds) {
@@ -323,11 +320,27 @@ function startableCards(gh, print, board, kinds) {
     print('The board read holds unresolved card content, so the startable Ready cards are unknown; ask again.');
     return undefined;
   }
-  return sortForDisplay(pickable(rows)).map(normalizeItem).filter((card) => readyOnBoard(card, kinds) && !cardIneligibility(card))
-    .map(({ number, title }) => ({ number, title }));
+  const candidates = [];
+  const omissions = [];
+  for (const row of sortForDisplay(rows.filter((item) => item.status === 'Ready'))) {
+    const card = normalizeItem(row);
+    const reason = readyBoardOmission(card, kinds) || (card.parked && 'parked') || (cardIneligibility(card) && 'proposal');
+    if (!reason) {
+      candidates.push({ number: card.number, title: card.title });
+      continue;
+    }
+    // Drafts and pull requests have no issue number. Keep free text out of omission lines.
+    if (reason === 'unnumbered') {
+      const ref = typeof row.id === 'string' && /^[A-Za-z0-9_-]+$/.test(row.id) ? `item ${row.id}` : `board row ${row.boardPosition + 1}`;
+      omissions.push({ ref, reason });
+    } else {
+      omissions.push({ ref: cardRef(card.number), reason });
+    }
+  }
+  return { candidates, omissions };
 }
 
-// Prints the startable Ready cards in build order, one `#N title` line each. Exit 0; 1 when they are unknown, a coordinated
+// Prints candidates in build order, then one reason per omitted Ready row. Exit 0; 1 when unknown, a coordinated
 // project's unknown card kinds included, refused before any read of its board where its declared kinds, from its clone's
 // fetched-main .agents/card-kinds.json or its entry, show them; 6 when GitHub refused a read for quota.
 /** @param {TrackerTools} tools */
@@ -356,8 +369,9 @@ export async function listCards({ print, ...tracker }) {
   const ended = gate.ended(print);
   if (ended !== undefined) return ended;
   if (!cards) return 1;
-  if (cards.length === 0) print('There is no startable Ready card.');
-  for (const { number, title } of cards) print(`${cardRef(number)} ${title}`);
+  if (cards.candidates.length === 0) print('There is no startable Ready card.');
+  for (const { number, title } of cards.candidates) print(`${cardRef(number)} ${title}`);
+  for (const { ref, reason } of cards.omissions) print(`Omitted ${ref} (${reason})`);
   return 0;
 }
 
@@ -4892,7 +4906,7 @@ export async function startJob({ root, coordinatorRoot = root, repository, card,
       const ended = gate.ended(print);
       if (ended !== undefined) return ended;
       if (!cards) return 1;
-      if (!cards.some(({ number }) => number === card)) {
+      if (!cards.candidates.some(({ number }) => number === card)) {
         print(`Card ${card} is not a startable Ready card.`);
         return 1;
       }

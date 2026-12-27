@@ -3025,35 +3025,55 @@ test('Git permits job branch deletion only after its linked worktree is removed'
   }
 });
 
-// Independent oracle for the delivery reference's "Generated manifest overlap" commands: Git runs each command the
-// subsection names verbatim, on repositories whose histories this file builds by hand. Each test extracts its commands from
-// the installed reference, fills their placeholders and asserts exit 0 and what they print; the rule's verdicts are judged
-// by review, never here.
+// Git runs the start and delivery references' own commands against hand-built histories. Review judges the rules' verdicts.
 // Recurring cost: one disposable repository for the file and about 70 Git subprocesses.
-// Remove with the rule's commands.
+// Remove with the rules' commands.
 const MANIFEST_FILE = '.agents/factory-manifest.json';
 const OVERLAP_ORIGIN = 'https://github.com/example-owner/example-repo.git';
 const OVERLAP_WRONG_DIGEST = 'f'.repeat(64);
 
-// Every command the subsection names, as the code span the installed reference holds; a missing one fails here.
+function namedSpan(text, source) {
+  const spans = [...text.matchAll(/`([^`]+)`/g)].map(([, span]) => span);
+  return (literal) => {
+    const span = spans.find((candidate) => candidate === literal);
+    assert.ok(span, `${source} must name \`${literal}\``);
+    return span;
+  };
+}
+
 function overlapCommands() {
+  const workPick = RESUME.split(/^(?=## )/m).find((part) => part.startsWith('## 2. Work-pick'));
+  assert.ok(workPick?.includes('](references/start-overlap.md)'), 'Work-pick must link directly to references/start-overlap.md');
+  if (SETTINGS.herdr) {
+    const lead = readFileSync(resolve(ROOT, RESUME_REFERENCES, 'herdr-lead.md'), 'utf8');
+    assert.ok(lead.includes('](start-overlap.md)'), 'herdr-lead.md must link directly to start-overlap.md');
+  }
+  const named = namedSpan(readFileSync(resolve(ROOT, RESUME_REFERENCES, 'start-overlap.md'), 'utf8'), 'start-overlap.md');
+  return {
+    runningHead: named('git -C <running-worktree> rev-parse HEAD'),
+    mergeBase: named('git merge-base origin/main <running-head>'),
+    names: named('git --no-optional-locks diff --no-ext-diff --no-textconv --name-only --no-renames --ignore-submodules=none <base> <running-head>'),
+    runningFlags: named('git -C <running-worktree> ls-files -v'),
+    hidden: new RegExp(named('^[a-zS] ')),
+    liveStatus: named('git -c core.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain=v2 --untracked-files=all'),
+  };
+}
+
+// new behaviour: card #650 requires the same direct reference and exact commands across projects.
+test('650 ANTI-REGRESSION: Work-pick and the Coordinator link directly to the same start-overlap commands', () => {
+  overlapCommands();
+});
+
+function runDeliveryCommands(fixture, running, rev, scenario) {
   const reference = readFileSync(resolve(ROOT, RESUME_REFERENCES, 'deliver.md'), 'utf8');
   const section = reference.match(/^### Generated manifest overlap\n([\s\S]*?)(?=^#{1,3} )/m)?.[1];
   assert.ok(section, 'deliver.md must hold a "Generated manifest overlap" subsection that names the commands');
-  const spans = [...section.replace(/\s+/g, ' ').matchAll(/`([^`]+)`/g)].map(([, span]) => span);
-  const named = (what, pattern) => {
-    const span = spans.find((candidate) => pattern.test(candidate));
-    assert.ok(span, `the Generated manifest overlap subsection must name ${what}`);
-    return span;
-  };
+  const named = namedSpan(section.replace(/\s+/g, ' '), 'Generated manifest overlap');
+  const run = (command) => runOverlapCommand(fixture, named(command), { base: fixture.base, rev }, running, scenario);
   return {
-    summary: named('the manifest summary diff', /^git diff --summary <base> <rev> -- \.agents\/factory-manifest\.json$/),
-    hunks: named('the manifest hunk diff', /^git diff -U2 --no-color --no-ext-diff --no-textconv <base> <rev> -- \.agents\/factory-manifest\.json$/),
-    names: named('the changed-names diff', /^git diff --name-only --no-renames <base> <rev>$/),
-    runningHead: named('the running head read', /^git -C <running-worktree> rev-parse HEAD$/),
-    mergeBase: named('the running side merge base', /^git merge-base origin\/main <running-head>$/),
-    runningFlags: named('the running index flag read', /^git -C <running-worktree> ls-files -v$/),
-    liveStatus: named('the running worktree status read', /^git -c core\.fsmonitor=false -C <running-worktree> --no-optional-locks status --porcelain=v2 --untracked-files=all$/),
+    summary: run('git diff --summary <base> <rev> -- .agents/factory-manifest.json'),
+    hunks: run('git diff -U2 --no-color --no-ext-diff --no-textconv <base> <rev> -- .agents/factory-manifest.json'),
+    names: run('git diff --name-only --no-renames <base> <rev>'),
   };
 }
 
@@ -3139,17 +3159,16 @@ function runOverlapCommand(fixture, command, fill, cwd, scenario = 'fixture') {
   return result.stdout.trim();
 }
 
-// The start-overlap commands on a running worktree: its head, its side's three diffs, the index flag and live status
-// reads. Returns the trimmed output of the diffs and reads.
-function runStartCommands(fixture, commands, running, scenario) {
-  const head = runOverlapCommand(fixture, commands.runningHead, { 'running-worktree': running }, fixture.repo, scenario);
-  const base = runOverlapCommand(fixture, commands.mergeBase, { 'running-head': head }, running, scenario);
+function runStartCommands(fixture, commands, running) {
+  const worktree = { 'running-worktree': running };
+  const head = runOverlapCommand(fixture, commands.runningHead, worktree, fixture.repo);
+  const base = runOverlapCommand(fixture, commands.mergeBase, { 'running-head': head }, running);
   assert.equal(base, fixture.base, 'the running side must start at the fixture base');
-  const [summary, hunks, names] = [commands.summary, commands.hunks, commands.names]
-    .map((command) => runOverlapCommand(fixture, command, { base, rev: head }, running, scenario));
-  const [flags, status] = [commands.runningFlags, commands.liveStatus]
-    .map((command) => runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo, scenario));
-  return { summary, hunks, names, flags, status };
+  const names = runOverlapCommand(fixture, commands.names, { base, 'running-head': head }, running);
+  const flags = runOverlapCommand(fixture, commands.runningFlags, worktree, fixture.repo)
+    .split('\n').filter((line) => commands.hidden.test(line));
+  const status = runOverlapCommand(fixture, commands.liveStatus, worktree, fixture.repo);
+  return { names, flags, status };
 }
 
 // The added and removed lines of a diff, its two file header lines left out.
@@ -3165,8 +3184,7 @@ test('the start-overlap commands show a job started in the same round has change
   const commands = overlapCommands();
   const fixture = overlapFixture();
   const running = fixture.worktree('job/running-fresh', fixture.base);
-  const { summary, hunks, names, status } = runStartCommands(fixture, commands, running);
-  assert.deepEqual({ summary, hunks, names, status }, { summary: '', hunks: '', names: '', status: '' });
+  assert.deepEqual(runStartCommands(fixture, commands, running), { names: '', flags: [], status: '' });
 });
 
 // existing behaviour
@@ -3176,10 +3194,15 @@ test('the start-overlap commands name the authored source a running job shares',
   const running = fixture.worktree('job/running-shared', fixture.base);
   editSource(fixture, running, 'b', 'b, edited by the running job\n');
   fixture.record(running);
-  fixture.commit(running, 'running job edits b');
-  const { summary, hunks, names, status } = runStartCommands(fixture, commands, running);
-  assert.deepEqual(names.split('\n'), [MANIFEST_FILE, 'b.md', 'src/b.md']);
-  assert.deepEqual({ summary, status }, { summary: '', status: '' });
+  const rev = fixture.commit(running, 'running job edits b');
+  const { names, status } = runStartCommands(fixture, commands, running);
+  const paths = [MANIFEST_FILE, 'b.md', 'src/b.md'];
+  assert.deepEqual(names.split('\n'), paths);
+  assert.equal(status, '');
+
+  const { summary, hunks, names: deliveryNames } = runDeliveryCommands(fixture, running, rev, 'running job edits b');
+  assert.deepEqual(deliveryNames.split('\n'), paths);
+  assert.equal(summary, '');
   const changed = changedLines(hunks);
   assert.equal(changed.length, 2, hunks);
   for (const line of changed) assert.match(line, /^[-+]\s+"sha256": "/);
@@ -3187,7 +3210,6 @@ test('the start-overlap commands name the authored source a running job shares',
 
 // existing behaviour
 test('ANTI-REGRESSION: the start-overlap commands show structural manifest changes', () => {
-  const commands = overlapCommands();
   const fixture = overlapFixture();
   const hasChangedLines = (...lines) => ({ hunks }) => {
     for (const line of lines) assert.ok(changedLines(hunks).includes(line), hunks);
@@ -3213,8 +3235,8 @@ test('ANTI-REGRESSION: the start-overlap commands show structural manifest chang
   Object.entries(variants).forEach(([label, [change, sign]], index) => {
     const running = fixture.worktree(`job/running-structural-${index}`, fixture.base);
     change(running);
-    fixture.commit(running, label);
-    sign(runStartCommands(fixture, commands, running, label));
+    const rev = fixture.commit(running, label);
+    sign(runDeliveryCommands(fixture, running, rev, label));
   });
 });
 
@@ -3241,7 +3263,7 @@ test('ANTI-REGRESSION: the start-overlap commands show uncommitted, mode and hid
     status.split('\n').map((line) => line.replace(/^1 \S+ \S+ (\d+) (\d+) (\d+) \S+ \S+ /, '$1 $2 $3 ')),
     [`100644 100644 100644 ${MANIFEST_FILE}`, ...modes, '? src/c.md'],
   );
-  for (const line of ['h src/a.md', 'S src/b.md']) assert.ok(flags.split('\n').includes(line), flags);
+  assert.deepEqual(flags, ['h src/a.md', 'S src/b.md']);
 });
 
 // `git worktree remove` deletes ignored files without refusing, so each status read that precedes one must list them.

@@ -567,7 +567,7 @@ test("coordinator home: cards --project leaves out the project's epics by the ep
   recordCardKinds(root, { labels: TYPE_EPIC_LABELS });
   const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
   assert.equal(listed.status, 0, listed.stdout + listed.stderr);
-  assert.equal(listed.stdout, '#7 Enrolled card 7\n#8 Enrolled card 8\n');
+  assert.equal(listed.stdout, '#7 Enrolled card 7\n#8 Enrolled card 8\nOmitted #6 (epic)\n');
 });
 
 // new behaviour
@@ -640,7 +640,7 @@ test('coordinator home: cards for an enrolled organization project reads issue t
   recordCardKinds(root, INITIATIVE_KINDS);
   const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
   assert.equal(listed.status, 0, listed.stdout + listed.stderr);
-  assert.equal(listed.stdout, '#7 Enrolled card 7\n');
+  assert.equal(listed.stdout, '#7 Enrolled card 7\nOmitted #5 (epic)\nOmitted #6 (epic)\n');
   const queries = calls().filter(({ tool }) => tool === 'gh')
     .flatMap(({ args }) => args.filter((arg) => arg.startsWith('query=') && /\bprojectV2\(/.test(arg)));
   assert.ok(queries.length > 0, 'the board is read');
@@ -727,7 +727,7 @@ test("ANTI-REGRESSION: coordinator home: cards --project tells epics by the clon
 
   const listed = run(['cards', '--project', 'enrolled', '--login', 'owner']);
   assert.equal(listed.status, 0, listed.stdout + listed.stderr);
-  assert.equal(listed.stdout, '#7 Enrolled card 7\n');
+  assert.equal(listed.stdout, '#7 Enrolled card 7\nOmitted #5 (epic)\nOmitted #6 (epic)\n');
 });
 
 // new behaviour: card #442. Oracle: the card's words, that an unusable fetched-main card-kinds file refuses its project, naming

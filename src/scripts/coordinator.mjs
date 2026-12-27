@@ -53,7 +53,8 @@
 // `wake` types one fixed line into the project's live coordinator through `hc send`, with no tracker request. `open`
 // opens the coordinator as a Coordinator tab in the project's Herdr space. The login-less route, Herdr's chooser's and the
 // queue panel's, uses the signed-in GitHub login; `open` alone opens the runtime saved as the project's default. `sweep`, run from the verified Coordinator, checks completed local jobs and retires their
-// exact native records and panes. `cards` prints the startable Ready cards in build order.
+// exact native records and panes. `cards` prints the startable Ready cards in build order,
+// then each omitted Ready item and its board reason from the same read.
 // `unfinished` prints each job whose card has a local branch job/N, a job worktree or an open draft pull request,
 // one `#N <verdict>: <detail>` line in card order: running, held, elsewhere, stopped or continue. A held closed card's detail
 // includes its sweep class. For a project the lead file places on a worker it also prints that project's live jobs there, by
