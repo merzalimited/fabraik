@@ -35,7 +35,7 @@ stays in the home's space.
 |---|---|---|---|
 | `cards`, `unfinished`, `start` | home root | `node scripts/coordinator.mjs <subcommand> --project <name> ...` | the entry's board and repository |
 | Job watch | home root | `node scripts/coordinator.mjs forward --project <name> [--retry]` | the entry's verified clone and full Herdr space |
-| Overlap read before each start | home root | `node scripts/board.mjs --all --project <name>` | the entry's board |
+| Overlap read before each start | home root | `node scripts/board.mjs --all --project <name> --json` | the entry's board |
 | Ready ordering and the stale-claim move | home root | `node scripts/board-move.mjs --project <name> [--top] <N> <column>` | the entry's board |
 | Queue panel answer for an enrolled card | home root | **Batch review** step 1, as [A queue panel answer](owner-answer.md#a-queue-panel-answer) runs it: the waiting jobs from the merge items `node scripts/owner-queue.mjs --project=<name> --clone=<clone>` prints, the card read with `gh issue view <N> --repo <repository>`, the job worktree `git -C <clone> worktree list --porcelain` registers, and the saved write-up under `<home>/.claude/worklog/<name>/` as that step says | the entry's board, repository and clone |
 | Stale-claim reads and assignee removal | home root | `gh issue view <N> --repo <repository>` and `gh issue edit <N> --repo <repository>`, with the board read of [claim-reads.md](claim-reads.md) taking the entry's board owner and repository | the entry's repository |
@@ -68,8 +68,8 @@ item 4a says.
   - `project <p> is placed on worker <w>, and starting a job on a worker is not available yet; nothing was started.`
   - `the placement of project <p> changed while the start waited; start the card again.`
 
-  On the first three, the round skips that project's remaining cards and goes on with every other project and the
-  home's own cards. On the fourth, start the card again once.
+  On the first two, skip starts on that worker. On the third, skip the placed project. On the fourth,
+  try once more under the current placement. Continue in unaffected projects and on other machines.
 - **Bound to its project.** Each Claude job the coordinator starts for an enrolled project carries that project's GitHub
   repository id as well as its card, so the job publishes only from its registered job checkout, and publishes,
   delivers and waits on checks only where its origin is that repository. A start refuses an origin that is not the
@@ -77,9 +77,12 @@ item 4a says.
   workflow version predates this binding starts no Home job until it is updated.
 - **Reads of every project.** At its startup, on each wake and before it ends its turn to sleep, the home runs
   `unfinished --project <name>` and `cards --project <name>` for each coordinated entry of `home-projects.json`, beside
-  its own `unfinished` and `cards`, and starts a startable card of any project, so a home with no Ready card of its own
-  still starts a project's. While the home's root update reports an activation hold, it starts no fresh job of any
-  project, and while a project's root update reports one, no fresh job of that project; resumes and closeouts
+  its own `unfinished` and `cards`. Apply [the parallel start check and wake report](start-overlap.md) per entry
+  even when the home has no candidates. Use the table's scoped board read, the entry's `--repo <repository>` for
+  issues, comments and pull requests, and its verified clone for fetched `main` and registered worktrees.
+  A project authority or inventory failure stops starts in that project. Loss of Home authority or a shared
+  inventory stops every start that depends on it. A Home activation hold stops fresh jobs everywhere and a project
+  activation hold stops fresh jobs only there. Resumes and closeouts under an activation hold
   continue. At startup and on each wake, run `sweep --project <name>` for each coordinated entry
   from the home root with the verified home code. Use the verified script's absolute path if the verifier is
   separate. The command selects only that entry and performs the six [preflight reads](home-job.md) before

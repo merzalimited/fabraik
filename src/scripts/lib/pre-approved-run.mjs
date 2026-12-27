@@ -773,11 +773,21 @@ function verifyClaimContext(selection, { exec, git }) {
   return { claimCreatedAt: Date.parse(claim.createdAt), jobWorktrees: inventory.map((entry) => entry.path) };
 }
 
-// Whether `card`, a board item as normalizeItem reads it, is a `Ready` card a run may take on the board's own facts: open,
-// numbered, no epic by its board's card `kinds`, unassigned, with no open blocker and no closing pull request.
+// Board facts only. The coordinator also checks the parked lane and proposal title when listing fresh starts.
 /** @param {import('./board.mjs').CardKinds} kinds */
-export const readyOnBoard = (card, kinds) => card.status === READY && card.state === 'OPEN' && cardNumber(card.number) && !isEpic(card, kinds)
-  && !card.assignees.length && !card.openBlockers.length && !card.closingPullRequests.length;
+export function readyBoardOmission(card, kinds) {
+  if (card.status !== READY) return 'not Ready';
+  if (!cardNumber(card.number)) return 'unnumbered';
+  if (card.state !== 'OPEN') return 'closed';
+  if (isEpic(card, kinds)) return 'epic';
+  if (card.assignees.length) return 'assigned';
+  if (card.openBlockers.length) return 'blocked';
+  if (card.closingPullRequests.length) return 'closing pull request';
+  return '';
+}
+
+/** @param {import('./board.mjs').CardKinds} kinds */
+export const readyOnBoard = (card, kinds) => !readyBoardOmission(card, kinds);
 
 export function managedPath(path) {
   return typeof path === 'string' && isAbsolute(path) && normalize(path) === path && !CONTROL.test(path);
