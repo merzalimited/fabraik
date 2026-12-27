@@ -1235,7 +1235,8 @@ test('490 ANTI-REGRESSION: Chief exact review only', (t) => {
   assert.throws(() => judged(body, body, approvalAt(CARRY_URL, description(digest).replace('Chief', 'Job'))), /malformed/);
   const failed = 'Failed: lint failed on the first run';
   const both = edit(body, 'Failed: none', failed);
-  const covering = approvalAt(CARRY_URL, description(fingerprint(`${failed}\n${GAPS_UNTESTED}\n${section}`)));
+  const bothDigest = fingerprint(`${failed}\n${GAPS_UNTESTED}\n${section}`);
+  const covering = approvalAt(CARRY_URL, description(bothDigest));
   assert.deepEqual(judged(both, both, covering), ['check']);
   assert.deepEqual(judged(both, both, { ...covering, description: covering.description.replace('Chief', 'Owner') }), []);
   const skipped = edit(body, GAPS_UNTESTED, `${GAPS_UNTESTED}\n<!-- Greptile review: skipped by owner -->`);
@@ -1249,12 +1250,14 @@ test('490 ANTI-REGRESSION: Chief exact review only', (t) => {
   assert.deepEqual(carry({ saved: rebased, options: {} }, { A: [approved] }), ['check'], 'no carry over an identical rebase');
   const malformed = approvalAt(CARRY_URL, description('bad'));
   assert.deepEqual(carry(carryVerdicts(world, 'R1', 'A').ordinary, { A: [approvalAt()], R1: [malformed] }), [], 'a valid owner deferral still carries');
-  const report = (status) => unverifiedApproval({ number: 12, url: CARRY_URL, headRefOid: head, mergedAt: '2026-06-02T10:00:00Z' },
-    { count: 0n, fingerprint: digest }, { repository: DEFERRAL_REPOSITORY, exec: (args) => {
+  const report = (status, text = body, hash = digest) => unverifiedApproval(
+    { number: 12, url: CARRY_URL, headRefOid: head, mergedAt: '2026-06-02T10:00:00Z', body: text },
+    { count: 0n, fingerprint: hash }, { repository: DEFERRAL_REPOSITORY, exec: (args) => {
       assert.deepEqual(args, ['api', `repos/example/project/commits/${head}/statuses?per_page=100`]);
       return JSON.stringify([{ ...status, created_at: '2026-06-02T09:00:00Z' }]);
     } });
   assert.match(report(approved)?.cause ?? '', /records an approval/);
+  assert.equal(report(covering, both, bothDigest), undefined);
   assert.match(report(malformed)?.cause ?? '', /malformed|unreadable|cannot be read/);
 });
 
