@@ -213,7 +213,8 @@ Closeout starts from proof, not from a queued merge. On the pull request route t
 review record. On the direct route it is the fetched history and the pushed tree matching the
 receipts. For the checks the push hook runs, it is the landed push.
 
-The same session confirms the issue closed, advances local `main` by a verified fast-forward and moves the card to Done.
+The same session confirms the issue closed and moves the card to Done. It advances local `main` by a verified
+fast-forward unless a Herdr Coordinator owns the root update.
 A dirty, active or uncertain checkout stays in place.
 After verifying lasting links and published receipts, the session runs `node scripts/closeout-cleanup.mjs <issue>`.
 The command stops job-owned run processes and removes eligible containers, run folders, named scratch, worktree and branch.
@@ -225,7 +226,7 @@ hold that cleanup can wait out, such as an open terminal, in one line and leaves
 asks the owner only about a file with no provable owner, unmerged work or a permission only the owner can grant.
 Rulings the owner made during the job go to the issue or the document that owns the topic.
 
-Startup sweeps local inventory. A verified Herdr coordinator wake also retires the proved job's pane and terminal record
+Startup sweeps local inventory. A verified Herdr Coordinator sweep also retires the proved job's pane and terminal record
 after checking delivery again and verifying local absence.
 The session investigates other leftovers under the exact-target rules and reports each outcome. [The `closeout` skill](../src/.agents/skills/closeout/SKILL.md) owns the steps, its
 [Deferred cleanup](../src/.agents/skills/closeout/SKILL.md#deferred-cleanup) and its
@@ -281,20 +282,36 @@ project's own space still runs a Coordinator, and it refuses a Codex job for an 
 [The Herdr coordinator reference](../src/.agents/skills/resume/references/herdr-home.md)
 holds the rules.
 
-The Coordinator reads the board when it wakes. Herdr's native notes and the supervised job watch cover job
-activity, including quiet stops and jobs inherited from an earlier Coordinator. The watcher subscribes to one
-Herdr space. If watching pauses while jobs remain live, the Coordinator uses its single alarm to retry and
-reconcile. Follow the [wake order and watcher recovery](../src/.agents/skills/resume/references/herdr-lead.md#job-watch).
+Before automatic checks begin, the Coordinator verifies that the monitor survives
+the first turn. Once active, it can retire
+verified merged jobs, advance eligible root checkouts and start work without waking the AI Coordinator.
+The monitor reacts to local Ready signals and job activity. A move on GitHub's board page appears at the
+next scan. Each project's `job notes` tab shows new or changed reasons cards remain unstarted.
 
-The owner's message and job notes wake the Coordinator to read the board. The `board-move` and `board-add`
-commands send `A card moved to Ready.` after a move to Ready. A Codex job with a queue question can send
-`A job is waiting for an answer in the queue.` The Coordinator sees a move on GitHub's board page at the next wake.
+For example, suppose two cards are eligible in a repository with no running or waiting jobs. The monitor
+can start the first in board order within the machine's cap. It reserves that launch immediately, so the
+second card needs a file comparison even if the first job has yet to claim its card. A job waiting for an
+answer can free a running place while still holding files.
 
-On startup and on each wake, the coordinator checks the project's root after retiring any verified merged jobs.
-It advances the root checkout when the project is idle and the update is safe.
-A home's coordinator advances the home's own root only once every job of the home and of its coordinated projects has ended.
-It reports a dirty or divergent checkout once while the same reason persists.
-[The root check reference](../src/.agents/skills/resume/references/herdr-lead.md#root-check) gives the update rules.
+The Coordinator receives a [judgment batch](../src/.agents/skills/resume/references/coordinator-runtime.md#judgment-batches)
+with the candidates, omissions, worktree changes, open pull request paths including drafts, plan paths
+from the Home and worktree logs, and gaps. It checks intended edits against fresh `main` before a parallel
+start. Unknown job inventory stops starts in that scope. An outstanding `Needs owner:` comment holds its
+card even if someone adds a separate `Returned:` comment.
+
+Owner messages, Queue answers and native error or blocked notices keep their direct routes.
+A Codex job can still signal a waiting question directly.
+It also handles escalations, parked cards, ambiguous failures and activation decisions. A batch stays
+pending until the Coordinator acknowledges that revision. The job reports a merge in its closing reply
+after closeout. The sweep checks delivery independently.
+
+Until monitoring is active or if it fails, the Coordinator follows the
+[manual wake order](../src/.agents/skills/resume/references/herdr-lead.md#coordinator).
+The supervised watch covers quiet stops and inherited jobs. If it pauses with live jobs, the Coordinator
+uses its single alarm for [watcher recovery](../src/.agents/skills/resume/references/herdr-lead.md#job-watch).
+
+The [root check](../src/.agents/skills/resume/references/herdr-lead.md#root-check) keeps dirty, active or
+uncertain checkouts intact. A Home checks its own jobs and the projects it coordinates before advancing.
 On Windows, automatic updates that check terminal activity require the root observer.
 Follow the Windows setup instructions for the Herdr add-on.
 
@@ -366,7 +383,7 @@ the two.
 | An In progress card has no branch or pull request | Intake shows the card with its newest claim | It returns to Ready only on the owner's say |
 
 The sweep finds retained local targets again. A Herdr checkpoint preserves the exact job-to-checkout association across
-partial cleanup. GitHub keeps the delivery facts and published receipts. A later wake uses fresh evidence to retry
+partial cleanup. GitHub keeps the delivery facts and published receipts. A later sweep uses fresh evidence to retry
 the remaining proved steps. Inherited files and old pending comments follow the exact-target rules.
 
 The local hooks guard publication only when they run. Whoever holds GitHub's administrator bypass can still put a
@@ -388,7 +405,7 @@ succeeded.
 - `scripts/run-log.mjs`: the logger every check runs through.
 - `scripts/merge-watch.mjs`: watches ordinary auto-merges and handles native queue delivery.
 - `scripts/closeout-cleanup.mjs` checks one card or sweeps local inventory with `--sweep`.
-- `scripts/coordinator.mjs sweep` runs verified wake cleanup. `sweep --project <name>` selects one enrolled project.
+- `scripts/coordinator.mjs sweep` runs verified cleanup. `sweep --project <name>` selects one enrolled project.
 - `scripts/gates/pre-push-main`: the repository's own gate for the direct route, where it supplies one.
 - The external review add-on's skill and reviewer configuration, where
   [the add-on](AI-WORKFLOW.md#the-external-review-add-on) is on.

@@ -26,8 +26,8 @@ never in closing chat text, which skips the Inbox. Exact labels:
 
 Give the whole command in the question, runnable from any terminal, with absolute paths and any needed folder change. Use the
 tab-only `!` form, saying so, only where no ordinary shell command does the work. Put no credential in it.
-After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up before it sends
-`Card <N> merged.`, its last act.
+After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up before its
+[closing reply](#after-the-merge).
 
 Each owner decision has one menu, the job's own. In Herdr that menu replaces the message route **Coordinated
 sessions** under "5. Build" gives an owner question. A job never sends a decision to the Coordinator as a message,
@@ -69,10 +69,7 @@ A job whose row shows a waiting or stopped delivery reason, or that a delivery s
 
 ### After the merge
 
-Once `closeout` has finished, send `hc send <parent> "Card <N> merged."` to the coordinator. Read `<parent>`
-from `hc get $HC_TERMINAL_ID --json`. A merged job stays live at its prompt, so that message frees its running
-place. If Herdr refuses the send because the coordinator is blocked, end the turn with `Card <N> merged.`
-as the last line of the reply. Forcing the send would type into the owner's question.
+Once closeout has finished, end the turn with `Card <N> merged.` as the last line of the reply. Send no separate merge message.
 
 ## Choose the delivery route
 

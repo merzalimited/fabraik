@@ -10,12 +10,13 @@ import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { wakeCoordinator as wakeAfterMove } from './board-move.mjs';
+import * as commands from './coordinator.mjs';
 import { followMain, withDeliveryReceiptForUpdate } from './coordinator.mjs';
 import { observeCodexBinding } from './herdr-binding.mjs';
 import { lockLeadFile } from './cap-lock.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { COMMAND, OFF_LINUX, OID, settingsText, space, withCoordinator, SESSION, RUN_AT, KEPT_SESSION, pinGit, LANE_CONTRACT, liveRecord,
-  wireFixture, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, deliveryWorld, WIRE_COORDINATOR_GET, NO_TERMINALS,
+  WAKE_PARENT, wakeSweepFixture, wakeAbsent, reconciliationFile, wireFixture, writeCoordinatedList, projectFolder, ENROLLED_OWNER, DELIVERY_REPO, DELIVERY_ID, DELIVERY_ORIGIN, DELIVERY_LOCK_LEAF, deliveryWorld, WIRE_COORDINATOR_GET, NO_TERMINALS,
   NO_EXTENSIONLESS_FAKES, prompt, argvFor, flagsOf, issue, jobFixture, addKept, workflowRepository, advanceMain, retainedArgv, workflowLabels,
   addRetained, ROOT_ADVANCED, assertRootFollowReport, listed, newTabs, replacementRecord, forwardWatcherRecord } from './coordinator-fixtures.mjs';
 
@@ -938,4 +939,123 @@ test('board wake returns undefined and runs nothing when the command path is mis
   const { root, calls } = wireFixture(t, { listing: (name, folder) => ({ spaces: [space('spproject1', name, [], null, folder)] }) });
   assert.equal(wakeAfterMoveIn(root, join(root, 'absent', 'coordinator.mjs')), undefined);
   assert.deepEqual(calls(), []);
+});
+
+// new behaviour: #612, an authenticated Ready signal retires a merge and launches from refreshed main without a turn.
+test('ANTI-REGRESSION: 612 routine reconciliation sweeps, follows and starts without a Coordinator turn', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const f = wakeSweepFixture(t, { merges: [5], ready: 6 });
+  const target = f.tips.get(5);
+  const command = join(f.root, 'scripts/coordinator.mjs');
+  const verifier = join(dirname(f.root), 'verifier');
+  f.inRoot('push', '-q', f.bare, `${target}:refs/heads/main`);
+  f.inRoot('worktree', 'add', '--quiet', '--detach', verifier, target);
+  assert.notEqual(f.inRoot('rev-parse', 'HEAD'), target);
+  const file = reconciliationFile(f.root, join(dirname(f.root), 'state'), { address: WAKE_PARENT, runtime: 'antigravity' });
+  file.write();
+  const wake = f.effect(['wake'], command);
+  assert.equal(wake.result.status, 0, wake.said);
+  assert.equal(wake.writes.filter(([tool, verb]) => tool === 'hc' && verb === 'send').length, 0, 'a monitored Ready move bypasses hc send');
+  assert.equal(file.read().signals.length, 1);
+  assert.ok(!wake.trace.some(({ tool, args }) => tool === 'gh' || (tool === 'git' && args.includes('fetch'))));
+
+  const { result, trace, writes, after, said } = f.effect(['reconcile', '--login', 'octocat'], command);
+  assert.equal(result.status, 0, said);
+  assert.match(said, /^Reconciliation complete\.$/m);
+  assert.deepEqual(f.targets(5), wakeAbsent);
+  assert.ok(!after.records.t5);
+  assert.equal(f.inRoot('rev-parse', 'HEAD'), target);
+  assert.equal(f.inRoot('status', '--porcelain'), '');
+  assert.equal(f.git(verifier, 'rev-parse', 'HEAD'), target, 'a reused verifier is retained');
+  assert.deepEqual(writes.filter(([tool, verb]) => tool === 'hc' && verb === 'send'), []);
+  const launches = trace.filter(({ tool, args }) => tool === 'hc' && args[0] === 'run' && args.includes('fabraik.role=job'));
+  assert.equal(launches.length, 1, said);
+  const [launch] = launches;
+  assert.ok(launch.args.includes('fabraik.card=6') && launch.args.includes(`fabraik.workflow=${target}`));
+  const retired = trace.find(({ tool, args }) => tool === 'hc' && args[0] === 'rm' && args[1] === 't5');
+  const advance = trace.findIndex(({ tool, args }) => tool === 'git' && args.includes('merge') && args.includes('--ff-only'));
+  const board = trace.findIndex(({ tool, args }) => tool === 'gh' && args[1] === 'graphql');
+  const issuer = ({ parentPid }) => trace.find(({ tool, pid }) => tool === 'node' && pid === parentPid);
+  assert.ok(retired && trace.indexOf(retired) < advance && advance < board && board < trace.indexOf(launch), said);
+  assert.equal(issuer(retired).args[0], join(verifier, 'scripts/coordinator.mjs'));
+  assert.equal(issuer(retired).cwd, f.root);
+  for (const effect of [trace[board], launch]) {
+    const fresh = issuer(effect);
+    assert.ok(trace.indexOf(fresh) > advance, 'the old process may not continue after moving main');
+    assert.equal(fresh.args[0], command);
+    assert.equal(fresh.cwd, f.root);
+  }
+});
+
+// new behaviour: #612, only the verified Coordinator may consume the exact private batch revision.
+test('ANTI-REGRESSION: 612 corrupt or foreign reconciliation state cannot authorize action', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const hc = { ls: NO_TERMINALS };
+  const { root, run, calls } = wireFixture(t, { hc, listing: (name, root) => {
+    const record = { ...liveRecord({ foregroundPid: 100 }), address: 't9', cwd: root, created_ms: 1795089982000 };
+    Object.assign(hc, { get: JSON.stringify(record), ls: JSON.stringify({ hidden_finished: 0, machines: [], terminals: [record] }) });
+    return { spaces: [withCoordinator(space('spproject1', name, [], null, root), ['t9'])] };
+  } });
+  const file = reconciliationFile(root, join(dirname(root), 'state'));
+  file.write();
+  // Resolve the absent interface at the observation, so the rest of this suite still loads at the job base.
+  const coordinator = /** @type {typeof commands & { readReconciliationState: (bytes: Buffer, root: string) => object }} */ (commands);
+  const valid = readFileSync(file.path);
+  assert.deepEqual(coordinator.readReconciliationState(valid, root), file.read());
+  assert.throws(() => coordinator.readReconciliationState(Buffer.from('{'), root), /malformed/i);
+  assert.throws(() => coordinator.readReconciliationState(Buffer.concat([valid, Buffer.alloc(1_048_577 - valid.length, 32)]), root), /oversized/i);
+  assert.throws(() => coordinator.readReconciliationState(valid, dirname(root)), /foreign/i);
+
+  const id = KEPT_SESSION;
+  const scope = { root, repository: DELIVERY_REPO, space: 'spproject1' };
+  const pending = { id, scopes: [scope], observations: [{ ...scope, address: 't5', created_ms: 1795090121000, card: 5, turn: 1, fact: 'error' }],
+    candidates: [], omissions: [], jobs: [], gaps: [], delivery: 'sent' };
+  file.write({ ...file.read(), pending });
+  const request = (verb, revision, status, address = 't9') => {
+    const result = run([verb, revision], { ...file.env, HC_TERMINAL_ID: address });
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    return result.stdout.trim();
+  };
+  for (const verb of ['batch', 'ack']) {
+    assert.equal(request(verb, SESSION, 4), `Batch ${SESSION} is not pending.`);
+    assert.match(request(verb, id, 1, 't2'), /^Reconciliation unavailable: .+/);
+    assert.deepEqual(file.read().pending, pending);
+  }
+  assert.deepEqual(JSON.parse(request('batch', id, 0)), pending);
+  assert.equal(request('ack', id, 0), `Acknowledged ${id}.`);
+  assert.equal(request('ack', id, 0), `Already acknowledged ${id}.`);
+  assert.equal(request('batch', id, 4), `Batch ${id} is not pending.`);
+  assert.equal(file.read().pending, null);
+  assert.ok(!calls().some(({ tool, args }) => tool === 'gh' || (tool === 'hc' && !['get', 'ls'].includes(args[0]))));
+});
+
+// new behaviour: #612. Departed history has no authority over current work or new actions.
+test('ANTI-REGRESSION: 612 departed project history cannot block current work or authorize foreign work', (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { root } = wireFixture(t, { listing: () => ({ spaces: [] }), enrolled: true, projects: ['current', 'departed'] });
+  const file = reconciliationFile(root, join(dirname(root), 'state'));
+  file.write();
+  const load = (changes) => commands.readReconciliationState(Buffer.from(JSON.stringify({ ...file.read(), ...changes })), root);
+  const scope = (name) => ({ root: projectFolder(root, name, true), repository: ENROLLED_OWNER + '/' + name,
+    repositoryId: 'R_' + name, space: 'sp' + name });
+  const current = scope('current');
+  const departed = scope('departed');
+  const fact = (entry) => ({ ...entry, address: 't5', created_ms: 1795090121000, card: 5, turn: 1, fact: 'error' });
+  const reports = [current, departed].map((entry) => ({ ...entry, ref: '#5', reason: 'parked' }));
+  const acknowledged = [current, departed].map((entry, i) => ({ id: [SESSION, KEPT_SESSION][i],
+    digest: createHash('sha256').update(entry.root).digest('hex'), observations: [fact(entry)] }));
+  const batch = (entry, id) => ({ id, scopes: [entry], observations: [fact(entry)], delivery: 'unsent',
+    candidates: [], jobs: [], omissions: [], gaps: [] });
+  const foreign = batch(departed, KEPT_SESSION);
+  const outstanding = [{ pending: foreign }, { pending: batch(current, SESSION), next: foreign },
+    { signals: [fact(departed)] }, { reservations: [{ ...departed, card: 5, launch: SESSION }] }];
+  writeCoordinatedList(root, ['current', 'departed'], true);
+  assert.deepEqual(load({ reports, acknowledged }).reports, reports);
+  for (const work of outstanding) assert.doesNotThrow(() => load(work));
+  writeCoordinatedList(root, ['current'], true);
+  for (const work of outstanding) assert.throws(() => load(work), /foreign/i);
+  const state = load({ reports, acknowledged, signals: [fact(current)] });
+  assert.deepEqual(state.reports, [reports[0]]);
+  assert.deepEqual(state.acknowledged.flatMap(({ observations }) => observations), [fact(current)]);
+  assert.deepEqual(state.signals, [fact(current)]);
 });

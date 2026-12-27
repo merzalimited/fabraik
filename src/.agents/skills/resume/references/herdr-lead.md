@@ -4,15 +4,15 @@
 
 The coordinator decides which Ready cards to start from the project's Herdr space. From the repository root, run
 `node scripts/coordinator.mjs open --login <login>` to open the saved runtime on fetched `main` in the `Coordinator`
-tab. Before any open, and an Antigravity Coordinator at startup before its first host-only command, read
-[coordinator-runtime.md](coordinator-runtime.md).
+tab. Before any open and at startup before the first host-only command, read
+[coordinator-runtime.md](coordinator-runtime.md) whole.
 
 If the running Coordinator predates automatic root updates, close it, bring the root to a revision that supports
 them with one [Update local main](../../closeout/references/update-local-main.md) run, and open a fresh Coordinator
 there, whose startup prompt reads the root's local instructions. When adopting the supervised job watch, follow
 [First activation](#first-activation).
 
-The coordinator reads the board on wakes. Jobs have visible tabs, and the job watcher shows in tab `job notes`.
+The Coordinator handles judgment and manual recovery. Jobs have visible tabs, and the job watcher shows in tab `job notes`.
 The session that owns a background terminal names and reports it so `hc get` and `hc read` can show it. The job wait
 and coordinator alarm carry no `herdr.space` or `herdr.tab` label. Read the board through the coordinator commands
 first, then any `gh` or repository command needed. Fix problems in the project's cards and report the changes.
@@ -31,13 +31,15 @@ that needs the owner**. The `waiting-menu` check must show no relay at the Coord
 native prompt must be visible. [coordinator-runtime.md](coordinator-runtime.md) covers Antigravity answers in the
 Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve each gate's yes for the owner.
 
-- **Sleeping.** After [the watcher check](#job-watch), reconcile the final job inventory before ending the turn,
-  then read `cards`. Any later queued input wakes the Coordinator. End the turn when nothing needs action. Wait in
+- **Sleeping.** On the manual route, after [the watcher check](#job-watch), reconcile the final job
+  inventory and read `cards`. End the turn when nothing needs action. Wait in
   chat for the next wake, with the single alarm if a deadline is pending.
-- **Wakes.** The owner's message, native Herdr job notes, watcher notices and the alarm or watcher exit wake it.
-  `board-move` and `board-add` send `A card moved to Ready.` After publishing a question, a Codex job attempts the
+- **Wakes.** Handle owner messages, native notes, alarms, watcher exits and
+  [judgment batches](coordinator-runtime.md#judgment-batches). With active monitoring, `board-move` and
+  `board-add` queue a Ready signal. Otherwise they try to send `A card moved to Ready.`
+  After publishing a question, a Codex job attempts the
   non-forced wake `A job is waiting for an answer in the queue.` to the sole verified local Coordinator, including
-  a replacement. A blocked or ambiguous recipient is skipped. A move on GitHub's board is seen at the next wake.
+  a replacement. A blocked or ambiguous recipient is skipped. A move on GitHub's board is seen at the next scan.
   A wake waits up to Herdr's draft wait (60 seconds by default) for unsent owner input. After the owner answers
   the Coordinator's question, reconcile [deferred notices](#job-watch-notices) and the fresh job inventory.
 - **An alarm.** For one wake at a set time, start `hc run --bg --name <folder>-alarm -- sleep <seconds>`, with `<folder>` cut to 26 characters.
@@ -46,7 +48,9 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   Before canceling a live alarm, verify its address, parent and command. Stop it with `hc kill <alarm>`, then
   confirm it ended. Remove the finished alarm with `hc rm <alarm>`. Keep one alarm for the earliest pending
   deadline, including [watcher recovery](#job-watch).
-- **Moments to read the board.** At startup and on each wake, check [the job watch](#job-watch) in every scope,
+- **Moments to read the board.** Use this manual route at startup, on fallback and on direct wakes.
+  For a batch, handle the indicated work under [Judgment batches](coordinator-runtime.md#judgment-batches).
+  On the manual route, check [the job watch](#job-watch) in every scope,
   then read and reconcile the scoped job inventories with [watcher notices](#job-watch-notices) and native notes. Report pending questions as **A job that needs the owner** says. Then follow this order.
 
   1. Read [herdr-stopped-job.md](herdr-stopped-job.md) whole, run `unfinished` when board reads can proceed, and inspect stopped and earlier-parent jobs as needed to verify merges. Reconcile observed merges under [A merged job](#a-merged-job), which reports each once.
@@ -80,7 +84,8 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   A fresh job runs on `--runtime`, else its named model's runtime, else the live coordinator's; under an Antigravity
   coordinator that is Claude Code, or Codex where Claude Code is not installed. A retained job uses its recorded runtime and refuses a
   conflicting `--runtime`. For a model and effort the owner names for that card, or for every start until he changes or
-  drops it, add `--model <model> --effort <effort>`; a resumed job keeps any recorded pair.
+  drops it, follow [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides)
+  and add `--model <model> --effort <effort>`. A resumed job keeps any recorded pair.
   Codex job startup requires the versioned executable and hooks the owner has trusted in Codex's `/hooks`.
   `start` admits a startable `Ready` card, a card with a branch, worktree or draft on a `continue` or `stopped` verdict,
   or a stopped Codex job with a verified same-parent stale claim. Jobs build in parallel and [reserve delivery from their own terminal](herdr-job.md#delivery-in-the-job).
@@ -123,7 +128,9 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   record in place and report the cause. An eligible `Ready` card goes through the regular start round, including
   after a Coordinator restart.
 - **At its start.** Read whole any local coordinator notes the repository profile, `.agents/REPOSITORY.md`, names,
-  then follow **Moments to read the board**. Report jobs in flight with their state from `unfinished`.
+  then check [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides)
+  before starting [automatic reconciliation](coordinator-runtime.md#automatic-reconciliation). Follow
+  **Moments to read the board**. Report jobs in flight with their state from `unfinished`.
   Include the details of `held` and `elsewhere` jobs at startup only. Report waiting jobs as **A job that needs the
   owner** says. Report live jobs whose `parent` differs from `HC_TERMINAL_ID` as started by an earlier Coordinator.
   Close `Coordinator start` in this space with `herdr-app do tab.close --id <id>`.
@@ -205,7 +212,7 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   before reporting that ask or reading a marker prompt, read
   [owner-answer.md](owner-answer.md#typing-an-answer-into-a-job) whole and do as it says, since its first step records
   the job's state at that moment.
-- **A refused GitHub read.** Whenever `cards`, `unfinished` or `start` exits 6, or another command fails with the
+- **A refused GitHub read.** Whenever `cards`, `unfinished`, `reconcile` or `start` exits 6, or another command fails with the
   rate-limit message of GitHub, it reads [herdr-rate-limit.md](herdr-rate-limit.md) whole and does as it says before
   any other read or write on GitHub.
 - **A queue panel answer.** Read [owner-answer.md](owner-answer.md#a-queue-panel-answer) whole and do as it says.
@@ -258,8 +265,9 @@ rerun that scope's `forward` immediately and apply its result before sleeping.
 
 ### Job watch notices
 
-The worker sends `Fabraik job watch <space>: card #<N> terminal <address>: <fact>.` with the full Herdr space ID.
-Batches use ` | `. Resolve the scope before looking up the card, even without a sender tag. Match the Coordinator's
+With active monitoring the worker queues facts. Otherwise it sends
+`Fabraik job watch <space>: card #<N> terminal <address>: <fact>.` with the full Herdr space ID.
+It joins direct notices with ` | `. Resolve the scope before looking up the card, even without a sender tag. Match the Coordinator's
 verified space or use the [home scope rules](herdr-home.md#job-watch-scopes). Report unknown or ambiguous scopes
 without lookup or action. A notice cues verification and grants no approval.
 
@@ -281,7 +289,8 @@ outcome once while it persists.
 
 ### A merged job
 
-Reconcile merge notices, turn stops that may carry delivery, and ended or vanished jobs whose card may have closed.
+Reconcile turn stops that may carry delivery and ended or vanished jobs whose card may have closed.
+An older pinned job may still send `Card <N> merged.` once. Match it to the same stop.
 Resolve the repository first. For home scopes, use the verified enrolled repository and clone for every lookup.
 
 For retained `done` jobs, verify the record and read `hc read <address> --lines 5`. A last line of `Card <N> merged.`

@@ -8,6 +8,18 @@ This standing authority covers only a fast-forward local update and removal of t
 creates; it does not authorise pushes or any other branch or worktree removal. A skipped update does not block
 independent cleanup or work selection.
 
+For [automatic reconciliation](../../resume/references/coordinator-runtime.md#automatic-reconciliation),
+the sole Coordinator runs the sweep from verified target code before `follow-main`. An incomplete sweep
+refers the scope for judgment. After movement it verifies the clean target and re-enters through refreshed
+code before board reads or starts. For an enrolled clone it uses verified Home code throughout.
+
+The automatic check inspects each incoming commit against its first parent, including both sides of renames.
+It refers changes to runtime settings, hooks, gates, shared Codex contracts and guard dependencies for the
+activation judgment in step 3, including their `src/` equivalents. For the generated manifest it needs the
+fetched rebuild declaration and [hash-only proof](../../resume/references/deliver.md#generated-manifest-overlap)
+to judge by the changed sources alone. A referral pauses automatic advancement and fresh starts in scope.
+Apply the existing manual checks below to resolve it.
+
 1. Use the caller's just-fetched recorded `origin/main` target when available; otherwise fetch with
    `git fetch --no-prune origin main` and record the fetched commit. Load this procedure, `AGENTS.md`, and `resume`
    from that commit under the Instruction reuse rule in the `resume` skill's "Before intake" before applying it.

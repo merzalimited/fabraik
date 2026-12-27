@@ -4,6 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
@@ -12,6 +13,8 @@ import { BOARD_OWNER_TYPE, KIND_LABELS } from './board-config.mjs';
 import { KIND_TYPES } from './board.mjs';
 import { issueItemReply, leanBoardPage, leanNode, membership } from './board-fixtures.mjs';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
+import * as commands from './coordinator.mjs';
+import { gitEnvironment } from './factory-sync.mjs';
 import { listCards } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
@@ -20,6 +23,7 @@ import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSI
   jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, jobRefCard, mergedPulls, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
   nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING,
+  reconciliationFile, setReconciliationParent, lockFolder, runLabels, runFlag, wakeHash, enrolledBoardPage, enrolledIssue, oweContractDrain, addWorkerJob,
   ENROLLED_OWNER, enrolledRepository, enrolledHome, homeJobFixture } from './coordinator-fixtures.mjs';
 
 test('ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied', async () => {
@@ -2708,4 +2712,436 @@ test('675 unfinished makes no worker read for a project that is not placed', asy
   assert.deepEqual(await run((job) => placedOptions(job, 'local')), unplaced, 'placed on this machine');
   const placed = await run((job) => placedOptions(job, 'macbook'));
   assert.equal(listings(placed), 1, `a project placed on a worker: ${JSON.stringify(placed)}`);
+});
+
+// A round enters after the target-code sweep. Keep the real checkout, activation, inventory and start decisions.
+function automaticRound(t, job, home = job.startOptions.root) {
+  const { root, now } = job.startOptions;
+  const enrolled = home !== root;
+  const file = reconciliationFile(home, lockFolder(t), { heartbeat: now(), space: enrolled ? 'sphome' : 'spproject1' });
+  file.write();
+  setReconciliationParent(job, file.monitor);
+  /** @type {string[][]} */
+  const updates = [];
+  /** @type {string[][]} */
+  const writes = [];
+  const git = (args) => {
+    if (args[0] === 'fetch' || args[0] === 'remote' || (['show', 'ls-tree'].includes(args[0]) && args.at(-1).endsWith('.agents/factory-settings.json'))) {
+      return job.startOptions.git(args);
+    }
+    if (args.includes('merge')) writes.push(args);
+    return execFileSync('git', args, { cwd: root, env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' }, encoding: 'utf8', stdio: 'pipe' });
+  };
+  const followMain = async ({ localOid, fetchedOid }) => {
+    updates.push([localOid, fetchedOid]);
+    pinGit(root, 'merge', '--ff-only', fetchedOid);
+    return 0;
+  };
+  const hc = async (args) => {
+    const reply = await job.hc(args);
+    if (args[0] === 'run' && reply.code === 0) {
+      // hc get can confirm the launch before the child appears in hc ls or on the board.
+      const { address } = JSON.parse(reply.stdout);
+      job.details[address] = { ...liveRecord({ foregroundPid: 100 }), address, parent: 't9', cwd: home,
+        argv: nativeArgv(args), name: runFlag(args, '--name'), created_ms: now(), keep: true,
+        labels: Object.fromEntries(runLabels(args).map((label) => label.split('='))) };
+    }
+    return reply;
+  };
+  const coordinator = /** @type {typeof commands & { reconcileRound: (options: object) => Promise<number> }} */ (commands);
+  const run = (options = {}) => coordinator.reconcileRound({ ...job.startOptions, coordinatorRoot: home, git, hc,
+    ...(enrolled && { repository: MERGE_REPO, project: { name: 'enrolled', repositoryId: 'R_enrolled' },
+      readBoard: () => ({ owner: ENROLLED_OWNER, ownerType: BOARD_OWNER_TYPE, project: 7, repository: 'enrolled' }) }),
+    env: file.env, monitor: file.monitor, wallNow: now, localOid: pinGit(root, 'rev-parse', 'main'),
+    fetchedOid: pinGit(root, 'rev-parse', 'origin/main'), followMain, ...options });
+  return { file, run, updates, writes, launched: () => job.runs().map((args) => runLabels(args).find((label) => label.startsWith('fabraik.card='))),
+    report: () => job.lines.join('\n') };
+}
+
+const automaticProject = (root) => space('spproject1', 'enrolled', [], null, root);
+const automaticBoard = (...nodes) => [enrolledBoardPage(nodes, BOARD_OWNER_TYPE)];
+
+// new behaviour: #612 and start-overlap.md. Owner waits release a place but retain the sibling's files.
+test('ANTI-REGRESSION: 612 waiting, reserved and unknown siblings require overlap judgment', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  /** @type {{ card: number }[]} */
+  let atLaunch = [];
+  const job = jobFixture({ root, spaces: [automaticProject(root)], pages: [leanBoardPage([issue(5), issue(6)])],
+    origin: 'https://github.com/example/one.git', onLaunch: () => { atLaunch = first.file.read().reservations; } });
+  const first = automaticRound(t, job);
+  assert.equal(await first.run(), 4, first.report());
+  assert.deepEqual(first.launched(), ['fabraik.card=5']);
+  assert.deepEqual(atLaunch.map(({ card }) => card), [5], 'reserve before hc run, while both cards are still Ready');
+  const { pending, next } = first.file.read();
+  assert.deepEqual(pending.candidates.map(({ number }) => number), [6]);
+  assert.deepEqual(pending.jobs.map(({ card }) => card), [5]);
+  assert.equal(next, null);
+
+  const clone = mergeClone(t);
+  const waiting = enrolledIssue(11, 'Awaiting push');
+  const candidate = enrolledIssue(5);
+  const space = automaticProject(clone.root);
+  const boardOnly = homeJobFixture({ ...clone, project: space, pages: automaticBoard(candidate, waiting) });
+  const wait = automaticRound(t, boardOnly, clone.home);
+  assert.equal(await wait.run(), 4, wait.report());
+  assert.deepEqual(wait.launched(), []);
+  assert.deepEqual(wait.file.read().pending.jobs.map(({ card }) => card), [11]);
+
+  const tree = join(clone.home, 'worktrees/enrolled/job-11');
+  pinGit(clone.root, 'worktree', 'add', '-q', '-b', 'job/11', tree);
+  for (const path of ['committed.txt', 'before.txt', 'unstaged.txt', 'mode.sh']) writeFileSync(join(tree, path), path);
+  pinGit(tree, 'add', '.');
+  pinGit(tree, 'commit', '-qm', 'sibling changes');
+  pinGit(tree, 'mv', 'before.txt', 'after.txt');
+  writeFileSync(join(tree, 'staged.txt'), 'stage');
+  pinGit(tree, 'add', 'staged.txt');
+  writeFileSync(join(tree, 'unstaged.txt'), 'unstaged');
+  writeFileSync(join(tree, 'untracked.txt'), 'new');
+  chmodSync(join(tree, 'mode.sh'), 0o755);
+  for (const [directory, path] of [[join(clone.home, '.claude/worklog/enrolled'), 'home-only.mjs'],
+    [join(tree, '.claude/worklog'), 'tree-only.mjs']]) {
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'job-11-plan.md'), 'Files to edit for this claim:\n\n- `' + path + '`\n');
+  }
+  const blocked = issue(9, { blockers: [{ number: 20, state: 'OPEN' }] });
+  Object.assign(blocked.content ?? {}, { repository: { nameWithOwner: MERGE_REPO } });
+  const pages = automaticBoard(candidate, waiting, enrolledIssue(12, 'In review'), blocked);
+  const draft = { number: 41, headRefName: 'job/11', headRefOid: pinGit(tree, 'rev-parse', 'HEAD'), isDraft: true, changedFiles: 1,
+    files: [{ filename: 'draft.txt', previous_filename: 'old-draft.txt', status: 'renamed' }] };
+  const published = { number: 42, headRefName: 'job/12', headRefOid: OID, isDraft: false, changedFiles: 101,
+    files: Array.from({ length: 101 }, (_, i) => ({ filename: `published-${i}.txt`, status: 'modified' })) };
+  for (const [label, reply, gap] of /** @type {const} */ ([
+    ['complete', published, null],
+    ['short file list', { ...published, changedFiles: 102 }, /incomplete|count|missing|truncated/i],
+    ['moving pull', { ...published, changedHead: 'b'.repeat(40) }, /head|changed/i],
+  ])) {
+    const sibling = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages });
+    const tracker = trackerFor({ pages, repository: { id: 'R_enrolled', nameWithOwner: MERGE_REPO }, drafts: [draft], pulls: [draft, reply] });
+    const round = automaticRound(t, sibling, clone.home);
+    assert.equal(await round.run(tracker.options), 4, round.report());
+    assert.deepEqual(round.launched(), [], label);
+    const batch = round.file.read().pending;
+    assert.deepEqual(batch.candidates.map(({ number }) => number), [5]);
+    assert.ok(batch.omissions.some(({ ref, reason }) => ref === '#9' && reason === 'blocked'));
+    const evidence = batch.jobs.find(({ card }) => card === 11);
+    for (const path of ['committed.txt', 'before.txt', 'after.txt', 'staged.txt', 'unstaged.txt', 'untracked.txt', 'mode.sh',
+      'home-only.mjs', 'tree-only.mjs', 'draft.txt', 'old-draft.txt']) assert.ok(JSON.stringify(evidence).includes(path), path);
+    assert.match(JSON.stringify(evidence), /100755|executable|mode change/i);
+    if (gap) {
+      assert.ok(batch.gaps.some((item) => /12|42/.test(JSON.stringify(item)) && gap.test(JSON.stringify(item))), label);
+    } else {
+      const paths = JSON.stringify(batch.jobs.find(({ card }) => card === 12));
+      for (const { filename } of published.files) assert.ok(paths.includes(filename), filename);
+      assert.ok(!batch.gaps.some((item) => /pull|files.*incomplete/i.test(JSON.stringify(item))));
+    }
+  }
+  const unknown = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages });
+  unknown.replies.ls = { code: 1, stdout: '', stderr: 'inventory unavailable' };
+  const unreadable = automaticRound(t, unknown, clone.home);
+  assert.equal(await unreadable.run(), 1, unreadable.report());
+  assert.deepEqual(unreadable.launched(), []);
+  assert.match(JSON.stringify(unreadable.file.read().pending.gaps), /inventory|terminal|hc ls/i);
+});
+
+const standalone = (root, nodes = [issue(5)], details = {}) => jobFixture({ root, spaces: [automaticProject(root)],
+  origin: 'https://github.com/example/one.git', pages: [leanBoardPage(nodes)], details });
+const commit = (folder, files) => {
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), text);
+    pinGit(folder, 'add', '--', path);
+  }
+  pinGit(folder, 'commit', '-qm', 'fixture revision');
+  pinGit(folder, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return pinGit(folder, 'rev-parse', 'HEAD');
+};
+const incoming = (folder, files) => {
+  const local = pinGit(folder, 'rev-parse', 'HEAD');
+  const target = commit(folder, files);
+  pinGit(folder, 'reset', '--hard', local);
+  return [local, target];
+};
+const strategy = (command) => '## Generated files\n\n| Generated file | Rebuild command |\n|---|---|\n| `.agents/factory-manifest.json` | ' + command + ' |\n';
+
+// new behaviour: #612 and the existing guarded starts. Only the held scope stops, and no automatic route can merge a card.
+test('ANTI-REGRESSION: 612 automatic starts preserve authority, placement, caps, drains and owner holds', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const noMerge = (job) => assert.deepEqual(job.tracker.log.calls.filter((args) =>
+    args.includes('merge') || args.includes('--auto') || args.includes('edit') || args.some((arg) => /^query=\s*mutation\b/.test(arg))), []);
+  const root = fabraikRepository(t);
+  const marked = leanNode({ id: 'PVTI_6', status: 'Ready', title: 'Review before merge',
+    content: { __typename: 'Issue', number: 6, labels: ['show-me-first'] } });
+  const held = standalone(root, [issue(5), marked], { 5: { previous: ['Needs owner: Choose a region.'], older: 1,
+    newest: ['Returned: a separate decision was made.'] } });
+  const owner = automaticRound(t, held);
+  await owner.run();
+  assert.ok(held.tracker.log.gh.includes('older comments'), owner.report());
+  assert.deepEqual(owner.launched(), ['fabraik.card=6'], owner.report());
+  assert.match(owner.report() + JSON.stringify(owner.file.read().reports), /Needs owner:/i);
+  noMerge(held);
+
+  for (const [name, change, reason] of /** @type {const} */ ([
+    ['generation', (job) => { job.details.t9.created_ms++; }, /generation|identity|monitor/i],
+    ['second Coordinator', (job) => {
+      job.coordinatorAddresses.push('t8');
+      job.details.t8 = { ...job.details.t9, address: 't8', pid: 200 };
+    }, /sole|more than one|ambiguous/i],
+    ['full machine', (job) => job.addJob('t21', 21, 'claude', 'working', { 'fabraik.space': 'spother' }), /cap|place/i],
+  ])) {
+    const job = standalone(root);
+    const round = automaticRound(t, job);
+    let locked = false;
+    await round.run({ cap: () => 1, capLock: (work) => {
+      if (!locked) change(job);
+      locked = true;
+      return work();
+    } });
+    assert.ok(locked, name);
+    assert.deepEqual(round.launched(), [], name);
+    assert.match(round.report() + JSON.stringify(round.file.read().pending), reason, name);
+    noMerge(job);
+  }
+
+  const clone = mergeClone(t);
+  const projectJob = () => homeJobFixture({ ...clone, project: automaticProject(clone.root), pages: automaticBoard(enrolledIssue(5)) });
+  for (const name of ['placement changes', 'worker unknown', 'unaffected local project']) {
+    const job = projectJob();
+    const round = automaticRound(t, job, clone.home);
+    let locked = false;
+    if (name === 'placement changes') job.machines.push({ name: 'worker', state: 'connected' });
+    await round.run({ fleet: () => ({ cap: 2, workers: new Map([['worker', 1]]),
+      placement: new Map(name === 'worker unknown' || (name === 'placement changes' && locked) ? [['enrolled', 'worker']] : []) }),
+    workerReads: { hc: () => job.hc, clock: () => 0 },
+    capLock: (work) => { locked = true; return work(); } });
+    const local = name === 'unaffected local project';
+    assert.deepEqual(round.launched(), local ? ['fabraik.card=5'] : [], name + round.report());
+    if (!local) assert.match(round.report() + JSON.stringify(round.file.read().pending),
+      name === 'worker unknown' ? /worker.*unknown/i : /placement|placed/i, name);
+    noMerge(job);
+  }
+
+  for (const scope of ['Home', 'project']) {
+    const folder = scope === 'Home' ? clone.home : clone.root;
+    const local = scope === 'Home'
+      ? incoming(folder, { 'scripts/lib/herdr-cleanup.mjs': '// Home contract\n' })[0] : oweContractDrain(folder);
+    const job = projectJob();
+    job.machines.push({ name: 'worker', state: 'connected' });
+    addWorkerJob(job, 'worker/t21', 'R_enrolled');
+    const round = automaticRound(t, job, clone.home);
+    await round.run({ fleet: () => ({ cap: 2, workers: new Map([['worker', 1]]), placement: new Map() }),
+      workerReads: { hc: () => job.hc, clock: () => 0 } });
+    assert.deepEqual(round.launched(), [], scope);
+    assert.deepEqual(round.updates, [], scope);
+    assert.equal(pinGit(folder, 'rev-parse', 'HEAD'), local);
+    assert.match(round.report() + JSON.stringify(round.file.read().pending), /drain|contract|activation/i, scope);
+    noMerge(job);
+    pinGit(folder, 'update-ref', 'refs/remotes/origin/main', local);
+  }
+
+  const manifest = '.agents/factory-manifest.json';
+  const doc = 'src/docs/guide.md';
+  const fingerprint = (body, extra = {}) => JSON.stringify({ entries: [{ path: 'docs/guide.md', sha256: wakeHash(body), ...extra }] }, null, 2) + '\n';
+  commit(root, { [doc]: 'original', [manifest]: fingerprint('original'),
+    'docs/TESTING-STRATEGY.md': strategy('`node scripts/rebuild-manifest.mjs`') });
+  for (const [name, files, advances] of /** @type {const} */ ([
+    ['notes', { 'notes.txt': 'routine\n' }, true],
+    ['missing rebuild command', { [doc]: 'updated', [manifest]: fingerprint('updated'), 'docs/TESTING-STRATEGY.md': strategy('') }, false],
+    ['hash only', { [doc]: 'updated', [manifest]: fingerprint('updated') }, true],
+    ['guard', { 'src/scripts/gates/pre-push-main': 'guard\n' }, false],
+    ['structure', { [doc]: 'structural', [manifest]: fingerprint('structural', { region: 'shared' }) }, false],
+    ['unreadable manifest', { [manifest]: '{' }, false],
+  ])) {
+    const pair = incoming(root, files);
+    const job = standalone(root);
+    const round = automaticRound(t, job);
+    await round.run();
+    assert.deepEqual(round.updates, advances ? [pair] : [], name + round.report());
+    assert.deepEqual(round.writes, [], 'fast-forward only through followMain');
+    assert.equal(pinGit(root, 'rev-parse', 'HEAD'), pair[Number(advances)], name);
+    assert.deepEqual(round.launched(), [], 're-enter before a fresh start');
+    if (!advances) assert.match(round.report() + JSON.stringify(round.file.read().pending), /activation|manifest|guard/i, name);
+    noMerge(job);
+  }
+});
+
+async function assertGuardActivationHeld(t, paths) {
+  const root = fabraikRepository(t);
+  const advanced = [];
+  for (const prefix of ['', 'src/']) {
+    for (const path of paths) {
+      const name = prefix + path;
+      const [local] = incoming(root, { [name]: 'guard change\n' });
+      const round = automaticRound(t, standalone(root));
+      const status = await round.run();
+      assert.deepEqual(round.launched(), [], name);
+      if (round.updates.length || pinGit(root, 'rev-parse', 'HEAD') !== local) advanced.push(name);
+      else {
+        assert.equal(status, 4, round.report());
+        assert.match(round.file.read().pending.gaps.join(' '), /guard|activation/i, name);
+      }
+    }
+  }
+  assert.deepEqual(advanced, [], 'guard activation must wait for judgment before follow-main');
+}
+
+// new behaviour: #612. Both layouts can activate the plugin and the modules its guard loads.
+test('ANTI-REGRESSION: 612 automatic activation refers plugin guards and their dependencies', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const paths = ['.agents/plugins/fabraik-guard/hooks.json', 'scripts/antigravity-guard.mjs',
+    ...['job-cards', 'workflow-pin', 'process-inspection', 'posix-shell', 'seat-settings', 'check-agents',
+      'gh-exec', 'tracker', 'run-receipt'].map((name) => 'scripts/lib/' + name + '.mjs')];
+  await assertGuardActivationHeld(t, paths);
+});
+
+// new behaviour: #612. The push and Stop guards rely on run-log and its run-folder import to reuse checks.
+test('ANTI-REGRESSION: 612 automatic activation holds both check reuse dependencies', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  await assertGuardActivationHeld(t, ['scripts/run-log.mjs', 'scripts/lib/run-folder.mjs']);
+});
+
+// new behaviour: #612. A healthy worker needs overlap evidence when an eligible sibling appears.
+test('ANTI-REGRESSION: 612 healthy remote jobs need judgment only beside a candidate', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const clone = mergeClone(t);
+  const running = enrolledIssue(21, 'In progress');
+  for (const nodes of [[running, enrolledIssue(5)], [running]]) {
+    const job = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages: automaticBoard(...nodes) });
+    job.machines.push({ name: 'macbook', state: 'connected' });
+    addWorkerJob(job, 'macbook/t21', 'R_enrolled', 'live');
+    const round = automaticRound(t, job, clone.home);
+    const status = await round.run(placedOptions(job, 'macbook'));
+    assert.deepEqual(round.launched(), []);
+    const { pending } = round.file.read();
+    if (nodes.length === 2) {
+      assert.equal(status, 4, round.report());
+      assert.deepEqual(pending.candidates.map(({ number }) => number), [5]);
+      assert.deepEqual(pending.jobs.map(({ card }) => card), [21]);
+      assert.match(pending.gaps.join(' '), /#21.*remote/i);
+    } else {
+      assert.equal(status, 0, round.report());
+      assert.equal(pending, null);
+    }
+  }
+});
+
+// new behaviour: #612. A manual start can settle an uncertain launch without starting a duplicate.
+test('ANTI-REGRESSION: 612 a live same-card job settles an addressless launch reservation', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const job = standalone(root);
+  job.launch = { code: 1, stdout: '', stderr: 'native launch failed' };
+  const round = automaticRound(t, job);
+  assert.equal(await round.run(), 4, round.report());
+  const { reservations } = round.file.read();
+  assert.deepEqual(reservations.map(({ card, address }) => [card, address]), [[5, undefined]]);
+  assert.equal(await round.run(), 4, round.report());
+  assert.deepEqual(round.file.read().reservations, reservations, 'absence does not prove the launch outcome');
+  job.addJob('t6', 6, 'claude', 'working');
+  job.details.t6.cwd = root;
+  job.addJob('t7', 5, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_other' });
+  assert.equal(await round.run(), 4, round.report());
+  assert.deepEqual(round.file.read().reservations, reservations, 'a different card or repository cannot settle the launch');
+  job.addJob('t5', 5, 'claude', 'working');
+  job.details.t5.cwd = root;
+  const status = await round.run();
+  assert.deepEqual(round.launched(), ['fabraik.card=5']);
+  assert.deepEqual(round.file.read().reservations, [], 'the matching live job accounts for the reserved place');
+  assert.equal(status, 0, round.report());
+});
+
+// new behaviour: #612. A gap in manifest proof leaves all observed changes and plan clues available.
+test('ANTI-REGRESSION: 612 overlap reads alternate plans and keeps paths without manifest proof', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const clone = mergeClone(t);
+  const tree = join(clone.home, 'worktrees/enrolled/job-11');
+  pinGit(clone.root, 'worktree', 'add', '-q', '-b', 'job/11', tree);
+  const manifest = '.agents/factory-manifest.json';
+  mkdirSync(join(tree, '.agents'), { recursive: true });
+  writeFileSync(join(tree, manifest), '{"entries":[]}\n');
+  writeFileSync(join(tree, 'sibling-change.mjs'), 'export const edited = true;\n');
+  pinGit(tree, 'add', manifest, 'sibling-change.mjs');
+  pinGit(tree, 'commit', '-qm', 'sibling without a declared manifest rebuild');
+  writeFileSync(join(tree, 'sibling-untracked.txt'), 'untracked');
+  const plans = [];
+  for (const [source, directory] of [['home', join(clone.home, '.claude/worklog/enrolled')], ['tree', join(tree, '.claude/worklog')]]) {
+    for (const [form, name] of [['underscore', 'job_11-plan.md'], ['nested', 'job/11-plan.md']]) {
+      const path = join(directory, name);
+      const marker = source + '-' + form + '.mjs';
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'Files to edit for this claim:\n\n- `' + marker + '`\n');
+      plans.push({ path, paths: [marker] });
+    }
+  }
+  const pages = automaticBoard(enrolledIssue(5), enrolledIssue(11, 'In progress'));
+  const job = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages });
+  const round = automaticRound(t, job, clone.home);
+  assert.equal(await round.run(), 4, round.report());
+  assert.deepEqual(round.launched(), []);
+  const { pending } = round.file.read();
+  assert.deepEqual(pending.candidates.map(({ number }) => number), [5]);
+  const sibling = pending.jobs.find(({ card }) => card === 11);
+  const changes = JSON.stringify(sibling.worktree ?? {});
+  const missing = [manifest, 'sibling-change.mjs', 'sibling-untracked.txt'].filter((name) => !changes.includes(name));
+  for (const { path, paths } of plans) {
+    if (!sibling.plans.some((plan) => plan.path === path && plan.paths.includes(paths[0]))) missing.push(paths[0]);
+  }
+  assert.deepEqual(missing, [], 'incomplete manifest proof must preserve the worktree and both worklogs');
+  assert.match(pending.gaps.join(' '), /#11.*manifest/i);
+});
+
+// new behaviour: #612. factory-commit.mjs records both skill copies from one authored file.
+test('ANTI-REGRESSION: 612 paired skill fingerprints follow the authored source', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const source = 'src/.agents/skills/example/SKILL.md';
+  const manifest = '.agents/factory-manifest.json';
+  const paired = (text, authored = text) => JSON.stringify({ entries: ['.agents', '.claude'].map((folder) => ({
+    path: folder + '/skills/example/SKILL.md', sha256: wakeHash(folder === '.agents' ? authored : text),
+  })) }, null, 2) + '\n';
+  commit(root, { [source]: 'original', [manifest]: paired('original'),
+    'docs/TESTING-STRATEGY.md': strategy('`node scripts/rebuild-manifest.mjs`') });
+  for (const changed of ['src/.agents/skills/other/SKILL.md', source]) {
+    const matched = changed === source;
+    const pair = incoming(root, { [changed]: 'updated', [manifest]: paired('updated', matched ? 'updated' : 'original') });
+    const round = automaticRound(t, standalone(root));
+    const status = await round.run();
+    assert.deepEqual(round.launched(), []);
+    assert.deepEqual(round.updates, matched ? [pair] : [], changed + ': ' + round.report());
+    assert.equal(status, matched ? 0 : 4, round.report());
+    assert.equal(pinGit(root, 'rev-parse', 'HEAD'), pair[Number(matched)]);
+    if (!matched) assert.match(round.file.read().pending.gaps.join(' '), /manifest/i);
+  }
+});
+
+// new behaviour: #612. Acknowledging a guard change covers that commit alone, even when the path stays the same.
+test('ANTI-REGRESSION: 612 a second guard commit needs a new judgment', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const root = fabraikRepository(t);
+  const job = standalone(root);
+  const round = automaticRound(t, job);
+  const path = 'src/scripts/gates/pre-push-main';
+  const [local, first] = incoming(root, { [path]: 'first guard change\n' });
+  assert.equal(await round.run(), 4, round.report());
+  const { pending } = round.file.read();
+  assert.match(pending.gaps.join(' '), /guard|activation/i);
+  const original = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = round.file.env.XDG_STATE_HOME;
+  try {
+    assert.equal(await commands.reconciliationBatch({ ...job.startOptions, coordinatorRoot: root, command: 'ack', id: pending.id }), 0);
+  } finally {
+    if (original === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = original;
+  }
+  assert.equal(await round.run(), 4, round.report());
+  assert.equal(round.file.read().pending, null, 'the acknowledged target stays quiet');
+  const [, second] = incoming(root, { [path]: 'second guard change\n' });
+  assert.notEqual(second, first);
+  assert.equal(await round.run(), 4, round.report());
+  const changed = round.file.read().pending;
+  assert.deepEqual(changed?.gaps, pending.gaps);
+  assert.notEqual(changed.id, pending.id);
+  assert.deepEqual(round.updates, []);
+  assert.deepEqual(round.launched(), []);
+  assert.equal(pinGit(root, 'rev-parse', 'HEAD'), local);
 });

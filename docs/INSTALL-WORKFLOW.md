@@ -241,6 +241,28 @@ starting with `⚠`, about date stamps in a bundled skill. They are warnings, an
 After the first dependency install, use `npm ci` for later installs from the committed lockfile. Run
 `npm run lint` and `npm run test:scripts` in the target to check its installed files.
 
+### Running the Herdr Coordinator
+
+With Herdr enabled, open the Coordinator as [the Coordinator guide](../src/.agents/skills/resume/references/herdr-lead.md#coordinator)
+describes. Before automatic checks begin, the runtime verifies that the monitor
+survives the first turn. Until it prints
+`reconciliation-ready`, or if monitoring fails, the Coordinator handles wakes and checks manually.
+[Startup and recovery](../src/.agents/skills/resume/references/coordinator-runtime.md#automatic-reconciliation)
+covers the retained command and the fallback.
+
+Once active, the monitor can retire verified merged jobs, advance eligible `main` checkouts and start the first
+eligible `Ready` card in board order without waking the AI. It respects machine capacity, placement and update
+holds. An outstanding `Needs owner:` comment holds that card. Look in the project's `job notes` tab for new
+or changed reasons a card has yet to start.
+
+A fresh automatic start needs proof that no job is running, waiting or already reserved in that repository.
+With another job underway, the Coordinator receives the candidate list, omissions, worktree changes, open pull
+request files, plan paths and any gaps for [overlap judgment](../src/.agents/skills/resume/references/start-overlap.md).
+The signed-in account needs read access to the repository's pull requests, including drafts.
+
+Owner messages, escalations, parked cards and uncertain outcomes still reach the Coordinator for judgment.
+A job marked `show-me-first` still waits for you before merging.
+
 ## Confirm the install
 
 A fresh install from this tagged checkout records the release in `.agents/factory-manifest.json`, so check and update

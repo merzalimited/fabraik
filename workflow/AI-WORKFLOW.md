@@ -20,6 +20,14 @@ the route its job runs on and on the `waitForOwner` key in the settings file.
 | How a held card ships | The owner reads its decision card and screenshot, and says yes | The owner removes the marker or approves the request in the Queue panel or through the coordinator. Chief may accept eligible gaps | The owner reads its decision card and screenshot, and says yes |
 | When the owner reads the decision card | Before the merge for a held card, after it for the rest | Before the merge for a marked card, after it for the rest | Before the merge |
 
+With [Herdr monitoring active](AI-WORKFLOW-job.md#runs-a-herdr-coordinator-starts), verified cleanup, safe
+`main` updates and the first eligible start in an idle repository need no AI Coordinator turn. A waiting job
+or a launch already reserved counts as work underway. The Coordinator gets changed and planned files, open
+pull request paths, omitted cards and gaps to judge whether another job can safely start.
+
+An outstanding `Needs owner:` comment holds its card. Owner messages, escalations, parked cards and
+uncertain outcomes still call for judgment. When monitoring is unavailable the Coordinator checks manually.
+
 Outside a Herdr coordinator's job, a missing setting means waiting for the owner. On any route, the owner can mark a card `show-me-first` to see
 it, with its screenshot where it changes the screen, before it merges. A repository can also turn on plan approval, so
 the owner approves each completed plan before the agents build it. Each step leaves a record the owner can read without
