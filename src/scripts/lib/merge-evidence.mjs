@@ -1236,7 +1236,7 @@ export function unverifiedApproval(pull, own, { exec, repository }) {
   // Only at the merged head may an approval name no pull request, as at a live HEAD.
   const covers = (approval, head) => approval !== null && (approval.pull === url || (head === headRefOid && approval.pull === null))
     && approval.count === own.count && approval.fingerprint === own.fingerprint
-    && (approval.actor !== 'Chief' || (head === headRefOid && (pull.body === undefined || deferralCovered(pull.body, `pull request #${number}`, approval))));
+    && (approval.actor !== 'Chief' || (head === headRefOid && deferralCovered(pull.body, `pull request #${number}`, approval)));
   /** @returns {{ cause: string, lasting: true }} */
   const recordedAt = (head) => ({ cause: `the ${DEFERRAL_CONTEXT} status of ${head} records an approval of this review, which this report does not verify`, lasting: true });
   try {
