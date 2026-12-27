@@ -73,11 +73,12 @@ its context limit. Start the card in a fresh session.
    working copies clean. Customer files outside the affected paths may remain dirty.
 5. If the update replaces or removes the installed delivery-lane contract, [drain the delivery lane](#drain-the-delivery-lane)
    before you run it.
-   If it changes any other file a running job shares with the root checkout, which
-   [Guard and capability activation](../src/.agents/skills/shared-files/SKILL.md#guard-and-capability-activation)
-   lists for each runtime, wait until steps 1, 3 and 4 of that drain hold before you merge the update into the root
-   checkout. The updater does not check this. A job left running keeps its version, and its delivery stops until it is
-   withdrawn. Run the update from the job worktree. Where step 1 found a `release` record, leave `--from` out. Where
+   If it changes another file a running job shares with the root checkout, follow the pre-merge checks in
+   that drain too. [Guard and capability activation](../src/.agents/skills/shared-files/SKILL.md#guard-and-capability-activation)
+   lists those files for each runtime. The updater does not check for running jobs. A job left running keeps its
+   version, and its delivery stops until you withdraw it.
+
+   Run the update from the job worktree. Where step 1 found a `release` record, leave `--from` out. Where
    it found none, pass the installed release as `--from`. A supplied `--from` must agree with any recorded release.
 
    ```sh title="Terminal"
@@ -121,26 +122,72 @@ files. Review the Git index along with the files.
 
 ## Drain the delivery lane
 
-Use this procedure when the update replaces or removes an installed `scripts/lib/delivery-lane-contract.test.mjs`, and
-its steps 1, 3 and 4 when step 5 of [Run the update](#run-the-update) sends you here.
-Turning the Herdr add-on off removes that file.
+If the update replaces or removes the installed `scripts/lib/delivery-lane-contract.test.mjs`, do all four steps
+before running the update. Turning the Herdr add-on off removes that file.
 
-For a Home, do steps 1 to 4 for the Home and for each project its `home-projects.json` list marks
-`"coordinated": true`. Those projects' jobs run the Home's workflow, but each is listed in its own project's space, and
-a project's delivery records belong to that project.
+If the same update also changes another shared file listed in step 5 of [Run the update](#run-the-update), keep
+coordinator starts paused through merge. After review settles, repeat steps 1, 3 and 4 with fresh evidence
+immediately before each attempt to reserve delivery, including every attempt after releasing a reservation.
+On the native merge queue route, repeat them immediately before marking the pull request ready on each attempt.
+
+Apply the same decision at both checks. Each requires zero reservations and watchers. After the pre-merge check,
+continue that attempt without waiting for its own later delivery records to clear.
+
+If step 5 calls for pre-merge checks without a lane replacement or removal, do steps 1, 3 and 4 before merge
+with zero jobs.
+
+For a Home, check the Home and every enrolled project marked `"coordinated": true` in the operating root's
+`.agents/home-projects.json`. Each project has its own space and delivery records even though its jobs use the
+Home's workflow.
 
 1. Pause the repository's Herdr coordinators from starting jobs and keep starts paused through the update.
    If you cross the Linux cap lock migration, follow the
    [machine-wide cap drain](releases/v0.15.3.md#compatibility-and-limits) as well.
 2. Let every old arm, hold and watch command finish before you proceed. Older arm commands lack the receipt lock.
    On Linux, older `flock` locks and SQLite locks can both be held, so a lock acquired by the updater cannot prove this drain.
-3. Use `herdr-app ls` to identify the space whose folder matches the project's root checkout.
-   On the same Herdr core, use its exact space ID for `<space>` in
+3. Use `herdr-app ls` to find the unique space whose folder matches each root checkout. If the Home updater check
+   below applies, make its first terminal read before listing jobs. On the same Herdr core, substitute each
+   exact space ID for `<space>` in
    `hc ls --label fabraik.role=job --label fabraik.space=<space> --all --json`.
-   Require a successful listing with no live or retained jobs for the project.
-4. Verify that the project's `ready.json` reservation and watcher record are absent on their original hosts.
+   Require a successful, complete listing for every space, with `hidden_finished` equal to zero. Count all live and
+   retained jobs. Require zero jobs in every space unless the Home updater check below applies.
+4. Verify that each repository's `ready.json` reservation and watcher record are absent on their original hosts.
    Check under the original operating-system account and merge-watch state directory. If the watch used
-   `XDG_STATE_HOME`, use the same value. If any job, command or record check is uncertain, keep the update paused.
+   `XDG_STATE_HOME`, use the same value. Keep the update paused if any space, job, command or record check fails
+   or gives missing, ambiguous or incomplete evidence.
+
+**Home updater check.** Use this table only when Herdr launched the job updating its own installed Home and
+the named release replaces or removes the lane contract. Verify the updater afresh each time you do step 3.
+
+- Take `N` from the assigned update card on the Home's board, independently of the terminal listing. Run
+  `git worktree list --porcelain` from the Home root. Confirm that it registers the job's actual update target
+  as the worktree on `refs/heads/job/N` for that card.
+- From the updater's terminal on the same core, run `hc get "$HC_TERMINAL_ID" --json` immediately before and
+  after the listings in step 3. Both reads must give the same positive `created_ms` so a replacement terminal
+  at the same address cannot pass.
+- Compare both reads with the sole Home row in `hc ls`. All three must show the exact `address` in
+  `HC_TERMINAL_ID`, the same `parent`, `state` of `live` and the Home root checkout as the launch folder (`cwd`).
+- In both `hc get` results, require `fabraik.role=job`, `fabraik.card=N` and both `herdr.space` and `fabraik.space`
+  equal to the Home space ID. Reject any enrolled project binding, including a `fabraik.repository` label or
+  `PRE_APPROVED_RUN_REPO` in the launch arguments (`argv`).
+
+Exclude only the verified updater from the Home count. Never exclude a row from a project's listing.
+Count other jobs across all spaces and all watchers and reservations across the original hosts. Each job
+category and `1+` mean one or more. Proceed only for a verified updater with all three counts at zero.
+Pause for every other outcome, including combinations of blockers.
+
+| Updater | Other jobs | Watchers | Reservations | Decision |
+| --- | --- | --- | --- | --- |
+| verified | 0 | 0 | 0 | proceed |
+| verified | Home live | 0 | 0 | pause |
+| verified | Home retained | 0 | 0 | pause |
+| verified | project live | 0 | 0 | pause |
+| verified | project retained | 0 | 0 | pause |
+| mismatch | 0 | 0 | 0 | pause |
+| missing | 0 | 0 | 0 | pause |
+| uncertain | 0 | 0 | 0 | pause |
+| verified | 0 | 1+ | 0 | pause |
+| verified | 0 | 0 | 1+ | pause |
 
 If only a delivery receipt remains, run the updater from the destination distribution on the original delivery host.
 Use the original operating-system account and merge-watch state directory. Use this step if earlier release notes
