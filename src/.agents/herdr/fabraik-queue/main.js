@@ -6453,7 +6453,10 @@ export default class Queue extends View {
           cx.notify();
         };
         list.push(controlButton(t, `${BOARD_ID}backlog-more`, label, this.sheetOpen ? null : press, false, t.muted)
-          .accessibility_label(label).min_h(26).w_full());
+          .accessibility_label(label).min_h(26).w_full()
+          .on_key_up((event, cx) => {
+            if (event.key === "tab") this.revealRow(this.backlogScroll, firstNewIndex)(event, cx);
+          }));
       }
       return { ...column, list };
     };

@@ -169,6 +169,8 @@ process.stdout.write(JSON.stringify({
 }));
 ```
 
+In both temporary stand-ins, replace `release: null` with `release: "<tag>"` using the installed release tag from
+Launch step 8. Leaving it null adds a second machine warning.
 Enrol both folders in the private window with `node scripts/fabraik.mjs herdr <tag> --repository
 $R/standin-a-long-project-name-for-the-header --repository $R/standin-b`, then copy the panel per
 [SKILL.md](../SKILL.md) Launch step 8. Where the launch also enrols the worktree's repository, the dropdown lists it
@@ -210,7 +212,8 @@ Steps, each capture through `node scripts/run-log.mjs`:
    - Search for `Lighthouse` and then `#1051`. Each search shows the one matching card, "1 of 52" and 55 cards hidden
      by the filter. Search for `Ticket` and check all 50 matches, "50 of 52" and 6 cards hidden. No search shows
      Show more. Clear restores the first 25 cards.
-   - Tab to Show more, check its focus outline and press Enter. Capture the visible focus outline on Ticket 26.
+   - Return Backlog to the top with proposal 915 visible. Use only Tab to reach Show more. Check that the button
+     scrolls into view with its focus outline before pressing Enter. Capture the visible focus outline on Ticket 26.
      Open its sheet, check that Move to Ready is available, and press Esc. Scroll to Ticket 50 and check
      "Show more (2 remaining)" below it.
      Search for `Lighthouse` and press Clear. The same 50 cards and button return.
