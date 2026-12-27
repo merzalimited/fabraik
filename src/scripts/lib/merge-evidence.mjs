@@ -2,7 +2,7 @@
 // consulting the card's marker. The guard's publishCheck keeps a run session's publish in its own checkout and origin,
 // its push on its own branch, and its ready and merge off a card carrying show-me-first; a Herdr job also readies, merges and pushes main
 // only at the head its review named. pullSettingsRefusal keeps every session's ready and merge off a pull request whose
-// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard, the owner's
+// settings change past Tier 2 the owner has not approved. approvalReadiness is the write-up rule the guard, the
 // approval writer and its preflight share.
 // Git and GitHub reads are injected at the command boundary and default to SETTINGS_READ_TIMEOUT_MS per read.
 
@@ -91,7 +91,7 @@ const POST_READY_PULL_QUERY = `query($owner: String!, $name: String!, $number: I
     }
   }
 }`;
-// The open pull requests of one branch, as the owner's approval writer reads them: the connection's totalCount shows a
+// The open pull requests of one branch, as the approval writer reads them: the connection's totalCount shows a
 // reply that lists fewer than all of them.
 export const APPROVAL_PULLS_QUERY = `query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
@@ -656,10 +656,9 @@ export const balancedDeferred = (body, source) => {
   return raised === fixed + dismissed + deferred ? deferred : null;
 };
 
-// The owner's approval of deferred findings, or of the testing gaps a review deferring nothing discloses: a commit
-// status of this context on the approved head.
+// Owner deferrals and testing gaps share this context. Chief can accept only testing gaps at the exact head.
 export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
-const DEFERRAL_DESCRIPTION = /^Owner (?:approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
+const DEFERRAL_DESCRIPTION = /^(?:Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|(Owner|Chief) accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 const isStatus = (status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state);
 const ofContext = (statuses, context) => statuses.filter((status) => status.context.toLowerCase() === context);
@@ -676,7 +675,7 @@ const disclosures = (lines) => lines.flatMap((line, at) => {
 // The write-up's raw Failed and Untested lines that disclose a result, in body order, read outside fenced blocks with
 // HTML comments masked so the lines keep their places. It throws, naming the write-up as `source`, where a comment
 // changes such a line or the comment-free reading the assessor uses would give other lines, or where that reading
-// finds a line after a line break other than a line feed, since an approval binds to the lines the owner was shown.
+// finds a line after a line break other than a line feed, since an approval binds to the lines shown in the question.
 // A write-up with no Failed or Untested line discloses nothing.
 export const disclosedLines = (body, source) => {
   const raw = body.split(/\r?\n/);
@@ -729,12 +728,12 @@ const utcSecond = (text) => {
   return Number.isFinite(time) && new Date(time).toISOString() === text.replace('Z', '.000Z') ? time : NaN;
 };
 
-// The fields `description` matches of the owner's approval of context `context` at `head`, with the status's
+// The fields `description` matches in the approval for context `context` at `head`, with the status's
 // `target_url` (null where it has none), as { fields, url }, or null where no status has that context or its latest state
 // is not success. It throws a one-line reason for a reply it cannot trust, a URL that is neither absent nor text or a
 // description that does not match, so an unreadable approval never reads as given or as absent. The throw for a
 // malformed description or URL is an UnusableApproval.
-function readApproval(head, context, description, { exec, repository }) {
+function readApproval(head, context, description, { exec, repository }, replaceChief = false) {
   const unreadable = `the commit status of ${head} is unreadable`;
   let reply;
   try {
@@ -749,7 +748,11 @@ function readApproval(head, context, description, { exec, repository }) {
   }
   const entries = ofContext(statuses, context);
   if (entries.length > 1) throw new Error(`the commit status of ${head} holds more than one ${context} entry`);
-  return statusApproval(entries[0], { head, context, description });
+  const [entry] = entries;
+  // Only a fresh owner decision can replace malformed Chief evidence. An unreadable reply still stops the write.
+  if (replaceChief && typeof entry?.description === 'string' && entry.description.startsWith('Chief ')
+      && (!description.test(entry.description) || !isText(entry.target_url) || !PULL_URL.test(entry.target_url))) return null;
+  return statusApproval(entry, { head, context, description });
 }
 
 // What one status entry of `context` at `head` records, or undefined for no entry, as readApproval answers it.
@@ -762,12 +765,12 @@ function statusApproval(entry, { head, context, description }) {
   return { fields, url };
 }
 
-// The owner's approval of deferred findings at `head` as { count, fingerprint, pull }, the pull request URL he was shown
+// The approval at `head` as { actor, count, fingerprint, pull }, the pull request URL shown
 // or null for an older approval that names none, or null, as readApproval reads it. An approval of testing gaps reads as
 // count 0n, and one naming no pull request throws as malformed, since only the older approval of a count names none.
-/** @returns {{ count: bigint, fingerprint: string, pull: string | null } | null} */
-export function readDeferralApproval(head, runners) {
-  return deferralOf(head, readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners));
+/** @returns {{ actor: string, count: bigint, fingerprint: string, pull: string | null } | null} */
+export function readDeferralApproval(head, runners, replaceChief = false) {
+  return deferralOf(head, readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners, replaceChief));
 }
 
 /** @returns {ReturnType<typeof readDeferralApproval>} */
@@ -775,10 +778,10 @@ function deferralOf(head, approval) {
   if (!approval) return null;
   const count = BigInt(approval.fields[1] ?? approval.fields[2] ?? 0);
   if (count === 0n && approval.url === null) throw new UnusableApproval(`the ${DEFERRAL_CONTEXT} status of ${head} is malformed: its approval of testing gaps names no pull request`);
-  return { count, fingerprint: approval.fields[3], pull: approval.url };
+  return { actor: approval.fields[3] ?? 'Owner', count, fingerprint: approval.fields[4], pull: approval.url };
 }
 
-// A pull request's URL, as the owner's approval records it.
+// A pull request's URL, as the approval records it.
 export const PULL_URL = /^https:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/[1-9]\d*$/;
 // readDeferralApproval's approval, where a URL that is not a pull request's is malformed too. The commands that ask for
 // and write an approval read such a URL as naming another pull request, so that a new approval can replace it.
@@ -862,7 +865,7 @@ const rawChange = (git, base, commit) => git(['--no-replace-objects', '-c', 'cor
 // earlier head. `number` is the pinned pull request's, undefined where the caller has none. It throws one line for a reply
 // it cannot trust, a pull request that is not exactly one on main at `head` with that number, or an approved commit that is
 // not local.
-/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {ReturnType<typeof readDeferralApproval>} atHead @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: { id: string, nameWithOwner: string } }} runners @returns {{ count: bigint, fingerprint: string } | null} */
+/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {ReturnType<typeof readDeferralApproval>} atHead @param {{ git: (args: string[]) => string, exec: (args: string[]) => string, repository: { id: string, nameWithOwner: string } }} runners @returns {ProposedApproval | null} */
 function pullApproval(head, card, number, atHead, { git, exec, repository }) {
   const unreadable = `the open pull requests of job/${card} are unreadable`;
   const [owner, name] = repository.nameWithOwner.split('/');
@@ -888,7 +891,7 @@ function pullApproval(head, card, number, atHead, { git, exec, repository }) {
   if (pull.baseRefName !== 'main') throw new Error(`pull request #${pull.number} is on ${pull.baseRefName}, not main`);
   if (pull.headRefOid !== head) throw new Error(`pull request #${pull.number} head ${pull.headRefOid} does not match the checked HEAD ${head}: push it first`);
   if (number !== undefined && String(pull.number) !== String(number)) throw new Error(`pull request #${pull.number} is not the pinned pull request #${number}`);
-  if (atHead) return atHead.pull === pull.url ? { count: atHead.count, fingerprint: atHead.fingerprint } : null;
+  if (atHead) return atHead.pull === pull.url ? atHead : null;
   const earlier = events.map((event) => event.beforeCommit).findLast((before) => before !== null && before.oid !== head && before.status?.context?.state === 'SUCCESS');
   if (earlier === undefined || earlier.status.context.targetUrl !== pull.url) return null;
   const approved = readDeferralApproval(earlier.oid, { exec, repository });
@@ -903,15 +906,15 @@ function pullApproval(head, card, number, atHead, { git, exec, repository }) {
   const headBases = mergeBases(git, head);
   if (approvedBases.length !== 1 || headBases.length !== 1
     || rawChange(git, approvedBases[0], earlier.oid) !== rawChange(git, headBases[0], head)) return null;
-  return { count: approved.count, fingerprint: approved.fingerprint };
+  return approved;
 }
 
-// The owner's approval of deferred findings for the head `head` of card `card`, as { count, fingerprint }, or null. An
+// The approval of deferred findings or testing gaps for the head `head` of card `card`, or null. An
 // older approval at `head` that names no pull request counts, as it always did; every other answer is pullApproval's. A
 // malformed status at `head` does not end the read: a carried approval is returned with that error as `malformed`, which
 // deferralCovered throws for a write-up it does not cover, and where none carries the error is thrown, with the cause
 // added where the carry itself cannot be read.
-/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {Parameters<typeof pullApproval>[4]} runners @returns {{ count: bigint, fingerprint: string, malformed?: Error } | null} */
+/** @param {string} head @param {number | string} card @param {number | string | undefined} number @param {Parameters<typeof pullApproval>[4]} runners @returns {ProposedApproval | null} */
 function deferralApprovalFor(head, card, number, runners) {
   let atHead;
   try {
@@ -927,7 +930,7 @@ function deferralApprovalFor(head, card, number, runners) {
     if (carried === null) throw error;
     return { ...carried, malformed: error };
   }
-  if (atHead?.pull === null) return { count: atHead.count, fingerprint: atHead.fingerprint };
+  if (atHead?.pull === null) return atHead;
   return pullApproval(head, card, number, atHead, runners);
 }
 
@@ -1025,9 +1028,9 @@ const settingsPolicy = (repository, { settings, classifier }) =>
   createHash('sha256').update(`${repository.nameWithOwner.toLowerCase()}\n${settings}\n${classifier}`).digest('hex');
 
 // The settings verdict of `head` in `repository`: its raw change, as judgeSettingsChange gives it against fetched main
-// or `baseline`, and the policy an owner's approval of it must name, null where nothing changed. A Home's settings
-// command and its owner queue's prepare-approval read pass `judge`, the Home's own copy of the classifier, for an
-// enrolled project, so that none of the project's code runs; the policy still names main's classifier. No caller that decides a merge or records an approval passes it: where
+// or `baseline`, and the policy an owner's approval of it must name, null where nothing changed. The Chief writer and a Home's settings
+// and prepare-approval reads use a trusted local `judge` to avoid executing project code. The policy still names main's
+// classifier. The merge guard and the settings approval writer use main's classifier: where
 // the Home's release and the project's judge a change differently, the merge path still decides by main's copy, so the
 // difference can delay a merge and never let one through.
 /** @param {{ git: (args: string[]) => string, head: string, repository: { nameWithOwner: string }, baseline?: string, judge?: SettingsJudge }} input */
@@ -1154,14 +1157,18 @@ export function approveSettings({ pull, head, base, url, git, exec, print }) {
 // gaps, count 0n, a write-up testingGapsEligible admits; either names its review fingerprint. An approval of a count never
 // covers a body deferring none or with an unreadable review line, since it counts at least one. An approval carried past a
 // malformed status, `malformed`, throws that error for a write-up it does not cover.
-/** @param {{ count: bigint, fingerprint: string, malformed?: Error } | null} approval */
+/** @param {ProposedApproval | null} approval */
 export function deferralCovered(body, source, approval) {
   if (approval === null) return false;
   const counted = approval.count === 0n ? testingGapsEligible(body, source) : approval.count === deferredFindings(readable(body), source);
-  const covered = counted && approval.fingerprint === reviewFingerprint(body, source);
+  const covered = counted && (approval.actor !== 'Chief' || (approval.count === 0n && onlyUntested(body, source)))
+    && approval.fingerprint === reviewFingerprint(body, source);
   if (!covered && approval.malformed !== undefined) throw approval.malformed;
   return covered;
 }
+
+// Chief never accepts a Failed result, even one that passed on rerun.
+export const onlyUntested = (body, source) => disclosedLines(body, source).every((line) => line.startsWith('Untested:'));
 
 // The approval that would cover the write-up's own review, or null where its fingerprint cannot be taken, so none can.
 /** @returns {ProposedApproval | null} */
@@ -1218,16 +1225,18 @@ function historyCovers(head, covers, shown, { exec, repository, mergedAt }) {
 }
 
 // Why a merged pull request's held `check` cannot be called unapproved, as { cause, lasting }, `lasting` where no later
-// read changes it, or undefined where GitHub shows that no owner approval could have covered `own`, its own review. An
+// read changes it, or undefined where GitHub shows that no approval could have covered `own`, its own review. An
 // approval that covers it is a cause too, since this proves neither its part in the merge nor a carry. As in the live
 // carry, only an approval of a count carries, so only then are the force pushes read, before any history. The merged head
 // and then each earlier head they name are read once each, whatever the heads before it held.
 /** @returns {{ cause: string, lasting?: true } | undefined} */
-export function unverifiedApproval({ number, url, headRefOid, mergedAt }, own, { exec, repository }) {
+export function unverifiedApproval(pull, own, { exec, repository }) {
+  const { number, url, headRefOid, mergedAt } = pull;
   const runners = { exec, repository, mergedAt: utcSecond(mergedAt) };
   // Only at the merged head may an approval name no pull request, as at a live HEAD.
   const covers = (approval, head) => approval !== null && (approval.pull === url || (head === headRefOid && approval.pull === null))
-    && approval.count === own.count && approval.fingerprint === own.fingerprint;
+    && approval.count === own.count && approval.fingerprint === own.fingerprint
+    && (approval.actor !== 'Chief' || (head === headRefOid && deferralCovered(pull.body, `pull request #${number}`, approval)));
   /** @returns {{ cause: string, lasting: true }} */
   const recordedAt = (head) => ({ cause: `the ${DEFERRAL_CONTEXT} status of ${head} records an approval of this review, which this report does not verify`, lasting: true });
   try {
@@ -1301,7 +1310,7 @@ const zeroDeferredReview = (body, source) => {
   return counts.valid && counts.deferred === 0n;
 };
 
-// Whether the owner's approval of testing gaps can cover the write-up: no unclosed HTML comment anywhere, as the verdict
+// Both actors need the same write-up for testing-gaps approval: no unclosed HTML comment anywhere, as the verdict
 // and the published receipt read it, no label line read differently (labelLineConflict), a settled zeroDeferredReview
 // whose review line is first in its section, no fallback declaration or Greptile owner skip anywhere in the raw
 // write-up or the guard's reading of it, comments and fenced code included, at any tier, and both its Failed and
@@ -1545,11 +1554,11 @@ const recordMismatch = (saved, published) =>
 // A fallback without a known delivery head is a historical candidate whose delivery eligibility is unproven.
 // `claudeReviewFallback` is the eligible setting from validated repository settings, and `autoReviewFallback` whether
 // they authorize a setting-approved stand-in, as authorizedAutoReviewFallback reads them; a Home job's caller passes false.
-// `deferralApproval` is the owner's approval deferralApprovalFor read for the head, or the one approvalReadiness proposes
+// `deferralApproval` is the approval deferralApprovalFor read for the head, or the one approvalReadiness proposes
 // for the body's own review, which lifts only the deferral cause and the disclosed Failed and Untested lines its
 // fingerprint covers. `settled` is whether the Review block settles under that approval and the fallback policy.
 /** @typedef {{ signOffFallback?: SignOffFallback, head?: string, beforeReady?: boolean, claudeReviewFallback?: ClaudeReviewFallback,
- *   autoReviewFallback?: boolean, deferralApproval?: { count: bigint, fingerprint: string, malformed?: Error } | null }} ReviewAssessment */
+ *   autoReviewFallback?: boolean, deferralApproval?: ProposedApproval | null }} ReviewAssessment */
 /** @param {ReviewAssessment} options */
 export function assessReviewBody(body, screenshots, source = SAVED_WRITE_UP, options = {}) {
   const { signOffFallback, head, beforeReady, claudeReviewFallback, autoReviewFallback, deferralApproval } = options;
@@ -1618,7 +1627,8 @@ function publishedBody(number, exec) {
 }
 
 // The review folder of card `card` at `head` in the worklog of the job checkout `worktree`, a home job's in its home.
-const jobReviewFolder = (card, worktree, head) => join(jobWorklogDir(worktree), `job_${card}-review-${head}`);
+/** @param {NodeJS.ProcessEnv} [env] */
+const jobReviewFolder = (card, worktree, head, env) => join(jobWorklogDir(worktree, env), `job_${card}-review-${head}`);
 
 /** @param {Buffer | string} value */
 export function decodeReviewText(value, source) {
@@ -1680,10 +1690,10 @@ export function savedIdentity(card, cwd, head, git) {
 // where the write-up, or given `pull` either copy, does not say no visual change. withHolds adds what wait level
 // `level` and whether the card carries the marker, `marked`, hold, in Herdr mode where `herdr` is set. `settingsHeld` is
 // settingsOwed's verdict on HEAD, which withHolds adds on every route. In Herdr mode a saved write-up that defers a
-// finding, or defers none and discloses a Failed or Untested line, reads the owner's approval from the origin
-// repository, at HEAD or carried from an earlier head of its pull request as deferralApprovalFor says, and every body
-// assessed is judged with it; a
-// settings change past Tier 2 reads the owner's settings approval there on every route; otherwise no status is read. It
+// finding, or defers none and discloses a Failed or Untested line, reads the approval from the origin
+// repository at HEAD. Only an owner's deferral approval can carry from an earlier head (deferralApprovalFor).
+// Every body assessed is judged with that approval. A settings change past Tier 2 reads the owner's settings approval
+// there on every route. Otherwise no status is read. It
 // throws for a folder with no readable write-up, a head other than HEAD, a published body it cannot fetch, a write-up or
 // published body the assessor cannot read, a damaged review findings record included, a settings change it cannot judge,
 // an approval reply it cannot trust, or a malformed approval status at HEAD where no carried approval covers each body
@@ -1790,8 +1800,9 @@ export function boundedBytes(file) {
 
 // The saved write-up of card `card` at `head`, in the review folder of the job checkout `cwd`'s worklog, as text; a throw
 // names the folder where it holds no readable write-up.
-export function savedWriteUp(card, cwd, head) {
-  const folder = jobReviewFolder(card, cwd, head);
+/** @param {NodeJS.ProcessEnv} [env] */
+export function savedWriteUp(card, cwd, head, env) {
+  const folder = jobReviewFolder(card, cwd, head, env);
   const bodyFile = join(folder, 'body.md');
   let bytes;
   try {
@@ -1915,7 +1926,7 @@ function readPinnedPull(number, origin, exec) {
 }
 
 /** @typedef {{ reason: string, detail: string }} ReadinessFinding */
-/** @typedef {{ count: bigint, fingerprint: string, malformed?: Error }} ProposedApproval */
+/** @typedef {{ actor?: string, count: bigint, fingerprint: string, malformed?: Error }} ProposedApproval */
 
 // The finding a ready, merge or approval meets on pull request `pull` of card `card`, or undefined where none: one that
 // is not open from job/<card> of the repository `repositoryId` into main, and one carrying an auto-merge request or a
@@ -1969,14 +1980,14 @@ const reviewTextOutsideBlock = (text, source) => {
 
 /**
  * The findings that keep the saved write-up `saved` and the published body `published`, each [source, text], from a
- * ready or merge of `head` (`stage` `ready` or `merge`) or from the owner's approval of them (`approval`). Pure: it
+ * ready or merge of `head` (`stage` `ready` or `merge`) or from approval of them (`approval`). Pure: it
  * reads nothing itself. At `ready` and `merge` a reader's throw on a body passes to the caller; at `approval` none does.
  *
  * At `ready` and `merge` it runs a Herdr job's publication checks in order and returns the first finding alone, its
  * detail the guard's refusal: both bodies name `head` as their reviewed commit, the published body carries a run-log
  * receipt, both carry the same review findings record or neither carries one, a damaged record throwing, and, at
  * `merge`, the deferral, label-line, Review block, testing-gaps approval and run-before-merge checks.
- * `approval` and `staleApproval` are the caller's thunks giving the owner's approval for the head (deferralApprovalFor)
+ * `approval` and `staleApproval` are the caller's thunks giving the approval for the head (deferralApprovalFor)
  * and the approval status at the head (readDeferralApproval), each called only where the check reaches it, so a refusal
  * before it reads no status. An approval carried past a malformed status that does not cover a body throws that status's
  * error, as deferralCovered says.
@@ -2141,7 +2152,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
   // pull request, and no merge passes where every body leaves a Failed or Untested line blank; a blank in one body
   // alone fails the approval, which both bodies must match. A merge deferring nothing needs each body's raw Review,
   // Failed and Untested lines to read as the guard reads them, naming the first that differs by its place, and its
-  // Review block to be one plain review deferring nothing; its disclosed lines need the owner's approval of testing
+  // Review block to be one plain review deferring nothing; its disclosed lines need approval of testing
   // gaps at HEAD naming this pull request, and clear bodies refuse an approval of testing gaps left at HEAD, which no
   // longer matches them. The run-before-merge sentinel never merges, approved or not.
   const conflict = bodies.map(([source, body]) => labelLineConflict(body, source)).find((refusal) => refusal !== undefined);
@@ -2165,10 +2176,10 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
   } else if (bodies.some(([source, body]) => disclosedLines(body, source).length > 0)) {
     const approved = approval();
     if (!bodies.every(([source, body]) => deferralCovered(body, source, approved))) {
-      return finding('approval', "merges nothing while a disclosed Failed or Untested line lacks the owner's approval of that review at HEAD");
+      return finding('approval', 'merges nothing while a disclosed Failed or Untested line lacks approval of that review at HEAD');
     }
   } else if (staleApproval()?.count === 0n) {
-    return finding('approval', "merges nothing while the owner's approval of testing gaps at HEAD no longer matches its review");
+    return finding('approval', 'merges nothing while the approval of testing gaps at HEAD no longer matches its review');
   }
   if (bodies.some(([, body]) => RUN_BEFORE_MERGE_SENTINEL.test(readable(body)))) {
     return finding('run-before-merge', 'merges nothing while an Untested line still reads run-before-merge');
@@ -2184,7 +2195,7 @@ function publicationFinding(stage, head, bodies, approval, staleApproval) {
 // ready, a merge or a direct push to main while the card carries show-me-first; a Herdr job's ready, merge and direct
 // push also need the head its review named, its merge of owner-deferred findings the owner's approval at HEAD or carried
 // to it (deferralApprovalFor) of that review and its disclosed Failed and Untested lines, its merge deferring nothing its
-// label lines read as plain text shows them and a valid Review block, the owner's approval of testing gaps at HEAD for
+// label lines read as plain text shows them and a valid Review block, approval of testing gaps at HEAD for
 // any disclosed line and none at HEAD for clear bodies, its merge no Untested line reading run-before-merge, and its
 // ready and merge of a settings change past Tier 2 the owner's approval at HEAD (pullSettingsRefusal judges every other
 // session's), and, judged last, its ready and merge a pinned pull request open from job/<card> of origin into main with

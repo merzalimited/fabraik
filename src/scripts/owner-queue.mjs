@@ -3,7 +3,7 @@
 // with `act`, writes one queue panel answer to a card, with `relay`, sends the owner's answer to a waiting merge to the
 // project's coordinator, with `undo`, takes a put-aside, accepted or rejected card
 // back, with `move`, moves a card on the board, with `show-first`, sets or removes a card's show-me-first marker, with
-// `approve-deferral`, writes the owner's approval of a job's deferred findings, with `prepare-approval`, prints whether
+// `approve-deferral`, writes an approval of deferred findings or testing gaps, with `prepare-approval`, prints whether
 // that approval, or one of testing gaps or a settings change, can be asked, with `report`, prints the report of
 // one merge commit as one JSON document, or, with `proof`, prints the test receipts and diff of one job version as one
 // JSON document. Run from the repository root. Run from a Home root, `--projects` prints the Home's coordinated
@@ -27,7 +27,7 @@
 //   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>]
-//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=<deferral|testing-gaps> --shown=<question text>] [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=testing-gaps --shown=<question text> [--terminal=<terminal> --ask-id=<id> --window=<id>]] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs proof --card=<n> --head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...] [--project=<name> --clone=<path>]
@@ -85,7 +85,7 @@ import { relayToCoordinator } from './lib/coordinator.mjs';
 import { gitEnvironment, longRealpath } from './lib/factory-sync.mjs';
 import { coordinatedHomeProjects, enrolledProject, workingHome } from './lib/home-project.mjs';
 import { defaultRunner, PULL_URL, readCoordinator } from './lib/merge-evidence.mjs';
-import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, prepareApproval, relayAnswer, report, undo, versionProof } from './lib/owner-queue.mjs';
+import { ACTIONS, FORMAT, MOVES, SHOW_FIRST_STATES, UNDOABLE, act, approveDeferral, collect, markShowFirst, moveOnBoard, prepareApproval, relayAnswer, report, undo, validApprovalSource, versionProof } from './lib/owner-queue.mjs';
 import { gitExecutable } from './lib/posix-shell.mjs';
 import { coordinatorRuntimesOf } from './lib/runtimes.mjs';
 import { verifyWorkflowSnapshot, workflowRoots } from './lib/workflow-pin.mjs';
@@ -106,7 +106,8 @@ const NOTIFICATIONS_USAGE = 'usage: FABRAIK_QUEUE_NOTIFICATIONS is unset (collec
 const READ_OPTIONS = { projects: { type: 'boolean' }, ...ENROLLED_OPTIONS };
 const MOVE_OPTIONS = { card: { type: 'string' }, move: { type: 'string' }, version: { type: 'string' }, to: { type: 'string' }, ...ENROLLED_OPTIONS };
 const SHOW_FIRST_OPTIONS = { card: { type: 'string' }, state: { type: 'string' }, head: { type: 'string' }, identity: { type: 'string' }, ...ENROLLED_OPTIONS };
-const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, kind: { type: 'string' }, shown: { type: 'string' }, ...ENROLLED_OPTIONS };
+const APPROVE_DEFERRAL_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, review: { type: 'string' }, pull: { type: 'string' }, kind: { type: 'string' }, shown: { type: 'string' },
+  terminal: { type: 'string' }, 'ask-id': { type: 'string' }, window: { type: 'string' }, ...ENROLLED_OPTIONS };
 const REPORT_OPTIONS = { sha: { type: 'string' }, ...ENROLLED_OPTIONS };
 const PREPARE_APPROVAL_OPTIONS = { card: { type: 'string' }, kind: { type: 'string' }, ...ENROLLED_OPTIONS };
 const PROOF_OPTIONS = { card: { type: 'string' }, head: { type: 'string' }, identity: { type: 'string' }, ...ENROLLED_OPTIONS };
@@ -202,15 +203,16 @@ function readShowFirst(args) {
 
 // The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex, a
 // review fingerprint of 64 lowercase hex and a pull request URL, with a kind of `deferral`, the default, which takes no
-// question, or `testing-gaps`, which takes the question shown, and an optional enrolled project and no other option or
-// operand.
+// question, or `testing-gaps`, which takes the question shown and optionally all three Chief coordinates.
+// Both forms take an optional enrolled project.
 function readApproveDeferral(args) {
   const values = strictValues(args, APPROVE_DEFERRAL_OPTIONS);
   if (values === null) return null;
-  const { card, head, review, pull, kind = 'deferral', shown } = values;
+  const { card, head, review, pull, kind = 'deferral', shown, terminal, 'ask-id': askId, window } = values;
   if (!CARD.test(card ?? '') || !HEAD.test(head ?? '') || !DIGEST.test(review ?? '') || !PULL_URL.test(pull ?? '')) return null;
   if (kind === 'deferral' ? shown !== undefined : kind !== 'testing-gaps' || !shown) return null;
-  return withEnrolled(values, { card: Number(card), head: /** @type {string} */ (head), review: /** @type {string} */ (review), pull: /** @type {string} */ (pull), kind: /** @type {'deferral' | 'testing-gaps'} */ (kind), shown });
+  if (!validApprovalSource({ kind, shown, terminal, askId, window })) return null;
+  return withEnrolled(values, { card: Number(card), terminal, askId, window, head: /** @type {string} */ (head), review: /** @type {string} */ (review), pull: /** @type {string} */ (pull), kind: /** @type {'deferral' | 'testing-gaps'} */ (kind), shown });
 }
 
 // The `prepare-approval` request, or null for any other shape: a positive card number, an approval kind and optionally

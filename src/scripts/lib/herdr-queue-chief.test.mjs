@@ -220,10 +220,10 @@ const CHIEF_TREE = { [process.pid]: { ppid: CHIEF.pid, start: '900' }, [CHIEF.pi
 
 // Relays `record` to the ask `askId` of `terminal` in process, as answer-menu run from the terminal `caller`; a null caller
 // leaves the relay to read HC_TERMINAL_ID.
-function relay({ home, terminal = 't1', askId, record, caller = /** @type {string | null} */ ('t3'), chiefTerminal = CHIEF_HC, tree = CHIEF_TREE, seams = {},
+function relay({ home, terminal = 't1', askId, record, caller = /** @type {string | null} */ ('t3'), chiefTerminal = CHIEF_HC, tree = CHIEF_TREE, seams = {}, approval = {},
   now = /** @type {(() => number) | undefined} */ (undefined), readTerminal = /** @type {((address: string) => object) | undefined} */ (undefined) }) {
   const options = {
-    home, terminal, askId, payload: JSON.stringify(record), seams, ...(caller !== null && { caller }), ...(now && { now }),
+    home, terminal, askId, payload: JSON.stringify(record), seams, ...approval, ...(caller !== null && { caller }), ...(now && { now }),
     readTerminal: readTerminal ?? ((address) => {
       if (address !== CHIEF.address) throw new Error(`the stand-in has no record of terminal ${address}`);
       return chiefTerminal;
@@ -323,6 +323,96 @@ async function hookOnChief(hook, call, answer, seams = {}) {
   return { result, taken: existsSync(join(folder, 'taken.json')),
     setAside: existsSync(rejected) ? JSON.parse(readFileSync(rejected, 'utf8')).reason : undefined };
 }
+
+// new behaviour: #490. Chief spends an ordinary decision on this one Claude approval. The hook
+// checks the same bytes independently, including the audit's hash and its whole-line comparison.
+test('490 ANTI-REGRESSION: Claude gap relay and take', async (t) => {
+  const repository = join(realpathSync(temporaryFolder(t, 'chief-gap-')), 'clone');
+  const worktree = repositoryWithJobs(repository, ['857'])['857'];
+  const head = approvalGit(worktree, 'rev-parse', 'HEAD');
+  const pull = 'https://github.com/example/project/pull/12';
+  const review = sha256('Untested: Windows\n## Review\n\nReview: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0\n');
+  const covers = `Approval covers card 857, ${pull}, commit ${head} and review ${review}.`;
+  const accept = 'Merge and accept these testing gaps';
+  const park = 'Park the card';
+  const gap = chiefQuestion('Testing gaps', [accept, park], `Card 857 is ready.\nUntested: Windows\n${covers}`);
+  const fields = { repository, worktree, questions: [gap], askedAt: Date.now() };
+  const home = releasedHome(t, [repository]);
+  openChiefWindow(home.state);
+  const at = chiefAsk(home, 't1', 1, fields);
+  const record = chiefRecord(at.id, choose(gap, accept));
+  const writes = /** @type {{ root: string, args: string[] }[]} */ ([]);
+  const writers = { deferral: async (_key, root, args) => { writes.push({ root, args }); } };
+  const approval = { writers, covers, shown: gap.question, coordinated: false };
+  const deliver = () => queueMicrotask(() => {
+    writeFileSync(join(at.folder, 'taken.json'), JSON.stringify({ takenAt: Date.now() }));
+    writeFileSync(join(at.folder, 'end.json'), JSON.stringify(DELIVERED));
+  });
+  await relay({ home: home.home, askId: at.id, record, approval, seams: { beforeLink: deliver } });
+  const bytes = `${JSON.stringify(record)}\n`;
+  assert.equal(readFileSync(join(at.folder, 'answer.json'), 'utf8'), bytes);
+  const lines = chiefAudit(home.state).slice(1);
+  assert.deepEqual(lines, [{ format: 1, event: 'answered', window: CHIEF_WINDOW, at: lines[0]?.at, askId: at.id, terminal: 't1',
+    repository, worktree, card: '857', decisions: [{ header: gap.header, options: gap.options, choice: accept }],
+    rationale: CHIEF_RATIONALE, answer: sha256(bytes) }]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].root, repository);
+  assert.deepEqual([...writes[0].args].sort(), ['approve-deferral', '--card=857', `--head=${head}`, `--review=${review}`, `--pull=${pull}`,
+    '--kind=testing-gaps', `--shown=${gap.question}`, '--terminal=t1', `--ask-id=${at.id}`, `--window=${CHIEF_WINDOW}`].sort());
+
+  const take = (question, label, line = {}) => hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions: [question] } },
+    (ask) => ({ record: chiefRecord(ask.id, choose(question, label)), line }));
+  const taken = await take(gap, accept);
+  assert.deepEqual(taken.result, chiefAllow(gap, accept), taken.setAside);
+  assert.equal(taken.taken, true);
+  const retry = { ...gap, header: 'Owner gaps' };
+  const reversed = { ...gap, options: gap.options.toReversed() };
+  const malformed = { ...gap, question: gap.question.slice(0, -1) };
+  for (const refused of [await take(gap, park), await take(retry, accept), await take(reversed, accept),
+    await take(malformed, accept), await take(gap, accept, { answer: '0'.repeat(64) })]) {
+    assert.deepEqual([refused.result, refused.taken, typeof refused.setAside], [undefined, false, 'string']);
+  }
+
+  const refuse = async (n, changes, question = gap, label = accept, ended = false) => {
+    const ask = chiefAsk(home, 't1', n, { ...fields, questions: [question], ...changes });
+    const audit = chiefAuditText(home.state);
+    const beforeLock = () => { if (ended) writeFileSync(join(ask.folder, 'end.json'), JSON.stringify(TAB)); };
+    const pick = chiefRecord(ask.id, choose(question, label));
+    await assert.rejects(async () => relay({ home: home.home, askId: ask.id, record: pick, seams: { beforeLock },
+      approval: { ...approval, shown: question.question, covers: question.question.split('\n').at(-1) } }));
+    assert.equal(chiefAuditText(home.state), audit);
+    assert.equal(existsSync(join(ask.folder, 'answer.json')), false);
+    assert.equal(writes.length, 1);
+    writeFileSync(join(ask.folder, 'end.json'), JSON.stringify(TAB));
+  };
+  await refuse(2, { toolName: undefined });
+  if (process.platform === 'linux') {
+    const codex = codexJobMenuFixture(t);
+    installRelease(codex.home, [repository]);
+    const held = writeAsk(codex.home, 't1', 3, { fields: { ...codex.ask, repository, worktree, card: '857', questions: [{ ...gap, id: 'gaps' }] } });
+    const opened = codex.run('delegate', 'on', 't3', new Date(Date.now() + HOUR_MS).toISOString());
+    assert.equal(opened.status, 0, opened.stderr);
+    assert.equal(codex.run('delegate', 'check', 't1').status, 1);
+    const state = join(codex.home, 'fabraik-queue');
+    const audit = chiefAuditText(state);
+    const answer = chiefRecord(held, { answers: { gaps: { choices: [accept] } } }, JSON.parse(opened.stdout).window);
+    const relayed = spawnSync(process.execPath, [QUEUE, 'answer-menu', 't1', held, '--answer', JSON.stringify(answer),
+      `--covers=${covers}`, `--shown=${gap.question}`, '--home', codex.home], { encoding: 'utf8', env: { ...codex.env, HC_TERMINAL_ID: 't3' } });
+    assert.equal(relayed.status, 1, relayed.stderr);
+    assert.equal(chiefAuditText(state), audit);
+    assert.equal(existsSync(codex.file(held, 'answer')), false);
+  }
+  await refuse(4, {}, gap, park);
+  await refuse(5, {}, retry);
+  await refuse(6, {}, reversed);
+  await refuse(7, {}, malformed);
+  await refuse(8, { versionUnread: 'unreadable' });
+  await refuse(9, {}, gap, accept, true);
+  for (let n = 10; n < 19; n += 1) {
+    relaysChief(chiefAsk(home, 't2', n, { repository, worktree, questions: [PLAN] }), choose(PLAN, 'Option A'));
+  }
+  await refuse(19, {});
+});
 
 // new behaviour
 test("ANTI-REGRESSION: the relay and the job's hook take Chief's answer to an ordinary single- or multi-tab job checkpoint of a listed kind and audit every tab's options with descriptions, its choice and Chief's rationale", async (t) => {

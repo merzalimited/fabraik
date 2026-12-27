@@ -10,6 +10,7 @@ Each line adds no trust beyond the rule already in force that it describes, or t
 it links.
 
 - **The owner**, for the approvals the [owner gates](../AGENTS.md#owner-gates) ask of him.
+- **Chief**, with [L64](../.agents/guard-loosenings/chief.md#l64) shell access, shares judgment of eligible Claude Code `Untested` gaps with independent review under [L80](../.agents/guard-loosenings/chief.md#l80) only during an open window, with no failures, deferrals or rebase carry. One in-flight write may land after closure.
 - **The installed release of the workflow**, where its files match their recorded fingerprints.
 - **GitHub**, for enforcing rulesets and required checks.
 - **The owner's personal devices and enrolled Herdr workers**, for doing what they are documented to do. One owner

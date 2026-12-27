@@ -18,6 +18,7 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { NO_TERMINALS, pinnedRoot, writable } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
+import { appendChiefAudit, askFolder, CHIEF_WINDOW, chiefAuditFile, DELIVERED, openChiefWindow, releasedHome, TAB, writeAsk } from './herdr-queue-fixtures.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot, workflowStore } from './workflow-pin.mjs';
@@ -34,13 +35,14 @@ function copyOwnerQueueToolkit(config = GITHUB_TEST_CONFIG) {
     copyFileSync(new URL(`./${file}`, import.meta.url), copied.script(`lib/${file}`));
   }
   copyFileSync(new URL('./owner-queue.mjs', import.meta.url), copied.script('lib/owner-queue.mjs'));
+  cpSync(new URL('./lane/', import.meta.url), copied.script('lib/lane'), { recursive: true });
   copyFileSync(new URL('../owner-queue.mjs', import.meta.url), copied.script('owner-queue.mjs'));
   return copied;
 }
 
 const toolkit = copyOwnerQueueToolkit();
 after(() => toolkit.cleanup());
-const { act, collect, markShowFirst, moveOnBoard, relayAnswer, report, testReceipts, undo, versionProof } = await toolkit.load('lib/owner-queue.mjs');
+const { act, approveDeferral, collect, markShowFirst, moveOnBoard, relayAnswer, report, testReceipts, undo, versionProof } = await toolkit.load('lib/owner-queue.mjs');
 const { main: readerMain } = await toolkit.load('owner-queue.mjs');
 const {
   boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, pullsPage, walkedIssue,
@@ -3643,8 +3645,232 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
       { cwd: worktree, encoding: 'utf8', timeout: 30_000, env: fake.env(set, inheritedJobKeys()) });
     return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls: recordedIn(calls).length };
   };
-  return { HEAD, PULL_URL, otherStatus, run, wire, repository };
+  // #490 needs the last status read to be able to change the queue before it returns. Use the writer's
+  // executor in process and real Git in this worktree or the enrolled Home's job.
+  const chief = (options) => {
+    const { enrolled, failed, deferred, shownGap, marked, existing, duringRead, uncertain, readback, coordinated } = options;
+    const root = enrolled?.clone ?? repository;
+    const job = enrolled?.worktree ?? worktree;
+    const card = enrolled ? 27 : 7;
+    const slug = enrolled ? ENROLLED_REPOSITORY : BOARD_SLUG;
+    const id = enrolled ? 'R_enrolled' : 'R_board';
+    const url = enrolled ? ENROLLED_PULL_URL : PULL_URL;
+    const head = realGit(job, 'rev-parse', 'HEAD');
+    const gap = 'Untested: Windows smoke';
+    const section = `## Review\n\n${deferred ? DEFERRED_LINE : SIGN_OFF_REVIEW}\n`;
+    const lines = [...(failed ? ['Failed: lint'] : []), gap];
+    const fingerprint = digestOf([...lines, section].join('\n'));
+    const body = ['## Summary', '', `Card ${card} ships the retry.`, '', '## Evidence', '', 'Passed: focused tests.', RECEIPT,
+      `Reviewed commit: ${head}`, ...(failed ? [] : ['Failed: none']), ...lines, 'Undo: easy', '', '## Not done', '', 'Nothing', '', section].join('\n');
+    const saved = join(...(enrolled ? [enrolled.home, '.claude', 'worklog', 'enrolled'] : [job, '.claude', 'worklog']), `job_${card}-review-${head}`);
+    mkdirSync(saved, { recursive: true });
+    writeFileSync(join(saved, 'body.md'), body);
+    const open = { number: enrolled ? 9 : 913, url, state: 'OPEN', isDraft: true, isCrossRepository: false, headRepository: { id },
+      headRefName: `job/${card}`, headRefOid: head, baseRefName: 'main', body, isInMergeQueue: false, autoMergeRequest: null };
+    const { home, state } = releasedHome(t, [enrolled?.home ?? root]);
+    const window = openChiefWindow(state, { now: Date.now(), ...(options.expiring && { until: Date.now() + 10_000 }) });
+    const terminal = 't1';
+    const at = Date.now();
+    const shown = [`Card ${card} is ready.`, ...lines.map((line) => line === gap ? shownGap ?? gap : line),
+      `Approval covers card ${card}, ${url}, commit ${head} and review ${fingerprint}.`].join('\n');
+    const label = 'Merge and accept these testing gaps';
+    const question = { header: 'Testing gaps', question: shown, multiSelect: false,
+      options: [label, 'Park the card'].map((choice) => ({ label: choice, description: `Choose ${choice}` })) };
+    const subject = { repository: root, worktree: job, card: String(card) };
+    const fields = { ...subject, questions: [question], askedAt: at - 2 };
+    const rationale = 'The Windows smoke test is disclosed.';
+    const askId = writeAsk(home, terminal, 1, { fields, files: { taken: { takenAt: at }, end: DELIVERED } });
+    const folder = askFolder(home, terminal, askId);
+    const bytes = JSON.stringify({ format: 1, askId, by: 'chief', window: CHIEF_WINDOW, rationale, answers: { [shown]: { choices: [label] } } }) + '\n';
+    writeFileSync(join(folder, 'answer.json'), bytes);
+    appendChiefAudit(state, { event: 'answered', window: CHIEF_WINDOW, at: at - 1, terminal, askId, ...subject, rationale,
+      decisions: [{ header: question.header, options: question.options, choice: label }], answer: digestOf(bytes) });
+    const expected = { endpoint: `repos/${slug}/statuses/${head}`, fields: { context: 'fabraik/owner-deferral', state: 'success',
+      description: `Chief accepted disclosed testing gaps at review ${fingerprint}`, target_url: url } };
+    const written = /** @type {ReturnType<typeof statusWrite>[]} */ ([]);
+    const calls = /** @type {string[]} */ ([]);
+    const locked = /** @type {string[][]} */ ([]);
+    const lock = join(state, 'write.lock');
+    const executor = (args) => {
+      if (existsSync(lock)) locked.push(args);
+      const query = args.find((arg) => arg.startsWith('query=')) ?? '';
+      if (query.includes('pullRequests(')) {
+        calls.push('pull');
+        return JSON.stringify({ data: { repository: { id, pullRequests: { totalCount: 1, nodes: [open] } } } });
+      }
+      if (query.includes('issue(number:')) {
+        calls.push('marker');
+        return JSON.stringify({ data: { repository: { id, issue: { number: card, labels: {
+          pageInfo: { hasNextPage: false }, nodes: marked ? [{ name: 'show-me-first' }] : [],
+        } } } } });
+      }
+      if (args.includes(`repos/${slug}/commits/${head}/status?per_page=100`)) {
+        calls.push(written.length ? 'readback' : 'status');
+        if (!written.length) duringRead?.({ state, home, folder, askId, window, fields, at });
+        const status = written.length ? readback ?? written[0].fields : existing === 'owner'
+          ? { ...expected.fields, description: gapsAt(fingerprint) } : existing === 'chief' ? expected.fields : existing;
+        if (status === 'unreadable') return 'not JSON';
+        const statuses = status && status !== 'absent' ? [status] : [];
+        return JSON.stringify({ sha: head, total_count: statuses.length, statuses });
+      }
+      if (args.some((arg) => arg.includes('/statuses/'))) {
+        calls.push('write');
+        written.push(statusWrite(args));
+        if (uncertain) throw new Error('lost response');
+        return '{}';
+      }
+      assert.fail(`unexpected GitHub call: ${args.join(' ')}`);
+    };
+    const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', env: gitEnvironment() });
+    const before = { HERDR_APP_HOME: process.env.HERDR_APP_HOME, FABRAIK_COORDINATED_JOB: process.env.FABRAIK_COORDINATED_JOB };
+    process.env.HERDR_APP_HOME = realpathSync(home);
+    if (coordinated) process.env.FABRAIK_COORDINATED_JOB = '1';
+    else delete process.env.FABRAIK_COORDINATED_JOB;
+    let error;
+    try {
+      approveDeferral({ root, run: git, card, head, review: fingerprint, pull: url, kind: 'testing-gaps', shown,
+        terminal, askId, window: CHIEF_WINDOW, executor, repositoryName: enrolled && slug, output: { log() {} } });
+    } catch (caught) {
+      error = caught;
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+    if (error instanceof assert.AssertionError) throw error;
+    assert.deepEqual(locked, [], 'all GitHub calls run outside the queue write lock');
+    return { written, calls, error, expected };
+  };
+  return { HEAD, PULL_URL, otherStatus, run, wire, repository, worktree, chief };
 }
+
+// new behaviour: #490. An ordinary sign-off review is eligible. The comparison is with the fetched
+// main itself, including a guard added only there, and a Home judges settings without loading product code.
+test('490 ANTI-REGRESSION: Chief writer eligibility', (t) => {
+  const { chief, repository, worktree } = deferralHarness(t);
+  const commit = (cwd, path, text) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), text);
+    realGit(cwd, 'add', '--', path);
+    realGit(cwd, 'commit', '-q', '-m', path);
+  };
+  const accepts = (options) => {
+    const { written, expected, error } = chief(options);
+    assert.ifError(error);
+    assert.deepEqual(written, [expected], 'one Chief status at the approved head');
+  };
+  const refuses = (options, label) => {
+    const { written, error } = chief(options);
+    assert.deepEqual(written, [], label);
+    assert.ok(error instanceof Error, label);
+  };
+  commit(worktree, 'src/feature.mjs', 'export const enabled = true;\n');
+  accepts({});
+  for (const options of [{ failed: true }, { deferred: true }, { shownGap: 'Untested: macOS' }, { marked: true },
+    { existing: 'unreadable' }, { coordinated: true }]) refuses(options, JSON.stringify(options));
+  for (const existing of ['owner', 'chief']) {
+    const { written, error } = chief({ existing });
+    assert.ifError(error);
+    assert.deepEqual(written, [], `covering ${existing} approval stays in place`);
+  }
+  const main = realGit(repository, 'rev-parse', 'origin/main');
+  const manifest = (paths) => JSON.stringify({ canonical: BOARD_SLUG, entries: paths.map((path) => ({ path, sha256: 'a'.repeat(64) })) });
+  const file = '.agents/factory-manifest.json';
+  commit(worktree, file, manifest([]));
+  commit(repository, file, manifest([]));
+  const common = realGit(repository, 'rev-parse', 'HEAD');
+  for (const path of ['src/.claude/hooks/check.mjs', 'docs/THREAT-MODEL.md', '.agents/Guard-Loosenings.md',
+    '.agents/guard-loosenings/fixture.md', file]) {
+    commit(repository, path, path === file ? manifest(['scripts/gates/check']) : 'guard\n');
+    realGit(repository, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    refuses({}, path);
+    realGit(repository, 'revert', '--no-edit', 'HEAD');
+  }
+  realGit(repository, 'update-ref', 'refs/remotes/origin/main', common);
+  accepts({});
+
+  const marker = join(repository, 'classifier-ran');
+  const classifier = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'ran'); export const settingsChangeTiers = () => [];`;
+  const enrolled = enrolledHome(t, undefined, { approving: true, classifier });
+  const blob = (path) => realGit(enrolled.clone, 'rev-parse', `origin/main:${path}`);
+  const policy = digestOf(`${ENROLLED_REPOSITORY.toLowerCase()}\n${blob('.agents/factory-settings.json')}\n${blob('scripts/lib/runtimes.mjs')}`);
+  const settings = (hash) => ({ context: 'fabraik/owner-settings', state: 'success', description: `Owner approved settings change at policy ${hash}` });
+  refuses({ enrolled }, 'unapproved Tier 3');
+  refuses({ enrolled, existing: settings('0'.repeat(64)) }, 'another settings policy');
+  accepts({ enrolled, existing: settings(policy) });
+  commit(enrolled.worktree, '.agents/factory-settings.json', JSON.stringify({ version: 1, seats: {}, planApproval: true, waitForOwner: 'always' }));
+  commit(enrolled.clone, '.agents/factory-settings.json', JSON.stringify({ version: 1, seats: {}, planApproval: true, waitForOwner: 'when-needed' }));
+  realGit(enrolled.clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  accepts({ enrolled });
+  assert.equal(existsSync(marker), false, 'the product classifier never ran');
+
+  // The policy blob must be read, even for a code-only diff. Keep the upload program local.
+  const oid = realGit(repository, 'rev-parse', `${main}:.agents/factory-settings.json`);
+  const upload = join(repository, 'upload.sh').replaceAll('\\', '/');
+  const fetched = join(repository, 'attempted-fetch').replaceAll('\\', '/');
+  writeFileSync(upload, `: > '${fetched}'\nexit 1\n`);
+  for (const [key, value] of [['remote.planted.url', repository], ['remote.planted.promisor', 'true'],
+    ['remote.planted.uploadpack', `sh '${upload}'`], ['core.repositoryformatversion', '1'], ['extensions.partialClone', 'planted']]) {
+    realGit(repository, 'config', key, value);
+  }
+  rmSync(join(repository, '.git', 'objects', oid.slice(0, 2), oid.slice(2)));
+  for (const root of [repository, worktree]) rmSync(join(root, '.agents', 'factory-settings.json'));
+  spawnSync('git', ['cat-file', 'blob', oid], { cwd: repository, env: gitEnvironment() });
+  assert.ok(existsSync(fetched), 'the missing-object trap is live');
+  rmSync(fetched);
+  refuses({}, 'missing policy object');
+  assert.equal(existsSync(fetched), false, 'no lazy fetch');
+});
+
+// new behaviour: #490. Each change happens during the last slow read, after any earlier proof.
+test('490 ANTI-REGRESSION: Chief writer final authority', (t) => {
+  const { chief } = deferralHarness(t);
+  const success = (options) => {
+    const { written, expected, calls, error } = chief(options);
+    assert.ifError(error);
+    assert.deepEqual(written, [expected], 'one Chief write, including after a lost response');
+    assert.deepEqual(calls.slice(-3), ['status', 'write', 'readback']);
+    assert.ok(calls.includes('pull') && calls.includes('marker'));
+  };
+  success({});
+  const changeWindow = ({ state, window }, patch) => writeFileSync(join(state, 'delegation.json'), JSON.stringify({ ...window, ...patch }));
+  const newer = ({ home, fields }, patch, ended = false) => writeAsk(home, 't4', 2, {
+    fields: { ...fields, askedAt: fields.askedAt + 1, ...patch }, files: ended ? { end: TAB } : {},
+  });
+  const clock = Date.now();
+  let now = clock;
+  t.mock.method(Date, 'now', () => now);
+  const changes = {
+    closed: (fx) => changeWindow(fx, { state: 'off', closedAt: now }),
+    expired: (fx) => { now = fx.window.until; },
+    cutoff: (fx) => { now = fx.at + 20_001; },
+    withdrawn: ({ state, askId }) => appendChiefAudit(state, { event: 'withdrawn', window: CHIEF_WINDOW, askId, at: now }),
+    corrupt: ({ state }) => appendFileSync(chiefAuditFile(state), 'not JSON\n'),
+    'wrong hash': ({ folder }) => appendFileSync(join(folder, 'answer.json'), ' '),
+    'missing take': ({ folder }) => rmSync(join(folder, 'taken.json')),
+    'missing end': ({ folder }) => rmSync(join(folder, 'end.json')),
+    'another receipt': ({ folder }) => writeFileSync(join(folder, 'end.json'), JSON.stringify({ reason: 'delivered', via: 'tab' })),
+    newer: (fx) => newer(fx, {}),
+    ended: (fx) => newer(fx, {}, true),
+    tied: (fx) => newer(fx, { askedAt: fx.fields.askedAt }),
+  };
+  for (const [name, duringRead] of Object.entries(changes)) {
+    now = clock;
+    const { error, written, calls } = chief({ duringRead, expiring: name === 'expired' });
+    assert.equal(calls.at(-1), 'status', name);
+    assert.ok(error instanceof Error, name);
+    assert.deepEqual(written, [], name);
+  }
+  success({ duringRead: (fx) => newer(fx, { card: '8' }) });
+  success({ uncertain: true });
+  for (const readback of ['absent', 'unreadable']) {
+    const { written, expected, calls, error } = chief({ uncertain: true, readback });
+    assert.ok(error instanceof Error, readback);
+    assert.deepEqual(written, [expected]);
+    assert.deepEqual(calls.slice(-3), ['status', 'write', 'readback']);
+  }
+});
 
 // new behaviour: the owner's approval of a job's deferred findings is the commit status `fabraik/owner-deferral` that
 // `approve-deferral` writes on the pull request head he was shown, its description naming the deferred count and the

@@ -29,7 +29,8 @@
 //
 // PostToolUse ends the newest open ask whose questions, a job's swapped the same way, or plan this call carries by writing
 // its `end.json`. No answer it sees is recorded as approval: the owner's approval of deferred findings or of a settings
-// change is recorded only by `queue.mjs answer-menu`, before it answers the job. Codex records a panel answer as
+// change is recorded only by `queue.mjs answer-menu`, before it answers the job. For Chief's Claude testing gaps,
+// the hook confirms delivery first and waits up to 30 seconds for the queue's settlement. Codex records a panel answer as
 // sent only when the hook writes the result to stdout. Antigravity gets the answer only as a deny whose reason carries it, one
 // JSON value per question, and never an approval, so its own review stays in charge.
 //
@@ -109,7 +110,7 @@ const TRIM = 'B simplify';
 const TRIM_SPENT = "the job's one Chief trim is spent";
 // The fixed checkpoints of audit lines written before decision records, each a header and its exact choices, the
 // `B extra pass` and `B simplify` rows still the templates an extra pass and a trim must match; the checkpoint kinds each
-// tab of an ordinary Class-B checkpoint is headed with; and the options only the owner picks, refused to Chief on any tab. Mirror LEGACY_CHECKPOINTS,
+// tab of an ordinary Class-B checkpoint is headed with; and owner choices outside the exact Claude gap question. Mirror LEGACY_CHECKPOINTS,
 // CHIEF_KINDS and OWNER_ONLY_LABELS in .agents/herdr/fabraik-queue/queue.mjs, which relays the answer by the same verdict.
 const LEGACY_CHECKPOINTS = {
   [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
@@ -791,14 +792,17 @@ const spendsExtraPass = (decisions) => decisions.some((decision) => decision.hea
 const spendsTrim = (decisions) => decisions.some((decision) => decision.header === TRIM);
 // How many of `decisions` are ordinary: every one but an extra pass.
 const ordinaryDecisions = (decisions) => decisions.filter((decision) => decision.header !== EXTRA_PASS).length;
-// A question that ends on an approval line, which only the owner answers. Mirrors ENDS_ON_APPROVAL_LINE, built from
+// A question that ends on an approval line. Mirrors ENDS_ON_APPROVAL_LINE, built from
 // APPROVAL_LINE, in .agents/herdr/fabraik-queue/queue.mjs.
-const ENDS_ON_APPROVAL_LINE = /(?:^| )Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
+const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
+
+const ENDS_ON_APPROVAL_LINE = new RegExp(`(?:^| )${APPROVAL_LINE.source.slice(1)}`);
 
 // The decision record Chief's answer `record` gives `ask`, `{ decisions, rationale }`, or throws why the ask is Class A and
 // stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice with distinct labels and
 // string descriptions where it has them, its text free of credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
-// `B extra pass` or `B simplify` template; no tab offers an OWNER_ONLY_LABELS option or ends on an approval line, the ask
+// `B extra pass` or `B simplify` template. Only the exact Claude testing-gaps question can offer an approval,
+// end on its review line and use line feeds in the question. The ask
 // carries no version, its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
 // its options with any descriptions and the choice; and the answer's rationale. Mirrors `checkpointQuestions` and
 // `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
@@ -814,19 +818,24 @@ function chiefCheckpoint(ask, record) {
       || new Set(labels(q)).size !== q.options.length)) {
     throw classA("a tab's choices are not distinct labels with text descriptions");
   }
-  const texts = questions.flatMap((q) => [q.question, q.header,
+  const [first] = questions;
+  const line = first.question.split('\n').at(-1).match(APPROVAL_LINE);
+  const gap = ask.toolName === 'AskUserQuestion' && ask.role === undefined && questions.length === 1
+    && first.header === 'Testing gaps' && isDeepStrictEqual(labels(first), [GAPS_LABEL, 'Park the card'])
+    && line?.[1] === ask.card && line?.[5] === 'review';
+  const texts = questions.flatMap((q) => [q.header,
     ...q.options.flatMap((option) => [option.label, ...(option.description === undefined ? [] : [option.description])])]);
-  if (texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
+  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(gap ? question.replaceAll('\n', '') : question))
+      || texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
   const fixed = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header)
     && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[questions[0].header]);
-  if (!fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
+  if (!gap && !fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
     throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
   }
-  if (questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
-  // The control-character check leaves each question one line, so its last line is the question itself.
-  if (questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question)) || ask.version !== undefined || ask.versionUnread !== undefined) {
+  if (!gap && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
+  if ((!gap && questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question))) || ask.version !== undefined || ask.versionUnread !== undefined) {
     throw classA('it carries an approval line or a version');
   }
   if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {
@@ -835,6 +844,7 @@ function chiefCheckpoint(ask, record) {
   const decisions = questions.map((q) => {
     const entry = record.answers[[CODEX_QUESTION, ANTIGRAVITY_QUESTION].includes(ask.toolName) ? q.id : q.question];
     if (Object.keys(entry).join() !== 'choices' || entry.choices.length !== 1) throw classA('Chief may pick only one of its choices');
+    if (q.header === 'Testing gaps' && entry.choices[0] !== GAPS_LABEL) throw classA('Chief can only accept the disclosed testing gaps');
     const options = q.options.map(({ label, description }) => ({ label, ...(description !== undefined && { description }) }));
     return { header: q.header, options, choice: entry.choices[0] };
   });
@@ -952,16 +962,9 @@ function windowRecord(text) {
   }
 }
 
-// Takes Chief's answer `record`, whose exact bytes are `bytes`, for `ask` in `folder` of the ask store `store`, under the
-// queue's write lock: the window must be on, unexpired at `now()` and the record's own, the ask a Class-B checkpoint whose
-// line, as this hook computes it, is within AUDIT_LINE_MAX, every audit line must keep the audit schema, the audit must hold
-// the window's `opened` line and one unwithdrawn `answered` line for the answer with the SHA-256 of `bytes`, equal whole to
-// the line this hook computes, an extra pass and a trim must each be the job's first, and the job's ordinary decisions in the
-// window within CHIEF_DECISION_CAP.
-// It then runs `duringTake`, checks the window's end again at the time it records and writes `taken.json`. Returns false,
-// taking nothing, where the lock stays busy, and throws why the answer is set aside.
-function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
-  const queue = join(dirname(dirname(dirname(store))), QUEUE_FOLDER);
+// Shared by the hook and the external writer, under the same queue lock. Each reconstructs the decision
+// independently and checks the entire audit, including the unwithdrawn answer's exact bytes and the window cap.
+function checkedChiefAnswer({ queue, ask, bytes, record, now }) {
   const read = (name, max, what) => {
     try {
       return readCodexFile(join(queue, name), max, 'it');
@@ -969,40 +972,47 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
       throw new Error(`the Chief delegation ${what} cannot be read: ${/** @type {Error} */ (error).message}`);
     }
   };
+  const window = windowRecord(read('delegation.json', DELEGATION_MAX, 'record'));
+  if (window.state !== 'on') throw new Error('delegation is off');
+  if (now() >= window.until) throw new Error('the delegation window has expired');
+  if (window.window !== record.window) throw new Error('the answer names another delegation window than the open one');
+  // The hook's own line for the checked ask and answer, held to the relay's limit as the relay writes it, at this time.
+  const own = { format: 1, event: 'answered', window: record.window, at: now(), askId: ask.id, terminal: ask.terminal,
+    repository: ask.repository, worktree: ask.worktree, card: ask.card, ...chiefCheckpoint(ask, record), answer: sha256(bytes) };
+  if (Buffer.byteLength(`${JSON.stringify(own)}\n`) > AUDIT_LINE_MAX) throw new Error(`its decision record is over ${AUDIT_LINE_MAX} bytes`);
+  const lines = auditLines(read('delegation-audit.jsonl', AUDIT_MAX, 'audit'));
+  if (!lines.some((line) => line.event === 'opened' && line.window === record.window)) {
+    throw new Error('the Chief delegation audit holds no opening line for this window');
+  }
+  const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
+  const answered = lines.filter((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id);
+  const [line] = answered;
+  if (answered.length !== 1 || line.answer !== own.answer || withdrawn(line)) {
+    throw new Error("Chief's answer has no one unwithdrawn audit line holding its hash");
+  }
+  // The stored line is matched whole, at the time it records.
+  if (!isDeepStrictEqual(line, { ...own, at: line.at })) throw new Error("Chief's answer does not match its audit line");
+  // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs.
+  if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered' && spendsExtraPass(other.decisions)
+      && other.askId !== ask.id && other.repository === ask.repository && other.worktree === ask.worktree && other.card === ask.card
+      && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
+  // The trim cap, mirroring `trimSpent` in .agents/herdr/fabraik-queue/queue.mjs: only the line this take matched is left
+  // out, so an earlier answer to this same ask counts.
+  if (spendsTrim(own.decisions) && lines.some((other) => other !== line && other.event === 'answered' && spendsTrim(other.decisions)
+      && other.repository === ask.repository && other.card === ask.card && !withdrawn(other))) throw new Error(TRIM_SPENT);
+  // The decision cap, mirroring `requireWithinCap` in .agents/herdr/fabraik-queue/queue.mjs: the job's unwithdrawn lines in
+  // the window, its own matched line among them, counted per question, a legacy line as one, an extra pass as none.
+  const spent = lines.filter((other) => other.event === 'answered' && other.window === record.window && other.repository === ask.repository
+    && other.card === ask.card && !withdrawn(other)).reduce((sum, other) => sum + ordinaryDecisions(other.decisions), 0);
+  if (spent > CHIEF_DECISION_CAP) throw new Error(`it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`);
+  return { window, line };
+}
+
+// A busy lock leaves the answer waiting. A refusal sets it aside.
+function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = () => {} }) {
+  const queue = join(dirname(dirname(dirname(store))), QUEUE_FOLDER);
   return withQueueLock(queue, () => {
-    const window = windowRecord(read('delegation.json', DELEGATION_MAX, 'record'));
-    if (window.state !== 'on') throw new Error('delegation is off');
-    if (now() >= window.until) throw new Error('the delegation window has expired');
-    if (window.window !== record.window) throw new Error('the answer names another delegation window than the open one');
-    // The hook's own line for the checked ask and answer, held to the relay's limit as the relay writes it, at this time.
-    const own = { format: 1, event: 'answered', window: record.window, at: now(), askId: ask.id, terminal: ask.terminal,
-      repository: ask.repository, worktree: ask.worktree, card: ask.card, ...chiefCheckpoint(ask, record), answer: sha256(bytes) };
-    if (Buffer.byteLength(`${JSON.stringify(own)}\n`) > AUDIT_LINE_MAX) throw new Error(`its decision record is over ${AUDIT_LINE_MAX} bytes`);
-    const lines = auditLines(read('delegation-audit.jsonl', AUDIT_MAX, 'audit'));
-    if (!lines.some((line) => line.event === 'opened' && line.window === record.window)) {
-      throw new Error('the Chief delegation audit holds no opening line for this window');
-    }
-    const withdrawn = (line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
-    const answered = lines.filter((line) => line.event === 'answered' && line.window === record.window && line.askId === ask.id);
-    const [line] = answered;
-    if (answered.length !== 1 || line.answer !== own.answer || withdrawn(line)) {
-      throw new Error("Chief's answer has no one unwithdrawn audit line holding its hash");
-    }
-    // The stored line is matched whole, at the time it records.
-    if (!isDeepStrictEqual(line, { ...own, at: line.at })) throw new Error("Chief's answer does not match its audit line");
-    // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs.
-    if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered' && spendsExtraPass(other.decisions)
-        && other.askId !== ask.id && other.repository === ask.repository && other.worktree === ask.worktree && other.card === ask.card
-        && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
-    // The trim cap, mirroring `trimSpent` in .agents/herdr/fabraik-queue/queue.mjs: only the line this take matched is left
-    // out, so an earlier answer to this same ask counts.
-    if (spendsTrim(own.decisions) && lines.some((other) => other !== line && other.event === 'answered' && spendsTrim(other.decisions)
-        && other.repository === ask.repository && other.card === ask.card && !withdrawn(other))) throw new Error(TRIM_SPENT);
-    // The decision cap, mirroring `requireWithinCap` in .agents/herdr/fabraik-queue/queue.mjs: the job's unwithdrawn lines in
-    // the window, its own matched line among them, counted per question, a legacy line as one, an extra pass as none.
-    const spent = lines.filter((other) => other.event === 'answered' && other.window === record.window && other.repository === ask.repository
-      && other.card === ask.card && !withdrawn(other)).reduce((sum, other) => sum + ordinaryDecisions(other.decisions), 0);
-    if (spent > CHIEF_DECISION_CAP) throw new Error(`it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`);
+    const { window } = checkedChiefAnswer({ queue, ask, bytes, record, now });
     duringTake();
     // The checks above can outlast the window.
     const takenAt = now();
@@ -1010,6 +1020,59 @@ function takeChiefAnswer({ store, folder, ask, bytes, record, now, duringTake = 
     writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt })}\n`);
     return true;
   });
+}
+
+// An ended ask can also supersede this answer. A tie across terminals leaves the latest question ambiguous.
+function requireLatestQuestion(stores, ask) {
+  for (const terminal of readdirSync(stores)) {
+    const store = join(stores, terminal);
+    if (!TERMINAL_NAME.test(terminal) || !lstatSync(store).isDirectory()) throw new Error('unreadable question store');
+    for (const id of readdirSync(store)) {
+      if (terminal === ask.terminal && id === ask.id) continue;
+      const other = readAsk(store, id, readCodexFile);
+      if (!other || !ASK_ID.test(id) || other.terminal !== terminal) throw new Error('unreadable question in the queue');
+      if (other.askedAt < ask.askedAt || (other.role === 'coordinator' && other.card === undefined)) continue;
+      if (typeof other.card !== 'string' || !CARD_NUMBER.test(other.card)
+          || (other.card === ask.card && (typeof other.repository !== 'string' || !isAbsolute(other.repository) || other.repository === ask.repository))) {
+        throw new Error('the latest question for this card is ambiguous or has changed');
+      }
+    }
+  }
+}
+
+// Called immediately before the single status write. Keep all Git, process and network reads outside this lock.
+export function requireChiefDelivery({ terminal, askId, window, root, worktree, card, shown, registered }) {
+  const store = terminalStore(process.env, terminal);
+  if (!store) throw new Error('the question store is unavailable');
+  const folder = join(store, askId);
+  const queue = join(dirname(dirname(dirname(store))), QUEUE_FOLDER);
+  const confirmed = withQueueLock(queue, () => {
+    const machine = JSON.parse(readCodexFile(join(queue, 'machine.json'), DELEGATION_MAX));
+    if (!Array.isArray(machine?.repositories) || !machine.repositories.includes(registered)) {
+      throw new Error('the queue no longer registers this checkout');
+    }
+    const ask = readAsk(store, askId, readCodexFile);
+    if (!ask || !Number.isSafeInteger(ask.pid) || ask.pid <= 0 || ask.terminal !== terminal || ask.repository !== root || ask.worktree !== worktree || ask.card !== String(card)
+        || !wellFormed(ask.questions) || ask.questions[0].header !== 'Testing gaps' || ask.questions[0].question !== shown) {
+      throw new Error('the delivered question is not this job’s testing-gaps question');
+    }
+    const bytes = readCodexFile(join(folder, 'answer.json'), ANSWER_MAX);
+    const record = answerRecord(ask, bytes);
+    if (record.by !== 'chief' || record.window !== window) throw new Error('the answer is not from this Chief window');
+    decide(ask, ask, bytes);
+    const proof = checkedChiefAnswer({ queue, ask, bytes, record, now: Date.now });
+    const take = JSON.parse(readCodexFile(join(folder, 'taken.json'), ASK_MAX));
+    const end = JSON.parse(readCodexFile(join(folder, 'end.json'), ASK_MAX));
+    if (!Number.isSafeInteger(take?.takenAt) || !isDeepStrictEqual(take, { takenAt: take.takenAt })
+        || proof.line.at < Math.max(ask.askedAt, proof.window.openedAt) || take.takenAt < proof.line.at || !isDeepStrictEqual(end, DELIVERED)) {
+      throw new Error('the testing-gaps answer has no matching Claude delivery receipt');
+    }
+    requireLatestQuestion(dirname(store), ask);
+    const now = Date.now();
+    if (now < take.takenAt || now >= take.takenAt + 20_000 || now >= proof.window.until) throw new Error('the Chief approval time has expired');
+    return true;
+  });
+  if (!confirmed) throw new Error('the queue is busy, so Chief delivery cannot be confirmed');
 }
 
 // Runs `work` holding the queue's write lock `<queue>/write.lock`, or returns false where another holder keeps it past the
@@ -1068,18 +1131,44 @@ async function endAsk(input, context) {
   if (ask) {
     const folder = join(store, ask.id);
     const reason = coordinator ? "answered in the Coordinator's tab" : "answered in the job's tab";
-    writeAtomic(join(folder, 'end.json'), `${JSON.stringify(sentByPanel(ask, folder, toolInput, answers) ? DELIVERED : { reason })}\n`);
+    const sent = sentByPanel(ask, folder, toolInput, answers);
+    writeAtomic(join(folder, 'end.json'), `${JSON.stringify(sent ? DELIVERED : { reason })}\n`);
+    if (sent && sent.record.by === 'chief' && ask.questions[0].header === 'Testing gaps') {
+      return awaitSettlement(folder, { window: sent.record.window, askId: ask.id, answer: sha256(sent.bytes), approved: true }, context);
+    }
   }
 }
 
-// Whether the answer Claude received is the one this ask's hook took from the panel or the coordinator.
+// Delivery alone cannot approve a merge. Only the external writer can confirm the exact status by readback.
+async function awaitSettlement(folder, expected, { now, sleep }) {
+  const path = join(folder, 'settlement.json');
+  const deadline = now() + 30_000;
+  while (now() < deadline) {
+    try {
+      if (lstatSync(path, { throwIfNoEntry: false })) {
+        if (isDeepStrictEqual(JSON.parse(readCodexFile(path, ANSWER_MAX)), expected)) return undefined;
+        break;
+      }
+    } catch {
+      break;
+    }
+    const remaining = deadline - now();
+    if (remaining > 0) await sleep(Math.min(remaining, LOOK_MS));
+  }
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse',
+    additionalContext: 'Chief approval was not confirmed. Recheck the normal approval verdict. If testing gaps still hold, ask the owner again with the header "Owner gaps" and keep all other question fields unchanged.' } };
+}
+
+// The answer the hook took, only if Claude received precisely its decision.
 function sentByPanel(ask, folder, toolInput, answers) {
-  if (!existsSync(join(folder, 'taken.json'))) return false;
+  if (!existsSync(join(folder, 'taken.json'))) return undefined;
   try {
-    const sent = decide(ask, toolInput, readCapped(join(folder, 'answer.json'), ANSWER_MAX));
-    return ask.kind === 'plan' ? sent.behavior === 'allow' : isDeepStrictEqual(sent.updatedInput?.answers, answers);
+    const bytes = readCapped(join(folder, 'answer.json'), ANSWER_MAX);
+    const sent = decide(ask, toolInput, bytes);
+    const matches = ask.kind === 'plan' ? sent.behavior === 'allow' : isDeepStrictEqual(sent.updatedInput?.answers, answers);
+    return matches ? { record: answerRecord(ask, bytes), bytes } : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 

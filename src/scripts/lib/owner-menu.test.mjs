@@ -29,7 +29,7 @@ import { appendFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, r
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
+import { GITHUB_TEST_CONFIG, shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
 import { longRealpath } from './factory-sync.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { publishCheck } from './merge-evidence.mjs';
@@ -1058,11 +1058,17 @@ if (args.join(' ') === 'repo view --json id,nameWithOwner,defaultBranchRef -- ht
 } else if (named && query.includes('viewer { login }') && field('number') === card) {
   reply = { data: { viewer: { login: 'owner' }, repository: { id, issue: { state: 'OPEN', title: 'Card ' + card + ' ships the retry', body: '', lastEditedAt: null,
     comments: { pageInfo: { hasNextPage: false }, nodes: [] }, labels: { pageInfo: { hasNextPage: false }, nodes: [] } } } } };
+} else if (named && query.includes('issue(number:') && field('number') === card) {
+  reply = { data: { repository: { id, issue: { number: Number(card), labels: { pageInfo: { hasNextPage: false }, nodes: [] } } } } };
 } else if (args.join(' ') === 'pr view ' + number + ' --json body') {
   reply = { body };
 } else if (args.length === 2 && args[0] === 'api' && args[1] === 'repos/' + slug + '/commits/' + head + '/status?per_page=100') {
   reply = { sha: head, total_count: statuses.length, statuses };
 } else if (args[0] === 'api' && args[1] === 'repos/' + slug + '/statuses/' + head) {
+  if (process.env.JOURNEY_END) {
+    const receipt = JSON.parse(readFileSync(process.env.JOURNEY_END, 'utf8'));
+    if (receipt.reason !== 'delivered' || receipt.via !== 'panel') throw new Error('no delivered Claude receipt');
+  }
   const fields = Object.fromEntries(args.flatMap((arg, at) => (args[at - 1] === '-f' ? [arg.split(/=(.*)/s, 2)] : [])));
   appendFileSync(statusFile, JSON.stringify({ context: fields.context, state: fields.state, description: fields.description, target_url: fields.target_url }) + '\n');
   reply = {};
@@ -1074,7 +1080,7 @@ if (reply === undefined) {
 `;
 
 // Card 857's approval journey in a Home job, with only GitHub faked. homeJobFixture's Home and enrolled clone, the clone's
-// origin the enrolled repository; the saved write-up deferring one finding in the Home worklog at the head, ending in two
+// origin the enrolled repository; the saved write-up deferring one finding or disclosing `gap` at the head, ending in two
 // empty lines its published copy lacks; the Home's scripts copied without tests, with the card kinds they read; the
 // owner-menu hook staged in the Home's pinned workflow store; the Herdr home's machine record listing the Home; and
 // stand-ins for hc and gh on the hook's PATH. It
@@ -1085,13 +1091,18 @@ if (reply === undefined) {
 // `answer(id, question, label, extra)`, the Queue's `answer-menu` picking `label` with the covers line, in an environment
 // also holding `extra`; `merge()`, the guard's judgement of the pinned merge; `statuses()`, the status writes GitHub holds;
 // and `callsOf(run)`, every gh call a run made.
-function approvalJourney(t) {
+/** @param {typeof import('./herdr-queue-fixtures.mjs')} [queueFixtures] */
+function approvalJourney(t, gap = '', queueFixtures) {
   const fx = menuFixture(t);
   const { home, clone, worktree, head, realGit } = homeJobFixture(t);
   realGit(clone, 'remote', 'add', 'origin', `https://github.com/${JOURNEY_REPOSITORY}.git`);
-  writeFileSync(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`, 'body.md'), `${journeyBody(head, JOURNEY_SECTION)}\n\n`);
+  const initial = gap ? '\nReview: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0' : JOURNEY_SECTION;
+  const body = (section) => journeyBody(head, section).replace('Untested: none', gap || 'Untested: none');
+  writeFileSync(join(home, '.claude', 'worklog', 'enrolled', `job_${CARD}-review-${head}`, 'body.md'), `${body(initial)}\n\n`);
   const tests = { recursive: true, filter: (source) => !source.endsWith('.test.mjs') };
   cpSync(join(ROOT, 'scripts'), join(home, 'scripts'), tests);
+  // The raw source tree's board config re-exports a path outside the copied installation.
+  if (gap) writeFileSync(join(home, 'scripts', 'lib', 'board-config.mjs'), GITHUB_TEST_CONFIG);
   // The board configuration those scripts load reads the card kinds beside them, where the tree has the file.
   if (existsSync(join(ROOT, '.agents', 'card-kinds.json'))) cpSync(join(ROOT, '.agents', 'card-kinds.json'), join(home, '.agents', 'card-kinds.json'));
   const pinned = join(home, '.git', 'fabraik-workflow', realGit(home, 'rev-parse', 'HEAD'));
@@ -1099,8 +1110,15 @@ function approvalJourney(t) {
   mkdirSync(dirname(hook), { recursive: true });
   cpSync(HOOK, hook);
   cpSync(join(ROOT, 'scripts', 'lib'), join(pinned, 'scripts', 'lib'), tests);
+  if (gap) writeFileSync(join(pinned, 'scripts', 'lib', 'board-config.mjs'), GITHUB_TEST_CONFIG);
   mkdirSync(join(fx.home, 'fabraik-queue'), { recursive: true });
   writeFileSync(join(fx.home, 'fabraik-queue', 'machine.json'), JSON.stringify({ format: 1, release: null, files: {}, repositories: [home] }));
+  const queue = join(fx.home, 'mods', 'fabraik-queue', 'queue.mjs');
+  if (queueFixtures) {
+    const files = { ...queueFixtures.releaseReceipt().files, 'queue.mjs': sha256(readFileSync(QUEUE)) };
+    queueFixtures.installRelease(fx.home, [home], { files });
+    cpSync(QUEUE, queue);
+  }
   // A stand-in hc reports the terminal blocked at the menu, should the hook look before it takes the answer.
   const bin = join(dirname(fx.home), 'bin');
   mkdirSync(bin);
@@ -1108,6 +1126,7 @@ function approvalJourney(t) {
     status: { app: 'claude-code', kind: 'question', msg: 'answer: a menu', state: 'blocked' } };
   writeFileSync(join(bin, 'hc'), [
     '#!' + process.execPath,
+    queueFixtures ? `if (process.argv.slice(2).join(' ') === 'get t3 --json') { console.log(${JSON.stringify(JSON.stringify(queueFixtures.CHIEF_TERMINAL))}); process.exit(0); }` : '',
     `if (process.argv.slice(2).join(' ') !== 'get ${TERMINAL} --json') process.exit(2);`,
     `console.log(${JSON.stringify(JSON.stringify(terminal))});`,
   ].join('\n'), { mode: 0o755 });
@@ -1117,10 +1136,10 @@ function approvalJourney(t) {
   const state = join(dirname(fx.home), 'github');
   mkdirSync(state);
   writeFileSync(join(state, 'facts.json'), JSON.stringify({ slug: JOURNEY_REPOSITORY, repositoryId: 'R_enrolled', card: CARD, head, number: JOURNEY_PULL }));
-  const publish = (section) => writeFileSync(join(state, 'published.md'), journeyBody(head, section));
-  publish(JOURNEY_SECTION);
+  const publish = (section) => writeFileSync(join(state, 'published.md'), body(section));
+  publish(initial);
   const pullUrl = `https://github.com/${JOURNEY_REPOSITORY}/pull/${JOURNEY_PULL}`;
-  const review = createHash('sha256').update(`## Review\n${JOURNEY_SECTION}\n`).digest('hex');
+  const review = sha256(`${gap ? gap + '\n' : ''}## Review\n${initial}\n`);
   const covers = `Approval covers card ${CARD}, ${pullUrl}, commit ${head} and review ${review}.`;
   // The environment of one run logging its gh calls to `calls`, with no job marker and no variable steering git or gh elsewhere.
   const environment = (calls) => Object.fromEntries(Object.entries(fake.env({ JOURNEY_FOLDER: state, JOURNEY_CALLS: calls }))
@@ -1139,13 +1158,11 @@ function approvalJourney(t) {
   writeFileSync(join(bin, 'gh'), `#!${process.execPath}\nrequire(${JSON.stringify(shim)});\n`, { mode: 0o755 });
   const hookCwd = join(home, '.claude', 'worklog', 'enrolled');
   // The job's marks follow `environment`, which strips them.
-  const hookEnv = (calls) => ({ ...environment(calls), ...fx.seams(null).env, PRE_APPROVED_RUN_REPO: 'R_enrolled',
-    PATH: `${bin}${delimiter}${process.env.PATH}` });
+  const hookMarks = { ...fx.seams(null).env, PRE_APPROVED_RUN_REPO: 'R_enrolled', PATH: `${bin}${delimiter}${process.env.PATH}` };
 
-  const ask = async (question) => {
-    const before = new Set(fx.asks());
+  const pending = (args, extra, input = '') => {
     const calls = fake.newCallsFile();
-    const child = spawn(process.execPath, [hook], { env: hookEnv(calls) });
+    const child = spawn(process.execPath, args, { env: { ...environment(calls), ...extra } });
     // A hook that never takes an answer is stopped, so the test fails instead of hanging.
     const timer = setTimeout(() => child.kill(), 120_000);
     t.after(() => { clearTimeout(timer); child.kill(); });
@@ -1153,18 +1170,34 @@ function approvalJourney(t) {
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stderr.on('data', (chunk) => { output += chunk; });
     const exited = new Promise((resolve) => { child.on('close', resolve); });
-    child.stdin.end(JSON.stringify(permissionRequest(hookCwd, 'AskUserQuestion', { questions: [question] })));
+    child.stdin.end(input);
+    return { exited, output: () => output, calls };
+  };
+  const ask = async (question) => {
+    const before = new Set(fx.asks());
+    const run = pending([hook], hookMarks,
+      JSON.stringify(permissionRequest(hookCwd, 'AskUserQuestion', { questions: [question] })));
+    let ended = false;
+    run.exited.then(() => { ended = true; });
     let id;
     while ((id = fx.asks().find((name) => !before.has(name) && existsSync(fx.file(name, 'ask.json')))) === undefined) {
-      assert.ok(child.exitCode === null && child.signalCode === null, `the hook ended without publishing an ask: ${output}`);
+      assert.ok(!ended, `the hook ended without publishing an ask: ${run.output()}`);
       await new Promise((resolve) => { setTimeout(resolve, 50); });
     }
-    return { id, exited, output: () => output, calls };
+    return { id, ...run };
   };
+  const chiefEnv = { HC_TERMINAL_ID: 't3', HERDR_APP_HOME: fx.home, PATH: `${bin}${delimiter}${process.env.PATH}` };
+  const delegate = (...args) => command([queue, 'delegate', ...args, '--home', fx.home], dirname(fx.home), chiefEnv);
+  const relay = (id, question, window) => {
+    const record = { ...panelPick(id, question.question, DIRECTIONS[1].stored), by: 'chief', rationale: CHIEF_RATIONALE, window };
+    return pending([queue, 'answer-menu', TERMINAL, id, '--answer', JSON.stringify(record),
+      `--covers=${covers}`, `--shown=${question.question}`, '--home', fx.home], { ...chiefEnv, JOURNEY_END: fx.file(id, 'end.json') });
+  };
+  const post = (question, answers) => pending([hook], hookMarks, JSON.stringify(answered(hookCwd, [question], answers)));
   const tab = (question, label) => {
     const calls = fake.newCallsFile();
     const done = spawnSync(process.execPath, [hook], { input: JSON.stringify(answered(hookCwd, [question], { [question.question]: label })),
-      encoding: 'utf8', env: hookEnv(calls), timeout: 20_000 });
+      encoding: 'utf8', env: { ...environment(calls), ...hookMarks }, timeout: 20_000 });
     return { code: done.status, stdout: done.stdout, stderr: done.stderr, calls };
   };
   const answer = (id, question, label, extra) => command([QUEUE, 'answer-menu', TERMINAL, id, '--answer',
@@ -1181,13 +1214,104 @@ function approvalJourney(t) {
     return publishCheck('merge', `gh pr merge --squash --delete-branch --match-head-commit ${head} ${JOURNEY_PULL}`,
       { cwd: worktree, coordinated: true, pinnedPull: { number: String(JOURNEY_PULL), head }, repository: JOURNEY_REPOSITORY, exec, env });
   };
-  return { fx, clone, worktree, pullUrl, review, covers, publish, prepare, ask, tab, answer, merge,
+  return { fx, clone, worktree, pullUrl, review, covers, publish, prepare, ask, tab, answer, merge, delegate, relay, post,
     statuses: () => lines(join(state, 'statuses.jsonl')), callsOf: (run) => lines(run.calls) };
 }
 
 // The deferral question card 857 asks, offering the tab's direction and ending on the Approval covers line `covers`.
 const journeyQuestion = (covers) => ({ ...APPROVAL_QUESTIONS['the deferral question'], question: `Card ${CARD} merges with one deferred finding.\n${covers}`,
   options: directionOptions(DIRECTIONS[0]) });
+
+// new behaviour: #490. Run the installed queue alongside the pinned Claude hooks. Only the outside
+// Home writer may post, and its readback must be visible when the post-tool hook releases the job.
+test('490 ANTI-REGRESSION: Installed Claude gap settlement', {
+  skip: withoutClaude || withoutQueue || (process.platform !== 'linux' && 'Chief process identity requires Linux /proc'),
+}, async (t) => {
+  const queueFixtures = await import('./herdr-queue-fixtures.mjs');
+  const gap = 'Untested: Windows smoke';
+  const questionOf = (covers) => ({ ...GAPS_QUESTION, question: `Card 857 is ready.\n${gap}\n${covers}`, options: directionOptions(DIRECTIONS[1]) });
+  const label = DIRECTIONS[1].stored;
+  const settlements = /** @type {{ name: string, bytes: string, window: string, id: string, hash: string }[]} */ ([]);
+  for (const matching of [true, false]) {
+    const journey = approvalJourney(t, gap, queueFixtures);
+    const question = questionOf(journey.covers);
+    const opened = journey.delegate('on', 't3', new Date(Date.now() + 3_600_000).toISOString());
+    assert.equal(opened.code, 0, opened.stderr);
+    const { window } = JSON.parse(opened.stdout);
+    const expected = [{ context: 'fabraik/owner-deferral', state: 'success', target_url: journey.pullUrl,
+      description: `Chief accepted disclosed testing gaps at review ${journey.review}` }];
+    const ask = await journey.ask(question);
+    const checked = journey.delegate('check', TERMINAL);
+    if (checked.code !== 0) {
+      tabEnds(journey.fx, ask)();
+      await ask.exited;
+    }
+    assert.equal(checked.code, 0, `the installed queue forwards the eligible Claude gap: ${checked.stderr}`);
+    assert.deepEqual(JSON.parse(checked.stdout), { window, chief: 't3', terminal: TERMINAL, askId: ask.id, card: CARD, checkpoint: 'Testing gaps' });
+    const relay = journey.relay(ask.id, question, window);
+    const first = await Promise.race([ask.exited.then(() => 'hook'), relay.exited.then(() => 'relay')]);
+    assert.equal(first, 'hook', relay.output());
+    assert.equal(await ask.exited, 0, ask.output());
+    const received = JSON.parse(ask.output());
+    assert.deepEqual(received, chiefAllowed(question, label));
+    assert.deepEqual(journey.statuses(), []);
+    const post = journey.post(question, matching ? received.hookSpecificOutput.decision.updatedInput.answers : { [question.question]: 'Park the card' });
+    assert.equal(await post.exited, 0, post.output());
+    assert.deepEqual(journey.fx.json(ask.id, 'end.json'), matching ? { reason: 'delivered', via: 'panel' } : { reason: "answered in the job's tab" });
+    assert.deepEqual(journey.callsOf(post), [], 'the hook only reads local settlement');
+    const writes = (args) => args.some((arg) => arg.includes('/statuses/'));
+    if (matching) {
+      const calls = journey.callsOf(relay);
+      assert.equal(calls.filter(writes).length, 1);
+      assert.ok(calls.at(-1).some((arg) => arg.includes('/status?per_page=100')), 'readback before resume');
+      assert.doesNotMatch(post.output(), /Owner gaps/);
+      assert.equal(await relay.exited, 0, relay.output());
+      assert.equal(journey.merge(), '', 'the guard accepts the exact Chief status');
+    } else {
+      await relay.exited;
+      assert.equal(journey.callsOf(relay).filter(writes).length, 0, 'a different Claude answer cannot authorize a write');
+    }
+    assert.deepEqual(journey.statuses(), matching ? expected : []);
+    const snapshot = journey.fx.snapshot(ask.id);
+    const files = Object.keys(snapshot).filter((name) => !['ask.json', 'answer.json', 'taken.json', 'end.json'].includes(name));
+    assert.equal(files.length, 1, 'one settlement beside the ask');
+    const [name] = files;
+    const bytes = snapshot[name];
+    const hash = sha256(snapshot['answer.json']);
+    for (const field of [window, ask.id, hash]) assert.ok(bytes.includes(field), 'the settlement names the window, ask and answer');
+    settlements.push({ name, bytes, window, id: ask.id, hash });
+  }
+
+  const question = questionOf(`${APPROVAL_LINE} review ${'b'.repeat(64)}.`);
+  const restored = { ...question, options: [choice(label, PANEL_DESCRIPTION), choice('Park the card')] };
+  for (const problem of ['missing', 'failed', 'window', 'id', 'hash']) {
+    const fx = menuFixture(t);
+    openChiefWindow(fx);
+    const taken = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [question] }), (ask) => [
+      () => chiefAnswer(fx, ask.id, restored, label), tabEnds(fx, ask),
+    ]);
+    assert.deepEqual(taken.result, chiefAllowed(question, label));
+    const input = answered(fx.worktree, [question], taken.result.hookSpecificOutput.decision.updatedInput.answers);
+    if (problem !== 'missing') {
+      const wire = settlements[problem === 'failed' ? 1 : 0];
+      const hash = sha256(readFileSync(fx.file(taken.id, 'answer.json')));
+      let bytes = wire.bytes;
+      for (const key of /** @type {const} */ (['window', 'id', 'hash'])) {
+        if (key !== problem) bytes = bytes.replaceAll(wire[key], { window: CHIEF_WINDOW, id: taken.id, hash }[key]);
+      }
+      writeFileSync(fx.file(taken.id, wire.name), bytes);
+    }
+    const start = fx.state.clock;
+    const fallback = await ownerMenu(input, { ...fx.seams(null), sleep: async (ms) => {
+      assert.deepEqual(fx.json(taken.id, 'end.json'), { reason: 'delivered', via: 'panel' });
+      assert.ok(ms > 0 && fx.state.clock + ms <= start + 30_000, 'bounded settlement wait');
+      fx.state.clock += ms;
+    } });
+    if (problem === 'missing') assert.ok(fx.state.clock > start, 'waited for a settlement');
+    assert.equal(fallback?.hookSpecificOutput?.hookEventName, 'PostToolUse', problem);
+    assert.match(fallback.hookSpecificOutput.additionalContext, /Owner gaps/, problem);
+  }
+});
 
 // What one `prepare-approval` run printed: its exit code, stderr, the number of output lines, and the verdict and covers
 // line, or the causes, of its one JSON line.

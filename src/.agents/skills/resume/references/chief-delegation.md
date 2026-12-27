@@ -5,25 +5,26 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 The owner can open a window in which the home's Chief answers a few bounded engineering checkpoints for the jobs of his
 Herdr home. Delegation is off until he turns it on, and it settles only the Class-B checkpoint a Chief answer
-names. A Chief answer is never a gate's yes: it never releases the `show-me-first` marker, approves a deferral, testing gaps or a
-settings change, answers a Class-A question or pushes anything, and every other question waits for the owner. Delegation works only on Linux.
+names. Only [Claude Code testing gaps](#claude-code-testing-gaps) can lead to a recorded approval. Chief never
+releases the `show-me-first` marker, approves a deferral or settings change, answers a Class-A question or pushes
+anything. Delegation works only on Linux.
 
 **The two classes.**
 
 - **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
   money; external accounts, external repositories and real user data outside the job worktree; publishing releases or packages, and deploys;
-  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; and every deferral and acceptance of testing gaps. A
-  Class-A question stays untouched in the Queue until the owner confirms it directly.
+  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; every deferral and all testing gaps outside the exception below.
+  A Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
   on converging work, removing work the card did not ask for, once for a job, at a Repair stop, and resolving internal
   engineering checkpoints strictly within the card's approved outcome, scope and reversibility, such as a plan, a repair,
-  a test list, a documentation alignment or a scope choice.
+  a test list, a documentation alignment or a scope choice. It also includes the single testing-gaps exception below.
 
 Any ambiguous, unclassified or unreadable question is Class A. A checkpoint's kind is a routing hint and never decides
 who answers: code checks an ask's form and never its meaning, so Chief checks each question against the approved card,
 its scope and its reversibility, and refuses what it cannot settle. The relay and the job's hook take a Chief answer
 only for an ask from a job, not the Coordinator, that every tab passes, or the whole ask is Class A and waits for the
-owner:
+owner. For [Claude Code testing gaps](#claude-code-testing-gaps) use the separate menu rules below. These rules apply to all other checkpoints.
 
 - Each tab is single-select, with 2 to 4 options.
 - Each tab's header is one of `B plan`, `B repair`, `B test list`, `B doc align` or `B scope`. Alternatively the whole ask
@@ -33,8 +34,8 @@ owner:
   marker`, ends on an `Approval covers` line, or carries a `version`. A mixed menu with one such tab is refused whole.
 - No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
 
-The delegation boundary mechanically refuses to Chief only those shapes: every runtime permission or plan prompt, every
-owner approval, marker and delivery option, and every mixed menu. The meaning-level Class-A doors, money, external
+The relay and hook refuse runtime permission and plan prompts, marker and delivery options, mixed menus and every
+approval outside the exception below. The meaning-level Class-A doors, money, external
 accounts and repositories, publishing releases or packages, and deploys, and the owner's direction, rest on Chief's charter, which
 refuses ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
 
@@ -46,7 +47,7 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
 
 **The job's rules.** A job that asks a Class-B checkpoint, or acts on an answer marked as Chief's, follows these.
 
-- Ask only a checkpoint of a listed kind, or one exact fixed template alone, and put everything else in an
+- Ask a listed checkpoint, one fixed template alone or the testing-gaps question below. Put everything else in an
   ordinary question to the owner. A Class-A question is the owner's whatever header it carries.
 - A Chief answer never authorises a Class-A action. The job takes the answer for its one checkpoint and, where the action
   needs the owner, asks the owner.
@@ -82,7 +83,7 @@ or without an installed queue panel. A job never turns it on: the guard refuses 
 - Once `on` has replaced a window already open, the Coordinator first gives the owner the command for the id its alarm
   noted, as **The digest** says. It then notes the new window id beside `until` in its earliest-deadline alarm.
 
-**Forwarding.** Nothing polls and no code forwards. On each wake the Coordinator already takes, while `delegate status`
+**Forwarding.** The Coordinator forwards on wakes alone. On each wake the Coordinator already takes, while `delegate status`
 prints `"on":true`, it forwards each waiting Class-B ask. Those wakes are native notes, watcher `blocked` notices, the
 anonymous Codex wake, the reconciliation after the owner answers the Coordinator and startup. For each live job in scope
 that waits on an ask:
@@ -163,3 +164,57 @@ The relay records the answer in the window's audit before it publishes it: one l
 header, its options with their descriptions and the choice, and the rationale. The job's hook recomputes that line from
 the ask and the answer it checked and takes the answer only while the same window is open and the line matches, so an
 answer after the window closes or expires, or one whose line does not match, is set aside and the ask keeps waiting.
+
+## Claude Code testing gaps
+
+In an open window Chief may accept the exact `Untested:` disclosures of a Claude Code job, including a sign-off
+card outside the guard floor. Both the saved write-up and the published body must qualify under
+[the merge route](herdr-job.md#the-merge-route), with `Failed: none`, at least one disclosed `Untested:` line and
+`deferred=0`. A disclosed failure even after a successful rerun, a deferral or `show-me-first` keeps the decision
+with the owner. Independent review and Chief must judge whether a gap outside the guard floor hides a security
+defect or a finding that the Finding bar requires the job to fix. If in doubt, leave the question for the owner.
+
+**Question and answer.** Use [the testing-gaps question](owner-answer.md#a-herdr-job) unchanged. The Queue must
+see a job's `AskUserQuestion` with no role, version or version error, one single-select `Testing gaps` tab and the
+exact final review line for that card. Only the question text may contain line feeds. The credential, other control
+character and checkout checks still apply. The restored options must be `Merge and accept these testing gaps` and
+`Park the card`, in that order. Chief can pick only the first. Codex, an unknown runtime and the `Owner gaps`
+retry stay with the owner.
+
+Chief uses **Chief's answer** above with the whole question as the answer key. Copy the final line and the whole
+question exactly from `waiting-menu`, in this order, using the job's terminal and the current window's answer.
+
+`node .agents/herdr/fabraik-queue/queue.mjs answer-menu <terminal> <askId> --answer '<json>' '--covers=<exact final line>' '--shown=<whole question>' --home <dir>`
+
+The Queue resolves the registered writer, then rechecks the waiting question under lock before auditing and
+publishing the answer. It counts as one ordinary decision against the ten per job per window. The morning ledger
+reports delivery even if approval fails.
+
+**Recording the decision.** The hook records delivery first. The Queue waits up to 30 seconds for Claude's matching
+receipt, then invokes the registered writer once outside the job. The job and Chief never run this command themselves.
+The Queue passes these arguments from the question and answer, adding `--project=<name> --clone=<path>` in the
+registered Home for an enrolled project.
+
+`node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint> --kind=testing-gaps '--shown=<whole question>' --terminal=<terminal> --ask-id=<askId> --window=<window>`
+
+The last three arguments travel together. A partial set or a call from the job fails.
+
+1. The writer checks the registered checkout and worktree, job branch, unique open pull request, exact head, review,
+   shown lines and live marker. It compares the head directly with pinned fetched `main`, with Git lazy fetching and
+   replacement objects disabled. Changes to the guard floor (including which guard paths the manifest lists),
+   the threat model or the guard-loosening ledger (index or entries) block it. Tier 3 or higher settings changes need owner approval for this head
+   and policy. On enrolled projects the Home classifies the change without running product code. The writer reads
+   the status last. Unreadable evidence stops it. A covering owner or Chief approval needs no write.
+2. After all slow reads, the writer briefly locks the Queue to verify registration, the open window, exact question,
+   answer and unwithdrawn audit entry, the hook's take and Claude's delivery receipt. A newer or tied question for
+   the same repository and card in any terminal, even one already ended, blocks it. At release the window must still
+   be open and the take must be less than 20 seconds old.
+3. After unlocking, the writer sends one status request and reads the result back even if the reply was lost. It
+   never retries the write. A request in flight can land after the owner closes the window. Only the matching pull
+   request and exact head and review count under [the check contract](merge-on-evidence.md#7-push-authorisation-merging-on-evidence).
+   The Queue records success or failure beside the question, bound to the window, ask and answer hash.
+
+**Resuming.** After recording delivery, the post-answer hook waits up to 30 seconds, reading only that settlement.
+On failure, mismatch or timeout it directs the job to the owner. Follow steps 3 and 5 under **A deferral or a
+settings change** in [the merge route](herdr-job.md#the-merge-route). The answer text and delivery receipt alone
+approve nothing.

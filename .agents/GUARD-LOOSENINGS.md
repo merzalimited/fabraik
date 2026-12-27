@@ -104,3 +104,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L77](guard-loosenings/git-delivery.md#l77) | `git-delivery` | Commit, branch and switch in the root checkout of a repository Fabraik does not manage | #704 | checkout-context.test.mjs, unsafe-git.test.mjs |
 | [L78](guard-loosenings/chief.md#l78) | `chief` | Chief answers one fixed Repair-stop trim per job | #636 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
 | [L79](guard-loosenings/cleanup.md#l79) | `cleanup` | Job startup records the checkout witness | #514 | workflow-contract.test.mjs |
+| [L80](guard-loosenings/chief.md#l80) | `chief` | Chief accepts eligible Claude Code testing gaps at the exact head | #490 | herdr-queue-chief.test.mjs, owner-queue.test.mjs, merge-evidence.test.mjs, unsafe-git.test.mjs, owner-menu.test.mjs |

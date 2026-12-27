@@ -169,7 +169,7 @@ Queue recovery uses the worklog's original pull request, pin, entry and issued a
 
 A Herdr job's card came from `Ready`, so on either runtime the job merges with no owner question unless the card
 carries the `show-me-first` marker, its review defers a finding the owner has not approved deferring, its review defers
-nothing but discloses a `Failed:` or `Untested:` line he has not accepted, or its pull request holds a settings change
+nothing but discloses a `Failed:` or `Untested:` line without a covering approval, or its pull request holds a settings change
 past Tier 2 that he has not approved.
 Besides those, only a failed or missing required check and a missing screenshot hold it, and a declared check under [Run before merge](merge-on-evidence.md#run-before-merge). No review
 tier, `waitForOwner` level or other wait reason of [merge-on-evidence.md](merge-on-evidence.md) holds it, and
@@ -219,36 +219,40 @@ the ordinary verdict.
 fallback](review-routes.md#owner-approved-primary-fallback), which also governs the marker, settles the review part of
 `check`. The job continues through the steps above and does not move the card to `Awaiting push`.
 
-**A deferral or a settings change.** On the pull request route, a true finding the **Repair stop** in
-[repair-stop.md](repair-stop.md) lets the owner defer, the testing gaps of a review that defers
-nothing, or a settings change past Tier 2, needs his approving pick, as [A Herdr job](owner-answer.md#a-herdr-job)
-gives. The job holds no reservation while it waits. The direct route covers none of them, since each approval is a
-status on a pushed commit. Every Herdr merge of a body that defers nothing needs its raw `Review:`, `Failed:` and
-`Untested:` lines, at every line break, fences and comments included, to equal the guard's reading, with one valid review line deferring nothing; the guard names a differing line to rewrite. Testing gaps also need that line first in its section, both labels, no blank disclosure, no line carrying a fallback or owner skip; else clear the gaps or the owner merges by hand.
+**A deferral or a settings change.** A true finding the [Repair stop](repair-stop.md) lets the owner defer, testing gaps with
+nothing deferred, or settings past Tier 2 need a recorded approval under [A Herdr job](owner-answer.md#a-herdr-job).
+Only [Claude Code testing gaps](chief-delegation.md#claude-code-testing-gaps) can go to Chief. Each needs a pushed
+commit, so use the pull request route and hold no reservation while waiting. With nothing deferred, every Herdr
+merge needs one valid zero-deferral review line and raw `Review:`, `Failed:` and `Untested:` lines matching the
+guard's reading at every line break, fences and comments included. Rewrite any line it flags. Testing gaps also
+need that review line first in its section, both labels, no blank disclosure, no unclosed HTML comment and no
+fallback or owner skip anywhere. Otherwise clear the gaps or the owner merges by hand.
 
-1. Settle every other finding and check, and file each follow-up card. Run the
-   [route verdict](#choose-the-delivery-route). On `reserved`, hold no reservation, fetch and rebase now, and carry or
-   renew the review as step 1 of the merge route says. On `queue`, rebase only where GitHub reports a conflict. Push
-   the draft with its final body and screenshots, before judging: the verdict on a deferral or on disclosed lines reads the pushed head. Testing gaps hold only on the exact head, so take any final rebase before asking. Publish as **Final rebase** in
-   [Deliver](deliver.md#delivery) says, without its opening verdict recheck, which cannot read an unpushed head.
-2. Confirm the deferral, with any `Failed:` or `Untested:` line it discloses, or the disclosed lines of a review that defers nothing, is the only cause of `check`, or that the verdict names `settings`. Run `prepare-approval` as **Prepare the approval** in [A Herdr job](owner-answer.md#a-herdr-job) says, and ask that one question only on `ready-to-ask`. Do
-   not mark the card or move it to `Awaiting push`, where a restart would pass it by.
-3. On the approving answer or the direction, judge again with `node scripts/board.mjs --waits <card> --herdr`, or,
-   with a declared check, the [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr`, as the
-   bare verdict holds a declared check under `check` even once approved. Where only the other approval is owed, ask its
-   question. Where the verdict clears, on `queue` fetch without rebasing and continue. On `reserved`, reserve, take the
-   final rebase, push it, update the body and judge again. Where that holds because the change differs, or a
-   testing-gaps or settings approval no longer fits, release the reservation and return to step 1.
+1. Settle all other findings and checks and file each follow-up card. Run the [route verdict](#choose-the-delivery-route).
+   On `reserved`, fetch and rebase without a reservation and carry or renew review as in merge step 1. On `queue`,
+   rebase only for a GitHub conflict. Take any final rebase before asking since testing-gap approvals never carry. Push the draft
+   with final body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says, skipping its opening
+   verdict recheck because the verdict needs the pushed head.
+2. Confirm that only the deferred findings and disclosed lines, or disclosed lines alone, cause `check`, or that the
+   verdict names `settings`. Follow [Prepare the approval](owner-answer.md#a-herdr-job). Ask that question only on
+   `ready-to-ask`. Never mark the card or move it to `Awaiting push`, where a restart would pass it by.
+3. After approval or direction, including after the hook's bounded wait for Chief's status, judge again with
+   `node scripts/board.mjs --waits <card> --herdr`. For a declared check use the
+   [Ready verdict](merge-on-evidence.md#before-ready) with `--before-ready --herdr` since the bare verdict still
+   holds it. If only the other approval remains, ask for it. When clear on `queue`, fetch without rebasing and
+   continue. On `reserved`, reserve, rebase, push, update the body and judge again. If the change differs or approval
+   no longer covers it, release the reservation and return to step 1.
 4. With a declared check, record its result under `## Evidence` and require `--herdr --before-merge <number>` before
    submitting. Leave every byte from `## Review` down, and each disclosed `Failed:` or `Untested:` line, unchanged.
-5. Where the phase's verdict still holds after the answer, or after a restart, read
-   `gh api repos/{owner}/{repo}/commits/<head>/status` for the commit the question named, under a home with the
-   project's `<repository>` in place of `{owner}/{repo}`. Where the approval, `fabraik/owner-deferral` or
-   `fabraik/owner-settings`, is absent, the pick was not recorded: say so and ask again, naming the Queue panel and the
-   Coordinator. Where it is present but the body's disclosed lines or findings changed since, or text from `## Review` down changed, ask again for the current body, on the same head where it has not moved. Repair any other cause as usual.
+5. If still held after the answer or a restart, read `gh api repos/{owner}/{repo}/commits/<head>/status` for the
+   head shown, substituting the project's `<repository>` under a Home. Never poll. If `fabraik/owner-deferral` or
+   `fabraik/owner-settings` is absent, say so and ask again, naming the Queue panel and Coordinator. After failed
+   or timed-out Chief settlement, if gaps still hold, use the owner-only header `Owner gaps` and keep every other
+   question field unchanged. Run step 2 before asking. If disclosures, findings or text from `## Review` down
+   changed, prepare a fresh question for the current body on the same head unless it moved. Repair other causes as usual.
 6. On another option, do that, and close any follow-up card that no longer applies.
 
-A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 of the merge route on the repaired head with no question until the **Repair stop** asks one, its review there a pass under it, except that a job whose deferral, testing-gaps or settings approval no longer covers the repaired head returns to step 1 of **A deferral or a settings change**. A job that clears every disclosure after the owner accepted its testing gaps is refused by the merge guard at that head, so it pushes a new head and runs the route again. A job never clears
+A failed check, a missing screenshot or any other repair releases the reservation as [Deliver](deliver-reserve.md) says under **Release while waiting**, is fixed in the job and goes back through steps 1 to 6 of the merge route on the repaired head with no question until the **Repair stop** asks one, its review there a pass under it, except that a job whose deferral, testing-gaps or settings approval no longer covers the repaired head returns to step 1 of **A deferral or a settings change**. A job that clears every disclosure after testing-gap approval is refused by the merge guard at that head, so it pushes a new head and runs the route again. A job never clears
 the marker itself; where the card carries it, the job moves the card to `Awaiting push`, releases the reservation the
 same way where it holds it and asks once through its
 question menu for the answer `I removed the marker`, as [A Herdr job](owner-answer.md#a-herdr-job) gives. That answer carries through every later repair, and approves no deferral, testing gaps or settings change.
@@ -319,7 +323,7 @@ job. It is a plain, kept session, run-marked and bound to card N, and follows `r
 - **Asking the owner.** Where `resume` would park the card or stop for the owner, use [the native question
   menu](#owner-questions) after the decision card where one applies. Keep the question in that menu and the job
   open until the card is merged or the owner ends it, so the answer returns to the waiting job. The question frees the running place.
-- **The owner's answer.** Only the marker, a deferral, testing gaps and a settings change wait for him. The marker's
+- **The owner's answer.** The owner handles the marker, deferrals, settings and gaps outside Chief's exception. The marker's
   removal, the answer `I removed the marker` that wakes the job, the approving picks and a restart while waiting follow
   [A Herdr job](owner-answer.md#a-herdr-job).
 - **Waiting.** A job waits on a terminal that already runs with `hc wait <terminal>`. For elapsed time alone it starts one

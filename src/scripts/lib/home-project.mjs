@@ -488,12 +488,15 @@ const FETCHED_CARD_KINDS = `clone's fetched main ${CARD_KINDS_FILE}`;
 // repeats localReadEnv in Fabraik's own home-release.mjs, which a shared file cannot import.
 const READ_VARIABLES = ['GIT_NO_REPLACE_OBJECTS', 'GIT_NO_LAZY_FETCH', 'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
 
+export function fetchedMainEnvironment() {
+  const kept = Object.entries(gitEnvironment()).filter(([name]) => !READ_VARIABLES.includes(name.toUpperCase()));
+  return { ...Object.fromEntries(kept), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
+}
+
 // The Git that reads the clone at `clone` as its fetched objects stand: strict UTF-8, no replace ref, no lazy fetch of a
 // missing object and literal pathspecs, so the clone's own refs and configuration cannot change what it reads.
 /** @param {string} clone */
-function fetchedMainGit(clone) {
-  const kept = Object.entries(gitEnvironment()).filter(([name]) => !READ_VARIABLES.includes(name.toUpperCase()));
-  const env = { ...Object.fromEntries(kept), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_LITERAL_PATHSPECS: '1' };
+export function fetchedMainGit(clone, env = fetchedMainEnvironment()) {
   const git = defaultRunner(gitExecutable(), 'git.exe', { env, strictUtf8: true });
   return (/** @type {string[]} */ args) => git(['-C', clone, ...args]);
 }
