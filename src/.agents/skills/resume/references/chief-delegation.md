@@ -5,26 +5,26 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 The owner can open a window in which the home's Chief answers a few bounded engineering checkpoints for the jobs of his
 Herdr home. Delegation is off until he turns it on, and it settles only the Class-B checkpoint a Chief answer
-names. Only [Claude Code testing gaps](#claude-code-testing-gaps) can lead to a recorded approval. Chief never
-releases the `show-me-first` marker, approves a deferral or settings change, answers a Class-A question or pushes
-anything. Delegation works only on Linux.
+names. Only [Claude Code review approvals](#claude-code-review-approvals) let Chief lift a merge hold. Chief never
+releases the `show-me-first` marker, approves a settings change, answers a Class-A question or pushes anything.
+Delegation works only on Linux.
 
 **The two classes.**
 
 - **Class A** is strictly human-only and never delegated: guards, hooks, permissions, rulesets, settings and secrets;
   money; external accounts, external repositories and real user data outside the job worktree; publishing releases or packages, and deploys;
-  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; every deferral and all testing gaps outside the exception below.
+  destructive actions on unnamed targets; releasing `show-me-first`; `owner-directed` direction; deferrals and testing gaps outside the two exceptions below.
   A Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving at most one extra bounded review/repair check
   on converging work, removing work the card did not ask for, once for a job, at a Repair stop, and resolving internal
   engineering checkpoints strictly within the card's approved outcome, scope and reversibility, such as a plan, a repair,
-  a test list, a documentation alignment or a scope choice. It also includes the single testing-gaps exception below.
+  a test list, a documentation alignment or a scope choice. It also includes the two review approvals below.
 
 Any ambiguous, unclassified or unreadable question is Class A. A checkpoint's kind is a routing hint and never decides
 who answers: code checks an ask's form and never its meaning, so Chief checks each question against the approved card,
 its scope and its reversibility, and refuses what it cannot settle. The relay and the job's hook take a Chief answer
 only for an ask from a job, not the Coordinator, that every tab passes, or the whole ask is Class A and waits for the
-owner. For [Claude Code testing gaps](#claude-code-testing-gaps) use the separate menu rules below. These rules apply to all other checkpoints.
+owner. For [Claude Code review approvals](#claude-code-review-approvals) use the separate menu rules below. These rules apply to all other checkpoints.
 
 - Each tab is single-select, with 2 to 4 options.
 - Each tab's header is one of `B plan`, `B repair`, `B test list`, `B doc align` or `B scope`. Alternatively the whole ask
@@ -35,7 +35,7 @@ owner. For [Claude Code testing gaps](#claude-code-testing-gaps) use the separat
 - No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
 
 The relay and hook refuse runtime permission and plan prompts, marker and delivery options, mixed menus and every
-approval outside the exception below. The meaning-level Class-A doors, money, external
+approval outside the two exceptions below. The meaning-level Class-A doors, money, external
 accounts and repositories, publishing releases or packages, and deploys, and the owner's direction, rest on Chief's charter, which
 refuses ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
 
@@ -47,7 +47,7 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
 
 **The job's rules.** A job that asks a Class-B checkpoint, or acts on an answer marked as Chief's, follows these.
 
-- Ask a listed checkpoint, one fixed template alone or the testing-gaps question below. Put everything else in an
+- Ask a listed checkpoint, one fixed template alone or one review approval question below. Put everything else in an
   ordinary question to the owner. A Class-A question is the owner's whatever header it carries.
 - A Chief answer never authorises a Class-A action. The job takes the answer for its one checkpoint and, where the action
   needs the owner, asks the owner.
@@ -165,21 +165,40 @@ header, its options with their descriptions and the choice, and the rationale. T
 the ask and the answer it checked and takes the answer only while the same window is open and the line matches, so an
 answer after the window closes or expires, or one whose line does not match, is set aside and the ask keeps waiting.
 
-## Claude Code testing gaps
+## Claude Code review approvals
 
-In an open window Chief may accept the exact `Untested:` disclosures of a Claude Code job, including a sign-off
-card outside the guard floor. Both the saved write-up and the published body must qualify under
+During an open window Chief may approve one of the two cases below for a Claude Code job, including a sign-off
+card outside the guard floor. Leave a disclosed failure, even after a successful rerun, or a deferral mixed with
+testing gaps to the owner. A card marked `show-me-first` always waits for the owner.
+
+### Claude Code testing gaps
+
+Chief may accept the exact `Untested:` disclosures. Both the saved write-up and the published body must qualify under
 [the merge route](herdr-job.md#the-merge-route), with `Failed: none`, at least one disclosed `Untested:` line and
-`deferred=0`. A disclosed failure even after a successful rerun, a deferral or `show-me-first` keeps the decision
-with the owner. Independent review and Chief must judge whether a gap outside the guard floor hides a security
+`deferred=0`. Independent review and Chief must judge whether a gap outside the guard floor hides a security
 defect or a finding that the Finding bar requires the job to fix. If in doubt, leave the question for the owner.
 
-**Question and answer.** Use [the testing-gaps question](owner-answer.md#a-herdr-job) unchanged. The Queue must
-see a job's `AskUserQuestion` with no role, version or version error, one single-select `Testing gaps` tab and the
-exact final review line for that card. Only the question text may contain line feeds. The credential, other control
-character and checkout checks still apply. The restored options must be `Merge and accept these testing gaps` and
-`Park the card`, in that order. Chief can pick only the first. Codex, an unknown runtime and the `Owner gaps`
-retry stay with the owner.
+### Claude Code tracked deferrals
+
+Chief may approve only findings the [Repair stop](repair-stop.md) allows the owner to defer. The saved write-up
+and published body must have the same validated structured review record and disclose no failures or testing gaps.
+Each deferred entry must name a different positive `followUp` issue number, never the job's own. Duplicate records,
+repeated issues and findings tracked only in prose do not qualify. Read every linked issue and check that it
+describes its finding. The writer checks the issue's identity and board state, leaving that judgment to Chief.
+Leave any doubt to the owner.
+
+### Recording either approval
+
+**Question and answer.** Use [the approval question](owner-answer.md#a-herdr-job) unchanged. The Queue must see a
+job's `AskUserQuestion` with no role, version or version error, one single-select tab and the exact final review
+line for that card. Only the question text may contain line feeds. The credential, other control character and
+checkout checks still apply. Chief can pick only the first restored option. Other runtimes, mixed menus and the
+retry headers stay with the owner.
+
+| Header | Restored options in order | Owner-only retry |
+|---|---|---|
+| `Testing gaps` | `Merge and accept these testing gaps`, `Park the card` | `Owner gaps` |
+| `Deferral` | `Merge and defer these findings`, `Run one more pass`, `Park the card` | `Owner defer` |
 
 Chief uses **Chief's answer** above with the whole question as the answer key. Copy the final line and the whole
 question exactly from `waiting-menu`, in this order, using the job's terminal and the current window's answer.
@@ -195,23 +214,29 @@ receipt, then invokes the registered writer once outside the job. The job and Ch
 The Queue passes these arguments from the question and answer, adding `--project=<name> --clone=<path>` in the
 registered Home for an enrolled project.
 
-`node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint> --kind=testing-gaps '--shown=<whole question>' --terminal=<terminal> --ask-id=<askId> --window=<window>`
+`node scripts/owner-queue.mjs approve-deferral --card=<card> --pull=<url> --head=<head> --review=<fingerprint> --kind=<testing-gaps|deferral> '--shown=<whole question>' --terminal=<terminal> --ask-id=<askId> --window=<window>`
 
-The last three arguments travel together. A partial set or a call from the job fails.
+The kind must match the delivered question. The last three arguments travel together. A partial set or a call from the job fails.
 
 1. The writer checks the registered checkout and worktree, job branch, unique open pull request, exact head, review,
    shown lines and live marker. It compares the head directly with pinned fetched `main`, with Git lazy fetching and
    replacement objects disabled. Changes to the guard floor (including which guard paths the manifest lists),
    the threat model or the guard-loosening ledger (index or entries) block it. Tier 3 or higher settings changes need owner approval for this head
-   and policy. On enrolled projects the Home classifies the change without running product code. The writer reads
-   the status last. Unreadable evidence stops it. A covering owner or Chief approval needs no write.
+   and policy. On enrolled projects the Home classifies the change without running product code.
+   Only for tracked deferrals does the writer resolve the project's board and query GitHub live for every follow-up.
+   Each issue must match the repository and issue number and be `OPEN`. The full list of project items, including
+   archived ones, must show exactly one match for the board owner and project number, unarchived with single-select
+   `Status` set to `Backlog`. Missing, ambiguous or incomplete results block approval. The writer reads the approval
+   status last. Unreadable evidence stops it. A covering owner or Chief approval needs no write.
 2. After all slow reads, the writer briefly locks the Queue to verify registration, the open window, exact question,
    answer and unwithdrawn audit entry, the hook's take and Claude's delivery receipt. A newer or tied question for
    the same repository and card in any terminal, even one already ended, blocks it. At release the window must still
    be open and the take must be less than 20 seconds old.
 3. After unlocking, the writer sends one status request and reads the result back even if the reply was lost. It
-   never retries the write. A request in flight can land after the owner closes the window. Only the matching pull
-   request and exact head and review count under [the check contract](merge-on-evidence.md#7-push-authorisation-merging-on-evidence).
+   never retries the write. A request in flight can land after the owner closes the window. Readback must confirm
+   Chief, the kind and count, the pull request, exact head and review fingerprint. Neither approval carries across
+   a rebase. [The check contract](merge-on-evidence.md#7-push-authorisation-merging-on-evidence) requires no new
+   board read at merge. Later board moves do not revoke approval.
    The Queue records success or failure beside the question, bound to the window, ask and answer hash.
 
 **Resuming.** After recording delivery, the post-answer hook waits up to 30 seconds, reading only that settlement.

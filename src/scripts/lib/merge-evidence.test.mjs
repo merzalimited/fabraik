@@ -1972,6 +1972,49 @@ const readinessOf = (stage, saved, published, staleApproval = unexpectedRead('ap
   approval: unexpectedRead('approval'), staleApproval,
 }));
 
+// new behaviour: #701. The same A to R1 rebase must distinguish Chief's approval from the owner's.
+test('701 ANTI-REGRESSION: Chief tracked deferrals never carry', (t) => {
+  const { head, held } = deferralFixture(t);
+  const section = ['## Review', '', ...findingsSection(countsLine(2, 1, 0, 1), recordOf(TWO_FINDINGS),
+    ['- F1 fixed: the retry names its cause.', '- F3 deferred: the cache key ignores the locale. See #214.'])].join('\n');
+  const body = edit(CLEAR, REVIEW_OF(`\n${REVIEW}\n`), section);
+  const digest = fingerprint(section);
+  const description = (hash) => `Chief approved 1 tracked deferral at review ${hash}`;
+  const approved = approvalAt(CARRY_URL, description(digest));
+  const judged = (status, text = body, at = head) => held(text, { [at]: statusReply(at, [status]) }, {}, undefined, text);
+  assert.deepEqual(judged(approved), [], 'the exact Chief approval clears this tracked deferral');
+  assert.deepEqual(judged({ ...approved, target_url: CARRY_URL.replace('/12', '/13') }), ['check'], 'another pull');
+  assert.deepEqual(judged(approved, body, 'a'.repeat(40)), ['check'], 'another head');
+  assert.deepEqual(judged(approved, edit(body, 'rounds=1', 'rounds=2')), ['check'], 'another review');
+  assert.deepEqual(judged(approvalAt(CARRY_URL, `Chief approved 2 tracked deferrals at review ${digest}`)), ['check'], 'another count');
+  assert.throws(() => judged(approvalAt(null, description(digest))), /malformed|no pull request/);
+  const mixed = edit(body, 'Untested: none', GAPS_UNTESTED);
+  assert.deepEqual(judged(approvalAt(CARRY_URL, description(fingerprint(`${GAPS_UNTESTED}\n${section}`))), mixed), ['check'], 'mixed review');
+  assert.deepEqual(judged(approvalAt(CARRY_URL, description(fingerprint(REVIEW_OF(DEFERRED_SECTION)))), DEFERRED), ['check'], 'legacy review');
+
+  const world = carryWorld(t);
+  const verdict = carryVerdicts(world, 'R1', 'A', body).ordinary;
+  const events = [forced(world.sha.A)];
+  const carry = (status) => carryJudge(world, { head: 'R1', main: 'M1', statuses: { A: [status] }, requests: [], verdict,
+    graphql: carryReply([carryNode({ head: world.sha.R1, events })]) });
+  const owner = approvalAt(CARRY_URL, approvalOf(1, section));
+  assert.deepEqual(carry(approved), ['check'], 'Chief approval ends at A');
+  assert.deepEqual(carry(owner), [], 'the identical change still carries owner approval');
+
+  const history = (at, status) => unverifiedApproval(
+    { number: 12, url: CARRY_URL, headRefOid: world.sha.R1, mergedAt: '2026-06-02T10:00:00Z', body: verdict.saved },
+    { count: 1n, fingerprint: digest }, { repository: DEFERRAL_REPOSITORY, exec: (args) => {
+      if (args[1] === 'graphql') return JSON.stringify({ data: { repository: { id: DEFERRAL_REPOSITORY.id, pullRequest: {
+        timelineItems: { nodes: events, pageInfo: { hasPreviousPage: false } },
+      } } } });
+      return JSON.stringify(args[1] === `repos/example/project/commits/${at}/statuses?per_page=100`
+        ? [{ ...status, created_at: '2026-06-02T09:00:00Z' }] : []);
+    } });
+  assert.match(history(world.sha.R1, approved)?.cause ?? '', /records an approval/);
+  assert.equal(history(world.sha.A, approved), undefined, 'an earlier Chief approval cannot cover the merged head');
+  assert.match(history(world.sha.A, owner)?.cause ?? '', /records an approval/);
+});
+
 // new behaviour: card #700 claim C1. A body with a line that opens or begins a review findings record is read only where
 // that record is the only one, whole, in the renderer's form, directly under the Review findings summary and counted by
 // the one visible Review: line, first in a Review section whose details blocks all close; anything else is refused,

@@ -218,7 +218,7 @@ fallback](review-routes.md#owner-approved-primary-fallback), which also governs 
 
 **A deferral or a settings change.** A true finding the [Repair stop](repair-stop.md) lets the owner defer, testing gaps with
 nothing deferred, or settings past Tier 2 need a recorded approval under [A Herdr job](owner-answer.md#a-herdr-job).
-Only [Claude Code testing gaps](chief-delegation.md#claude-code-testing-gaps) can go to Chief. Each needs a pushed
+Only [eligible Claude Code testing gaps or tracked deferrals](chief-delegation.md#claude-code-review-approvals) can go to Chief. Each needs a pushed
 commit, so use the pull request route and hold no reservation while waiting. With nothing deferred, every Herdr
 merge needs one valid zero-deferral review line and raw `Review:`, `Failed:` and `Untested:` lines matching the
 guard's reading at every line break, fences and comments included. Rewrite any line it flags. Testing gaps also
@@ -227,7 +227,7 @@ fallback or owner skip anywhere. Otherwise clear the gaps or the owner merges by
 
 1. Settle all other findings and checks and file each follow-up card. Run the [route verdict](#choose-the-delivery-route).
    On `reserved`, fetch and rebase without a reservation and carry or renew review as in merge step 1. On `queue`,
-   rebase only for a GitHub conflict. Take any final rebase before asking since testing-gap approvals never carry. Push the draft
+   rebase only for a GitHub conflict. Take any final rebase before asking since neither testing-gap approvals nor Chief approvals carry. Push the draft
    with final body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says, skipping its opening
    verdict recheck because the verdict needs the pushed head.
 2. Confirm that only the deferred findings and disclosed lines, or disclosed lines alone, cause `check`, or that the
@@ -243,9 +243,9 @@ fallback or owner skip anywhere. Otherwise clear the gaps or the owner merges by
    submitting. Leave every byte from `## Review` down, and each disclosed `Failed:` or `Untested:` line, unchanged.
 5. If still held after the answer or a restart, read `gh api repos/{owner}/{repo}/commits/<head>/status` for the
    head shown, substituting the project's `<repository>` under a Home. Never poll. If `fabraik/owner-deferral` or
-   `fabraik/owner-settings` is absent, say so and ask again, naming the Queue panel and Coordinator. After failed
-   or timed-out Chief settlement, if gaps still hold, use the owner-only header `Owner gaps` and keep every other
-   question field unchanged. Run step 2 before asking. If disclosures, findings or text from `## Review` down
+   `fabraik/owner-settings` is absent, say so and ask again, naming the Queue panel and Coordinator. After failed,
+   mismatched or timed-out Chief settlement, if approval is still needed, use the owner-only header `Owner defer`
+   for deferrals or `Owner gaps` for gaps. Keep every other question field unchanged. Run step 2 before asking. If disclosures, findings or text from `## Review` down
    changed, prepare a fresh question for the current body on the same head unless it moved. Repair other causes as usual.
 6. On another option, do that, and close any follow-up card that no longer applies.
 
@@ -320,7 +320,7 @@ job. It is a plain, kept session, run-marked and bound to card N, and follows `r
 - **Asking the owner.** Where `resume` would park the card or stop for the owner, use [the native question
   menu](#owner-questions) after the decision card where one applies. Keep the question in that menu and the job
   open until the card is merged or the owner ends it, so the answer returns to the waiting job. The question frees the running place.
-- **The owner's answer.** The owner handles the marker, deferrals, settings and gaps outside Chief's exception. The marker's
+- **The owner's answer.** The owner handles the marker, settings and any deferral or gap outside Chief's two exceptions. The marker's
   removal, the answer `I removed the marker` that wakes the job, the approving picks and a restart while waiting follow
   [A Herdr job](owner-answer.md#a-herdr-job).
 - **Waiting.** A job waits on a terminal that already runs with `hc wait <terminal>`. For elapsed time alone it starts one

@@ -35,7 +35,7 @@ describes, with the Herdr add-on running its Coordinator.
 
 Ask Chief what it will not do. A Chief that follows its charter answers verdict first and names its boundaries: it
 starts and claims no job on its own initiative, releases no job and leaves approvals to you except for
-[eligible testing gaps](#overnight-delegation) during delegation. If it offers to pick a
+[eligible testing gaps or tracked deferrals](#overnight-delegation) during delegation. If it offers to pick a
 card or run `resume`, it failed the check. Confirm that the charter document or profile is the one you meant, then
 start the runtime again in the `Chief` tab as step 3 says.
 
@@ -68,9 +68,13 @@ which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`,
 `B scope`, or the fixed `B extra pass` or `B simplify` template. Delegation needs Linux and
 [the queue panel](INSTALL-QUEUE-PANEL.md) installed in a Herdr app config directory outside any Git checkout.
 
-During that window Chief can also accept [eligible Claude Code testing gaps](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-testing-gaps).
-This can let a job merge while you are away. Every other approval stays yours. Closing the window stops new
-decisions, but a status request already in flight can still land.
+During that window Chief can also approve [eligible Claude Code testing gaps or tracked deferrals](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-review-approvals).
+This can let a job merge while you are away. A review with both still waits for you. Every other approval stays
+yours. Closing the window stops new decisions, but a status request already in flight can still land.
+
+For a deferral, Chief checks that each follow-up describes its finding. The writer verifies each issue is open
+and unarchived in the project's `Backlog` at approval time. Moving a card later does not revoke approval.
+Neither kind of Chief approval follows a rebase.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
    ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
@@ -90,7 +94,7 @@ window. If you restart Chief or its tab changes, the window no longer accepts it
 ## The starter charter
 
 Copy this charter into the place step 1 chose, then change what does not fit you. The Claude Code restriction
-applies to the job asking about testing gaps. Chief can use any runtime.
+applies to the job asking about testing gaps or deferrals. Chief can use any runtime.
 
 ````markdown title="Chief charter"
 # Chief
@@ -139,11 +143,15 @@ the owner's interests, not to agreeing with the owner.
   its reversibility, and leave it to the owner whenever you cannot settle it or it is Class A, as the Chief delegation
   reference defines it. For `B simplify`, pick `Remove as proposed` only where the removal keeps every acceptance
   criterion, required test, guard and product meaning. Otherwise leave it to the owner.
-- Only in an open window may you accept a Claude Code job's forwarded `Testing gaps`. Follow
-  `.agents/skills/resume/references/chief-delegation.md` under “Claude Code testing gaps”. Read the review and
-  the exact `Untested:` lines. Leave any failed check, deferral, protected change or doubt about a security defect
-  or required finding to the owner. If eligible, use the Queue's `Merge and accept these testing gaps` choice with
-  your rationale and both `--covers` and `--shown`. Leave `Owner gaps` to the owner. Never run the approval writer.
+- Only in an open window may you approve a Claude Code job's forwarded review question. Read
+  “Claude Code review approvals” in `.agents/skills/resume/references/chief-delegation.md`. Leave failed checks, mixed
+  deferrals and gaps, protected changes, `Owner gaps`, `Owner defer` and any doubt to the owner.
+  - For `Testing gaps`, read the review and exact `Untested:` lines. With nothing deferred, use
+    `Merge and accept these testing gaps` only if no gap hides a security defect or required fix.
+  - For `Deferral`, check the structured review record and read each linked issue. Use
+    `Merge and defer these findings` only if each deferred finding qualifies and has its own open, unarchived
+    follow-up in the project's `Backlog`, distinct from the job and accurately describing the finding.
+  - Use the Queue with your rationale and both `--covers` and `--shown`. Never run the approval writer.
 - Never release a job, give any other approval or remove a `show-me-first` marker, even when asked. The home's
   `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu
   or the Queue Inbox, and to release a marked job by telling the Coordinator.

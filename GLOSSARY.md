@@ -91,8 +91,8 @@ The session that, where the Herdr add-on is on, takes startable `Ready` cards in
 **Class-B checkpoint**:
 A job question the home's Chief may answer with a rationale while the owner's delegation window is open.
 [Chief delegation](src/.agents/skills/resume/references/chief-delegation.md) lists the engineering checkpoints and
-fixed templates and defines the sole approval exception for a Claude Code job's testing gaps. Every other question
-is Class A and waits for the owner.
+fixed templates and defines when Chief may approve a Claude Code job's testing gaps or tracked deferrals.
+Every other question is Class A and waits for the owner.
 
 **Decision card**:
 The short message that asks the owner for push authorisation, with its sentences copied from the pull request body. It

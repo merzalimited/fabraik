@@ -35,12 +35,13 @@ export function singleSelectFieldQuery(fieldName, board = CONFIGURED_BOARD) {
 
 // Read the issue side once, with the current field value, or the board read's card fields so an
 // archived item parses like a listed card, only when requested.
-export function issueItemQuery(issueNumber, { fieldName = /** @type {string | null} */ (null), card = false, board = CONFIGURED_BOARD } = {}) {
+export function issueItemQuery(issueNumber, { fieldName = /** @type {string | null} */ (null), card = false, board = CONFIGURED_BOARD, followUp = false } = {}) {
   const value = fieldName == null ? ''
     : `value: fieldValueByName(name: "${fieldName}") { ... on ProjectV2ItemFieldSingleSelectValue { name } } `;
   const cardFields = card ? `${BOARD_CARD_FIELDS} ` : '';
+  const identity = followUp ? 'number state repository { id nameWithOwner } ' : '';
   return `{ repository(owner:"${board.owner}", name:"${board.repository}") { issue(number:${issueNumber}) ` +
-    '{ id projectItems(first:20) { totalCount nodes { id isArchived ' +
+    `{ id ${identity}projectItems(first:20${followUp ? ',includeArchived:true' : ''}) { totalCount nodes { id isArchived ` +
     'project { number owner { ... on User { login } ... on Organization { login } } } ' + value + cardFields + '} } } } }';
 }
 
@@ -100,8 +101,8 @@ export function wakeCoordinator(command = fileURLToPath(new URL('../coordinator.
 // one is given, since another owner's project can share that number. A complete nonmatching connection means absence;
 // an unreadable one, a count that disagrees with its items, or two items on the board refuses.
 // Archived items stay visible here because the board read lists unarchived cards only.
-export function lookupIssueBoardItem(number, exec, { fieldName = /** @type {string | null} */ (null), card = false, board = CONFIGURED_BOARD } = {}) {
-  const graphqlResponse = exec(['api', 'graphql', '-f', `query=${issueItemQuery(number, { fieldName, card, board })}`]);
+export function lookupIssueBoardItem(number, exec, { fieldName = /** @type {string | null} */ (null), card = false, board = CONFIGURED_BOARD, followUp = false } = {}) {
+  const graphqlResponse = exec(['api', 'graphql', '-f', `query=${issueItemQuery(number, { fieldName, card, board, followUp })}`]);
   let payload;
   try {
     payload = typeof graphqlResponse === 'string' ? JSON.parse(graphqlResponse) : graphqlResponse;
@@ -113,7 +114,7 @@ export function lookupIssueBoardItem(number, exec, { fieldName = /** @type {stri
   // repository produces this same payload for an issue that is sitting right there, and the
   // real transport throws on the accompanying `errors` array long before this line.
   const issue = payload?.data?.repository?.issue;
-  if (issue == null) {
+  if (issue == null || (followUp && payload.errors !== undefined)) {
     throw new Error('board item probe GraphQL response has no readable issue');
   }
   const { projectItems } = issue;
@@ -163,7 +164,8 @@ export function lookupIssueBoardItem(number, exec, { fieldName = /** @type {stri
       `board item probe GraphQL response has a non-boolean isArchived ${JSON.stringify(boardItem.isArchived)}`,
     );
   }
-  return { issueId: issue.id, item: boardItem ?? null };
+  return { issueId: issue.id, item: boardItem ?? null,
+    ...(followUp && { number: issue.number, state: issue.state, repository: issue.repository }) };
 }
 
 // Parse `--batch <issue#>:<Status> [...]` (or `--lane <issue#>:<Lane>`) CLI args into

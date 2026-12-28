@@ -27,7 +27,7 @@
 //   node scripts/owner-queue.mjs undo --card=<n> --action=<park|keep|drop> --record=<json> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs move --card=<n> --move=<ready|backlog|up|place> --version=<v> [--to=<k>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs show-first --card=<n> --state=<on|off> [--head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...]] [--project=<name> --clone=<path>]
-//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=testing-gaps --shown=<question text> [--terminal=<terminal> --ask-id=<id> --window=<id>]] [--project=<name> --clone=<path>]
+//   node scripts/owner-queue.mjs approve-deferral --card=<n> --head=<40 lowercase hex> --review=<64 lowercase hex> --pull=<url> [--kind=testing-gaps --shown=<question text> | --kind=<deferral|testing-gaps> --shown=<question text> --terminal=<terminal> --ask-id=<id> --window=<id>] [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs prepare-approval --card=<n> --kind=<deferral|testing-gaps|settings> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs report --sha=<40 or 64 lowercase hex> [--project=<name> --clone=<path>]
 //   node scripts/owner-queue.mjs proof --card=<n> --head=<40 lowercase hex> --identity=<40 lowercase hex>[,<40 lowercase hex>...] [--project=<name> --clone=<path>]
@@ -202,15 +202,15 @@ function readShowFirst(args) {
 }
 
 // The `approve-deferral` request, or null for any other shape: a positive card number, a head of 40 lowercase hex, a
-// review fingerprint of 64 lowercase hex and a pull request URL, with a kind of `deferral`, the default, which takes no
-// question, or `testing-gaps`, which takes the question shown and optionally all three Chief coordinates.
+// review fingerprint of 64 lowercase hex and a pull request URL. An owner supplies the question only for testing gaps.
+// Chief supplies an explicit kind, the question and all three delivery coordinates.
 // Both forms take an optional enrolled project.
 function readApproveDeferral(args) {
   const values = strictValues(args, APPROVE_DEFERRAL_OPTIONS);
   if (values === null) return null;
   const { card, head, review, pull, kind = 'deferral', shown, terminal, 'ask-id': askId, window } = values;
   if (!CARD.test(card ?? '') || !HEAD.test(head ?? '') || !DIGEST.test(review ?? '') || !PULL_URL.test(pull ?? '')) return null;
-  if (kind === 'deferral' ? shown !== undefined : kind !== 'testing-gaps' || !shown) return null;
+  if (terminal !== undefined && values.kind === undefined) return null;
   if (!validApprovalSource({ kind, shown, terminal, askId, window })) return null;
   return withEnrolled(values, { card: Number(card), terminal, askId, window, head: /** @type {string} */ (head), review: /** @type {string} */ (review), pull: /** @type {string} */ (pull), kind: /** @type {'deferral' | 'testing-gaps'} */ (kind), shown });
 }
@@ -360,7 +360,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       return 0;
     }
     if (verb === 'approve-deferral') {
-      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository, root: folder, run });
+      approveDeferral({ .../** @type {NonNullable<ReturnType<typeof readApproveDeferral>>} */ (fields), output, executor: ghExec, repositoryName: enrolled?.repository, readBoard: enrolled?.readBoard, root: folder, run });
       return 0;
     }
     if (verb === 'prepare-approval') {

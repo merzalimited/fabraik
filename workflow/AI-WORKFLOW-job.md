@@ -322,7 +322,7 @@ To adopt the supervised job watch, follow the
 
 Its jobs ignore `waitForOwner`. The owner removes `show-me-first` or asks the coordinator to remove it. He approves
 deferrals, settings changes past Tier 2 and testing gaps in the Queue panel or through the coordinator.
-Chief can accept [eligible Claude Code testing gaps](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-testing-gaps) during an open delegation window.
+Chief can approve [eligible Claude Code testing gaps or tracked deferrals](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-review-approvals) during an open delegation window.
 
 On the [pinned route](../src/.agents/skills/resume/references/herdr-job.md#the-merge-route), the job submits a squash merge
 for the exact reviewed head. When the product directs it, the job submits that head to
