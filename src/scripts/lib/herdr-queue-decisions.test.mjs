@@ -6685,6 +6685,20 @@ test("ANTI-REGRESSION: an unread worker's last known ask stays shown with no con
     assert.deepEqual(machineLines(host), [], `${why}: the machine line goes once it is read again`);
   }
 
+  /** @type {Fleet} */
+  const dropping = { workers: ['macbook'], machines: readWhole };
+  const typing = await fleetScene(dropping);
+  const [box] = nodesOf(cardShowing(typing.render(), 'Which port first?'), 'input');
+  typing.type(box, 'typed but not sent');
+  dropping.machines = [unreachedWorker('macbook')];
+  await workerChanged(typing, 'macbook');
+  assertLastKnown(typing.render(), first, 'with text typed');
+  dropping.machines = readWhole;
+  await delayPasses(typing);
+  const tree = typing.render();
+  assert.deepEqual(nodesOf(cardShowing(tree, 'Which port first?'), 'input').map((input) => input.state.text), [''], 'the box comes back empty');
+  assert.ok(![...strings(tree), ...nodesOf(tree, 'input').map((input) => input.state.text)].includes('typed but not sent'), 'and the typed text is nowhere');
+
   // With no ask ever read, only the unfinished read itself keeps the empty state away.
   const unsure = { hero: true, claims: [], unread: [], dot: MOCKUP.graphite.idle };
   const held = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
@@ -6702,6 +6716,15 @@ test("ANTI-REGRESSION: an unread worker's last known ask stays shown with no con
   cold.machines = [workerRead('macbook')];
   await delayPasses(host);
   assert.deepEqual(inboxSaid(host), { ...unsure, claims: [NOBODY], dot: MOCKUP.graphite.done }, 'a worker read whole with no ask does say so');
+  const again = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  cold.hold = again.promise;
+  const reading = host.click(refreshControl(host.render()));
+  await nextTurn();
+  assert.deepEqual(inboxSaid(host), unsure, 'a worker read whole before, while a further read of it runs');
+  again.resolve();
+  await reading;
+  await nextTurn();
+  assert.deepEqual(inboxSaid(host), { ...unsure, claims: [NOBODY], dot: MOCKUP.graphite.done }, 'which says so again once that read lands');
 
   const unlisted = await fleetScene({ workers: null });
   assert.deepEqual(inboxSaid(unlisted), unsure, 'a list of workers never read');
@@ -6782,6 +6805,25 @@ test('578 a remote answer that is refused or not confirmed says so once at the t
   await press(host, buttonOf(host.render(), here.key, 'Deny'));
   assert.equal(runsOf(host, 'answer-menu').length, 1, 'a local answer is sent');
   assert.deepEqual(answerLines(host), [], 'and takes the line away too');
+
+  /** @type {Fleet} */
+  const redo = { workers: ['macbook'], machines: [workerRead('macbook', [question])], answer: () => printed({ result: 'saved' }) };
+  const again = await fleetScene(redo);
+  await press(again, buttonOf(again.render(), remoteKey('macbook', 3), '8080'));
+  assert.ok(!strings(again.render()).includes('Which port?'), 'a saved answer takes the card out of Needs you, though the read still lists it');
+  redo.machines = [workerRead('macbook', [{ ...question, delivery: 'undelivered' }], { version: 5 })];
+  await workerChanged(again, 'macbook');
+  assert.deepEqual(controlNames(cardShowing(again.render(), 'Which port?')), portControls, 'until it is reported undelivered');
+
+  /** @type {Fleet} */
+  const pair = { workers: ['macbook'], machines: [workerRead('macbook', [question, permission])], answer: () => printed({ result: 'changed' }) };
+  const both = await fleetScene(pair);
+  await press(both, buttonOf(both.render(), remoteKey('macbook', 3), '8080'));
+  assert.deepEqual(answerLines(both), ['Card 7 on macbook: Not sent: this is no longer the question that waits.'], 'the first of two asks is refused');
+  pair.answer = () => printed({ result: 'saved' });
+  await press(both, buttonOf(both.render(), remoteKey('macbook', 4), 'Deny'));
+  cardShowing(both.render(), 'Which port?');
+  assert.deepEqual(answerLines(both), [], 'the answer to the other ask takes its line away');
 });
 
 // new behaviour (card #578, S3 test 4)
@@ -6850,4 +6892,37 @@ test('578 the waiter starts again after an unchanged end without reading asks, a
   await alone.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
   await alone.task(() => alone.render());
   assert.deepEqual([alone.waits, alone.oneShots, commandsRun(alone)], [[], [], ['menus', 'menus']], 'with no worker nothing waits, retries or reads a machine');
+
+  const stray = await fleetScene({ workers: ['macbook'], machines: [workerRead('macbook')] });
+  await stray.endWait(printed({ changed: ['laptop'] }));
+  assert.deepEqual([workersNamed(stray).length, stray.waits.length, delays(stray)], [1, 1, [RETRY_MS]], 'a wait that names only unknown machines counts as failed');
+  await delayPasses(stray);
+  assert.deepEqual([workersNamed(stray).length, stray.waits.length, delays(stray)], [1, 2, []], 'so it starts again after the delay');
+
+  /** @type {Fleet} */
+  const two = { workers: ['macbook', 'studio'], machines: [workerRead('macbook'), workerRead('studio')] };
+  const reader = await fleetScene(two);
+  await reader.task(() => reader.render());
+  const reads = () => workersNamed(reader).slice(1);
+  reader.machineList = [...reader.machineList, { name: 'macbook', layout: 'ready' }];
+  await reader.task(() => reader.render());
+  assert.deepEqual(reads(), [[]], 'a change in the machines reads every worker');
+  await reader.task(() => reader.render());
+  assert.deepEqual(reads(), [[]], 'once');
+  await press(reader, refreshControl(reader.render()));
+  assert.deepEqual(reads(), [[], []], 'Refresh reads every worker once');
+
+  const held = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  two.hold = held.promise;
+  const presses = [reader.click(refreshControl(reader.render()))];
+  await nextTurn();
+  two.machines = [workerRead('macbook', [remoteAsk(3, '7', portQuestion('Which port?'))]), workerRead('studio')];
+  presses.push(reader.click(refreshControl(reader.render())));
+  await nextTurn();
+  assert.equal(reads().length, 3, 'no second read starts while one runs');
+  held.resolve();
+  await Promise.all(presses);
+  await nextTurn();
+  assert.deepEqual(reads(), [[], [], [], []], 'the request made during it runs once it lands');
+  cardShowing(reader.render(), 'Which port?');
 });
