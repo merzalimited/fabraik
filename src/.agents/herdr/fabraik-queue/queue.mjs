@@ -8,7 +8,9 @@
 //                                                rebuild the cache from each repository's collector
 //   node queue.mjs menus [<terminals>] --home <dir>
 //                                                print the waiting menus as JSON `{ items, problems }` and, as `stopped`
-//                                                `{ items, problems }`, the stopped or parked jobs, writing nothing
+//                                                `{ items, problems }`, the stopped or parked jobs, writing nothing;
+//                                                `workers` names the lead file's worker machines, null where that file
+//                                                cannot be read, and is absent where it names none
 //   node queue.mjs clear-digest --home <dir>     mark each repository's newest merge as read and drop the digest
 //   node queue.mjs act <key> <action> <version> [<reply>|<proposal>] --home <dir>
 //                                                hand a panel answer on the cached item `key` to its repository
@@ -53,6 +55,16 @@
 //                                                were not all read
 //   node queue.mjs worker-answer <terminal> <askId> <digest> <generation> --answer <json>
 //                                                write another computer's Inbox answer into the exact ask it showed and print
+//                                                `{ result }`, one word; a refusal is a result and exits 0
+//   node queue.mjs remote-wait <seen> --home <dir>
+//                                                wait at most 540 seconds until a worker machine's asks may have changed and
+//                                                print `{ changed }`, the machines to read again; `<seen>` is a JSON object
+//                                                of the doorbell version last read from each machine
+//   node queue.mjs remote-menus [<machine>...] --home <dir>
+//                                                print the asks on the named worker machines, or on all, as `{ machines }`,
+//                                                each saying whether it was reached and what on it is unread
+//   node queue.mjs remote-answer <machine> <machineId> <terminal> <askId> <digest> <generation> --answer <json> --home <dir>
+//                                                relay an Inbox answer to the exact ask of that worker machine and print
 //                                                `{ result }`, one word; a refusal is a result and exits 0
 //
 // The two `worker-` commands take no `--home`: they read `HERDR_APP_HOME` or `~/.config/herdr-app`, as the job's hook does.
@@ -257,7 +269,8 @@ import {
   utimesSync, writeFileSync, writeSync, readSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, normalize, posix, resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 
@@ -302,7 +315,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir> | worker-menus <terminal>... | worker-answer <terminal> <askId> <digest> <generation> --answer <json>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir> | worker-menus <terminal>... | worker-answer <terminal> <askId> <digest> <generation> --answer <json> | remote-wait <seen> --home <dir> | remote-menus [<machine>...] --home <dir> | remote-answer <machine> <machineId> <terminal> <askId> <digest> <generation> --answer <json> --home <dir>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -3410,6 +3423,22 @@ const holdsCredential = (value) => (isString(value) ? redact(value) !== value
 // What an ask or its menu item shows of the tool call it stands for.
 const workerContent = (ask) => ({ kind: ask.kind, toolName: ask.toolName, ...menuContent(ask) });
 
+// `item` with only the fields that cross to another computer.
+const relayedItem = (item) => ({ terminal: item.terminal, askId: item.askId, card: item.card, askedAt: item.askedAt, ...workerContent(item),
+  answerable: item.answerable, delivery: item.delivery, handledAt: item.handledAt, digest: item.digest, generation: item.generation });
+
+// Why `answer`, an answer record as JSON for the ask `askId`, is refused before any ask is looked for, or undefined: `caller`
+// from a Herdr terminal or a coordinated job or by another answerer than the panel, `invalid` where it is oversized, malformed,
+// for another ask or looks like it holds a credential.
+function answerRefusal({ env, answer, askId }) {
+  if (env.HC_TERMINAL_ID !== undefined || env.FABRAIK_COORDINATED_JOB === '1') return 'caller';
+  if (Buffer.byteLength(answer) > MENU_ANSWER_MAX) return 'invalid';
+  const sent = jsonObject(answer);
+  if (sent === undefined) return 'invalid';
+  if (sent.by !== 'panel') return 'caller';
+  return sent.askId !== askId || holdsCredential(sent) ? 'invalid' : undefined;
+}
+
 /**
  * The asks of the job `terminals` that another computer's Inbox can draw, each with its file's digest and its terminal's
  * generation, and as `unread` the terminals that are not live or could not be read whole. An ask answered only in its tab is
@@ -3435,9 +3464,7 @@ export function workerMenus({ home, terminals, readTerminal = hcTerminal }) {
     }
     if (menus.problems.length > 0) unread.add(terminal);
     for (const item of menus.items.filter((entry) => !answeredInTab(entry))) {
-      const { askId, card, askedAt, answerable, delivery, handledAt } = item;
-      const shown = { terminal, askId, card, askedAt, ...workerContent(item), answerable, delivery, handledAt,
-        digest: digests.get(askId), generation: workerGeneration(record) };
+      const shown = relayedItem({ ...item, digest: digests.get(item.askId), generation: workerGeneration(record) });
       if (holdsCredential(shown)) unread.add(terminal);
       else items.push(shown);
     }
@@ -3453,17 +3480,8 @@ export function workerMenus({ home, terminals, readTerminal = hcTerminal }) {
  * The caller checks stop a job that runs the documented command; they do not prove that the owner answered.
  */
 export function workerAnswer({ home, terminal, askId, digest, generation, answer, env = process.env, readTerminal = hcTerminal }) {
-  if (env.HC_TERMINAL_ID !== undefined || env.FABRAIK_COORDINATED_JOB === '1') return 'caller';
-  if (Buffer.byteLength(answer) > MENU_ANSWER_MAX) return 'invalid';
-  let sent;
-  try {
-    sent = JSON.parse(answer);
-  } catch {
-    return 'invalid';
-  }
-  if (!isObject(sent)) return 'invalid';
-  if (sent.by !== 'panel') return 'caller';
-  if (sent.askId !== askId || holdsCredential(sent)) return 'invalid';
+  const refusal = answerRefusal({ env, answer, askId });
+  if (refusal !== undefined) return refusal;
 
   const record = workerTerminal(terminal, readTerminal);
   if (record === undefined) return 'elsewhere';
@@ -3495,6 +3513,350 @@ export function workerAnswer({ home, terminal, askId, digest, generation, answer
   } catch {
     return answered() ? 'answered' : 'invalid';
   }
+}
+
+// --- The relay to a worker's asks, for the Inbox of this computer ---
+//
+// `remoteWait`, `remoteMenus` and `remoteAnswer` reach the worker machines of this computer's lead file through Herdr's
+// command alone, as argument lists and never a shell. Everything a worker sends is untrusted: only the fields `readWorkerItems`
+// checks and the words of WORKER_WORDS are taken from it, and no error repeats what a worker or Herdr printed.
+
+// The document a worker's job rings, as `ringInbox` in owner-menu.mjs sets it. Only the version Herdr gives it is read.
+const DOORBELL = 'fabraik.inbox';
+const REMOTE_WAIT_MS = 540_000;
+const WORKER_COMMAND_SECONDS = 20;
+// Longer than a worker command may take, so the worker's own timeout is told first.
+const HERDR_RUN_MS = 30_000;
+const WORKER_REPLY_MAX = 1024 * 1024;
+const WORKER_ITEMS_MAX = 50;
+// Mirrors PREPARATION_ENV in scripts/lib/coordinator.mjs; queue.mjs is standalone. It keeps inherited Node settings from acting.
+const WORKER_ENV = ['NODE_NO_WARNINGS=1', 'NODE_OPTIONS=', 'NODE_PATH=', 'NODE_COMPILE_CACHE=', 'NODE_V8_COVERAGE=', 'NODE_REDIRECT_WARNINGS='];
+// Every word `workerAnswer` gives.
+const WORKER_WORDS = ['saved', 'changed', 'answered', 'elsewhere', 'invalid', 'caller'];
+// Mirrors MACHINE in scripts/lib/settings-state.mjs.
+const MACHINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const WORKFLOW_ROOT = 'FABRAIK_WORKFLOW_ROOT=';
+
+const isJobTerminal = (value) => isTerminalName(value) && !value.startsWith('-');
+const isDocumentVersion = (value) => Number.isSafeInteger(value) && value >= 0;
+
+// The worker machines of this computer's lead file, each with its Home path or undefined where it sets none; empty where there
+// is no file. Mirrors settings-state.mjs: `readLeadFile` and the rules of `fleetOf`, but for its check of project names against
+// the Home's list. No error repeats what the file holds.
+/** @returns {Map<string, string | undefined>} */
+function readLeadWorkers() {
+  const path = join(notificationConfigHome(), 'fabraik', 'lead.json');
+  const refuse = (why) => new Error(`the lead file ${path} ${why}`);
+  let text;
+  try {
+    lstatSync(path);
+    if (statSync(path, { throwIfNoEntry: false })?.isFile()) text = readFileSync(path, 'utf8');
+  } catch (error) {
+    const { code } = /** @type {NodeJS.ErrnoException} */ (error);
+    if (code === 'ENOENT') return new Map();
+    throw refuse(`cannot be read (${code})`);
+  }
+  if (text === undefined) throw refuse('is not a regular file');
+  const lead = jsonObject(text);
+  if (lead === undefined) throw refuse('holds no JSON object');
+  const { workers = {}, placement = {} } = lead;
+  if (!isObject(workers) || !isObject(placement)) throw refuse('must set workers and placement to JSON objects');
+  const homes = new Map();
+  for (const [name, worker] of Object.entries(workers)) {
+    if (!MACHINE.test(name) || name === 'local') throw refuse('names a worker that is not another machine');
+    if (!isObject(worker)) throw refuse('must set each worker to a JSON object');
+    const { cap = 'off', home } = worker;
+    if (cap !== 'off' && !isCount(cap)) throw refuse('must set the cap of a worker to a whole number from 1, or "off"');
+    if (home !== undefined && !(isString(home) && posix.isAbsolute(home) && posix.normalize(home) === home && !home.endsWith('/') && !/\p{Cc}/u.test(home))) {
+      throw refuse('must set the home of a worker to a normalized absolute path below /');
+    }
+    homes.set(name, home);
+  }
+  if (!Object.values(placement).every((machine) => machine === 'local' || homes.has(machine))) {
+    throw refuse('places a project on a machine that is neither local nor one of its workers');
+  }
+  return homes;
+}
+
+// Runs Herdr's command with `args` and resolves to the finished run, whatever its exit code; rejects where it could not start
+// or was stopped. `started` takes the child, whose input is closed at once unless it says otherwise; a `timeout` of 0 is none.
+/**
+ * @param {string[]} args
+ * @param {{ timeout?: number, signal?: AbortSignal, started?: (child: import('node:child_process').ChildProcess) => void }} [options]
+ * @returns {Promise<{ code: number, stdout: string, stderr: string }>}
+ */
+function runHerdr(args, { timeout = HERDR_RUN_MS, signal, started = (child) => child.stdin?.end() } = {}) {
+  return new Promise((settle, reject) => {
+    const child = execFile('hc', args, {
+      encoding: 'utf8', timeout, maxBuffer: COLLECTOR_MAX_BUFFER, signal, killSignal: 'SIGKILL', windowsHide: true,
+    }, (error, stdout, stderr) => {
+      const code = error === null ? 0 : error.code;
+      if (typeof code === 'number') settle({ code, stdout, stderr });
+      else reject(new Error(/** @type {unknown} */ (code) === 'ENOENT' ? "Herdr's hc command is not on the PATH" : "Herdr's hc command did not finish"));
+    });
+    // A command that ends before it reads its input fails its own run.
+    child.stdin?.on('error', () => {});
+    started(child);
+  });
+}
+
+// One held connection to Herdr: `send` writes a JSON-RPC request, `messages` yields each line it sends and ends with it, and
+// `close` ends it, killing its child.
+function holdHerdr() {
+  const ended = new AbortController();
+  /** @type {any} any because runHerdr hands the child over before it returns, which the type check cannot see */
+  let child;
+  const run = runHerdr(['connect'], { timeout: 0, signal: ended.signal, started: (made) => { child = made; } });
+  const reader = createInterface({ input: child.stdout });
+  // Taken at once, because a line that comes before the first read would otherwise be lost.
+  const lines = reader[Symbol.asyncIterator]();
+  // A child that never started gives its output no end.
+  const finish = () => reader.close();
+  run.then(finish, finish);
+  async function* parsed() {
+    for await (const line of lines) {
+      let message;
+      try {
+        message = JSON.parse(line);
+      } catch {
+        throw new Error('Herdr sent a line that is not JSON');
+      }
+      yield message;
+    }
+  }
+  return {
+    send: (request) => { child.stdin.write(`${JSON.stringify(request)}\n`); },
+    messages: parsed(),
+    close: () => ended.abort(),
+  };
+}
+
+const versionRequest = (id, machine) => ({ jsonrpc: '2.0', id, method: 'doc.get', params: { name: DOORBELL, on: machine } });
+
+/**
+ * Waits on one connection until a worker's asks may have changed and resolves to `{ changed }`, the workers to read again. It
+ * subscribes before it compares, so no ring between the two is lost. It ends with the workers whose doorbell version differs
+ * from the one in `seen` or cannot be read, else with the worker of the first ring, every worker where Herdr missed events, and
+ * none after 540 seconds. A version still not given by then counts as one that cannot be read. It rejects where its
+ * connection ends first.
+ */
+export async function remoteWait({ seen, readWorkers = readLeadWorkers, connect = holdHerdr, timeout = (ms) => AbortSignal.timeout(ms) }) {
+  const workers = readWorkers();
+  const unread = new Map(Object.keys(seen).filter((name) => workers.has(name)).map((name, index) => [index + 2, name]));
+  const changed = [];
+  const limit = timeout(REMOTE_WAIT_MS);
+  const line = connect();
+  limit.addEventListener('abort', line.close, { once: true });
+  try {
+    line.send({ jsonrpc: '2.0', id: 1, method: 'events.subscribe', params: { docs: [DOORBELL] } });
+    for await (const message of line.messages) {
+      const { id, method, params, result } = message ?? {};
+      if (id === 1) {
+        if (!isObject(result)) throw new Error("Herdr refused to watch the workers' doorbells");
+        for (const [request, name] of unread) line.send(versionRequest(request, name));
+      } else if (unread.has(id)) {
+        const name = String(unread.get(id));
+        unread.delete(id);
+        if (result?.version !== seen[name]) changed.push(name);
+        if (unread.size === 0 && changed.length > 0) return { changed };
+      } else if (method === 'missed') {
+        return { changed: [...workers.keys()] };
+      } else if (method === 'event' && params?.type === 'doc' && params.data?.name === DOORBELL && workers.has(params.machine)) {
+        return { changed: [params.machine] };
+      }
+    }
+  } finally {
+    line.close();
+  }
+  if (!limit.aborted) throw new Error('the connection to Herdr ended');
+  return { changed: [...changed, ...unread.values()] };
+}
+
+// The rows of Herdr's machine list; throws where it cannot be read.
+async function machineRows(hc) {
+  const run = await hc(['machine', 'ls', '--json']);
+  const rows = run.code === 0 ? jsonObject(run.stdout)?.machines : undefined;
+  if (!Array.isArray(rows)) throw new Error("Herdr's machine list could not be read");
+  return rows;
+}
+
+// The permanent id of the one machine named `name` where it is connected, else undefined.
+function connectedId(rows, name) {
+  const [row, ...others] = rows.filter((each) => each?.name === name);
+  return others.length === 0 && row?.state === 'connected' && isNonBlankString(row.id) ? row.id : undefined;
+}
+
+// The version of `machine`'s doorbell, or undefined where it cannot be read.
+async function doorbellVersion(connect, machine) {
+  const line = connect();
+  AbortSignal.timeout(HERDR_RUN_MS).addEventListener('abort', line.close, { once: true });
+  try {
+    line.send(versionRequest(1, machine));
+    for await (const message of line.messages) {
+      if (message?.id === 1) return isDocumentVersion(message.result?.version) ? message.result.version : undefined;
+    }
+  } catch {
+    // A line that is no message leaves the version unread, as an ended connection does.
+  } finally {
+    line.close();
+  }
+  return undefined;
+}
+
+// Runs `command` on `machine`: the finished run, or undefined where it could not start or was stopped.
+async function runOnWorker(hc, machine, command) {
+  try {
+    return await hc(['exec', '--on', machine, '--json', '--timeout', String(WORKER_COMMAND_SECONDS), ...WORKER_ENV.flatMap((word) => ['--env', word]), '--', ...command]);
+  } catch {
+    return undefined;
+  }
+}
+
+// The JSON object a command printed on a worker, from its `runOnWorker`, or undefined where the reply is not proved whole. The
+// checks mirror `workerOutput` in scripts/lib/coordinator.mjs, because queue.mjs runs outside any repository: encoding the
+// decoded bytes and text again proves that decoding dropped or replaced nothing.
+function workerReply(run) {
+  const reply = run?.code === 0 ? jsonObject(run.stdout) : undefined;
+  if (reply?.timed_out !== false || reply.signal !== null || reply.code !== 0 || reply.truncated !== false) return undefined;
+  const bytes = Buffer.from(String(reply.stdout), 'base64');
+  const text = bytes.toString('utf8');
+  if (bytes.toString('base64') !== reply.stdout || !Buffer.from(text, 'utf8').equals(bytes) || bytes.length > WORKER_REPLY_MAX) return undefined;
+  return jsonObject(text);
+}
+
+// The terminals of a worker's own jobs from its job list's run, those of its own machines left out, or undefined where the
+// list cannot be read.
+function workerJobs(run) {
+  const listed = workerReply(run)?.terminals;
+  if (!listOf(listed, (entry) => isString(entry?.address))) return undefined;
+  const own = listed.map(({ address }) => address).filter((address) => !address.includes('/'));
+  return own.every(isJobTerminal) ? own : undefined;
+}
+
+// Herdr's record of the live `terminal` on `machine`: null where it has ended, undefined where it cannot be read.
+async function remoteRecord(hc, machine, terminal) {
+  let run;
+  try {
+    run = await hc(['get', `${machine}/${terminal}`, '--json']);
+  } catch {
+    return undefined;
+  }
+  if (run.code !== 0) return jsonObject(run.stderr)?.error?.kind === 'not_found' ? null : undefined;
+  const record = jsonObject(run.stdout);
+  if (!isString(record?.state)) return undefined;
+  return record.state === 'live' ? record : null;
+}
+
+// The queue script of the workflow copy the live job `record` was launched from, or undefined unless its launch arguments name
+// exactly the copy that `home`, the worker's Home path, holds of the commit in its label. Preparation verified that copy, so
+// nothing else is ever run.
+function pinnedQueue(record, home) {
+  const { labels, argv } = record;
+  const commit = labels?.['fabraik.workflow'];
+  if (!isWorkerJob(record) || !isString(commit) || !COMMIT_OPERAND.test(commit) || !Array.isArray(argv) || argv[0] !== '/usr/bin/env') return undefined;
+  const program = argv.findIndex((word, index) => index > 0 && !(isString(word) && /^[A-Za-z_]\w*=/.test(word)));
+  const named = argv.slice(1, Math.max(program, 1)).filter((word) => word.startsWith(WORKFLOW_ROOT));
+  const root = `${home}/.git/fabraik-workflow/${commit}`;
+  return named.length === 1 && named[0] === WORKFLOW_ROOT + root ? `${root}/.agents/herdr/fabraik-queue/queue.mjs` : undefined;
+}
+
+// Whether an item of each kind holds what the Inbox draws of it.
+const RELAYED_CONTENT = {
+  question: ({ questions }) => menuQuestions(questions)
+    && questions.every((q) => q.options.every(({ description }) => description === undefined || isString(description))),
+  permission: ({ input, whole }) => isNonBlankString(input) && typeof whole === 'boolean',
+  plan: ({ plan }) => isString(plan),
+};
+
+// Whether `item` is one `workerMenus` could give for a terminal of `generations`.
+const isRelayedItem = (item, generations) => isObject(item) && generations.has(item.terminal) && generations.get(item.terminal) === item.generation
+  && isString(item.askId) && MENU_ASK_ID.test(item.askId) && isString(item.digest) && SHA256_HEX.test(item.digest) && isCardNumber(item.card)
+  && isString(item.kind) && Object.hasOwn(RELAYED_CONTENT, item.kind) && RELAYED_CONTENT[item.kind](item) && isNonBlankString(item.toolName)
+  && Number.isFinite(item.askedAt) && typeof item.answerable === 'boolean'
+  && (item.delivery === undefined || ['sent', 'delivered', 'undelivered'].includes(item.delivery))
+  && (item.handledAt === undefined || Number.isFinite(item.handledAt)) && !answeredInTab(item);
+
+// A checked question with only the fields the Inbox draws.
+const drawnQuestion = ({ question, header, multiSelect, options }) => ({ question, header, multiSelect,
+  options: options.map(({ label, description }) => ({ label, description })) });
+
+/**
+ * The items and unread terminals of one `worker-menus` `run`, asked for the terminals of `generations`, a map from each to the
+ * generation read here. A reply that is not whole, over a limit or malformed anywhere gives no item and leaves every terminal
+ * unread; an item that looks like it holds a credential is dropped and leaves its own terminal unread.
+ */
+export function readWorkerItems({ run, generations }) {
+  const { items, unread } = workerReply(run) ?? {};
+  if (!listOf(items, (item) => isRelayedItem(item, generations)) || items.length > WORKER_ITEMS_MAX
+    || !listOf(unread, (terminal) => generations.has(terminal))) return { items: [], unread: [...generations.keys()] };
+  const shown = items.map((item) => relayedItem(item.kind === 'question' ? { ...item, questions: item.questions.map(drawnQuestion) } : item));
+  const withheld = shown.filter((item) => holdsCredential(item));
+  return { items: shown.filter((item) => !withheld.includes(item)), unread: [...new Set([...unread, ...withheld.map(({ terminal }) => terminal)])] };
+}
+
+// One worker's part of `remoteMenus`; `id` is undefined where it is not connected and `home` where the lead file sets none.
+async function readWorker({ name, id, home, hc, connect }) {
+  const unreached = { name, id: null, version: null, reached: false, unread: 'all', items: [] };
+  if (id === undefined) return unreached;
+  // Read before the asks, so an ask that comes during the read changes it again.
+  const version = await doorbellVersion(connect, name);
+  if (version === undefined) return unreached;
+  const terminals = workerJobs(await runOnWorker(hc, name, ['hc', 'ls', '--label', 'fabraik.role=job', '--json']));
+  if (terminals === undefined) return unreached;
+  const reached = { name, id, version, reached: true };
+  if (home === undefined) return { ...reached, unread: 'all', items: [] };
+
+  const records = await Promise.all(terminals.map((terminal) => remoteRecord(hc, name, terminal)));
+  const unread = [];
+  /** @type {Map<string, Map<string, string>>} */
+  const copies = new Map();
+  for (const [index, terminal] of terminals.entries()) {
+    const record = records[index];
+    if (record === null) continue;
+    const queue = record && pinnedQueue(record, home);
+    const generation = record && workerGeneration(record);
+    if (queue === undefined || !WORKER_GENERATION.test(generation)) {
+      unread.push(terminal);
+      continue;
+    }
+    copies.set(queue, (copies.get(queue) ?? new Map()).set(terminal, generation));
+  }
+  const replies = await Promise.all([...copies].map(async ([queue, generations]) => readWorkerItems({
+    run: await runOnWorker(hc, name, ['node', queue, 'worker-menus', ...generations.keys()]), generations })));
+  return { ...reached, unread: [...unread, ...replies.flatMap((reply) => reply.unread)], items: replies.flatMap((reply) => reply.items) };
+}
+
+/**
+ * The asks on the workers `names`, or on every worker where it is empty, as `{ machines }`: for each its name, permanent id,
+ * doorbell version, whether it was `reached`, its `items`, and as `unread` the terminals whose asks were not all read, or 'all'.
+ * It rejects where Herdr's machine list cannot be read.
+ */
+export async function remoteMenus({ names, readWorkers = readLeadWorkers, hc = runHerdr, connect = holdHerdr }) {
+  const workers = readWorkers();
+  const rows = await machineRows(hc);
+  const read = [...workers].filter(([name]) => names.length === 0 || names.includes(name));
+  return { machines: await Promise.all(read.map(([name, home]) => readWorker({ name, id: connectedId(rows, name), home, hc, connect }))) };
+}
+
+/**
+ * Relays `answer`, the answer record as JSON, to `workerAnswer` on `machine` in the workflow copy its job was launched from, and
+ * resolves to that function's word, or to one of its own: `machine` where the machine of that name is not connected or has
+ * another id than the one shown, and `unconfirmed` where no trustworthy reply came, so the answer may or may not be saved.
+ * It rejects where the lead file or Herdr's machine list cannot be read, before anything is sent.
+ */
+export async function remoteAnswer({ machine, machineId, terminal, askId, digest, generation, answer, env = process.env,
+  readWorkers = readLeadWorkers, hc = runHerdr }) {
+  const refusal = answerRefusal({ env, answer, askId });
+  if (refusal !== undefined) return refusal;
+  const home = readWorkers().get(machine);
+  if (connectedId(await machineRows(hc), machine) !== machineId) return 'machine';
+  const record = await remoteRecord(hc, machine, terminal);
+  if (record === undefined) return 'elsewhere';
+  if (record === null || workerGeneration(record) !== generation) return 'changed';
+  const queue = home && pinnedQueue(record, home);
+  if (queue === undefined) return 'elsewhere';
+  const reply = workerReply(await runOnWorker(hc, machine, ['node', queue, 'worker-answer', terminal, askId, digest, generation, '--answer', answer]));
+  return WORKER_WORDS.includes(reply?.result) ? reply.result : 'unconfirmed';
 }
 
 const DELEGATION_RECORD_MAX = MENU_ASK_MAX;
@@ -4234,7 +4596,15 @@ const COMMANDS = {
   refresh: ({ home, operands: [terminals] }) => refresh({ home, terminals }),
   menus: ({ home, operands: [terminals] }) => {
     const menus = readMenus(home, terminals);
-    return JSON.stringify({ ...menus, stopped: stoppedJobs(terminals, menus.items) });
+    let workers;
+    try {
+      const names = [...readLeadWorkers().keys()];
+      if (names.length > 0) workers = names;
+    } catch (error) {
+      workers = null;
+      menus.problems.push(`Worker machines: ${/** @type {Error} */ (error).message}, so their questions are not shown`);
+    }
+    return JSON.stringify({ ...menus, stopped: stoppedJobs(terminals, menus.items), workers });
   },
   'clear-digest': ({ home }) => clearDigest({ home }),
   act: ({ home, operands: [key, action, version, reply] }) => act({ home, key, action, version, reply }),
@@ -4260,6 +4630,10 @@ const COMMANDS = {
   'worker-menus': ({ home, operands: terminals }) => JSON.stringify(workerMenus({ home, terminals })),
   'worker-answer': ({ home, operands: [terminal, askId, digest, generation, , answer] }) => JSON.stringify({
     result: workerAnswer({ home, terminal, askId, digest, generation, answer }) }),
+  'remote-wait': async ({ operands: [seen] }) => JSON.stringify(await remoteWait({ seen: jsonObject(seen) })),
+  'remote-menus': async ({ operands: names }) => JSON.stringify(await remoteMenus({ names })),
+  'remote-answer': async ({ operands: [machine, machineId, terminal, askId, digest, generation, , answer] }) => JSON.stringify({
+    result: await remoteAnswer({ machine, machineId, terminal, askId, digest, generation, answer }) }),
 };
 // The commands that take no `--home`.
 const WORKER_COMMANDS = ['worker-menus', 'worker-answer'];
@@ -4298,7 +4672,9 @@ function isReleaseOperands([terminals, head, identity, terminal, askId, ...extra
 // repository and one commit of 40 lowercase hex; `settings-pulls` the repository and any whole numbers from 1. A project
 // operand is `<key>=<value>` with one of the values `PROJECT_VALUES` lists for its key, any other being refused. `worker-menus`
 // takes one or more terminal names; `worker-answer` a terminal name, a 32-hex ask id, a digest of 64 lowercase hex, a
-// `<pid>:<created_ms>` generation and `--answer` with the answer record as JSON.
+// `<pid>:<created_ms>` generation and `--answer` with the answer record as JSON; `remote-wait` a JSON object of machine names to
+// whole numbers from 0; `remote-menus` any machine names; `remote-answer` a machine name, that machine's id and what
+// `worker-answer` takes.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -4338,10 +4714,15 @@ const OPERANDS = {
   'settings-undo': ([repository, commit, ...extra]) => isValue(repository) && COMMIT_OPERAND.test(commit ?? '') && extra.length === 0,
   'settings-pulls': ([repository, ...numbers]) => isValue(repository)
     && numbers.every((number) => POSITIVE_WHOLE.test(number) && Number.isSafeInteger(Number(number))),
-  'worker-menus': (terminals) => terminals.length > 0 && terminals.every((terminal) => MENU_TERMINAL.test(terminal) && !terminal.startsWith('-')),
-  'worker-answer': ([terminal, askId, digest, generation, flag, answer, ...extra]) => MENU_TERMINAL.test(terminal ?? '')
-    && !terminal.startsWith('-') && MENU_ASK_ID.test(askId ?? '') && SHA256_HEX.test(digest ?? '')
+  'worker-menus': (terminals) => terminals.length > 0 && terminals.every(isJobTerminal),
+  'worker-answer': ([terminal, askId, digest, generation, flag, answer, ...extra]) => isJobTerminal(terminal)
+    && MENU_ASK_ID.test(askId ?? '') && SHA256_HEX.test(digest ?? '')
     && WORKER_GENERATION.test(generation ?? '') && flag === '--answer' && isString(answer) && extra.length === 0,
+  'remote-wait': ([seen, ...extra]) => extra.length === 0
+    && Object.entries(jsonObject(seen) ?? { '': null }).every(([name, version]) => MACHINE.test(name) && isDocumentVersion(version)),
+  'remote-menus': (names) => names.every((name) => MACHINE.test(name)),
+  'remote-answer': ([machine, machineId, terminal, askId, digest, generation, flag, answer, ...extra]) => MACHINE.test(machine ?? '')
+    && isValue(machineId) && OPERANDS['worker-answer']([terminal, askId, digest, generation, flag, answer, ...extra]),
 };
 
 /** @param {string[]} [argv] @param {{ settingsDeadlineMs?: number }} [options] */
