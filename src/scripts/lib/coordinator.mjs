@@ -9,7 +9,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -28,7 +28,7 @@ import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from
 import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
-import { aclGrantsOthers, changeableAncestor, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, changeableAncestor, checkLeadFile, leadStateFolder, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, defaultRunner, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
@@ -4900,6 +4900,76 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
   throw new Error(`herdr-app ls did not show ${address} in ${tabName}`);
 }
 
+// The launch journal of card `card` of repository `repositoryId`: the key names no worker, so a changed placement still meets it.
+const launchJournalPath = (stateFolder, repositoryId, card) => join(stateFolder, `launch-${createHash('sha256').update(repositoryId).digest('hex')}-${card}.json`);
+
+// The launch journal at `path`: undefined where there is none, and { unreadable: true } where it is not a private, whole
+// version 1 journal.
+function readLaunchJournal(path) {
+  try {
+    const journal = readManagedRecordSnapshot(path).value;
+    if (journal?.version === 1 && ['project', 'worker', 'workerHome', 'name'].every((field) => nonempty(journal[field]))
+      && isRecord(journal.labels) && Array.isArray(journal.argv) && journal.argv.every((word) => typeof word === 'string')
+      && journal.startedAt !== undefined) return journal;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
+  }
+  return { unreadable: true };
+}
+
+// The line that refuses card `card` because `journal`, at `path`, holds it; `found` says why a readable one still does.
+const journalHeld = (card, journal, path, found) => `Card ${card} not started: an earlier launch ${journal.unreadable ? 'is unresolved: its journal cannot be read' : `on worker ${journal.worker} is unresolved: ${found}`}. Nothing was started. The journal is ${path}.`;
+
+// Settles the launch journal of card `card` of the home's project `project` before anything else of its start: undefined where
+// none stands, else the start's exit code. Only the read under the cap lock decides, because another start may have been
+// launching at the first one. A journal that still stands holds the card.
+/** @param {{ path: string, card: number, project: string, fleet?: () => import('./settings-state.mjs').Fleet, capLock: <T>(work: () => Promise<T>) => Promise<T>, print: (line: string) => void }} options */
+async function settleLaunchJournal({ path, card, project, fleet, capLock, print }) {
+  if (!readLaunchJournal(path)) return undefined;
+  return await capLock(async () => {
+    const journal = readLaunchJournal(path);
+    if (!journal) {
+      print(`Card ${card} not started: the earlier launch was settled while the start waited; start the card again.`);
+      return 1;
+    }
+    let found = 'this version does not check the worker yet';
+    if (!journal.unreadable) {
+      try {
+        const lead = fleet?.();
+        if (lead?.placement.get(project) !== journal.worker || lead?.homes.get(journal.worker) !== journal.workerHome) found = 'the project is no longer placed there';
+      } catch {
+        // An unreadable lead file proves no change of placement, so the line claims none.
+      }
+    }
+    print(journalHeld(card, journal, path, found));
+    return 1;
+  });
+}
+
+// The job records, live and finished, that any machine holds of card `card` of repository `repositoryId`, each
+// `{ address, live }`, or undefined where the list fails or is incomplete. `hc` must be limited to WORKER_READ_MS: Herdr drops a
+// machine that takes over 3 s to answer from the list, yet still shows it connected, so our side must give up first. A worker
+// that drops and reconnects within that limit can still leave a complete-looking list without its records, an accepted limit.
+async function cardRecords(hc, { repositoryId, card }) {
+  try {
+    const { terminals, hiddenFinished } = await jobTerminalListing(hc, ['fabraik.role=job', `fabraik.repository=${repositoryId}`, `fabraik.card=${card}`], true);
+    if (hiddenFinished !== 0 || new Set(terminals.map(({ address }) => address)).size !== terminals.length) return undefined;
+    return terminals.map(({ address, state }) => ({ address, live: isLive(address, state) }));
+  } catch {
+    return undefined;
+  }
+}
+
+// What the job records `records` show a card already has on a worker, or undefined where none of them is a worker's.
+function foundOnWorker(records) {
+  const found = records.filter(({ address }) => remoteMachine(address) !== undefined);
+  if (found.length === 0) return undefined;
+  const [{ address, live }] = found;
+  return found.length > 1 ? `${found.length} job records` : `${address}, which ${live ? 'is live' : 'has finished'}`;
+}
+
+const alreadyHeld = (card, found) => `Card ${card} not started: it already has ${found}; nothing was started.`;
+
 // Starts card `card`'s job as a kept session running the resume skill, an hc child of terminal `parent`, the coordinator's,
 // in tab `job <card>` of the project's space, opened when it is not. The session starts under the run mark `now()`, the
 // binding to this one card and the coordinated-job mark FABRAIK_COORDINATED_JOB=1; its model and effort are `jobChoice` when the owner names one for a fresh job of either runtime, else fetched main's `coordinator` setting for Claude and Codex's own settings for Codex; a Claude job's `fabraik.model` and `fabraik.effort` labels always record them, a Codex job's only when a choice was named. A `jobChoice` whose model runs on the other runtime is refused (exit 1) before anything starts, and a continued job ignores it. It is not observed: it is reported as starting.
@@ -4939,10 +5009,13 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // `fleet` reads the machine's lead file. A home's project it places on a worker never starts here: under `capLock`, before any
 // space or tracker read, it refuses, exit 1, naming the worker, because the worker is unknown (see workerJobs, which reads through
 // `workerReads`), its cap is taken, or starting there is not available. The first read picks that route and the one read inside
-// the lock gives the placement, caps and workers used, so a placement that changed in between refuses. A project that runs here
-// reads the workers only where a contract or list drain is owed, which a job record there that depends on the root pauses.
-/** @param {TrackerTools & { automatic?: { recheck: () => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void> }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
-export async function startJob({ automatic, root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, capLock, git, print, deliveryState,
+// the lock gives the placement, caps and workers used, so a placement that changed in between refuses. A launch journal under
+// `stateFolder` holds a home's card on either route, before any other check (see settleLaunchJournal). A project that runs here
+// also refuses a card a worker's record holds; the list that looks for one runs only where the lead file names workers. It
+// otherwise reads the workers only where a contract or list drain is owed, which a job record there that depends on the root
+// pauses.
+/** @param {TrackerTools & { automatic?: { recheck: () => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void> }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, stateFolder?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
+export async function startJob({ automatic, root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, stateFolder = leadStateFolder(), capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
   if (!parent) {
@@ -4953,10 +5026,15 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
   let entry;
   const placedOn = ({ placement }) => (entry && placement.get(entry.name)) ?? 'local';
   let machine = 'local';
+  /** @type {string | undefined} */
+  let journalPath;
   try {
     settings = coordinatorSetting(coordinatorRoot === root ? git : homeGit);
     if (coordinatorRoot !== root) {
       entry = launchableEntryAt(coordinatorRoot, root, settings.installed);
+      journalPath = launchJournalPath(stateFolder, entry.repositoryId, card);
+      const held = await settleLaunchJournal({ path: journalPath, card, project: entry.name, fleet, capLock, print });
+      if (held !== undefined) return held;
       if (fleet) machine = placedOn(fleet());
     }
   } catch (error) {
@@ -5065,6 +5143,26 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
   try {
     const result = await capLock(async () => {
       const { cap: limit, workers } = lockedLead();
+      // The path is set only for a home's project. Another start can have written its journal after the first read.
+      if (journalPath) {
+        const journal = readLaunchJournal(journalPath);
+        if (journal) {
+          print(journalHeld(card, journal, journalPath, 'another start wrote it while this one waited'));
+          return 1;
+        }
+      }
+      if (entry && workers.size > 0) {
+        const records = await cardRecords(workerReads.hc(WORKER_READ_MS), { repositoryId: entry.repositoryId, card });
+        if (!records) {
+          print(`Card ${card} not started: the job list for the card is incomplete; start the card again.`);
+          return 1;
+        }
+        const found = foundOnWorker(records);
+        if (found) {
+          print(alreadyHeld(card, found));
+          return 1;
+        }
+      }
       if (coordinatorRoot !== root && (await coordinatorTerminals({ root, herdrApp, hc, platform })).terminals.some(({ running }) => running)) {
         print(`Card ${card} not started: ${root} is coordinated from the home, but its own space ${space.id} still runs a Coordinator; close it first.`);
         return 1;
@@ -5101,6 +5199,12 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
       const activeAddress = holder && !holder.stopped ? holder.address : runningJob?.address;
       if (activeAddress) {
         print(`Card ${card} not started: terminal ${activeAddress} is still running a program for it.`);
+        return 1;
+      }
+      // A worker's record under this space's label would otherwise be continued or resumed as a job of this machine.
+      const onWorker = entry && foundOnWorker(records);
+      if (onWorker) {
+        print(alreadyHeld(card, onWorker));
         return 1;
       }
       if (worktree !== earlierWorktree) throw new Error('the registered worktree changed since the card was read');
@@ -7067,7 +7171,7 @@ export function readReconciliationState(bytes, root) {
 }
 
 function reconciliationStore(root, env = process.env) {
-  const folder = join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
+  const folder = leadStateFolder(env);
   const stem = join(folder, `reconcile-${sha256(root)}`);
   const path = stem + '.json';
   const read = () => {

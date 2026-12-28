@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "d0696702243db5073ce1a82ed18eb67ddcd7688f2ee4ab5f70e73961258b4ee2"
+      "sha256": "2083f5b57bbd517dd41cb770393e5660713c97da5cb46de5f5892fef9a6daabc"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
-      "sha256": "1485212a80a03bd00f0c631cfa35629655434a0ca5d6446fdece5b473f035899"
+      "sha256": "b5202ae5d9ef7a6cdd538e1635508d4277987d7be6dc4b8ea9b1c24cfd061ce5"
     },
     {
       "path": "scripts/lib/lane-classify.test.mjs",
