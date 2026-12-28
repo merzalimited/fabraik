@@ -2190,8 +2190,8 @@ export default class Queue extends View {
     this.typing = new Map();
     /** @type {Set<string>} */
     this.replaced = new Set();
-    // The labels picked for each question of a waiting menu that takes several, by draft key; and the asks whose answer this
-    // panel sent, which read as sent at once, before the next read.
+    // The labels picked for each question of a waiting menu that takes several, by draft key; and the item keys of the asks whose
+    // answer this panel sent, which read as sent at once, before the next read.
     /** @type {Map<string, Set<string>>} */
     this.chosen = new Map();
     /** @type {Set<string>} */
@@ -2540,8 +2540,11 @@ export default class Queue extends View {
     cx.spawn(async (cx) => {
       const reads = remoteList(await this.run("remote-menus", ...names), "machines", isRemoteRead) ?? [];
       if (this.closed) return;
-      for (const name of asked.filter((each) => this.workers.includes(each))) {
-        this.landRemote(name, reads.find((read) => read.name === name) ?? { id: null, version: null, reached: true, unread: "all", items: [] }, began);
+      // A read of every worker queued behind this one overtakes it, so only the queued one lands.
+      if (this.remoteAgain?.length !== 0) {
+        for (const name of asked.filter((each) => this.workers.includes(each))) {
+          this.landRemote(name, reads.find((read) => read.name === name) ?? { id: null, version: null, reached: true, unread: "all", items: [] }, began);
+        }
       }
       this.remoteReading = false;
       this.syncAsks();
@@ -2562,7 +2565,7 @@ export default class Queue extends View {
       .map((item) => ({ ...item, lastKnown: true }));
     for (const item of read.items) {
       const { key } = remoteMenu(name, read.id, item);
-      if (item.delivery === "undelivered") this.sent.delete(item.askId);
+      if (item.delivery === "undelivered") this.sent.delete(key);
       else if (item.delivery !== undefined && this.remoteResults.get(key)?.word === "unconfirmed") this.remoteResults.delete(key);
     }
     this.remotes.set(name, { ...read, began, items: [...read.items.map((item) => ({ ...item, lastKnown: this.workersUnread })), ...kept] });
@@ -2862,7 +2865,7 @@ export default class Queue extends View {
       this.chosen.delete(key);
       this.typing.delete(key);
     }
-    for (const id of this.sent) if (!items.some((item) => item.askId === id)) this.sent.delete(id);
+    for (const key of this.sent) if (!items.some((item) => item.key === key)) this.sent.delete(key);
     for (const key of this.replaced) if (!items.some((item) => item.key === key)) this.replaced.delete(key);
     const unmade = new Set(items.flatMap((item) => (item.proposals ?? []).filter((draft) => draft.card === undefined).map((draft) => `${item.key}#${draft.n}`)));
     for (const pick of this.picks) if (!unmade.has(pick)) this.picks.delete(pick);
@@ -3544,7 +3547,7 @@ export default class Queue extends View {
       this.running.delete(item.key);
       if (remote) {
         const word = remoteWord({ failure, stdout });
-        if (word === "saved") this.sent.add(item.askId);
+        if (word === "saved") this.sent.add(item.key);
         else this.remoteResults.set(item.key, { word, line: remoteResultLine(item, word) });
         this.readRemote(cx);
         cx.notify();
@@ -3556,7 +3559,7 @@ export default class Queue extends View {
       if (cause !== null) this.failures.set(item.key, `${label} failed: ${cause}`);
       else if (command === "undo") this.unmark(item, cx);
       else if (command === "answer-menu") {
-        this.keepPlace(() => this.sent.add(item.askId));
+        this.keepPlace(() => this.sent.add(item.key));
         if (this.view === "panel") this.readAsks(cx);
         else this.refresh(cx);
       } else if (action === "pick") {
@@ -4456,7 +4459,7 @@ export default class Queue extends View {
       return { ...again, lines: [["undelivered", problem], ...again.lines] };
     }
     if (HELD_RECEIPTS.has(item.delivery)) return { lines: [["sent", mutedLine(t, HELD_RECEIPTS.get(item.delivery))]], buttons: [] };
-    if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.askId)) {
+    if (item.delivery === "queued" || item.delivery === "sent" || this.sent.has(item.key)) {
       return { lines: [["sent", mutedLine(t, sentReceipt(item))]], buttons: [] };
     }
     if (!item.answerable) return { lines: [], buttons: [] };
@@ -5099,7 +5102,7 @@ export default class Queue extends View {
   // item that is no menu is handled by the owner's mark alone, whatever delivery its project's reader gives it.
   answeredAsk(ask) {
     return this.handledMark(ask) !== undefined || (ask.category === "menu" && (ask.delivery === "queued" || ask.delivery === "sent"
-      || (this.sent.has(ask.askId) && ask.delivery !== "undelivered")));
+      || (this.sent.has(ask.key) && ask.delivery !== "undelivered")));
   }
 
   // The receipt of an answered ask: its mark, else the line saying its answer was sent.
@@ -7108,7 +7111,8 @@ export default class Queue extends View {
   // then its head row of pill, anchors and Open, its title, its meta line, which ends with the runtime's mark, or its name
   // where Herdr gives no icon, its pull request links and its body, over its footer band. A session
   // with no ask is a compact card on the surface sending the owner to its tab. A worker's card names its machine after the
-  // pill; its ask whose session Herdr does not list, so with no `agent`, has no Open and no meta line.
+  // pill; its ask whose session Herdr does not list, so with no `agent`, has no Open and no meta line. A last
+  // known ask has no Open either.
   needsCard(t, agent, ask) {
     const machine = ask === undefined ? this.workers.find((name) => agent.address.startsWith(`${name}/`)) : ask.machine;
     const { kind, title, links, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, links: [], body: [], footer: [] } : this.askParts(t, ask);
@@ -7116,7 +7120,7 @@ export default class Queue extends View {
     const head = (lead, build) => h_flex().w_full().justify_between().items_start().gap(8)
       .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true))
         .children(machine === undefined ? [] : [machineChip(t, machine)]).children(lead))
-      .children(agent === undefined ? [] : [this.goControl(t, agent, build)]);
+      .children(agent === undefined || ask?.lastKnown ? [] : [this.goControl(t, agent, build)]);
     const meta = agent === undefined ? []
       : [sourceLine(t, agent.program, ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`).flex_wrap().text_size(12)];
     const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden().text_size(12.5)

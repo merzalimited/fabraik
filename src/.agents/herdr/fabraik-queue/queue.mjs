@@ -3416,8 +3416,33 @@ const isWorkerJob = (record) => record.labels?.['fabraik.role'] === 'job';
 const answeredInTab = (ask) => isHeldMenu(ask) || ask.role === 'coordinator'
   || (ask.kind === 'question' && ask.questions.some((q) => q.options.some((option) => OWNER_ONLY_LABELS.includes(option.label))));
 
+// What `redact` does not know, so the relay also withholds: an `Authorization` header of any scheme, and an explicitly labelled
+// credential value written with a colon, which counts at 8 or more characters with a digit. Quotes and backslashes may stand
+// around the colon, since a permission's input is JSON text and may be nested. A value of letters only, or one without a
+// label, is not recognised. `label` stops before the value, so a label inside another's value is still found.
+const RELAY_CREDENTIAL = {
+  header: /authorization["'\\]*\s*:\s*["'\\]*[a-z][\w-]*\s+[^\s"'\\]{8}/i,
+  label: /(?:authorization|token|secret|password|passwd|passphrase|(?:api|access|private|signing)[_-]?key)["'\\]*\s*:\s*["'\\]*/gi,
+  value: /[^\s"'\\]*/y,
+};
+
+// Whether a label of RELAY_CREDENTIAL in `text` stands before a value that counts, in one pass over the text.
+function holdsLabelledValue(text) {
+  let refused = 0;
+  for (const { index, 0: label } of text.matchAll(RELAY_CREDENTIAL.label)) {
+    const start = index + label.length;
+    // A value that starts inside one already refused is a shorter end of it.
+    if (start < refused) continue;
+    RELAY_CREDENTIAL.value.lastIndex = start;
+    const [value] = /** @type {RegExpExecArray} */ (RELAY_CREDENTIAL.value.exec(text));
+    if (value.length >= 8 && /\d/.test(value)) return true;
+    refused = start + value.length;
+  }
+  return false;
+}
+
 // Whether any string in `value`, a record's keys included, looks like it holds a credential.
-const holdsCredential = (value) => (isString(value) ? redact(value) !== value
+const holdsCredential = (value) => (isString(value) ? redact(value) !== value || RELAY_CREDENTIAL.header.test(value) || holdsLabelledValue(value)
   : typeof value === 'object' && value !== null && Object.entries(value).flat().some(holdsCredential));
 
 // What an ask or its menu item shows of the tool call it stands for.
@@ -3544,8 +3569,7 @@ const isDocumentVersion = (value) => Number.isSafeInteger(value) && value >= 0;
 // is no file. Mirrors settings-state.mjs: `readLeadFile` and the rules of `fleetOf`, but for its check of project names against
 // the Home's list. No error repeats what the file holds.
 /** @returns {Map<string, string | undefined>} */
-function readLeadWorkers() {
-  const path = join(notificationConfigHome(), 'fabraik', 'lead.json');
+export function readLeadWorkers(path = join(notificationConfigHome(), 'fabraik', 'lead.json')) {
   const refuse = (why) => new Error(`the lead file ${path} ${why}`);
   let text;
   try {
@@ -3636,8 +3660,8 @@ const versionRequest = (id, machine) => ({ jsonrpc: '2.0', id, method: 'doc.get'
 /**
  * Waits on one connection until a worker's asks may have changed and resolves to `{ changed }`, the workers to read again. It
  * subscribes before it compares, so no ring between the two is lost. It ends with the workers whose doorbell version differs
- * from the one in `seen` or cannot be read, else with the worker of the first ring, every worker where Herdr missed events, and
- * none after 540 seconds. A version still not given by then counts as one that cannot be read. It rejects where its
+ * from the one in `seen` or cannot be read; with those found so far and then the worker of the first ring; with every worker
+ * where Herdr missed events; and with none after 540 seconds. A version still not given by then counts as one that cannot be read. It rejects where its
  * connection ends first.
  */
 export async function remoteWait({ seen, readWorkers = readLeadWorkers, connect = holdHerdr, timeout = (ms) => AbortSignal.timeout(ms) }) {
@@ -3662,7 +3686,7 @@ export async function remoteWait({ seen, readWorkers = readLeadWorkers, connect 
       } else if (method === 'missed') {
         return { changed: [...workers.keys()] };
       } else if (method === 'event' && params?.type === 'doc' && params.data?.name === DOORBELL && workers.has(params.machine)) {
-        return { changed: [params.machine] };
+        return { changed: [...new Set([...changed, params.machine])] };
       }
     }
   } finally {
@@ -3703,7 +3727,7 @@ async function doorbellVersion(connect, machine) {
   return undefined;
 }
 
-// Runs `command` on `machine`: the finished run, or undefined where it could not start or was stopped.
+// Runs `command` on `machine`, a name or a permanent id: the finished run, or undefined where it could not start or was stopped.
 async function runOnWorker(hc, machine, command) {
   try {
     return await hc(['exec', '--on', machine, '--json', '--timeout', String(WORKER_COMMAND_SECONDS), ...WORKER_ENV.flatMap((word) => ['--env', word]), '--', ...command]);
@@ -3733,7 +3757,7 @@ function workerJobs(run) {
   return own.every(isJobTerminal) ? own : undefined;
 }
 
-// Herdr's record of the live `terminal` on `machine`: null where it has ended, undefined where it cannot be read.
+// Herdr's record of the live `terminal` on `machine`, a name or a permanent id: null where it has ended, undefined where it cannot be read.
 async function remoteRecord(hc, machine, terminal) {
   let run;
   try {
@@ -3748,8 +3772,8 @@ async function remoteRecord(hc, machine, terminal) {
 }
 
 // The queue script of the workflow copy the live job `record` was launched from, or undefined unless its launch arguments name
-// exactly the copy that `home`, the worker's Home path, holds of the commit in its label. Preparation verified that copy, so
-// nothing else is ever run.
+// exactly the copy that `home`, the worker's Home path, holds of the commit in its label. That matches the job's path, label and launch argument;
+// preparation verified the copy once, before launch, and it is not verified again here.
 function pinnedQueue(record, home) {
   const { labels, argv } = record;
   const commit = labels?.['fabraik.workflow'];
@@ -3842,7 +3866,8 @@ export async function remoteMenus({ names, readWorkers = readLeadWorkers, hc = r
  * Relays `answer`, the answer record as JSON, to `workerAnswer` on `machine` in the workflow copy its job was launched from, and
  * resolves to that function's word, or to one of its own: `machine` where the machine of that name is not connected or has
  * another id than the one shown, and `unconfirmed` where no trustworthy reply came, so the answer may or may not be saved.
- * It rejects where the lead file or Herdr's machine list cannot be read, before anything is sent.
+ * It rejects where the lead file or Herdr's machine list cannot be read, before anything is sent. Once the id is checked, the
+ * terminal is read and answered by that id: nothing is addressed by a name, which could move to another machine.
  */
 export async function remoteAnswer({ machine, machineId, terminal, askId, digest, generation, answer, env = process.env,
   readWorkers = readLeadWorkers, hc = runHerdr }) {
@@ -3850,12 +3875,12 @@ export async function remoteAnswer({ machine, machineId, terminal, askId, digest
   if (refusal !== undefined) return refusal;
   const home = readWorkers().get(machine);
   if (connectedId(await machineRows(hc), machine) !== machineId) return 'machine';
-  const record = await remoteRecord(hc, machine, terminal);
+  const record = await remoteRecord(hc, machineId, terminal);
   if (record === undefined) return 'elsewhere';
   if (record === null || workerGeneration(record) !== generation) return 'changed';
   const queue = home && pinnedQueue(record, home);
   if (queue === undefined) return 'elsewhere';
-  const reply = workerReply(await runOnWorker(hc, machine, ['node', queue, 'worker-answer', terminal, askId, digest, generation, '--answer', answer]));
+  const reply = workerReply(await runOnWorker(hc, machineId, ['node', queue, 'worker-answer', terminal, askId, digest, generation, '--answer', answer]));
   return WORKER_WORDS.includes(reply?.result) ? reply.result : 'unconfirmed';
 }
 
@@ -4602,7 +4627,7 @@ const COMMANDS = {
       if (names.length > 0) workers = names;
     } catch (error) {
       workers = null;
-      menus.problems.push(`Worker machines: ${/** @type {Error} */ (error).message}, so their questions are not shown`);
+      menus.problems.push(`Worker machines: ${/** @type {Error} */ (error).message}, so their questions were not read`);
     }
     return JSON.stringify({ ...menus, stopped: stoppedJobs(terminals, menus.items), workers });
   },

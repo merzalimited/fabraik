@@ -2457,7 +2457,7 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     assert.deepEqual(result, { items: [asPrinted(eight)], unread: ['t7'] }, 'a ' + name + ' that looks like it holds a credential leaves its own terminal unread');
   }
 
-  const clean = ['Which token: blue or green?', 'Use basic authorization for this page?', 'password: string', 'The key: 3 cards']
+  const clean = ['Which token: blue or green?', 'Use basic authorization for this page?', 'password: string', 'The key: 3 cards', 'Which token: 3 or 4?', 'password: placeholder']
     .map((question, index) => remoteItem('t7', index + 1, { questions: [{ ...COLOUR, question }] }));
   assert.deepEqual(read(items(...clean)), { items: asPrinted(clean), unread: [] }, 'words about a credential that hold none are shown whole');
 
@@ -2611,17 +2611,23 @@ test("578 menus names the lead file's workers, and without one names none and ca
     return { workers, problems };
   };
   assert.deepEqual(menus({ cap: 3, workers: { macbook: { home: MACBOOK_HOME, cap: 2 }, studio: {} } }), { workers: ['macbook', 'studio'], problems: [] });
-  for (const lead of [undefined, {}, { cap: 'off' }, { workers: {} }]) {
-    assert.deepEqual(menus(lead), { workers: undefined, problems: [] }, 'no worker is named for the lead file ' + JSON.stringify(lead));
+  assert.deepEqual(menus(undefined), { workers: undefined, problems: [] }, 'no worker is named where there is no lead file');
+  const { workers, problems } = menus('{"workers": QUOKKAVELVET');
+  assert.equal(workers, null, 'the workers are unknown for a lead file that is no JSON');
+  assert.equal(problems.length, 1, 'and one line says so');
+  assert.doesNotMatch(problems[0], /QUOKKA/, 'without what the file holds');
+  assert.ok(problems[0].endsWith('so their questions were not read'), 'and says they were not read: ' + problems[0]);
+  assert.deepEqual(herdr.calls(), [], 'the local menus call no Herdr command');
+
+  // Every other lead file goes to the reader the command uses.
+  const read = (lead) => /** @type {Relay} */ (queueCommand).readLeadWorkers(join(leadFolder(t, lead), 'fabraik', 'lead.json'));
+  for (const lead of [{}, { cap: 'off' }, { workers: {} }]) {
+    assert.deepEqual(read(lead), new Map(), 'no worker is named for the lead file ' + JSON.stringify(lead));
   }
-  const refused = ['{"workers": QUOKKAVELVET', [], { workers: ['macbook'] }, { workers: { local: {} } }, { workers: { 'QUOKKAVELVET/1': {} } },
+  const refused = [[], { workers: ['macbook'] }, { workers: { local: {} } }, { workers: { 'QUOKKAVELVET/1': {} } },
     { workers: { macbook: 'QUOKKAVELVET' } }, ...['QUOKKAVELVET', '/', '/home/owner/', '/home/../QUOKKAVELVET', '/home/QUOKKA\nVELVET', 7].map((home) => ({ workers: { macbook: { home } } }))];
   for (const lead of refused) {
-    const { workers, problems } = menus(lead);
-    assert.equal(workers, null, 'the workers are unknown for the lead file ' + JSON.stringify(lead));
-    assert.equal(problems.length, 1, 'and one line says so');
-    assert.doesNotMatch(problems[0], /QUOKKA/, 'without what the file holds');
-    assert.ok(problems[0].endsWith('so their questions were not read'), 'and says they were not read: ' + problems[0]);
+    assert.throws(() => read(lead), (error) => !/QUOKKA/.test(/** @type {Error} */ (error).message),
+      'refused without what the file holds: ' + JSON.stringify(lead));
   }
-  assert.deepEqual(herdr.calls(), [], 'the local menus call no Herdr command');
 });
