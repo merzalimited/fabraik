@@ -1302,6 +1302,22 @@ test('701 ANTI-REGRESSION: Claude tracked deferral settlement', {
   skip: withoutClaude || withoutQueue || (process.platform !== 'linux' && 'Chief process identity requires Linux /proc'),
 }, async (t) => {
   await chiefSettlements(t, '', journeyQuestion, DIRECTIONS[0], 'Chief approved 1 tracked deferral', /Owner defer/);
+
+  const fx = menuFixture(t);
+  openChiefWindow(fx);
+  const question = journeyQuestion(`${APPROVAL_LINE} review ${'b'.repeat(64)}.`);
+  const label = DIRECTIONS[0].stored;
+  const restored = { ...question, options: [choice(label, PANEL_DESCRIPTION), ...question.options.slice(1)] };
+  const taken = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [question] }), (ask) => [
+    () => chiefAnswer(fx, ask.id, restored, label), tabEnds(fx, ask),
+  ]);
+  assert.deepEqual(taken.result, chiefAllowed(question, label));
+  const answer = sha256(readFileSync(fx.file(taken.id, 'answer.json')));
+  writeFileSync(fx.file(taken.id, 'settlement.json'), JSON.stringify({ window: CHIEF_WINDOW, askId: taken.id, answer, approved: false }));
+  const input = answered(fx.worktree, [question], taken.result.hookSpecificOutput.decision.updatedInput.answers);
+  const fallback = await ownerMenu(input, fx.seams(null));
+  assert.equal(fallback?.hookSpecificOutput?.hookEventName, 'PostToolUse');
+  assert.match(fallback.hookSpecificOutput.additionalContext, /"Owner defer"/);
 });
 
 // new behaviour: #490. Run the installed queue alongside the pinned Claude hooks. Only the outside
