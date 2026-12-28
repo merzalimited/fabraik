@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -1716,4 +1716,168 @@ test('609 coordinator home: a worker job record pauses fresh starts during a con
       ...(startedBeforeStall && { startedBeforeStall }) };
   }
   assert.deepEqual(outcomes, expected, reports.join('\n'));
+});
+
+// new behaviour: card #577. Oracle: its criterion that a local start of a Home project refuses a card held by a visible worker
+// job record or an unresolved launch journal and leaves a setup without workers as it was, the plan's journal file name, mode,
+// fields and refusal lines, and journal files written here by hand. In process: one Home and clone, and one start for each row.
+test('ANTI-REGRESSION: 577 coordinator home: a local start refuses a card a launch journal or a worker record holds', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const enrolled = enrolledRepository(t, 'enrolled');
+  const home = enrolledHome([enrolled]);
+  const main = pinGit(home, 'rev-parse', 'refs/heads/main');
+  const stateFolder = join(home, '.git', 'launch-state');
+  const journalPath = (repositoryId = 'R_enrolled', card = 5) => join(stateFolder, `launch-${createHash('sha256').update(repositoryId).digest('hex')}-${card}.json`);
+  const journal = JSON.stringify({ version: 1, project: 'enrolled', worker: 'worker', workerHome: '/home/worker/home', name: 'enrolled-job-5',
+    labels: { 'fabraik.role': 'job', 'fabraik.repository': 'R_enrolled', 'fabraik.card': '5' }, argv: ['/usr/bin/env', 'claude'], startedAt: RUN_AT });
+  const writeJournal = ({ path = journalPath(), text = journal, mode = 0o600 } = {}) => {
+    mkdirSync(stateFolder, { recursive: true, mode: 0o700 });
+    writeFileSync(path, text);
+    chmodSync(path, mode);
+  };
+  const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5' };
+  const ownRecord = (job, address) => {
+    Object.assign(job.terminals.at(-1), { cwd: enrolled, name: 'enrolled-job-5' });
+    Object.assign(job.details[address], { cwd: enrolled, name: 'enrolled-job-5' });
+  };
+  // Card 5's finished job kept at `address` with its session, which a start resumes where nothing holds the card.
+  const kept = (job, address) => {
+    addKept(job, address, 5, 'finished', { ...keptLabels(5), ...scope, 'fabraik.repository': 'R_enrolled' });
+    ownRecord(job, address);
+    launchesReplacement(job, 't20', { ...workflowLabels(main), ...scope, 'fabraik.repository': 'R_enrolled' });
+  };
+  // Card 5's job on the worker, its record under the label of the space `space`.
+  const workerRecord = (job, space, state) => {
+    job.addJob('worker/t9', 5, 'claude', 'working', { 'fabraik.space': space, 'fabraik.repository': 'R_enrolled' });
+    if (state === 'live') return;
+    job.terminals.at(-1).state = state;
+    Object.assign(job.details['worker/t9'], { state, foreground: null, status: null });
+  };
+  // A start of card 5 with the project on this machine and the lead file naming `workers`, and what it did. `onList` answers
+  // the list that carries the repository label in place of the fake's reply.
+  /** @typedef {{ workers?: string[], options?: object, branches?: number[], pages?: unknown, arrange?: (job: ReturnType<typeof homeJobFixture>) => void, atLock?: () => void, onList?: (reply: { code: number, stdout: string, stderr: string }) => unknown }} Setup */
+  /** @param {Setup} setup */
+  const start = async ({ workers = ['worker'], options = {}, branches, pages, arrange, atLock, onList }) => {
+    rmSync(stateFolder, { recursive: true, force: true });
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches, pages });
+    job.machines = workers.map((name) => ({ name, state: 'connected' }));
+    arrange?.(job);
+    let locks = 0;
+    const lists = [];
+    const limits = [];
+    const bounded = (ms) => async (args) => {
+      const reply = await job.hc(args);
+      if (!args.some((word) => word.startsWith('fabraik.repository='))) return reply;
+      limits.push(ms);
+      return onList ? onList(reply) : reply;
+    };
+    const code = await job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`,
+      fleet: () => ({ cap: 5, workers: new Map(workers.map((name) => [name, 5])), homes: new Map(), placement: new Map() }),
+      workerReads: { hc: bounded, clock: () => 0 },
+      capLock: (work) => {
+        locks += 1;
+        atLock?.();
+        return work();
+      },
+      ...options });
+    for (const args of job.calls) if (args[0] === 'ls' && args.some((word) => word.startsWith('fabraik.repository='))) lists.push(args.join(' '));
+    return { job, code, lines: job.lines, locks, lists, limits };
+  };
+  const changes = (job) => [...job.calls.filter(([verb]) => ['run', 'send', 'label', 'kill'].includes(verb)).map((args) => args.slice(0, 2).join(' ')),
+    ...job.app.filter(([, command]) => command === 'tab.new').map(() => 'tab.new')];
+
+  const REMOVED = 'Card 5 not started: the earlier launch was settled while the start waited; start the card again.';
+  const INCOMPLETE = 'Card 5 not started: the job list for the card is incomplete; start the card again.';
+  const unreadable = () => `Card 5 not started: an earlier launch is unresolved: its journal cannot be read. Nothing was started. The journal is ${journalPath()}.`;
+  const unresolved = (found) => `Card 5 not started: an earlier launch on worker worker is unresolved: ${found}. Nothing was started. The journal is ${journalPath()}.`;
+  const GONE = () => unresolved('the project is no longer placed there');
+
+  /** @type {Record<string, Setup & { write?: { text?: string, mode?: number }, link?: boolean, said?: () => string }>} */
+  const held = {
+    'held by a journal, with no worker in the lead file': { workers: [] },
+    "held by a journal, the project on this machine and the worker's live record under this space's label": {
+      arrange: (job) => workerRecord(job, 'spenrolled', 'live') },
+    'held by a journal that is not JSON': { write: { text: '{' }, said: unreadable },
+    'held by a journal of mode 0644': { write: { mode: 0o644 }, said: unreadable },
+    'held by a journal that is a symbolic link': { link: true, said: unreadable },
+    'held by a journal of another version': { write: { text: journal.replace('"version":1', '"version":2') }, said: unreadable },
+    'held by a journal, with a stopped local job to continue': { pages: [leanBoardPage([issue(5, { status: 'In progress' })])], branches: [5],
+      arrange: (job) => {
+        job.addJob('t15', 5, 'claude', 'done', { 'fabraik.stopped': 'overload', 'fabraik.space': 'spenrolled', 'fabraik.repository': 'R_enrolled' });
+        ownRecord(job, 't15');
+      } },
+    'held by a journal, with a local job to resume': { branches: [5], options: resumeOptions('file'), arrange: (job) => kept(job, 't11') },
+    'held by a journal, on an automatic start': { options: { automatic: { recheck: async () => {}, reserve: async () => {}, confirm: async () => {} } } },
+  };
+  for (const [row, { write, link, said = GONE, ...setup }] of Object.entries(held)) {
+    await t.test(row, async () => {
+      let bytes;
+      const { job, code, lines, locks } = await start({ ...setup, arrange: (made) => {
+        setup.arrange?.(made);
+        if (link) {
+          const target = join(stateFolder, 'linked.json');
+          writeJournal({ path: target });
+          symlinkSync(target, journalPath());
+        } else writeJournal(write);
+        bytes = readFileSync(journalPath(), 'utf8');
+      } });
+      assert.deepEqual({ code, lines, locks, hc: job.calls, herdrApp: job.app, tracker: job.tracker.log.calls, journal: existsSync(journalPath()) && readFileSync(journalPath(), 'utf8') },
+        { code: 1, lines: [said()], locks: 1, hc: [], herdrApp: [], tracker: [], journal: bytes });
+    });
+  }
+
+  await t.test('two reads disagree: the journal is removed as the lock is taken', async () => {
+    const { job, code, lines } = await start({ arrange: () => writeJournal(), atLock: () => rmSync(journalPath()) });
+    assert.deepEqual({ code, lines, hc: job.calls, herdrApp: job.app, tracker: job.tracker.log.calls },
+      { code: 1, lines: [REMOVED], hc: [], herdrApp: [], tracker: [] });
+  });
+  await t.test('two reads disagree: the journal is written after the early check, by the board read', async () => {
+    const { job, code, lines } = await start({ options: { readBoard: () => { writeJournal(); } } });
+    assert.deepEqual({ code, lines, changes: changes(job), journal: existsSync(journalPath()) && readFileSync(journalPath(), 'utf8') },
+      { code: 1, lines: [unresolved('another start wrote it while this one waited')], changes: [], journal });
+  });
+
+  const alreadyHas = (found) => `Card 5 not started: it already has ${found}; nothing was started.`;
+  /** @type {Record<string, Setup & { said: string }>} */
+  const refused = {
+    "refused by a record: a live worker job under another space's label": {
+      arrange: (job) => workerRecord(job, 'spworker', 'live'), said: alreadyHas('worker/t9, which is live') },
+    "refused by a record: a finished worker job under another space's label": {
+      arrange: (job) => workerRecord(job, 'spworker', 'finished'), said: alreadyHas('worker/t9, which has finished') },
+    'refused by a record: the new list hides a finished record': { said: INCOMPLETE,
+      onList: (reply) => ({ ...reply, stdout: JSON.stringify({ ...JSON.parse(reply.stdout), hidden_finished: 1 }) }) },
+    'refused by a record: the new list times out': { said: INCOMPLETE,
+      onList: () => { throw new Error('hc ls timed out after 2000 ms'); } },
+    "refused by a record: a finished worker job under this space's label, with no worker in the lead file": { workers: [], branches: [5],
+      options: resumeOptions('file'), arrange: (job) => kept(job, 'worker/t9'), said: alreadyHas('worker/t9, which has finished') },
+  };
+  for (const [row, { said, ...setup }] of Object.entries(refused)) {
+    await t.test(row, async () => {
+      const { job, code, lines } = await start(setup);
+      assert.deepEqual({ code, lines, changes: changes(job) }, { code: 1, lines: [said], changes: [] });
+    });
+  }
+
+  /** @type {Record<string, Setup>} */
+  const starts = {
+    "starts beside another card's journal": { arrange: () => writeJournal({ path: journalPath('R_enrolled', 6) }) },
+    "starts beside another repository's journal": { arrange: () => writeJournal({ path: journalPath('R_sibling') }) },
+    'starts beside a worker that needs a login, its list complete': { arrange: (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; } },
+  };
+  for (const [row, setup] of Object.entries(starts)) {
+    await t.test(row, async () => {
+      const { job, code, lines } = await start(setup);
+      assert.deepEqual({ code, launches: job.runs().length }, { code: 0, launches: 1 }, lines.join('\n'));
+    });
+  }
+
+  await t.test('the new list: with a worker in the lead file, one list of the card within 2 seconds', async () => {
+    const { code, lines, lists, limits } = await start({});
+    assert.deepEqual({ code, lists, limits },
+      { code: 0, lists: ['ls --label fabraik.role=job --label fabraik.repository=R_enrolled --label fabraik.card=5 --all --json'], limits: [2_000] }, lines.join('\n'));
+  });
+  await t.test('the new list: with no worker in the lead file, none', async () => {
+    const { code, lines, lists } = await start({ workers: [] });
+    assert.deepEqual({ code, lists }, { code: 0, lists: [] }, lines.join('\n'));
+  });
 });

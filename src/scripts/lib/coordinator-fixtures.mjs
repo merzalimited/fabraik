@@ -2828,6 +2828,9 @@ export function homeJobFixture({ root, home, project, others = [], pages = READY
   const job = jobFixture({ root, coordinatorFolder: home, pages, branches, origin, repository: { id: `R_${basename(root)}`, nameWithOwner },
     spaces: [space('sphome', 'home', [['tbhomejob5', 'job 5']], null, home), ...others, project] });
   job.details.t0.cwd = home;
+  // Where the start looks for launch journals, so no test reads the real state folder. It does not exist until a test makes it,
+  // and inside `.git` it never shows as a changed file.
+  job.startOptions.stateFolder = join(home, '.git', 'launch-state');
   return job;
 }
 
