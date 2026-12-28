@@ -658,6 +658,18 @@ test("ANTI-REGRESSION: the morning ledger's instructions disclose that its conte
   );
 });
 
+// new behaviour
+// The owner accepted two cases of an unverified workflow copy, and this entry is where both are disclosed.
+// Mutation: delete or reword either sentence, or move them out of L82, and this goes red.
+test('ANTI-REGRESSION: L82 discloses that no workflow copy is verified before a worker question is read or answered', () => {
+  const record = readFileSync('.agents/guard-loosenings/settings-approvals.md', 'utf8');
+  const entry = (record.split(/^(?=## L)/m).find((part) => part.startsWith('## L82\n')) ?? '').replace(/\s+/g, ' ');
+  assert.ok(
+    entry.includes("That matches the job's recorded path, label and launch argument, and proves nothing about the copy's content: a job's copy is verified once, when the job is prepared, and no copy is verified again, or checked for having been prepared, before `worker-menus` reads the questions, on every refresh, or before `worker-answer` takes an answer. So where a process of the owner's account on the worker alters a prepared copy, or starts a terminal that names a copy no preparation ever checked, that copy's script runs there on each read and can receive an answer the owner gives. The owner accepted both cases on #578."),
+    'L82 must keep disclosing that no copy is verified again or checked for having been prepared, and that the owner accepted both cases',
+  );
+});
+
 // The runtime trust guide is where an owner learns how far the tester's auto mode exception reaches before adding it.
 // Mutation: any of these turns this red: (A) delete the soft-deny sentence, (B) wrap the disclosure paragraph in an HTML comment,
 // (C) wrap the soft-deny sentence in `~~`, (D) move the disclosure paragraph below the settings example, (E) move the

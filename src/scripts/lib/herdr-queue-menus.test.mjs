@@ -2077,6 +2077,24 @@ test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a qu
   assert.deepEqual(unread.toSorted(), ['t4', 't5', 't6', 't7'], 'the terminal of a withheld ask is named as unread');
 });
 
+// new behaviour: the relay reads a text of nearly the largest ask size within its time limit. The bound is the process limit
+// `queueOutsideHerdr` sets, so no time is measured, and no message holds the plan's text.
+test('ANTI-REGRESSION: worker-menus prints a clean ask near the largest size whole, within the relay\'s time', { skip: withoutShebang }, (t) => {
+  const home = temporaryFolder(t, 'herdr-worker-home-');
+  const plan = 'a'.repeat(900 * 1024);
+  const id = writeAsk(home, 't1', 1, { fields: { ...PLAN, plan } });
+  const queue = workerQueue(t, home, { t1: jobRecord('t1') });
+
+  const run = queue(['worker-menus', 't1']);
+
+  assert.equal(run.status, 0, 'worker-menus ends with status 0 within the process limit');
+  const { items, unread } = JSON.parse(run.stdout);
+  const expected = [{ terminal: 't1', askId: id, card: '857', askedAt: MENU_START + 1000, answerable: true,
+    digest: askDigest(home, 't1', id), generation: GENERATION, kind: 'plan', toolName: 'ExitPlanMode', plan }];
+  assert.ok(isDeepStrictEqual(items, expected), 'the one plan is printed whole');
+  assert.deepEqual(unread, [], 'nothing is unread');
+});
+
 const pickOf = (question, label) => (id) => ({ format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: [label] } } });
 const blueOf = pickOf(COLOUR, 'Blue');
 const choiceOf = (choice) => (id) => ({ format: 1, askId: id, by: 'panel', choice });
@@ -2458,11 +2476,8 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     assert.deepEqual(result, { items: [asPrinted(eight)], unread: ['t7'] }, 'a ' + name + ' that looks like it holds a credential leaves its own terminal unread');
   }
 
-  const clean = [
-    ...['Use basic authorization for this page?', 'The key: 3 cards']
-      .map((question, index) => remoteItem('t7', index + 1, { questions: [{ ...COLOUR, question }] })),
-    remoteItem('t7', 3, { ...PLAN, plan: 'Authorization:\n\nReview deployment settings before applying.' }),
-  ];
+  const clean = ['Use basic authorization for this page?', 'The key: 3 cards']
+    .map((question, index) => remoteItem('t7', index + 1, { questions: [{ ...COLOUR, question }] }));
   const labelled = {
     'a Basic Authorization header': BASIC_HEADER,
     'the header written as JSON': JSON.stringify({ Authorization: ['Basic', BASIC_VALUE].join(' ') }, null, 1),
@@ -2476,6 +2491,8 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     'a password followed by a stand-in word': 'password: placeholder',
     'a passphrase of several words': JSON.stringify({ passphrase: PASSPHRASE }),
     'a Basic header of one short group': ['Authorization:', 'Basic', Buffer.from(['u', 'p'].join(':')).toString('base64')].join(' '),
+    'a heading with an empty line and a sentence after it': 'Authorization:\n\nReview deployment settings before applying.',
+    'a label and a colon that end the text': 'Enter the password:',
   };
   const given = Object.fromEntries(Object.entries(labelled).map(([name, input]) => {
     const { items: shown, unread } = read(items(remoteItem('t7', 1, { ...PERMISSION, input }), eight));
@@ -2484,7 +2501,7 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
   // One comparison, so that a clean text that is withheld does not hide a labelled one that is shown.
   assert.deepEqual({ clean: read(items(...clean)), given },
     { clean: { items: asPrinted(clean), unread: [] }, given: Object.fromEntries(Object.keys(labelled).map((name) => [name, { shown: ['t8'], unread: ['t7'] }])) },
-    'a text whose label ends its line is shown whole, and an ask with text after a label and a colon is withheld, with only its own terminal unread');
+    'a clean text is shown whole, and an ask with a label followed by a colon is withheld, whatever follows, with only its own terminal unread');
 });
 
 test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed', async (t) => {
