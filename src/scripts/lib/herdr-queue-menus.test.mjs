@@ -2034,7 +2034,7 @@ test("578 worker-menus lists a native job record's asks with digest and generati
 
 // The queue command as another computer runs it on this one: no --home, the Herdr home from its environment and a stand-in
 // hc that serves records by address.
-function workerQueue(t, home, records) {
+function workerQueue(t, home, records, timeout) {
   const bin = temporaryFolder(t, 'herdr-worker-bin-');
   writeFileSync(join(bin, 'hc'), [
     '#!' + process.execPath,
@@ -2043,13 +2043,13 @@ function workerQueue(t, home, records) {
     'if (verb !== "get" || !Object.hasOwn(records, address) || flag !== "--json" || extra.length > 0) process.exit(2);',
     'console.log(JSON.stringify(records[address]));',
   ].join('\n'), { mode: 0o755 });
-  return queueOutsideHerdr({ HERDR_APP_HOME: home, PATH: bin + delimiter + process.env.PATH });
+  return queueOutsideHerdr({ HERDR_APP_HOME: home, PATH: bin + delimiter + process.env.PATH }, timeout);
 }
 
 // The queue command run outside any Herdr terminal or job, with `env` and each run's own `extra` set.
-function queueOutsideHerdr(env) {
+function queueOutsideHerdr(env, timeout = 60_000) {
   const { HC_TERMINAL_ID: _terminal, FABRAIK_COORDINATED_JOB: _job, ...outside } = process.env;
-  return (args, extra = {}) => spawnSync(process.execPath, [QUEUE, ...args], { encoding: 'utf8', timeout: 60_000, env: { ...outside, ...env, ...extra } });
+  return (args, extra = {}) => spawnSync(process.execPath, [QUEUE, ...args], { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, env: { ...outside, ...env, ...extra } });
 }
 const withoutShebang = process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts';
 
@@ -2077,13 +2077,19 @@ test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a qu
   assert.deepEqual(unread.toSorted(), ['t4', 't5', 't6', 't7'], 'the terminal of a withheld ask is named as unread');
 });
 
-// new behaviour: the relay reads a text of nearly the largest ask size within its time limit. The bound is the process limit
-// `queueOutsideHerdr` sets, so no time is measured, and no message holds the plan's text.
-test('ANTI-REGRESSION: worker-menus prints a clean ask near the largest size whole, within the relay\'s time', { skip: withoutShebang }, (t) => {
+// new behaviour: the relay reads an ask file of the largest size the queue reads within its time limit. The process is
+// stopped after the time the relay gives the worker's command (WORKER_COMMAND_SECONDS in queue.mjs), so no time is
+// measured, and no message holds the plan's text. The relay's own 1 MiB limit on a whole reply is checked by the reply
+// test, so a worker whose asks print more than that is shown as not read.
+test('ANTI-REGRESSION: worker-menus prints a clean ask of the largest size whole, within the relay\'s time', { skip: withoutShebang }, (t) => {
   const home = temporaryFolder(t, 'herdr-worker-home-');
-  const plan = 'a'.repeat(900 * 1024);
-  const id = writeAsk(home, 't1', 1, { fields: { ...PLAN, plan } });
-  const queue = workerQueue(t, home, { t1: jobRecord('t1') });
+  const write = (text) => writeAsk(home, 't1', 1, { fields: { ...PLAN, plan: text } });
+  const fileSize = (ask) => statSync(join(askFolder(home, 't1', ask), 'ask.json')).size;
+  // Each letter adds one byte to the file an empty plan makes.
+  const plan = 'a'.repeat(1024 * 1024 - fileSize(write('')));
+  const id = write(plan);
+  assert.equal(fileSize(id), 1024 * 1024, 'the ask file has the largest size the queue reads');
+  const queue = workerQueue(t, home, { t1: jobRecord('t1') }, 20_000);
 
   const run = queue(['worker-menus', 't1']);
 
@@ -2493,6 +2499,12 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     'a Basic header of one short group': ['Authorization:', 'Basic', Buffer.from(['u', 'p'].join(':')).toString('base64')].join(' '),
     'a heading with an empty line and a sentence after it': 'Authorization:\n\nReview deployment settings before applying.',
     'a label and a colon that end the text': 'Enter the password:',
+    'a passwd with a colon': 'passwd: ' + LABELLED_VALUE,
+    'a space before the colon': 'token : ' + LABELLED_VALUE,
+    'JSON text nested in JSON text': JSON.stringify({ command: JSON.stringify({ password: LABELLED_VALUE }) }),
+    'a URL that holds a user and a password': ['https://', 'made-up-user', ':', LABELLED_VALUE, '@example.test/'].join(''),
+    'a joined name that ends in a label': 'clientSecret: ' + LABELLED_VALUE,
+    'a longer word that ends in a label': 'Reauthorization:\n\nReview deployment settings before applying.',
   };
   const given = Object.fromEntries(Object.entries(labelled).map(([name, input]) => {
     const { items: shown, unread } = read(items(remoteItem('t7', 1, { ...PERMISSION, input }), eight));
@@ -2501,7 +2513,7 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
   // One comparison, so that a clean text that is withheld does not hide a labelled one that is shown.
   assert.deepEqual({ clean: read(items(...clean)), given },
     { clean: { items: asPrinted(clean), unread: [] }, given: Object.fromEntries(Object.keys(labelled).map((name) => [name, { shown: ['t8'], unread: ['t7'] }])) },
-    'a clean text is shown whole, and an ask with a label followed by a colon is withheld, whatever follows, with only its own terminal unread');
+    'a clean text is shown whole, and an ask with a URL password, or with a label followed by a colon whatever follows it, is withheld, with only its own terminal unread');
 });
 
 test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed', async (t) => {
@@ -2563,6 +2575,13 @@ test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow 
     const { hc, calls } = relay({ machines: [machineRow('macbook')], jobs: { macbook: { t7: remoteJob() } },
       runs: { macbook: { 'worker-answer': reply('saved') } } });
     const word = await send(hc, { answer: JSON.stringify(colourAnswer(id, 'passphrase: ' + PASSPHRASE)) });
+    assert.deepEqual({ word, calls }, { word: 'invalid', calls: [] });
+  });
+
+  await t.test('an answer whose question text holds a label and a colon is invalid and reaches no hc', async () => {
+    const { hc, calls } = relay({ machines: [machineRow('macbook')], jobs: { macbook: { t7: remoteJob() } },
+      runs: { macbook: { 'worker-answer': reply('saved') } } });
+    const word = await send(hc, { answer: JSON.stringify(pickOf({ question: 'Which token: blue or green?' }, 'Blue')(id)) });
     assert.deepEqual({ word, calls }, { word: 'invalid', calls: [] });
   });
 
