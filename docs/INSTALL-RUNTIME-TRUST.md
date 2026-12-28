@@ -108,10 +108,11 @@ instead, so a merge to `main` that changes them can block its direct review.
 ## Trust a worker
 
 A job on a worker loads the live configuration of the home folder there, so trust only a fresh clone of the home that no
-job has used. A folder left from earlier work can hold changes Git does not show. `git rev-parse HEAD` in the clone must
-print the commit the coordinating home is on. Then open Claude Code once in it, accept its trust question and confirm
-with `/hooks` that it lists only the hooks you reviewed. Keep the folder as clean and protected as the home on the
-coordinating machine.
+job has used. A folder left from earlier work can hold changes Git does not show. Never copy local files into it. Where
+it needs a `settings.local.json` in its `.claude` folder, write a new one there with only the entries [the home
+setup](INSTALL-WORKFLOW.md#install-a-home-repository) names. `git rev-parse HEAD` in the clone must print the commit the
+coordinating home is on. Then open Claude Code once in it, accept its trust question and confirm with `/hooks` that it
+lists only the hooks you reviewed. Keep the folder as clean and protected as the home on the coordinating machine.
 
 A start runs the Node.js, Git, `gh` and Claude Code installed on the worker as they are. Its checks and preparation look
 for Git and `gh` only in `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. Claude Code is whichever `claude`
