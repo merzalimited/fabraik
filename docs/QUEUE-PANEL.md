@@ -48,8 +48,9 @@ only where the panel shows the whole call. Answer these in the job's tab:
 
 - a question offering a choice that delivers, removes the Show me first marker or records an approval
 - a Codex or Antigravity question
-- a question or plan that looks like it holds a credential, which also counts as unread. A permission prompt whose text
-  the job already withheld still shows, without "Allow once"
+- a question or plan that looks like it holds a credential, or has a line with a label such as `password`, `token` or
+  `Authorization`, a colon and any text, which also counts as unread. A permission prompt whose text the job already
+  withheld still shows, without "Allow once"
 
 A line at the top of the list names each worker that was not read whole:
 

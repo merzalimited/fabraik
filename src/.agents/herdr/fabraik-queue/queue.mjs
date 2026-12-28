@@ -3416,33 +3416,15 @@ const isWorkerJob = (record) => record.labels?.['fabraik.role'] === 'job';
 const answeredInTab = (ask) => isHeldMenu(ask) || ask.role === 'coordinator'
   || (ask.kind === 'question' && ask.questions.some((q) => q.options.some((option) => OWNER_ONLY_LABELS.includes(option.label))));
 
-// What `redact` does not know, so the relay also withholds: an `Authorization` header of any scheme, and an explicitly labelled
-// credential value written with a colon, which counts at 8 or more characters with a digit. Quotes and backslashes may stand
-// around the colon, since a permission's input is JSON text and may be nested. A value of letters only, or one without a
-// label, is not recognised. `label` stops before the value, so a label inside another's value is still found.
-const RELAY_CREDENTIAL = {
-  header: /authorization["'\\]*\s*:\s*["'\\]*[a-z][\w-]*\s+[^\s"'\\]{8}/i,
-  label: /(?:authorization|token|secret|password|passwd|passphrase|(?:api|access|private|signing)[_-]?key)["'\\]*\s*:\s*["'\\]*/gi,
-  value: /[^\s"'\\]*/y,
-};
-
-// Whether a label of RELAY_CREDENTIAL in `text` stands before a value that counts, in one pass over the text.
-function holdsLabelledValue(text) {
-  let refused = 0;
-  for (const { index, 0: label } of text.matchAll(RELAY_CREDENTIAL.label)) {
-    const start = index + label.length;
-    // A value that starts inside one already refused is a shorter end of it.
-    if (start < refused) continue;
-    RELAY_CREDENTIAL.value.lastIndex = start;
-    const [value] = /** @type {RegExpExecArray} */ (RELAY_CREDENTIAL.value.exec(text));
-    if (value.length >= 8 && /\d/.test(value)) return true;
-    refused = start + value.length;
-  }
-  return false;
-}
+// What `redact` does not know, so the relay also withholds: a credential's label, then a colon and any text on the same
+// line, whatever that text is, so harmless text such as `password: required` is withheld too and answered in the job's tab.
+// Quotes and backslashes may stand after the label, since a permission's input is JSON text and may be nested. A credential
+// without such a label, or with its value on a later line, is not recognised. Neighbouring runs of the pattern share no
+// character, so it scans in linear time.
+const RELAY_CREDENTIAL = /(?:authorization|token|secret|password|passwd|passphrase|(?:api|access|private|signing)[_-]?key)["'\\]*[^\S\r\n]*:[^\S\r\n]*\S/i;
 
 // Whether any string in `value`, a record's keys included, looks like it holds a credential.
-const holdsCredential = (value) => (isString(value) ? redact(value) !== value || RELAY_CREDENTIAL.header.test(value) || holdsLabelledValue(value)
+const holdsCredential = (value) => (isString(value) ? redact(value) !== value || RELAY_CREDENTIAL.test(value)
   : typeof value === 'object' && value !== null && Object.entries(value).flat().some(holdsCredential));
 
 // What an ask or its menu item shows of the tool call it stands for.
@@ -3773,7 +3755,8 @@ async function remoteRecord(hc, machine, terminal) {
 
 // The queue script of the workflow copy the live job `record` was launched from, or undefined unless its launch arguments name
 // exactly the copy that `home`, the worker's Home path, holds of the commit in its label. That matches the job's path, label and launch argument;
-// preparation verified the copy once, before launch, and it is not verified again here.
+// preparation verified the copy once, before launch, and it is not verified again here, for a read or an answer; the owner
+// accepted that limit, recorded in L82.
 function pinnedQueue(record, home) {
   const { labels, argv } = record;
   const commit = labels?.['fabraik.workflow'];
