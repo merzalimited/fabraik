@@ -4947,7 +4947,7 @@ function deleteLaunchJournal(path) {
   }
 }
 
-const journalLeft = (card, path) => `The journal ${path} could not be deleted and still holds card ${card}: delete that file.`;
+const journalLeft = (card, path) => `The journal ${path} could not be deleted and still holds card ${card}.`;
 
 // Settles the launch journal of card `card` of the home's project `entry` before anything else of its start: undefined where
 // none stands, else the start's exit code. Only the read under the cap lock decides, because another start may have been
