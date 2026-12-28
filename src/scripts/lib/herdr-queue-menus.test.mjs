@@ -5,15 +5,17 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync,
   writeFileSync } from 'node:fs';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
+import * as queueCommand from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { refresh, stoppedJobs, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collectorDocument, terminal, terminalList, ENROLLED, textOf, labelOf, OK,
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
   panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
-  controlName, sendName, storedShot, jobTerminal, homeRoute, nodeWithId, flatText } from './herdr-queue-fixtures.mjs';
+  controlName, sendName, storedShot, jobTerminal, homeRoute, nodeWithId, flatText, bytesUnder, SYNTHETIC_CREDENTIAL, DEFER_LABEL, SETTINGS_LABEL } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1856,4 +1858,251 @@ test("an answered menu carries when its end was recorded, and today's stays list
   assert.equal(answered?.delivery, 'delivered', "today's answered ask stays listed");
   assert.equal(answered.words, undefined, 'and carries no words');
   assert.ok(!JSON.stringify(answered).includes('QUOKKAVELVET'), 'the reply is nowhere in it');
+});
+
+// --- A worker's asks, read and answered from another computer (card #578) ---
+//
+// On the computer that holds the asks, workerMenus lists the named terminals' asks for another computer's Inbox, and
+// workerAnswer publishes that Inbox's answer only for the exact ask it drew. The terminal is Herdr's own "hc get" record,
+// which carries status and no report. The words, the item fields and which asks are left out are the approved plan's; each
+// digest is computed here from the ask's file.
+
+/** @typedef {any} WorkerQueue any because a queue module without these exports must fail their own tests, not the type check */
+const GENERATION = '4107:1798416000007';
+const jobRecord = (address, fields = {}) => ({
+  address, state: 'live', status: { state: 'blocked', app: 'claude-code' }, pid: 4107, created_ms: 1_798_416_000_007,
+  labels: { 'fabraik.role': 'job', 'fabraik.workflow': 'a'.repeat(40) }, ...fields,
+});
+const askDigest = (home, address, id) => sha256(readFileSync(join(askFolder(home, address, id), 'ask.json'), 'utf8'));
+const offering = (header, ...labels) => ({ question: header + ' for card 857?', header, multiSelect: false,
+  options: labels.map((label) => ({ label, description: 'What ' + label + ' does' })) });
+// Each question the Inbox leaves to the job's tab, by what it offers. Every one also offers the declining choice "Park the card".
+const LEFT_OUT = {
+  'a delivery question': offering('Deliver', 'Yes, deliver', 'Park the card'),
+  'a marker question': offering('Marker', 'I removed the marker', 'Park the card'),
+  'a deferral approval': offering('Deferral', DEFER_LABEL, 'Park the card'),
+  'a testing gaps approval': offering('Testing gaps', 'Merge and accept these testing gaps', 'Park the card'),
+  'a settings approval': offering('Settings', SETTINGS_LABEL, 'Park the card'),
+};
+const HELD_CODEX = { role: 'job', worktree: join(A, 'job-857'), toolName: 'request_user_input', terminalPid: 4107,
+  terminalCreatedMs: 1_798_416_000_007, deadline: Date.now() + 3600_000, questions: [{ ...COLOUR, id: 'colour' }] };
+const PLAN = { kind: 'plan', toolName: 'ExitPlanMode', questions: undefined, plan: '1. Read the store.\n2. Write the test.' };
+const WITHHELD = { ...PERMISSION, input: 'Not shown here: it looks like it holds a credential', whole: false };
+// A question and a plan that look like they hold a credential, each with words of its own that must not leave the computer.
+const LEAKY_QUESTION = { questions: [{ ...COLOUR, question: 'Which QUOKKAVELVET colour?',
+  options: [{ label: 'Red', description: 'Uses ' + SYNTHETIC_CREDENTIAL }, { label: 'Blue', description: 'The cool one' }] }] };
+const LEAKY_PLAN = { ...PLAN, plan: 'AXOLOTLPRISM\n1. Export ' + SYNTHETIC_CREDENTIAL + '.' };
+const byTerminal = (items) => items.toSorted((a, b) => a.terminal.localeCompare(b.terminal));
+
+test("578 worker-menus lists a native job record's asks with digest and generation, leaves out delivery, marker and approval questions, and names an unreadable terminal", async (t) => {
+  const home = temporaryFolder(t, 'herdr-worker-home-');
+  const records = {};
+  let n = 0;
+  const ask = (address, fields, files, record) => {
+    n += 1;
+    records[address] = jobRecord(address, record);
+    return { n, id: writeAsk(home, address, n, { fields, files }) };
+  };
+  // What every listed ask carries, with its content and its state.
+  const listed = (address, made, content) => ({
+    terminal: address, askId: made.id, card: '857', kind: 'question', toolName: 'AskUserQuestion', askedAt: MENU_START + made.n * 1000, answerable: true,
+    digest: askDigest(home, address, made.id), generation: GENERATION, ...content,
+  });
+  const question = ask('question');
+  const permission = ask('permission', PERMISSION);
+  const plan = ask('plan', PLAN);
+  const handled = ask('handled', { pid: GONE_PID }, { answer: colourAnswer(askIdOf(n + 1), 'QUOKKAVELVET'), taken: TAKEN, end: DELIVERED });
+  const expected = [
+    listed('question', question, { questions: [COLOUR] }),
+    listed('permission', permission, { kind: 'permission', toolName: 'Bash', input: 'npm test', whole: true }),
+    listed('plan', plan, { kind: 'plan', toolName: 'ExitPlanMode', plan: PLAN.plan }),
+    listed('handled', handled, { questions: [COLOUR], answerable: false, delivery: 'delivered',
+      handledAt: Math.floor(statSync(join(askFolder(home, 'handled', handled.id), 'end.json')).mtimeMs) }),
+  ];
+  // Terminals read whole that list nothing: each question left out, a held Codex question whatever its
+  // terminal reports, a record that is no job's, one Herdr has no status for, and one with no ask.
+  Object.values(LEFT_OUT).forEach((left, index) => { ask('left-' + index, { questions: [left] }); });
+  ask('held', HELD_CODEX);
+  ask('held-working', HELD_CODEX, {}, { status: { state: 'working', app: 'codex' } });
+  ask('coordinator', {}, {}, { labels: { 'fabraik.role': 'coordinator' } });
+  ask('statusless', {}, {}, { status: undefined });
+  records.idle = jobRecord('idle');
+  // Terminals that cannot be read: Herdr fails, the session ended, or the ask's file is damaged.
+  ask('unreachable');
+  ask('ended', {}, {}, { state: 'finished' });
+  const damaged = ask('damaged');
+  writeFileSync(join(askFolder(home, 'damaged', damaged.id), 'ask.json'), '{"format": 1, "id": ');
+
+  const result = await /** @type {WorkerQueue} */ (queueCommand).workerMenus({ home, terminals: Object.keys(records), readTerminal: (address) => {
+    if (address === 'unreachable') throw new Error('hc get failed');
+    return records[address];
+  } });
+
+  assert.deepEqual(Object.keys(result).sort(), ['items', 'unread']);
+  assert.deepEqual(byTerminal(JSON.parse(JSON.stringify(result.items))), byTerminal(expected), 'only the asks the Inbox can answer or show are listed, each whole');
+  assert.deepEqual(result.unread.toSorted(), ['damaged', 'ended', 'unreachable'], 'a terminal that could not be read is named, and no other is');
+});
+
+// The queue command as another computer runs it on this one: no --home, the Herdr home from its environment and a stand-in
+// hc that serves records by address.
+function workerQueue(t, home, records) {
+  const bin = temporaryFolder(t, 'herdr-worker-bin-');
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    'const records = ' + JSON.stringify(records) + ';',
+    'const [verb, address, flag, ...extra] = process.argv.slice(2);',
+    'if (verb !== "get" || !Object.hasOwn(records, address) || flag !== "--json" || extra.length > 0) process.exit(2);',
+    'console.log(JSON.stringify(records[address]));',
+  ].join('\n'), { mode: 0o755 });
+  const { HC_TERMINAL_ID: _terminal, FABRAIK_COORDINATED_JOB: _job, ...outside } = process.env;
+  return (args, extra = {}) => spawnSync(process.execPath, [QUEUE, ...args], { encoding: 'utf8', timeout: 60_000,
+    env: { ...outside, HERDR_APP_HOME: home, PATH: bin + delimiter + process.env.PATH, ...extra } });
+}
+const withoutShebang = process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts';
+
+test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a question or plan that looks like it holds a credential', { skip: withoutShebang }, (t) => {
+  const home = temporaryFolder(t, 'herdr-worker-home-');
+  const asks = { t1: {}, t2: PLAN, t3: WITHHELD, t4: LEAKY_QUESTION, t5: LEAKY_PLAN };
+  const ids = Object.entries(asks).map(([address, fields], index) => writeAsk(home, address, index + 1, { fields }));
+  const queue = workerQueue(t, home, Object.fromEntries(Object.keys(asks).map((address) => [address, jobRecord(address)])));
+
+  const run = queue(['worker-menus', ...Object.keys(asks)]);
+
+  assert.deepEqual({ status: run.status, stderr: run.stderr }, { status: 0, stderr: '' });
+  for (const kept of [SYNTHETIC_CREDENTIAL, 'QUOKKAVELVET', 'AXOLOTLPRISM', ids[3], ids[4]]) {
+    assert.ok(!run.stdout.includes(kept), 'nothing of an ask that looks like it holds a credential is printed: ' + kept);
+  }
+  const { items, unread } = JSON.parse(run.stdout);
+  const common = (address, index) => ({ terminal: address, askId: ids[index], card: '857', askedAt: MENU_START + (index + 1) * 1000, answerable: true,
+    digest: askDigest(home, address, ids[index]), generation: GENERATION });
+  assert.deepEqual(byTerminal(items), [
+    { ...common('t1', 0), kind: 'question', toolName: 'AskUserQuestion', questions: [COLOUR] },
+    { ...common('t2', 1), kind: 'plan', toolName: 'ExitPlanMode', plan: PLAN.plan },
+    { ...common('t3', 2), kind: 'permission', toolName: 'Bash', input: WITHHELD.input, whole: false },
+  ], 'a clean ask, and a permission whose text the hook withheld, is printed whole');
+  assert.deepEqual(unread.toSorted(), ['t4', 't5'], 'the terminal of a withheld ask is named as unread');
+});
+
+const pickOf = (question, label) => (id) => ({ format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: [label] } } });
+const blueOf = pickOf(COLOUR, 'Blue');
+const choiceOf = (choice) => (id) => ({ format: 1, askId: id, by: 'panel', choice });
+
+test('ANTI-REGRESSION: worker-answer takes only the exact ask the panel showed', async (t) => {
+  const home = temporaryFolder(t, 'herdr-worker-home-');
+  // Changes the ask's file as a fresh ask under the same id would: every answer that fitted it still fits.
+  const reword = (folder) => {
+    const file = join(folder, 'ask.json');
+    writeFileSync(file, readFileSync(file, 'utf8').replace('The cool one', 'The cold one'));
+  };
+  /** @type {Record<string, { word: string, fields?: object, files?: object, record?: object, unreadable?: boolean, env?: object, answer?: (id: string) => unknown, digest?: string, generation?: string, askId?: string, newer?: boolean, before?: (folder: string) => void, during?: (folder: string) => void }>} */
+  const rows = {
+    'the exact question': { word: 'saved' },
+    'the exact permission': { word: 'saved', fields: PERMISSION, answer: choiceOf('Allow once') },
+    'the exact plan': { word: 'saved', fields: PLAN, answer: choiceOf('Approve plan') },
+    'a permission the hook withheld, denied': { word: 'saved', fields: WITHHELD, answer: choiceOf('Deny') },
+    'bytes changed since the panel drew it': { word: 'changed', before: reword },
+    'bytes changed during the terminal read': { word: 'changed', during: reword },
+    'another digest': { word: 'changed', digest: 'b'.repeat(64) },
+    'the generation of another process': { word: 'changed', record: { pid: 4108 } },
+    'the generation of another start': { word: 'changed', record: { created_ms: 1_798_416_000_008 } },
+    'an ended terminal': { word: 'changed', record: { state: 'finished' } },
+    'a terminal that cannot be read': { word: 'elsewhere', unreadable: true },
+    'another ask than the one that waits': { word: 'changed', askId: 'f'.repeat(32) },
+    'an ask a newer one replaced': { word: 'changed', newer: true },
+    'an ask whose hook has ended': { word: 'changed', fields: { pid: GONE_PID } },
+    'an ask answered in its tab': { word: 'changed', files: { end: TAB } },
+    ...Object.fromEntries(Object.entries(LEFT_OUT).map(([kind, question]) => [kind,
+      { word: 'elsewhere', fields: { questions: [question] }, answer: pickOf(question, 'Park the card') }])),
+    'a delivery choice on the second question': { word: 'elsewhere', fields: { questions: [COLOUR, LEFT_OUT['a delivery question']] },
+      answer: (id) => ({ format: 1, askId: id, by: 'panel', answers: { ...blueOf(id).answers, ...pickOf(LEFT_OUT['a delivery question'], 'Park the card')(id).answers } }) },
+    'a held Codex question': { word: 'elsewhere', fields: HELD_CODEX, answer: (id) => ({ format: 1, askId: id, by: 'panel', answers: { colour: { choices: ['Blue'] } } }) },
+    'a terminal that is no job': { word: 'elsewhere', record: { labels: { 'fabraik.role': 'coordinator' } } },
+    'a question that looks like it holds a credential': { word: 'elsewhere', fields: LEAKY_QUESTION, answer: pickOf(LEAKY_QUESTION.questions[0], 'Blue') },
+    'a plan that looks like it holds a credential': { word: 'elsewhere', fields: LEAKY_PLAN, answer: choiceOf('Approve plan') },
+    'an answer by Chief': { word: 'caller', answer: (id) => ({ ...blueOf(id), by: 'chief', window: 'c'.repeat(32), rationale: 'Blue fits.' }) },
+    'an answer by the Coordinator': { word: 'caller', answer: (id) => ({ ...blueOf(id), by: 'coordinator' }) },
+    'a caller in a Herdr terminal': { word: 'caller', env: { HC_TERMINAL_ID: 't3' } },
+    'a caller in a coordinated job': { word: 'caller', env: { FABRAIK_COORDINATED_JOB: '1' } },
+    'a caller in a Herdr terminal, for a changed ask': { word: 'caller', env: { HC_TERMINAL_ID: 't3' }, digest: 'b'.repeat(64) },
+    'an allow on a call not shown whole': { word: 'invalid', fields: { ...PERMISSION, whole: false }, answer: choiceOf('Allow once') },
+    'an answer that is not JSON': { word: 'invalid', answer: () => '{"format": 1,' },
+    'an answer that is not JSON, for a changed ask': { word: 'invalid', answer: () => '{"format": 1,', digest: 'b'.repeat(64) },
+    'an answer over 64 KiB': { word: 'invalid', answer: (id) => JSON.stringify(blueOf(id)) + ' '.repeat(64 * 1024) },
+    'an answer that names another ask': { word: 'invalid', answer: () => blueOf('f'.repeat(32)) },
+    'a choice the ask does not offer': { word: 'invalid', answer: pickOf(COLOUR, 'Green') },
+    'an answer that looks like it holds a credential': { word: 'invalid', answer: (id) => colourAnswer(id, 'use ' + SYNTHETIC_CREDENTIAL) },
+  };
+
+  const outcomes = {};
+  for (const [index, [name, row]] of Object.entries(rows).entries()) {
+    const address = 't' + (index + 1);
+    const n = index * 2 + 1;
+    const id = writeAsk(home, address, n, { fields: row.fields, files: row.files });
+    const digest = row.digest ?? askDigest(home, address, id);
+    if (row.newer) writeAsk(home, address, n + 1);
+    const folder = askFolder(home, address, id);
+    row.before?.(folder);
+    let before = bytesUnder(dirname(folder));
+    const answer = (row.answer ?? blueOf)(id);
+    const word = await /** @type {WorkerQueue} */ (queueCommand).workerAnswer({
+      home, terminal: address, askId: row.askId ?? id, digest, generation: GENERATION, env: row.env ?? {},
+      answer: typeof answer === 'string' ? answer : JSON.stringify(row.askId ? blueOf(row.askId) : answer),
+      readTerminal: (asked) => {
+        assert.equal(asked, address, name + ': the ask\'s own terminal is read');
+        if (row.unreadable) throw new Error('hc get timed out');
+        row.during?.(folder);
+        before = bytesUnder(dirname(folder));
+        return jobRecord(address, row.record);
+      },
+    });
+    const after = bytesUnder(dirname(folder));
+    const wrote = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((path) => !isDeepStrictEqual(before[path], after[path]));
+    outcomes[name] = { word, wrote: wrote.map((path) => basename(path)) };
+    if (word === 'saved') assert.deepEqual(JSON.parse(readFileSync(join(folder, 'answer.json'), 'utf8')), answer, name + ': the answer saved is the one sent');
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.entries(rows).map(([name, { word }]) => [name, { word, wrote: word === 'saved' ? ['answer.json'] : [] }])),
+    'each row gives its word, and only an exact ask gains a file');
+});
+
+test('ANTI-REGRESSION: worker-answer refuses any second answer, the same one included, changes no file, and checks the binding first', async (t) => {
+  const home = temporaryFolder(t, 'herdr-worker-home-');
+  const send = (address, id, fields = {}) => /** @type {WorkerQueue} */ (queueCommand).workerAnswer({ home, terminal: address, askId: id,
+    digest: askDigest(home, address, id), generation: GENERATION, answer: JSON.stringify(blueOf(id)), env: {}, readTerminal: () => jobRecord(address), ...fields });
+  const first = writeAsk(home, 't1', 1);
+  assert.equal(await send('t1', first), 'saved');
+  const damaged = writeAsk(home, 't2', 2, { files: { answer: 'an earlier answer, kept as it is' } });
+  const left = LEFT_OUT['a delivery question'];
+  const delivery = writeAsk(home, 't3', 3, { fields: { questions: [left] }, files: { answer: pickOf(left, 'Park the card')(askIdOf(3)) } });
+  const saved = bytesUnder(home);
+
+  const again = {
+    'the same answer': await send('t1', first),
+    'another answer': await send('t1', first, { answer: JSON.stringify(pickOf(COLOUR, 'Red')(first)) }),
+    'an answer beside a damaged one': await send('t2', damaged),
+    'another digest': await send('t1', first, { digest: 'b'.repeat(64) }),
+    'another generation': await send('t1', first, { generation: '4108:1798416000007' }),
+    'a question left out': await send('t3', delivery, { answer: JSON.stringify(pickOf(left, 'Park the card')(delivery)) }),
+  };
+
+  assert.deepEqual(again, {
+    'the same answer': 'answered', 'another answer': 'answered', 'an answer beside a damaged one': 'answered',
+    'another digest': 'changed', 'another generation': 'changed', 'a question left out': 'elsewhere',
+  }, 'a saved answer is told only to a caller that names the exact ask');
+  assert.deepEqual(bytesUnder(home), saved, 'no refused answer changes a file');
+});
+
+test('578 the worker-answer command publishes one answer and exits 0 with a refusal from a Herdr terminal', { skip: withoutShebang }, (t) => {
+  const home = temporaryFolder(t, 'herdr-worker-home-');
+  const queue = workerQueue(t, home, { t1: jobRecord('t1'), t2: jobRecord('t2') });
+  const command = (address, id) => ['worker-answer', address, id, askDigest(home, address, id), GENERATION, '--answer', JSON.stringify(blueOf(id))];
+  const outcome = ({ status, stdout, stderr }) => ({ status, stderr, printed: status === 0 ? JSON.parse(stdout) : stdout });
+  const [open, refused] = [writeAsk(home, 't1', 1), writeAsk(home, 't2', 2)];
+
+  assert.deepEqual(outcome(queue(command('t1', open))), { status: 0, stderr: '', printed: { result: 'saved' } });
+  assert.deepEqual(JSON.parse(readFileSync(join(askFolder(home, 't1', open), 'answer.json'), 'utf8')), blueOf(open));
+
+  const before = bytesUnder(home);
+  assert.deepEqual(outcome(queue(command('t1', open))), { status: 0, stderr: '', printed: { result: 'answered' } }, 'the ask takes one answer');
+  assert.deepEqual(outcome(queue(command('t2', refused), { HC_TERMINAL_ID: 't9' })), { status: 0, stderr: '', printed: { result: 'caller' } });
+  assert.deepEqual(bytesUnder(home), before, 'a refusal writes nothing');
 });
