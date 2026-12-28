@@ -663,7 +663,7 @@ export async function localCleanupProof(scope, observation, git, reserveOuter) {
 // `witnessFault` names a known failure in code, so a caller can report it without printing anything the error holds.
 const witnessFault = (error, fault) => Object.assign(error, { witnessFault: fault });
 
-function publishCleanupRecord(path, bytes, verify) {
+export function publishCleanupRecord(path, bytes, verify) {
   let present;
   try {
     present = witnessSnapshot(path);
