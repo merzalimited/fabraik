@@ -562,13 +562,20 @@ job's tab ends whatever runs in it without asking.
 
 **An interrupted start.** Before each launch the start saves a journal in `~/.local/state/fabraik-lead/`, or under
 `XDG_STATE_HOME` where you set it, and removes it once the job is proven running or Herdr clearly refused. If the
-outcome stays unknown, the journal holds that card everywhere and `start` prints its path. Start the card again once the
-worker is connected. If it still refuses, empty the worker the line names, or every worker where it names none. Have the
-Coordinator start no jobs, and wait until every `start` command has ended. Let the jobs on that worker finish or end
-them, close every other terminal there, and remove every finished record. Then
-`hc exec --on <worker> -- hc ls --all --table`, run on the coordinating machine, must print `no live terminals`. Only
-then delete the journal, if it is still there, and let starts resume. If you cannot reach the worker, or it still lists
-a terminal, keep the journal: it holds only this card. Nothing deletes it for you.
+outcome stays unknown, the journal holds that card everywhere and `start` prints its path. Nothing deletes it for you.
+To free the card:
+
+1. Check that the worker is connected and the project is placed on it. Have the Coordinator pause all starts, and wait
+   until every `start` command has ended. Then have it start this card again, on its own.
+2. Read what that start prints. If it says the launch lock is not free, wait and repeat it. If it calls an earlier launch
+   unresolved, with or without naming a worker, go on to step 3. After any other line, empty nothing and let
+   starts resume.
+3. Keep starts paused. Empty the worker the line names, or every worker where it names none: let its jobs finish or end
+   them, close every other terminal there, and remove every finished record.
+4. For each worker you emptied, run `hc exec --on <worker> -- hc ls --all --table` on the coordinating machine. Only
+   once each prints `no live terminals`, delete the journal, if it is still there, and let starts resume.
+
+If you cannot reach a worker, or it still lists a terminal, keep the journal: it holds only this card.
 
 **A card left claimed by a worker's job.** Only you free it. Look at the worker, end anything still running for the card
 and remove its old job record. Then clear the card's assignee and move the card to `Ready`. If a journal still stands,

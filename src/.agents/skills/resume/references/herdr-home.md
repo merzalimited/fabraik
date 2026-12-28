@@ -82,8 +82,8 @@ item 4a says.
 
   **An unknown launch.** A line that names a journal means an earlier launch may have left a job running. The journal
   holds the card on every machine, whatever its placement. Run `start` once more when the worker is connected and the
-  project is placed on it: it reports the job where it can prove it. If it still refuses, tell the owner the worker,
-  what was found and the journal's path. The journal stays until the owner has emptied that worker of every terminal.
+  project is placed on it: it reports the job where it can prove it. If its line calls an earlier launch unresolved,
+  tell the owner that whole line. The journal stays until the owner has emptied that worker of every terminal.
   Start no jobs while the owner does that. Never delete it yourself.
 
   **A worker's job** that is dead, stopped or unclear waits for the owner. Report its address and what it shows. Never
