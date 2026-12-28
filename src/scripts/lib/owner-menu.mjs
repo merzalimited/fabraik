@@ -42,11 +42,18 @@
 // one extra pass or, for a `B simplify`, its one trim, and its ordinary decisions in the window stay within
 // CHIEF_DECISION_CAP. Any other Chief answer is set aside.
 //
+// A job another computer launched here, which its launch marks with a workflow commit in FABRAIK_ADMITTED_HOME_COMMIT, rings
+// the Herdr document `fabraik.inbox` after an ask is written, an answer is set aside or an end is written, so that computer's
+// Inbox reads the asks again. A ring carries its time and nothing of the ask, and one that fails changes nothing here. The hook
+// settles only once its last ring has ended.
+//
 // Seams: `env` (the marks and HERDR_APP_HOME), `root` (the Claude Code hook's operating root, never the job's shell folder),
 // `git(args)` (git in the checkout, returning stdout), `hc(args)` and
-// `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)` and `duringTake()`, run under
-// the queue's lock as a Chief answer is taken.
+// `herdrApp(args)` (resolving `{ code, stdout, stderr }`), `now()` (milliseconds), `sleep(ms)`, `duringTake()`, run under
+// the queue's lock as a Chief answer is taken, and `connect(request, signal)`, which sends Herdr one JSON-RPC request and resolves
+// to its reply, or gives up when `signal` aborts.
 
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -136,6 +143,11 @@ const AUDIT_MAX = 4 * 1024 * 1024;
 const LOCK_STALE_MS = 60_000;
 const LOCK_WAIT_MS = 2_000;
 const LOCK_RETRY_MS = 50;
+// The document whose new version tells another computer's Inbox to read this one's asks again.
+const DOORBELL = 'fabraik.inbox';
+const COMMIT_ID = /^[0-9a-f]{40}$/;
+const RING_TRIES = 3;
+const RING_LIMIT_MS = 3_000;
 
 /** @typedef {{ role: 'job' | 'coordinator', repository: string, terminal: string, terminalPid: number,
  *   terminalCreatedMs: number, card?: string, worktree?: string, productRepository?: string }} CodexQuestionIdentity */
@@ -147,17 +159,24 @@ const LOCK_RETRY_MS = 50;
  *   now: () => number, sleep: (ms: number) => Promise<unknown>, codexEntryTime?: number,
  *   identifyCodex?: (input: unknown, scope: { root: string, terminal: string }) => Promise<CodexQuestionIdentity | undefined>,
  *   wakeJobQuestion?: (root: string, signal: AbortSignal) => Promise<unknown>,
- *   writeCodexDecision?: (output: unknown) => Promise<unknown>, duringTake?: () => void }} seams
+ *   writeCodexDecision?: (output: unknown) => Promise<unknown>, duringTake?: () => void,
+ *   connect?: (request: object, signal: AbortSignal) => Promise<unknown> }} seams
  * @returns {Promise<any>} any because it is the hook decision JSON written back
  */
-export async function ownerMenu(input, { env, root, git, hc, herdrApp, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision, duringTake }) {
+export async function ownerMenu(input, { env, root, git, hc, herdrApp, now, sleep, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision, duringTake, connect = hcConnect }) {
   const terminal = env.HC_TERMINAL_ID;
   if (terminal === undefined || !TERMINAL_NAME.test(terminal)) return undefined;
   if (!input || typeof input !== 'object' || typeof input.cwd !== 'string' || !input.tool_input || typeof input.tool_input !== 'object') return undefined;
   const { hook_event_name: event, tool_name: toolName } = input;
   const store = terminalStore(env, terminal, toolName === CODEX_QUESTION);
   if (store === undefined) return undefined;
-  const context = { terminal, store, git, hc, now, sleep, duringTake };
+  // A ring covers the one before it, which it stops, so none is left running when the last has ended.
+  let bell;
+  const ring = () => {
+    bell?.stop();
+    bell = ringInbox({ env, connect });
+  };
+  const context = { terminal, store, git, hc, now, sleep, duringTake, ring };
   if (toolName === CODEX_QUESTION) {
     return awaitHeldAnswer(input, { ...context, env, codexEntryTime, identifyCodex, wakeJobQuestion, writeCodexDecision });
   }
@@ -165,9 +184,14 @@ export async function ownerMenu(input, { env, root, git, hc, herdrApp, now, slee
   if (env.FABRAIK_COORDINATED_JOB === '1') {
     const card = env.PRE_APPROVED_RUN_CARD;
     if (!CARD_NUMBER.test(card ?? '')) return undefined;
-    if (event === 'PermissionRequest') return awaitAnswer(input, { ...context, card, repo: env.PRE_APPROVED_RUN_REPO, root });
-    if (event === 'PostToolUse' && ['AskUserQuestion', 'ExitPlanMode'].includes(toolName)) return endAsk(input, context);
-    return undefined;
+    // Awaited inside the try, so the last ring is started before the finally awaits it.
+    try {
+      if (event === 'PermissionRequest') return await awaitAnswer(input, { ...context, card, repo: env.PRE_APPROVED_RUN_REPO, root });
+      if (event === 'PostToolUse' && ['AskUserQuestion', 'ExitPlanMode'].includes(toolName)) return await endAsk(input, context);
+      return undefined;
+    } finally {
+      await bell?.ended;
+    }
   }
   // Only a native question can be answered for the Coordinator. Permission and plan decisions stay in its tab.
   if (env.FABRAIK_COORDINATED_COORDINATOR !== '1' || toolName !== 'AskUserQuestion' || !['PermissionRequest', 'PostToolUse'].includes(event)) return undefined;
@@ -178,6 +202,39 @@ export async function ownerMenu(input, { env, root, git, hc, herdrApp, now, slee
   const questionContext = { ...context, coordinator, questions };
   return event === 'PermissionRequest' ? awaitAnswer(input, questionContext) : endAsk(input, questionContext);
 }
+
+// Rings the doorbell of a job another computer launched, and undefined for any other job. `ended` resolves, and never rejects,
+// once the ring has landed, failed, been stopped or run for RING_LIMIT_MS; the last two end its `hc connect` child.
+function ringInbox({ env, connect }) {
+  if (env.FABRAIK_COORDINATED_JOB !== '1' || !COMMIT_ID.test(env.FABRAIK_ADMITTED_HOME_COMMIT ?? '')) return undefined;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stop = () => controller.abort();
+  const stopped = new Promise((resolve) => { signal.addEventListener('abort', resolve, { once: true }); });
+  const timer = setTimeout(stop, RING_LIMIT_MS);
+  const request = (method, params) => connect({ jsonrpc: '2.0', id: 1, method, params }, signal);
+  const rung = async () => {
+    try {
+      for (let tries = 0; tries < RING_TRIES; tries += 1) {
+        const { result: { version } } = await request('doc.get', { name: DOORBELL });
+        const { error } = await request('doc.set', { name: DOORBELL, value: { format: 1, at: Date.now() }, version });
+        if (error?.data?.kind !== 'conflict') return;
+      }
+    } catch {
+      // The ask files are the record; the session leaving `blocked` still makes the other computer read them.
+    }
+  };
+  return { stop, ended: Promise.race([rung(), stopped]).finally(() => clearTimeout(timer)) };
+}
+
+// Sends `request` through one `hc connect` child, which answers it and ends once its input closes.
+const hcConnect = (request, signal) => new Promise((resolve, reject) => {
+  const child = execFile('hc', ['connect'], { encoding: 'utf8', signal, killSignal: 'SIGKILL' }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  // An hc that ends before it reads its input fails its own run, never the hook.
+  const stdin = /** @type {import('node:stream').Writable} */ (child.stdin);
+  stdin.on('error', () => {});
+  stdin.end(`${JSON.stringify(request)}\n`);
+}).then((stdout) => JSON.parse(/** @type {string} */ (stdout)));
 
 async function coordinatorIdentity({ terminal, git, hc, herdrApp }) {
   try {
@@ -336,7 +393,7 @@ function askContent(kind, toolName, toolInput) {
 }
 
 async function awaitAnswer(input, context) {
-  const { terminal, store, now, sleep, coordinator } = context;
+  const { terminal, store, now, sleep, coordinator, ring } = context;
   const kind = kindOf(input.tool_name);
   const toolInput = input.tool_input;
   if (kind === 'question' && !wellFormed(toolInput.questions)) return undefined;
@@ -374,6 +431,7 @@ async function awaitAnswer(input, context) {
     : { worktree: checkout.worktree, card: context.card, ...askContent(kind, input.tool_name, toolInput), ...version, ...(repository ?? repositoryOf(checkout.git)) };
   const ask = { format: 1, id, terminal, pid: process.pid, kind, toolName: input.tool_name, ...content, askedAt };
   writeAtomic(join(folder, 'ask.json'), `${JSON.stringify(ask)}\n`);
+  ring();
 
   const started = now();
   let statusAt = started;
@@ -405,10 +463,14 @@ async function awaitAnswer(input, context) {
       if (chief && lstatSync(answerFile, { throwIfNoEntry: false })?.nlink !== 1) continue;
       writeAtomic(join(folder, 'rejected.json'), `${JSON.stringify({ format: 1, reason: /** @type {Error} */ (error).message })}\n`);
       unlinkSync(answerFile);
+      ring();
       continue;
     }
     if (!chief) writeAtomic(join(folder, 'taken.json'), `${JSON.stringify({ takenAt: now() })}\n`);
-    if (kind === 'permission') writeAtomic(join(folder, 'end.json'), `${JSON.stringify(DELIVERED)}\n`);
+    if (kind === 'permission') {
+      writeAtomic(join(folder, 'end.json'), `${JSON.stringify(DELIVERED)}\n`);
+      ring();
+    }
     return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
   }
 }
@@ -1125,7 +1187,7 @@ const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 // --- After the tool ------------------------------------------------------------------------------------------------
 
 async function endAsk(input, context) {
-  const { store, coordinator, terminal } = context;
+  const { store, coordinator, terminal, ring } = context;
   const toolInput = input.tool_input;
   const { answers, ...asked } = toolInput;
   const matchesSubject = (ask) => (coordinator ? ask.role === coordinator.role && ask.repository === coordinator.repository
@@ -1146,6 +1208,7 @@ async function endAsk(input, context) {
     const reason = coordinator ? "answered in the Coordinator's tab" : "answered in the job's tab";
     const sent = sentByPanel(ask, folder, toolInput, answers);
     writeAtomic(join(folder, 'end.json'), `${JSON.stringify(sent ? DELIVERED : { reason })}\n`);
+    ring();
     if (sent && sent.record.by === 'chief' && ['Testing gaps', 'Deferral'].includes(ask.questions[0].header)) {
       return awaitSettlement(folder, ask.questions[0].header, { window: sent.record.window, askId: ask.id, answer: sha256(sent.bytes), approved: true }, context);
     }

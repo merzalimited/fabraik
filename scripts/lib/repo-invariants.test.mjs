@@ -4,7 +4,8 @@
 // Recurring cost: two throwaway repositories, seven listings of the index, one hash pass over source files,
 // one vendor manifest comparison, one read pass over installed shared files, one parse of each shared script,
 // one parse of each eligible production module for the panel boundary, one parse of the testing strategy, one parse of the home-job
-// reference, one listing of the Codex seat folder, three protected-seat YAML parses and two lstat calls per run; no network.
+// reference, one parse of the settings approvals record, one listing of the Codex seat folder, three protected-seat YAML
+// parses and two lstat calls per run; no network.
 // Run: node --test scripts/lib/repo-invariants.test.mjs
 
 import { test } from 'node:test';
@@ -569,7 +570,7 @@ test('ANTI-REGRESSION: the cloud build discloses that its session acts on GitHub
 // Mutation: delete or reword the sentence, wrap the step in an HTML comment or fold it in a `<details>` block, and this goes red.
 test('ANTI-REGRESSION: the council discloses what a model on another service receives in every round', () => {
   const tree = fromMarkdown(readFileSync('src/.agents/skills/council/SKILL.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  // These two walkers repeat the trust guide test's, kept local because only these two tests use them.
+  // These two walkers repeat the trust guide test's, kept local because only these three tests use them.
   const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
   const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
   const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === '1. Set up');
@@ -655,6 +656,28 @@ test("ANTI-REGRESSION: the morning ledger's instructions disclose that its conte
   assert.ok(
     reference.includes('It never runs it, or reads or posts its output, which may hold a credential no check knows.'),
     'the Chief delegation reference must keep the Coordinator from running, reading or posting the ledger, and say why',
+  );
+});
+
+// new behaviour
+// The owner accepted two cases of an unverified workflow copy, and this entry is where both are disclosed.
+// Mutation: delete or reword any of the sentences, move them out of L82, or wrap the paragraph in an HTML comment or a
+// `<details>` block, and this goes red.
+test('ANTI-REGRESSION: L82 discloses that no workflow copy is verified before a worker question is read or answered', () => {
+  const tree = fromMarkdown(readFileSync('.agents/guard-loosenings/settings-approvals.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  // These walkers repeat the council test's and stay local, as they do there.
+  const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
+  const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
+  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === 'L82');
+  assert.notEqual(start, -1, 'the record must keep the entry "L82"');
+  const next = tree.children.findIndex((node, index) => index > start && node.type === 'heading' && node.depth === 2);
+  const section = tree.children.slice(start + 1, next === -1 ? tree.children.length : next);
+  // Raw HTML can fold or hide the disclosure.
+  assert.ok(!section.some(holdsHtml), 'L82 must stay free of HTML');
+  assert.ok(
+    section.some((node) => node.type === 'paragraph' && inline(node).replace(/\s+/g, ' ')
+      .includes("That matches the job's recorded path, label and launch argument, and proves nothing about the copy's content: a job's copy is verified once, when the job is prepared, and no copy is verified again, or checked for having been prepared, before worker-menus reads the questions, on every refresh, or before worker-answer takes an answer. So where a process of the owner's account on the worker alters a prepared copy, or starts a terminal that names a copy no preparation ever checked, that copy's script runs there on each read and can receive an answer the owner gives. The owner accepted both cases on #578.")),
+    'L82 must keep disclosing that no copy is verified again or checked for having been prepared, and that the owner accepted both cases',
   );
 });
 

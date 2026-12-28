@@ -14,6 +14,8 @@
 //   of `git rev-parse --path-format=absolute --git-common-dir`.
 // - `hc(args)` resolves to `{ code, stdout, stderr }`; the hook reads its terminal's status as `hc get <terminal> --json`.
 // - `now()` is the clock in milliseconds and `sleep(ms)` resolves when the waiting hook may look again.
+// - `connect(request)`, optional, sends one JSON-RPC request object through `hc connect` and resolves to the reply object; only
+//   a job another computer launched, whose env holds a commit id in FABRAIK_ADMITTED_HOME_COMMIT, makes such a request.
 // .claude/hooks/owner-menu.mjs reads stdin, calls ownerMenu with the real seams and prints what it returns.
 //
 // The library cases run ownerMenu on a real temporary Herdr home and worktree with a fake git, which hashes the saved
@@ -935,9 +937,10 @@ test('short name: a Home-root job reached through an 8.3 alias records its regis
   assert.match(foreign.repositoryUnread ?? '', /is in no checkout of the Home/);
 });
 
-// The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's.
+// The hook run as Claude Code runs it, with `input` on stdin, in the environment `env` adds to this one's. The mark of a job
+// another computer launched is cleared unless `env` sets it, so a suite run inside such a job rings nothing real.
 const runHook = (input, env, hook = HOOK) => spawnSync(process.execPath, [hook], { input: JSON.stringify(input), encoding: 'utf8', timeout: 20_000,
-  env: Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, value]) => value !== undefined)) });
+  env: Object.fromEntries(Object.entries({ ...process.env, FABRAIK_ADMITTED_HOME_COMMIT: undefined, ...env }).filter(([, value]) => value !== undefined)) });
 
 test('the hook wrapper hands PostToolUse to the library, which ends the waiting ask', { skip: withoutClaude }, async (t) => {
   const fx = menuFixture(t);
@@ -1010,6 +1013,309 @@ test("ANTI-REGRESSION: the Claude Code owner-menu hook resolves a Home job's che
   const record = fx.json(id, 'ask.json');
   assert.deepEqual({ worktree: realOf(record.worktree), repository: realOf(record.repository), repositoryUnread: record.repositoryUnread },
     { worktree: realOf(worktree), repository: realOf(clone), repositoryUnread: undefined });
+});
+
+// --- The Inbox doorbell of a worker's job (card #578) ---
+//
+// A job another computer launched on this one, which the launch marks with a workflow commit in FABRAIK_ADMITTED_HOME_COMMIT,
+// tells that computer's Inbox to read again by writing the Herdr document fabraik.inbox. connect(request) stands for one
+// "hc connect" child: it takes the JSON-RPC request object and resolves to the reply object. The oracle is the approved plan's
+// document value and ring points, and the request, reply and error envelopes the installed hc 0.1.23 gave the card's probes.
+const DOORBELL = 'fabraik.inbox';
+const DOORBELL_VERSION = 4;
+const refusedRequest = ({ id }, kind) => ({ jsonrpc: '2.0', id, error: { code: -32000, data: { kind }, message: kind } });
+const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+
+// The document fabraik.inbox as Herdr keeps it: a write lands only at the version last read. requests holds every request
+// as it came and rings the signal files the job's ask held at each write. reply decides what a request gets, and takes the
+// document's own answer to give.
+function doorbell(fx, reply = async (request, own) => own()) {
+  const state = { version: DOORBELL_VERSION, value: null };
+  const requests = [];
+  const rings = [];
+  const own = ({ id, method, params }) => {
+    if (method === 'doc.get') return { jsonrpc: '2.0', id, result: { ...state } };
+    if (params.version !== state.version) return refusedRequest({ id }, 'conflict');
+    state.version += 1;
+    state.value = params.value;
+    return { jsonrpc: '2.0', id, result: { version: state.version } };
+  };
+  const connect = async (request) => {
+    requests.push(structuredClone(request));
+    if (request.method === 'doc.set') {
+      rings.push(fx.asks().flatMap((id) => ['ask', 'rejected', 'end'].filter((name) => existsSync(fx.file(id, name + '.json')))));
+    }
+    return reply(request, () => own(request));
+  };
+  const hook = (input, seams) => {
+    const withDoorbell = { ...seams, connect };
+    return ownerMenu(input, withDoorbell);
+  };
+  return { requests, rings, hook, landed: () => state.version - DOORBELL_VERSION, writes: () => requests.filter(({ method }) => method === 'doc.set').length };
+}
+
+// A step that lets the ring's own work run until condition holds, and fails with why where it never does.
+const until = (condition, why) => {
+  let looks = 0;
+  return async () => {
+    await turn();
+    if (condition()) return undefined;
+    looks += 1;
+    assert.ok(looks < 50, why);
+    return AGAIN;
+  };
+};
+
+// What count rings that each land at once ask of Herdr, with the times the hook gave them, each a whole number of milliseconds.
+function assertRings(requests, count) {
+  const times = requests.filter(({ method }) => method === 'doc.set').map(({ params }) => params.value?.at);
+  for (const at of times) assert.ok(Number.isSafeInteger(at) && at > 1_000_000_000_000, 'a ring carries its time in milliseconds: ' + at);
+  assert.deepEqual(requests.map(({ jsonrpc, method, params }) => ({ jsonrpc, method, params })), Array.from({ length: count }, (_, index) => [
+    { jsonrpc: '2.0', method: 'doc.get', params: { name: DOORBELL } },
+    { jsonrpc: '2.0', method: 'doc.set', params: { name: DOORBELL, value: { format: 1, at: times[index] }, version: DOORBELL_VERSION + index } },
+  ]).flat(), 'each ring reads the document, then writes its format and time at that version, and nothing of the ask');
+}
+
+test("578 a worker job's question and permission ring fabraik.inbox when asked and when ended, with no ask text, a decision waits for its end ring, and a local job rings nothing", async (t) => {
+  const worker = { FABRAIK_ADMITTED_HOME_COMMIT: HEAD };
+  const questions = [COLOUR];
+  const asksQuestion = (fx) => permissionRequest(fx.worktree, 'AskUserQuestion', { questions });
+  const asksPermission = (fx) => permissionRequest(fx.worktree, 'Bash', { command: 'npm test' });
+  const tabAnswer = (fx) => answered(fx.worktree, questions, { [COLOUR.question]: 'Red' });
+
+  // A question: asked, its first answer set aside, then answered in the job's tab, whose hook run ends it.
+  const asking = menuFixture(t, worker);
+  const bell = doorbell(asking);
+  let ringsAtEnd;
+  const tabbed = await waitOn(asking, asksQuestion(asking), (ask) => [
+    until(() => bell.landed() === 1, 'no ring was recorded for the question asked'),
+    () => asking.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [COLOUR.question]: { choices: ['Green'] } } }),
+    refusedIn(asking, ask),
+    until(() => bell.landed() === 2, 'no ring was recorded for the answer set aside'),
+    async () => {
+      assert.equal(await bell.hook(tabAnswer(asking), asking.seams(null)), undefined);
+      ringsAtEnd = bell.landed();
+    },
+  ], bell.hook);
+  assert.equal(tabbed.result, undefined);
+  assert.equal(ringsAtEnd, 3, 'the hook that ends the question settles only once its ring has landed');
+  assert.deepEqual(bell.rings, [['ask'], ['ask', 'rejected'], ['ask', 'rejected', 'end']], 'each ring follows the file it tells of');
+  assertRings(bell.requests, 3);
+
+  // A permission: its first ring lands, then the reply to the end ring's write is held while the decision is due.
+  const deciding = menuFixture(t, worker);
+  const held = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let holding = false;
+  const heldBell = doorbell(deciding, async (request, own) => {
+    if (holding && request.method === 'doc.set') {
+      held.resolve(undefined);
+      await release.promise;
+    }
+    return own();
+  });
+  let decision;
+  const run = waitOn(deciding, asksPermission(deciding), (ask) => [
+    until(() => heldBell.landed() === 1, 'no ring was recorded for the permission asked'),
+    () => {
+      holding = true;
+      deciding.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', choice: 'Allow once' });
+    },
+  ], heldBell.hook).then(({ result }) => { decision = result; });
+  await Promise.race([held.promise, run]);
+  const [id] = deciding.asks();
+  assert.deepEqual(deciding.json(id, 'end.json'), { reason: 'delivered', via: 'panel' }, 'the end is recorded before its ring');
+  for (let turns = 0; turns < 20; turns += 1) await turn();
+  assert.equal(decision, undefined, 'the decision waits while its end ring is unanswered');
+  assert.equal(heldBell.landed(), 1, 'the end ring is the one held');
+  release.resolve(undefined);
+  await run;
+  assert.deepEqual(decision, decided({ behavior: 'allow' }));
+  assert.deepEqual(heldBell.rings, [['ask'], ['ask', 'end']]);
+  assertRings(heldBell.requests, 2);
+
+  // A job this computer started carries no commit mark, and a mark that is no commit id names no launch.
+  for (const commit of [undefined, '', 'main']) {
+    const fx = menuFixture(t, { FABRAIK_ADMITTED_HOME_COMMIT: commit });
+    const silent = doorbell(fx);
+    await waitOn(fx, asksQuestion(fx), () => [async () => { await silent.hook(tabAnswer(fx), fx.seams(null)); }], silent.hook);
+    const local = await waitOn(fx, asksPermission(fx), (ask) => [
+      () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', choice: 'Deny' }),
+    ], silent.hook);
+    assert.equal(local.result?.hookSpecificOutput?.decision.behavior, 'deny');
+    assert.deepEqual(silent.requests, [], 'a job with the commit mark ' + JSON.stringify(commit) + ' rings nothing');
+  }
+});
+
+test('578 a ring that fails, conflicts or hangs is tried and leaves the ask and its decision unchanged', async (t) => {
+  const fx = menuFixture(t);
+  const asWorker = (hook) => (input, seams) => hook(input, { ...seams, env: { ...seams.env, FABRAIK_ADMITTED_HOME_COMMIT: HEAD } });
+  // One permission allowed from the panel once ready: the decision and the ask's files, without the ask's own id and times.
+  const allowed = async (hook, ready = () => {}) => {
+    const { id, result } = await waitOn(fx, permissionRequest(fx.worktree, 'Bash', { command: 'npm test' }), (ask) => [
+      ready,
+      () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', choice: 'Allow once' }),
+    ], hook);
+    const files = Object.entries(fx.snapshot(id)).map(([name, text]) => [name, text.replaceAll(id, 'ID').replace(/"(askedAt|takenAt)":\d+/g, '"$1":0')]);
+    return { result, files };
+  };
+  const unrung = await allowed(ownerMenu);
+  assert.deepEqual(unrung.result, decided({ behavior: 'allow' }));
+  assert.deepEqual(unrung.files.map(([name]) => name), ['answer.json', 'ask.json', 'end.json', 'taken.json']);
+
+  const conflictOnWrite = async (request, own) => (request.method === 'doc.set' ? refusedRequest(request, 'conflict') : own());
+  let conflicts = 0;
+  // Each way a ring goes wrong, by name: the reply it gets, the writes its first ring makes and the writes of both rings.
+  const faults = {
+    'its command fails': { reply: async () => { throw new Error('hc could not be started'); }, first: 0, both: 0 },
+    'Herdr refuses it': { reply: async (request) => refusedRequest(request, 'unavailable'), first: 0, both: 0 },
+    'every write conflicts': { reply: conflictOnWrite, first: 3, both: 6 },
+    'one write conflicts': { reply: async (request, own) => (request.method === 'doc.set' && (conflicts += 1) === 1 ? refusedRequest(request, 'conflict') : own()),
+      first: 2, both: 3, landed: 2 },
+    // The one real wait: a ring gives up after its 3 seconds, and the guard below stops a hook that never does.
+    'it never replies': { reply: () => new Promise(() => {}), first: 0, both: 0 },
+  };
+  for (const [fault, { reply, first, both, landed = 0 }] of Object.entries(faults)) {
+    const bell = doorbell(fx, reply);
+    const guard = Promise.withResolvers();
+    const timer = setTimeout(() => guard.reject(new Error(fault + ': the hook never gave its decision')), 20_000);
+    try {
+      const outcome = await Promise.race([guard.promise,
+        allowed(asWorker(bell.hook), until(() => bell.requests.length > 0 && bell.writes() === first, fault + ': connect was not called for a ring'))]);
+      assert.deepEqual(outcome, unrung, fault + ': the decision and the ask files are those of a job that rings nothing');
+    } finally {
+      clearTimeout(timer);
+    }
+    assert.deepEqual({ writes: bell.writes(), landed: bell.landed() }, { writes: both, landed }, fault + ': a conflicting write is tried three times at most');
+  }
+
+  // The hook run that ends a question in the job's tab keeps its end signal and its silence too.
+  const failing = doorbell(fx, faults['its command fails'].reply);
+  const questions = [COLOUR];
+  const tabbed = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), () => [async () => {
+    const before = failing.requests.length;
+    assert.equal(await asWorker(failing.hook)(answered(fx.worktree, questions, { [COLOUR.question]: 'Red' }), fx.seams(null)), undefined);
+    assert.ok(failing.requests.length > before, 'the end of a question is rung');
+  }]);
+  assert.deepEqual(fx.json(tabbed.id, 'end.json'), { reason: "answered in the job's tab" });
+});
+
+test('578 the hook wrapper rings through hc when a permission is asked and when it ends, and prints the decision', {
+  skip: withoutClaude || (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+}, async (t) => {
+  const fx = menuFixture(t, { FABRAIK_ADMITTED_HOME_COMMIT: HEAD });
+  const bin = join(dirname(fx.home), 'bin');
+  const record = join(bin, 'requests');
+  mkdirSync(bin);
+  writeFileSync(record, '');
+  const terminal = { address: TERMINAL, name: 'fabraik-job-' + CARD, state: 'live',
+    status: { app: 'claude-code', kind: 'permission', msg: 'answer: a menu', state: 'blocked' } };
+  // The stand-in hc answers the terminal read, and each request "hc connect" reads to the end of its input, which it records
+  // with whether the ask had ended.
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    'const { appendFileSync, existsSync, readdirSync, readFileSync } = require("node:fs");',
+    'const args = process.argv.slice(2).join(" ");',
+    'if (args === ' + JSON.stringify('get ' + TERMINAL + ' --json') + ') { console.log(' + JSON.stringify(JSON.stringify(terminal)) + '); process.exit(0); }',
+    'if (args !== "connect") process.exit(2);',
+    'const store = ' + JSON.stringify(fx.store) + ';',
+    'for (const line of readFileSync(0, "utf8").split("\\n").filter(Boolean)) {',
+    '  const { jsonrpc, id, method, params } = JSON.parse(line);',
+    '  const ended = readdirSync(store).some((ask) => existsSync(store + "/" + ask + "/end.json"));',
+    '  appendFileSync(' + JSON.stringify(record) + ', JSON.stringify({ jsonrpc, method, name: params.name, ended }) + "\\n");',
+    '  const result = method === "doc.get" ? { value: null, version: 0 } : { version: params.version + 1 };',
+    '  console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));',
+    '}',
+  ].join('\n'), { mode: 0o755 });
+
+  const env = { ...process.env, ...fx.seams(null).env, PATH: bin + delimiter + process.env.PATH };
+  const child = spawn(process.execPath, [HOOK], { env });
+  // A hook that never takes the answer is stopped, so the test fails instead of hanging.
+  const timer = setTimeout(() => child.kill(), 20_000);
+  t.after(() => { clearTimeout(timer); child.kill(); });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exited = new Promise((resolve) => { child.on('close', resolve); });
+  child.stdin.end(JSON.stringify(permissionRequest(fx.worktree, 'Bash', { command: 'npm test' })));
+
+  let id;
+  while ((id = fx.asks().find((name) => existsSync(fx.file(name, 'ask.json')))) === undefined) {
+    assert.ok(child.exitCode === null && child.signalCode === null, 'the hook ended without publishing an ask: ' + stderr);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  // Answered whatever the ring did, so a hook that rings nothing still decides and exits.
+  fx.answer(id, { format: 1, askId: id, by: 'panel', choice: 'Allow once' });
+  assert.deepEqual({ code: await exited, stderr }, { code: 0, stderr: '' });
+  assert.deepEqual(JSON.parse(stdout), decided({ behavior: 'allow' }));
+  const requests = readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(requests.filter(({ method }) => method === 'doc.set'), [
+    { jsonrpc: '2.0', method: 'doc.set', name: DOORBELL, ended: false },
+    { jsonrpc: '2.0', method: 'doc.set', name: DOORBELL, ended: true },
+  ], 'hc connect carried one ring for the ask and one for its end');
+});
+
+test('578 the hook leaves no hc connect child running when Herdr never replies', {
+  skip: withoutClaude || (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+}, async (t) => {
+  // The process ids the stand-in records, one for each "hc connect" child.
+  let record;
+  const connected = () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+      return false;
+    }
+  };
+  // Registered before the fixture's own cleanup, which removes the record.
+  t.after(() => { for (const pid of connected().filter(alive)) process.kill(pid, 'SIGKILL'); });
+  const fx = menuFixture(t, { FABRAIK_ADMITTED_HOME_COMMIT: HEAD });
+  const bin = join(dirname(fx.home), 'bin');
+  record = join(bin, 'connected');
+  mkdirSync(bin);
+  const terminal = { address: TERMINAL, name: 'fabraik-job-' + CARD, state: 'live',
+    status: { app: 'claude-code', kind: 'permission', msg: 'answer: a menu', state: 'blocked' } };
+  // The stand-in hc answers the terminal read, and each "hc connect" records its process id and then never replies or ends.
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    'const { appendFileSync } = require("node:fs");',
+    'const args = process.argv.slice(2).join(" ");',
+    'if (args === ' + JSON.stringify('get ' + TERMINAL + ' --json') + ') { console.log(' + JSON.stringify(JSON.stringify(terminal)) + '); process.exit(0); }',
+    'if (args !== "connect") process.exit(2);',
+    'appendFileSync(' + JSON.stringify(record) + ', process.pid + "\\n");',
+    'setInterval(() => {}, 1000);',
+  ].join('\n'), { mode: 0o755 });
+
+  const env = { ...process.env, ...fx.seams(null).env, PATH: bin + delimiter + process.env.PATH };
+  const child = spawn(process.execPath, [HOOK], { env });
+  // A hook that never takes the answer is stopped, so the test fails instead of hanging.
+  const timer = setTimeout(() => child.kill(), 20_000);
+  t.after(() => { clearTimeout(timer); child.kill(); });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exited = new Promise((resolve) => { child.on('close', resolve); });
+  child.stdin.end(JSON.stringify(permissionRequest(fx.worktree, 'Bash', { command: 'npm test' })));
+
+  // Answered only once the first ring's child is running, so the end's ring has one to stop.
+  let id;
+  while ((id = fx.asks().find((name) => existsSync(fx.file(name, 'ask.json')))) === undefined || connected().length === 0) {
+    assert.ok(child.exitCode === null && child.signalCode === null, 'the hook ended without publishing an ask and ringing through hc connect: ' + stderr);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  fx.answer(id, { format: 1, askId: id, by: 'panel', choice: 'Allow once' });
+  assert.deepEqual({ code: await exited, stderr }, { code: 0, stderr: '' });
+  assert.deepEqual(JSON.parse(stdout), decided({ behavior: 'allow' }));
+  const pids = connected();
+  assert.ok(pids.length >= 2, `hc connect ran for the ask's ring and its end's, not ${pids.length} times`);
+  // A killed child can take a moment to be reaped.
+  for (let looks = 0; looks < 100 && pids.some(alive); looks += 1) await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.deepEqual(pids.filter(alive), [], 'no hc connect child outlives the hook');
 });
 
 // The enrolled repository and card 857's pull request number the approval journey's GitHub holds.

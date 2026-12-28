@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "5da26f815959835ae6f3593e207192b87756ba6845e74bf0c33614a68cc118b9"
+      "sha256": "6da544255356c88cf396683541f9d71f3e3faef1e8e0f80b8537b55fdc4d57b1"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "d24e68db56332601c3e8b182b80c5c0623e4bf4ded4242e308af51ca2f5cb545"
+      "sha256": "815ad3d451521a7f3ac9f2c526f4b937ce7d8135065b38c55bfc4797152c7268"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1481,11 +1481,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "c7827e570ae0af332191d6dcd41bb050c0b54221e8e5ec564652c0fba3f68128"
+      "sha256": "9aec084c148261cf52e30a36127d2141596933b86f4535e7aaefa80ab356dbde"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "d93cc9d6061ff453652016d58de0699518be0bce2322039dd661d0697744e341"
+      "sha256": "b9537c208c2b51760648c5309c716ebefbf86bf3a21b032a794e84a86c703d66"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
@@ -1493,7 +1493,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "e7613682ded6ae9239f0070e5d1d7aa891a515e778c0c86eba809bad398f257b"
+      "sha256": "327a0c0cf690c99034c4fde0d94f8b4352af853712825438eb1a79f0e0d48d95"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
@@ -1517,11 +1517,11 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "2739e73540bdcbac9c56ab76ae3fb92c8a1fc704288fd4be8ca92ab1985b8cd3"
+      "sha256": "c67f0e486042bf8344dd22dad7a53761c7120a15e58032ff9e7857341667f86c"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "6477f30634f2e8edde0d20dfaeaa1e92f8438bbdb43a48b4e43f8a112887d697"
+      "sha256": "e81a2a8db3f1c539b0dcc4b11c7df45266dbb0963b2cb6910e94a7b2dce8d45e"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1881,11 +1881,11 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "91eb5bfa2f1f99fd310e2b4bc1037064dcff78d8b87469aa12c579d820716d23"
+      "sha256": "5535cb5eba45fb505e552fc73cb96c8c0fe42de4342e1485b74ddb956bc7de9a"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "6c72bc27a1a4147abb9dc35b7cf7cca23b6cf8038a9413406148972a22397613"
+      "sha256": "2440bee6f8a07f3a6a1bc0ec7a9658b9703f2ad9e03cce26acf4e8bbcc807286"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",

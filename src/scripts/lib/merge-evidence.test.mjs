@@ -2146,6 +2146,23 @@ console.log(JSON.stringify(assessReviewBody(readFileSync(0, 'utf8'), []).reasons
   assert.deepEqual(actual, expected);
 });
 
+// new behaviour: `redact` reads a text as long as the largest ask. A synchronous match cannot be interrupted in-process, so a
+// child process runs it and its limit only turns a stall into a failure; it asserts no timing.
+test("ANTI-REGRESSION: redact reads a text of the largest ask size, and still hides a URL's user information", () => {
+  const user = ['made', 'up', 'user'].join('-');
+  const password = ['made', 'up', 'pass', '1'].join('-');
+  // `1http` is no scheme, but the `http` within it is.
+  const schemes = ['https://', 'svn+ssh://', 'h2://', '1http://'];
+  const addresses = schemes.map((scheme) => scheme + [user, password].join(':') + '@example.invalid/path');
+  const script = `import { readFileSync } from 'node:fs';
+import { redact } from ${JSON.stringify(new URL('./merge-evidence.mjs', import.meta.url).href)};
+const large = 'a'.repeat(1024 * 1024);
+console.log(JSON.stringify({ unchanged: redact(large) === large, addresses: JSON.parse(readFileSync(0, 'utf8')).map(redact) }));`;
+  const { status, stdout } = spawnSync(process.execPath, ['--input-type=module', '--eval', script], { input: JSON.stringify(addresses), encoding: 'utf8', timeout: 60_000 });
+  assert.deepEqual({ status, stdout },
+    { status: 0, stdout: JSON.stringify({ unchanged: true, addresses: schemes.map((scheme) => scheme + '[redacted]@example.invalid/path') }) + '\n' });
+});
+
 // new behaviour: card #700 claim C2. Where both bodies are read, at ready, at merge and with a pull request before
 // delivery, they carry the same review findings record or neither carries one. Oracle: the card's "saved and published
 // records must match" and the plan's literal message.

@@ -15,8 +15,9 @@ import { element, called, isDisabled, loadPanel, readCache, textOf, flatText, wa
   headerOf, topCounts, FLOOR, CLAUDE_CODE, CODEX, SPINNER, jobTerminal, HANDLED_ID, pressHandled,
   PERMISSION, terminalList, NO_TERMINALS, switchHalves, switchNames, openHandled, openWaiting, handlerOf, SHEET_ID,
   printed, refusedWith, storedShot, pressesOf, assertControl, assertImagePress, DIGEST_ID, mergedLineOf, mergedName, pressMergedBar, seenScene,
-  SEEN_KEY, SEEN_NOW, declared, trackedFocused, drawnIn, REVEAL, focusablesIn, idsLost, revealProblems, tabWindow, sideOf } from './herdr-queue-fixtures.mjs';
+  SEEN_KEY, SEEN_NOW, declared, trackedFocused, drawnIn, REVEAL, focusablesIn, idsLost, revealProblems, tabWindow, sideOf, press, controlsIn } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
+/** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 
 const SEND_ICON = 'mods/workspace-chrome/chevron-right.svg';
 const SPINNER_ICON = 'mods/workspace-chrome/spinner.svg';
@@ -1331,11 +1332,16 @@ test("a handled question's receipt names its project as a merge's does", async (
 
 // The Needs you card of the session at `address`: the nearest element above its Open control that holds the card.
 function needsCardAt(tree, address) {
+  const open = nodeWithId(tree, `fabraik-queue-go-${address}`);
+  assert.ok(open, `the Open control of ${address} is drawn`);
+  const card = cardAround(tree, open);
+  assert.ok(card, `the card of ${address} is drawn`);
+  return card;
+}
+function cardAround(tree, inner) {
   const parents = new Map(walk(tree));
-  let node = nodeWithId(tree, `fabraik-queue-go-${address}`);
-  assert.ok(node, `the Open control of ${address} is drawn`);
-  while (node !== undefined && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
-  assert.ok(node, `the card of ${address} is drawn`);
+  let node = inner;
+  while (node && called(node, 'overflow_hidden').length === 0) node = parents.get(node);
   return node;
 }
 
@@ -6485,4 +6491,481 @@ test('ANTI-REGRESSION: the Inbox never says nobody needs you while a read of the
   const unsure = { hero: true, claims: [], unread: [], dot: mockup.idle };
   const nobody = { hero: true, claims: ['Nobody needs you. 1 running.'], unread: [], dot: mockup.done };
   assert.deepEqual({ first, landed, later, relanded }, { first: unsure, landed: nobody, later: unsure, relanded: nobody });
+});
+
+// --- Asks of worker machines (card #578) ---
+//
+// `queue.mjs menus` names the workers, `remote-menus` prints what each one's jobs ask, `remote-wait` ends when one may have
+// changed and `remote-answer` relays one answer and prints a word. The replies are written by hand in the shapes those commands
+// print, and every drawn word, argument list and delay is the approved plan's.
+
+const NOBODY = 'Nobody needs you. 0 running.';
+const SENT = 'Sent; waiting for the job to take it';
+const RETRY_MS = 60_000;
+const WORKERS_UNREAD = 'Worker machines: the lead file could not be read, so their questions were not read';
+const MACBOOK_UNREACHED = 'macbook cannot be reached, so its questions were not read.';
+const MACBOOK_UNREAD = 'Some questions on macbook could not be read. Check its tabs.';
+
+// Ask number `n` of terminal `t<n>` on a worker, a question unless `fields` say otherwise, and the key its card has.
+const remoteAsk = (n, card, fields) => ({ terminal: `t${n}`, askId: menuAskId(n), card, kind: 'question', toolName: 'AskUserQuestion',
+  askedAt: Date.parse(localTime(12, 9, 5)), answerable: true, digest: String(n).repeat(64), generation: '4107:1798416000007', ...fields });
+const remoteKey = (machine, n) => `menu:${machine}/t${n}/${menuAskId(n)}`;
+const portQuestion = (question) => ({ questions: [{ question, header: 'Port', multiSelect: false, options: [{ label: '8080' }, { label: '9090' }] }] });
+const permissionFor = (input, whole = true) => ({ kind: 'permission', toolName: 'Bash', input, whole });
+const localPermission = (n, card, input) => waitingMenu(n, { card, questions: undefined, askedAt: Date.parse(localTime(12, 9, 5)), ...permissionFor(input) });
+// What `remote-menus` prints of the worker `name`: read whole at version 4, or not reached.
+const workerRead = (name, items = [], fields = {}) => ({ name, id: `${name}-core`, version: 4, reached: true, unread: [], items, ...fields });
+const unreachedWorker = (name) => ({ name, id: null, version: null, reached: false, unread: 'all', items: [] });
+
+// A panel not yet started, whose commands print what `fleet` holds at each run: the local asks and the workers' names, none
+// where absent and null where unread, unless `menusFail`; the machines a read names, or every one, once `hold` settles, unless
+// `readFails`; and what `answer` gives.
+/**
+ * @typedef {{ workers?: string[] | null, machines?: { name: string }[], agents?: object[], local?: object[], menusFail?: boolean,
+ *   readFails?: boolean, hold?: Promise<void>, answer?: (machine: string) => ExecResult | Promise<ExecResult> }} Fleet
+ */
+async function fleetPanel(/** @type {Fleet} */ fleet) {
+  const menus = menusPrint(() => ({ items: fleet.local ?? [], problems: fleet.workers === null ? [WORKERS_UNREAD] : [], workers: fleet.workers }));
+  const host = await loadPanel(async (program, args) => {
+    const { machines = [], menusFail, readFails, hold, answer = () => OK } = fleet;
+    const operands = args.slice(2, -2);
+    if (args[1] === 'remote-answer') return answer(operands[0]);
+    if (args[1] !== 'remote-menus') return menusFail && args[1] === 'menus' ? refusedWith('no home') : menus(program, args);
+    await hold;
+    return readFails ? refusedWith('Herdr could not list its machines')
+      : printed({ machines: machines.filter(({ name }) => operands.length === 0 || operands.includes(name)) });
+  }, {}, { lifecycle: true });
+  host.agentList = fleet.agents ?? [];
+  host.setCache(panelCache([]));
+  return host;
+}
+async function fleetScene(/** @type {Fleet} */ fleet) {
+  const host = await fleetPanel(fleet);
+  await host.started();
+  return host;
+}
+const runsOf = (host, command) => ran(host).filter(({ args }) => args[1] === command);
+// The workers each `remote-menus` run named.
+const workersNamed = (host) => runsOf(host, 'remote-menus').map(({ args }) => args.slice(2, -2));
+const workerChanged = (host, name) => host.endWait(printed({ changed: [name] }));
+const delayPasses = (host) => host.task(() => host.runDue());
+
+// The Needs you card that shows `text`.
+function cardShowing(tree, text) {
+  const shown = [...walk(tree)].map(([node]) => node).find((node) => node.kids.includes(text));
+  assert.ok(shown, `an ask showing "${text}" is drawn: ${strings(tree).join(' | ')}`);
+  const card = cardAround(tree, shown);
+  assert.ok(card, `"${text}" is drawn in a card`);
+  return card;
+}
+const badgesIn = (card) => [...walk(card)].map(([node]) => node).filter((node) => labelOf(node)?.startsWith('On '))
+  .map((node) => ({ name: labelOf(node), text: strings(node), tooltip: tooltipOf(node) }));
+const badgeOf = (machine) => [{ name: `On ${machine}`, text: [machine], tooltip: machine }];
+const controlNames = (node) => controlsIn(node).map(controlName).sort();
+const listLines = (host) => strings(nodeWithId(host.render(), 'fabraik-queue-list'));
+const answerLines = (host) => listLines(host).filter((line) => /^Card \d+ on /.test(line));
+const machineLines = (host) => listLines(host).filter((line) => /cannot be reached|^Some questions on /.test(line));
+
+// new behaviour (card #578, S3 test 1)
+test('578 the Inbox shows local and machine-badged remote questions and permission prompts together, sends a left out one to its tab, and a press relays to that machine and ask', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  // Herdr lists the sessions of macbook/t3 and macbook/t5 and not macbook/t4's or studio/t3's; the worker leaves t5's question out.
+  // Herdr lists macbook/t6 as working though its ask is still read.
+  const question = remoteAsk(3, '7', portQuestion('Which port on macbook?'));
+  const permission = remoteAsk(4, '8', permissionFor('npm run build'));
+  const working = remoteAsk(6, '4', portQuestion('Which port while working?'));
+  const partial = remoteAsk(3, '9', permissionFor('npm run deploy', false));
+  /** @type {Fleet} */
+  const fleet = {
+    workers: ['macbook', 'studio'],
+    machines: [workerRead('macbook', [question, permission, working]), workerRead('studio', [partial])],
+    agents: [herdrAgent('t1', 'blocked', 1), herdrAgent('t2', 'blocked', 2), herdrAgent('macbook/t3', 'blocked', 3), herdrAgent('macbook/t5', 'blocked', 5),
+      herdrAgent('macbook/t6', 'working', 6)],
+    local: [waitingMenu(1, { card: '5', questions: [{ ...COLOUR_QUESTION, question: 'Which colour here?' }] }), localPermission(2, '6', 'npm test')],
+    answer: () => {
+      fleet.machines = [workerRead('macbook', [question, { ...permission, answerable: false, delivery: 'sent' }, working]), workerRead('studio', [partial])];
+      return printed({ result: 'saved' });
+    },
+  };
+  const host = await fleetScene(fleet);
+  let tree = host.render();
+  const remote = [
+    { text: 'Which port on macbook?', machine: 'macbook', pill: 'Question', controls: ['8080', '9090', 'Open', sendName(7)] },
+    { text: 'npm run build', machine: 'macbook', pill: 'Permission', controls: ['Allow once', 'Deny', sendName(8)] },
+    { text: 'npm run deploy', machine: 'studio', pill: 'Permission', controls: ['Deny', sendName(9)] },
+  ];
+  for (const { text, machine, pill, controls } of remote) {
+    const card = cardShowing(tree, text);
+    assert.deepEqual(badgesIn(card), badgeOf(machine), `${text}: one badge names its machine`);
+    assert.deepEqual(strings(card).slice(0, 2), [pill, machine], `${text}: the badge follows the kind pill`);
+    assert.deepEqual(controlNames(card), controls, `${text}: its own answers, Allow once only for a call shown whole and Open only for a session Herdr lists`);
+  }
+  for (const [text, controls] of /** @type {[string, string[]][]} */ ([['Which colour here?', ['Blue', 'Open', 'Red', sendName(5)]], ['npm test', ['Allow once', 'Deny', 'Open', sendName(6)]]])) {
+    const card = cardShowing(tree, text);
+    assert.deepEqual(badgesIn(card), [], `${text}: a local card has no badge`);
+    assert.deepEqual(controlNames(card), controls, `${text}: a local card keeps its answers`);
+  }
+  const leftOut = needsCardAt(tree, 'macbook/t5');
+  assert.ok(strings(leftOut).includes('Answer in its tab'), `the left out question is answered in its tab: ${strings(leftOut).join(' | ')}`);
+  assert.deepEqual(badgesIn(leftOut), badgeOf('macbook'), 'its card names its machine too');
+  assert.deepEqual(controlNames(leftOut), ['Open'], 'and offers no answer');
+  assert.ok(!strings(tree).includes('Which port while working?'), `a session listed as working draws no card of its ask: ${strings(tree).join(' | ')}`);
+  assert.ok(strings(tree).includes('6 need you'), `the header counts every card: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(host.agentOrders.at(-1), ['t1', 't2', 'macbook/t3', 'macbook/t5', 'macbook/t6'], "Herdr's order holds only sessions it lists");
+
+  await press(host, buttonOf(tree, remoteKey('macbook', 4), 'Allow once'));
+  assert.deepEqual(runsOf(host, 'remote-answer'), [queueCall('remote-answer', 'macbook', 'macbook-core', 't4', '00000000000000000000000000000004',
+    '4444444444444444444444444444444444444444444444444444444444444444', '4107:1798416000007', '--answer',
+    '{"format":1,"askId":"00000000000000000000000000000004","by":"panel","choice":"Allow once"}')], 'the press relays one answer to that machine and ask');
+  assert.deepEqual(runsOf(host, 'answer-menu'), [], 'and answers nothing on this computer');
+  assert.equal(commandsRun(host).at(-1), 'remote-menus', 'the remote asks are read again');
+  tree = host.render();
+  assert.ok(strings(tree).includes('5 need you') && !strings(tree).includes('npm run build'), `the answered ask left Needs you: ${strings(tree).join(' | ')}`);
+  assert.equal(flatText(nodeWithId(tree, HANDLED_ID)), 'Handled today (1)', 'and is handled, though Herdr lists no session for it');
+  await pressHandled(host);
+  const drawn = strings(host.render());
+  assert.ok(drawn.includes('card 8') && drawn.includes(SENT), `with its receipt: ${drawn.join(' | ')}`);
+
+  // macbook/t3 and studio/t3 ask under one ask id, and the read after the answer still lists both as they were.
+  const twins = await fleetScene({ workers: ['macbook', 'studio'], machines: [workerRead('macbook', [question]), workerRead('studio', [partial])],
+    answer: () => printed({ result: 'saved' }) });
+  await press(twins, buttonOf(twins.render(), remoteKey('macbook', 3), '8080'));
+  tree = twins.render();
+  assert.ok(!strings(tree).includes('Which port on macbook?'), `the answered ask on macbook left Needs you: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(controlNames(cardShowing(tree, 'npm run deploy')), ['Deny', sendName(9)], "studio's ask of the same id still waits with its answers");
+});
+
+// new behaviour (card #578, S3 test 2)
+test("ANTI-REGRESSION: an unread worker's last known ask stays shown with no control and never reads as nobody needing the owner", async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const lastKnown = 'Last known question. It cannot be answered here until macbook is read again.';
+  const [first, second] = [remoteAsk(3, '7', portQuestion('Which port first?')), remoteAsk(4, '8', portQuestion('Which port second?'))];
+  const readWhole = [workerRead('macbook', [first, second])];
+  const answers = (card) => ['8080', '9090', sendName(card)];
+  const assertAnswerable = (tree, ask, why) => {
+    const card = cardShowing(tree, ask.questions[0].question);
+    assert.deepEqual(controlNames(card), answers(ask.card), `${why}: the ask can be answered`);
+    assert.ok(!strings(card).includes(lastKnown), `${why}: and is not called last known`);
+  };
+  const assertLastKnown = (tree, ask, why) => {
+    const card = cardShowing(tree, ask.questions[0].question);
+    assert.deepEqual(strings(card).slice(0, 2), ['Question', 'macbook'], `${why}: the card keeps its pill and badge`);
+    assert.deepEqual([...controlsIn(card), ...nodesOf(card, 'input')], [], `${why}: it has no control`);
+    assert.equal(strings(card).filter((line) => line === lastKnown).length, 1, `${why}: one line says so: ${strings(card).join(' | ')}`);
+    assert.ok(!strings(card).some((line) => /Not delivered|send again/.test(line)), `${why}: and none asks for the answer again: ${strings(card).join(' | ')}`);
+  };
+  /** @type {{ why: string, now: Fleet, lines: string[], kept?: boolean, whole?: { name: string }[] }[]} */
+  const losses = [
+    { why: 'unreachable', now: { machines: [unreachedWorker('macbook')] }, lines: [MACBOOK_UNREACHED] },
+    { why: 'unreachable after an undelivered answer', now: { machines: [unreachedWorker('macbook')] }, lines: [MACBOOK_UNREACHED],
+      whole: [workerRead('macbook', [{ ...first, delivery: 'undelivered' }, second])] },
+    { why: 'one terminal unread', now: { machines: [workerRead('macbook', [second], { unread: ['t3'] })] }, lines: [MACBOOK_UNREAD], kept: true },
+    { why: 'a read that fails whole', now: { readFails: true }, lines: [MACBOOK_UNREAD] },
+    { why: 'a list of workers that cannot be read', now: { workers: null }, lines: [] },
+    { why: 'a menus run that fails once workers were named', now: { menusFail: true }, lines: [] },
+  ];
+  for (const { why, now, lines, kept = false, whole = readWhole } of losses) {
+    const listUnread = now.workers === null || now.menusFail === true;
+    /** @type {Fleet} */
+    const fleet = { workers: ['macbook'], machines: whole };
+    const host = await fleetScene(fleet);
+    let tree = host.render();
+    for (const ask of [first, second]) assertAnswerable(tree, ask, `${why}, before it`);
+
+    Object.assign(fleet, now);
+    if (listUnread) await host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
+    else await workerChanged(host, 'macbook');
+    tree = host.render();
+    assertLastKnown(tree, first, why);
+    (kept ? assertAnswerable : assertLastKnown)(tree, second, why);
+    assert.deepEqual(machineLines(host), lines, `${why}: at most one line names the machine`);
+    assert.equal(strings(tree).includes(WORKERS_UNREAD), now.workers === null, `${why}: the menus' own problem is drawn only where the list is unread`);
+    const { claims, unread } = inboxSaid(host);
+    assert.deepEqual(claims, [], `${why}: nothing claims that nobody needs the owner`);
+    assert.deepEqual(unread, now.menusFail ? ['Waiting menus unread: queue: no home'] : [], `${why}: a failed menus run alone says so`);
+
+    Object.assign(fleet, { workers: ['macbook'], machines: whole, menusFail: false, readFails: false });
+    const menusRuns = runsOf(host, 'menus').length;
+    await delayPasses(host);
+    assert.equal(runsOf(host, 'menus').length - menusRuns, listUnread ? 1 : 0, `${why}: the delay runs menus again only where the list is unread`);
+    tree = host.render();
+    for (const ask of [first, second]) assertAnswerable(tree, ask, `${why}, once read again`);
+    assert.deepEqual(machineLines(host), [], `${why}: the machine line goes once it is read again`);
+  }
+
+  /** @type {Fleet} */
+  const dropping = { workers: ['macbook'], machines: readWhole };
+  const typing = await fleetScene(dropping);
+  const [box] = nodesOf(cardShowing(typing.render(), 'Which port first?'), 'input');
+  typing.type(box, 'typed but not sent');
+  dropping.machines = [unreachedWorker('macbook')];
+  await workerChanged(typing, 'macbook');
+  assertLastKnown(typing.render(), first, 'with text typed');
+  dropping.machines = readWhole;
+  await delayPasses(typing);
+  const tree = typing.render();
+  assert.deepEqual(nodesOf(cardShowing(tree, 'Which port first?'), 'input').map((input) => input.state.text), [''], 'the box comes back empty');
+  assert.ok(![...strings(tree), ...nodesOf(tree, 'input').map((input) => input.state.text)].includes('typed but not sent'), 'and the typed text is nowhere');
+
+  // With no ask ever read, only the unfinished read itself keeps the empty state away.
+  const unsure = { hero: true, claims: [], unread: [], dot: MOCKUP.graphite.idle };
+  const held = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  /** @type {Fleet} */
+  const cold = { workers: ['macbook'], machines: [unreachedWorker('macbook')], hold: held.promise };
+  const host = await fleetPanel(cold);
+  const started = host.started();
+  await nextTurn();
+  assert.equal(workersNamed(host).length, 1, 'the first remote read is running');
+  assert.deepEqual(inboxSaid(host), unsure, 'a worker not yet read');
+  held.resolve();
+  await started;
+  assert.deepEqual(inboxSaid(host), unsure, 'a worker the first read could not reach');
+  assert.deepEqual(machineLines(host), [MACBOOK_UNREACHED]);
+  cold.machines = [workerRead('macbook')];
+  await delayPasses(host);
+  assert.deepEqual(inboxSaid(host), { ...unsure, claims: [NOBODY], dot: MOCKUP.graphite.done }, 'a worker read whole with no ask does say so');
+  const again = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  cold.hold = again.promise;
+  const reading = host.click(refreshControl(host.render()));
+  await nextTurn();
+  assert.deepEqual(inboxSaid(host), unsure, 'a worker read whole before, while a further read of it runs');
+  again.resolve();
+  await reading;
+  await nextTurn();
+  assert.deepEqual(inboxSaid(host), { ...unsure, claims: [NOBODY], dot: MOCKUP.graphite.done }, 'which says so again once that read lands');
+
+  const unlisted = await fleetScene({ workers: null });
+  assert.deepEqual(inboxSaid(unlisted), unsure, 'a list of workers never read');
+  assert.ok(listLines(unlisted).includes(WORKERS_UNREAD), 'and its problem is drawn');
+
+  await t.test('a read overtaken by a queued full re-read restores no control', async () => {
+    /** @type {Fleet} */
+    const fleet = { workers: ['macbook'], machines: readWhole };
+    const host = await fleetScene(fleet);
+    const listed = () => host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
+    const overtaken = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+    fleet.hold = overtaken.promise;
+    const reading = host.click(refreshControl(host.render()));
+    await nextTurn();
+    fleet.workers = null;
+    await listed();
+    assertLastKnown(host.render(), first, 'the list of workers lost during a read');
+    const queued = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+    Object.assign(fleet, { workers: ['macbook'], hold: queued.promise });
+    await listed();
+    overtaken.resolve();
+    await reading;
+    await nextTurn();
+    assert.equal(workersNamed(host).length, 3, 'the queued read of every worker is running');
+    assertLastKnown(host.render(), first, 'once the overtaken read lands');
+    queued.resolve();
+    await nextTurn();
+    assertAnswerable(host.render(), first, 'once the queued read lands');
+  });
+
+  await t.test('a last known card has no Open', async () => {
+    /** @type {Fleet} */
+    const fleet = { workers: ['macbook'], machines: readWhole, agents: [herdrAgent('macbook/t3', 'blocked', 3)] };
+    const host = await fleetScene(fleet);
+    assert.deepEqual(controlNames(cardShowing(host.render(), 'Which port first?')), ['8080', '9090', 'Open', sendName(7)], 'read whole, its card has one Open');
+    fleet.machines = [unreachedWorker('macbook')];
+    await workerChanged(host, 'macbook');
+    assertLastKnown(host.render(), first, 'blocked, its ask last known');
+  });
+});
+
+// new behaviour (card #578, S3 test 3)
+test('578 a remote answer that is refused or not confirmed says so once at the top, naming its card and machine, until the next answer or Refresh', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const question = remoteAsk(3, '7', portQuestion('Which port?'));
+  const permission = remoteAsk(4, '8', permissionFor('npm run build'));
+  const unconfirmed = (card) => `Card ${card} on macbook: Not confirmed: macbook did not reply. If the question still waits here, answer again; it cannot be applied twice.`;
+
+  // Two answers under way at once: macbook's card is gone at the next read and studio's was answered elsewhere.
+  const replies = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  /** @type {Fleet} */
+  const refusing = { workers: ['macbook', 'studio'], machines: [workerRead('macbook', [question]), workerRead('studio', [permission])],
+    answer: async (machine) => { await replies.promise; return printed({ result: machine === 'macbook' ? 'changed' : 'answered' }); } };
+  const refused = await fleetScene(refusing);
+  const tree = refused.render();
+  cardShowing(tree, 'Which port?');
+  const sending = [press(refused, buttonOf(tree, remoteKey('macbook', 3), '8080')), press(refused, buttonOf(tree, remoteKey('studio', 4), 'Deny'))];
+  refusing.machines = [workerRead('macbook'), workerRead('studio', [{ ...permission, answerable: false, delivery: 'sent' }], { unread: ['t9'] })];
+  replies.resolve();
+  await Promise.all(sending);
+  const refusals = ['Card 7 on macbook: Not sent: this is no longer the question that waits.', 'Card 8 on studio: Not sent: an answer is already saved.'];
+  const assertRefusals = (why) => {
+    const lines = listLines(refused);
+    assert.deepEqual(lines.slice(0, 2).sort(), refusals, `${why}: each refusal is a line at the top: ${lines.join(' | ')}`);
+    assert.equal(lines[2], 'Some questions on studio could not be read. Check its tabs.', `${why}: above the machine line`);
+    assert.equal(answerLines(refused).length, 2, `${why}: each is said once`);
+    assert.ok(!strings(refused.render()).some((line) => line.includes('failed')), `${why}: and nowhere as a failed command`);
+  };
+  assertRefusals('after the read that follows the answers');
+  assert.ok(!listLines(refused).includes('Which port?'), 'the refused question is gone');
+  assert.equal(flatText(nodeWithId(refused.render(), HANDLED_ID)), 'Handled today (1)', 'the other one is handled');
+  await workerChanged(refused, 'macbook');
+  assertRefusals('after one more read');
+  await press(refused, refreshControl(refused.render()));
+  assert.deepEqual(answerLines(refused), [], 'Refresh takes the refusals away');
+
+  /** @type {Fleet} */
+  const silent = { workers: ['macbook'], machines: [workerRead('macbook', [question])], answer: () => printed({ result: 'unconfirmed' }) };
+  const lost = await fleetScene(silent);
+  const portControls = ['8080', '9090', sendName(7)];
+  await press(lost, buttonOf(lost.render(), remoteKey('macbook', 3), '8080'));
+  assert.deepEqual(answerLines(lost), [unconfirmed(7)], 'an unconfirmed answer says so');
+  assert.deepEqual(controlNames(cardShowing(lost.render(), 'Which port?')), portControls, 'its card still waits with its answers');
+  silent.machines = [workerRead('macbook', [{ ...question, delivery: 'undelivered' }], { version: 5 })];
+  await workerChanged(lost, 'macbook');
+  assert.deepEqual(answerLines(lost), [unconfirmed(7)], 'an undelivered answer may be an earlier one, so the line stays');
+  const undelivered = cardShowing(lost.render(), 'Which port?');
+  assert.ok(strings(undelivered).includes("Not delivered: the job on macbook did not confirm that it took it. Answer in the job's tab or send again."),
+    `the undelivered card names its machine: ${strings(undelivered).join(' | ')}`);
+  assert.deepEqual(controlNames(undelivered), portControls, 'and takes the answer again');
+  silent.machines = [workerRead('macbook', [{ ...question, answerable: false, delivery: 'sent' }], { version: 6 })];
+  await workerChanged(lost, 'macbook');
+  assert.deepEqual(answerLines(lost), [], 'a read that shows it sent takes the line away');
+  assert.equal(flatText(nodeWithId(lost.render(), HANDLED_ID)), 'Handled today (1)', 'and the card is handled');
+
+  // The card waits on through every reply, so each press is the next answer, which takes the line before it away.
+  const here = localPermission(1, '5', 'npm test');
+  /** @type {Fleet} */
+  const asking = { workers: ['macbook'], machines: [workerRead('macbook', [permission])], agents: [herdrAgent('t1', 'blocked', 1)], local: [here] };
+  const host = await fleetScene(asking);
+  for (const [reply, line] of /** @type {[ExecResult, string][]} */ ([
+    [printed({ result: 'elsewhere' }), 'Card 8 on macbook: Not sent: answer this in its tab on macbook.'],
+    [printed({ result: 'invalid' }), 'Card 8 on macbook: Not sent: this answer does not fit the question, or looks like it holds a credential.'],
+    [printed({ result: 'caller' }), 'Card 8 on macbook: Not sent: this command refused the calling session or answer source.'],
+    [printed({ result: 'machine' }), 'Card 8 on macbook: Not sent: macbook is not connected as the computer shown.'],
+    [refusedWith('Herdr could not list its machines'), unconfirmed(8)],
+    [printed({ result: 'a word the panel does not know' }), unconfirmed(8)],
+  ])) {
+    asking.answer = () => reply;
+    await press(host, buttonOf(host.render(), remoteKey('macbook', 4), 'Deny'));
+    assert.deepEqual(answerLines(host), [line], `${reply.stdout || reply.stderr}: one line, and none of the answer before it`);
+  }
+  await press(host, buttonOf(host.render(), here.key, 'Deny'));
+  assert.equal(runsOf(host, 'answer-menu').length, 1, 'a local answer is sent');
+  assert.deepEqual(answerLines(host), [], 'and takes the line away too');
+
+  /** @type {Fleet} */
+  const redo = { workers: ['macbook'], machines: [workerRead('macbook', [question])], answer: () => printed({ result: 'saved' }) };
+  const again = await fleetScene(redo);
+  await press(again, buttonOf(again.render(), remoteKey('macbook', 3), '8080'));
+  assert.ok(!strings(again.render()).includes('Which port?'), 'a saved answer takes the card out of Needs you, though the read still lists it');
+  redo.machines = [workerRead('macbook', [{ ...question, delivery: 'undelivered' }], { version: 5 })];
+  await workerChanged(again, 'macbook');
+  assert.deepEqual(controlNames(cardShowing(again.render(), 'Which port?')), portControls, 'until it is reported undelivered');
+
+  /** @type {Fleet} */
+  const pair = { workers: ['macbook'], machines: [workerRead('macbook', [question, permission])], answer: () => printed({ result: 'changed' }) };
+  const both = await fleetScene(pair);
+  await press(both, buttonOf(both.render(), remoteKey('macbook', 3), '8080'));
+  assert.deepEqual(answerLines(both), ['Card 7 on macbook: Not sent: this is no longer the question that waits.'], 'the first of two asks is refused');
+  pair.answer = () => printed({ result: 'saved' });
+  await press(both, buttonOf(both.render(), remoteKey('macbook', 4), 'Deny'));
+  cardShowing(both.render(), 'Which port?');
+  assert.deepEqual(answerLines(both), [], 'the answer to the other ask takes its line away');
+});
+
+// new behaviour (card #578, S3 test 4)
+test('578 the waiter starts again after an unchanged end without reading asks, after a failure only once its delay passes, reads an unread worker again after that delay at an unchanged version, and never starts with no worker', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const unchanged = printed({ changed: [] });
+  const broken = refusedWith("Herdr's connection ended");
+  const seen = (host) => host.waits.map(({ args }) => JSON.parse(args[2]));
+  const delays = (host) => host.oneShots.map(({ ms }) => ms);
+
+  /** @type {Fleet} */
+  const fleet = { workers: ['macbook'], machines: [workerRead('macbook')] };
+  const host = await fleetScene(fleet);
+  assert.deepEqual(host.waits.map(({ program, args }) => ({ program, args })), [queueCall('remote-wait', '{"macbook":4}')], 'one wait starts at the version read');
+  assert.equal(workersNamed(host).length, 1, 'after one read');
+  assert.deepEqual(delays(host), [], 'and no delay is pending');
+  await host.endWait(unchanged);
+  assert.deepEqual(seen(host), [{ macbook: 4 }, { macbook: 4 }], 'a wait that ends unchanged starts again');
+  assert.equal(workersNamed(host).length, 1, 'and reads no ask');
+  await host.endWait(broken);
+  await host.task(() => host.render());
+  assert.equal(host.waits.length, 2, 'a failed wait does not start again at once');
+  assert.deepEqual(delays(host), [RETRY_MS], 'but after one delay');
+  // The worker asks while nothing waits, and no session Herdr lists changes.
+  fleet.machines = [workerRead('macbook', [remoteAsk(3, '7', portQuestion('Which port?'))], { version: 5 })];
+  await delayPasses(host);
+  assert.deepEqual(seen(host).slice(2), [{ macbook: 4 }], 'once it passes, a wait starts at the version last read');
+  assert.equal(workersNamed(host).length, 1, 'and a worker read whole is not read for the failure');
+  assert.deepEqual(delays(host), [], 'the delay is spent');
+  await workerChanged(host, 'macbook');
+  assert.deepEqual(workersNamed(host).slice(1), [['macbook']], 'the wait that names the worker reads it');
+  cardShowing(host.render(), 'Which port?');
+  assert.deepEqual(seen(host).slice(3), [{ macbook: 5 }], 'and the next wait starts at the new version');
+
+  /** @type {Fleet} */
+  const partly = { workers: ['macbook', 'studio'], machines: [workerRead('macbook'), workerRead('studio', [], { version: 9, unread: ['t6'] })] };
+  const retrying = await fleetScene(partly);
+  assert.deepEqual(seen(retrying), [{ macbook: 4 }], 'a worker not read whole is left out of the wait');
+  assert.deepEqual(delays(retrying), [RETRY_MS], 'and its next read waits for one delay');
+  await retrying.endWait(unchanged);
+  assert.deepEqual(delays(retrying), [RETRY_MS], 'an unchanged end adds no second delay');
+  await retrying.endWait(broken);
+  assert.deepEqual(delays(retrying), [RETRY_MS], 'nor does a failed wait');
+  assert.equal(retrying.waits.length, 2, 'which starts no wait before the delay');
+  assert.equal(workersNamed(retrying).length, 1, 'and nothing is read before it');
+  await delayPasses(retrying);
+  assert.deepEqual(workersNamed(retrying).slice(1), [['studio']], 'the delay reads the unread worker alone');
+  assert.deepEqual(seen(retrying).slice(2), [{ macbook: 4 }], 'and starts the failed wait again');
+  assert.deepEqual(delays(retrying), [RETRY_MS], 'a worker still unread waits for one more delay');
+  partly.machines = [workerRead('macbook'), workerRead('studio', [remoteAsk(6, '9', portQuestion('Which port on studio?'))], { version: 9 })];
+  await delayPasses(retrying);
+  assert.deepEqual(workersNamed(retrying).slice(1), [['studio'], ['studio']], 'which reads it alone again, at the same version');
+  cardShowing(retrying.render(), 'Which port on studio?');
+  assert.deepEqual(delays(retrying), [], 'once it is read whole no delay is pending');
+  await retrying.endWait(unchanged);
+  assert.deepEqual(seen(retrying).slice(3), [{ macbook: 4, studio: 9 }], 'and the next wait holds both');
+
+  for (const [why, result] of /** @type {[string, ExecResult][]} */ ([['names a worker', printed({ changed: ['macbook'] })], ['fails', broken]])) {
+    const closed = await fleetScene({ workers: ['macbook'], machines: [workerRead('macbook')] });
+    await closed.panel.close();
+    await closed.endWait(result);
+    assert.deepEqual([workersNamed(closed).length, closed.waits.length, delays(closed)], [1, 1, []], `a wait that ${why} after the Inbox closed reads, waits and delays nothing`);
+  }
+
+  const alone = await fleetScene({});
+  await alone.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
+  await alone.task(() => alone.render());
+  assert.deepEqual([alone.waits, alone.oneShots, commandsRun(alone)], [[], [], ['menus', 'menus']], 'with no worker nothing waits, retries or reads a machine');
+
+  const stray = await fleetScene({ workers: ['macbook'], machines: [workerRead('macbook')] });
+  await stray.endWait(printed({ changed: ['laptop'] }));
+  assert.deepEqual([workersNamed(stray).length, stray.waits.length, delays(stray)], [1, 1, [RETRY_MS]], 'a wait that names only unknown machines counts as failed');
+  await delayPasses(stray);
+  assert.deepEqual([workersNamed(stray).length, stray.waits.length, delays(stray)], [1, 2, []], 'so it starts again after the delay');
+
+  /** @type {Fleet} */
+  const two = { workers: ['macbook', 'studio'], machines: [workerRead('macbook'), workerRead('studio')] };
+  const reader = await fleetScene(two);
+  await reader.task(() => reader.render());
+  const reads = () => workersNamed(reader).slice(1);
+  reader.machineList = [...reader.machineList, { name: 'macbook', layout: 'ready' }];
+  await reader.task(() => reader.render());
+  assert.deepEqual(reads(), [[]], 'a change in the machines reads every worker');
+  await reader.task(() => reader.render());
+  assert.deepEqual(reads(), [[]], 'once');
+  await press(reader, refreshControl(reader.render()));
+  assert.deepEqual(reads(), [[], []], 'Refresh reads every worker once');
+
+  const held = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  two.hold = held.promise;
+  const presses = [reader.click(refreshControl(reader.render()))];
+  await nextTurn();
+  two.machines = [workerRead('macbook', [remoteAsk(3, '7', portQuestion('Which port?'))]), workerRead('studio')];
+  presses.push(reader.click(refreshControl(reader.render())));
+  await nextTurn();
+  assert.equal(reads().length, 3, 'no second read starts while one runs');
+  held.resolve();
+  await Promise.all(presses);
+  await nextTurn();
+  assert.deepEqual(reads(), [[], [], [], []], 'the request made during it runs once it lands');
+  cardShowing(reader.render(), 'Which port?');
 });

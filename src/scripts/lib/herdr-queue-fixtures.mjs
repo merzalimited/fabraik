@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 export const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 // What `queue.mjs` prints on stderr, with exit 2, for any argument shape it does not take.
-export const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>\n';
+export const QUEUE_USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir> | worker-menus <terminal>... | worker-answer <terminal> <askId> <digest> <generation> --answer <json> | remote-wait <seen> --home <dir> | remote-menus [<machine>...] --home <dir> | remote-answer <machine> <machineId> <terminal> <askId> <digest> <generation> --answer <json> --home <dir>\n';
 
 export const A = join('/', 'repos', 'a');
 export const B = join('/', 'repos', 'b');
@@ -271,6 +271,8 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // `{ path, settled, cancelled }`: it rejects at once where `refusedWatches` maps its path to a cause, `batch(path, paths)`
 // resolves the open watch of `path` with that batch and settles what the panel started from it, and its `cancel()` resolves
 // it with [], as Herdr's do. A task whose start opens a watch keeps watching for good, so no settle waits for it; `svg` and `image` record the path they draw.
+// `exec` records a `remote-wait` in `waits`, not in `calls`, as `{ program, args, settled }`, and leaves it running, so no settle waits for
+// the task whose start ran it either; `endWait(result)` ends the one open wait with that result and settles what the panel started from it.
 // `setCache` sets the text `readTextFile` gives the panel's own `load()`, none where it is null; while `cacheGate` holds a
 // promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset; `render` is the panel's render, which fails the
 // test if it makes an `InputState`, as the kit forbids; `type` types into a drawn input and fires its change handlers, and
@@ -311,7 +313,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   const refuseFocusWhileRendering = () => {
     if (rendering) throw new Error('FocusHandle.focus() cannot run during render or layout; mutate state from an event handler');
   };
-  // The task whose start is running, which a watch opened during it marks as a watcher.
+  // The task whose start is running, which a watch or a remote wait opened during it marks as a watcher.
   /** @type {{ watcher?: boolean } | null} */
   let starting = null;
   let host;
@@ -378,7 +380,18 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     TableRow: { new: (id, index) => element('table-row', id, { index }) },
     TableHead: { new: (id, index) => element('table-head', id, { index }) },
     TableCell: { new: (id, index) => element('table-cell', id, { index }) },
-    exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => { calls.push(call); return typeof execResult === 'function' ? execResult(...call) : execResult; },
+    exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => {
+      const [program, args] = call;
+      if (args[1] === 'remote-wait') {
+        if (starting !== null) starting.watcher = true;
+        return new Promise((resolve) => {
+          const entry = { program, args, settled: false, resolve: (/** @type {ExecResult} */ result) => { entry.settled = true; resolve(result); } };
+          host.waits.push(entry);
+        });
+      }
+      calls.push(call);
+      return typeof execResult === 'function' ? execResult(...call) : execResult;
+    },
     appHome: () => '/herdr/home',
     props: () => props,
     window: () => host.windowValue,
@@ -472,6 +485,13 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     start(cx);
     await drain(before);
   };
+  // Ends a watch or a wait and settles what its task then starts: it runs on, to its next watch or wait, before the next turn.
+  const runOn = async (end) => {
+    const before = pending.length;
+    end();
+    await nextTurn();
+    await drain(before);
+  };
   const render = () => {
     rendering = true;
     let tree;
@@ -507,6 +527,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     machineList: [{ name: null, layout: 'ready' }],
     agentOrders: [],
     watches: [],
+    waits: [],
     refusedWatches: new Map(),
     handles,
     scrolls,
@@ -528,11 +549,12 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     batch: async (path, paths) => {
       const open = host.watches.filter((watch) => watch.path === path && !watch.settled);
       assert.equal(open.length, 1, `one watch of ${path} is open, found ${open.length}`);
-      const before = pending.length;
-      open[0].resolve(paths);
-      // The watching task runs on to its next watch, and starts what the batch asks for, before the next turn.
-      await new Promise((resolve) => { setImmediate(resolve); });
-      await drain(before);
+      await runOn(() => open[0].resolve(paths));
+    },
+    endWait: async (result) => {
+      const open = host.waits.filter((wait) => !wait.settled);
+      assert.equal(open.length, 1, `one remote wait is open, found ${open.length}`);
+      await runOn(() => open[0].resolve(result));
     },
     click: (button) => {
       const before = pending.length;
@@ -1577,6 +1599,8 @@ export const menuItem = (queue, id) => queue.items.find((item) => item.category 
 
 export function codexAnswerCommand(t, home) {
   const env = { ...process.env };
+  // An empty config folder, since `menus` reads the lead file there and this computer's own may name workers.
+  env.XDG_CONFIG_HOME = temporaryFolder(t, 'herdr-queue-config-');
   const commandCanReadTerminal = process.platform !== 'win32';
   const terminalFile = join(home, 'terminal.json');
   const showTerminal = (record) => writeFileSync(terminalFile, JSON.stringify(record));
@@ -1796,4 +1820,84 @@ export function plantStaleLock(state) {
   // Set after the sentinel is written, which would otherwise renew the folder's age.
   const stale = new Date(Date.now() - 2 * 60_000);
   utimesSync(lock, stale, stale);
+}
+
+// --- A stand-in Herdr that reaches worker machines (card #578) ---
+//
+// Its replies are those the installed hc 0.1.23 gave the card's probes. `world` is plain JSON, so the same answers serve a test in
+// its own process and the stand-in `hc` program: `machines` holds the rows of `hc machine ls`; `versions`, by machine, the
+// version of the document fabraik.inbox; `jobs`, by machine, the record of each address that machine's own job list names; and
+// `runs`, by machine, the finished run of a queue command there, by its words after the script's path, or by `worker-answer`
+// alone. A version or record that is a string is the kind of the error Herdr gives, and a machine without jobs or without the
+// run fails that command. `get` and `exec` take a machine by its name or, as `machines` holds it, its permanent id.
+
+// The finished `hc exec --json` run of a worker command that printed `printed`; `fields` replace fields of its reply.
+export function workerRun(printed, fields = {}) {
+  return { code: 0, stderr: '', stdout: JSON.stringify({ code: 0, ms: 114, signal: null, stderr: '',
+    stdout: Buffer.from(printed).toString('base64'), timed_out: false, truncated: false, ...fields }) };
+}
+
+// The finished run of `hc <args>`.
+export function herdrRun(world, args) {
+  const printed = (reply) => ({ code: 0, stdout: JSON.stringify(reply), stderr: '' });
+  const [verb, target] = args;
+  const named = (word) => world.machines.find((row) => row.id === word)?.name ?? word;
+  if (args.join(' ') === 'machine ls --json') return printed({ machines: world.machines });
+  if (verb === 'get' && args.length === 3 && args[2] === '--json') {
+    const [machine, address] = target.split('/');
+    const record = world.jobs[named(machine)]?.[address] ?? 'not_found';
+    if (typeof record !== 'string') return printed({ ...record, address: target });
+    return { code: record === 'not_found' ? 3 : 1, stdout: '', stderr: JSON.stringify({ error: { kind: record, message: record + ' ' + target } }) };
+  }
+  if (verb === 'exec' && target === '--on') {
+    const machine = named(args[2]);
+    const words = args.slice(args.indexOf('--') + 1);
+    const jobs = world.jobs[machine];
+    if (words[0] === 'hc' && jobs) {
+      return workerRun(JSON.stringify({ hidden_finished: 0, machines: [], terminals: Object.keys(jobs).map((address) => ({ address, state: 'live' })) }));
+    }
+    const run = world.runs[machine]?.[words[2] === 'worker-answer' ? words[2] : words.slice(2).join(' ')];
+    return run ?? workerRun('', { code: 1 });
+  }
+  return { code: 2, stdout: '', stderr: 'unexpected hc ' + args.join(' ') };
+}
+
+// What `hc connect` replies to one JSON-RPC `request`.
+export function herdrReply(world, { id, method, params }) {
+  if (method === 'events.subscribe') return { jsonrpc: '2.0', id, result: { channel: null, seq: 6, terminals: [] } };
+  const version = method === 'doc.get' ? world.versions[params.on] ?? 'machine_unknown' : 'unknown_method';
+  if (typeof version !== 'string') return { jsonrpc: '2.0', id, result: { value: null, version } };
+  return { jsonrpc: '2.0', id, error: { code: -32000, data: { kind: version }, message: version } };
+}
+
+// A folder whose `hc` program answers from `world`, and the argument list of each time it ran.
+export function standInHerdr(t, world) {
+  const bin = temporaryFolder(t, 'herdr-relay-bin-');
+  const record = join(bin, 'calls');
+  writeFileSync(record, '');
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    workerRun, herdrRun, herdrReply,
+    'const world = ' + JSON.stringify(world) + ';',
+    'const args = process.argv.slice(2);',
+    'require("node:fs").appendFileSync(' + JSON.stringify(record) + ', JSON.stringify(args) + "\\n");',
+    'if (args.join(" ") === "connect") {',
+    '  require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => console.log(JSON.stringify(herdrReply(world, JSON.parse(line)))));',
+    '} else {',
+    '  const run = herdrRun(world, args);',
+    '  process.stdout.write(run.stdout);',
+    '  process.stderr.write(run.stderr);',
+    '  process.exitCode = run.code;',
+    '}',
+  ].join('\n'), { mode: 0o755 });
+  return { bin, calls: () => readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
+}
+
+// A configuration folder whose lead file holds `lead`, written as JSON unless it is already text, or no lead file where undefined.
+export function leadFolder(t, lead) {
+  const folder = temporaryFolder(t, 'herdr-relay-config-');
+  if (lead === undefined) return folder;
+  mkdirSync(join(folder, 'fabraik'));
+  writeFileSync(join(folder, 'fabraik', 'lead.json'), typeof lead === 'string' ? lead : JSON.stringify(lead));
+  return folder;
 }

@@ -125,7 +125,7 @@ tint of one or a text shade of one.
 | `solid`, `solid_foreground` | The main answer's background and its outline at rest, and its text |
 | `background` | Background of an answer box and of a Needs you card's detail well |
 | `hover` | Background of an outlined, ghost or send control, of an option tile, of a Merged today name, chip or row and of the Handled today line, under the pointer |
-| `idle` | The hero's dot while nothing is known to wait and the panel cannot tell |
+| `idle` | The hero's dot while nothing is known to wait and the panel cannot tell; the chip tint of a Needs you card's machine chip |
 | `done` | The hero's dot while nothing waits; the bar and pill of an Awaiting your yes card; the chip tint of a merge's chip and of the New chip on an unseen merge; the Merged today bar's dot on an unseen merge; a Handled row's check; the passed steps of a Running row's bar |
 | `ansi5` | The bar and pill of a Question and of a Plan card; the preferred option tile's outline and, as its faint tint, its fill |
 
@@ -161,9 +161,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - The Inbox is one scrolling list on `canvas` under a fixed header on `surface`. The header's hero, in `foreground` at
   13 semibold, reads "<n> need you" while something waits, else "Inbox"; it never reads a zero count, which a session or
   a project the panel cannot read could make untrue. The dot before it is `blocked` while something waits and `done`
-  while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: the waiting menus are being
-  read, a session, the stopped jobs or the saved queue cannot be read, the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the
-  hero short first.
+  while nothing does. With nothing known to wait it is `idle` while the panel cannot tell: the waiting menus or a worker's
+  questions are being read, a session, the stopped jobs, the saved queue, a worker or the list of workers cannot be read,
+  the queue is still loading or none is saved, or the saved queue has a problem. A narrow panel cuts the hero short first.
 - At the header's other end are six ghost controls. Four show only the icon of
   [their view button](DESIGN-SYSTEM-VIEWS.md#the-shared-header), are labelled and tooltipped "Decisions", "Floor",
   "Board" and "Settings", and open that view; none is drawn as current. Board opens the first project the saved queue
@@ -175,26 +175,31 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   already holds; several found together share one read and those that arrive during a read get one queued follow-up,
   never by itself twice for the same question, only at its card's Retry. While the saved queue loads as the Inbox
   starts, a deliver or marker question shows the [reading state](#states) and an ordinary question its choices at once.
-  It also reads at a press of Refresh, never on a timer, and an ordinary question starts no read. A failed read is a
-  "Refresh failed:" line at the top of the list.
+  It also reads at a press of Refresh, never reads the tracker on a timer, and an ordinary question starts no tracker read.
+  A failed read is a "Refresh failed:" line at the top of the list. [The queue panel](QUEUE-PANEL.md#what-the-panel-shows)
+  says when it reads a worker's questions.
 - Needs you has no heading. It draws each blocked session, each working Codex session or Antigravity Coordinator with a
-  verified pending question, one that was not delivered included, then each stopped job, and then each weekly retro in the
-  saved queue with no handled mark. A stopped job with a waiting question shows as that question, and a blocked one with
+  verified pending question, one that was not delivered included, then each worker's question whose session Herdr does not
+  list, then each stopped job, and then each weekly retro in the saved queue with no handled mark. A stopped job with a waiting question shows as that question, and a blocked one with
   none as its stopped card alone. One whose answer was not delivered draws both cards and counts once. Running, under
-  its heading, follows Needs you, and the Handled today line follows Running. The hero counts each session, stopped job
-  and retro once, a retro whose card cannot be drawn included. Herdr's next and previous agent follow the order Needs
+  its heading, follows Needs you, and the Handled today line follows Running. The hero counts each session, unlisted
+  worker's question, stopped job and retro once, a retro whose card cannot be drawn included. Herdr's next and previous agent follow the order Needs
   you, stopped jobs, Running, and skip retros. Any other session is not drawn. An unreadable session counts in "Herdr
   reported <n> sessions this panel cannot read".
 - With nothing in Needs you the list opens with one muted line: "Nobody needs you. <n> running.", or "No session needs
   you. <n> running. Some projects were not read." while the saved queue has a problem. Neither is drawn while the waiting
-  menus are being read, while a session, the stopped jobs or the saved queue cannot be read, while the queue is still loading or while none is saved, since something there may need
+  menus or a worker's questions are being read, while a session, the stopped jobs, the saved queue, a worker or the list
+  of workers cannot be read, while the queue is still loading or while none is saved, since something there may need
   the owner. While the queue loads a muted line reads "Reading the queue", and with no saved queue "No queue read yet";
   any waiting session still draws.
+- The top of the list holds one problem line for each answer a worker's card sent that was not taken, then at most one for
+  each worker not read whole, "cannot be reached" winning. Nothing is drawn on the card for either.
+  [The queue panel](QUEUE-PANEL.md#what-the-panel-shows) gives their words and when they go.
 - The Inbox button is Herdr's own panel button beside Files in the tab bar the install derives: `selected` while the
   Inbox is open and `chrome` at rest, with the icon and the label "Inbox" and no count.
 - A Needs you card is a `raised` box with a `border` outline, a 10 radius and a 3 wide bar at its left in its kind's
   role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line, the pull request links and
-  the detail well. The head row holds the kind's pill, then the anchors, then a ghost "Open" named "Open <program> in
+  the detail well. The head row holds the kind's pill, then on a worker's card the machine chip, then the anchors, then a ghost "Open" named "Open <program> in
   <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's or a marker question's merge title where the card shows that merge, or a
   single question's own text, and none for any other ask. The meta line is "<space>, <tab>" in `muted`, the
   recipient replacing it for a Coordinator question, then the program's icon in `muted` with its name as label and tooltip, or ", <program>" where Herdr gives no icon. Under it a wrapping row, 6 between its parts, holds the card's open pull requests as [the Decisions view's pull request links](DESIGN-SYSTEM-VIEWS.md#decisions-view), or why there is none to press; a card with nothing to say there has no such row. The well sits on `background` in a `border`
@@ -207,7 +212,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   then its other lines: the answer box under its label, or a handoff's "Not delivered" line; for a menu of several
   questions the question groups come first, then any problem line, then the row ending in "Send answers". Open selects
   the session's space, tab and pane. A session that has asked no menu is a compact card on `surface` in the Blocked
-  role: its pill, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the meta line.
+  role: its pill, the machine chip on a worker's session, "Answer in its tab" at 12.5 semibold, an outlined "Open" and the
+  meta line.
+- The machine chip is the neutral chip in `idle`, 20 high with no dot, since colour on a card means its kind. It holds the
+  worker's configured name, cut short, with the full name as its tooltip and `On <machine>` as its accessible name. The
+  head row wraps in a narrow panel.
+- A worker's question whose session Herdr does not list has no "Open" and no meta line. A worker's last known question
+  keeps its bar, pill and text, undimmed so its contrast holds, has no controls, and holds one muted line in its footer:
+  "Last known question. It cannot be answered here until <machine> is read again."
 - A stopped job is a compact card too, its pill Stopped or Parked: the project's folder name and card number at 12.5
   semibold, the card's title at 12 where the saved queue holds it, the summary at 12, then the outlined Open job tab and
   Open Coordinator, each off with its reason in a line under them. Open job tab also reaches an open pane on this computer
@@ -400,7 +412,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - Colour never carries meaning alone. A problem line starts with its label, "Problem:", "Proof missing:", "Refresh
   failed:", "Clear failed:", "Waiting menus unread:", "Job steps not read:", "<button> failed:", "Queue cache unreadable:",
   "<folder> card <number> cannot be read:" or "Merged today not read:", and says the cause and, where there is
-  one, the next step.
+  one, the next step. A line about a worker leads with what it names: "Card <n> on <machine>:", "<machine> cannot be
+  reached" or "Some questions on <machine>".
 - The Decisions view's [Merged today bar](DESIGN-SYSTEM-VIEWS.md#decisions-view) lists today's merges. "Clear (c)", an
   outlined control at least 24 by 24, sits at the end of its line only while the digest holds a merge, and the key `c`
   does the same while no box holds the keyboard and no sheet is open. Each chip or row opens its merge's sheet: the
@@ -476,9 +489,13 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 | No Needs you item | The header reads "Inbox" beside a `done` dot and the list opens with "Nobody needs you. <n> running." |
 | No Needs you item and a saved queue with a problem | The header reads "Inbox" beside an `idle` dot and the list opens with "No session needs you. <n> running. Some projects were not read." |
 | No Needs you item and a session, stopped jobs or a saved queue the panel cannot read | The header reads "Inbox" beside an `idle` dot and the list draws the problem line and no empty line |
-| No Needs you item while the waiting menus are being read | The header reads "Inbox" beside an `idle` dot and the list draws no empty line |
+| No Needs you item while the waiting menus or a worker's questions are being read | The header reads "Inbox" beside an `idle` dot and the list draws no empty line |
 | No Needs you item while the queue is loading | The header reads "Inbox" beside an `idle` dot and the list draws "Reading the queue" and no empty line |
 | No Needs you item and no saved queue | The header reads "Inbox" beside an `idle` dot and the list draws "No queue read yet" and no empty line |
+| A worker that cannot be reached | "<machine> cannot be reached, so its questions were not read." as a problem line at the top of the list; with no Needs you item the header reads "Inbox" beside an `idle` dot and no empty line draws |
+| A worker with unread questions | "Some questions on <machine> could not be read. Check its tabs." as a problem line at the top of the list; with no Needs you item the header reads "Inbox" beside an `idle` dot and no empty line draws |
+| A worker's last known question | Its card with the machine chip, no controls and "Last known question. It cannot be answered here until <machine> is read again." |
+| A worker's answer not taken | "Card <n> on <machine>: Not sent: <why>." or "Card <n> on <machine>: Not confirmed: <machine> did not reply. If the question still waits here, answer again; it cannot be applied twice." as a problem line above the worker lines, and nothing on the card |
 | One or more Needs you items | The header reads "<n> need you" beside a `blocked` dot |
 | A working session's question that was not delivered | Its Needs you card with the "Not delivered" line and Dismiss, or with its answers where it can still be answered |
 | An open weekly retro | A Retro card after the sessions, with "Open in Decisions" |
