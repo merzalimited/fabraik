@@ -1980,6 +1980,7 @@ const LEAKY_PLAN = { ...PLAN, plan: 'AXOLOTLPRISM\n1. Export ' + SYNTHETIC_CREDE
 const BASIC_VALUE = Buffer.from(['made-up-user', 'made-up-pass-1'].join(':')).toString('base64');
 const BASIC_HEADER = ['Authorization:', 'Basic', BASIC_VALUE].join(' ');
 const LABELLED_VALUE = ['Zq7', 'madeUpValue'].join('');
+const PASSPHRASE = ['made', 'up', 'words', 'then4'].join(' ');
 const byTerminal = (items) => items.toSorted((a, b) => a.terminal.localeCompare(b.terminal));
 
 test("578 worker-menus lists a native job record's asks with digest and generation, leaves out delivery, marker and approval questions, and names an unreadable terminal", async (t) => {
@@ -2055,14 +2056,14 @@ const withoutShebang = process.platform === 'win32' && 'the controlled PATH uses
 test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a question or plan that looks like it holds a credential', { skip: withoutShebang }, (t) => {
   const home = temporaryFolder(t, 'herdr-worker-home-');
   const asks = { t1: {}, t2: PLAN, t3: WITHHELD, t4: LEAKY_QUESTION, t5: LEAKY_PLAN,
-    t6: { ...PLAN, plan: 'NARWHALQUARTZ\n1. Call it with ' + BASIC_HEADER } };
+    t6: { ...PLAN, plan: 'NARWHALQUARTZ\n1. Call it with ' + BASIC_HEADER }, t7: { ...PLAN, plan: 'PANGOLINOPAL\n1. Unlock with passphrase: ' + PASSPHRASE } };
   const ids = Object.entries(asks).map(([address, fields], index) => writeAsk(home, address, index + 1, { fields }));
   const queue = workerQueue(t, home, Object.fromEntries(Object.keys(asks).map((address) => [address, jobRecord(address)])));
 
   const run = queue(['worker-menus', ...Object.keys(asks)]);
 
   assert.deepEqual({ status: run.status, stderr: run.stderr }, { status: 0, stderr: '' });
-  for (const kept of [SYNTHETIC_CREDENTIAL, 'QUOKKAVELVET', 'AXOLOTLPRISM', ids[3], ids[4], BASIC_VALUE, 'NARWHALQUARTZ', ids[5]]) {
+  for (const kept of [SYNTHETIC_CREDENTIAL, 'QUOKKAVELVET', 'AXOLOTLPRISM', ids[3], ids[4], BASIC_VALUE, 'NARWHALQUARTZ', ids[5], PASSPHRASE, 'PANGOLINOPAL', ids[6]]) {
     assert.ok(!run.stdout.includes(kept), 'nothing of an ask that looks like it holds a credential is printed: ' + kept);
   }
   const { items, unread } = JSON.parse(run.stdout);
@@ -2073,7 +2074,7 @@ test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a qu
     { ...common('t2', 1), kind: 'plan', toolName: 'ExitPlanMode', plan: PLAN.plan },
     { ...common('t3', 2), kind: 'permission', toolName: 'Bash', input: WITHHELD.input, whole: false },
   ], 'a clean ask, and a permission whose text the hook withheld, is printed whole');
-  assert.deepEqual(unread.toSorted(), ['t4', 't5', 't6'], 'the terminal of a withheld ask is named as unread');
+  assert.deepEqual(unread.toSorted(), ['t4', 't5', 't6', 't7'], 'the terminal of a withheld ask is named as unread');
 });
 
 const pickOf = (question, label) => (id) => ({ format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: [label] } } });
@@ -2457,10 +2458,11 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     assert.deepEqual(result, { items: [asPrinted(eight)], unread: ['t7'] }, 'a ' + name + ' that looks like it holds a credential leaves its own terminal unread');
   }
 
-  const clean = ['Which token: blue or green?', 'Use basic authorization for this page?', 'password: string', 'The key: 3 cards', 'Which token: 3 or 4?', 'password: placeholder']
-    .map((question, index) => remoteItem('t7', index + 1, { questions: [{ ...COLOUR, question }] }));
-  assert.deepEqual(read(items(...clean)), { items: asPrinted(clean), unread: [] }, 'words about a credential that hold none are shown whole');
-
+  const clean = [
+    ...['Use basic authorization for this page?', 'The key: 3 cards']
+      .map((question, index) => remoteItem('t7', index + 1, { questions: [{ ...COLOUR, question }] })),
+    remoteItem('t7', 3, { ...PLAN, plan: 'Authorization:\n\nReview deployment settings before applying.' }),
+  ];
   const labelled = {
     'a Basic Authorization header': BASIC_HEADER,
     'the header written as JSON': JSON.stringify({ Authorization: ['Basic', BASIC_VALUE].join(' ') }, null, 1),
@@ -2468,13 +2470,21 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     'a password with a colon': 'password: ' + LABELLED_VALUE,
     'a quoted api_key with a colon': '"api_key": "' + LABELLED_VALUE + '"',
     'a client_secret with a colon': 'client_secret: ' + LABELLED_VALUE,
+    'a token followed by words': 'Which token: blue or green?',
+    'a token followed by digits': 'Which token: 3 or 4?',
+    'a password followed by a type name': 'password: string',
+    'a password followed by a stand-in word': 'password: placeholder',
+    'a passphrase of several words': JSON.stringify({ passphrase: PASSPHRASE }),
+    'a Basic header of one short group': ['Authorization:', 'Basic', Buffer.from(['u', 'p'].join(':')).toString('base64')].join(' '),
   };
   const given = Object.fromEntries(Object.entries(labelled).map(([name, input]) => {
     const { items: shown, unread } = read(items(remoteItem('t7', 1, { ...PERMISSION, input }), eight));
     return [name, { shown: shown.map(({ terminal }) => terminal), unread }];
   }));
-  assert.deepEqual(given, Object.fromEntries(Object.keys(labelled).map((name) => [name, { shown: ['t8'], unread: ['t7'] }])),
-    'an ask with a header or labelled value of a credential is withheld, and only its own terminal is unread');
+  // One comparison, so that a clean text that is withheld does not hide a labelled one that is shown.
+  assert.deepEqual({ clean: read(items(...clean)), given },
+    { clean: { items: asPrinted(clean), unread: [] }, given: Object.fromEntries(Object.keys(labelled).map((name) => [name, { shown: ['t8'], unread: ['t7'] }])) },
+    'a text whose label ends its line is shown whole, and an ask with text after a label and a colon is withheld, with only its own terminal unread');
 });
 
 test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed', async (t) => {
@@ -2529,6 +2539,13 @@ test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow 
     const { hc, calls } = relay({ machines: [machineRow('macbook')], jobs: { macbook: { t7: remoteJob() } },
       runs: { macbook: { 'worker-answer': reply('saved') } } });
     const word = await send(hc, { answer: JSON.stringify(colourAnswer(id, BASIC_HEADER)) });
+    assert.deepEqual({ word, calls }, { word: 'invalid', calls: [] });
+  });
+
+  await t.test('an answer that holds a passphrase of several words is invalid and reaches no hc', async () => {
+    const { hc, calls } = relay({ machines: [machineRow('macbook')], jobs: { macbook: { t7: remoteJob() } },
+      runs: { macbook: { 'worker-answer': reply('saved') } } });
+    const word = await send(hc, { answer: JSON.stringify(colourAnswer(id, 'passphrase: ' + PASSPHRASE)) });
     assert.deepEqual({ word, calls }, { word: 'invalid', calls: [] });
   });
 
