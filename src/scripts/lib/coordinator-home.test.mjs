@@ -2294,6 +2294,7 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     "the worker's own list holds a record the combined list omits": { said: INCOMPLETE, ownList: () => ownListReply([OWN_RECORD]) },
     "the worker's own list hides a finished record": { said: INCOMPLETE, ownList: () => ownListReply([], { hidden: 1 }) },
     "the worker's own list ends with another exit code": { said: INCOMPLETE, ownList: () => ownListReply([], { code: 1, stderr: 'token sk-SECRET' }) },
+    "the run that reads the worker's own list fails although it printed an empty list": { said: INCOMPLETE, ownList: () => ({ ...ownListReply([]), code: 1, stderr: 'token sk-SECRET' }) },
     "the worker's own list times out there": { said: INCOMPLETE, ownList: () => ownListReply([], { timedOut: true }) },
     "the worker's own list is no listing": { said: INCOMPLETE, ownList: () => ownListReply([], { stdout: 'token sk-SECRET' }) },
     "the read of the worker's own list throws": { said: INCOMPLETE, ownList: () => { throw new Error('hc exec failed: token sk-SECRET'); } },
@@ -2511,6 +2512,34 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   });
   await t.test('the deadline: a proof received at exactly 15 seconds does not count', async () => {
     assert.deepEqual(await slowConfirmation(true, (reply) => reply, { lastTakes: () => 0, getTakes: (ms) => ms }), { ...deadline, after: [...deadline.after, 'hc get600'] });
+  });
+  await t.test("the deadline: after a refused launch, a read of the worker's own list gets no more than the time left", async () => {
+    const job = placedJob(shared);
+    job.remoteRun = { starts: false, reply: () => refused('name_taken') };
+    let now = { now: 0 };
+    /** @type {number | undefined} */
+    let launchedAt;
+    /** @type {PlacedEvent[]} */
+    let made = [];
+    /** @type {{ ms: number, left: number }[]} */
+    const reads = [];
+    const { code, lines } = await startPlaced(shared, job, { makeHc: (ms, clock, events) => {
+      now = clock;
+      made = events;
+      return async (args) => {
+        if (args[0] === 'run') launchedAt = clock.now;
+        const reply = await job.hc(args);
+        // Each list of the card after the launch is complete and empty, and slow.
+        if (launchedAt !== undefined && args[0] === 'ls' && args.includes('fabraik.repository=R_enrolled')) clock.now += Math.min(ms, 1_900);
+        return reply;
+      };
+    }, ownList: (reply) => {
+      if (launchedAt === undefined) return reply;
+      reads.push({ ms: Number(made.filter(readsOwnList).at(-1)?.ms), left: launchedAt + 15_000 - now.now });
+      return unread();
+    } });
+    assert.deepEqual({ code, lines, left: readJournal(shared) !== undefined, over: reads.filter((read) => !(read.ms > 0 && read.ms <= read.left)), short: reads.some(({ ms }) => ms < 2_000) },
+      { code: 1, lines: [unknownOutcome('an incomplete job list')], left: true, over: [], short: true });
   });
 });
 
