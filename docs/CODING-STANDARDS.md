@@ -71,17 +71,16 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
   Coordinator, the Queue, remote workers or another multi-machine feature first consults Herdr's live native manuals,
   listed under [Grounding](../.agents/REPOSITORY.md#grounding), and prefers a native Herdr primitive over custom code,
   orchestration or a workaround.
-- **Test economics.** Where a test goes and its cost tier, in-process or wire proof, including when a test file is
-  split by responsibility at birth or a new test goes to a focused sibling file, is the `tdd` skill's "Test placement
-  and cost"; this bullet adds Fabraik's local rules. Reuse expensive fixtures through cloning where isolation and
-  semantic equivalence are proven; construction-asserting and origin-sensitive tests keep fresh fixtures. Prefer
-  injected execution seams for doubling external commands, and fakes avoid paying a full runtime boot per call.
-  Judging whether a test file holds back its suite's critical path is an advisory budget and never a wall-clock gate.
-  The installed suite keeps at least a quarter of each continuous integration lane's job time limit as headroom, an
-  advisory budget measured on that lane's runner; a run that cancels a lane at its limit is a runtime finding, met by
-  splitting or trimming the slowest tests, and a re-run alone does not settle it. New harness tests and machinery
-  declare their recurring cost; how machinery enters and leaves is the machinery rule in the `resume` skill under
-  "4. Plan".
+- **Test economics.** Where a test goes and its cost tier, in-process or wire proof, including when a test file is split
+  by responsibility at birth or a new test goes to a focused sibling file, is the `tdd` skill's "Test placement and
+  cost"; this bullet adds Fabraik's local rules. Reuse expensive fixtures through cloning where isolation and semantic
+  equivalence are proven; construction-asserting and origin-sensitive tests keep fresh fixtures. Prefer injected
+  execution seams for doubling external commands, and fakes avoid paying a full runtime boot per call. Judging whether a
+  test file holds back its suite's critical path is an advisory budget and never a wall-clock gate. The installed suite
+  keeps at least a quarter of each continuous integration lane's job time limit as headroom, an advisory budget measured
+  on that lane's runner; a run that cancels a lane at its limit is a runtime finding, met by splitting or trimming the
+  slowest tests, and a re-run alone does not settle it. New harness tests and machinery declare their recurring cost;
+  which tool a change uses is "Publication and machinery" in `AGENTS.md`.
 - **Skill text placement.** A rule every session using a first-party skill needs stays in the skill's main file.
   A rule only some sessions reach, such as a run mode, a cloud build or a setting a repository turns on, goes into
   the file that already holds that branch or, for a new branch, a new file in the skill's `references/` folder,

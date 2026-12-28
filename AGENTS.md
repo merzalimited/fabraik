@@ -80,7 +80,7 @@ Every rule this file does not hold in full has one home:
 | Reusing instruction text already read | The [`resume`](.agents/skills/resume/SKILL.md) skill, "Before intake" |
 | Native phone notification capability questions, inside or outside a run | [`resume` run reference](.agents/skills/resume/references/runs.md#native-notification-capability) |
 | The pre-approved run | [`resume`](.agents/skills/resume/SKILL.md), "2. Work-pick" |
-| Builder seat choice; the machinery admissions, the friction route and how machinery leaves; what a plan for an interface change carries, and who decides where the `frontend-design` skill and the design system disagree; plan approval's steps | [`resume`](.agents/skills/resume/SKILL.md), "4. Plan" |
+| Builder seat choice; what a plan for an interface change carries, and who decides where the `frontend-design` skill and the design system disagree; plan approval's steps | [`resume`](.agents/skills/resume/SKILL.md), "4. Plan" |
 | Each runtime's form for waiting on a helper or a long command | [`resume`](.agents/skills/resume/SKILL.md), "5. Build" |
 | The wait reasons and merging on evidence; the decision card and saved write-up; batch review of a run's waiting jobs and how an owner answer reaches a job from the coordinator's chat; Class-B Chief delegation | [`resume`](.agents/skills/resume/SKILL.md), "7. Push authorisation" |
 | Review tiers, their two questions and the guard rule; the Finding bar and Repair stop; the setting-only seat change; the cross-family route, its authorization and its single-family, cloud-build and unreachable-seat forms; when `security-reviewer` and the external review add-on run; driving visual work, its views and its accessibility audit | [`resume`](.agents/skills/resume/SKILL.md), "6. Verify and review" |
@@ -165,14 +165,14 @@ Push only with owner authorisation, through a draft pull request, or, for a chan
 gate as it stands on the remote's `main`, never by the pushed checkout's copy, so a commit cannot admit itself by
 changing the gate or a file it loads.
 
-New executable machinery in the workflow itself, or an addition to existing machinery, needs an admission the `resume`
-skill's machinery rule lists under "4. Plan". Prefer a native feature over custom code, a hook over a script, and a
-sentence over a hook. Rewriting, shrinking or deleting existing
-code, tests or tooling is always allowed when it is the right change for speed or quality, planned and reviewed like any
-other change, with the owner gates and exact-target approval for destructive actions unchanged; no standard, strategy,
-skill or charter may forbid it. Dead code that predates a change is flagged, and removed only with evidence, stated in
-the plan or the pull request body, that it is unused and its removal safe; a removal that evidence cannot settle goes
-to the owner as a decision.
+Choose the best tool for each job, in this order: an existing native capability, such as one of Git, GitHub or Herdr;
+deterministic code, a lint, a test or a hook for an invariant a machine can verify; and concise prose only for judgment,
+trade-offs and product direction. Rewriting, shrinking or deleting existing rules, prose, code, tests or tooling is
+always allowed when it is the right change for speed or quality, as when a native or deterministic solution replaces
+them, planned and reviewed like any other change, with the owner gates and exact-target approval for destructive actions
+unchanged; no standard, strategy, skill or charter may forbid it. Dead code that predates a change is flagged, and
+removed only with evidence, stated in the plan or the pull request body, that it is unused and its removal safe; a
+removal that evidence cannot settle goes to the owner as a decision.
 
 ## Shared workflow adoption
 

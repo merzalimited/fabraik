@@ -3449,7 +3449,7 @@ test('npm install activates the git hooks through the prepare script', (t) => {
   );
 });
 
-// Machinery admission: the friction route. A placement sentence did not hold the main resume and closeout skills'
+// A placement sentence did not hold the main resume and closeout skills'
 // size as they grew, so a measured limit per main file replaces it, and one ceiling holds every reference of the two
 // skills, which grew the same way. The sentence that AGENTS.md holds in full only the rules every session needs did not
 // hold its shared region either. Recurring cost: one closeout read, one AGENTS.md read and one read of each of those
