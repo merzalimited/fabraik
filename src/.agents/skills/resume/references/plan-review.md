@@ -14,8 +14,8 @@ plan, the plan-reviewer follows them independently. This includes work on the wo
 2. Where a seat cannot access an authority directly, the session supplies the relevant source material for the
    seat to read within its existing permissions. If evidence is missing, name the missing read and what remains
    unverified. A plan's account of a capability cannot verify it.
-3. Prefer extending an existing seam and using native capabilities over building parallel machinery. Check the
-   proposed approach against those options in review.
+3. Choose the tool for each part as "Publication and machinery" in `AGENTS.md` says, and extend an existing seam rather
+   than build a second one beside it. Check the proposed approach against both in review.
 
 ## 4. Plan: the plan review
 

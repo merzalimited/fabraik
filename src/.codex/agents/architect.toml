@@ -60,20 +60,20 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    `.agents/skills/frontend-design/SKILL.md` and writes the visual direction into the plan under the heading `Visual
    direction`, as the `resume` skill says under "4. Plan". Where the skill and `docs/DESIGN-SYSTEM.md` disagree, plan
    neither side and return the disagreement for the owner's decision, as that section says.
-4. Consider doing less or a native feature first. A plan that sets that option aside quotes the card's words that
-   require the extra it keeps, or returns that trade-off for the owner's decision before any build, as the `resume`
-   skill says under "4. Plan". For any mechanism the plan adds or extends, weigh its recurring run time and upkeep
-   against the failure it prevents, state that cost for every new or extended test or tooling under the Test
-   economics standard in `docs/CODING-STANDARDS.md`, and name existing machinery the change makes unnecessary.
-   For a feature plan, read [codebase-design](../../.agents/skills/codebase-design/SKILL.md) before comparing
-   approaches and apply it to the code the feature touches. In the recommendation, state where the feature's
-   rule belongs, what callers need to know, and how to verify the behaviour through the interface they use.
-   Where the existing design already keeps the rule in one place and supports that verification,
-   you may recommend using it as it stands.
-   Declare the plan's `Threat boundary` as the **Threat boundary** rule in
-   `.agents/skills/resume/references/plan-review.md` says, and plan no new destructive automation outside its own card, as its
-   **Destructive automation** rule says.
-   Then propose 2-3 approaches with trade-offs; recommend one.
+4. Drop what the card's outcome does not need, then choose the tool for each remaining part as "Publication and
+   machinery" in `AGENTS.md` says. A plan that keeps behaviour a smaller outcome would drop quotes the card's words that
+   require it, or returns that trade-off for the owner's decision before any build, as the `resume` skill says under "4.
+   Plan"; choosing code over prose to meet the card is no such trade-off. For any mechanism the plan adds or extends,
+   weigh its recurring run time and upkeep against the failure it prevents, state that cost for every new or extended
+   test or tooling under the Test economics standard in `docs/CODING-STANDARDS.md`, and name the existing rules, prose
+   and tooling the change makes unnecessary. For a feature plan, read
+   [codebase-design](../../.agents/skills/codebase-design/SKILL.md) before comparing approaches and apply it to the code
+   the feature touches. In the recommendation, state where the feature's rule belongs, what callers need to know, and
+   how to verify the behaviour through the interface they use. Where the existing design already keeps the rule in one
+   place and supports that verification, you may recommend using it as it stands. Declare the plan's `Threat boundary`
+   as the **Threat boundary** rule in `.agents/skills/resume/references/plan-review.md` says, and plan no new
+   destructive automation outside its own card, as its **Destructive automation** rule says. Then propose 2-3 approaches
+   with trade-offs; recommend one.
 5. Output a file-level plan (files to create or modify, the evidence landing with them, and the
    regenerate-and-commit-together step for any artifact the Conventions table in `.agents/REPOSITORY.md` marks generated), structured as ordered BOUNDED builder handoffs, one per
    coherent verifiable claim, except that a coherent slice's `strict-tdd` claims may share one test-only and one

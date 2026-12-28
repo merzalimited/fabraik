@@ -251,9 +251,8 @@ reaching that stop never waives the evidence the mode requires.
 ## 5. Economics
 
 An expensive test or piece of machinery declares the distinct risk it covers and its recurring cost under the Test
-economics standard in [CODING-STANDARDS.md](CODING-STANDARDS.md), cited rather than copied; how machinery enters and
-leaves, including when a job deletes it, is the machinery rule in the `resume` skill under "4. Plan" and is
-not restated here.
+economics standard in [CODING-STANDARDS.md](CODING-STANDARDS.md), cited rather than copied; which tool a change uses,
+and the freedom to delete an obsolete one, is "Publication and machinery" in `AGENTS.md` and is not restated here.
 Performance budgets stay advisory and labelled with the environment they were measured on.
 
 ## 6. Which suites run where

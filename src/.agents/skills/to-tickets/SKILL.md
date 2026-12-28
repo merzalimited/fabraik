@@ -269,13 +269,11 @@ What's missing or broken, in one or two sentences.
 
 ## What to build
 
-The end-to-end behaviour of this slice; name the seam it runs through without pinning an implementation file path.
-A slice admitting workflow machinery through the friction route, new or added to existing machinery, names the friction
-here and what doing less was tried first: fewer checks, deleted work, or a native feature (the machinery rule
-in the `resume` skill under "4. Plan", which also names the cards that list the machinery they keep). Name each owner
-action the outcome needs, as "Owner gates" in `AGENTS.md` defines one, with any limit written as a limit: a number, an
-amount, an account or a place. Approving the card approves them, so the card asks the owner's approval of none of them,
-under Required capabilities or anywhere else.
+The end-to-end behaviour of this slice; name the seam it runs through without pinning an implementation file path. Name
+a tool, such as a script, a hook or a sentence, only where the outcome depends on it; otherwise the plan chooses it, as
+"Publication and machinery" in `AGENTS.md` says. Name each owner action the outcome needs, as "Owner gates" in
+`AGENTS.md` defines one, with any limit written as a limit: a number, an amount, an account or a place. Approving the
+card approves them, so the card asks the owner's approval of none of them, under Required capabilities or anywhere else.
 
 ## Acceptance criteria
 

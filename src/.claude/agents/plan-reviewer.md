@@ -78,7 +78,9 @@ Rules:
   narrowing or dropping the convenience, never by adding a check; that fix is accepted.
 - Every finding names in its `fix` the cheapest valid fix, narrowing or deleting what the finding protects
   included, and one whose fix adds cases, runs or inputs also states that cost there.
-- A finding whose remedy requires new machinery is a scope question for the owner, never a fix instruction. A
+- Judge the plan's choice of tools by "Publication and machinery" in `AGENTS.md`. A small deterministic solution or
+  local state store that is the cleanest way to meet the card is in scope, and being new is no finding against it.
+- A finding whose remedy would widen the card is a scope question for the owner, never a fix instruction. A
   remedy that would need new destructive automation is neither: its `fix` names the smallest safe design that
   meets the card.
 - End your verdict with the literal line `plan review delivered in full`; without it your result is treated as

@@ -6,9 +6,9 @@ description: This page lists which controls a machine holds, what sets each one 
 
 ## Summary
 
-Most of the workflow is a sentence an agent follows. A machine holds a short list of controls instead: a runtime
-hook, a git hook or a check on GitHub. Use this page to see which controls exist, what sets each one off and what each
-one cannot establish. It also explains why the list stays short.
+Most of the workflow is a sentence an agent follows. A machine holds a short list of controls instead: a runtime hook, a
+git hook or a check on GitHub. Use this page to see which controls exist, what sets each one off and what each one
+cannot establish. It also explains how a rule comes to be a control or an instruction.
 
 The controls catch mistakes. They do not make every forbidden action impossible, and each sees only the input its
 trigger hands it. The standing security guarantees in [`AGENTS.md`](../AGENTS.md#surfaces), under "Surfaces", say
@@ -162,29 +162,28 @@ write deploy key by the same bypass. So only the local push hook judges a push t
 configuration does not show GitHub's live settings, or who holds the role. Only a read of the repository's
 settings on GitHub shows that.
 
-### What stays an instruction, and why the list is short
+### What stays an instruction
 
 Everything the controls do not cover is a sentence in `AGENTS.md` or a skill. That includes which reviewer runs, the
 repair passes a job gets, the threat boundary a plan declares, when to stop and replan, what a pull request body
 says, the owner gates, a job's scope and its cleanup. An instruction says
 what to do. Nothing in the repository observes whether an agent did it.
 
-The list stays short on purpose, because every control costs upkeep. When a real failure exposes a weakness, the lesson
-goes in at the cheapest layer that would have caught it. A sentence comes first, and then evidence where behaviour can
-show the failure. A guard comes only when the failure recurs despite the sentence. It comes at once when the bad state
-would be silent, misleading, security-sensitive or hard to reverse. The change that adds a guard names a recovery
-route that destroys nothing. The guard replaces any stale guidance rather than becoming a second authority.
-[The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) states the bar machinery must clear, as its machinery rule
-under "4. Plan".
+A native capability of Git, GitHub or another tool in use comes first. Code, a lint, a test or a hook comes next, for a
+rule a machine can verify. A sentence holds what needs judgment. [`AGENTS.md`](../AGENTS.md#publication-and-machinery)
+owns that order under "Publication and machinery". Every control still costs upkeep, so a plan weighs that cost against
+the failure the control prevents. A new refusal also names the harm it prevents, as [the coding
+standards](../docs/CODING-STANDARDS.md) say. The change that adds a guard names a recovery route that destroys nothing.
+The guard replaces any stale guidance rather than becoming a second authority.
 
 ## Where the rules live
 
 - [`AGENTS.md`](../AGENTS.md#surfaces) under "Surfaces": the standing security guarantees and the repository's
   highest-consequence surfaces.
 - [`AGENTS.md`](../AGENTS.md#publication-and-machinery) under "Publication and machinery": the direct route and the
-  preference for a sentence over a hook.
-- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) under "4. Plan": the machinery rule, which says how
-  machinery enters, grows and leaves, and the tooling size report given only when the owner asks.
+  order in which a change chooses its tool.
+- [The `resume` skill](../src/.agents/skills/resume/SKILL.md#4-plan) under "4. Plan": how a plan weighs a control's cost
+  and lists what the change replaces, and the tooling size report given only when the owner asks.
 - The head of `scripts/lib/unsafe-git.mjs`: every command form the git guard refuses, and what it does not model.
 - `.claude/settings.json`, `.codex/hooks.json` and `.agents/plugins/fabraik-guard/hooks.json`: which hook runs on
   which event.

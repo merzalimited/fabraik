@@ -278,16 +278,18 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
   `docs/DESIGN-SYSTEM.md` first: it owns the tokens and component patterns the plan builds to.
 - **Visual direction.** For a mockup-led card or any change to how the interface looks, read
   [references/visual.md](references/visual.md) whole before writing the plan.
-- Every plan, the architect's and the session's own short plan alike, first considers doing less or a native feature,
-  then weighs a mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any new
-  or extended test or tooling, names each new test's file and cost tier as the `tdd` skill's "Test placement and cost"
-  says, and names existing machinery the change makes unnecessary. A plan that replaces, migrates away from or retires
-  an existing engine, tool, spike or control lists every test, fixture, tool and workflow it supersedes for removal, in
-  this card or in a named follow-up card. A plan that sets the doing-less option aside quotes
-  the card's words that require the extra it keeps, or asks the owner that trade-off with the **Owner ask** below. The
-  build-seat choice keeps its own rule: cost and latency break only equal-reliability ties. Use `builder` for bounded
-  substantive implementation, `builder-max` from the outset when uncertainty or failure consequence warrants deeper
-  reasoning, and `builder-lite` only for mechanical edits with strong verification and no remaining judgment.
+- Every plan, the architect's and the session's own short plan alike, first drops what the card's outcome does not need
+  and chooses the tool for each remaining part as "Publication and machinery" in `AGENTS.md` says. It then weighs a
+  mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any new or extended
+  test or tooling, names each new test's file and cost tier as the `tdd` skill's "Test placement and cost" says, and
+  names the existing rules, prose and tooling the change makes unnecessary. A plan that replaces, migrates away from or
+  retires an existing engine, tool, spike or control lists every test, fixture, tool and workflow it supersedes for
+  removal, in this card or in a named follow-up card. A plan that keeps behaviour a smaller outcome would drop quotes
+  the card's words that require it, or asks the owner that trade-off with the **Owner ask** below; choosing code over
+  prose to meet the card is no such trade-off. The build-seat choice keeps its own rule: cost and latency break only
+  equal-reliability ties. Use `builder` for bounded substantive implementation, `builder-max` from the outset when
+  uncertainty or failure consequence warrants deeper reasoning, and `builder-lite` only for mechanical edits with strong
+  verification and no remaining judgment.
 - Give the `architect` or `oracle` completed findings with `file:line` references and gaps or a bounded
   lookup. The seat dispatches its own `explorer` for the unresolved lookup and verifies the findings before
   judging. A Claude Code lookup names a distinct findings file such as `.claude/worklog/<branch>-discovery-<name>.md`.
@@ -323,7 +325,7 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
   commands, source revision, fixtures, configuration and runtime. Changed tests, fixtures, configuration or
   runtime invalidate affected facts. Mark unknowns. Check selection and results on first run per the strategy.
   Static validity is not execution evidence. Receipt reuse alone governs passing receipts.
-- **Machinery rule.** Read [references/machinery.md](references/machinery.md) whole before a plan that adds to, changes or removes the workflow's scripts, tools, hooks or tests, or rewrites a testing strategy, a coding standard or the workflow text of `AGENTS.md`, and before a workflow-health assessment the owner asks for.
+- **Workflow-health assessment.** Read [references/workflow-health.md](references/workflow-health.md) whole before a workflow-health assessment the owner asks for.
 - **Owner ask.** A detail the card does not write as a limit is illustrative. A job takes any authorised route that
   keeps the approved outcome, stated limits, safeguards and strength of proof, and lists each choice no criterion
   settles under `**Taste calls I made**` in the Summary. Where only an illustrative detail differs and the Problem

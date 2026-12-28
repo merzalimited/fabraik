@@ -138,10 +138,9 @@ no finding and counts as no occurrence.
 
 **Same problem.** Two occurrences are the same problem when one fix would have prevented both.
 
-**Recurring.** The same problem in at least three distinct merged pull requests in the window. One pull request
-counts once however often it repeats the problem. Three is the count the machinery rule in the `resume` skill uses to
-admit a check: the same measurable friction across three independent jobs. A week with nothing recurring files
-nothing.
+**Recurring.** The same problem in at least three distinct merged pull requests in the window. One pull request counts
+once however often it repeats the problem. Three separate pull requests show a pattern rather than one job's accident. A
+week with nothing recurring files nothing.
 
 **Categories.** Read step 3 of `.agents/skills/retro/SKILL.md` as a reference document for what each category
 means. That skill is user-invoked, so the retro never invokes it. The retro follows none of its other steps,
@@ -287,7 +286,7 @@ Category: {{CATEGORY}}
 [Code structure or types: {{CHANGE}}, so that {{PATTERN}} can no longer be written.] [Check: an automated check that fails on {{PATTERN}} with a message naming what to do instead, joining {{CHECK_COMMAND}}.] [Check, existing: {{CHECK_COMMAND}} wired or repaired so that it fails on {{PATTERN}} with a message naming what to do instead.] [Test: a test in {{TEST_FILE}}, added or repaired, that fails on {{PATTERN}}.] [Sentence: one sentence in {{OWNING_DOCUMENT}} saying {{RULE}}.] [Sentence, existing: the sentence in {{OWNING_DOCUMENT}} restated so that it says {{RULE}}.] [Redundant work: remove, shrink or consolidate {{WORK}} in {{WORK_LOCATION}}, relying on {{PROTECTION}} in {{PROTECTION_LOCATION}}.]
 Level: {{LEVEL}}. {{WHY_NOT_HIGHER}}
 [Sentence for removal: remove {{COVERED_TEXT}} from {{COVERED_DOCUMENT}} in the same change.]
-This card proposes and approves nothing beyond itself: the job that takes it plans the change under the machinery rule in the `resume` skill.
+This card proposes and approves nothing beyond itself: the job that takes it plans the change as the `resume` skill says under "4. Plan".
 
 ## Acceptance criteria
 - [ ] The owner has decided: picking this card at work-pick is the decision to proceed, and closing it as not planned is the decision to drop it.
