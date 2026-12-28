@@ -19,7 +19,7 @@ unresolved: one the Coordinator labelled `unknown`, `report` or `parked`. Its ca
 stopped, and has "Open job tab" and "Open Coordinator". A stopped job with a waiting question shows as that question, and
 a blocked one with none shows as the stopped card alone. One whose answer was not delivered shows both cards and counts once.
 The stopped card takes no answer and leaves by itself once the job works again, its label is cleared or its terminal is
-retired. A job you leave parked keeps its card until then. A job on another computer is not shown. The remaining working
+retired. A job you leave parked keeps its card until then. A stopped job on another computer is not shown. The remaining working
 sessions appear under
 Running, where a job shows its card, how far it has got and how long it has run. Every session there has an Open button that takes you to its space, tab and pane. A Needs you card shows
 its agent by icon, with the name as the tooltip, or by name where Herdr gives no icon. A blocked session with no queue menu
@@ -30,25 +30,64 @@ itself for each answerable review question: a deliver question or a Show me firs
 or is already waiting as the Inbox starts, unless the saved queue already holds the decision card of the exact version its
 job asked about. Questions found together share one read, and those that arrive during a read
 get one queued follow-up. It does not read by itself twice for the same question; only Retry on its card reads again. An
-ordinary question starts no read, and nothing reads on a timer. Once a minute, while the window shows, the Inbox, the
-Floor and the Board redraw, so the running times stay true, and read nothing.
+ordinary question starts no tracker read, and the tracker is never read on a timer. Once a minute, while the window shows,
+the Inbox, the Floor and the Board redraw, so the running times stay true, and read nothing.
+
+Where this machine's lead file names [worker machines](INSTALL-WORKFLOW.md#place-projects-on-worker-machines), the Inbox
+also shows the questions, plan approvals and permission prompts of the Claude Code jobs on them. Decisions, Floor and
+Board do not. Such a card carries the machine's name as a badge after its kind, as does the "Answer in its tab" card of a
+worker's session. Where Herdr does not list the session, the card has no Open and no line naming its space and tab. A
+worker's job changes a small Herdr document, `fabraik.inbox`, when it asks and when the ask ends. It holds no question
+text and only says to read again. The Inbox runs one `queue.mjs remote-wait` that ends on that change, so it does not
+poll a worker it has read whole. It reads the workers' questions when it opens, when a session, a machine or the list of
+workers changes, when the wait names a worker, on Refresh and after an answer sent to a worker.
+
+A press on a worker's card relays the answer through Herdr to that job, which takes it only for the exact question the
+card showed, and only once. A question, a plan approval and a permission prompt can be answered here; "Allow once" shows
+only where the panel shows the whole call. Answer these in the job's tab:
+
+- a question offering a choice that delivers, removes the Show me first marker or records an approval
+- a Codex or Antigravity question
+- a question or plan that looks like it holds a credential, which also counts as unread. A permission prompt whose text
+  the job already withheld still shows, without "Allow once"
+
+A line at the top of the list names each worker that was not read whole:
+
+- `<machine> cannot be reached, so its questions were not read.` The machine is not connected, or its `fabraik.inbox`
+  document or job list could not be read.
+- `Some questions on <machine> could not be read. Check its tabs.` A job, a reply or Herdr's machine list could not be
+  read, a job runs a workflow copy that does not match or cannot list its questions, the lead file gives the worker no
+  `home`, or a question looks like it holds a credential.
+
+A question read earlier that such a read does not deliver stays on its card with no controls and the line
+`Last known question. It cannot be answered here until <machine> is read again.` So does every worker question while the
+list of workers cannot be read. It leaves once its terminal is read and no longer lists it, or its worker leaves the
+list. While a worker or the list of workers is not read, or after a failed wait, the Inbox tries again each minute.
+
+An answer that was not taken says so in a line above those, naming its card and machine:
+`Card <n> on <machine>: Not sent: <why>.`, or, where no trustworthy reply came,
+`Card <n> on <machine>: Not confirmed: <machine> did not reply. If the question still waits here, answer again; it cannot be applied twice.`
+The line goes at your next answer to a waiting menu in the Inbox or on Refresh, and a "Not confirmed" line also once a
+read shows the answer was sent or delivered.
 
 A running job's bar has four steps: Started, Building, Proof ready and Merging. It shows the furthest one that the card's
 column or the job's own delivery report gives, and never moves back during a run, so a job whose delivery was withdrawn
 can still read Merging. A row reads "Step not read" where the job's labels cannot be read, or where neither they nor the
 saved queue give a step. "Card title not read" means the saved queue has no readable board holding that card.
 
-The Inbox's header reads "<n> need you", counting the sessions, stopped jobs and retros that wait, or "Inbox". Its dot is in the
+The Inbox's header reads "<n> need you", counting the sessions, the worker questions with no listed session, the
+stopped jobs and the retros that wait, or "Inbox". Its dot is in the
 blocked colour while something waits and in the done colour while nothing does. It is in the idle colour while nothing is
-known to wait and the panel could not read a session, the stopped jobs, the saved queue or a project in it, or has no saved queue loaded.
+known to wait and the panel could not read a session, the stopped jobs, the saved queue or a project in it, has no saved
+queue loaded, has not read a worker or the list of workers whole, or is reading the waiting menus or a worker's questions.
 Beside it are icon buttons for Decisions, Floor, Board and Settings, then Refresh, whose tooltip gives the time of the
 last read, then Close. Board opens the first project the saved queue lists and is off while it lists none. Close or Esc
 hides the panel and keeps what you typed in an answer box; the Inbox button shows the panel again.
 
 With nothing in Needs you the list says "Nobody needs you" and how many sessions run. While the saved queue has a
-problem it says "No session needs you" and that some projects were not read. While the waiting menus are being read it says
-neither. While a session, the stopped jobs or the saved queue cannot be read it says neither, and a problem line names what
-was not read. While the queue is still loading it says "Reading the
+problem it says "No session needs you" and that some projects were not read. While the waiting menus or a worker's
+questions are being read it says neither. While a session, the stopped jobs, the saved queue, a worker or the list of
+workers cannot be read it says neither, and a problem line names what was not read. While the queue is still loading it says "Reading the
 queue", and where none is saved "No queue read yet", in place of either; any waiting session still shows.
 
 An ask you have answered leaves Needs you and the header count. It is counted on one line under Running, "Handled today
@@ -261,6 +300,10 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   own pre-push hook and push gate on its one push, as [the settings
   reference](INSTALL-SETTINGS-REFERENCE.md#run-it-for-an-enrolled-project) says. The machine cap is written through the
   script that serves the first registered repository: its own, or its Home's where a Home enrolls it.
+- **Worker machines.** The lead file names the workers. Each job's questions are read from its own computer, by the
+  workflow copy the job was launched from, and the ask files there are their only record. A worker that sets its own
+  `HERDR_APP_HOME` reads as fully read with no questions, because Herdr's remote command does not carry that setting; its
+  waiting session still shows with "Answer in its tab".
 - **Card claims.** The newest comment on a card that begins with `Claim:`. It names the machine and runtime that took the
   card.
 

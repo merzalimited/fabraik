@@ -13,7 +13,9 @@ header holds the icon buttons that open the other views, Refresh and Close.
 - `inbox.hide`: the close control and Esc each hide the panel, and the Inbox button shows it again.
 - `inbox.needs`: the Needs you cards, each with its kind's coloured bar and pill, or "Nobody needs you. N running."
   when nothing waits, or "No session needs you. N running. Some projects were not read." while the saved queue has a
-  problem, and neither while nothing waits but the waiting menus are being read or the stopped jobs cannot be read. While the queue loads it reads "Reading the queue", and with none saved "No queue read yet".
+  problem, and neither while nothing waits but the waiting menus or a worker's questions are being read, or the stopped
+  jobs, a worker or the list of workers cannot be read. While the queue loads it reads "Reading the queue", and with none
+  saved "No queue read yet".
 - `inbox.retro`: an open weekly retro's card, with "Open in Decisions".
 - `inbox.stopped`: a stopped or parked job's card, with its project, card number, summary, "Open job tab" and "Open
   Coordinator". A stopped job with a waiting question shows as that question, and a blocked one with none as this card
@@ -29,6 +31,9 @@ header holds the icon buttons that open the other views, Refresh and Close.
   the step's word and how long it has run; any other session's row shows its space and tab. Open is each row's one control.
 - `inbox.problems`: a problem line for each read that failed, such as "Queue cache unreadable: ...", "Waiting menus
   unread: ..." or "Refresh failed: ...".
+- `inbox.remote`: the questions and permission prompts of jobs on a worker machine, each card badged with the machine's
+  name, the answer relayed to the machine, the lines for a worker not read whole and for an answer not taken, and the last
+  known question without controls.
 
 ## How to get to it (user POV)
 
@@ -168,6 +173,81 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
   checking that it holds only the ask this run made, and nothing else. If the ask never reaches Needs you, record the
   Inbox paste and the toggle check as Untested with that cause.
 
+- Worker machines (`inbox.remote`), in this skill's private core, with no agent and no real worker.
+  - Stand-in `hc`: write an executable `hc` into `$R/standin/bin/`. Before the window starts, take `REAL_HC` from
+    `command -v hc`, put `$R/standin/bin` first on `PATH` and set `XDG_CONFIG_HOME=$R/standin/config`, all in the window's
+    environment. It answers these calls from the files in `$R/standin` and passes every other call, arguments, input and
+    exit status unchanged, to `$REAL_HC`. It appends the arguments of each `exec` to `$R/standin/exec.log`.
+    - `machine ls --json` prints `machines.json`.
+    - `connect` reads one JSON-RPC request a line until its input closes, and replies to each in one line. To
+      `events.subscribe`, which names the document `fabraik.inbox`, it replies
+      `{"jsonrpc":"2.0","id":<its id>,"result":{"channel":null,"seq":6,"terminals":[]}}`. To `doc.get`, whose `on` is
+      `verify-worker`, it replies `{"jsonrpc":"2.0","id":<its id>,"result":{"value":null,"version":1}}`. It sends no
+      event.
+    - `get verify-worker/<terminal> --json` prints `<terminal>.json`.
+    - `exec --on verify-worker --json --timeout 20`, then `--env <pair>` words, then `--` and a command, prints
+      `{"timed_out":false,"signal":null,"code":0,"truncated":false,"stdout":"<base64>","stderr":""}`, where `<base64>` is
+      the text the command printed. For the command `hc ls --label fabraik.role=job --json` that text is
+      `{"hidden_finished":0,"machines":[],"terminals":[{"address":"t7","state":"live"},{"address":"t8","state":"live"}]}`.
+      For `node <path>/queue.mjs worker-menus t7 t8` it is `menus.json`. For `node <path>/queue.mjs worker-answer
+      <terminal> <askId> <digest> <generation> --answer <json>` it is `answer-<terminal>`, after the number of seconds in
+      `delay` where that file exists. Where that text is `{"result":"saved"}` and `menus-after.json` exists, it moves that
+      file over `menus.json` before it replies.
+  - Lead file: `$R/standin/config/fabraik/lead.json` holds
+    `{"workers":{"verify-worker":{"home":"/home/stand-in/home"}}}`.
+  - Local asks: open two terminals that run the blocked stand-in script of the Deferral scene in
+    [decisions.md](decisions.md), give each a pane, and save
+    `$P/home/data/fabraik-asks/<terminal>/<32 hex>/ask.json` for each. Both hold `format` 1, `id` (the folder's 32 hex),
+    `terminal`, the sleeping script's `pid`, `card` as text, `worktree`, `repository` and `askedAt`. The question adds
+    `kind` `question`, `toolName` `AskUserQuestion` and one ordinary question. The permission adds `kind` `permission`,
+    `toolName` `Bash`, `input` `git status --short` and `whole` true.
+  - Worker records: `machines.json` holds
+    `{"machines":[{"name":"verify-worker","id":"verify-worker-id","state":"connected"}]}`. `t7.json` and `t8.json` hold
+    these, where `<C>` is forty times `c`:
+
+    ```json
+    {"address":"verify-worker/t7","state":"live","status":{"state":"blocked","app":"claude-code"},"pid":4107,"created_ms":1798416000007,"labels":{"fabraik.role":"job","fabraik.workflow":"<C>"},"argv":["/usr/bin/env","FABRAIK_WORKFLOW_ROOT=/home/stand-in/home/.git/fabraik-workflow/<C>","claude"]}
+    {"address":"verify-worker/t8","state":"live","status":{"state":"blocked","app":"claude-code"},"pid":4108,"created_ms":1798416000008,"labels":{"fabraik.role":"job","fabraik.workflow":"<C>"},"argv":["/usr/bin/env","FABRAIK_WORKFLOW_ROOT=/home/stand-in/home/.git/fabraik-workflow/<C>","claude"]}
+    ```
+
+  - Reply texts: `menus.json` holds this, where `<now>` is the time of seeding in epoch milliseconds, `<a>` and `<b>` are
+    32 times that letter, and `<d>` and `<e>` 64 times that letter:
+
+    ```json
+    {"items":[
+      {"terminal":"t7","askId":"<a>","card":"907","kind":"question","toolName":"AskUserQuestion","askedAt":<now>,"questions":[{"question":"Which colour should the export button have?","header":"Colour","multiSelect":false,"options":[{"label":"Blue","description":"Matches the toolbar"},{"label":"Green","description":"Matches the report"}]}],"answerable":true,"digest":"<d>","generation":"4107:1798416000007"},
+      {"terminal":"t8","askId":"<b>","card":"908","kind":"permission","toolName":"Bash","askedAt":<now>,"input":"git log --oneline -5","whole":true,"answerable":true,"digest":"<e>","generation":"4108:1798416000008"}
+    ],"unread":[]}
+    ```
+
+    `menus-after.json` holds the same with the `t7` item's `answerable` false and `"delivery":"sent"` added.
+    `answer-t7` holds `{"result":"saved"}`.
+  - Mixed: open the Inbox. Both local cards and both worker cards show together. Each worker card has the badge
+    `verify-worker` after its pill, and no Open and no meta line, since the private core lists no such session. The local
+    permission offers "Allow once" and "Deny", as `t8`'s does. Capture as `<slice>-inbox-remote`.
+  - Answer: press "Blue" on `t7`. `exec.log` holds one `worker-answer` with `t7`, `<a>`, `<d>` and
+    `4107:1798416000007`. The card leaves Needs you, and Handled today, expanded, shows it with "Sent; waiting for the job
+    to take it". Capture as `<slice>-inbox-remote-sent`.
+  - Unreachable: set the machine's `state` to `disconnected` in `machines.json` and press Refresh. The line
+    "verify-worker cannot be reached, so its questions were not read." tops the list, and `t8`'s card stays with no
+    controls and "Last known question. It cannot be answered here until verify-worker is read again." Capture as
+    `<slice>-inbox-remote-unreachable`.
+  - Some unread: set `state` back to `connected`, write `{"items":[],"unread":["t8"]}` into `menus.json` and press Refresh.
+    The line reads "Some questions on verify-worker could not be read. Check its tabs.", `t8`'s card stays last known and
+    the local cards keep their controls. Capture as `<slice>-inbox-remote-unread`.
+  - Not taken: write the first `menus.json` again with 32 times `1` and 32 times `2` as the two `askId`s, and press
+    Refresh. Write `{"result":"changed"}` into `answer-t7`, empty `answer-t8` and write `5` into `delay`. Read both
+    positions first, then press a choice on `t7` and one on `t8` within those 5 seconds, since a later press takes the
+    earlier line away. Both lines top the list: "Card 907 on verify-worker: Not sent: this is no longer the question that
+    waits." and "Card 908 on verify-worker: Not confirmed: verify-worker did not reply. If the question still waits here,
+    answer again; it cannot be applied twice." Both cards keep their controls. Capture as `<slice>-inbox-remote-refused`.
+  - Capture the narrow panel, with the private output set as the Narrow window step in [decisions.md](decisions.md) sets
+    it, and one light theme, Paper, set as the Themes step in [board.md](board.md) sets it. The badge row wraps, and
+    controls stay at least 28 high. Set the output and theme back afterwards.
+  - Take at most ten screenshots, and audit the views in the same drive as
+    [the visual reference](../../../../src/.agents/skills/resume/references/visual.md#driving-visual-work-and-the-accessibility-audit)
+    says.
+
 ## Enrolled Codex job
 
 Use the [Show me first scene](decisions.md) with `$R/standin` as the registered Home. Enrol `projects/sample` under it
@@ -189,4 +269,6 @@ Have the sleeping terminal report `state=working:app=codex`. In the saved ask, s
 - The default private core runs no agent, so Needs you, Handled today and Running are empty unless the drive adds stand-in
   sessions, with saved asks for the first two. An answer through a waiting menu writes to a live session and is unverified here: the run cannot
   safely meet a waiting agent without starting one against the live board.
+- `inbox.remote` proves the panel against a stand-in `hc`, not a live worker: no worker's job rings and no worker command
+  runs.
 - "0 running" counts the private core's agents. A count above the sessions the drive started means the window is reading another core, so stop.

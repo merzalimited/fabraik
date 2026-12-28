@@ -170,3 +170,17 @@ request, commit and policy.
 Guard test:
 
 - `ANTI-REGRESSION: a settings pick records the approval only from the owner's panel` in `scripts/lib/herdr-queue-approvals.test.mjs`
+
+## L82
+
+PR / Card: #578
+
+A waiting question, plan approval or permission prompt of a Claude Code job on an enrolled worker can be answered from the Queue panel of the machine that dispatched it, where before only an answer file written on the worker or a keypress in the job's tab answered it. `queue.mjs remote-answer` relays one answer through `hc exec` to `worker-answer` in the workflow copy named by the job's own launch record, which must be the copy the lead file's Home path gives. `worker-answer` publishes it only for the ask whose ID, file digest and terminal generation were shown, only where no answer is saved, and within L8's limits on what a permission answer may allow. It never takes a delivery, marker or approval question. `remote-answer` refuses a Herdr terminal, a coordinated job and any answerer but `panel`, which stops a job or Coordinator that uses the documented command, and `worker-answer` repeats that for one run directly on the worker. `hc exec` carries no mark of who started it, so neither check proves that the owner pressed: any process of the owner's account on either machine can run the worker's command or write the answer file itself, the limit L8 already states.
+
+Guard test:
+
+- `ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a question or plan that looks like it holds a credential` in `scripts/lib/herdr-queue-menus.test.mjs`
+- `ANTI-REGRESSION: worker-answer takes only the exact ask the panel showed` in `scripts/lib/herdr-queue-menus.test.mjs`
+- `ANTI-REGRESSION: worker-answer refuses any second answer, the same one included, changes no file, and checks the binding first` in `scripts/lib/herdr-queue-menus.test.mjs`
+- `ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or credential-bearing gives no item and none of its text` in `scripts/lib/herdr-queue-menus.test.mjs`
+- `ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed` in `scripts/lib/herdr-queue-menus.test.mjs`
