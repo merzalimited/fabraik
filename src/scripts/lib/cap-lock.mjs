@@ -69,7 +69,7 @@ export const leadStateFolder = (env = process.env) => join(env.XDG_STATE_HOME ||
 // Runs work under the machine's cap lock in leadStateFolder.
 export async function lockMachineCap(work, env = process.env) {
   const state = leadStateFolder(env);
-  // The shared fabraik-lead state folder serves only the cap lock, so it is made where the lock is taken.
+  // The first lock makes the shared fabraik-lead state folder.
   mkdirSync(state, { recursive: true, mode: 0o700 });
   return await capLock(state, work);
 }

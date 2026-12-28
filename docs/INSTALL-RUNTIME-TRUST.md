@@ -107,11 +107,16 @@ instead, so a merge to `main` that changes them can block its direct review.
 
 ## Trust a worker
 
-Open Claude Code once in the home folder on the worker and accept its trust question. A job there loads the live
-configuration of that home, so keep the folder as clean and protected as the home on the coordinating machine.
+A job on a worker loads the live configuration of the home folder there, so check that folder before you trust it. On
+the worker, `git status` in it must show a clean `main`, and `git rev-parse HEAD` must print the commit the coordinating
+home is on. Read any `settings.local.json` in its `.claude` folder, which Git does not show. Then open Claude Code once
+in that folder, accept its trust question and confirm with `/hooks` that it lists only the hooks you reviewed. Keep the
+folder as clean and protected as the home on the coordinating machine.
 
-A start runs the Node.js, Git, `gh` and Claude Code installed on the worker as they are. Claude Code is whichever
-`claude` the worker's search path finds first, so check what `command -v claude` prints there.
+A start runs the Node.js, Git, `gh` and Claude Code installed on the worker as they are. Its checks and preparation look
+for Git and `gh` only in `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. Claude Code is whichever `claude`
+Herdr finds there, which can differ from the one in your own terminal. From the coordinating machine,
+`hc exec --on <worker> -- which claude` prints it.
 
 The first job started on a worker also gives that machine access to your Coordinator's terminal, which Herdr calls a
 `RunGrant`. Any program on the worker that can reach Herdr can send text to that terminal, read it, wait on it and post

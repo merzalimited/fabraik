@@ -82,9 +82,10 @@ item 4a says.
 
   **An unknown launch.** A line that names a journal means an earlier launch may have left a job running. The journal
   holds the card on every machine, whatever its placement. Run `start` once more when the worker is connected and the
-  project is placed on it: it reports the job where it can prove it. If it still refuses, tell the owner the worker, what
-  was found and the journal's path. The owner looks in tab `job <N>` on the worker, ends anything running there, and then
-  deletes that file. Never delete it yourself.
+  project is placed on it: it reports the job where it can prove it. If it still refuses, tell the owner the worker,
+  what was found and the journal's path. The owner finds the job on the worker by the repository, card and session
+  labels the journal holds, ends only a job that matches all three, and deletes the file once that job has ended or is
+  shown absent. Where neither can be shown, the journal stays. Never delete it yourself.
 
   **A worker's job** that is dead, stopped or unclear waits for the owner. Report its address and what it shows. Never
   kill, remove, relabel, restart or continue it. Its card is the owner's to free, as

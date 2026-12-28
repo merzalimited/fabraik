@@ -546,9 +546,9 @@ Three limits apply:
 - **One coordinating machine.** The places are counted on this machine. Nothing stops a coordinator on a second machine
   from using the same worker, and the two do not wait for each other.
 - **A connection that drops for a moment.** If a worker's connection drops and returns within about 2 seconds while a
-  start reads the job list, that worker's jobs can be missing from the list without a sign. The start can then run the
-  same card a second time. This includes a finished job whose record still stands, even one from an earlier Herdr space
-  of the project. Herdr refuses only a second running job of the same name on the same worker.
+  start reads the combined job list, that worker's jobs can be missing from it without a sign. A start on a worker also
+  asks that worker itself, so it does not miss a job there. A start on this machine does not, and neither asks any other
+  worker, so a card with a job there can start a second time.
 
 **Set up a worker once.** Clone the home and its projects there. Turn npm install scripts off for Claude Code: in
 `~/.claude/settings.json` on the worker, set `npm_config_ignore_scripts` to `"true"` under `env`. Trust the home folder,
@@ -563,8 +563,12 @@ job's tab ends whatever runs in it without asking.
 **An interrupted start.** Before each launch the start saves a journal in `~/.local/state/fabraik-lead/`, or under
 `XDG_STATE_HOME` where you set it, and removes it once the job is proven running or Herdr clearly refused. If the
 outcome stays unknown, the journal holds that card everywhere and `start` prints its path. Start the card again once the
-worker is connected. If it still refuses, look in tab `job <N>` on the worker, end anything running there, then delete
-that file. Nothing deletes it for you.
+worker is connected. If it still refuses, open the journal. It names the worker, the job's `name` and, under `labels`,
+its repository, card and session. On the worker, run `hc ls --all --json` and then `hc get <address> --json` for each
+job of that name. End only a job whose `fabraik.repository`, `fabraik.card` and `fabraik.session` labels all match the
+journal. Delete the journal only once that job has ended, or the list shows no such job. If you cannot tell, keep the
+journal: it holds only this card. Nothing deletes it for you. Where a start says a journal could not be deleted, its
+outcome is known: delete that file.
 
 **A card left claimed by a worker's job.** Only you free it. Look at the worker, end anything still running for the card
 and remove its old job record. Then clear the card's assignee and move the card to `Ready`. If a journal still stands,

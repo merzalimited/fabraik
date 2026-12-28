@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "98d1f5cead5c8cd57a5a6967ddf999a678ae5714c7d0185f35ef04e6bf81be40"
+      "sha256": "6f4e1754e58f524ff68e1f3983fc11328d40ddd276abc88d999fa82933f9475c"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "98d1f5cead5c8cd57a5a6967ddf999a678ae5714c7d0185f35ef04e6bf81be40"
+      "sha256": "6f4e1754e58f524ff68e1f3983fc11328d40ddd276abc88d999fa82933f9475c"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
-      "sha256": "b5202ae5d9ef7a6cdd538e1635508d4277987d7be6dc4b8ea9b1c24cfd061ce5"
+      "sha256": "75c3ca8062b7d63cd224c906605f63ec009fb87c613f5b3197a62e0d9517e746"
     },
     {
       "path": "scripts/lib/lane-classify.test.mjs",
