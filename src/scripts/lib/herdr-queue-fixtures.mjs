@@ -271,6 +271,8 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // `{ path, settled, cancelled }`: it rejects at once where `refusedWatches` maps its path to a cause, `batch(path, paths)`
 // resolves the open watch of `path` with that batch and settles what the panel started from it, and its `cancel()` resolves
 // it with [], as Herdr's do. A task whose start opens a watch keeps watching for good, so no settle waits for it; `svg` and `image` record the path they draw.
+// `exec` records a `remote-wait` in `waits`, not in `calls`, as `{ program, args, settled }`, and leaves it running, so no settle waits for
+// the task whose start ran it either; `endWait(result)` ends the one open wait with that result and settles what the panel started from it.
 // `setCache` sets the text `readTextFile` gives the panel's own `load()`, none where it is null; while `cacheGate` holds a
 // promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset; `render` is the panel's render, which fails the
 // test if it makes an `InputState`, as the kit forbids; `type` types into a drawn input and fires its change handlers, and
@@ -311,7 +313,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
   const refuseFocusWhileRendering = () => {
     if (rendering) throw new Error('FocusHandle.focus() cannot run during render or layout; mutate state from an event handler');
   };
-  // The task whose start is running, which a watch opened during it marks as a watcher.
+  // The task whose start is running, which a watch or a remote wait opened during it marks as a watcher.
   /** @type {{ watcher?: boolean } | null} */
   let starting = null;
   let host;
@@ -378,7 +380,18 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     TableRow: { new: (id, index) => element('table-row', id, { index }) },
     TableHead: { new: (id, index) => element('table-head', id, { index }) },
     TableCell: { new: (id, index) => element('table-cell', id, { index }) },
-    exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => { calls.push(call); return typeof execResult === 'function' ? execResult(...call) : execResult; },
+    exec: async (/** @type {[string, string[], { timeout?: number }?]} */ ...call) => {
+      const [program, args] = call;
+      if (args[1] === 'remote-wait') {
+        if (starting !== null) starting.watcher = true;
+        return new Promise((resolve) => {
+          const entry = { program, args, settled: false, resolve: (/** @type {ExecResult} */ result) => { entry.settled = true; resolve(result); } };
+          host.waits.push(entry);
+        });
+      }
+      calls.push(call);
+      return typeof execResult === 'function' ? execResult(...call) : execResult;
+    },
     appHome: () => '/herdr/home',
     props: () => props,
     window: () => host.windowValue,
@@ -472,6 +485,13 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     start(cx);
     await drain(before);
   };
+  // Ends a watch or a wait and settles what its task then starts: it runs on, to its next watch or wait, before the next turn.
+  const runOn = async (end) => {
+    const before = pending.length;
+    end();
+    await nextTurn();
+    await drain(before);
+  };
   const render = () => {
     rendering = true;
     let tree;
@@ -507,6 +527,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     machineList: [{ name: null, layout: 'ready' }],
     agentOrders: [],
     watches: [],
+    waits: [],
     refusedWatches: new Map(),
     handles,
     scrolls,
@@ -528,11 +549,12 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     batch: async (path, paths) => {
       const open = host.watches.filter((watch) => watch.path === path && !watch.settled);
       assert.equal(open.length, 1, `one watch of ${path} is open, found ${open.length}`);
-      const before = pending.length;
-      open[0].resolve(paths);
-      // The watching task runs on to its next watch, and starts what the batch asks for, before the next turn.
-      await new Promise((resolve) => { setImmediate(resolve); });
-      await drain(before);
+      await runOn(() => open[0].resolve(paths));
+    },
+    endWait: async (result) => {
+      const open = host.waits.filter((wait) => !wait.settled);
+      assert.equal(open.length, 1, `one remote wait is open, found ${open.length}`);
+      await runOn(() => open[0].resolve(result));
     },
     click: (button) => {
       const before = pending.length;
