@@ -563,12 +563,12 @@ job's tab ends whatever runs in it without asking.
 **An interrupted start.** Before each launch the start saves a journal in `~/.local/state/fabraik-lead/`, or under
 `XDG_STATE_HOME` where you set it, and removes it once the job is proven running or Herdr clearly refused. If the
 outcome stays unknown, the journal holds that card everywhere and `start` prints its path. Start the card again once the
-worker is connected. If it still refuses, open the journal. It names the worker, the job's `name` and, under `labels`,
-its repository, card and session. On the worker, run `hc ls --all --json` and then `hc get <address> --json` for each
-job of that name. End only a job whose `fabraik.repository`, `fabraik.card` and `fabraik.session` labels all match the
-journal. Delete the journal only once that job has ended, or the list shows no such job. If you cannot tell, keep the
-journal: it holds only this card. Nothing deletes it for you. Where a start says a journal could not be deleted, its
-outcome is known: delete that file.
+worker is connected. If it still refuses, open the journal and read it afresh: `worker` names the machine and `argv`
+holds the job's exact launch arguments, its session number included. On that machine, run `hc ls --all --json`, then
+`hc get <address> --json` for every job it lists. Compare only `argv`, because a job's name and labels can be changed
+after its launch. End a job only where it alone has the journal's exact `argv`. Delete the journal only once that job
+has ended, or once you have read every listed job and none has that `argv`. If you cannot tell, keep the journal: it
+holds only this card. Nothing deletes it for you.
 
 **A card left claimed by a worker's job.** Only you free it. Look at the worker, end anything still running for the card
 and remove its old job record. Then clear the card's assignee and move the card to `Ready`. If a journal still stands,
