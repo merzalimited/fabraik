@@ -1,8 +1,9 @@
 // pointers.test.mjs — the root of this repository tracks the ten retained installed files and no other manifest path,
-// and each of the ten equals its source under src/ (AGENTS.md by its shared region).
+// and each of the ten equals its source under src/ (AGENTS.md by its shared region). The guide to trusting a worker keeps
+// its reviewed words about the access a job there leaves behind.
 // Run: node --test scripts/gates/pointers.test.mjs
 //
-// The oracle is the list of ten written by hand below, the manifest's paths, the git index and the file bytes. This
+// The oracle is the list of ten and the paragraph written by hand below, the manifest's paths, the git index and the file bytes. This
 // file imports only node: modules and the dependency-free factory-sync library, because the test workflow runs it before `npm ci`.
 
 import { test } from 'node:test';
@@ -57,4 +58,15 @@ test('ANTI-REGRESSION: each retained root file equals its source', () => {
       assert.ok(read(path).equals(read(`src/${path}`)), `${path} differs from src/${path}`);
     }
   }
+});
+
+test('ANTI-REGRESSION: the guide to trusting a worker states what its RunGrant gives and when it ends', () => {
+  const guide = read('docs/INSTALL-RUNTIME-TRUST.md').toString('utf8');
+  const [, section = ''] = guide.split('\n## Trust a worker\n');
+  const paragraphs = section.split('\n## ')[0].split('\n\n').map((paragraph) => paragraph.trim().replaceAll('\n', ' '));
+  assert.equal(paragraphs.find((paragraph) => paragraph.startsWith('The first job started on a worker')),
+    "The first job started on a worker also gives that machine access to your Coordinator's terminal, which Herdr calls a `RunGrant`. "
+    + 'Any program on the worker that can reach Herdr can send text to that terminal, read it, wait on it and post notes to it. '
+    + 'The access belongs to the machine, not the job: it stays after the job ends, and an unknown launch may have given it too. '
+    + "It ends when that Coordinator's terminal is gone from Herdr. Place projects only on a machine you trust that far.");
 });

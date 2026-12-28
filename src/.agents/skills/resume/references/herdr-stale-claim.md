@@ -3,6 +3,9 @@
 The [Herdr coordinator](herdr-lead.md#coordinator) reads this file whole when
 **A stale claim** in its "Coordinator" section sends it here for card N.
 
+For a card whose project is placed on a worker, or whose job record is `<worker>/tN`, do only what
+[A card placed on a worker](#a-card-placed-on-a-worker) says. Nothing else in this file applies to it.
+
 The coordinator repairs card N's claim without asking only when all of these hold, read in this order:
 
 - its jobs read shows a job terminal `<address>` labelled `fabraik.card=<N>` whose `parent` is its own
@@ -52,3 +55,15 @@ entry's `<repository>` and board. Each `unfinished` read carries `--project <nam
 `gh issue edit` above carries `--repo <repository>`, and the board read is `claim-reads.md`'s form with the entry's
 board owner and `<repository>`. The move is `node scripts/board-move.mjs --project <name> <N> Ready`. Every
 verified-target and read-back check holds, and the home's own issue of the same number is never read or edited.
+
+## A card placed on a worker
+
+Change nothing on the card or the worker, and do not run `start` for it. Tell the owner the card, its project, the
+worker and what the command that sent you here printed, with the `<worker>/tN` address and the launch journal's path
+where you know them. If the card was left claimed, tell him too that only he frees it, and how:
+
+1. Look at the worker, end anything still running for the card and remove its old job record.
+2. Clear the card's assignee and move the card to `Ready`.
+
+Then stop. Once he has moved it, it is an ordinary `Ready` card. If a launch journal still stands, the next `start`
+refuses and prints its path: follow **An unknown launch** in [herdr-home.md](herdr-home.md).

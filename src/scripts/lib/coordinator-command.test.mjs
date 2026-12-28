@@ -677,7 +677,7 @@ test("ANTI-REGRESSION: follow-main compares each retained pin's contract objects
     hooksChange: 7,
     markNamesNoCommit: 1,
     liveMarkNamesNoCommit: { code: 1,
-      line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' },
+      line: 'Root update unavailable: its record t5 carries a workflow root mark that names no commit.' },
   }, reports.join('\n'));
 
   // An enrolled project's retained job is pinned to a commit of its Home, which the clone's object store lacks. The

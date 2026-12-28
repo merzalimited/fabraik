@@ -11,7 +11,10 @@ screen line alone supplies no authority to retire a terminal.
   carries a `Needs owner:` comment or sits in a column other than In progress, In review or Ready), `stopped` (a live terminal labelled `fabraik.stopped=<kind>` whose
   card is not held), `elsewhere` (a draft only, claimed elsewhere or unclaimed), else `continue`. It exits 1 with
   `Unfinished jobs unknown: <cause>` when any read fails, and the coordinator treats that as unknown, never as no
-  jobs.
+  jobs. For a project placed on a worker it also prints that project's live jobs there, each as `<worker>/tN`, and exits
+  1 the same way while that worker cannot be read. Never label, kill, remove, send to or continue a `<worker>/tN`
+  terminal under this file, or run `start` for its card: report it as **Placement** in [herdr-home.md](herdr-home.md)
+  says.
 - **A stopped job.** A `continue` or `stopped` verdict, or a `running` one whose `hc get` status is `error` or `done`
   (Herdr also wakes the coordinator on `error`), is eligibility for inspection, never a start; a `running` job whose
   status is `working` or `blocked` is left alone, except under [A quiet working job](#a-quiet-working-job). A `held`

@@ -74,8 +74,10 @@
 // `start` refuses a card whose job session
 // still runs, an unfinished job whose verdict is not continue or stopped, and one that would take more running places than the
 // cap allows: a job waiting on the owner takes none, nor does a job of another machine. The cap, the worker machines and the machine
-// each project is placed on come from the machine's lead file. A project placed on a worker does not start here: `start --project`
-// refuses, naming the worker, and a lead file that places a project the home does not list, or on a machine that is no worker, refuses too.
+// each project is placed on come from the machine's lead file, and one that places a project the home does not list, or on a machine
+// that is no worker, refuses. `start --project` starts a project placed on a worker there: a fresh Claude Code job only, with `--login`
+// naming the GitHub account the worker is signed in to, after preparing the worker as `prepare-worker` does. It keeps a launch journal in
+// the machine's state folder until the job is proven running or Herdr refused the launch; while one stands, no start of that card runs.
 // Where the card's job terminal is kept but its Claude is gone, as after a restart, `start` resumes the recorded session from
 // its transcript under {CLAUDE_CONFIG_DIR or ~/.claude}/projects, or prints why it cannot and starts nothing.
 // `follow-main` takes the cap lock to fast-forward the sole Coordinator's clean, idle project root at the stated full
@@ -106,6 +108,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
@@ -619,7 +622,16 @@ async function main(args) {
         project: project && { name: options.project, repositoryId: project.repositoryId },
         enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
     }
-    return await startJob({ ...shared, card: options.card, login: options.login, runtimeOverride: options.runtimeOverride, jobChoice });
+    const { card, login, runtimeOverride } = options;
+    const worker = { herdrApp: (ms) => herdrCommand('herdr-app', ms), exec: (words) => runCommand('hc', words), pause: delay, gh: githubGh,
+      prepare: (report) => {
+        // As for the prepare-worker command, whose Git reads these are. This process has left the Home's folder.
+        process.env.GIT_NO_LAZY_FETCH = '1';
+        const reviewedGit = defaultRunner(gitExecutable(), 'git.exe', { cwd: coordinatorRoot, env: { ...gitEnvironment(5_000), GIT_NO_REPLACE_OBJECTS: '1' } });
+        return prepareWorker({ project: /** @type {string} */ (options.project), card, home: coordinatorRoot, print: report, platform: process.platform, hc: (words) => runCommand('hc', words),
+          readFleet: () => readFleet(leadFilePath()), readHome: (workerHome) => readReviewedHome({ git: reviewedGit, home: coordinatorRoot, workerHome }), git: reviewedGit });
+      } };
+    return await startJob({ ...shared, worker, card, login, runtimeOverride, jobChoice });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
     const reason = /** @type {Error} */ (error).message;

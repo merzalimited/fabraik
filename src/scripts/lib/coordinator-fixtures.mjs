@@ -1793,6 +1793,10 @@ export function trackerFor({ pages, refuseSecondPage = false, refuseDetails = fa
 // --json` record, where its `pid`, `foreground.pid` and `argv` tell a running program from the shell Herdr substituted, or what `replies` holds by
 // address; `ls` answers what `replies.ls` holds where it holds one), `run` answers `launch`, `kill` finishes the
 // terminal it names, keeping its record and labels, and answers that record, and `rm` removes it.
+// A worker machine's ids, addresses included, start `<machine>/`, as Herdr gives them: `space.new --machine` adds its space, `tab.new` a tab
+// there, and `hc run --on` a live Claude job in the shapes a real one was captured in, its labels bare. It throws on `--parent`, which Herdr
+// looks up on the worker, and on a prefixed label, which opens a phantom space. `remoteRun` sets its outcome: whether the job `starts`, and
+// the `reply`, given the reply of a start, which may throw.
 // A test changes `terminals` and `details` between starts. `start` runs from coordinator terminal t0 unless its options say
 // otherwise, with the injected clock, session id, host name `here`, transcript lookup, model and effort a coordinator
 // wires; the repository holds the job branches `branches` and job worktrees `worktrees` (see gitFor), and the tracker answers
@@ -1814,6 +1818,7 @@ export const CODEX_JOB_PROMPT = (card) => `${CODEX_BIND_FIRST} ${JOB_PROMPT(card
 // `text` as a regular expression that matches it literally.
 export const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** @typedef {{ code: number, stdout: string, stderr: string }} HerdrReply */
 /** @param {{ root?: string, coordinatorFolder?: string, spaces: any[], pages: unknown, refuseDetails?: boolean, refuseOlder?: boolean, details?: DetailReplies, drafts?: DraftReplies, issues?: Record<number, string>, branches?: number[], worktrees?: number[], origin?: string, repository?: { id: string, nameWithOwner: string }, tabNew?: { code: number, stdout: string, stderr: string }, onLaunch?: () => void }} options any because a typed space fails tsc at `spaces.find(...).tabs.push` (TS2532 Object is possibly undefined at 395) without a runtime or assertion change */
 export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, pages, refuseDetails, refuseOlder, details, drafts, issues, branches = [], worktrees = [], origin, repository, tabNew, onLaunch }) {
   const tracker = trackerFor({ pages, refuseDetails, refuseOlder, details, drafts, issues, repository });
@@ -1824,7 +1829,25 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
     paneCloses: /** @type {{ pane: string, listed: { id: string, tabs: { id: string, terminals?: unknown }[] }[] }[]} */ ([]),
     replies: /** @type {Record<string, { code: number, stdout: string, stderr: string }>} */ ({}),
     launch: { code: 0, stdout: JSON.stringify({ address: 't10' }), stderr: '' },
+    remoteRun: /** @type {{ starts: boolean, reply: (started: HerdrReply) => HerdrReply }} */ ({ starts: true, reply: (started) => started }),
     calls: /** @type {string[][]} */ ([]), lines: /** @type {string[]} */ ([]), tracker };
+  const runOnWorker = (args) => {
+    const words = args.slice(0, args.indexOf('--'));
+    const [machine, name, cwd] = ['--on', '--name', '--cwd'].map((flag) => runFlag(words, flag));
+    const labels = Object.fromEntries(runLabels(words).map((pair) => pair.split('=')));
+    if (words.includes('--parent')) throw new Error('fake hc: a worker cannot look up a --parent of this machine');
+    if (Object.values(labels).some((value) => value.startsWith(`${machine}/`))) throw new Error('fake hc: a label holds a prefixed id');
+    const pid = 90 + fixture.runs().length;
+    const address = `${machine}/t${pid}`;
+    const entry = { address, agent: 'claude', cwd, name, parent: 't0', state: 'live', turn: 0 };
+    if (fixture.remoteRun.starts) {
+      fixture.terminals.push(entry);
+      fixture.details[address] = { address, argv: args.slice(words.length + 1), created_ms: Date.parse(RUN_AT), cwd, exit_code: null, finished_ms: null,
+        foreground: { name: 'claude', pid }, keep: false, labels, name, parent: 't0', pid, reason: null, rm: false, signal: null, state: 'live',
+        status: { app: 'claude-code', state: 'working' }, turn: 0 };
+    }
+    return fixture.remoteRun.reply({ code: 0, stdout: JSON.stringify(entry), stderr: '' });
+  };
   let lastListing = [];
   const herdrApp = async (args) => {
     fixture.app.push(args);
@@ -1835,13 +1858,21 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
       lastListing = structuredClone(projected);
       return { code: 0, stdout: JSON.stringify({ spaces: projected }), stderr: '' };
     }
+    if (args[1] === 'space.new' && args.includes('--machine')) {
+      const { name, folder, tab: tabName, machine } = flagsOf(args);
+      const [id, tab, terminal] = ['spnew', 'tbnew', 't89'].map((bare) => `${machine}/${bare}`);
+      spaces.push({ id, name, folder, machine, active: false, tabs: [{ id: tab, name: tabName, terminals: [{ terminal, pane: `${machine}/pnew` }] }] });
+      return { code: 0, stdout: JSON.stringify({ space: id, tab, terminal }), stderr: '' };
+    }
     if (args[1] === 'tab.new') {
       if (tabNew) return tabNew;
       const { space, name, mod } = flagsOf(args);
-      const tab = `tb-${name.replace(' ', '-')}`;
+      const machine = space.slice(0, space.indexOf('/') + 1);
+      const bare = `tb-${name.replace(' ', '-')}`;
+      const tab = `${machine}${bare}`;
       const terminals = [];
       spaces.find(({ id }) => id === space).tabs.push({ id: tab, name, terminals });
-      const pane = `p-${tab}`;
+      const pane = `${machine}p-${bare}`;
       if (mod === 'help') {
         fixture.helpPanes.add(pane);
         return { code: 0, stdout: JSON.stringify({ space, tab, pane }), stderr: '' };
@@ -1895,6 +1926,7 @@ export function jobFixture({ root = ROOT, coordinatorFolder = root, spaces, page
     }
     if (args[0] === 'send') return fixture.replies[`send ${args[1]}`] ?? { code: 0, stdout: '{}', stderr: '' };
     if (args[0] === 'read') return fixture.replies[`read ${args[1]}`] ?? missing;
+    if (args[0] === 'run' && args.includes('--on')) return runOnWorker(args);
     if (args[0] === 'run' && fixture.launch.code === 0) {
       const label = (name) => args.find((arg, index) => args[index - 1] === '--label' && arg.startsWith(`${name}=`))?.slice(name.length + 1);
       const tab = spaces.find(({ id }) => id === label('herdr.space'))?.tabs.find(({ id }) => id === label('herdr.tab'));
@@ -2183,8 +2215,7 @@ export const CODE_MODE_HOST_PID = 4111;
  * nothing works unless `windows` moves it there. Git keeps the host paths, and every Windows-facing path is projected onto
  * drive C: on a Linux host and kept on a Windows host. There `mark` 'case' spells the store in other letter case, `environ`
  * 'two-marks' gives the child the mark twice, `record` 'wrong-pin' labels the record with fetched main, and each `windows`
- * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
- * the record's `mark` and `label`.
+ * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line and the tip.
  * @param {import('node:test').TestContext} t
  * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob, workers?: { fleet: () => import('./settings-state.mjs').Fleet, project?: { name: string, repositoryId: string }, duringRead: (job: CodexJobState) => void }, contract?: { path: string, from: string, to: string, world: ReturnType<typeof deliveryWorld> } }} [options]
  */
@@ -2579,7 +2610,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     }
   }
   const tip = pinGit(tipRoot, 'rev-parse', 'refs/heads/main');
-  return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected', mark: markRoot, label };
+  return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected' };
 }
 
 // A job terminal address outside Herdr's plain form: an escape sequence and a space.
@@ -2821,13 +2852,16 @@ export function enrolledHome(clones, settings = settingsText({ coordinator: { mo
 // A start of the clone `root` from `home`: the home space holds the Coordinator t0, running from the home, and an empty tab
 // job 5 tbhomejob5; `project` is the clone's own space and `others` the further spaces listed between them. The clone's origin
 // reads as `origin`, its enrolled GitHub repository unless given, and GitHub names that origin's repository R_<folder> as
-// `nameWithOwner`, the enrolled owner's repository of the folder's name unless given.
-/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, branches?: number[], origin?: string, nameWithOwner?: string }} options */
-export function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), branches = [],
+// `nameWithOwner`, the enrolled owner's repository of the folder's name unless given. `details` holds the card comments (see jobFixture).
+/** @param {{ root: string, home: string, project: object, others?: object[], pages?: unknown, details?: DetailReplies, branches?: number[], origin?: string, nameWithOwner?: string }} options */
+export function homeJobFixture({ root, home, project, others = [], pages = READY_BOARD(), details, branches = [],
   origin = `https://github.com/${ENROLLED_OWNER}/${basename(root)}.git`, nameWithOwner = `${ENROLLED_OWNER}/${basename(root)}` }) {
-  const job = jobFixture({ root, coordinatorFolder: home, pages, branches, origin, repository: { id: `R_${basename(root)}`, nameWithOwner },
+  const job = jobFixture({ root, coordinatorFolder: home, pages, details, branches, origin, repository: { id: `R_${basename(root)}`, nameWithOwner },
     spaces: [space('sphome', 'home', [['tbhomejob5', 'job 5']], null, home), ...others, project] });
   job.details.t0.cwd = home;
+  // Where the start looks for launch journals, so no test reads the real state folder. It does not exist until a test makes it,
+  // and inside `.git` it never shows as a changed file.
+  job.startOptions.stateFolder = join(home, '.git', 'launch-state');
   return job;
 }
 

@@ -8,7 +8,7 @@
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { accessSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { accessSync, closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, opendirSync, openSync, readFileSync, readdirSync, readlinkSync, readSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, posix as posixPath, relative, resolve, sep, win32 } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -22,13 +22,13 @@ import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
-import { RESUMED_LABELS, verifyCodexCheckoutWitness } from './herdr-cleanup.mjs';
+import { publishCleanupRecord, RESUMED_LABELS, verifyCodexCheckoutWitness } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
 import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
 import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
   isIdleInteractiveShell, isLaunchCommand, listSpaces, localProjectSpaces, manySpaces, readCoordinatorTerminal, STATUS_GATED } from './herdr-roster.mjs';
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
-import { aclGrantsOthers, changeableAncestor, checkLeadFile, lockLeadFile, openLeadFile } from './cap-lock.mjs';
+import { aclGrantsOthers, changeableAncestor, checkLeadFile, leadStateFolder, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, defaultRunner, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
   readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
@@ -542,9 +542,8 @@ export function readReviewedHome({ git, home, workerHome }) {
 /** @typedef {(args: string[]) => { status?: number | null, stdout?: string }} FinishedHerdrCommand */
 
 // The JSON one finished `hc` run printed. A parse error quotes its input, so the refusal is fixed text.
-/** @param {FinishedHerdrCommand} hc @param {string[]} args @param {string} what */
-function hcReply(hc, args, what) {
-  const { status, stdout } = hc(args);
+/** @param {ReturnType<FinishedHerdrCommand>} run @param {string} what */
+function hcReply({ status, stdout }, what) {
   if (status !== 0) throw new Error(`hc could not ${what}.`);
   try {
     return JSON.parse(/** @type {string} */ (stdout));
@@ -553,13 +552,16 @@ function hcReply(hc, args, what) {
   }
 }
 
-// Runs one command on `machine` and returns what it printed: `stdout` as text, and `stderr` as the base64 hc sent, which only tells
-// whether there was any. The command may take `timeout` seconds and gets the NAME=value words of `env`. No refusal carries the
-// worker's text.
-/** @param {FinishedHerdrCommand} hc @param {string} machine @param {{ timeout?: number, env?: string[] }} [options] */
-const workerReader = (hc, machine, { timeout = 30, env = [] } = {}) => (/** @type {string[]} */ words) => {
-  const tool = words[0];
-  const reply = hcReply(hc, ['exec', '--on', machine, '--json', '--timeout', String(timeout), ...env.flatMap((word) => ['--env', word]), '--', ...words], `run ${tool} on the worker`);
+// The `hc` words that run the command `words` on `machine`, which may take `timeout` seconds and gets the NAME=value words of `env`.
+/** @param {string} machine @param {string[]} words @param {{ timeout?: number, env?: string[] }} [options] */
+const workerCommand = (machine, words, { timeout = 30, env = [] } = {}) =>
+  ['exec', '--on', machine, '--json', '--timeout', String(timeout), ...env.flatMap((word) => ['--env', word]), '--', ...words];
+
+// What `tool` printed on the worker, from the finished `hc` run of its workerCommand: `stdout` as text, and `stderr` as the base64
+// hc sent, which only tells whether there was any. No refusal carries the worker's text.
+/** @param {ReturnType<FinishedHerdrCommand>} run @param {string} tool */
+function workerOutput(run, tool) {
+  const reply = hcReply(run, `run ${tool} on the worker`);
   if (reply?.timed_out !== false) throw new Error(`The worker's ${tool} command timed out.`);
   if (reply.signal !== null) throw new Error(`A signal ended the worker's ${tool} command.`);
   if (reply.code !== 0) throw new Error(`The worker's ${tool} command failed${Number.isInteger(reply.code) ? ` with exit code ${reply.code}` : ''}.`);
@@ -571,7 +573,11 @@ const workerReader = (hc, machine, { timeout = 30, env = [] } = {}) => (/** @typ
   // Decoding replaces bytes that are not UTF-8, so the same proof applies.
   if (!Buffer.from(text, 'utf8').equals(stdout)) throw new Error(`The output of the worker's ${tool} command is not valid UTF-8.`);
   return { stdout: text, stderr: reply.stderr };
-};
+}
+
+// Runs one command on `machine` (see workerCommand) and returns its workerOutput.
+/** @param {FinishedHerdrCommand} hc @param {string} machine @param {Parameters<typeof workerCommand>[2]} [options] */
+const workerReader = (hc, machine, options) => (/** @type {string[]} */ words) => workerOutput(hc(workerCommand(machine, words, options)), words[0]);
 
 // The tools a worker needs, each with the lowest version it may have where one is set.
 /** @type {[string, number[]?][]} */
@@ -651,7 +657,7 @@ export function checkWorker({ readHome, project, machine, workerHome, hc, gh, pr
     checkMainHerdrSetting(settings, "the Home's reviewed commit");
 
     check = 'machine';
-    const machines = hcReply(hc, ['machine', 'ls', '--json'], 'list its machines')?.machines;
+    const machines = hcReply(hc(['machine', 'ls', '--json']), 'list its machines')?.machines;
     if (!Array.isArray(machines)) throw new Error('hc gave no list of machines.');
     const named = machines.filter((row) => row?.name === machine);
     if (named.length !== 1) throw new Error(`hc lists ${named.length} machines named ${machine}; exactly one is needed.`);
@@ -2250,7 +2256,8 @@ function workflowDriftNotice({ owner, card, commit, runtime, print }) {
 // The workflow version one job record claims: `{ commit, mark }` from the workflow root mark its retained launch argv
 // carries, through env or a Windows tab's launch-job command at either the pinned or the root's script, which its
 // `fabraik.workflow` label must match; `{ commit }` from the label alone where Herdr kept no launch argv, as on a restored
-// shell; null for a pre-pin record, which has neither; or `{ cause }`.
+// shell; null for a pre-pin record, which has neither; or `{ cause }`, which never quotes the mark or label, since a worker may
+// have written them.
 function recordWorkflow({ address, native, labels }) {
   const label = labels?.['fabraik.workflow'];
   const argv = Array.isArray(native?.argv) ? native.argv : [];
@@ -2264,13 +2271,13 @@ function recordWorkflow({ address, native, labels }) {
   const [mark] = marks;
   if (mark !== undefined) {
     const commit = windowsLauncher ? win32.basename(mark) : basename(mark);
-    if (!FULL_COMMIT.test(commit)) return { cause: `its record ${address} carries the workflow root mark ${mark}, which names no commit` };
-    if (label !== commit) return { cause: `its record ${address} carries the workflow root mark ${mark} but the fabraik.workflow label ${label}` };
+    if (!FULL_COMMIT.test(commit)) return { cause: `its record ${address} carries a workflow root mark that names no commit` };
+    if (label !== commit) return { cause: `its record ${address} carries a workflow root mark that its fabraik.workflow label does not match` };
     return { commit, mark };
   }
   if (label === undefined) return null;
-  if (launched) return { cause: `its record ${address} carries the fabraik.workflow label ${label} but no workflow root mark` };
-  if (typeof label !== 'string' || !FULL_COMMIT.test(label)) return { cause: `its record ${address} carries the fabraik.workflow label ${label}, which is no commit` };
+  if (launched) return { cause: `its record ${address} carries a fabraik.workflow label but no workflow root mark` };
+  if (typeof label !== 'string' || !FULL_COMMIT.test(label)) return { cause: `its record ${address} carries a fabraik.workflow label that is no commit` };
   return { commit: label };
 }
 
@@ -4308,6 +4315,7 @@ export function committedCoordinatedProjects(git, commit, home, realPathOf) {
 // The fields of a coordinated home list entry that place and identify its project, as checkEntry in home-project.mjs
 // validates them. `name` pairs entries and `coordinated` is true in both lists, so neither is compared; any other field,
 // `cardKinds` included, is metadata a job's root and repository do not rest on.
+/** @param {{ path: string, repository: string, repositoryId?: string, board: { owner: string, project: number, tracker?: string } }} entry */
 const projectIdentity = ({ path, repository, repositoryId, board }) =>
   ({ path, repository, repositoryId, tracker: board.tracker, owner: board.owner, project: board.project });
 
@@ -4461,6 +4469,31 @@ async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, 
   } catch (error) {
     return { code: 1, reason: reasonOf(error) };
   }
+}
+
+// A fresh start waits out the drain its root's follow-main owes, and a project's also the home's. It resolves to the line
+// that pauses the start, or undefined where nothing does.
+/** @param {{ card: number, root: string, coordinatorRoot: string, git: (args: string[]) => string, homeGit: (args: string[]) => string, entry?: DependentProject, verified?: VerifiedDeliveryRepository, workers: ReadonlyMap<string, unknown>, workerReads: WorkerReads, rawGh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+async function freshStartPause({ card, root, coordinatorRoot, git, homeGit, entry, verified, workers, workerReads, rawGh, deliveryState, hc, herdrApp, platform, proveCodexProcess }) {
+  // One observation serves every scope. An unknown worker pauses no start, since follow-main still holds the update.
+  /** @type {ReturnType<typeof workerJobs> | undefined} */
+  let observation;
+  /** @type {WorkerRecord | undefined} */
+  const workerRecord = workers.size === 0 ? undefined
+    : async (projects) => firstWorkerJob(await (observation ??= workerJobs([...workers.keys()], workerReads)), projects);
+  // The project's lane read reuses the caller's verified identity rather than reading and looking up the origin again.
+  const scopes = [{ root, git, ownerGit: coordinatorRoot === root ? git : homeGit, whose: '', verified,
+    project: entry && { name: entry.name, repositoryId: entry.repositoryId } }];
+  if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, ownerGit: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined, project: undefined });
+  for (const scope of scopes) {
+    const pending = await pendingRootDrain({ ...scope, gh: rawGh, deliveryState, hc, herdrApp, platform, workerRecord, proveCodexProcess });
+    if (pending) {
+      return pending.code === 7
+        ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
+        : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`;
+    }
+  }
+  return undefined;
 }
 
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
@@ -4875,6 +4908,508 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
   throw new Error(`herdr-app ls did not show ${address} in ${tabName}`);
 }
 
+// The launch journal of card `card` of repository `repositoryId`: the key names no worker, so a changed placement still meets it.
+const launchJournalPath = (stateFolder, repositoryId, card) => join(stateFolder, `launch-${createHash('sha256').update(repositoryId).digest('hex')}-${card}.json`);
+
+// The launch journal at `path`: undefined where there is none, and { unreadable: true } where it is not a private, whole
+// version 1 journal.
+function readLaunchJournal(path) {
+  try {
+    const journal = readManagedRecordSnapshot(path).value;
+    if (journal?.version === 1 && ['project', 'worker', 'workerHome', 'name'].every((field) => nonempty(journal[field]))
+      && isRecord(journal.labels) && Array.isArray(journal.argv) && journal.argv.every((word) => typeof word === 'string')
+      && journal.startedAt !== undefined) return journal;
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
+  }
+  return { unreadable: true };
+}
+
+// The line that refuses card `card` because `journal`, at `path`, holds it; `found` says why a readable one still does.
+const journalHeld = (card, journal, path, found) => `Card ${card} not started: an earlier launch ${journal.unreadable ? 'is unresolved: its journal cannot be read' : `on worker ${journal.worker} is unresolved: ${found}`}. Nothing was started. The journal is ${path}.`;
+
+// Whether a journal at `path` holds card `card` inside the cap lock, printed where one does: another start can have written it
+// after this start's first read.
+function journalStands({ path, card, print }) {
+  const journal = readLaunchJournal(path);
+  if (journal) print(journalHeld(card, journal, path, 'another start wrote it while this one waited'));
+  return journal !== undefined;
+}
+
+// Deletes the settled launch journal at `path` and returns whether it is gone. It never throws, because a failure must not hide
+// what the start found out about the job.
+function deleteLaunchJournal(path) {
+  try {
+    unlinkSync(path);
+    return true;
+  } catch (error) {
+    return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT';
+  }
+}
+
+const journalLeft = (card, path) => `The journal ${path} could not be deleted and still holds card ${card}.`;
+
+// Settles the launch journal of card `card` of the home's project `entry` before anything else of its start: undefined where
+// none stands, else the start's exit code. Only the read under the cap lock decides, because another start may have been
+// launching at the first one. Where the project is still placed as the journal says, a start that is not `automatic` clears it
+// once its job is proven, which starts nothing and exits 0. A journal that still stands holds the card.
+/** @param {{ path: string, card: number, entry: { name: string, repositoryId: string }, automatic: boolean, fleet?: () => import('./settings-state.mjs').Fleet, workerReads: WorkerReads, capLock: <T>(work: () => Promise<T>) => Promise<T>, print: (line: string) => void }} options */
+async function settleLaunchJournal({ path, card, entry, automatic, fleet, workerReads, capLock, print }) {
+  if (!readLaunchJournal(path)) return undefined;
+  /** @returns {Promise<{ address?: string, found?: string }>} */
+  const settle = async (journal) => {
+    let lead;
+    try {
+      lead = fleet?.();
+    } catch {
+      return { found: 'the lead file cannot be read' };
+    }
+    if (lead?.placement.get(entry.name) !== journal.worker || lead?.homes.get(journal.worker) !== journal.workerHome) return { found: 'the project is no longer placed there' };
+    if (automatic) return { found: 'an automatic round does not settle it' };
+    return await provenJob(journal, { hc: workerReads.hc, repositoryId: entry.repositoryId, card });
+  };
+  let locked = false;
+  try {
+    return await capLock(async () => {
+      locked = true;
+      const journal = readLaunchJournal(path);
+      if (!journal) {
+        print(`Card ${card} not started: the earlier launch was settled while the start waited; start the card again.`);
+        return 1;
+      }
+      const { address, found } = journal.unreadable ? {} : await settle(journal);
+      if (address) {
+        const deleted = deleteLaunchJournal(path);
+        print(`Card ${card} is already running at ${address} from an earlier launch; ${deleted ? 'its journal is cleared and ' : ''}nothing was started.`);
+        if (!deleted) print(journalLeft(card, path));
+        return 0;
+      }
+      print(journalHeld(card, journal, path, found));
+      return 1;
+    });
+  } catch (error) {
+    if (locked) throw error;
+    print(`Card ${card} not started: an earlier launch is unresolved, and the launch lock is not free, so another start may hold it: ${oneLine(reasonOf(error))}. Nothing was started. The journal is ${path}.`);
+    return 1;
+  }
+}
+
+// Makes the names `folder` holds durable.
+function flushFolderToDisk(folder) {
+  const descriptor = openSync(folder, constants.O_RDONLY | constants.O_DIRECTORY);
+  try {
+    fsyncSync(descriptor);
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+// Writes the launch journal `journal` at `path`, private and durable, or throws. Each folder above the state folder is flushed up
+// to the account's home folder, which predates Fabraik, or to the filesystem root where the state folder lies outside it: other
+// code makes those folders without flushing them.
+function writeLaunchJournal(path, journal, flushFolder) {
+  const account = longRealpath(homedir());
+  let folder = longRealpath(dirname(path));
+  do {
+    folder = dirname(folder);
+    flushFolder(folder);
+  } while (folder !== account && folder !== dirname(folder));
+  publishCleanupRecord(path, Buffer.from(`${JSON.stringify(journal)}\n`, 'utf8'), () => {});
+}
+
+// What a proof found where the list of a card's records is incomplete, a read ran out of time or the complete list is empty.
+const INCOMPLETE_LIST = 'an incomplete job list';
+const NO_ANSWER = 'no answer in time';
+const NO_RECORD = 'no job record';
+
+// The job records, live and finished, that any machine holds of card `card` of repository `repositoryId`, as `records`, each
+// `{ address, live, name, cwd }`, or as `found` why there is no complete list; with `worker`, a list is complete only while that
+// machine is connected. A state other than `live` or `finished` makes the list incomplete. `hc` must be limited to WORKER_READ_MS
+// or less: Herdr drops a machine that takes over 3 s to answer from the list, yet still shows it connected, so our side must give
+// up first. A worker that drops and reconnects within that limit can still leave a complete-looking list without its records, so
+// a placed start takes an empty list as permission only once workerOwnList gives one too. A local start and the adoption of a
+// standing journal accept that limit.
+/** @param {HerdrCommand} hc @param {{ repositoryId: string, card: number, worker?: string }} key
+ * @returns {Promise<{ records: { address: string, live: boolean, name: unknown, cwd: unknown }[], found?: undefined } | { records?: undefined, found: string }>} */
+async function cardRecords(hc, { repositoryId, card, worker }) {
+  try {
+    const { terminals, machines, hiddenFinished } = await jobTerminalListing(hc, ['fabraik.role=job', `fabraik.repository=${repositoryId}`, `fabraik.card=${card}`], true);
+    if (hiddenFinished !== 0 || new Set(terminals.map(({ address }) => address)).size !== terminals.length
+      || terminals.some(({ state }) => state !== 'live' && state !== 'finished')) return { found: INCOMPLETE_LIST };
+    if (worker !== undefined) {
+      const rows = machines.filter((row) => row?.name === worker);
+      if (rows.length !== 1 || rows[0].state !== 'connected') return { found: INCOMPLETE_LIST };
+    }
+    return { records: terminals.map(({ address, state, name, cwd }) => ({ address, live: state === 'live', name, cwd })) };
+  } catch (error) {
+    return { found: isHerdrTimeout(error) ? NO_ANSWER : INCOMPLETE_LIST };
+  }
+}
+
+// An `hc` for cardRecords whose `hc ls` runs on `machine` itself, so the reply is that worker's own list, whose addresses are bare.
+// `hc` must be limited as for cardRecords. The two flags go before the labels.
+/** @param {HerdrCommand} hc @param {string} machine @returns {HerdrCommand} */
+const workerOwnList = (hc, machine) => async ([list, ...words]) => {
+  const flags = ['--all', '--json'];
+  const { code, stdout } = await hc(workerCommand(machine, ['hc', list, ...flags, ...words.filter((word) => !flags.includes(word))], { timeout: WORKER_READ_MS / 1000 }));
+  return { code: 0, stdout: workerOutput({ status: code, stdout }, 'hc').stdout, stderr: '' };
+};
+
+// What the job records `records` show a card already has, or undefined where there is none.
+function describeRecords(records) {
+  if (records.length === 0) return undefined;
+  const [{ address, live }] = records;
+  return records.length > 1 ? `${records.length} job records` : `${address}, which ${live ? 'is live' : 'has finished'}`;
+}
+
+// The same of the records a worker holds.
+const foundOnWorker = (records) => describeRecords(records.filter(({ address }) => remoteMachine(address) !== undefined));
+
+// Proves the one live job that `journal` launched: its `address`, or in fixed words what was `found` instead. `hc` gives a command
+// limited to the milliseconds it is told. The parent is not compared, because an earlier Coordinator may have launched the job.
+/** @param {any} journal any because it is a journal readLaunchJournal checked. @param {{ hc: (ms: number) => HerdrCommand, repositoryId: string, card: number }} options
+ * @returns {Promise<{ address: string, found?: undefined } | { address?: undefined, found: string }>} */
+async function provenJob(journal, { hc, repositoryId, card }) {
+  const { records, found } = await cardRecords(hc(WORKER_READ_MS), { repositoryId, card, worker: journal.worker });
+  if (!records) return { found };
+  if (records.length === 0) return { found: NO_RECORD };
+  const [row] = records;
+  if (records.length > 1 || !row.live) return { found: /** @type {string} */ (describeRecords(records)) };
+  const { address } = row;
+  const unmatched = `${address}, which does not match this launch`;
+  if (remoteMachine(address) !== journal.worker) return { found: unmatched };
+  const notRunning = `${address}, which shows no running Claude job`;
+  try {
+    const refusal = await readRecord(hc(PLACED_READ_MS), address, 'prove the launched job', (record) => {
+      if (record.state === 'finished') return `${address}, which has finished`;
+      if (record.labels['fabraik.stopped'] !== undefined) return `${address}, which is stopped`;
+      if (workerProgram(record) !== 'claude') return notRunning;
+      const matches = record.address === address && record.state === 'live'
+        && [row, record].every(({ name, cwd }) => name === journal.name && cwd === journal.workerHome)
+        && Object.entries(journal.labels).every(([label, value]) => !label.startsWith('fabraik.') || record.labels[label] === value)
+        && isDeepStrictEqual(record.argv, journal.argv);
+      return matches ? undefined : unmatched;
+    });
+    return refusal ? { found: refusal } : { address };
+  } catch (error) {
+    return { found: isHerdrTimeout(error) ? NO_ANSWER : notRunning };
+  }
+}
+
+const alreadyHeld = (card, found) => `Card ${card} not started: it already has ${found}; nothing was started.`;
+
+// Prints why card `card` is not a startable Ready card of `board` and returns the start's exit code, or returns undefined where
+// it is one. A read that fails for a reason other than GitHub's quota throws.
+/** @param {{ card: number, gate: ReturnType<typeof trackerGate>, print: (line: string) => void, board: import('./board.mjs').BoardIdentity | undefined, kinds: import('./board.mjs').CardKinds }} options */
+function startableRefusal({ card, gate, print, board, kinds }) {
+  let cards;
+  try {
+    cards = startableCards(gate.gh, print, board, kinds);
+  } catch (error) {
+    const ended = gate.ended(print);
+    if (ended === undefined) throw error;
+    return ended;
+  }
+  const ended = gate.ended(print);
+  if (ended !== undefined) return ended;
+  if (!cards) return 1;
+  if (!cards.candidates.some(({ number }) => number === card)) {
+    print(`Card ${card} is not a startable Ready card.`);
+    return 1;
+  }
+  return undefined;
+}
+
+const runStartOf = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+
+// The limits of a placed start's Herdr calls: a read, a call that creates something, and the whole confirmation of its launch.
+const PLACED_READ_MS = 5_000;
+const PLACED_CREATE_MS = 30_000;
+const CONFIRMATION_MS = 15_000;
+const CONFIRMATION_PAUSE_MS = 500;
+
+// The kinds of error by which `hc run` says that it started nothing.
+const REFUSED_LAUNCHES = new Set(['invalid_params', 'invalid_template', 'config', 'name_taken', 'not_found', 'machine_unknown', 'unknown_method', 'needs_update']);
+
+// The kind of REFUSED_LAUNCHES that `hc run`'s reply gives, or undefined, which leaves the outcome unknown.
+/** @param {{ code: number, stderr: string }} reply @returns {string | undefined} */
+function refusedLaunch({ code, stderr }) {
+  if (code === 0) return undefined;
+  try {
+    const kind = JSON.parse(stderr)?.error?.kind;
+    return REFUSED_LAUNCHES.has(kind) ? kind : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// `run`, limited to `ms`, with nothing a failed call wrote: a placed start prints no text Herdr or a worker supplied.
+/** @param {string} tool @param {(ms: number) => HerdrCommand} run @param {number} ms @returns {HerdrCommand} */
+const quietHerdr = (tool, run, ms) => async (args) => {
+  let reply;
+  try {
+    reply = await run(ms)(args);
+  } catch (error) {
+    throw isHerdrTimeout(error) ? error : new Error(`${tool} ${args[0]} did not complete`);
+  }
+  return reply.code === 0 ? reply : { ...reply, stderr: '' };
+};
+
+// What placed starts use beside WorkerReads: `herdrApp` limited to the milliseconds it is told, `exec` for one finished `hc exec`,
+// `prepare` for prepareWorker's one line and exit code, `pause`, and `gh`, the runner of every tracker read, bound to github.com.
+/** @typedef {{ herdrApp: (ms: number) => HerdrCommand, exec: FinishedHerdrCommand, prepare: (print: (line: string) => void) => number, pause: (ms: number) => Promise<unknown>, gh: (args: string[]) => string }} WorkerAdapter */
+
+// Prepares the worker once for `subject`: undefined where it is ready at `commit`, else the code it refuses with, which is
+// `unreadable-reply` for any reply but the one expected line.
+/** @param {WorkerAdapter['prepare']} prepare @param {{ machine: string, project: string, card: number }} subject @param {string} commit */
+function preparationRefusal(prepare, subject, commit) {
+  /** @type {string[]} */
+  const lines = [];
+  prepare((line) => lines.push(line));
+  const unreadable = 'unreadable-reply';
+  if (lines.length !== 1) return unreadable;
+  let reply;
+  try {
+    reply = JSON.parse(lines[0]);
+  } catch {
+    return unreadable;
+  }
+  const { machine, ...job } = { ...subject, runtime: 'claude' };
+  if (Object.entries(job).some(([field, value]) => reply?.[field] !== value)) return unreadable;
+  // A refusal can come before the worker is known, so it need not name one.
+  if (reply.ready === false && typeof reply.code === 'string') return reply.code;
+  return reply.ready === true && reply.machine === machine && reply.commit === commit ? undefined : unreadable;
+}
+
+// The bare space and tab ids of tab `tabName` on `machine`: `tab` of `space` where they are given, else opened, with the space
+// where there is none. Throws where Herdr does not show them opened there. The ids are bare because a label that holds a
+// prefixed one opens a phantom space.
+/** @param {{ herdrApp: HerdrCommand, machine: string, space?: { id: string }, tab?: { id: string }, name: string, folder: string, tabName: string }} options */
+async function openWorkerTab({ herdrApp, machine, space, tab, name, folder, tabName }) {
+  const bare = (id) => {
+    if (typeof id !== 'string' || !id.startsWith(`${machine}/`) || id.length === machine.length + 1) throw new Error(`herdr-app gave no id of ${machine}`);
+    return id.slice(machine.length + 1);
+  };
+  if (space && tab) return { space: bare(space.id), tab: bare(tab.id) };
+  const opened = await herdrApp(space
+    ? ['do', 'tab.new', '--space', space.id, '--name', tabName, '--folder', folder, '--focus', 'false', '--mod', 'help']
+    : ['do', 'space.new', '--name', name, '--folder', folder, '--tab', tabName, '--machine', machine, '--focus', 'false']);
+  if (opened.code !== 0) throw new Error(`exit ${opened.code}`);
+  const created = JSON.parse(opened.stdout);
+  if (space && created.space !== space.id) throw new Error('herdr-app opened the tab in another space');
+  return { space: bare(created.space), tab: bare(created.tab) };
+}
+
+// Repeats provenJob for at most CONFIRMATION_MS after a launch. A reply received at or after that deadline does not count.
+// After a launch Herdr `refused`, a complete empty list ends it once the worker's own list, read within the same deadline, is
+// complete and empty too; until then the result is an incomplete list. Returns the last result that counted.
+/** @param {any} journal any because it is the journal of the launch. @param {{ workerReads: WorkerReads, pause: WorkerAdapter['pause'], refused: boolean, repositoryId: string, card: number }} options */
+async function confirmLaunch(journal, { workerReads: { hc, clock }, pause, refused, repositoryId, card }) {
+  const deadline = clock() + CONFIRMATION_MS;
+  // Whole milliseconds, because a limit of 0 means none to herdrCommand.
+  const left = () => Math.floor(deadline - clock());
+  const limited = (ms) => async (args) => {
+    const rest = left();
+    if (rest < 1) throw new Error('the confirmation ran out of time');
+    return hc(Math.min(ms, rest))(args);
+  };
+  /** @type {Awaited<ReturnType<typeof provenJob>>} */
+  let last = { found: NO_ANSWER };
+  while (left() >= 1) {
+    const proof = await provenJob(journal, { hc: limited, repositoryId, card });
+    if (proof.address && clock() < deadline) return proof;
+    if (left() < 1) break;
+    last = proof;
+    if (refused && proof.found === NO_RECORD) {
+      last = { found: INCOMPLETE_LIST };
+      const { records } = await cardRecords(workerOwnList(limited(WORKER_READ_MS), journal.worker), { repositoryId, card });
+      if (left() < 1) break;
+      if (records?.length === 0) return proof;
+    }
+    await pause(Math.min(CONFIRMATION_PAUSE_MS, left()));
+  }
+  return last;
+}
+
+// Starts card `card` of the home's project `entry` fresh, as one Claude Code job on `machine`, the worker the lead file places it on,
+// whose Home is `workerHome`. It returns the start's exit code after printing the line that says why; a throw is a refusal the
+// caller prints. Outside the cap lock it proves the reviewed list entry, the repository's name and ID on GitHub, the card, the owed
+// drains, the worker's preparation, its Claude Code and its GitHub login. Under the lock it proves what another start or a person may
+// have changed since, and that neither the combined job list nor the worker's own holds a record of the card, then opens the job's
+// tab, writes the launch journal and runs `hc run --on` once. Only a proven live job, or a refusal by Herdr that left no record in
+// either list, clears the journal; the command's own reply never proves a start. A journal that cannot be deleted is named in a
+// line after the outcome. Every Herdr call is limited.
+async function startPlacedJob({ machine, workerHome, workers, entry, journalPath, lockedLead, automatic, settings, root, coordinatorRoot, repository, card, login, runtimeOverride, jobChoice,
+  parent, newSessionId, now, workerReads, worker, flushFolder, capLock, git, homeGit, print, deliveryState, platform, proveCodexProcess, readBoard, cardKinds }) {
+  const refuse = (cause) => {
+    print(`Card ${card} not started: ${cause}`);
+    return 1;
+  };
+  if (automatic) return refuse(`project ${entry.name} is placed on worker ${machine}, and automatic reconciliation starts no job on a worker; run start for it.`);
+  if (platform === 'win32') return refuse('a job on a worker cannot be started from Windows.');
+  if (runtimeOverride === 'codex' || jobChoice?.runtime === 'codex') return refuse('a job on a worker runs Claude Code only.');
+  if (!settings.installed.includes('claude')) return refuse('the job runtime claude is not installed on fetched main');
+  if (!login) return refuse('a job on a worker needs --login.');
+  if (!workerHome) return refuse(`worker ${machine} has no home in lead.json; set workers.${machine}.home.`);
+
+  const { repositoryId } = entry;
+  const notReady = (cause) => refuse(`worker ${machine} is not ready for project ${entry.name}: ${cause}.`);
+  const hc = quietHerdr('hc', workerReads.hc, PLACED_READ_MS);
+  const herdrApp = quietHerdr('herdr-app', worker.herdrApp, PLACED_READ_MS);
+
+  // The worker prepares and claims from the reviewed list, so an uncommitted change here would send the job elsewhere.
+  const commit = selectWorkflowVersion({ cwd: coordinatorRoot });
+  const reviewed = committedCoordinatedProjects(homeGit, commit, coordinatorRoot).find(({ name }) => name === entry.name);
+  if (!reviewed || !isDeepStrictEqual(projectIdentity(reviewed), projectIdentity(entry))) {
+    return refuse(`the home's project list holds an unreviewed change to project ${entry.name}; commit it through review or undo it, then start the card again.`);
+  }
+  const { space, code } = await projectSpace({ root, herdrApp, print, platform, inventoryFailure: `Card ${card} not started: the Herdr spaces could not be read.` });
+  if (code !== undefined) return code;
+  if (!space) {
+    print(`No Herdr space has folder ${root}; open the coordinator first.`);
+    return 1;
+  }
+
+  const gate = trackerGate(worker.gh);
+  try {
+    const live = originRepository({ git: () => `https://github.com/${entry.repository}.git`, exec: gate.gh });
+    if (!sameGitHubName(live.nameWithOwner, entry.repository) || live.id !== repositoryId) {
+      return refuse(`GitHub gives ${entry.repository} another name or ID than the home's project list holds.`);
+    }
+    const board = readBoard?.(gate.gh);
+    if (jobSources({ worktrees: registeredWorktrees(root, git), git, gh: gate.gh, repository }).has(card)) {
+      return refuse('it already has a branch, a worktree or a draft pull request, and a job on a worker is only started fresh.');
+    }
+    const { kinds, unread } = (cardKinds ?? configuredCardKinds)(CONFIGURED_KINDS, board);
+    if (unread !== undefined) return refuse(oneLine(unread));
+    const refusal = startableRefusal({ card, gate, print, board, kinds });
+    if (refusal !== undefined) return refusal;
+    const detail = /** @type {NonNullable<ReturnType<ReturnType<typeof fetchCardDetails>['get']>>} */ (fetchCardDetails(gate.gh, [card], undefined, board).get(card));
+    // That read turns a quota refusal into an unavailable card.
+    const ended = gate.ended(print);
+    if (ended !== undefined) return ended;
+    if (detail.unavailable !== undefined || detail.commentsUnavailable !== null) return refuse('its owner comments could not be read.');
+    if (detail.comments.some((comment) => comment.trimStart().startsWith('Needs owner:'))) return refuse('it carries a Needs owner: comment.');
+  } catch (error) {
+    return gate.ended(print) ?? refuse(oneLine(reasonOf(error)));
+  }
+  const pause = await freshStartPause({ card, root, coordinatorRoot, git, homeGit, entry, verified: undefined, workers, workerReads, rawGh: worker.gh, deliveryState, hc, herdrApp, platform, proveCodexProcess });
+  if (pause) {
+    print(pause);
+    return 1;
+  }
+
+  const unprepared = preparationRefusal(worker.prepare, { machine, project: entry.name, card }, commit);
+  if (unprepared) return refuse(`worker ${machine} could not prepare the job: ${unprepared}.`);
+  const read = workerReader(worker.exec, machine);
+  try {
+    checkWorkerTool(read, 'claude');
+  } catch {
+    return notReady('claude --version gave no version there');
+  }
+  const workerLogin = readGitHubLogin((args) => read(['/usr/bin/env', 'PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin', 'GH_PAGER=cat', 'gh', ...args, '--hostname', 'github.com']).stdout);
+  if (workerLogin === null) return notReady('its signed-in GitHub account could not be read');
+  if (!sameGitHubName(workerLogin, login)) return notReady('it is signed in to another GitHub account than --login names');
+
+  return await capLock(async () => {
+    const limit = lockedLead().workers.get(machine);
+    if (journalStands({ path: journalPath, card, print })) return 1;
+    if (selectWorkflowVersion({ cwd: coordinatorRoot }) !== commit) return refuse('the home moved to another version while the start waited; start the card again.');
+    const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
+    if (unknown !== undefined) return refuse(`worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
+    const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
+    if (limit !== 'off' && taken.length >= limit) return refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
+    const { records } = await cardRecords(workerReads.hc(WORKER_READ_MS), { repositoryId, card, worker: machine });
+    const incomplete = 'the job list for the card is incomplete; start the card again.';
+    if (!records) return refuse(incomplete);
+    const recorded = describeRecords(records);
+    if (recorded) {
+      print(alreadyHeld(card, recorded));
+      return 1;
+    }
+    const { records: ownRecords } = await cardRecords(workerOwnList(workerReads.hc(WORKER_READ_MS), machine), { repositoryId, card });
+    if (ownRecords?.length !== 0) return refuse(incomplete);
+
+    const folder = `${workerHome}/projects/${entry.name}`;
+    let spaces;
+    let unread = "the Coordinator of the project's own space could not be read";
+    try {
+      if ((await coordinatorTerminals({ root, herdrApp, hc, platform })).terminals.some(({ running }) => running)) {
+        return refuse(`${root} is coordinated from the home, but its own space ${space.id} still runs a Coordinator; close it first.`);
+      }
+      unread = `terminal ${parent} could not be shown to be the sole running Coordinator of the home`;
+      await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform, freshClaudeStart: true });
+      unread = "the card's job records on this machine could not be read";
+      // A standalone Coordinator's job names no repository, so the list above misses it.
+      const own = describeRecords(await jobRecords({ hc, space: space.id, card }));
+      if (own) {
+        print(alreadyHeld(card, own));
+        return 1;
+      }
+      unread = `the Coordinator tabs on worker ${machine} could not be read`;
+      spaces = await listSpaces(herdrApp);
+      for (const coordinatorSpace of spaces.filter((entry) => entry.machine === machine && [workerHome, folder].includes(entry.folder))) {
+        // Read as macOS, which inspects no process of this machine.
+        const { terminals } = await coordinatorTabTerminals({ spaces, coordinatorSpace, hc, platform: 'darwin' });
+        if (terminals.some(({ running }) => running)) return refuse(`project ${entry.name} already has a Coordinator on worker ${machine}; close it first.`);
+      }
+    } catch {
+      return refuse(`${unread}.`);
+    }
+
+    // A space of this machine may have the text of the worker's folder.
+    const here = spaces.filter((entry) => entry.machine === machine && entry.folder === folder);
+    if (here.length > 1) return notReady(`${here.length} Herdr spaces there have its folder; close all but one`);
+    const tabName = `job ${card}`;
+    const tabs = here[0]?.tabs.filter((tab) => tab.name === tabName) ?? [];
+    if (tabs.length > 1) return notReady(`${tabs.length} tabs there are named ${tabName}; close all but one`);
+    let place;
+    try {
+      place = await openWorkerTab({ herdrApp: quietHerdr('herdr-app', worker.herdrApp, PLACED_CREATE_MS), machine, space: here[0], tab: tabs[0], name: entry.name, folder, tabName });
+    } catch {
+      return notReady(`tab ${tabName} could not be opened there`);
+    }
+
+    const name = jobTerminalName(root, `-job-${card}`);
+    const session = newSessionId();
+    const runStart = runStartOf(now());
+    const { model, effort } = jobChoice ?? claudeSessionOf(settings);
+    const labels = { 'herdr.space': place.space, 'herdr.tab': place.tab, 'fabraik.role': 'job', 'fabraik.space': space.id, 'fabraik.card': String(card), 'fabraik.session': session,
+      'fabraik.workflow': commit, 'fabraik.model': model, 'fabraik.effort': effort, 'fabraik.repository': repositoryId, 'fabraik.runstart': runStart };
+    const argv = [...jobLaunchMarks(card, runStart, `${workerHome}/.git/${STORE}/${commit}`, repositoryId), 'GH_HOST=github.com', `FABRAIK_ADMITTED_LOGIN=${login}`,
+      `FABRAIK_ADMITTED_HOME_COMMIT=${commit}`, `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', '--session-id', session, '--', homeJobPrompt(card, entry.name)];
+    const journal = { version: 1, project: entry.name, worker: machine, workerHome, name, labels, argv, startedAt: runStart };
+    try {
+      writeLaunchJournal(journalPath, journal, flushFolder);
+    } catch {
+      return refuse('the launch journal could not be written; nothing was started.');
+    }
+    let refused;
+    try {
+      // Without --outlive-parent the job would end with the Coordinator.
+      refused = refusedLaunch(await workerReads.hc(PLACED_CREATE_MS)(['run', '--on', machine, '--bg', '--outlive-parent', '--name', name, '--cwd', workerHome,
+        ...Object.entries(labels).flatMap(([label, value]) => ['--label', `${label}=${value}`]), '--json', '--', ...argv]));
+    } catch {
+      // The job may have started all the same, so only the confirmation decides.
+    }
+    const { address, found } = await confirmLaunch(journal, { workerReads, pause: worker.pause, refused: refused !== undefined, repositoryId, card });
+    if (address) {
+      const deleted = deleteLaunchJournal(journalPath);
+      print(`Card ${card}'s job session ${name} is running in tab ${tabName} on worker ${machine} at ${address}, requesting model ${model} at effort ${effort}.`);
+      if (!deleted) print(journalLeft(card, journalPath));
+      return 0;
+    }
+    if (refused && found === NO_RECORD) {
+      const deleted = deleteLaunchJournal(journalPath);
+      refuse(`Herdr refused the launch on worker ${machine} (${refused}); nothing was started.`);
+      if (!deleted) print(journalLeft(card, journalPath));
+      return 1;
+    }
+    print(`Card ${card}'s start on worker ${machine} has an unknown outcome: ${found}. A job may be running. The journal ${journalPath} holds the card.`);
+    return 1;
+  });
+}
+
 // Starts card `card`'s job as a kept session running the resume skill, an hc child of terminal `parent`, the coordinator's,
 // in tab `job <card>` of the project's space, opened when it is not. The session starts under the run mark `now()`, the
 // binding to this one card and the coordinated-job mark FABRAIK_COORDINATED_JOB=1; its model and effort are `jobChoice` when the owner names one for a fresh job of either runtime, else fetched main's `coordinator` setting for Claude and Codex's own settings for Codex; a Claude job's `fabraik.model` and `fabraik.effort` labels always record them, a Codex job's only when a choice was named. A `jobChoice` whose model runs on the other runtime is refused (exit 1) before anything starts, and a continued job ignores it. It is not observed: it is reported as starting.
@@ -4911,13 +5446,16 @@ async function closeAdoptedHelpPane({ root, herdrApp, space, tab, tabName, helpP
 // that job's workflow version: it is pinned in the home's store and launched at the home's root with homeJobPrompt. A fresh
 // Codex job there checks the home's hooks first, and refuses, exit 1, unless the home is checked out at that version with no
 // tracked file changed.
-// `fleet` reads the machine's lead file. A home's project it places on a worker never starts here: under `capLock`, before any
-// space or tracker read, it refuses, exit 1, naming the worker, because the worker is unknown (see workerJobs, which reads through
-// `workerReads`), its cap is taken, or starting there is not available. The first read picks that route and the one read inside
-// the lock gives the placement, caps and workers used, so a placement that changed in between refuses. A project that runs here
-// reads the workers only where a contract or list drain is owed, which a job record there that depends on the root pauses.
-/** @param {TrackerTools & { automatic?: { recheck: () => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void> }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
-export async function startJob({ automatic, root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, capLock, git, print, deliveryState,
+// `fleet` reads the machine's lead file. A home's project it places on a worker never starts here: startPlacedJob starts it on
+// that worker, reading through `workerReads` and `worker`. The first read picks that route and the one read inside
+// the lock gives the placement, caps and workers used, so a placement that changed in between refuses. A launch journal under
+// `stateFolder` holds a home's card on either route, before any other check (see settleLaunchJournal); a placed start writes it
+// through `flushFolder`. A project that runs here
+// also refuses a card a worker's record holds; the list that looks for one runs only where the lead file names workers. It
+// otherwise reads the workers only where a contract or list drain is owed, which a job record there that depends on the root
+// pauses.
+/** @param {TrackerTools & { automatic?: { recheck: () => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void> }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, worker?: WorkerAdapter, stateFolder?: string, flushFolder?: (folder: string) => void, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
+export async function startJob({ automatic, root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, worker, stateFolder = leadStateFolder(), flushFolder = flushFolderToDisk, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
   if (!parent) {
@@ -4928,11 +5466,21 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
   let entry;
   const placedOn = ({ placement }) => (entry && placement.get(entry.name)) ?? 'local';
   let machine = 'local';
+  /** @type {ReturnType<NonNullable<typeof fleet>> | undefined} */
+  let placedLead;
+  /** @type {string | undefined} */
+  let journalPath;
   try {
     settings = coordinatorSetting(coordinatorRoot === root ? git : homeGit);
     if (coordinatorRoot !== root) {
       entry = launchableEntryAt(coordinatorRoot, root, settings.installed);
-      if (fleet) machine = placedOn(fleet());
+      journalPath = launchJournalPath(stateFolder, entry.repositoryId, card);
+      const held = await settleLaunchJournal({ path: journalPath, card, entry, automatic: automatic !== undefined, fleet, workerReads, capLock, print });
+      if (held !== undefined) return held;
+      if (fleet) {
+        placedLead = fleet();
+        machine = placedOn(placedLead);
+      }
     }
   } catch (error) {
     print(`Card ${card} not started: ${/** @type {Error} */ (error).message}`);
@@ -4941,21 +5489,14 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
   // The first act of either route inside the cap lock.
   const lockedLead = () => {
     // A caller without `fleet` gives `cap`.
-    const lead = fleet?.() ?? { cap: /** @type {() => number | 'off'} */ (cap)(), workers: new Map(), placement: new Map() };
-    if (placedOn(lead) !== machine) throw new Error(`the placement of project ${entry?.name} changed while the start waited; start the card again.`);
+    const lead = fleet?.() ?? { cap: /** @type {() => number | 'off'} */ (cap)(), workers: new Map(), homes: new Map(), placement: new Map() };
+    if (placedOn(lead) !== machine || (machine !== 'local' && lead.homes.get(machine) !== placedLead?.homes.get(machine))) throw new Error(`the placement of project ${entry?.name} changed while the start waited; start the card again.`);
     return lead;
   };
   if (machine !== 'local') {
     try {
-      return await capLock(async () => {
-        const limit = lockedLead().workers.get(machine);
-        const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
-        const taken = jobs?.filter((job) => job.takesPlace).map(({ name }) => name) ?? [];
-        if (unknown !== undefined) print(`Card ${card} not started: worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
-        else if (limit !== 'off' && taken.length >= limit) print(`Card ${card} not started: ${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
-        else print(`Card ${card} not started: project ${entry?.name} is placed on worker ${machine}, and starting a job on a worker is not available yet; nothing was started.`);
-        return 1;
-      });
+      return await startPlacedJob({ machine, workerHome: placedLead?.homes.get(machine), workers: placedLead?.workers, entry, journalPath, lockedLead, automatic, settings, root, coordinatorRoot,
+        repository, card, login, runtimeOverride, jobChoice, parent, newSessionId, now, workerReads, worker, flushFolder, capLock, git, homeGit, print, deliveryState, platform, proveCodexProcess, readBoard, cardKinds });
     } catch (error) {
       print(`Card ${card} not started: ${/** @type {Error} */ (error).message}`);
       return 1;
@@ -5014,21 +5555,8 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
     }
     kinds = verdict.kinds;
     if (!prebranchCodex) {
-      let cards;
-      try {
-        cards = startableCards(gate.gh, print, board, verdict.kinds);
-      } catch (error) {
-        const ended = gate.ended(print);
-        if (ended === undefined) throw error;
-        return ended;
-      }
-      const ended = gate.ended(print);
-      if (ended !== undefined) return ended;
-      if (!cards) return 1;
-      if (!cards.candidates.some(({ number }) => number === card)) {
-        print(`Card ${card} is not a startable Ready card.`);
-        return 1;
-      }
+      const refusal = startableRefusal({ card, gate, print, board, kinds: verdict.kinds });
+      if (refusal !== undefined) return refusal;
     }
   } else if (unfinished.verdict !== 'continue' && unfinished.verdict !== 'stopped') {
     print(`Card ${card} is not started: ${unfinished.verdict}: ${unfinished.detail}.`);
@@ -5040,6 +5568,20 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
   try {
     const result = await capLock(async () => {
       const { cap: limit, workers } = lockedLead();
+      // The path is set only for a home's project.
+      if (journalPath && journalStands({ path: journalPath, card, print })) return 1;
+      if (entry && workers.size > 0) {
+        const { records } = await cardRecords(workerReads.hc(WORKER_READ_MS), { repositoryId: entry.repositoryId, card });
+        if (!records) {
+          print(`Card ${card} not started: the job list for the card is incomplete; start the card again.`);
+          return 1;
+        }
+        const found = foundOnWorker(records);
+        if (found) {
+          print(alreadyHeld(card, found));
+          return 1;
+        }
+      }
       if (coordinatorRoot !== root && (await coordinatorTerminals({ root, herdrApp, hc, platform })).terminals.some(({ running }) => running)) {
         print(`Card ${card} not started: ${root} is coordinated from the home, but its own space ${space.id} still runs a Coordinator; close it first.`);
         return 1;
@@ -5076,6 +5618,12 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
       const activeAddress = holder && !holder.stopped ? holder.address : runningJob?.address;
       if (activeAddress) {
         print(`Card ${card} not started: terminal ${activeAddress} is still running a program for it.`);
+        return 1;
+      }
+      // A worker's record under this space's label would otherwise be continued or resumed as a job of this machine.
+      const onWorker = entry && foundOnWorker(records);
+      if (onWorker) {
+        print(alreadyHeld(card, onWorker));
         return 1;
       }
       if (worktree !== earlierWorktree) throw new Error('the registered worktree changed since the card was read');
@@ -5127,26 +5675,13 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
       }
       // A home's Codex job must be bound to this project and its verified repository.
       const homeProof = entry ? { projectRoot: root, repositoryId: /** @type {{ id: string }} */ (verified).id } : {};
-      // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
+      // A fresh start waits out an owed workflow drain; a recorded job resumes.
       if (!stopped && records.length === 0) {
-        // One observation serves every scope. An unknown worker pauses no start, since follow-main still holds the update.
-        /** @type {ReturnType<typeof workerJobs> | undefined} */
-        let observation;
-        /** @type {WorkerRecord | undefined} */
-        const workerRecord = workers.size === 0 ? undefined
-          : async (projects) => firstWorkerJob(await (observation ??= workerJobs([...workers.keys()], workerReads)), projects);
-        // The project's lane read reuses the identity verified above rather than reading and looking up the origin again.
-        const scopes = [{ root, git, ownerGit: coordinatorRoot === root ? git : homeGit, whose: '', verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug },
-          project: entry && verified && { name: entry.name, repositoryId: verified.id } }];
-        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, ownerGit: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined, project: undefined });
-        for (const scope of scopes) {
-          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, deliveryState, hc, herdrApp, platform, workerRecord, proveCodexProcess });
-          if (pending) {
-            print(pending.code === 7
-              ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
-              : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
-            return 1;
-          }
+        const pause = await freshStartPause({ card, root, coordinatorRoot, git, homeGit, entry, verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug },
+          workers, workerReads, rawGh: tracker.rawGh, deliveryState, hc, herdrApp, platform, proveCodexProcess });
+        if (pause) {
+          print(pause);
+          return 1;
         }
         // The effective origin can still change after this check, so the bound publication hook and delivery verify the repository binding again before acting.
         if (verified) {
@@ -5398,7 +5933,7 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
         print(`Card ${card} not started: tab ${tabName} could not be opened: ${/** @type {Error} */ (error).message}`);
         return 1;
       }
-      const runStart = predecessor?.binding.runStart ?? recorded?.runStart ?? new Date(now()).toISOString().replace(/\.\d{3}Z$/, 'Z');
+      const runStart = predecessor?.binding.runStart ?? recorded?.runStart ?? runStartOf(now());
       const launch = async (runtimeLabels, argv) => {
         const args = ['run', '--bg', '--keep', '--parent', coordinator.address, '--outlive-parent', '--name', name, '--cwd', owner,
           '--label', `herdr.space=${space.id}`, '--label', `herdr.tab=${tab.id}`, '--label', 'fabraik.role=job', '--label', `fabraik.space=${space.id}`,
@@ -7055,7 +7590,7 @@ export function readReconciliationState(bytes, root) {
 }
 
 function reconciliationStore(root, env = process.env) {
-  const folder = join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
+  const folder = leadStateFolder(env);
   const stem = join(folder, `reconcile-${sha256(root)}`);
   const path = stem + '.json';
   const read = () => {

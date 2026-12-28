@@ -105,6 +105,26 @@ changed or not on reviewed `main`, or when a file it shares with the root checko
 coordinator. A session you start by hand has no snapshot. Its reviewer files must match the root checkout's commit
 instead, so a merge to `main` that changes them can block its direct review.
 
+## Trust a worker
+
+A job on a worker loads the live configuration of the home folder there, so trust only a fresh clone of the home that no
+job has used. A folder left from earlier work can hold changes Git does not show. Never copy local files into it. Where
+it needs a `settings.local.json` in its `.claude` folder, write a new one there with only the entries [the home
+setup](INSTALL-WORKFLOW.md#install-a-home-repository) names. `git rev-parse HEAD` in the clone must print the commit the
+coordinating home is on. Then open Claude Code once in it, accept its trust question and confirm with `/hooks` that it
+lists only the hooks you reviewed. Keep the folder as clean and protected as the home on the coordinating machine.
+
+A start runs the Node.js, Git, `gh` and Claude Code installed on the worker as they are. Its checks and preparation look
+for Git and `gh` only in `/usr/bin`, `/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. Claude Code is whichever `claude`
+Herdr finds there, which can differ from the one in your own terminal. From the coordinating machine,
+`hc exec --on <worker> -- which claude` prints it.
+
+The first job started on a worker also gives that machine access to your Coordinator's terminal, which Herdr calls a
+`RunGrant`. Any program on the worker that can reach Herdr can send text to that terminal, read it, wait on it and post
+notes to it. The access belongs to the machine, not the job: it stays after the job ends, and an unknown launch may have
+given it too. It ends when that Coordinator's terminal is gone from Herdr. Place projects only on a machine you trust
+that far.
+
 ## Optional: approve the tester's breaks in auto mode
 
 You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's

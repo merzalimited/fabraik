@@ -1104,11 +1104,9 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     changedSample: { windows: { probe: 'changed-sample' } },
   };
   const observed = {};
-  let wrongPin = { mark: '', label: '' };
   for (const [row, options] of Object.entries(rows)) {
-    const { code, line, tip, mark, label } = await settledJobFollow(t, { platform: 'win32', ...options });
+    const { code, line, tip } = await settledJobFollow(t, { platform: 'win32', ...options });
     observed[row] = { code, line, tip };
-    if (row === 'wrongPin') wrongPin = { mark, label };
   }
   const notBound = windowsJobHeld('its live process is not bound to its recorded workflow version');
   const notSettled = windowsJobHeld('not yet settled in its worktree');
@@ -1141,9 +1139,8 @@ test('ANTI-REGRESSION: on Windows a pinned Claude job holds main until its launc
     noMarker: windowsJobHeld('its workflow version predates settled root updates'),
     codex: windowsJobHeld('Codex jobs hold the root in this release'),
     macOS: windowsJobHeld('settled root updates are verified only on Linux and Windows in this release'),
-    // follow-main prints each report line cut to its 300-character report cap, which a long checkout path reaches.
     wrongPin: { code: 1, tip: 'local',
-      line: `Root update unavailable: its record t5 carries the workflow root mark ${wrongPin.mark} but the fabraik.workflow label ${wrongPin.label}.`.slice(0, 300) },
+      line: 'Root update unavailable: its record t5 carries a workflow root mark that its fabraik.workflow label does not match.' },
     deniedProbe: unavailable,
     malformedLaunches: unavailable,
     duplicateLaunch: unavailable,
