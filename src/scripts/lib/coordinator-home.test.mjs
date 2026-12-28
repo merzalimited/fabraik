@@ -1411,9 +1411,11 @@ const lockedEvents = (events) => {
 /** @param {PlacedEvent[]} events @param {string} tool */
 const countOf = (events, tool) => events.filter((event) => event.tool === tool).length;
 
-// The tracker writes of a placed start, whose drain check may also read the repository's identity.
+// The tracker writes of a placed start, whose drain check may also read the repository's identity and whose failed
+// read is followed by the quota probe, exactly `gh api rate_limit`.
 /** @param {HomeJob} job */
-const placedWrites = (job) => trackerWrites(job).filter(([tool, verb]) => !(tool === 'repo' && verb === 'view'));
+const placedWrites = (job) => trackerWrites(job).filter(([tool, verb, ...rest]) => !(tool === 'repo' && verb === 'view')
+  && !(tool === 'api' && verb === 'rate_limit' && rest.length === 0));
 
 // What a placed start changed: each Herdr command but a read, and each tracker write.
 /** @param {PlacedEvent[]} events @param {HomeJob} job */
