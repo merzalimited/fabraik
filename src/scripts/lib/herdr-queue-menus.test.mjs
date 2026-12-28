@@ -1465,8 +1465,8 @@ test('no panel or queue path writes input to a job terminal', {
   for (const call of calls) assert.doesNotMatch(call, /\b(send|keys|interrupt|put|paste|type)\b/, `a queue path reached a terminal: ${call}`);
 
   // The panel runs only the queue script and no Herdr action that sends input. The queue reads a live terminal, a Codex
-  // answer's or Chief's, only through one shell-free hc get, with all other terminal program references refused. Parsing both files
-  // lets the check inspect each Herdr exec or run call and program literal regardless of its quotes or spacing.
+  // answer's or Chief's, only through one shell-free hc get, with all other terminal program references refused except the name
+  // of Herdr's default home folder, a path the queue reads and no program. Parsing both files lets the check inspect each Herdr exec or run call and program literal regardless of its quotes or spacing.
   // The parser is a development package, which an installed copy may lack: there this check skips and the rest still runs.
   let espree;
   try {
@@ -1514,9 +1514,16 @@ test('no panel or queue path writes input to a job terminal', {
   assert.ok(options.properties.every((property) => property.type === 'Property' && !property.computed
     && (property.key.type === 'Identifier' ? property.key.name : fixedText(property.key)) !== 'shell'),
   'the terminal read uses a fixed options object without a shell');
+  const homeFolders = [...syntaxNodes(aggregator)].filter((node) => node.type === 'CallExpression'
+    && node.callee.type === 'Identifier' && node.callee.name === 'join' && node.arguments.length === 3
+    && node.arguments[0].type === 'CallExpression' && node.arguments[0].callee.type === 'Identifier'
+    && node.arguments[0].callee.name === 'homedir' && node.arguments[0].arguments.length === 0
+    && fixedText(node.arguments[1]) === '.config' && fixedText(node.arguments[2]) === 'herdr-app');
+  assert.equal(homeFolders.length, 1, 'the queue names the default Herdr home folder once');
+  const folderName = homeFolders[0].arguments[2];
   for (const [file, tree] of [['main.js', panel], ['queue.mjs', aggregator]]) {
     for (const node of syntaxNodes(tree)) {
-      if (node === program) continue;
+      if (node === program || node === folderName) continue;
       const text = node.type === 'Literal' ? node.value : node.type === 'TemplateElement' ? node.value.cooked : null;
       if (typeof text === 'string') assert.doesNotMatch(text, /(^|[\\/])(hc|herdr-app)(\s|$)/, `${file} line ${node.loc.start.line} names a terminal program`);
     }

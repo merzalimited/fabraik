@@ -1256,6 +1256,68 @@ test('578 the hook wrapper rings through hc when a permission is asked and when 
   ], 'hc connect carried one ring for the ask and one for its end');
 });
 
+test('578 the hook leaves no hc connect child running when Herdr never replies', {
+  skip: withoutClaude || (process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts'),
+}, async (t) => {
+  // The process ids the stand-in records, one for each "hc connect" child.
+  let record;
+  const connected = () => (existsSync(record) ? readFileSync(record, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ESRCH') throw error;
+      return false;
+    }
+  };
+  // Registered before the fixture's own cleanup, which removes the record.
+  t.after(() => { for (const pid of connected().filter(alive)) process.kill(pid, 'SIGKILL'); });
+  const fx = menuFixture(t, { FABRAIK_ADMITTED_HOME_COMMIT: HEAD });
+  const bin = join(dirname(fx.home), 'bin');
+  record = join(bin, 'connected');
+  mkdirSync(bin);
+  const terminal = { address: TERMINAL, name: 'fabraik-job-' + CARD, state: 'live',
+    status: { app: 'claude-code', kind: 'permission', msg: 'answer: a menu', state: 'blocked' } };
+  // The stand-in hc answers the terminal read, and each "hc connect" records its process id and then never replies or ends.
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    'const { appendFileSync } = require("node:fs");',
+    'const args = process.argv.slice(2).join(" ");',
+    'if (args === ' + JSON.stringify('get ' + TERMINAL + ' --json') + ') { console.log(' + JSON.stringify(JSON.stringify(terminal)) + '); process.exit(0); }',
+    'if (args !== "connect") process.exit(2);',
+    'appendFileSync(' + JSON.stringify(record) + ', process.pid + "\\n");',
+    'setInterval(() => {}, 1000);',
+  ].join('\n'), { mode: 0o755 });
+
+  const env = { ...process.env, ...fx.seams(null).env, PATH: bin + delimiter + process.env.PATH };
+  const child = spawn(process.execPath, [HOOK], { env });
+  // A hook that never takes the answer is stopped, so the test fails instead of hanging.
+  const timer = setTimeout(() => child.kill(), 20_000);
+  t.after(() => { clearTimeout(timer); child.kill(); });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  const exited = new Promise((resolve) => { child.on('close', resolve); });
+  child.stdin.end(JSON.stringify(permissionRequest(fx.worktree, 'Bash', { command: 'npm test' })));
+
+  // Answered only once the first ring's child is running, so the end's ring has one to stop.
+  let id;
+  while ((id = fx.asks().find((name) => existsSync(fx.file(name, 'ask.json')))) === undefined || connected().length === 0) {
+    assert.ok(child.exitCode === null && child.signalCode === null, 'the hook ended without publishing an ask and ringing through hc connect: ' + stderr);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  fx.answer(id, { format: 1, askId: id, by: 'panel', choice: 'Allow once' });
+  assert.deepEqual({ code: await exited, stderr }, { code: 0, stderr: '' });
+  assert.deepEqual(JSON.parse(stdout), decided({ behavior: 'allow' }));
+  const pids = connected();
+  assert.ok(pids.length >= 2, `hc connect ran for the ask's ring and its end's, not ${pids.length} times`);
+  // A killed child can take a moment to be reaped.
+  for (let looks = 0; looks < 100 && pids.some(alive); looks += 1) await new Promise((resolve) => { setTimeout(resolve, 50); });
+  assert.deepEqual(pids.filter(alive), [], 'no hc connect child outlives the hook');
+});
+
 // The enrolled repository and card 857's pull request number the approval journey's GitHub holds.
 const JOURNEY_REPOSITORY = 'enrolled-owner/enrolled';
 const JOURNEY_PULL = 12;
