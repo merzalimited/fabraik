@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -606,12 +606,12 @@ test("609 coordinator home: the start command reads placement from the machine's
   pinGit(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const leadFile = join(dirname(root), '.config', 'fabraik', 'lead.json');
   mkdirSync(dirname(leadFile), { recursive: true });
-  const NOT_YET = 'Card 5 not started: project enrolled is placed on worker worker, and starting a job on a worker is not available yet; nothing was started.';
+  const NO_HOME = 'Card 5 not started: worker worker has no home in lead.json; set workers.worker.home.';
   const worker = { cap: 2 };
   // Each row's file, the text its refusal holds and the tools it must not reach.
   /** @type {Record<string, { lead: object, names: string, untouched: string[] }>} */
   const rows = {
-    'placed on a worker': { lead: { workers: { worker }, placement: { enrolled: 'worker' } }, names: NOT_YET, untouched: ['gh', 'herdr-app'] },
+    'placed on a worker': { lead: { workers: { worker }, placement: { enrolled: 'worker' } }, names: NO_HOME, untouched: ['gh', 'herdr-app'] },
     'a project the Home does not list': { lead: { workers: { worker }, placement: { unlisted: 'worker' } }, names: leadFile, untouched: ['hc'] },
   };
   const outcomes = {};
@@ -1359,8 +1359,14 @@ test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is 
 // ready to take card 676, with an empty account folder and the folder `work` its commands start in. `prepare` runs the command once, its
 // lead file placing the project on the worker at `path`, the worker starting from the environment `env` adds to, and the other
 // options being writeProgramPreload's. Its one `gh` answers `--version` alone, for the worker and the Coordinator.
-function workerFixture(t) {
-  const { root, calls, run, fake, git } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true });
+// With `placed` the Home also holds a clone of enrolled and a board with card 5 Ready, `gh` answers the tracker reads, and `hc` and
+// `herdr-app` keep the spaces and jobs a start opens on the connected worker, their ids there starting `worker/`; `start` then starts
+// card 5 once, on the worker `prepare` would use.
+/** @param {import('node:test').TestContext} t @param {{ placed?: boolean }} [options] */
+function workerFixture(t, { placed = false } = {}) {
+  const { root, calls, run, fake, git, trackerAnswer } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true,
+    ...(placed && { listing: homeListing, projects: ['enrolled'], enrolled: true,
+      tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } }) });
   const scratch = dirname(root);
   const marks = join(scratch, 'marks');
   mkdirSync(marks);
@@ -1374,8 +1380,8 @@ function workerFixture(t) {
     '.gitattributes': 'notes.md filter=mark\n',
     'notes.md': 'reviewed\n',
     '.claude/settings.json': JSON.stringify({ env: { npm_config_ignore_scripts: 'true' } }),
-    '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }),
-    '.agents/home-projects.json': JSON.stringify({ projects: [{ ...PREPARED_ENTRY, path: 'projects/enrolled' }] }),
+    '.agents/factory-settings.json': settingsText({ runtimes: ['claude'], ...(placed && { coordinator: { model: 'sonnet', effort: 'high' } }) }),
+    '.agents/home-projects.json': JSON.stringify({ projects: [{ ...PREPARED_ENTRY, path: 'projects/enrolled', ...(placed && { cardKinds: { labels: HOME_KIND_LABELS } }) }] }),
     [WORKFLOW_CAPABILITIES]: '{"capabilities":["settled-root-advance","project-bound-publish","worker-job"]}\n',
   })) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
@@ -1409,10 +1415,56 @@ function workerFixture(t) {
     return { folder, home, store, pin: join(store, commit), account: join(folder, 'account'), work: join(folder, 'work') };
   };
 
-  fake('gh', "if (args.join(' ') !== '--version') process.exit(1);\nprocess.stdout.write('gh version 2.108.0 (2026-12-16)\\n');");
+  // The tracker's fake matches a call by its exact words, which name no host.
+  fake('gh', `if (args.join(' ') === '--version') process.stdout.write('gh version 2.108.0 (2026-12-16)\\n');
+else ${placed ? `{
+if (args.join(' ').endsWith(' --hostname github.com')) args.splice(-2);
+${trackerAnswer}
+}` : 'process.exit(1);'}`);
+  if (placed) {
+    const spaces = join(scratch, 'spaces.json');
+    writeFileSync(spaces, JSON.stringify(homeListing(basename(root), root, true)));
+    fake('herdr-app', `const fs = require('node:fs');
+const listing = JSON.parse(fs.readFileSync(${JSON.stringify(spaces)}, 'utf8'));
+const flag = (name) => args[args.indexOf(name) + 1];
+if (args[0] === 'ls') process.stdout.write(JSON.stringify(listing));
+else if (args[1] === 'space.new') {
+  const [space, tab, terminal] = ['spnew', 'tbnew', 't89'].map((id) => flag('--machine') + '/' + id);
+  listing.spaces.push({ id: space, name: flag('--name'), folder: flag('--folder'), machine: flag('--machine'), active: false, tabs: [{ id: tab, name: flag('--tab'), terminals: [{ terminal, pane: flag('--machine') + '/pnew' }] }] });
+  fs.writeFileSync(${JSON.stringify(spaces)}, JSON.stringify(listing));
+  process.stdout.write(JSON.stringify({ space, tab, terminal }));
+} else process.exit(1);`);
+  }
   // The reply is built as workerReply builds it, since the fake runs in its own process.
   const setup = join(scratch, 'worker-setup.json');
-  fake('hc', `const { cwd, env, preload } = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(setup)}, 'utf8'));
+  // What the worker's Herdr and its two tools answer a placed start; a job is recorded in the shapes a real one was captured in.
+  const placedReplies = `const fs = require('node:fs');
+const jobsFile = ${JSON.stringify(join(scratch, 'jobs.json'))};
+const jobs = fs.existsSync(jobsFile) ? JSON.parse(fs.readFileSync(jobsFile, 'utf8')) : [];
+const answer = (reply) => {
+  process.stdout.write(typeof reply === 'string' ? reply : JSON.stringify(reply));
+  process.exit(0);
+};
+const pairs = args.slice(0, args.includes('--') ? args.indexOf('--') : undefined).flatMap((word, at) => (args[at - 1] === '--label' ? [[word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]] : []));
+const row = ({ address, cwd, name, parent, state }) => ({ address, agent: 'claude', cwd, name, parent, state, turn: 0 });
+if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [{ name: 'worker', state: 'connected' }], terminals: jobs.filter(({ labels }) => pairs.every(([key, value]) => labels[key] === value)).map(row) });
+if (args[0] === 'get') {
+  const job = jobs.find(({ address }) => address === args[1]);
+  if (args[1] !== 't0' && !job) process.exit(1);
+  answer(job ?? ${JSON.stringify(WIRE_COORDINATOR_GET['get:t0:--json'])});
+}
+if (args[0] === 'run') {
+  const flag = (name) => args[args.indexOf(name) + 1];
+  const job = { address: flag('--on') + '/t91', argv: args.slice(args.indexOf('--') + 1), created_ms: Date.now(), cwd: flag('--cwd'), exit_code: null, finished_ms: null, foreground: { name: 'claude', pid: 91 },
+    keep: false, labels: Object.fromEntries(pairs), name: flag('--name'), parent: 't0', pid: 91, reason: null, rm: false, signal: null, state: 'live', status: { app: 'claude-code', state: 'working' }, turn: 0 };
+  fs.writeFileSync(jobsFile, JSON.stringify([...jobs, job]));
+  answer(row(job));
+}
+const tool = args.slice(args.indexOf('--') + 1);
+const printed = tool.join(' ') === 'claude --version' ? '2.1.357 (Claude Code)\\n' : tool[0] === '/usr/bin/env' && tool.includes('gh') ? 'octocat\\n' : undefined;
+if (args[0] === 'exec' && printed) answer({ code: 0, ms: 120, signal: null, stderr: '', stdout: Buffer.from(printed).toString('base64'), timed_out: false, truncated: false });
+`;
+  fake('hc', `${placed ? placedReplies : ''}const { cwd, env, preload } = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(setup)}, 'utf8'));
 const end = args.indexOf('--');
 const [program, ...words] = args.slice(end + 1);
 if (args[0] !== 'exec' || program !== 'node') process.exit(1);
@@ -1421,11 +1473,18 @@ const done = require('node:child_process').spawnSync(process.execPath, ['--impor
 process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.signal, stderr: done.stderr.toString('base64'), stdout: done.stdout.toString('base64'), timed_out: false, truncated: false }));`);
   const leadFile = join(scratch, '.config', 'fabraik', 'lead.json');
   mkdirSync(dirname(leadFile), { recursive: true });
-  /** @param {ReturnType<typeof workerCopy>} world @param {{ path?: string, env?: Record<string, string> } & Partial<Parameters<typeof writeProgramPreload>[1]>} [options] */
-  const prepare = ({ home, account, work }, { path = home, env = {}, ...stage } = {}) => {
+  /** @typedef {{ path?: string, env?: Record<string, string> } & Partial<Parameters<typeof writeProgramPreload>[1]>} WorkerStage */
+  // Writes the lead file and the worker's own setup, and returns the preload that setup names.
+  /** @param {ReturnType<typeof workerCopy>} world @param {WorkerStage} [options] */
+  const setWorker = ({ home, account, work }, { path = home, env = {}, ...stage } = {}) => {
     writeFileSync(leadFile, JSON.stringify({ workers: { worker: { cap: 2, home: path } }, placement: { enrolled: 'worker' } }));
     const preload = writeProgramPreload(mkdtempSync(join(scratch, 'preload-')), { gh: [join(scratch, 'bin', 'gh')], ...stage });
     writeFileSync(setup, JSON.stringify({ cwd: work, env: { ...ownEnvironment(account), ...env }, preload: preload.url }));
+    return preload;
+  };
+  /** @param {ReturnType<typeof workerCopy>} world @param {WorkerStage} [options] */
+  const prepare = (world, options) => {
+    const preload = setWorker(world, options);
     const before = calls().length;
     const { status, stdout, stderr } = run(['prepare-worker', '--project', 'enrolled', '676']);
     const made = calls().slice(before);
@@ -1436,7 +1495,15 @@ process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.s
       programs: preload.programs(),
     };
   };
-  return { root, git, marks, commit, cloneMain, workerCopy, prepare };
+  // The account's state folder does not exist before the start.
+  const stateHome = join(scratch, 'state-home');
+  /** @param {ReturnType<typeof workerCopy>} world */
+  const start = (world) => {
+    setWorker(world);
+    const { status, stdout, stderr } = run(['start', '--project', 'enrolled', '5', '--login', 'octocat'], { HC_TERMINAL_ID: 't0', XDG_STATE_HOME: stateHome });
+    return { status, said: `${stdout}${stderr}`, made: calls() };
+  };
+  return { root, git, marks, commit, cloneMain, workerCopy, prepare, start, stateHome };
 }
 
 // A worker's own environment before anything is planted in it.
@@ -1927,4 +1994,56 @@ test("675 coordinator home: unfinished reads placement from the machine's lead f
       stderr: '', workerListings: 1 },
     'no project': { status: 0, stdout: 'There is no unfinished job.\n', stderr: '', workerListings: 0 },
   }, JSON.stringify(outcomes));
+});
+
+// new behaviour, wire proof: card #577. Oracle: the fixture's own commit id, #676's refusal codes and the literal host github.com. The real
+// command prepares a real worker folder; Herdr, GitHub and the worker's two tools are fakes on PATH.
+test('577 coordinator home: the start command prepares and launches a placed job from the Home', { skip: NO_EXTENSIONLESS_FAKES }, async (t) => {
+  const callsOf = (made, tool, ...words) => made.filter((call) => call.tool === tool && words.every((word, at) => call.args[at] === word)).map(({ args }) => args);
+  const isPreparation = (args) => args.includes('node');
+
+  await t.test('accepted: one job, from the pinned copy, with no program of the worker Home run', () => {
+    const { git, marks, commit, workerCopy, start, stateHome } = workerFixture(t, { placed: true });
+    const world = workerCopy();
+    const { home, store, account } = world;
+    git(home, 'config', 'core.fsmonitor', join(home, 'bin', 'monitor'));
+    git(home, 'config', 'filter.mark.clean', join(home, 'bin', 'filter'));
+    // An old timestamp makes Git read the note's bytes again, which runs the filter.
+    const staleNote = () => utimesSync(join(home, 'notes.md'), 1e9, 1e9);
+    staleNote();
+    const { status, said, made } = start(world);
+    // Only checkWorker makes this call, and no fake answers it.
+    assert.deepEqual(callsOf(made, 'hc', 'machine'), [], said);
+    const ran = readdirSync(marks);
+    // The cap lock makes the folder the journal is written in.
+    const states = readdirSync(join(stateHome, 'fabraik-lead'));
+    // The test then springs both traps itself, which proves they could have run.
+    staleNote();
+    spawnSync('git', ['status', '--porcelain'], { cwd: home, env: ownEnvironment(account) });
+    const api = callsOf(made, 'gh', 'api');
+    assert.deepEqual({
+      status, said,
+      preparations: callsOf(made, 'hc', 'exec').filter(isPreparation).length,
+      launches: callsOf(made, 'hc', 'run').map((args) => args.slice(0, 3)),
+      store: storeNames(store), ran, live: readdirSync(marks).sort(),
+      journals: states.filter((name) => name.startsWith('launch-')),
+      withoutHost: api.filter((args) => args.slice(-2).join(' ') !== '--hostname github.com'),
+      reads: { owner: api.some((args) => args[1] === `users/${ENROLLED_OWNER}`), board: api.some((args) => args.some((arg) => /\bprojectV2\(/.test(arg))), comments: api.some((args) => args.some((arg) => arg.includes('CardDetails'))) },
+      drafts: callsOf(made, 'gh', 'pr', 'list').filter((args) => args.includes('--draft')).map((args) => args[args.indexOf('--repo') + 1]),
+    }, {
+      status: 0, said: "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.\n",
+      preparations: 1, launches: [['run', '--on', 'worker']], store: [commit], ran: [], live: ['filter', 'monitor'], journals: [], withoutHost: [],
+      reads: { owner: true, board: true, comments: true }, drafts: [`github.com/${ENROLLED_OWNER}/enrolled`],
+    });
+  });
+
+  await t.test('refused: a tracked file of the worker Home is edited', () => {
+    const { workerCopy, start } = workerFixture(t, { placed: true });
+    const world = workerCopy();
+    writeFileSync(join(world.home, 'notes.md'), 'edited\n');
+    const { status, said, made } = start(world);
+    assert.deepEqual({ status, said, preparations: callsOf(made, 'hc', 'exec').filter(isPreparation).length, launches: callsOf(made, 'hc', 'run'),
+      opened: callsOf(made, 'herdr-app', 'do') },
+    { status: 1, said: 'Card 5 not started: worker worker could not prepare the job: home-changed.\n', preparations: 1, launches: [], opened: [] });
+  });
 });
