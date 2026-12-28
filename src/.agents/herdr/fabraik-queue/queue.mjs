@@ -2513,12 +2513,13 @@ const MARKER_REMOVED = 'I removed the marker';
 const NOT_ANSWERED = 'not answered: ';
 const HELD_MENU_TIE = 'another ask has the same timestamp as the question; answer in the original tab';
 const MENU_LABELS = { permission: ['Allow once', 'Deny'], plan: ['Approve plan', 'Keep planning'] };
+// The URL pattern starts at the scheme's last letter, which matches the same addresses in linear time.
 const CREDENTIALS = [
   [/\bgh[pousr]_[A-Za-z0-9]+/g, '[redacted]'],
   [/\bgithub_pat_\w+/g, '[redacted]'],
   [/\bsk-ant-[\w-]+/g, '[redacted]'],
   [/\b(bearer\s+)\S+/gi, '$1[redacted]'],
-  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[redacted]@'],
+  [/([a-z][0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[redacted]@'],
   [/(token|secret|password|key)=[^\s&]+/gi, '$1=[redacted]'],
 ];
 const redact = (text) => CREDENTIALS.reduce((redacted, [pattern, replacement]) => redacted.replace(pattern, replacement), text);
@@ -3416,12 +3417,11 @@ const isWorkerJob = (record) => record.labels?.['fabraik.role'] === 'job';
 const answeredInTab = (ask) => isHeldMenu(ask) || ask.role === 'coordinator'
   || (ask.kind === 'question' && ask.questions.some((q) => q.options.some((option) => OWNER_ONLY_LABELS.includes(option.label))));
 
-// What `redact` does not know, so the relay also withholds: a credential's label, then a colon and any text on the same
-// line, whatever that text is, so harmless text such as `password: required` is withheld too and answered in the job's tab.
-// Quotes and backslashes may stand after the label, since a permission's input is JSON text and may be nested. A credential
-// without such a label, or with its value on a later line, is not recognised. Neighbouring runs of the pattern share no
-// character, so it scans in linear time.
-const RELAY_CREDENTIAL = /(?:authorization|token|secret|password|passwd|passphrase|(?:api|access|private|signing)[_-]?key)["'\\]*[^\S\r\n]*:[^\S\r\n]*\S/i;
+// What `redact` does not know, so the relay also withholds: a credential's label followed by a colon, whatever comes next,
+// so harmless text such as `password: required` or an `Authorization:` heading is withheld too and answered in the job's
+// tab. Quotes and backslashes may stand after the label, since a permission's input is JSON text and may be nested. A
+// credential without such a label is not recognised.
+const RELAY_CREDENTIAL = /(?:authorization|token|secret|password|passwd|passphrase|(?:api|access|private|signing)[_-]?key)["'\\]*\s*:/i;
 
 // Whether any string in `value`, a record's keys included, looks like it holds a credential.
 const holdsCredential = (value) => (isString(value) ? redact(value) !== value || RELAY_CREDENTIAL.test(value)
@@ -3754,9 +3754,9 @@ async function remoteRecord(hc, machine, terminal) {
 }
 
 // The queue script of the workflow copy the live job `record` was launched from, or undefined unless its launch arguments name
-// exactly the copy that `home`, the worker's Home path, holds of the commit in its label. That matches the job's path, label and launch argument;
-// preparation verified the copy once, before launch, and it is not verified again here, for a read or an answer; the owner
-// accepted that limit, recorded in L82.
+// exactly the copy that `home`, the worker's Home path, holds of the commit in its label. That matches the job's path, label
+// and launch argument and proves nothing about the copy's content: a job's copy is verified once, at preparation, and neither
+// that nor whether the copy was ever prepared is checked here; the owner accepted that limit, recorded in L82.
 function pinnedQueue(record, home) {
   const { labels, argv } = record;
   const commit = labels?.['fabraik.workflow'];

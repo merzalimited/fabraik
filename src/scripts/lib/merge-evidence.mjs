@@ -441,13 +441,14 @@ export const cardIneligibility = (issue) => {
 };
 
 // Text that quotes error output or a command, such as a job's reason, may carry a credential, so each credential shape in it becomes `[redacted]`: GitHub's token prefixes,
-// Anthropic keys, a bearer token, a URL's user information and the value of a secret-named parameter.
+// Anthropic keys, a bearer token, a URL's user information and the value of a secret-named parameter. The URL pattern
+// starts at the scheme's last letter, which matches the same addresses in linear time.
 const CREDENTIALS = [
   [/\bgh[pousr]_[A-Za-z0-9]+/g, '[redacted]'],
   [/\bgithub_pat_\w+/g, '[redacted]'],
   [/\bsk-ant-[\w-]+/g, '[redacted]'],
   [/\b(bearer\s+)\S+/gi, '$1[redacted]'],
-  [/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[redacted]@'],
+  [/([a-z][0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1[redacted]@'],
   [/(token|secret|password|key)=[^\s&]+/gi, '$1=[redacted]'],
 ];
 export const redact = (text) => CREDENTIALS.reduce((redacted, [pattern, replacement]) => redacted.replace(pattern, replacement), text);
