@@ -48,6 +48,14 @@
 //                                                each Chief answer it audited, what the runtime's own receipt proves of its
 //                                                delivery and the pull requests GitHub holds for its card's job branch; it
 //                                                still prints where GitHub cannot be read
+//   node queue.mjs worker-menus <terminal>...    print this computer's asks of the named job terminals for another computer's
+//                                                Inbox, as JSON `{ items, unread }`, `unread` naming each terminal whose asks
+//                                                were not all read
+//   node queue.mjs worker-answer <terminal> <askId> <digest> <generation> --answer <json>
+//                                                write another computer's Inbox answer into the exact ask it showed and print
+//                                                `{ result }`, one word; a refusal is a result and exits 0
+//
+// The two `worker-` commands take no `--home`: they read `HERDR_APP_HOME` or `~/.config/herdr-app`, as the job's hook does.
 //
 // Exit 0: done. 1: it could not (the reason is one line on stderr). 2: any other argument shape, refused before any
 // read or write. 5: the project's Coordinator is already open. 6, 7 and 8 are ends of a `show-first` that names a version:
@@ -294,7 +302,7 @@ const CACHE_MAX_BYTES = 1024 * 1024;
 const FAILED_READ_CHARS = 500;
 const FAILED_READ_BYTES = Buffer.byteLength(',\n  "failedRead": ""') + FAILED_READ_CHARS * 6;
 const CACHE_UNREADABLE = 'the saved queue is not one the panel can read';
-const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir>';
+const USAGE = 'usage: node queue.mjs refresh [<terminals>] --home <dir> | menus [<terminals>] --home <dir> | clear-digest --home <dir> | act <key> <action> <version> [<reply>|<proposal>] --home <dir> | undo <key> <action> <record> --home <dir> | move <key> <move> <version> [<place>] --home <dir> | report <key> --home <dir> | proof <key> <head> <identity> --home <dir> | show-first <key> on --home <dir> | show-first <key> off <terminals> [<head> <identity> [<terminal> <askId>]] --home <dir> | waiting-menu <terminal> --home <dir> | answer-menu <terminal> <askId> --answer <json> [--covers=<line> [--shown=<question>]] --home <dir> | notify [--initialize] --home <dir> | open-coordinator <repository> <claude|codex|antigravity> --home <dir> | delegate on <terminal> <until> --home <dir> | delegate <off|status> --home <dir> | delegate check <terminal> --home <dir> | delegate digest [<window>] --home <dir> | settings-read --home <dir> | settings-cap <off|n> --home <dir> | settings-save <repository> <change>... --home <dir> | settings-pull <repository> <change>... --home <dir> | settings-undo <repository> <commit> --home <dir> | settings-pulls <repository> [<number>...] --home <dir> | worker-menus <terminal>... | worker-answer <terminal> <askId> <digest> <generation> --answer <json>';
 // The project's coordinator setting names one of these runtimes (scripts/lib/runtimes.mjs).
 const COORDINATOR_RUNTIMES = ['claude', 'codex', 'antigravity'];
 // The panel's answers, as the repository's `owner-queue.mjs act` takes them, and those of them it can take back; an
@@ -2591,11 +2599,14 @@ function checkHeldMenuAsk(ask) {
   }
 }
 
-// The ask record in `folder`, which must be ask `id` of `terminal`, or throws why it is not one.
-function readMenuAsk(terminal, id, folder) {
+// The ask record in `folder`, which must be ask `id` of `terminal`, or throws why it is not one. `digests`, a map by ask id,
+// takes the SHA-256 of the very text parsed.
+function readMenuAsk(terminal, id, folder, digests = /** @type {Map<string, string> | undefined} */ (undefined)) {
   const file = join(folder, 'ask.json');
   const stats = lstatSync(file);
-  const ask = JSON.parse(readMenuFile(file, MENU_ASK_MAX, stats));
+  const text = readMenuFile(file, MENU_ASK_MAX, stats);
+  digests?.set(id, sha256(text));
+  const ask = JSON.parse(text);
   if (!isObject(ask) || ask.format !== 1) throw new Error('ask.json is not a format 1 record');
   if (ask.id !== id) throw new Error('ask.json names another ask than its folder');
   if (ask.terminal !== terminal) throw new Error('ask.json names another terminal than its folder');
@@ -2924,9 +2935,11 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
 /**
  * The `menu` items and problem lines of the ask store under `home`, read against the terminal list `terminals` (the refresh's
  * argument). Each terminal shows its newest ask where it waits or holds an answer, and any older ask whose answer was not
- * delivered, with its words, or was handled today, without them.
+ * delivered, with its words, or was handled today, without them. `only` reads one terminal's asks, and `digests` is
+ * `readMenuAsk`'s.
+ * @param {string} home @param {string | undefined} terminals @param {{ only?: string, digests?: Map<string, string> }} [options]
  */
-function readMenus(home, terminals) {
+function readMenus(home, terminals, { only, digests } = {}) {
   const problems = [];
   const items = [];
   const root = menuFolder(home);
@@ -2934,13 +2947,13 @@ function readMenus(home, terminals) {
   if (names.length === 0) return { items, problems };
   const live = menuTerminals(terminals);
   if (live === undefined) problems.push(MENUS_TERMINALS_UNREAD);
-  for (const terminal of names.filter((name) => MENU_TERMINAL.test(name))) {
+  for (const terminal of names.filter((name) => MENU_TERMINAL.test(name) && (only === undefined || name === only))) {
     const asks = [];
     const failed = new Map();
     for (const id of menuNames(join(root, terminal))) {
       try {
         if (!MENU_ASK_ID.test(id)) throw new Error('its folder is not named for an ask id');
-        asks.push(readMenuAsk(terminal, id, join(root, terminal, id)));
+        asks.push(readMenuAsk(terminal, id, join(root, terminal, id), digests));
       } catch (error) {
         failed.set(id, `Waiting menu ${terminal}/${id}: ${oneLine(/** @type {NodeJS.ErrnoException} */ (error).message)}`);
       }
@@ -3361,6 +3374,127 @@ export function answerMenu({ home, terminal, askId, payload, covers, shown, call
     if (!stillWaits(home, ask)) throw refuse('the approval was recorded, but the question no longer waits');
     publishAnswer(folder, record, refuse);
   })();
+}
+
+// --- A worker's asks, for the Inbox of the computer that launched its jobs ---
+//
+// Both functions run on the computer that holds the asks, on behalf of a caller whose shown ask may be out of date. What they
+// return names no cause of a failed read, because a cause can quote the ask.
+
+// The Herdr home the job's hook writes its asks under, as `terminalStore` in owner-menu.mjs finds it.
+const workerHome = () => resolve(process.env.HERDR_APP_HOME || join(homedir(), '.config', 'herdr-app'));
+
+// Herdr's record of `terminal`, or undefined where it cannot be read.
+function workerTerminal(terminal, readTerminal) {
+  try {
+    const record = readTerminal(terminal);
+    return isObject(record) ? record : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const WORKER_GENERATION = /^[1-9]\d*:[1-9]\d*$/;
+const workerGeneration = (record) => `${record.pid}:${record.created_ms}`;
+const isWorkerJob = (record) => record.labels?.['fabraik.role'] === 'job';
+
+// Whether `ask`, an ask or its menu item, is answered only in its tab: a held or Coordinator question, or one offering a
+// choice that delivers, releases a marker or records an approval.
+const answeredInTab = (ask) => isHeldMenu(ask) || ask.role === 'coordinator'
+  || (ask.kind === 'question' && ask.questions.some((q) => q.options.some((option) => OWNER_ONLY_LABELS.includes(option.label))));
+
+// Whether any string in `value`, a record's keys included, looks like it holds a credential.
+const holdsCredential = (value) => (isString(value) ? redact(value) !== value
+  : typeof value === 'object' && value !== null && Object.entries(value).flat().some(holdsCredential));
+
+// What an ask or its menu item shows of the tool call it stands for.
+const workerContent = (ask) => ({ kind: ask.kind, toolName: ask.toolName, ...menuContent(ask) });
+
+/**
+ * The asks of the job `terminals` that another computer's Inbox can draw, each with its file's digest and its terminal's
+ * generation, and as `unread` the terminals that are not live or could not be read whole. An ask answered only in its tab is
+ * left out; one that looks like it holds a credential is left out and makes its terminal unread.
+ */
+export function workerMenus({ home, terminals, readTerminal = hcTerminal }) {
+  const items = [];
+  const unread = new Set();
+  for (const terminal of terminals) {
+    const record = workerTerminal(terminal, readTerminal);
+    if (record?.state !== 'live') {
+      unread.add(terminal);
+      continue;
+    }
+    if (!isWorkerJob(record)) continue;
+    const digests = new Map();
+    let menus;
+    try {
+      menus = readMenus(home, JSON.stringify([{ ...record, address: terminal, report: record.status ?? null }]), { only: terminal, digests });
+    } catch {
+      unread.add(terminal);
+      continue;
+    }
+    if (menus.problems.length > 0) unread.add(terminal);
+    for (const item of menus.items.filter((entry) => !answeredInTab(entry))) {
+      const { askId, card, askedAt, answerable, delivery, handledAt } = item;
+      const shown = { terminal, askId, card, askedAt, ...workerContent(item), answerable, delivery, handledAt,
+        digest: digests.get(askId), generation: workerGeneration(record) };
+      if (holdsCredential(shown)) unread.add(terminal);
+      else items.push(shown);
+    }
+  }
+  return { items, unread: [...unread] };
+}
+
+/**
+ * Publishes `answer`, the answer record as JSON, for the ask `askId` of `terminal` only where that ask's file still has
+ * `digest`, its terminal still has `generation` and no answer is saved, and returns one word: `saved`, or why nothing was
+ * written. `caller`: the calling session or answer source may not answer here; `invalid`: the answer does not fit;
+ * `changed`: this is no longer the ask that waits; `answered`: an answer is saved; `elsewhere`: it is answered in its tab.
+ * The caller checks stop a job that runs the documented command; they do not prove that the owner answered.
+ */
+export function workerAnswer({ home, terminal, askId, digest, generation, answer, env = process.env, readTerminal = hcTerminal }) {
+  if (env.HC_TERMINAL_ID !== undefined || env.FABRAIK_COORDINATED_JOB === '1') return 'caller';
+  if (Buffer.byteLength(answer) > MENU_ANSWER_MAX) return 'invalid';
+  let sent;
+  try {
+    sent = JSON.parse(answer);
+  } catch {
+    return 'invalid';
+  }
+  if (!isObject(sent)) return 'invalid';
+  if (sent.by !== 'panel') return 'caller';
+  if (sent.askId !== askId || holdsCredential(sent)) return 'invalid';
+
+  const record = workerTerminal(terminal, readTerminal);
+  if (record === undefined) return 'elsewhere';
+  if (record.state !== 'live' || workerGeneration(record) !== generation) return 'changed';
+
+  // The ask is read after the terminal, and nothing is awaited from here to the publishing.
+  const folder = menuFolder(home, terminal, askId);
+  const digests = new Map();
+  let ask;
+  try {
+    ask = readMenuAsk(terminal, askId, folder, digests);
+  } catch {
+    return 'changed';
+  }
+  if (digests.get(askId) !== digest) return 'changed';
+  if (!isWorkerJob(record) || answeredInTab(ask) || holdsCredential(workerContent(ask))) return 'elsewhere';
+
+  // A link that leads nowhere counts too, since it stops the publishing.
+  const answered = () => lstatSync(join(folder, 'answer.json'), { throwIfNoEntry: false }) !== undefined;
+  if (answered()) return 'answered';
+  try {
+    waitingAsk(home, terminal, askId);
+  } catch {
+    return 'changed';
+  }
+  try {
+    answerMenu({ home, terminal, askId, payload: answer, covers: undefined, shown: undefined });
+    return 'saved';
+  } catch {
+    return answered() ? 'answered' : 'invalid';
+  }
 }
 
 const DELEGATION_RECORD_MAX = MENU_ASK_MAX;
@@ -4123,7 +4257,12 @@ const COMMANDS = {
     home, key: 'settings-pull', repository, args: ['pull', ...sentChanges(changes, PANEL_KEYS)] }),
   'settings-undo': ({ home, operands: [repository, commit] }) => settingsPull({ home, key: 'settings-undo', repository, args: ['undo', commit] }),
   'settings-pulls': ({ home, operands: [repository, ...numbers] }) => settingsPulls({ home, repository, named: numbers.map(Number) }),
+  'worker-menus': ({ home, operands: terminals }) => JSON.stringify(workerMenus({ home, terminals })),
+  'worker-answer': ({ home, operands: [terminal, askId, digest, generation, , answer] }) => JSON.stringify({
+    result: workerAnswer({ home, terminal, askId, digest, generation, answer }) }),
 };
+// The commands that take no `--home`.
+const WORKER_COMMANDS = ['worker-menus', 'worker-answer'];
 
 // Each of `changes` as the settings command takes it: a seat change as typed, a project operand as the table sends it.
 const sentChanges = (changes, keys) => changes.map((change) => (CHANGE.test(change) ? change : projectOperand(change, keys)));
@@ -4140,7 +4279,7 @@ function isReleaseOperands([terminals, head, identity, terminal, askId, ...extra
   return terminal === undefined || (MENU_TERMINAL.test(terminal) && !terminal.startsWith('-') && MENU_ASK_ID.test(askId ?? ''));
 }
 
-// What each command takes before `--home <dir>`: `refresh` and `menus` an optional terminal list; `act` a key, a
+// What each command takes, before `--home <dir>` where it takes that: `refresh` and `menus` an optional terminal list; `act` a key, a
 // panel action, a version of 64 lowercase hex and an optional reply, which for a `pick` is its proposal number and
 // required; `undo` a `<repository>#<card>` key, an action
 // that can be taken back and a non-empty record; `move` a `<repository>#<card>` key, a Board move, a version of
@@ -4157,7 +4296,9 @@ function isReleaseOperands([terminals, head, identity, terminal, askId, ...extra
 // or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`, or project operands of its first
 // four keys; `settings-pull` the repository and one or more project operands of all nine keys, no seat; `settings-undo` the
 // repository and one commit of 40 lowercase hex; `settings-pulls` the repository and any whole numbers from 1. A project
-// operand is `<key>=<value>` with one of the values `PROJECT_VALUES` lists for its key, any other being refused.
+// operand is `<key>=<value>` with one of the values `PROJECT_VALUES` lists for its key, any other being refused. `worker-menus`
+// takes one or more terminal names; `worker-answer` a terminal name, a 32-hex ask id, a digest of 64 lowercase hex, a
+// `<pid>:<created_ms>` generation and `--answer` with the answer record as JSON.
 const OPERANDS = {
   notify: (operands) => operands.length === 0 || (operands.length === 1 && operands[0] === '--initialize'),
   refresh: ([terminals, ...extra]) => !terminals?.startsWith('-') && extra.length === 0,
@@ -4197,13 +4338,18 @@ const OPERANDS = {
   'settings-undo': ([repository, commit, ...extra]) => isValue(repository) && COMMIT_OPERAND.test(commit ?? '') && extra.length === 0,
   'settings-pulls': ([repository, ...numbers]) => isValue(repository)
     && numbers.every((number) => POSITIVE_WHOLE.test(number) && Number.isSafeInteger(Number(number))),
+  'worker-menus': (terminals) => terminals.length > 0 && terminals.every((terminal) => MENU_TERMINAL.test(terminal) && !terminal.startsWith('-')),
+  'worker-answer': ([terminal, askId, digest, generation, flag, answer, ...extra]) => MENU_TERMINAL.test(terminal ?? '')
+    && !terminal.startsWith('-') && MENU_ASK_ID.test(askId ?? '') && SHA256_HEX.test(digest ?? '')
+    && WORKER_GENERATION.test(generation ?? '') && flag === '--answer' && isString(answer) && extra.length === 0,
 };
 
 /** @param {string[]} [argv] @param {{ settingsDeadlineMs?: number }} [options] */
 export async function main(argv = process.argv.slice(2), { settingsDeadlineMs = COLLECTOR_TIMEOUT_MS } = {}) {
   const [command, ...rest] = argv;
-  const operands = rest.slice(0, -2);
-  const [flag, home] = rest.slice(-2);
+  const onWorker = WORKER_COMMANDS.includes(command);
+  const operands = onWorker ? rest : rest.slice(0, -2);
+  const [flag, home] = onWorker ? ['--home', workerHome()] : rest.slice(-2);
   if (!Object.hasOwn(COMMANDS, command) || flag !== '--home' || !isValue(home) || !OPERANDS[command](operands)) {
     console.error(USAGE);
     return 2;

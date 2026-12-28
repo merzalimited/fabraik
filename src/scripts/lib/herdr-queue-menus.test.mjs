@@ -1465,9 +1465,10 @@ test('no panel or queue path writes input to a job terminal', {
   for (const call of calls) assert.doesNotMatch(call, /\b(send|keys|interrupt|put|paste|type)\b/, `a queue path reached a terminal: ${call}`);
 
   // The panel runs only the queue script and no Herdr action that sends input. The queue reads a live terminal, a Codex
-  // answer's or Chief's, only through one shell-free hc get, with all other terminal program references refused except the name
-  // of Herdr's default home folder, a path the queue reads and no program. Parsing both files lets the check inspect each Herdr exec or run call and program literal regardless of its quotes or spacing.
-  // The parser is a development package, which an installed copy may lack: there this check skips and the rest still runs.
+  // answer's or Chief's, only through one shell-free hc get, with all other terminal program references refused except the
+  // name of Herdr's default home folder, a path the queue reads and no program. Parsing both files lets the check inspect
+  // each Herdr exec or run call and program literal regardless of its quotes or spacing. The parser is a development
+  // package, which an installed copy may lack: there this check skips and the rest still runs.
   let espree;
   try {
     espree = await import('espree');
