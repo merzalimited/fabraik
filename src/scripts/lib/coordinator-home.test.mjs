@@ -1345,7 +1345,7 @@ function refuseDeletion(t, folder) {
   chmodSync(folder, 0o500);
   t.after(() => { chmodSync(folder, 0o700); });
 }
-const journalLeft = (world) => `The journal ${launchJournal(world)} could not be deleted and still holds card 5: delete that file.`;
+const journalLeft = (world) => `The journal ${launchJournal(world)} could not be deleted and still holds card 5.`;
 
 // One start of card `card`, and what it did in order, `events`: each call by its tool with the limit it was given, the cap lock taken and freed,
 // each lead file read, folder flush and pause. `lead` gives the lead file, told whether the lock is held. `answers` replaces what a worker command
