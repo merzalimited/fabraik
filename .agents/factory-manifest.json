@@ -1645,7 +1645,7 @@
     },
     {
       "path": "scripts/lib/coordinator-command.test.mjs",
-      "sha256": "c66d62425767ed28571b3b68b4fb6397983d43bbd682c3332e4efd820e3eecd8"
+      "sha256": "748b494ac309d18de544e5a2e797cd393f02b97884daf921993573852f3244e2"
     },
     {
       "path": "scripts/lib/coordinator-delivery.test.mjs",
@@ -1653,7 +1653,7 @@
     },
     {
       "path": "scripts/lib/coordinator-fixtures.mjs",
-      "sha256": "0d1637abe176f3c6a77f3c112a9fdfa7386040f55df96cbf199ed40a814ae7bc"
+      "sha256": "862bc1e9b919d5377c3664d96411d7b48cbf040e88dcc95af275fdaa3ebea4bf"
     },
     {
       "path": "scripts/lib/coordinator-forward.test.mjs",
@@ -1661,15 +1661,15 @@
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "01ab690cf4648ba599cfb5ab584629f9bd756218ffa9c355da719547c1a61546"
+      "sha256": "0f51ecb5727a51fae8ac6bdb2a6f58ff77507adbe04a6ff8bedeebb06abd14f0"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
-      "sha256": "2ef47aa597d2306ae98bf0b29615ba728a114bf712b0a2ffa22b0103d45d9599"
+      "sha256": "c84c2a2be51d6fcee7c632e3b3be36b6d55a028a14f76b0e98b488714cc99fb6"
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "07643098b615b845a17c4f9978f23783bd60671a6b7f454c41c192cfc58e5a9f"
+      "sha256": "a2be9f9e625c4bc7e1ad2a13ae512c97d23050bb6586f85ae0aa55dfa495d120"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
@@ -1705,11 +1705,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "b9656f4dff6b5cac3adeb009022d6921b44856ecf85685c63ced1065e1b75a55"
+      "sha256": "d73340fd81d0258b6fcd57fd4e16a68f186f27a56eea7af0500e275aa0388026"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "b6cb9a1b3759a3b44f2bb7d454d50ec0901c6b552b4b75b58d4edb71629dc47f"
+      "sha256": "9ede69ba9faaeb68eabca1d1562db070ab5a9150de2629a1942c09b67d39e51c"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
