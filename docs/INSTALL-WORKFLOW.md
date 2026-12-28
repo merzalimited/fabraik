@@ -478,13 +478,14 @@ A ready result does not prove:
 - that Claude Code is signed in, or that the worker can run Codex jobs;
 - what each machine's fetched `origin/main` settings say;
 - that `gh`, `node` or `claude` wrote no cache of its own;
-- that a fact still holds after it was read, so check again before you start a job there.
+- that a fact still holds after it was read, so every start proves the worker again.
 
 ### Place projects on worker machines
 
 You can tell the home which machine each coordinated project belongs to, and how many jobs each machine may run at
-once. Starting a job on a worker is not available. Until remote launch exists, a project placed on a worker does not
-start or resume anywhere: the command on this machine holds or refuses it. To run it here again, place it on `local`.
+once. The home starts a placed project's jobs on its worker. They run Claude Code only, the worker runs macOS or Linux,
+and the coordinating machine cannot be Windows. Automatic rounds start none of them, and no job there is resumed for
+you.
 
 The settings live in `~/.config/fabraik/lead.json` on the coordinating machine, or under `$XDG_CONFIG_HOME` where you
 set it. Edit the file yourself or ask an agent to. This example gives this machine five places, gives a worker two and
@@ -493,7 +494,7 @@ places one project there:
 ```json title="lead.json"
 {
   "cap": 5,
-  "workers": { "worker": { "cap": 2 } },
+  "workers": { "worker": { "cap": 2, "home": "/Users/me/home" } },
   "placement": { "my-project": "worker" }
 }
 ```
@@ -503,6 +504,7 @@ places one project there:
 | `cap` | This machine's running places: a whole number from 1, or `"off"` to stop counting | 5 |
 | `workers` | One entry for each worker, under the name `hc machine ls` shows. A name starts with a letter or digit, holds only letters, digits, `.`, `_` and `-`, has at most 64 characters and is not `local` | No workers |
 | `workers.<name>.cap` | That worker's running places, under the same rule as `cap` | 5 |
+| `workers.<name>.home` | The home's folder on that worker: a normalized absolute path below `/` with no trailing slash | Nothing starts there |
 | `placement` | A project's name from the home's project list, then a name from `workers`, or `local` for this machine | Every project runs here |
 
 Without `workers`, every project runs here and no command checks another machine. The home's own cards always run here.
@@ -519,6 +521,8 @@ complete, readable job list. The command prints why, and holds these:
 - every update of the home.
 
 It holds nothing else: work on projects placed elsewhere goes on, and it pauses no fresh start during a workflow change.
+While `workers` names any machine, a listed project's card also does not start here where Herdr shows a job record for it
+on a worker, or cannot give the complete list.
 
 **Running places.** Each machine counts only its own jobs. On a worker, a running job takes a place whichever project
 it belongs to. A finished, stopped or blocked job takes none. A Codex job there that is waiting on a question still
@@ -533,13 +537,42 @@ Before you change `placement` or `workers`, follow this order, so that no job dr
 1. Keep a project's placement until its jobs on that worker are gone. The project's own update only holds on an unknown
    worker while the project is placed there.
 2. Remove a worker from `workers` last. The home no longer reads a worker you have removed, so its jobs hold nothing.
+   So let a worker's jobs finish and remove their records before you move a project off it or remove it.
 
-Two limits apply:
+Three limits apply:
 
 - **One home for each account.** Every coordinator on your account reads this file, so use `workers` and `placement`
   with one home only.
 - **One coordinating machine.** The places are counted on this machine. Nothing stops a coordinator on a second machine
   from using the same worker, and the two do not wait for each other.
+- **A connection that drops for a moment.** If a worker's connection drops and returns within about 2 seconds while a
+  start reads the job list, that worker's jobs can be missing from the list without a sign. The start can then run the
+  same card a second time. This includes a finished job whose record still stands, even one from an earlier Herdr space
+  of the project. Herdr refuses only a second running job of the same name on the same worker.
+
+**Set up a worker once.** Clone the home and its projects there. Turn npm install scripts off for Claude Code: in
+`~/.claude/settings.json` on the worker, set `npm_config_ignore_scripts` to `"true"` under `env`. Trust the home folder,
+as [Trust a worker](INSTALL-RUNTIME-TRUST.md#trust-a-worker) says. Then run the full command under
+[Check a worker machine](#check-a-worker-machine). Each start prepares its own read-only copy of the reviewed home.
+Start jobs from one machine only.
+
+**What a start leaves.** A project's first job on a worker opens its space there with one spare shell. Each later job
+tab keeps one Help pane. A job's record stays until you remove it, which you do before its card starts again. Closing a
+job's tab ends whatever runs in it without asking.
+
+**An interrupted start.** Before each launch the start saves a journal in `~/.local/state/fabraik-lead/`, or under
+`XDG_STATE_HOME` where you set it, and removes it once the job is proven running or Herdr clearly refused. If the
+outcome stays unknown, the journal holds that card everywhere and `start` prints its path. Start the card again once the
+worker is connected. If it still refuses, look in tab `job <N>` on the worker, end anything running there, then delete
+that file. Nothing deletes it for you.
+
+**A card left claimed by a worker's job.** Only you free it. Look at the worker, end anything still running for the card
+and remove its old job record. Then clear the card's assignee and move the card to `Ready`. If a journal still stands,
+the next start refuses and prints its path: follow **An interrupted start**.
+
+**Update a worker.** A start refuses a worker whose home is at another version. Start no new jobs there, let its jobs
+finish and remove their records, update the coordinating home, then fast-forward `main` in the worker's home and project
+clones and run the full check again. You also remove old prepared copies yourself, only once no job uses them.
 
 ### Migrate an installed repository to zero-copy
 

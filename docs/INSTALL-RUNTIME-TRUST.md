@@ -105,6 +105,20 @@ changed or not on reviewed `main`, or when a file it shares with the root checko
 coordinator. A session you start by hand has no snapshot. Its reviewer files must match the root checkout's commit
 instead, so a merge to `main` that changes them can block its direct review.
 
+## Trust a worker
+
+Open Claude Code once in the home folder on the worker and accept its trust question. A job there loads the live
+configuration of that home, so keep the folder as clean and protected as the home on the coordinating machine.
+
+A start runs the Node.js, Git, `gh` and Claude Code installed on the worker as they are. Claude Code is whichever
+`claude` the worker's search path finds first, so check what `command -v claude` prints there.
+
+The first job started on a worker also gives that machine access to your Coordinator's terminal, which Herdr calls a
+`RunGrant`. Any program on the worker that can reach Herdr can send text to that terminal, read it, wait on it and post
+notes to it. The access belongs to the machine, not the job: it stays after the job ends, and an unknown launch may have
+given it too. It ends when that Coordinator's terminal is gone from Herdr. Place projects only on a machine you trust
+that far.
+
 ## Optional: approve the tester's breaks in auto mode
 
 You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's

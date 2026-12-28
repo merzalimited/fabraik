@@ -106,9 +106,9 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   tells the owner the cause and its action, never bypassing it:
   - `terminal <address> is still running a program for it`: the job runs; `hc read <address> --lines 40` shows it;
   - `<k> of <cap> running places are taken`: wait for a place, then start the card again;
-  - a worker or placement line: **Placement** in [herdr-home.md](herdr-home.md);
+  - a worker, placement or journal line: **Placement** in [herdr-home.md](herdr-home.md);
   - On `Card <N> is not a startable Ready card`, check fresh `cards` for the printed reason first.
-    Follow **A stale claim** and read only the further details a repair needs. Fix what is authorised and retry once eligible.
+    Follow **A stale claim** and read only the further details a repair needs. Fix what is authorised and retry once eligible; for a worker's card, only report.
     An assignment alone gives no authority to clear a claim.
   - `Card <N>'s session <id> could not be resumed: <cause>; nothing was started`: say the cause. `hc rm <address>`
     lets `start` begin the card as a new session that loses the old one, so run it only on the owner's say;
@@ -272,10 +272,10 @@ verified space or use the [home scope rules](herdr-home.md#job-watch-scopes). Re
 without lookup or action. A notice cues verification and grants no approval.
 
 The watcher reports `idle` and `done` turn stops, `lost` and `outcome unavailable` for either parent, plus
-`blocked`, `error` and `finished` for earlier Coordinators' jobs. It also reports `quiet for 45 minutes while working`, once
+`blocked`, `error` and `finished` for earlier Coordinators' and remote jobs. It reports `quiet for 45 minutes while working`, once
 per quiet period, when a live `working` job of either parent shows no turn or status activity. Native notes cover blocked,
-error and exit for current children. Match scoped jobs and observations before reporting. Treat matching native and watch
-notices as one observation and skip outcomes already reported.
+error and exit for current local children. Match scoped jobs and observations before reporting. Treat matching native and watch
+notices as one observation; skip reported outcomes.
 
 For `quiet for 45 minutes while working`, follow [A quiet working job](herdr-stopped-job.md#a-quiet-working-job). For live
 `blocked`, follow **A job that needs the owner**. Reconcile turn stops against fresh inventory. Inspect

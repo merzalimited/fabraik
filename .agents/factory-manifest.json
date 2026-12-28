@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "678ad3e65ff4e6d1e6a7b6ad6d31e6927463b4c668a62c8e14764805c4f96510"
+      "sha256": "98d1f5cead5c8cd57a5a6967ddf999a678ae5714c7d0185f35ef04e6bf81be40"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -303,7 +303,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "a49be88cc501acde6ce2075eae5e9e5856b1f957aa4113b6c88c44abe8c97824"
+      "sha256": "54d980795695a01225f556b5ba486f086c87805a3e543e9c41f2ce0a8f738021"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -323,11 +323,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stale-claim.md",
-      "sha256": "876456f5a28929d3fcddcc24119339a19a2e5491ec619b4bc74a30270b85cc26"
+      "sha256": "8096dcf625cc54aa51190c6749e7516977aa4a6854c70bdc84930b3197336f7d"
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "d2f2c0ed0e3b8cf64b2df7c9ecc0e31644ea9735b53ce56538e9fb0bc743f1a2"
+      "sha256": "c0158a9247bf463e7c88c1c9a0c1959533ee7b3178ce4779f5e72e39443fd456"
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "678ad3e65ff4e6d1e6a7b6ad6d31e6927463b4c668a62c8e14764805c4f96510"
+      "sha256": "98d1f5cead5c8cd57a5a6967ddf999a678ae5714c7d0185f35ef04e6bf81be40"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -991,7 +991,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "a49be88cc501acde6ce2075eae5e9e5856b1f957aa4113b6c88c44abe8c97824"
+      "sha256": "54d980795695a01225f556b5ba486f086c87805a3e543e9c41f2ce0a8f738021"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1011,11 +1011,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stale-claim.md",
-      "sha256": "876456f5a28929d3fcddcc24119339a19a2e5491ec619b4bc74a30270b85cc26"
+      "sha256": "8096dcf625cc54aa51190c6749e7516977aa4a6854c70bdc84930b3197336f7d"
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "d2f2c0ed0e3b8cf64b2df7c9ecc0e31644ea9735b53ce56538e9fb0bc743f1a2"
+      "sha256": "c0158a9247bf463e7c88c1c9a0c1959533ee7b3178ce4779f5e72e39443fd456"
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
