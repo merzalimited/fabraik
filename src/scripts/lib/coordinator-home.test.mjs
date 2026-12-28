@@ -19,7 +19,7 @@ import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, SESSION,
   deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_CAPABILITIES, CODEX_JOB_PROMPT, CODEX_PINNED_GUIDANCE, jobFixture, READY_BOARD, worktreeOf, addKept,
   launchesReplacement, resumeOptions, advanceMain, retainedArgv, workflowLabels, addRetained, trackerWrites, assertStartReadsOnly, codexExecutable,
   CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, commitCodexContracts, pinnedProject, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
-  enrolledHome, homeJobFixture, mergedPulls, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE } from './coordinator-fixtures.mjs';
+  enrolledHome, homeJobFixture, mergedPulls, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE, RESET_SECONDS } from './coordinator-fixtures.mjs';
 
 // A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
 // `origin` included, as the fake git of `job` does.
@@ -2174,6 +2174,19 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     });
   }
 
+  await t.test("outside the lock: GitHub refuses the card's comment read for quota", async () => {
+    let spent = false;
+    const gh = (args) => {
+      if (args.some((arg) => arg.startsWith('query=') && arg.includes('fragment CardDetails'))) {
+        spent = true;
+        throw new Error('API rate limit exceeded for user ID 12345');
+      }
+      return spent && args[1] === 'rate_limit' ? JSON.stringify({ resources: { graphql: { limit: 5000, remaining: 0, reset: RESET_SECONDS } } }) : undefined;
+    };
+    const said = `GitHub refused a coordinator tracker read for quota; repeat it after ${new Date(RESET_SECONDS * 1000).toISOString()}.`;
+    assert.deepEqual(await refuse({ said, gh }), { code: 6, lines: [said], secret: false, locks: 0, prepares: 0, changes: [], journal: undefined });
+  });
+
   const movedWorld = placedWorld(t);
   const MOVED = refusal('the placement of project enrolled changed while the start waited; start the card again.');
   const SECRET_REPLY = { code: 1, stdout: '', stderr: 'login failed for sk-SECRET' };
@@ -2233,6 +2246,18 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     });
   }
 
+  await t.test('under the lock: a tab opened in another space of the worker is refused', async () => {
+    const job = placedJob(shared, { others: [workerSpace('spclone', WORKER_CLONE)] });
+    const { herdrApp } = job;
+    job.herdrApp = async (args) => {
+      const reply = await herdrApp(args);
+      return args[1] === 'tab.new' ? { ...reply, stdout: JSON.stringify({ ...JSON.parse(reply.stdout), space: 'worker/spother' }) } : reply;
+    };
+    const { code, lines, events } = await startPlaced(shared, job);
+    assert.deepEqual({ code, lines: comparable(lines, NOT_READY), opened: events.filter(({ tool, args }) => tool === 'herdr-app' && args[1] === 'tab.new').length, launches: job.runs().length, journal: readJournal(shared) },
+      { code: 1, lines: [NOT_READY], opened: 1, launches: 0, journal: undefined });
+  });
+
   const started = "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.";
   await t.test('the journal: whole, private and holding the launch when the job is launched', async () => {
     const { lines, atRun } = await startPlaced(shared, placedJob(shared));
@@ -2285,6 +2310,19 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
         { code: 1, lines: [refusal(`Herdr refused the launch on worker worker (${kind}); nothing was started.`)], launches: 1, kept: false, left: false });
     });
   }
+  await t.test('the outcome: an incomplete first list after a refusal does not end the wait', async () => {
+    const job = placedJob(shared);
+    job.remoteRun = { starts: false, reply: () => refused('name_taken') };
+    let listed = 0;
+    const { code, lines } = await startPlaced(shared, job, { makeHc: () => async (args) => {
+      const reply = await job.hc(args);
+      if (!job.runs().length || args[0] !== 'ls' || !args.includes('fabraik.repository=R_enrolled')) return reply;
+      listed += 1;
+      return listed === 1 ? { ...reply, stdout: JSON.stringify({ ...JSON.parse(reply.stdout), hidden_finished: 1 }) } : reply;
+    } });
+    assert.deepEqual({ code, lines, listed, launches: job.runs().length, left: readJournal(shared) !== undefined },
+      { code: 1, lines: [refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.')], listed: 2, launches: 1, left: false });
+  });
   /** @type {Record<string, { found?: string, outcome: (job: HomeJob) => HomeJob['remoteRun'] }>} */
   const kept = {
     'name_taken with a record of the card': { found: 'worker/t9, which does not match this launch', outcome: (job) => ({ starts: false, reply: () => {
@@ -2318,18 +2356,19 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   });
 
   // One start whose confirming lists of the card are empty and take 1,900 ms each, or end at a shorter limit, the last answered by `last`;
-  // and the calls it made from the launch on.
-  const slowConfirmation = async (starts, last) => {
+  // and the calls it made from the launch on. `lastTakes` and `getTakes` give the time the last list and each read of the job take.
+  const slowConfirmation = async (starts, last, { lastTakes = (ms) => ms, getTakes = (_ms) => 0 } = {}) => {
     const job = placedJob(shared);
     job.remoteRun = { starts, reply: (reply) => reply };
     const { code, lines, events } = await startPlaced(shared, job, { makeHc: (ms, clock) => async (args) => {
       const reply = await job.hc(args);
+      if (job.runs().length && args[0] === 'get') clock.now += getTakes(ms);
       if (!job.runs().length || !args.includes('fabraik.repository=R_enrolled') || args[0] !== 'ls') return reply;
       if (ms >= 1_900) {
         clock.now += 1_900;
         return { ...reply, stdout: JSON.stringify({ ...JSON.parse(reply.stdout), terminals: [] }) };
       }
-      clock.now += ms;
+      clock.now += lastTakes(ms);
       return last(reply, args, ms);
     } });
     const launch = events.findIndex(({ tool, args }) => tool === 'hc' && args[0] === 'run');
@@ -2343,6 +2382,9 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   });
   await t.test('the deadline: a matching record that arrives at exactly 15 seconds does not count', async () => {
     assert.deepEqual(await slowConfirmation(true, (reply) => reply), deadline);
+  });
+  await t.test('the deadline: a proof received at exactly 15 seconds does not count', async () => {
+    assert.deepEqual(await slowConfirmation(true, (reply) => reply, { lastTakes: () => 0, getTakes: (ms) => ms }), { ...deadline, after: [...deadline.after, 'hc get600'] });
   });
 });
 
@@ -2418,6 +2460,7 @@ test('ANTI-REGRESSION: 577 coordinator home: a standing journal adopts one prove
     'another session in its words': { found: UNMATCHED, job: { program: argv.map((word) => (word === SESSION ? KEPT_SESSION : word)) } },
     'another run start in its labels': { found: UNMATCHED, job: { given: { ...labels, 'fabraik.runstart': KEPT_RUN } } },
     'live in the list and finished by its record': { found: FINISHED, arrange: finish },
+    'live in the list and neither live nor finished by its record': { found: UNMATCHED, arrange: (job) => { record(job).state = 'lost'; } },
     'a record read that times out': { found: 'no answer in time', stalls: true },
     'an unreadable journal': { found: '', text: '{', reads: false,
       said: `Card 5 not started: an earlier launch is unresolved: its journal cannot be read. Nothing was started. The journal is ${launchJournal(world)}.` },
