@@ -4463,6 +4463,31 @@ async function pendingRootDrain({ root, git, ownerGit = git, gh, deliveryState, 
   }
 }
 
+// A fresh start waits out the drain its root's follow-main owes, and a project's also the home's. It resolves to the line
+// that pauses the start, or undefined where nothing does.
+/** @param {{ card: number, root: string, coordinatorRoot: string, git: (args: string[]) => string, homeGit: (args: string[]) => string, entry?: DependentProject, verified?: VerifiedDeliveryRepository, workers: ReadonlyMap<string, unknown>, workerReads: WorkerReads, rawGh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+async function freshStartPause({ card, root, coordinatorRoot, git, homeGit, entry, verified, workers, workerReads, rawGh, deliveryState, hc, herdrApp, platform, proveCodexProcess }) {
+  // One observation serves every scope. An unknown worker pauses no start, since follow-main still holds the update.
+  /** @type {ReturnType<typeof workerJobs> | undefined} */
+  let observation;
+  /** @type {WorkerRecord | undefined} */
+  const workerRecord = workers.size === 0 ? undefined
+    : async (projects) => firstWorkerJob(await (observation ??= workerJobs([...workers.keys()], workerReads)), projects);
+  // The project's lane read reuses the caller's verified identity rather than reading and looking up the origin again.
+  const scopes = [{ root, git, ownerGit: coordinatorRoot === root ? git : homeGit, whose: '', verified,
+    project: entry && { name: entry.name, repositoryId: entry.repositoryId } }];
+  if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, ownerGit: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined, project: undefined });
+  for (const scope of scopes) {
+    const pending = await pendingRootDrain({ ...scope, gh: rawGh, deliveryState, hc, herdrApp, platform, workerRecord, proveCodexProcess });
+    if (pending) {
+      return pending.code === 7
+        ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
+        : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`;
+    }
+  }
+  return undefined;
+}
+
 // The caller has preflighted root ownership, operations, collisions, delivery artifacts and activation at these refs.
 // A home updating the project at `root` passes its own root as `coordinatorRoot`, whose space holds the sole Coordinator.
 // `gh` and `deliveryState` locate the repository's delivery lane, read only when a shared contract changes, on `platform`,
@@ -5127,26 +5152,13 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
       }
       // A home's Codex job must be bound to this project and its verified repository.
       const homeProof = entry ? { projectRoot: root, repositoryId: /** @type {{ id: string }} */ (verified).id } : {};
-      // A fresh start waits out the drain its root's follow-main owes, and a project's also the home's; a recorded job resumes.
+      // A fresh start waits out an owed workflow drain; a recorded job resumes.
       if (!stopped && records.length === 0) {
-        // One observation serves every scope. An unknown worker pauses no start, since follow-main still holds the update.
-        /** @type {ReturnType<typeof workerJobs> | undefined} */
-        let observation;
-        /** @type {WorkerRecord | undefined} */
-        const workerRecord = workers.size === 0 ? undefined
-          : async (projects) => firstWorkerJob(await (observation ??= workerJobs([...workers.keys()], workerReads)), projects);
-        // The project's lane read reuses the identity verified above rather than reading and looking up the origin again.
-        const scopes = [{ root, git, ownerGit: coordinatorRoot === root ? git : homeGit, whose: '', verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug },
-          project: entry && verified && { name: entry.name, repositoryId: verified.id } }];
-        if (coordinatorRoot !== root) scopes.push({ root: coordinatorRoot, git: homeGit, ownerGit: homeGit, whose: ` in the home ${coordinatorRoot}`, verified: undefined, project: undefined });
-        for (const scope of scopes) {
-          const pending = await pendingRootDrain({ ...scope, gh: tracker.rawGh, deliveryState, hc, herdrApp, platform, workerRecord, proveCodexProcess });
-          if (pending) {
-            print(pending.code === 7
-              ? `Card ${card} not started: fresh starts pause while a workflow contract change drains${scope.whose}; ${pending.reason}`
-              : `Card ${card} not started: the workflow drain${scope.whose} could not be read: ${pending.reason}`);
-            return 1;
-          }
+        const pause = await freshStartPause({ card, root, coordinatorRoot, git, homeGit, entry, verified: verified && { id: verified.id, repo: verified.nameWithOwner, slug },
+          workers, workerReads, rawGh: tracker.rawGh, deliveryState, hc, herdrApp, platform, proveCodexProcess });
+        if (pause) {
+          print(pause);
+          return 1;
         }
         // The effective origin can still change after this check, so the bound publication hook and delivery verify the repository binding again before acting.
         if (verified) {
