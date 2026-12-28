@@ -1599,6 +1599,8 @@ export const menuItem = (queue, id) => queue.items.find((item) => item.category 
 
 export function codexAnswerCommand(t, home) {
   const env = { ...process.env };
+  // An empty config folder, since `menus` reads the lead file there and this computer's own may name workers.
+  env.XDG_CONFIG_HOME = temporaryFolder(t, 'herdr-queue-config-');
   const commandCanReadTerminal = process.platform !== 'win32';
   const terminalFile = join(home, 'terminal.json');
   const showTerminal = (record) => writeFileSync(terminalFile, JSON.stringify(record));

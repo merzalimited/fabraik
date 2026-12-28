@@ -4,7 +4,9 @@
 // the owner has handled collapse into one Handled today line below Running, which counts them and opens to their rows; a
 // row whose press was refused stays drawn while the line is closed. The inbox
 // reads `queue.mjs menus` with Herdr's terminal list at start-up, when ask files change and when a session enters or leaves
-// an answerable state, never on a timer; it reads the tracker (`queue.mjs refresh`) once for each answerable deliver or marker question
+// an answerable state; where the lead file names worker machines it also reads their jobs' asks (`queue.mjs remote-menus`), as the
+// Inbox opens, when a session, a machine or that list changes, at a press of Refresh, after an answer sent to one and when `queue.mjs remote-wait`,
+// which waits for a worker's asks to change, names it; it reads the tracker (`queue.mjs refresh`) once for each answerable deliver or marker question
 // that arrives or waits as it opens, and at a press of its Refresh control or a card's Retry. Such a card says it is reading
 // until that read ends, then draws the saved queue's decision card, or names why it cannot beside Retry and the control
 // that opens Decisions to read it. A deliver menu offers its yes only where the card drawn is of the version its job asked
@@ -13,9 +15,10 @@
 // seconds ago, and at each press of its Refresh control (and where a sheet opens or an answer lands), one more queued
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
 // clock times, which stay true with no timer. The inbox, the Floor and the Board each redraw on a minute timer while the
-// window shows, for how long each job has run, which reads nothing; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
+// window shows, for how long each job has run, which reads nothing. While a worker or the list of workers is not read, or after a failed wait, the inbox tries again
+// after a minute, and with no worker it has no such timer; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
-// item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
+// item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, or `queue.mjs remote-answer` for a worker's, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
 // a view draws is a button that opens its merge's sheet, which shows at once the report `queue.mjs report`
 // kept in `fabraik-queue/reports/`, in the file its sha and a digest of its repository name, else runs `queue.mjs report` with `<repository>@<sha>`, or joins that run
 // where one is already going; the Board also reads its merges' reports that way in the background after each queue
@@ -70,8 +73,11 @@ import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, Select, Popup, 
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings, window as appWindow } from "herdr";
 
-// Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once.
+// Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once, and ends a `remote-wait` itself
+// after 540 s.
 const EXEC_OPTIONS = { timeout: 600000 };
+// How long the inbox leaves a worker it could not read whole, an unread list of workers or a failed wait before it tries again.
+const REMOTE_RETRY_MS = 60000;
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, leaving bands above and
 // below a wide screenshot; a width in pixels gives it the height its proportions give. A taller one in the Inbox, the side
 // sheet or a merge report is held to this.
@@ -493,8 +499,8 @@ function suggestedChoices(item) {
   const excerpt = scopeExcerpt(item.scope);
   return { excerpt, accept: excerpt.lines.length > 0 };
 }
-// The key a mark and a draft are kept by: the item as drawn, at the version the owner saw. A waiting menu's version is the
-// record its job asked about, not text, so its ask id stands for it.
+// The key a mark and a draft are kept by: the item as drawn, at the version the owner saw. A local waiting menu's version is
+// the record its job asked about, not text, so its ask id stands for it; a worker's is text naming its exact ask.
 const textVersion = (item) => (isText(item.version) ? item.version : undefined);
 const versioned = (item) => `${item.key}@${textVersion(item) ?? item.askId}`;
 const sameKeys = (a, b) => a.size === b.size && [...a].every((key) => b.has(key));
@@ -666,7 +672,8 @@ function menuReadKey({ blocked, running }, reports) {
 
 // What a run of `queue.mjs menus` printed, as `{ menus }`, the `{ items, problems, stopped }` it read, each item a waiting menu
 // with the fields the inbox finds it by and `stopped` the `{ items, problems }` of the stopped jobs, each item with the fields
-// its card draws, or `{ failure }`, why the panel cannot read it.
+// its card draws, with `workers`, the names of the worker machines, absent for none and null where their list was not read; or
+// `{ failure }`, why the panel cannot read it.
 // A menu item's `approvals`, when it has one, maps each approving label to the queue's refusal or null.
 const isApprovals = (approvals) => approvals === undefined
   || (typeof approvals === "object" && approvals !== null && !Array.isArray(approvals) && Object.values(approvals).every((verdict) => verdict === null || typeof verdict === "string"));
@@ -676,6 +683,7 @@ const isMenuItem = (item) => typeof item === "object" && item !== null && item.c
 const isStoppedItem = (item) => typeof item === "object" && item !== null
   && ["key", "terminal", "card", "summary"].every((field) => isText(item[field])) && STOPPED_KINDS.includes(item.kind)
   && (item.project === null || isText(item.project));
+const isTextList = (value) => Array.isArray(value) && value.every(isText);
 function readMenusOutput(stdout) {
   let read;
   try {
@@ -686,7 +694,61 @@ function readMenusOutput(stdout) {
   return Array.isArray(read?.items) && read.items.every(isMenuItem) && Array.isArray(read.problems) && read.problems.every(isText)
     && Array.isArray(read.stopped?.items) && read.stopped.items.every(isStoppedItem)
     && Array.isArray(read.stopped.problems) && read.stopped.problems.every(isText)
+    && (read.workers === undefined || read.workers === null || isTextList(read.workers))
     ? { menus: read } : { failure: "the queue printed no list of waiting menus" };
+}
+
+// The list a worker command printed under `field`, each entry passing `valid`, or null where the run failed or printed no such list.
+function remoteList({ failure, stdout }, field, valid) {
+  if (failure !== null) return null;
+  try {
+    const list = JSON.parse(stdout)?.[field];
+    return Array.isArray(list) && list.every(valid) ? list : null;
+  } catch {
+    return null;
+  }
+}
+const isRemoteItem = (item) => isRecord(item) && ["terminal", "askId", "card", "digest", "generation"].every((field) => isText(item[field]))
+  && Number.isFinite(item.askedAt);
+const isRemoteRead = (read) => isRecord(read) && isText(read.name) && Array.isArray(read.items) && read.items.every(isRemoteItem)
+  && (read.unread === "all" || isTextList(read.unread)) && (read.reached === false || (read.reached === true && Number.isInteger(read.version)));
+// Whether a worker's read missed nothing.
+const isWholeRead = (read) => read !== undefined && read.reached && read.unread.length === 0;
+
+// An ask `item` of the worker `machine` as a waiting menu, with the exact ask its answer goes to. A last known one takes no
+// answer, and one not delivered is not said to be, since that line asks for the answer again.
+function remoteMenu(machine, machineId, item) {
+  const terminal = `${machine}/${item.terminal}`;
+  const undelivered = item.delivery === "undelivered";
+  return { ...item, category: "menu", terminal, key: `menu:${terminal}/${item.askId}`, version: `${item.askId}:${item.digest}:${item.generation}`, machine, machineId,
+    ...(undelivered && { cause: `the job on ${machine} did not confirm that it took it` }),
+    ...(item.lastKnown && { answerable: false, delivery: undelivered ? undefined : item.delivery }) };
+}
+
+// Why a worker did not take an answer, by the word `remote-answer` printed.
+const REMOTE_REFUSALS = new Map([
+  ["changed", () => "this is no longer the question that waits"],
+  ["answered", () => "an answer is already saved"],
+  ["elsewhere", (machine) => `answer this in its tab on ${machine}`],
+  ["invalid", () => "this answer does not fit the question, or looks like it holds a credential"],
+  ["caller", () => "this command refused the calling session or answer source"],
+  ["machine", (machine) => `${machine} is not connected as the computer shown`],
+]);
+// The word a `remote-answer` run printed: `saved`, one of the refusals, or `unconfirmed` for any other end.
+function remoteWord({ failure, stdout }) {
+  if (failure !== null) return "unconfirmed";
+  try {
+    const word = JSON.parse(stdout)?.result;
+    return word === "saved" || REMOTE_REFUSALS.has(word) ? word : "unconfirmed";
+  } catch {
+    return "unconfirmed";
+  }
+}
+// The line for an answer to a worker's ask that ended with `word`, which quotes nothing the worker sent.
+function remoteResultLine({ card, machine }, word) {
+  const refusal = REMOTE_REFUSALS.get(word)?.(machine);
+  return `Card ${card} on ${machine}: ${refusal === undefined
+    ? `Not confirmed: ${machine} did not reply. If the question still waits here, answer again; it cannot be applied twice.` : `Not sent: ${refusal}.`}`;
 }
 
 // When a read or fetch was made, as a clock time that needs no timer to stay true: "Read at 14:02", and with the date,
@@ -937,7 +999,11 @@ function storeRead({ key }) {
 // The chip naming the computer that holds a parked card.
 const parkedChip = (t, machine) => roleChip(t, t.idle, div().min_w(0).truncate().child(`Parked on ${machine}`), false, true).max_w_full();
 
-// The same chip in the side sheet's head, which cuts nothing: it grows in height as a long name wraps.
+// The chip naming the worker machine whose session a Needs you card is for.
+const machineChip = (t, machine) => roleChip(t, t.idle, div().min_w(0).truncate().child(machine)).max_w_full()
+  .tooltip(machine).accessibility_label(`On ${machine}`);
+
+// The parked chip in the side sheet's head, which cuts nothing: it grows in height as a long name wraps.
 const parkedHeadChip = (t, machine) => inRole(t, t.idle, div().min_w(0).max_w_full().min_h(20).px(7).flex().items_center().rounded(5)
   .text_size(11.5).font_semibold()).child(div().min_w(0).child(`Parked on ${machine}`));
 
@@ -2299,7 +2365,7 @@ export default class Queue extends View {
     // The inbox's waiting menus: what the latest `queue.mjs menus` read printed (null before one lands or where it failed),
     // why the latest read or a watch failed, the eligible sessions the latest read was given (null before the first), whether
     // a read runs and whether a change during it asks for one more; and the watches it keeps, which `close` cancels.
-    /** @type {{ items: any[], problems: unknown[], stopped: { items: any[], problems: string[] } } | null} any because the items and problems are parsed collector JSON read field by field. */
+    /** @type {{ items: any[], problems: unknown[], stopped: { items: any[], problems: string[] }, workers?: string[] | null } | null} any because the items and problems are parsed collector JSON read field by field. */
     this.menus = null;
     /** @type {string | null} */
     this.menusFailure = null;
@@ -2312,6 +2378,30 @@ export default class Queue extends View {
     /** @type {Set<Handle>} */
     this.watches = new Set();
     this.closed = false;
+    // The inbox's worker machines: when the latest `menus` read began, the workers it last named and whether their list is
+    // unread; each worker's latest read by name, with when it began and its items as printed, a kept one marked `lastKnown`,
+    // and all those items as waiting menus; whether a read of them runs and the workers one more is to read after it, null for
+    // none and empty for all; whether a wait runs, whether the last one failed and whether the one delay before trying again is
+    // pending; what became of each answer not taken, by item key; and Herdr's machine list as last drawn.
+    /** @type {number} */
+    this.menusBegan = 0;
+    /** @type {string[]} */
+    this.workers = [];
+    this.workersUnread = false;
+    /** @type {Map<string, any>} any because each read is parsed `remote-menus` JSON, which `isRemoteRead` checks. */
+    this.remotes = new Map();
+    /** @type {any[]} any because each item is that JSON's, as `remoteMenu` gives it. */
+    this.remoteItems = [];
+    this.remoteReading = false;
+    /** @type {string[] | null} */
+    this.remoteAgain = null;
+    this.waiting = false;
+    this.waitFailed = false;
+    this.retrying = false;
+    /** @type {Map<string, { word: string, line: string }>} */
+    this.remoteResults = new Map();
+    /** @type {string | null} */
+    this.machinesKey = null;
     // The Settings view's own state: the latest `settings-read` (null before one lands), why the latest read failed, whether
     // one runs, the scope drawn (null for This machine, else a project's repository), the cap box with the cap last read or
     // saved, the cap save in flight, the value it last tried, the receipt of a saved cap, and why a save was refused or failed;
@@ -2385,12 +2475,16 @@ export default class Queue extends View {
       for (const askId of marked) this.askReads.set(askId, { read: Infinity, at: Infinity });
       this.menusFailure = read.failure ?? null;
       this.menus = read.menus ?? null;
-      this.syncItems(this.menus?.items ?? [], this.menus?.problems.length === 0, began);
+      this.menusBegan = began;
+      const workersMoved = this.syncWorkers();
+      this.syncAsks();
       this.menusReading = false;
       if (this.menusAgain) {
         this.menusAgain = false;
         this.readAsks(cx);
       }
+      if (workersMoved) this.readRemote(cx);
+      this.watchWorkers(cx);
       cx.notify();
       // The load is awaited only after the menus are published, so no ordinary question waits for it.
       if (marked.size === 0) return;
@@ -2400,6 +2494,116 @@ export default class Queue extends View {
       const unread = (this.menus?.items ?? []).filter((item) => marked.has(item.askId) && needsRead(item));
       if (unread.length > 0) this.readFor(cx, unread);
       cx.notify();
+    });
+  }
+
+  // Takes the list of workers from the latest `menus` read and says whether every worker is to be read again: the list
+  // changed or was unread before. While it is unread, each ask read before is last known.
+  syncWorkers() {
+    const wasUnread = this.workersUnread;
+    this.workersUnread = this.menus === null ? wasUnread || this.workers.length > 0 : this.menus.workers === null;
+    if (this.workersUnread) {
+      for (const read of this.remotes.values()) read.items = read.items.map((item) => ({ ...item, lastKnown: true }));
+      return false;
+    }
+    const before = this.workers;
+    this.workers = this.menus?.workers ?? [];
+    for (const name of this.remotes.keys()) if (!this.workers.includes(name)) this.remotes.delete(name);
+    return wasUnread || JSON.stringify(before) !== JSON.stringify(this.workers);
+  }
+
+  // The workers whose latest read is missing or not whole.
+  unreadWorkers() {
+    return this.workers.filter((name) => !isWholeRead(this.remotes.get(name)));
+  }
+
+  // Brings the drafts and marks in step with the local and the workers' asks, after a read of either.
+  syncAsks() {
+    const reads = [...this.remotes];
+    this.remoteItems = reads.flatMap(([machine, { id, items }]) => items.map((item) => remoteMenu(machine, id, item)));
+    this.syncItems([...(this.menus?.items ?? []), ...this.remoteItems],
+      this.menus?.problems.length === 0 && !this.workersUnread && this.unreadWorkers().length === 0,
+      Math.min(this.menusBegan, ...reads.map(([, { began }]) => began)));
+  }
+
+  // Reads the asks of the workers `names`, or of every worker where it is empty. A request during a read runs after it. With
+  // the list of workers unread it reads none, since the read that finds the list again reads them all.
+  readRemote(cx, names = []) {
+    if (this.closed || this.workersUnread || this.workers.length === 0) return;
+    if (this.remoteReading) {
+      this.remoteAgain = names.length === 0 || this.remoteAgain?.length === 0 ? [] : [...new Set([...(this.remoteAgain ?? []), ...names])];
+      return;
+    }
+    this.remoteReading = true;
+    const asked = names.length === 0 ? this.workers : names;
+    const began = Date.now();
+    cx.spawn(async (cx) => {
+      const reads = remoteList(await this.run("remote-menus", ...names), "machines", isRemoteRead) ?? [];
+      if (this.closed) return;
+      for (const name of asked.filter((each) => this.workers.includes(each))) {
+        this.landRemote(name, reads.find((read) => read.name === name) ?? { id: null, version: null, reached: true, unread: "all", items: [] }, began);
+      }
+      this.remoteReading = false;
+      this.syncAsks();
+      const again = this.remoteAgain;
+      this.remoteAgain = null;
+      if (again !== null) this.readRemote(cx, again);
+      this.watchWorkers(cx);
+      cx.notify();
+    });
+  }
+
+  // Keeps the `read` of the worker `name`, and as last known each ask it did not deliver from a terminal it could not read. An
+  // ask it shows as taken settles an answer that was not confirmed; one it shows as not delivered is no longer sent.
+  landRemote(name, read, began) {
+    const delivered = new Set(read.items.map((item) => item.askId));
+    const kept = (this.remotes.get(name)?.items ?? [])
+      .filter((item) => !delivered.has(item.askId) && (read.unread === "all" || read.unread.includes(item.terminal)))
+      .map((item) => ({ ...item, lastKnown: true }));
+    for (const item of read.items) {
+      const { key } = remoteMenu(name, read.id, item);
+      if (item.delivery === "undelivered") this.sent.delete(item.askId);
+      else if (item.delivery !== undefined && this.remoteResults.get(key)?.word === "unconfirmed") this.remoteResults.delete(key);
+    }
+    this.remotes.set(name, { ...read, began, items: [...read.items.map((item) => ({ ...item, lastKnown: this.workersUnread })), ...kept] });
+  }
+
+  // Once no read of the workers runs, starts what they still need: the one wait for a change, unless the last one failed, and,
+  // while a worker or their list is unread or after a failed wait, the one delay before trying again. With no worker, neither.
+  watchWorkers(cx) {
+    if (this.closed || this.remoteReading || (this.workersUnread && this.menusReading)) return;
+    if (this.workersUnread || this.waitFailed || this.unreadWorkers().length > 0) this.retryLater(cx);
+    if (!this.waiting && !this.waitFailed && !this.workersUnread && this.workers.length > 0) this.waitForWorkers(cx);
+  }
+
+  // Waits until a worker's asks may have changed from the versions last read whole, then reads the workers it names. One that
+  // fails, or names only machines the panel does not know, starts again after the delay, so none that ends at once repeats.
+  waitForWorkers(cx) {
+    this.waiting = true;
+    const seen = Object.fromEntries([...this.remotes].filter(([, read]) => isWholeRead(read)).map(([name, { version }]) => [name, version]));
+    cx.spawn(async (cx) => {
+      const changed = remoteList(await this.run("remote-wait", JSON.stringify(seen)), "changed", isText);
+      this.waiting = false;
+      if (this.closed) return;
+      const known = (changed ?? []).filter((name) => this.workers.includes(name));
+      this.waitFailed = changed === null || (changed.length > 0 && known.length === 0);
+      if (known.length > 0) this.readRemote(cx, known);
+      this.watchWorkers(cx);
+    });
+  }
+
+  // Tries again after the delay: the list of workers where it is unread, else the workers not read whole; then the wait.
+  retryLater(cx) {
+    if (this.retrying) return;
+    this.retrying = true;
+    cx.timer.after(REMOTE_RETRY_MS, (cx) => {
+      this.retrying = false;
+      if (this.closed) return;
+      this.waitFailed = false;
+      const unread = this.unreadWorkers();
+      if (this.workersUnread) this.readAsks(cx);
+      else if (unread.length > 0) this.readRemote(cx, unread);
+      this.watchWorkers(cx);
     });
   }
 
@@ -2591,7 +2795,7 @@ export default class Queue extends View {
     this.state = state;
   }
 
-  // The items the view answers changed: the inbox's waiting menus, or another view's cache items. A `clean` read, one with no
+  // The items the view answers changed: the inbox's waiting menus, local and on workers, or another view's cache items. A `clean` read, one with no
   // problem, that began after an item was handled and no longer holds it at that version confirms it: its receipt stays for
   // the day, and the same version coming back waits again. The inbox reads menus alone, so it confirms no other kind.
   syncItems(items, clean, began) {
@@ -3319,7 +3523,8 @@ export default class Queue extends View {
   // the command ends. A refusal leaves the item open with one line naming the button; a success leaves `receipt`
   // and starts no refresh, since the next read confirms it; a made retro proposal instead keeps its
   // item open, its control giving way to the line saying so, and starts the refresh that reads the card it became; a sent
-  // waiting menu answer reads the waiting menus again in the inbox and refreshes in a view; a written put-aside, accept or reject keeps
+  // waiting menu answer reads the waiting menus again in the inbox and refreshes in a view, and one to a worker reads the
+  // workers again however it ends, its refusal a line above the list and never on its card; the next menu answer takes such lines away; a written put-aside, accept or reject keeps
   // the record the queue printed, which its Undo hands back, and an undo that succeeds takes the receipt away. A command that
   // carried the owner's reply, typed or chosen, may repeat it as it fails, so its refusal is one of two fixed causes; one a
   // Coordinator was to take also leaves a delivery failure, until it is sent or dismissed. The panel hands queue.mjs the
@@ -3327,6 +3532,8 @@ export default class Queue extends View {
   press(item, label, args, receipt, cx) {
     if (this.running.has(item.key)) return;
     const [command, , action] = args;
+    const remote = command === "remote-answer";
+    if (remote || command === "answer-menu") this.remoteResults.clear();
     this.running.set(item.key, label);
     this.failures.delete(item.key);
     this.keepFocusInSheet(item);
@@ -3335,6 +3542,14 @@ export default class Queue extends View {
     cx.spawn(async (cx) => {
       const { code, failure, stdout } = await this.run(...args);
       this.running.delete(item.key);
+      if (remote) {
+        const word = remoteWord({ failure, stdout });
+        if (word === "saved") this.sent.add(item.askId);
+        else this.remoteResults.set(item.key, { word, line: remoteResultLine(item, word) });
+        this.readRemote(cx);
+        cx.notify();
+        return;
+      }
       const typed = command === "act" && action === "answer";
       const cause = failure !== null && (typed || command === "answer-menu") ? (code === null ? ANSWER_NOT_RUN : ANSWER_REFUSED) : failure;
       if (typed || (command === "answer-menu" && isCoordinatorMenu(item))) this.noteHandoff(item, cause);
@@ -3911,18 +4126,25 @@ export default class Queue extends View {
   // Sends one answer covering every question of the waiting menu `item` through `queue.mjs answer-menu`, which checks it and
   // writes it for the job's hook; nothing is typed into the job's terminal. A question whose last line begins `Approval covers `
   // sends that line as `--covers=<line>`, so the pick is bound to what was drawn; a pick accepting testing gaps also sends the
-  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists.
+  // whole drawn question as `--shown=<question>`, since its writer compares the lines it lists. A worker's goes through
+  // `queue.mjs remote-answer` with the exact ask drawn, and never holds an approval.
   sendMenu(item, entries, label, cx) {
     if (entries.some((entry) => Object.keys(entry).length === 0)) {
       this.failures.set(item.key, `${label} failed: choose or type an answer for every question`);
       cx.notify();
       return;
     }
+    const answer = JSON.stringify(menuAnswer(item, entries));
+    if (item.machine !== undefined) {
+      this.press(item, label, ["remote-answer", item.machine, item.machineId, item.terminal.slice(item.machine.length + 1), item.askId, item.digest, item.generation,
+        "--answer", answer], null, cx);
+      return;
+    }
     const form = menuForm(item);
     const last = form.length === 1 ? form[0].question.split("\n").at(-1) : "";
     const approval = last.startsWith("Approval covers ")
       ? [`--covers=${last}`, ...(entries[0].choices?.includes(ACCEPT_GAPS) ? [`--shown=${form[0].question}`] : [])] : [];
-    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", JSON.stringify(menuAnswer(item, entries)), ...approval], null, cx);
+    this.press(item, label, ["answer-menu", item.terminal, item.askId, "--answer", answer, ...approval], null, cx);
   }
 
   // Picks or drops `label` for question `q`: a single-select question keeps one pick and clears its typed text.
@@ -4220,8 +4442,11 @@ export default class Queue extends View {
   // so, with Dismiss; an undelivered answer on a question that still waits keeps the line above the same controls and no
   // Dismiss. In Decisions a marker question asked alone, its merge saved, has its merge's release footer instead, and one
   // asked with others adds Put aside. An approving choice the queue cannot record is drawn off, is never the solid or
-  // preferred one and promotes no other, and its cause is the first line.
+  // preferred one and promotes no other, and its cause is the first line. A worker's last known ask has one line alone.
   menuResponses(item, t, local, fromSheet) {
+    if (item.lastKnown) {
+      return { lines: [["last-known", mutedLine(t, `Last known question. It cannot be answered here until ${item.machine} is read again.`)]], buttons: [] };
+    }
     const session = menuSession(item);
     if (item.delivery === "undelivered") {
       const words = item.words === undefined ? "" : ` Your answer: ${item.words}.`;
@@ -6087,15 +6312,18 @@ export default class Queue extends View {
   // The one Refresh control of the view headers and the inbox: its icon, drawn in working's shade while a read runs and in
   // blocked's while the last read failed and none runs. It stays on but in Settings, where it is off while a read, a save or
   // a pull request runs, since Settings runs one read at a time and reads once a save ends. It is beneath the sheet, so
-  // inert, while one is open.
+  // inert, while one is open. In the inbox a press also reads every worker and takes away the lines of answers not taken.
   refreshControl(t) {
     const settings = this.view === "settings";
     const { icon, label } = this.refreshState(t);
     const off = settings && (this.settings.reading || this.writing());
     return ghostButton(t, VIEW_REFRESH_ID, svg(REFRESH).size(14).flex_none().when(icon !== null, (el) => el.text_color(icon)),
       this.sheetOpen ? null : (_event, cx) => {
-        if (!settings) this.refresh(cx);
-        else {
+        if (!settings) {
+          this.remoteResults.clear();
+          this.readRemote(cx);
+          this.refresh(cx);
+        } else {
           this.takeKeyboardInSettings();
           this.readSettings(cx, true);
         }
@@ -6818,9 +7046,9 @@ export default class Queue extends View {
       .accessibility_label(`Open ${agent.program.name} in ${agent.space_name}, ${agent.tab_name}`);
   }
 
-  // The latest waiting menu the session at `address` asked, if any.
+  // The latest waiting menu the session at `address`, here or on a worker, asked, if any.
   askOf(address) {
-    return (this.menus?.items ?? []).filter((item) => item.terminal === address)
+    return [...(this.menus?.items ?? []), ...this.remoteItems].filter((item) => item.terminal === address)
       .reduce((latest, item) => (latest === undefined || item.askedAt > latest.askedAt ? item : latest), undefined);
   }
 
@@ -6879,28 +7107,31 @@ export default class Queue extends View {
   // A Needs you card, also holding a working Codex or Antigravity session's unanswered question: the bar in its kind's role,
   // then its head row of pill, anchors and Open, its title, its meta line, which ends with the runtime's mark, or its name
   // where Herdr gives no icon, its pull request links and its body, over its footer band. A session
-  // with no ask is a compact card on the surface sending the owner to its tab.
+  // with no ask is a compact card on the surface sending the owner to its tab. A worker's card names its machine after the
+  // pill; its ask whose session Herdr does not list, so with no `agent`, has no Open and no meta line.
   needsCard(t, agent, ask) {
-    const source = ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`;
+    const machine = ask === undefined ? this.workers.find((name) => agent.address.startsWith(`${name}/`)) : ask.machine;
     const { kind, title, links, body, footer } = ask === undefined ? { kind: askKind(undefined), title: undefined, links: [], body: [], footer: [] } : this.askParts(t, ask);
     const { label, role, anchors } = kind;
-    const head = (lead, open) => h_flex().w_full().justify_between().items_start().gap(8)
-      .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true)).children(lead))
-      .child(open);
-    const meta = sourceLine(t, agent.program, source).flex_wrap().text_size(12);
+    const head = (lead, build) => h_flex().w_full().justify_between().items_start().gap(8)
+      .child(h_flex().min_w(0).flex_wrap().items_center().gap(8).child(roleChip(t, t[role], label, true))
+        .children(machine === undefined ? [] : [machineChip(t, machine)]).children(lead))
+      .children(agent === undefined ? [] : [this.goControl(t, agent, build)]);
+    const meta = agent === undefined ? []
+      : [sourceLine(t, agent.program, ask && isCoordinatorMenu(ask) ? menuRecipient(ask) : `${agent.space_name}, ${agent.tab_name}`).flex_wrap().text_size(12)];
     const card = (ground) => h_flex().w_full().items_stretch().rounded(10).bg(ground).border_1().border_color(t.border).overflow_hidden().text_size(12.5)
       .child(div().flex_none().w(3).bg(t[role]));
     if (ask === undefined) {
       return card(t.surface).child(v_flex().flex_1().min_w(0).px(12).py(10).gap(6)
-        .child(head([div().text_size(12.5).font_semibold().child("Answer in its tab")], this.goControl(t, agent, controlButton)))
-        .child(meta));
+        .child(head([div().text_size(12.5).font_semibold().child("Answer in its tab")], controlButton))
+        .children(meta));
     }
     const face = monoFace();
     return card(t.raised).child(v_flex().flex_1().min_w(0)
       .child(v_flex().w_full().px(12).py(10).gap(6)
-        .child(head(anchors.map((anchor, at) => div().font_family(face).text_size(11).text_color(at === anchors.length - 1 ? t.dim : t.muted).child(anchor)), this.goControl(t, agent)))
+        .child(head(anchors.map((anchor, at) => div().font_family(face).text_size(11).text_color(at === anchors.length - 1 ? t.dim : t.muted).child(anchor)), ghostButton))
         .when(typeof title === "string" && title !== "", (el) => el.child(div().text_size(14).font_semibold().line_height(1.32).child(title)))
-        .child(meta)
+        .children(meta)
         .when(links.length > 0, (el) => el.child(h_flex().w_full().flex_wrap().items_center().gap(6).children(links)))
         .children(body))
       .when(footer.length > 0, (el) => el.child(v_flex().w_full().px(12).py(10).gap(6).bg(t.popover).border_t(1).border_color(t.border)
@@ -7095,12 +7326,17 @@ export default class Queue extends View {
   // ask is handled and those running; Herdr's agent navigation follows the sessions without the retros. `waiting` counts the
   // first three, a session a stopped job also names once, and `unsure` says that a session, the stopped jobs, the saved queue
   // or a project in it was not read, so more may wait. The stopped jobs are unread while a read of the waiting menus is
-  // pending, too.
+  // pending, too; `remotesUnread` says so of the workers' asks. A worker's ask whose session Herdr does not list is an entry
+  // with no `agent`; `listed` holds the address of every session it does.
   inboxItems(cx) {
     const inbox = inboxAgents();
     const reports = menuTerminalReports();
     const local = Array.isArray(reports) ? reports : [];
-    if (this.menusReadKey !== null && menuReadKey(inbox, reports) !== this.menusReadKey) this.readAsks(cx, inbox, reports);
+    const sessionsMoved = this.menusReadKey !== null && menuReadKey(inbox, reports) !== this.menusReadKey;
+    if (sessionsMoved) this.readAsks(cx, inbox, reports);
+    const machinesKey = JSON.stringify(machines());
+    if (sessionsMoved || (this.machinesKey !== null && machinesKey !== this.machinesKey)) this.readRemote(cx);
+    this.machinesKey = machinesKey;
     const needs = [];
     const handled = [];
     const stopped = this.menus?.stopped.items ?? [];
@@ -7126,13 +7362,20 @@ export default class Queue extends View {
       } else if (ask?.answerable || ask?.delivery === "undelivered") needs.push({ agent, ask });
       else running.push(agent);
     }
+    const listed = new Set(agents().filter(isAgent).map((agent) => agent.address));
+    for (const address of new Set(this.remoteItems.map((item) => item.terminal))) {
+      if (listed.has(address)) continue;
+      const ask = this.askOf(address);
+      (this.answeredAsk(ask) ? handled : needs).push({ agent: undefined, ask });
+    }
     const retros = this.openRetros();
+    const remotesUnread = this.workersUnread || this.remoteReading || this.unreadWorkers().length > 0;
     const stoppedUnread = this.menusReading || this.menus === null || this.menus.stopped.problems.length > 0;
     const unreadProjects = this.state.kind === "read" && problemTexts(this.state.cache).length > 0;
     return {
-      needs, stopped, retros, handled, running, unreadable: inbox.unreadable, unreadProjects, stoppedUnread,
-      waiting: needs.filter(({ agent }) => !namedByStopped(agent)).length + stopped.length + retros.length,
-      unsure: inbox.unreadable > 0 || stoppedUnread || unreadProjects || this.state.kind !== "read",
+      needs, stopped, retros, handled, running, unreadable: inbox.unreadable, unreadProjects, stoppedUnread, remotesUnread, listed,
+      waiting: needs.filter(({ agent }) => agent === undefined || !namedByStopped(agent)).length + stopped.length + retros.length,
+      unsure: inbox.unreadable > 0 || stoppedUnread || remotesUnread || unreadProjects || this.state.kind !== "read",
     };
   }
 
@@ -7156,16 +7399,23 @@ export default class Queue extends View {
         .child(closeControl(t, "fabraik-queue-panel-close", "Close Side Panel", "Close (Esc)", () => this.hidePanel(), true)));
   }
 
-  // A session, the stopped jobs or a saved queue the panel has not read, a pending read of the waiting menus included, may
+  // The lines of a worker's answers not taken, then one for each worker not read whole, lead the list.
+  // A session, the stopped jobs, a worker or a saved queue the panel has not read, a pending read of the waiting menus or of a worker included, may
   // still need the owner, so the empty state is not drawn then, and it claims only the sessions while a project was not read.
-  inboxLines(t, { needs, stopped, retros, handled, running, unreadable, unreadProjects, stoppedUnread, waiting }) {
-    const listed = new Set(agents().filter(isAgent).map((agent) => agent.address));
-    setAgentOrder([...new Set([...needs.map(({ agent }) => agent.address),
+  inboxLines(t, { needs, stopped, retros, handled, running, unreadable, unreadProjects, stoppedUnread, remotesUnread, listed, waiting }) {
+    setAgentOrder([...new Set([...needs.flatMap(({ agent }) => (agent === undefined ? [] : [agent.address])),
       ...stopped.map((item) => item.terminal).filter((address) => listed.has(address)), ...running.map((agent) => agent.address)])]);
     const empty = unreadProjects ? `No session needs you. ${running.length} running. Some projects were not read.`
       : `Nobody needs you. ${running.length} running.`;
     const { jobs, cause } = this.runningJobs(running);
+    const unreadLine = (name) => {
+      const read = this.remotes.get(name);
+      if (read === undefined || isWholeRead(read)) return [];
+      return [problemLine(t, read.reached ? `Some questions on ${name} could not be read. Check its tabs.` : `${name} cannot be reached, so its questions were not read.`)];
+    };
     return [
+      ...[...this.remoteResults.values()].map(({ line }) => problemLine(t, line)),
+      ...this.workers.flatMap(unreadLine),
       ...(this.menusFailure ? [problemLine(t, `Waiting menus unread: ${this.menusFailure}`)] : []),
       ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
       ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
@@ -7175,7 +7425,7 @@ export default class Queue extends View {
       ...(Object.hasOwn(QUEUE_PENDING, this.state.kind) ? [mutedLine(t, QUEUE_PENDING[this.state.kind])] : []),
       ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
       ...(cause !== null && running.length > 0 ? [problemLine(t, `Job steps not read: ${cause}`)] : []),
-      ...(waiting === 0 && (unreadable > 0 || stoppedUnread || this.state.kind !== "read") ? [] : [v_flex().gap(12)
+      ...(waiting === 0 && (unreadable > 0 || stoppedUnread || remotesUnread || this.state.kind !== "read") ? [] : [v_flex().gap(12)
         .children(waiting === 0 ? [mutedLine(t, empty)]
           : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...stopped.map((item) => this.stoppedCard(t, item)),
             ...retros.map((item) => this.retroCard(t, item))])]),
