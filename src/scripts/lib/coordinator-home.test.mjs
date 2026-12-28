@@ -1327,13 +1327,34 @@ const placedLead = ({ cap = /** @type {number | 'off'} */ (5), workerHome = /** 
 // The line a sound preparation prints; `reply` replaces fields.
 const preparedLine = (card, commit, reply = {}) => JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card, ready: true, commit, homeMain: commit, cloneMain: 'c'.repeat(40), ...reply });
 
+// What `hc exec --json` prints for a command that ended with `code` and printed `stdout` and `stderr`.
+const execReply = ({ code = 0, stdout = '', stderr = '', timedOut = false } = {}) => JSON.stringify({ code, ms: 120, signal: null, stderr: Buffer.from(stderr).toString('base64'),
+  stdout: Buffer.from(stdout).toString('base64'), timed_out: timedOut, truncated: false });
+
+// The read of card `card`'s job list that the worker itself gives, and whether an event is one.
+const ownListRead = (card) => `exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik.role=job --label fabraik.repository=R_enrolled --label fabraik.card=${card}`;
+/** @param {PlacedEvent} event */
+const readsOwnList = ({ tool, args }) => tool === 'hc' && args.join(' ') === ownListRead(String(args.at(-1)).slice('fabraik.card='.length));
+// Its reply, listing the rows `terminals`, whose addresses are bare there, and hiding `hidden` finished ones; `fields` replaces what execReply is given.
+/** @param {object[]} terminals @param {{ hidden?: number } & Parameters<typeof execReply>[0]} [options] */
+const ownListReply = (terminals, { hidden = 0, ...fields } = {}) => ({ code: 0, stderr: '', stdout: execReply({ stdout: JSON.stringify({ hidden_finished: hidden, machines: [], terminals }), ...fields }) });
+
+// Makes deleting a file in `folder` fail until the test `t` ends. Root can delete it all the same.
+const ROOT_DELETES = process.getuid?.() === 0 && 'root deletes files in a folder without write permission';
+function refuseDeletion(t, folder) {
+  chmodSync(folder, 0o500);
+  t.after(() => { chmodSync(folder, 0o700); });
+}
+const journalLeft = (world) => `The journal ${launchJournal(world)} could not be deleted and still holds card 5: delete that file.`;
+
 // One start of card `card`, and what it did in order, `events`: each call by its tool with the limit it was given, the cap lock taken and freed,
 // each lead file read, folder flush and pause. `lead` gives the lead file, told whether the lock is held. `answers` replaces what a worker command
 // answers, `prepared` the lines preparation prints, `gh` a tracker reply and `makeHc` the bounded `hc`, given the clock its pauses advance.
+// The worker's own job list holds the fixture's records of that worker; `ownList` replaces that reply, told whether `hc run` was called.
 // `unbounded` holds the calls made through startJob's own runners, and `atRun` the journal file as `hc run` was called.
-/** @typedef {{ card?: number, lead?: (locked: boolean) => ReturnType<typeof placedLead>, atLock?: () => void, answers?: Record<string, { code?: number, stdout?: string, stderr?: string }>, prepared?: string[], gh?: (args: string[]) => string | undefined, makeHc?: (ms: number, clock: { now: number }, events: PlacedEvent[]) => Hc, options?: object }} PlacedOptions */
+/** @typedef {{ card?: number, lead?: (locked: boolean) => ReturnType<typeof placedLead>, atLock?: () => void, answers?: Record<string, { code?: number, stdout?: string, stderr?: string }>, prepared?: string[], gh?: (args: string[]) => string | undefined, makeHc?: (ms: number, clock: { now: number }, events: PlacedEvent[]) => Hc, ownList?: (reply: ReturnType<typeof ownListReply>, launched: boolean) => ReturnType<typeof ownListReply>, options?: object }} PlacedOptions */
 /** @param {PlacedWorld} world @param {HomeJob} job @param {PlacedOptions} [options] */
-async function startPlaced(world, job, { card = 5, lead = () => placedLead(), atLock, answers = {}, prepared = [preparedLine(card, world.commit)], gh = () => undefined, makeHc = () => job.hc, options = {} } = {}) {
+async function startPlaced(world, job, { card = 5, lead = () => placedLead(), atLock, answers = {}, prepared = [preparedLine(card, world.commit)], gh = () => undefined, makeHc = () => job.hc, ownList = (reply) => reply, options = {} } = {}) {
   /** @type {PlacedEvent[]} */
   const events = [];
   /** @type {string[][]} */
@@ -1358,8 +1379,12 @@ async function startPlaced(world, job, { card = 5, lead = () => placedLead(), at
       return async (args) => {
         const path = launchJournal(world, card);
         if (args[0] === 'run' && existsSync(path)) atRun = { mode: (statSync(path).mode & 0o7777).toString(8), text: readFileSync(path, 'utf8') };
-        events.push({ tool: 'hc', args, ms });
-        return command(args);
+        const event = { tool: 'hc', args, ms };
+        events.push(event);
+        if (!readsOwnList(event)) return command(args);
+        const { terminals } = JSON.parse((await job.hc(args.slice(args.indexOf('hc') + 1))).stdout);
+        const own = terminals.filter(({ address }) => address.startsWith('worker/')).map((row) => ({ ...row, address: row.address.slice('worker/'.length) }));
+        return ownList(ownListReply(own), job.runs().length > 0);
       };
     } },
     worker: {
@@ -1370,8 +1395,7 @@ async function startPlaced(world, job, { card = 5, lead = () => placedLead(), at
       exec: (args) => {
         events.push({ tool: 'exec', args });
         const words = args.slice(args.indexOf('--') + 1).join(' ');
-        const { code: status = 0, stdout = '', stderr = '' } = { ...WORKER_ANSWERS, ...answers }[words] ?? { code: 127 };
-        return { status: 0, stderr: '', stdout: JSON.stringify({ code: status, ms: 120, signal: null, stderr: Buffer.from(stderr).toString('base64'), stdout: Buffer.from(stdout).toString('base64'), timed_out: false, truncated: false }) };
+        return { status: 0, stderr: '', stdout: execReply({ ...WORKER_ANSWERS, ...answers }[words] ?? { code: 127 }) };
       },
       prepare: (print) => {
         events.push({ tool: 'prepare', args: [] });
@@ -1420,7 +1444,7 @@ const placedWrites = (job) => trackerWrites(job).filter(([tool, verb, ...rest]) 
 // What a placed start changed: each Herdr command but a read, and each tracker write.
 /** @param {PlacedEvent[]} events @param {HomeJob} job */
 const placedChanges = (events, job) => [...events.filter(({ tool, args }) => tool === 'herdr-app' && args[0] !== 'ls').map(({ args }) => args[1]),
-  ...events.filter(({ tool, args }) => tool === 'hc' && !['ls', 'get'].includes(args[0])).map(({ args }) => `hc ${args[0]}`), ...placedWrites(job).map(() => 'tracker write')];
+  ...events.filter((event) => event.tool === 'hc' && !['ls', 'get'].includes(event.args[0]) && !readsOwnList(event)).map(({ args }) => `hc ${args[0]}`), ...placedWrites(job).map(() => 'tracker write')];
 
 // The launch of card `card` in the bare space `space` and tab `tab`: its words but the labels, the labels, and the program it runs.
 function placedLaunch({ commit }, { card = 5, model = 'sonnet', effort = 'high', space: inSpace = 'spnew', tab = 'tbnew' } = {}) {
@@ -2010,6 +2034,8 @@ test('ANTI-REGRESSION: 577 coordinator home: a local start refuses a card a laun
       arrange: (job) => workerRecord(job, 'spworker', 'finished'), said: alreadyHas('worker/t9, which has finished') },
     'refused by a record: the new list hides a finished record': { said: INCOMPLETE,
       onList: (reply) => ({ ...reply, stdout: JSON.stringify({ ...JSON.parse(reply.stdout), hidden_finished: 1 }) }) },
+    'refused by a record: the new list gives a record a state other than live or finished': { said: INCOMPLETE,
+      arrange: (job) => workerRecord(job, 'spworker', 'lost') },
     'refused by a record: the new list times out': { said: INCOMPLETE,
       onList: () => { throw new Error('hc ls timed out after 2000 ms'); } },
     "refused by a record: a finished worker job under this space's label, with no worker in the lead file": { workers: [], branches: [5],
@@ -2174,6 +2200,52 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     });
   }
 
+  // What a worker's record says of its workflow, by the cause it gives; `planted` is text no line may quote.
+  const planted = 'sk-SECRET\nsecond line';
+  /** @type {Record<string, { argv: string[], label: string }>} */
+  const badWorkflows = {
+    'a workflow root mark that names no commit': { argv: retainedArgv([`FABRAIK_WORKFLOW_ROOT=/store/${planted}`]), label: drainWorld.commit },
+    'a workflow root mark that its fabraik.workflow label does not match': { argv: retainedArgv([pinMark(drainWorld.home, drainWorld.commit)]), label: planted },
+    'a fabraik.workflow label but no workflow root mark': { argv: retainedArgv([]), label: planted },
+    'a fabraik.workflow label that is no commit': { argv: ['claude'], label: planted },
+  };
+  for (const [cause, { argv, label }] of Object.entries(badWorkflows)) {
+    await t.test(`outside the lock: a worker record that carries ${cause}`, async () => {
+      const job = placedJob(drainWorld);
+      addRetained(job, 'worker/t11', argv, { ...workflowLabels(label), 'fabraik.space': 'sphome' });
+      const { code, lines, events } = await startPlaced(drainWorld, job, { card: 6 });
+      assert.deepEqual({ code, printed: lines.length, cause: lines.some((line) => line.includes(`its record worker/t11 carries ${cause}`)),
+        quoted: ['sk-SECRET', 'second line', '\n'].filter((text) => lines.join('').includes(text)),
+        prepares: countOf(events, 'prepare'), changes: placedChanges(events, job), journal: readJournal(drainWorld, 6) },
+      { code: 1, printed: 1, cause: true, quoted: [], prepares: 0, changes: [], journal: undefined }, lines.join(' | '));
+    });
+  }
+
+  const githubGives = (fields) => JSON.stringify({ id: 'R_enrolled', nameWithOwner: `${ENROLLED_OWNER}/enrolled`, defaultBranchRef: { name: 'main' }, ...fields });
+  const ANOTHER = refusal(`GitHub gives ${ENROLLED_OWNER}/enrolled another name or ID than the home's project list holds.`);
+  /** @type {Record<string, { said: string, answer: () => string }>} */
+  const identities = {
+    'another ID': { said: ANOTHER, answer: () => githubGives({ id: 'R_other' }) },
+    'another name': { said: ANOTHER, answer: () => githubGives({ nameWithOwner: `${ENROLLED_OWNER}/renamed` }) },
+    'no answer': { said: ANY_CAUSE, answer: () => { throw new Error('gh: token sk-SECRET was refused'); } },
+  };
+  for (const [row, { said, answer }] of Object.entries(identities)) {
+    await t.test(`outside the lock: GitHub gives ${row} for the enrolled repository`, async () => {
+      const job = placedJob(shared);
+      let boards = 0;
+      const { code, lines, events } = await startPlaced(shared, job, { gh: (args) => (args[0] === 'repo' ? answer() : undefined), options: { readBoard: () => {
+        boards += 1;
+        return { owner: ENROLLED_OWNER, ownerType: 'user', project: 7, repository: 'enrolled' };
+      } } });
+      // A failed read may be followed by the quota probe.
+      const reads = events.filter(({ tool, args }) => tool === 'gh' && args[1] !== 'rate_limit').map(({ args }) => args.join(' '));
+      assert.deepEqual({ code, lines: comparable(lines, said), secret: lines.join('').includes('sk-SECRET'), reads, boards, locks: countOf(events, 'lock'), prepares: countOf(events, 'prepare'),
+        changes: placedChanges(events, job), journal: readJournal(shared) },
+      { code: 1, lines: [said], secret: false, reads: [`repo view --json id,nameWithOwner,defaultBranchRef -- https://github.com/${ENROLLED_OWNER}/enrolled.git`], boards: 0, locks: 0, prepares: 0,
+        changes: [], journal: undefined });
+    });
+  }
+
   await t.test("outside the lock: GitHub refuses the card's comment read for quota", async () => {
     let spent = false;
     const gh = (args) => {
@@ -2193,6 +2265,8 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   const REMOTE_COORDINATOR = refusal('project enrolled already has a Coordinator on worker worker; close it first.');
   const otherJournal = JSON.stringify({ version: 1, project: 'enrolled', worker: 'worker', workerHome: WORKER_HOME, name: 'enrolled-job-5', labels: {}, argv: [], startedAt: RUN_AT });
   const cardRecord = (job, address, labels = {}) => job.addJob(address, 5, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_enrolled', ...labels });
+  const INCOMPLETE = refusal('the job list for the card is incomplete; start the card again.');
+  const OWN_RECORD = { address: 't9', agent: 'claude', cwd: WORKER_HOME, name: 'enrolled-job-5', parent: 't0', state: 'live', turn: 0 };
   /** @type {Record<string, RefusedRow & { journal?: string }>} */
   const under = {
     'the placement changed': { said: MOVED, lead: (locked) => placedLead(locked ? { placement: 'spare' } : {}) },
@@ -2212,7 +2286,18 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
       job.terminals[0].state = 'finished';
       Object.assign(job.details['worker/t9'], { state: 'finished', foreground: null, status: null });
     } },
-    'an incomplete list of the card': { said: refusal('the job list for the card is incomplete; start the card again.'), arrange: (job) => {
+    // On another machine, because a state that is neither makes the start's own worker unknown first.
+    'a record listed in a state other than live or finished': { said: INCOMPLETE, arrange: (job) => {
+      cardRecord(job, 'spare/t31');
+      job.terminals[0].state = 'lost';
+    } },
+    "the worker's own list holds a record the combined list omits": { said: INCOMPLETE, ownList: () => ownListReply([OWN_RECORD]) },
+    "the worker's own list hides a finished record": { said: INCOMPLETE, ownList: () => ownListReply([], { hidden: 1 }) },
+    "the worker's own list ends with another exit code": { said: INCOMPLETE, ownList: () => ownListReply([], { code: 1, stderr: 'token sk-SECRET' }) },
+    "the worker's own list times out there": { said: INCOMPLETE, ownList: () => ownListReply([], { timedOut: true }) },
+    "the worker's own list is no listing": { said: INCOMPLETE, ownList: () => ownListReply([], { stdout: 'token sk-SECRET' }) },
+    "the read of the worker's own list throws": { said: INCOMPLETE, ownList: () => { throw new Error('hc exec failed: token sk-SECRET'); } },
+    'an incomplete list of the card': { said: INCOMPLETE, arrange: (job) => {
       const { hc } = job;
       job.hc = async (args) => {
         const reply = await hc(args);
@@ -2323,6 +2408,39 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     assert.deepEqual({ code, lines, listed, launches: job.runs().length, left: readJournal(shared) !== undefined },
       { code: 1, lines: [refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.')], listed: 2, launches: 1, left: false });
   });
+  // One start whose launch Herdr refuses and that leaves no record in the combined list, the worker's own list answered by `ownList`.
+  const refusedWith = async (ownList) => {
+    const job = placedJob(shared);
+    job.remoteRun = { starts: false, reply: () => refused('name_taken') };
+    const { code, lines, events } = await startPlaced(shared, job, { ownList });
+    return { code, lines, launches: job.runs().length, left: readJournal(shared) !== undefined, ownReads: events.filter(readsOwnList).length,
+      waited: events.filter(({ tool }) => tool === 'pause').reduce((total, { ms }) => total + Number(ms), 0) };
+  };
+  const unread = () => ownListReply([], { code: 1 });
+  for (const [row, later] of Object.entries({ 'holds a record': () => ownListReply([OWN_RECORD]), 'cannot be read': unread })) {
+    await t.test(`the outcome: a refusal while the worker's own list ${row} keeps the journal at the deadline`, async () => {
+      const { ownReads, ...seen } = await refusedWith((reply, launched) => (launched ? later() : reply));
+      assert.deepEqual({ ...seen, readAgain: ownReads > 1 },
+        { code: 1, lines: [unknownOutcome('an incomplete job list')], launches: 1, left: true, waited: 15_000, readAgain: true });
+    });
+  }
+  await t.test("the outcome: a refusal clears the journal once the worker's own list is read as empty", async () => {
+    let after = 0;
+    assert.deepEqual(await refusedWith((reply, launched) => (launched && (after += 1) === 1 ? unread() : reply)),
+      { code: 1, lines: [refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.')], launches: 1, left: false, ownReads: 3, waited: 500 });
+  });
+  for (const [row, { starts, reply, code, said }] of Object.entries({
+    'a proven launch': { starts: true, reply: (given) => given, code: 0, said: started },
+    'a refused launch': { starts: false, reply: () => refused('name_taken'), code: 1, said: refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.') },
+  })) {
+    await t.test(`the outcome: ${row} whose journal cannot be deleted`, { skip: ROOT_DELETES }, async (sub) => {
+      const observed = await launchedWith(() => ({ starts, reply: (given) => {
+        refuseDeletion(sub, shared.stateFolder);
+        return reply(given);
+      } }));
+      assert.deepEqual(observed, { code, lines: [said, journalLeft(shared)], launches: 1, kept: true, left: true });
+    });
+  }
   /** @type {Record<string, { found?: string, outcome: (job: HomeJob) => HomeJob['remoteRun'] }>} */
   const kept = {
     'name_taken with a record of the card': { found: 'worker/t9, which does not match this launch', outcome: (job) => ({ starts: false, reply: () => {
@@ -2349,10 +2467,18 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   const listsCard = ({ tool, args }) => tool === 'hc' && args[0] === 'ls' && args.includes('fabraik.repository=R_enrolled');
   await t.test('the limits: every Herdr call is bounded, and each list of the card by 2 seconds', async () => {
     const { lines, events } = await startPlaced(shared, placedJob(shared));
-    const most = (event) => (listsCard(event) ? 2_000 : ['space.new', 'run'].some((word) => event.args.includes(word)) ? 30_000 : 5_000);
+    const most = (event) => (listsCard(event) || readsOwnList(event) ? 2_000 : ['space.new', 'run'].some((word) => event.args.includes(word)) ? 30_000 : 5_000);
     const calls = lockedEvents(events).filter(({ tool }) => ['hc', 'herdr-app'].includes(tool));
     assert.deepEqual({ lines, lists: calls.filter(listsCard).length,
       over: calls.filter((event) => !(Number.isInteger(event.ms) && Number(event.ms) > 0 && Number(event.ms) <= most(event))) }, { lines: [started], lists: 2, over: [] });
+  });
+
+  await t.test("the worker's own list: read once, after the combined list and before the tab and the launch", async () => {
+    // GitHub's name for the repository may differ from the list's in case.
+    const { code, events } = await startPlaced(shared, placedJob(shared), { gh: (args) => (args[0] === 'repo' ? githubGives({ nameWithOwner: `${ENROLLED_OWNER}/ENROLLED` }) : undefined) });
+    const steps = lockedEvents(events).flatMap((event) => (listsCard(event) ? ['combined list'] : readsOwnList(event) ? ['own list'] : event.args.filter((word) => ['space.new', 'run'].includes(word))));
+    assert.deepEqual({ code, steps, ownReads: events.filter(readsOwnList).length, within: events.filter(readsOwnList).every(({ ms }) => Number(ms) > 0 && Number(ms) <= 2_000) },
+      { code: 0, steps: ['combined list', 'own list', 'space.new', 'run', 'combined list'], ownReads: 1, within: true });
   });
 
   // One start whose confirming lists of the card are empty and take 1,900 ms each, or end at a shorter limit, the last answered by `last`;
@@ -2450,6 +2576,8 @@ test('ANTI-REGRESSION: 577 coordinator home: a standing journal adopts one prove
       finish(job);
       job.terminals[0].state = 'finished';
     } },
+    'a list state other than live or finished': { found: INCOMPLETE, arrange: (job) => { job.terminals[0].state = 'lost'; } },
+    'an empty list state': { found: INCOMPLETE, arrange: (job) => { job.terminals[0].state = ''; } },
     'a stopped label': { found: 'worker/t91, which is stopped', arrange: (job) => {
       record(job).labels['fabraik.stopped'] = 'question';
       record(job).status = { app: 'claude-code', state: 'done' };
@@ -2483,6 +2611,14 @@ test('ANTI-REGRESSION: 577 coordinator home: a standing journal adopts one prove
       assert.deepEqual(outcome(job, started), { ...untouched, code: 1, lines: [said], journal: text, reads });
     });
   }
+
+  await t.test('adopts: a job whose journal cannot be deleted', { skip: ROOT_DELETES }, async (sub) => {
+    const job = await standing();
+    writeJournal(world, journal);
+    refuseDeletion(sub, world.stateFolder);
+    assert.deepEqual(outcome(job, await startPlaced(world, job)), { ...untouched, code: 0, journal, reads: true,
+      lines: ['Card 5 is already running at worker/t91 from an earlier launch; nothing was started.', journalLeft(world)] });
+  });
 
   await t.test('holds: the launch lock is not free', async () => {
     const job = await standing();

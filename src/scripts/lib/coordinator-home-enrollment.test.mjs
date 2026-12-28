@@ -1445,9 +1445,11 @@ const answer = (reply) => {
   process.stdout.write(typeof reply === 'string' ? reply : JSON.stringify(reply));
   process.exit(0);
 };
-const pairs = args.slice(0, args.includes('--') ? args.indexOf('--') : undefined).flatMap((word, at) => (args[at - 1] === '--label' ? [[word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]] : []));
+const pairsOf = (words) => words.flatMap((word, at) => (words[at - 1] === '--label' ? [[word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]] : []));
+const pairs = pairsOf(args.slice(0, args.includes('--') ? args.indexOf('--') : undefined));
+const matching = (wanted) => jobs.filter(({ labels }) => wanted.every(([key, value]) => labels[key] === value)).map(row);
 const row = ({ address, cwd, name, parent, state }) => ({ address, agent: 'claude', cwd, name, parent, state, turn: 0 });
-if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [{ name: 'worker', state: 'connected' }], terminals: jobs.filter(({ labels }) => pairs.every(([key, value]) => labels[key] === value)).map(row) });
+if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [{ name: 'worker', state: 'connected' }], terminals: matching(pairs) });
 if (args[0] === 'get') {
   const job = jobs.find(({ address }) => address === args[1]);
   if (args[1] !== 't0' && !job) process.exit(1);
@@ -1461,7 +1463,9 @@ if (args[0] === 'run') {
   answer(row(job));
 }
 const tool = args.slice(args.indexOf('--') + 1);
-const printed = tool.join(' ') === 'claude --version' ? '2.1.357 (Claude Code)\\n' : tool[0] === '/usr/bin/env' && tool.includes('gh') ? 'octocat\\n' : undefined;
+// The worker lists its own jobs by their bare addresses.
+const ownList = () => JSON.stringify({ hidden_finished: 0, machines: [], terminals: matching(pairsOf(tool)).map((job) => ({ ...job, address: job.address.slice(job.address.indexOf('/') + 1) })) });
+const printed = tool[0] === 'hc' && tool[1] === 'ls' ? ownList() : tool.join(' ') === 'claude --version' ? '2.1.357 (Claude Code)\\n' : tool[0] === '/usr/bin/env' && tool.includes('gh') ? 'octocat\\n' : undefined;
 if (args[0] === 'exec' && printed) answer({ code: 0, ms: 120, signal: null, stderr: '', stdout: Buffer.from(printed).toString('base64'), timed_out: false, truncated: false });
 `;
   fake('hc', `${placed ? placedReplies : ''}const { cwd, env, preload } = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(setup)}, 'utf8'));
@@ -2024,6 +2028,7 @@ test('577 coordinator home: the start command prepares and launches a placed job
     assert.deepEqual({
       status, said,
       preparations: callsOf(made, 'hc', 'exec').filter(isPreparation).length,
+      ownLists: callsOf(made, 'hc', 'exec').filter((args) => args.includes('hc')).map((args) => args.join(' ')),
       launches: callsOf(made, 'hc', 'run').map((args) => args.slice(0, 3)),
       store: storeNames(store), ran, live: readdirSync(marks).sort(),
       journals: states.filter((name) => name.startsWith('launch-')),
@@ -2032,7 +2037,9 @@ test('577 coordinator home: the start command prepares and launches a placed job
       drafts: callsOf(made, 'gh', 'pr', 'list').filter((args) => args.includes('--draft')).map((args) => args[args.indexOf('--repo') + 1]),
     }, {
       status: 0, said: "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.\n",
-      preparations: 1, launches: [['run', '--on', 'worker']], store: [commit], ran: [], live: ['filter', 'monitor'], journals: [], withoutHost: [],
+      preparations: 1,
+      ownLists: ['exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik.role=job --label fabraik.repository=R_enrolled --label fabraik.card=5'],
+      launches: [['run', '--on', 'worker']], store: [commit], ran: [], live: ['filter', 'monitor'], journals: [], withoutHost: [],
       reads: { owner: true, board: true, comments: true }, drafts: [`github.com/${ENROLLED_OWNER}/enrolled`],
     });
   });

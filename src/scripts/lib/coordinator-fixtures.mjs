@@ -2215,8 +2215,7 @@ export const CODE_MODE_HOST_PID = 4111;
  * nothing works unless `windows` moves it there. Git keeps the host paths, and every Windows-facing path is projected onto
  * drive C: on a Linux host and kept on a Windows host. There `mark` 'case' spells the store in other letter case, `environ`
  * 'two-marks' gives the child the mark twice, `record` 'wrong-pin' labels the record with fetched main, and each `windows`
- * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line, the tip and
- * the record's `mark` and `label`.
+ * option breaks one more condition, as WindowsSettledJob says. The result names the exit code, the report line and the tip.
  * @param {import('node:test').TestContext} t
  * @param {{ marker?: string | null, platform?: NodeJS.Platform, runtime?: 'claude' | 'codex', worktree?: 'registered' | 'none' | 'other-card' | 'both', processesAt?: 'worktree' | 'root' | 'leaderAtRoot', foreground?: 'leader' | 'child' | 'none', prove?: (proof: { native: Record<string, unknown>, thread: unknown, codexHome: unknown }) => unknown, inventory?: 'disagree' | 'unprintable' | 'duplicate' | 'no-folder', record?: 'launched' | 'label-only' | 'wrong-pin', mark?: 'store' | 'outside' | 'no-commit' | 'case', environ?: 'mark' | 'other-root' | 'two-marks', wait?: 'timer' | 'work', home?: boolean, followProject?: boolean, homeWorktree?: boolean, launchAt?: 'project' | 'home', child?: SettledChild, terminalCwdErrorAfter?: string, native?: { detail: Record<string, unknown>, row?: Record<string, unknown> }, retained?: { path: string, from: string, local?: string, to: string }, gate?: 'removed' | 'mode' | 'content', windows?: WindowsSettledJob, codex?: SettledCodexJob, workers?: { fleet: () => import('./settings-state.mjs').Fleet, project?: { name: string, repositoryId: string }, duringRead: (job: CodexJobState) => void }, contract?: { path: string, from: string, to: string, world: ReturnType<typeof deliveryWorld> } }} [options]
  */
@@ -2611,7 +2610,7 @@ export async function settledJobFollow(t, { codex, marker = codex ? CODEX_CAPABI
     }
   }
   const tip = pinGit(tipRoot, 'rev-parse', 'refs/heads/main');
-  return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected', mark: markRoot, label };
+  return { code, line: job.lines.join(' | '), tip: tip === follow.localOid ? 'local' : tip === follow.fetchedOid ? 'fetched' : 'unexpected' };
 }
 
 // A job terminal address outside Herdr's plain form: an escape sequence and a space.

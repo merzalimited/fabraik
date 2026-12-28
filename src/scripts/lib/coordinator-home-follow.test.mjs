@@ -426,7 +426,7 @@ test('coordinator home: follow-main advances past a settled enrolled-project job
   // A live enrolled-project job whose workflow mark names no commit leaves the home root unreadable, which no hold hides.
   const damaged = await settledJobFollow(t, { home: true, mark: 'no-commit' });
   assert.deepStrictEqual({ code: damaged.code, line: damaged.line, tip: damaged.tip }, { code: 1, tip: 'local',
-    line: 'Root update unavailable: its record t5 carries the workflow root mark /not/a/commit, which names no commit.' }, damaged.line);
+    line: 'Root update unavailable: its record t5 carries a workflow root mark that names no commit.' }, damaged.line);
 });
 
 // new behaviour: a Codex job the Home launched for a project holds neither root once its binding, tab, repository, witness and
