@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync,
   writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join } from 'node:path';
+import { ReadableStream } from 'node:stream/web';
 import { isDeepStrictEqual } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import * as queueCommand from '../../.agents/herdr/fabraik-queue/queue.mjs';
@@ -15,7 +16,8 @@ import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collec
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
   panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
-  controlName, sendName, storedShot, jobTerminal, homeRoute, nodeWithId, flatText, bytesUnder, SYNTHETIC_CREDENTIAL, DEFER_LABEL, SETTINGS_LABEL } from './herdr-queue-fixtures.mjs';
+  controlName, sendName, storedShot, jobTerminal, homeRoute, nodeWithId, flatText, bytesUnder, SYNTHETIC_CREDENTIAL, DEFER_LABEL, SETTINGS_LABEL,
+  workerRun, herdrRun, herdrReply, standInHerdr, leadFolder } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1465,10 +1467,11 @@ test('no panel or queue path writes input to a job terminal', {
   for (const call of calls) assert.doesNotMatch(call, /\b(send|keys|interrupt|put|paste|type)\b/, `a queue path reached a terminal: ${call}`);
 
   // The panel runs only the queue script and no Herdr action that sends input. The queue reads a live terminal, a Codex
-  // answer's or Chief's, only through one shell-free hc get, with all other terminal program references refused except the
-  // name of Herdr's default home folder, a path the queue reads and no program. Parsing both files lets the check inspect
-  // each Herdr exec or run call and program literal regardless of its quotes or spacing. The parser is a development
-  // package, which an installed copy may lack: there this check skips and the rest still runs.
+  // answer's or Chief's, through one shell-free hc get, and reaches worker machines through one shell-free wrapper, whose
+  // calls are checked below. Every other terminal program reference is refused except the name of Herdr's default home
+  // folder, a path the queue reads and no program. Parsing both files lets the check inspect each Herdr exec or run call and
+  // program literal regardless of its quotes or spacing. The parser is a development package, which an installed copy may
+  // lack: there this check skips and the rest still runs.
   let espree;
   try {
     espree = await import('espree');
@@ -1511,10 +1514,8 @@ test('no panel or queue path writes input to a job terminal', {
   assert.equal(fixedText(verb), 'get');
   assert.equal(terminal?.type === 'Identifier' && terminal.name, 'address', 'the read takes one terminal address and nothing else');
   assert.equal(fixedText(format), '--json');
-  assert.equal(options.type, 'ObjectExpression');
-  assert.ok(options.properties.every((property) => property.type === 'Property' && !property.computed
-    && (property.key.type === 'Identifier' ? property.key.name : fixedText(property.key)) !== 'shell'),
-  'the terminal read uses a fixed options object without a shell');
+  assertNoShell(options, 'the terminal read');
+  const relayPrograms = assertRelayReach(aggregator, terminalReads[0]);
   const homeFolders = [...syntaxNodes(aggregator)].filter((node) => node.type === 'CallExpression'
     && node.callee.type === 'Identifier' && node.callee.name === 'join' && node.arguments.length === 3
     && node.arguments[0].type === 'CallExpression' && node.arguments[0].callee.type === 'Identifier'
@@ -1524,7 +1525,7 @@ test('no panel or queue path writes input to a job terminal', {
   const folderName = homeFolders[0].arguments[2];
   for (const [file, tree] of [['main.js', panel], ['queue.mjs', aggregator]]) {
     for (const node of syntaxNodes(tree)) {
-      if (node === program || node === folderName) continue;
+      if (node === program || node === folderName || relayPrograms.includes(node)) continue;
       const text = node.type === 'Literal' ? node.value : node.type === 'TemplateElement' ? node.value.cooked : null;
       if (typeof text === 'string') assert.doesNotMatch(text, /(^|[\\/])(hc|herdr-app)(\s|$)/, `${file} line ${node.loc.start.line} names a terminal program`);
     }
@@ -1544,6 +1545,79 @@ function* syntaxNodes(node) {
 // The string `node` holds whatever its quotes: a string literal, or a template without substitutions; null where it is computed.
 const fixedText = (node) => (node?.type === 'Literal' && typeof node.value === 'string' ? node.value
   : node?.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0].value.cooked : null);
+
+function assertNoShell(options, what) {
+  assert.equal(options?.type, 'ObjectExpression', what + ' names its options in place');
+  assert.ok(options.properties.every((property) => property.type === 'Property' && !property.computed
+    && (property.key.type === 'Identifier' ? property.key.name : fixedText(property.key)) !== 'shell'),
+  what + ' uses a fixed options object without a shell');
+}
+
+// Checks how the parsed queue script `tree` reaches worker machines, and returns the two `hc` words it may hold for that. One
+// function starts `hc` with the argument list it is given. That function, and the seam named `hc` it is the default of, is only
+// ever called, with a list that starts in place with one of four reading commands, or handed on under the name `hc`, so no
+// other list can reach it. A worker runs only its own job list or the queue's two worker commands, and a connection is asked
+// only to subscribe and to read a document. `terminalRead` is the script's one other `hc` call.
+function assertRelayReach(tree, terminalRead) {
+  const nodes = [...syntaxNodes(tree)];
+  const calls = nodes.filter((node) => node.type === 'CallExpression');
+  const functions = new Map(nodes.flatMap((node) => {
+    const made = node.type === 'FunctionDeclaration' ? node : node.type === 'VariableDeclarator' && /Function/.test(node.init?.type) ? node.init : undefined;
+    return made ? [[node.id.name, { id: node.id, made }]] : [];
+  }));
+  // The innermost named function around `node`.
+  const functionAround = (node) => [...functions].findLast(([, { made }]) => made.start <= node.start && node.end <= made.end) ?? [];
+  const isNamed = (node, name) => node?.type === 'Identifier' && node.name === name;
+
+  const starts = calls.filter((node) => node !== terminalRead && fixedText(node.arguments[0]) === 'hc');
+  assert.equal(starts.length, 1, 'the queue reaches worker machines through one wrapper that starts hc');
+  const [program, argv, options] = starts[0].arguments;
+  const [wrapper, { id, made } = /** @type {any} */ ({})] = functionAround(starts[0]); // any because espree's nodes are untyped
+  assert.ok(argv?.type === 'Identifier' && isNamed(made?.params[0], argv.name), 'the wrapper starts hc with the argument list it is given');
+  assertNoShell(options, 'the wrapper');
+
+  const runs = calls.filter((node) => isNamed(node.callee, wrapper) || isNamed(node.callee, 'hc'));
+  const allowed = new Set([id, ...runs.map((node) => node.callee)]);
+  for (const node of nodes) {
+    if (node.type === 'Property' && node.shorthand && isNamed(node.key, 'hc')) [node.key, node.value, node.value.left].forEach((each) => allowed.add(each));
+    if (node.type === 'AssignmentPattern' && isNamed(node.left, 'hc')) [node.left, node.right].forEach((each) => allowed.add(each));
+    if (/Function/.test(node.type)) node.params.filter((parameter) => isNamed(parameter, 'hc')).forEach((each) => allowed.add(each));
+    if (node.type === 'CallExpression') {
+      const parameters = functions.get(node.callee.name)?.made.params ?? [];
+      node.arguments.filter((argument, index) => isNamed(argument, 'hc') && isNamed(parameters[index], 'hc')).forEach((each) => allowed.add(each));
+    }
+  }
+  for (const node of nodes.filter((each) => isNamed(each, wrapper) || isNamed(each, 'hc'))) {
+    assert.ok(allowed.has(node), 'queue.mjs line ' + node.loc.start.line + ' hands the hc wrapper on under another name');
+  }
+
+  const execs = [];
+  for (const { arguments: [list], loc } of runs) {
+    const words = list?.type === 'ArrayExpression' ? list.elements.map(fixedText) : [];
+    const whole = words.join(' ');
+    if (words[0] === 'exec') execs.push(list);
+    else assert.ok(['machine ls --json', 'connect'].includes(whole) || (words.length === 3 && words[0] === 'get' && words[2] === '--json' && list.elements[1].type !== 'SpreadElement'),
+      'queue.mjs line ' + loc.start.line + ' runs hc with other words than machine ls, connect, exec or get');
+  }
+  assert.equal(execs.length, 1, 'one place runs a command on a worker');
+  const [separator, last] = execs[0].elements.slice(-2);
+  assert.ok(fixedText(separator) === '--' && last.type === 'SpreadElement' && last.argument.type === 'Identifier', 'it ends with the command it is given');
+  const [runner, { made: running } = /** @type {any} */ ({})] = functionAround(execs[0]); // any because espree's nodes are untyped
+  const at = running?.params.findIndex((parameter) => isNamed(parameter, last.argument.name));
+  assert.ok(at >= 0, 'the command is a parameter of the function that runs it');
+  const commands = calls.filter((node) => isNamed(node.callee, runner)).map((node) => node.arguments[at]);
+  assert.equal(nodes.filter((node) => isNamed(node, runner)).length, commands.length + 1, 'that function is only ever called');
+  const listing = commands.filter((command) => command?.type === 'ArrayExpression' && command.elements.map(fixedText).join(' ') === 'hc ls --label fabraik.role=job --json');
+  assert.equal(listing.length, 1, "a worker's jobs are listed in one place");
+  for (const command of commands.filter((each) => each !== listing[0])) {
+    const words = command?.type === 'ArrayExpression' ? command.elements.map(fixedText) : [];
+    assert.ok(words[0] === 'node' && words[1] === null && command.elements[1].type !== 'SpreadElement' && ['worker-menus', 'worker-answer'].includes(words[2]),
+      'a worker runs only its job list and the two worker commands of a queue script');
+  }
+  const methods = nodes.map(fixedText).filter((text) => /^(server|templates|terminal|machine|file|doc|events|rpc)\.(?!json$)[a-z_]+$/.test(text ?? ''));
+  assert.deepEqual([...new Set(methods)].sort(), ['doc.get', 'events.subscribe'], 'a connection only subscribes and reads a document');
+  return [program, listing[0].elements[0]];
+}
 
 // `answer-menu` repeats the hook's answer checks, because the queue runs outside any repository. The same answers go to both and
 // each must give the same verdict: the wrong shapes are the owner-menu test's, the valid ones a multi-question answer whose second
@@ -1962,9 +2036,13 @@ function workerQueue(t, home, records) {
     'if (verb !== "get" || !Object.hasOwn(records, address) || flag !== "--json" || extra.length > 0) process.exit(2);',
     'console.log(JSON.stringify(records[address]));',
   ].join('\n'), { mode: 0o755 });
+  return queueOutsideHerdr({ HERDR_APP_HOME: home, PATH: bin + delimiter + process.env.PATH });
+}
+
+// The queue command run outside any Herdr terminal or job, with `env` and each run's own `extra` set.
+function queueOutsideHerdr(env) {
   const { HC_TERMINAL_ID: _terminal, FABRAIK_COORDINATED_JOB: _job, ...outside } = process.env;
-  return (args, extra = {}) => spawnSync(process.execPath, [QUEUE, ...args], { encoding: 'utf8', timeout: 60_000,
-    env: { ...outside, HERDR_APP_HOME: home, PATH: bin + delimiter + process.env.PATH, ...extra } });
+  return (args, extra = {}) => spawnSync(process.execPath, [QUEUE, ...args], { encoding: 'utf8', timeout: 60_000, env: { ...outside, ...env, ...extra } });
 }
 const withoutShebang = process.platform === 'win32' && 'the controlled PATH uses extensionless executable scripts';
 
@@ -2113,4 +2191,381 @@ test('578 the worker-answer command publishes one answer and exits 0 with a refu
   assert.deepEqual(outcome(queue(command('t1', open))), { status: 0, stderr: '', printed: { result: 'answered' } }, 'the ask takes one answer');
   assert.deepEqual(outcome(queue(command('t2', refused), { HC_TERMINAL_ID: 't9' })), { status: 0, stderr: '', printed: { result: 'caller' } });
   assert.deepEqual(bytesUnder(home), before, 'a refusal writes nothing');
+});
+
+// --- The relay to a worker's asks (card #578) ---
+//
+// On the computer that draws the Inbox, remoteWait waits for a worker's doorbell, remoteMenus reads the workers' asks and
+// remoteAnswer relays one answer. Each takes `readWorkers`, which gives the lead file's workers as a map from machine name to Home path,
+// or to undefined where it sets none; `hc(args)`, which resolves to the finished run `{ code, stdout, stderr }` and rejects where
+// hc could not start or was stopped; and `connect()`, one held `hc connect` as `{ send(request), messages, close() }`, whose
+// `messages` yields each parsed line and ends with the connection. The words, lines and argument lists are the approved
+// plan's, written out here.
+
+/** @typedef {any} Relay any because a queue module without these exports must fail their own tests, not the type check */
+const MACBOOK_HOME = '/Users/owner/home';
+const LAUNCHED = 'a'.repeat(40);
+const LAUNCHED_LATER = 'b'.repeat(40);
+const pinnedRoot = (commit) => MACBOOK_HOME + '/.git/fabraik-workflow/' + commit;
+const pinnedQueue = (commit) => pinnedRoot(commit) + '/.agents/herdr/fabraik-queue/queue.mjs';
+const launchedFrom = (root) => ['/usr/bin/env', 'FABRAIK_COORDINATED_JOB=1', 'FABRAIK_WORKFLOW_ROOT=' + root, 'claude'];
+const remoteJob = (fields = {}) => jobRecord('', { argv: launchedFrom(pinnedRoot(LAUNCHED)), ...fields });
+const machineRow = (name, fields = {}) => ({ host: name + '-host', id: name + '-core', name, state: 'connected', target: name, version: '0.1.23', ...fields });
+const onWorker = (machine, ...words) => ['exec', '--on', machine, '--json', '--timeout', '20', '--env', 'NODE_NO_WARNINGS=1', '--env', 'NODE_OPTIONS=',
+  '--env', 'NODE_PATH=', '--env', 'NODE_COMPILE_CACHE=', '--env', 'NODE_V8_COVERAGE=', '--env', 'NODE_REDIRECT_WARNINGS=', '--', ...words];
+const jobList = (machine) => onWorker(machine, 'hc', 'ls', '--label', 'fabraik.role=job', '--json');
+// Ask `n` as worker-menus prints it.
+const remoteItem = (terminal, n, fields = {}) => ({ terminal, askId: askIdOf(n), card: '857', kind: 'question', toolName: 'AskUserQuestion',
+  askedAt: MENU_START + n * 1000, questions: [COLOUR], answerable: true, digest: 'd'.repeat(64), generation: GENERATION, ...fields });
+const printedMenus = (items, unread = []) => workerRun(JSON.stringify({ items, unread }));
+const asPrinted = (value) => JSON.parse(JSON.stringify(value));
+
+// The seams over the stand-in Herdr `world`. `calls` holds each hc argument list and each connection request in the order they
+// came. `after`, given the connection, runs once `replies` requests were answered, and `stopped` names the hc runs that never finish.
+function relay(world, { replies = 0, after = () => {}, stopped = () => false } = /** @type {{ replies?: number, after?: (line: { push: (message: object) => void, end: () => void }) => void, stopped?: (args: string[]) => boolean }} */ ({})) {
+  const calls = [];
+  const held = { opened: 0, closed: 0 };
+  const hc = async (args) => {
+    calls.push(args);
+    if (stopped(args)) throw new Error('hc was stopped at its time limit');
+    return herdrRun(world, args);
+  };
+  const connect = () => {
+    held.opened += 1;
+    let open = true;
+    let closed = false;
+    /** @type {import('node:stream/web').ReadableStreamDefaultController} */
+    let line;
+    const messages = new ReadableStream({ start: (controller) => { line = controller; }, cancel: () => { open = false; } });
+    const push = (message) => { if (open) line.enqueue(message); };
+    const end = () => {
+      if (open) line.close();
+      open = false;
+    };
+    let answered = 0;
+    const send = (request) => {
+      calls.push(request);
+      setImmediate(() => {
+        push(herdrReply(world, request));
+        answered += 1;
+        if (answered === replies) after({ push, end });
+      });
+    };
+    const close = () => {
+      if (!closed) held.closed += 1;
+      closed = true;
+      end();
+    };
+    return { send, messages, close };
+  };
+  return { hc, connect, calls, held };
+}
+const DOORBELL = 'fabraik.inbox';
+const ringOf = (machine, name = DOORBELL) => ({ jsonrpc: '2.0', method: 'event', params: { data: { name, version: 9 }, ...(machine && { machine }), seq: 7, type: 'doc' } });
+const versionRead = (machine) => ({ jsonrpc: '2.0', method: 'doc.get', params: { name: DOORBELL, on: machine } });
+const withoutId = ({ id: _id, ...request }) => request;
+
+test('578 remote-wait names the worker whose version already changed or that rings, every worker on missed events and none at its limit, and fails when its own connection ends', async () => {
+  const readWorkers = () => new Map([['macbook', MACBOOK_HOME], ['studio', '/home/owner/home'], ['spare', undefined]]);
+  const FAILED = 'failed';
+  const seen = { macbook: 4, studio: 9 };
+  const versions = { macbook: 4, studio: 9, spare: 2 };
+  const missed = { jsonrpc: '2.0', method: 'missed', params: { seq: 12, terminals: [] } };
+  /** @type {Record<string, { seen?: object, versions?: object, after?: (line: { push: (message: object) => void, end: () => void }) => void, ends: string[] | string }>} */
+  const rows = {
+    'a version that already changed': { versions: { ...versions, macbook: 5 }, ends: ['macbook'] },
+    'two versions that already changed': { versions: { ...versions, macbook: 5, studio: 1 }, ends: ['macbook', 'studio'] },
+    'a version that cannot be read': { versions: { ...versions, studio: 'unavailable' }, ends: ['studio'] },
+    'a ring': { after: ({ push }) => push(ringOf('studio')), ends: ['studio'] },
+    'the first of two rings': { after: ({ push }) => { push(ringOf('macbook')); push(ringOf('studio')); }, ends: ['macbook'] },
+    'a ring of a worker missing from seen': { after: ({ push }) => push(ringOf('spare')), ends: ['spare'] },
+    'a ring with nothing seen yet': { seen: {}, after: ({ push }) => push(ringOf('macbook')), ends: ['macbook'] },
+    'no ring but this computer\'s, another machine\'s, another document\'s and a heartbeat': { after: ({ push }) => {
+      for (const message of [ringOf(undefined), ringOf('laptop'), ringOf('macbook', 'other.document'), { jsonrpc: '2.0', method: 'heartbeat', params: {} }]) push(message);
+      push(ringOf('studio'));
+    }, ends: ['studio'] },
+    'missed events': { after: ({ push }) => push(missed), ends: ['macbook', 'studio', 'spare'] },
+    'its limit': { ends: [] },
+    'the end of its own connection': { after: ({ end }) => end(), ends: FAILED },
+  };
+
+  for (const [name, row] of Object.entries(rows)) {
+    const asked = row.seen ?? seen;
+    const limit = new AbortController();
+    const limits = [];
+    // A wait nothing else ends reaches its limit, so a missed ring fails its row instead of hanging.
+    const after = (line) => {
+      row.after?.(line);
+      setImmediate(() => limit.abort());
+    };
+    const { connect, calls, held } = relay({ versions: row.versions ?? versions }, { replies: 1 + Object.keys(asked).length, after });
+    const waiting = /** @type {Relay} */ (queueCommand).remoteWait({ readWorkers, seen: asked, connect, timeout: (ms) => {
+      limits.push(ms);
+      return limit.signal;
+    } });
+    const outcome = await waiting.then((result) => result, () => FAILED);
+
+    assert.deepEqual(outcome, row.ends === FAILED ? FAILED : { changed: row.ends }, name);
+    assert.deepEqual(limits, [540_000], name + ': a wait lasts 540 seconds at most');
+    assert.deepEqual(calls.map(withoutId), [{ jsonrpc: '2.0', method: 'events.subscribe', params: { docs: [DOORBELL] } }, ...Object.keys(asked).map(versionRead)],
+      name + ': it subscribes first, then reads the version of each worker it was given one for, and of no other');
+    assert.equal(new Set(calls.map(({ id }) => id)).size, calls.length, name + ': each request has its own id');
+    assert.deepEqual(held, { opened: 1, closed: 1 }, name + ': the one connection is closed');
+  }
+});
+
+test("578 remote-menus gives each worker's asks with its machine, and tells an unreachable worker from one with unread questions", async () => {
+  const homes = new Map([['macbook', MACBOOK_HOME], ['studio', MACBOOK_HOME], ['homeless', undefined],
+    ...['gone', 'cut', 'twin', 'mute', 'blind'].map((name) => /** @type {[string, string]} */ ([name, MACBOOK_HOME]))]);
+  const later = { labels: { 'fabraik.role': 'job', 'fabraik.workflow': LAUNCHED_LATER }, argv: launchedFrom(pinnedRoot(LAUNCHED_LATER)) };
+  const [colour, permission, handled] = [remoteItem('t1', 1), remoteItem('t2', 2, PERMISSION),
+    remoteItem('t1', 3, { answerable: false, delivery: 'delivered', handledAt: MENU_START + 9000 })];
+  const world = {
+    machines: [machineRow('macbook'), machineRow('studio'), machineRow('homeless'), machineRow('cut', { state: 'unreachable' }),
+      machineRow('twin'), machineRow('twin', { id: 'other-core' }), machineRow('mute'), machineRow('blind')],
+    versions: { macbook: 4, studio: 0, homeless: 1, cut: 1, twin: 1, mute: 'unavailable', blind: 1 },
+    jobs: {
+      macbook: {
+        t1: remoteJob(), t2: remoteJob(), t3: remoteJob(later),
+        // Copies that are not the one the lead file's Home gives, none of which is run.
+        t4: remoteJob({ argv: undefined }),
+        t5: remoteJob({ argv: launchedFrom('/tmp/other/.git/fabraik-workflow/' + LAUNCHED) }),
+        t6: remoteJob({ argv: launchedFrom(pinnedRoot(LAUNCHED_LATER)) }),
+        t7: remoteJob({ argv: ['/usr/bin/env', 'FABRAIK_WORKFLOW_ROOT=' + pinnedRoot(LAUNCHED), 'FABRAIK_WORKFLOW_ROOT=' + pinnedRoot(LAUNCHED), 'claude'] }),
+        t8: remoteJob({ argv: ['env', 'FABRAIK_WORKFLOW_ROOT=' + pinnedRoot(LAUNCHED), 'claude'] }),
+        t9: remoteJob({ argv: ['/usr/bin/env', 'claude', 'FABRAIK_WORKFLOW_ROOT=' + pinnedRoot(LAUNCHED)] }),
+        t10: remoteJob({ labels: { 'fabraik.role': 'job', 'fabraik.workflow': 'main' }, argv: launchedFrom(pinnedRoot('main')) }),
+        t11: 'unavailable', t12: 'not_found', 'laptop/t1': remoteJob(),
+      },
+      studio: { t1: remoteJob() },
+      homeless: { t1: remoteJob() }, cut: { t1: remoteJob() }, twin: { t1: remoteJob() }, mute: { t1: remoteJob() },
+    },
+    runs: {
+      macbook: { 'worker-menus t1 t2': printedMenus([colour, permission, handled], ['t2']) },
+      studio: { 'worker-menus t1': printedMenus([]) },
+    },
+  };
+  const read = relay(world);
+  const all = await /** @type {Relay} */ (queueCommand).remoteMenus({ names: [], readWorkers: () => homes, hc: read.hc, connect: read.connect });
+
+  assert.deepEqual(Object.keys(all), ['machines']);
+  assert.deepEqual(all.machines.map(({ name }) => name).toSorted(), [...homes.keys()].toSorted(), 'every worker is named, whatever could be read');
+  const machine = (name) => asPrinted(all.machines.find((entry) => entry.name === name));
+  const { items, unread, ...macbook } = machine('macbook');
+  assert.deepEqual(macbook, { name: 'macbook', id: 'macbook-core', version: 4, reached: true });
+  assert.deepEqual(items, asPrinted([colour, permission, handled]), 'the asks that could be read are given whole');
+  assert.deepEqual(unread.toSorted(), ['t10', 't11', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'],
+    'a failed run, a failed read, a copy that is not the Home\'s and a terminal the worker names are unread; an ended terminal is not');
+  assert.deepEqual(machine('studio'), { name: 'studio', id: 'studio-core', version: 0, reached: true, unread: [], items: [] }, 'a worker read whole with no ask');
+  const state = ({ reached, unread: missing, items: found }) => ({ reached, unread: missing, items: found });
+  assert.deepEqual(state(machine('homeless')), { reached: true, unread: 'all', items: [] }, 'a worker without a Home path was reached, and nothing on it was read');
+  for (const name of ['gone', 'cut', 'twin', 'mute', 'blind']) assert.deepEqual(state(machine(name)), { reached: false, unread: 'all', items: [] }, name + ' was not reached');
+
+  const position = (call) => read.calls.findIndex((made) => isDeepStrictEqual(Array.isArray(made) ? made : withoutId(made), call));
+  const listed = read.calls.filter((call) => call[0] === 'machine');
+  assert.deepEqual(listed, [['machine', 'ls', '--json']]);
+  const runsOn = (name) => read.calls.filter((call) => call[0] === 'exec' && call[2] === name);
+  const asks = [onWorker('macbook', 'node', pinnedQueue(LAUNCHED), 'worker-menus', 't1', 't2'), onWorker('macbook', 'node', pinnedQueue(LAUNCHED_LATER), 'worker-menus', 't3')];
+  assert.deepEqual(runsOn('macbook'), [jobList('macbook'), ...asks], 'the worker lists its jobs, then each verified copy runs once for its own jobs');
+  assert.ok(position(versionRead('macbook')) !== -1 && position(versionRead('macbook')) < position(asks[0]), 'the version is read before the asks');
+  assert.ok(read.calls.some((call) => isDeepStrictEqual(call, ['get', 'macbook/t1', '--json'])), 'a job is read through its machine');
+  assert.ok(!read.calls.some((call) => call[0] === 'get' && call[1].includes('laptop')), "a terminal of the worker's own machines is not read");
+  for (const name of ['gone', 'cut', 'twin']) assert.deepEqual(runsOn(name), [], 'nothing runs on ' + name);
+  assert.ok(!runsOn('homeless').some((call) => call.includes('node')), 'no copy runs without a Home path');
+  assert.equal(read.held.opened, read.held.closed, 'no connection stays open');
+
+  const alone = relay(world);
+  const one = await /** @type {Relay} */ (queueCommand).remoteMenus({ names: ['studio'], readWorkers: () => homes, hc: alone.hc, connect: alone.connect });
+  assert.deepEqual(asPrinted(one), { machines: [machine('studio')] }, 'a named worker is read alone');
+  assert.deepEqual(alone.calls.filter((call) => Array.isArray(call)), [['machine', 'ls', '--json'], jobList('studio'), ['get', 'studio/t1', '--json'],
+    onWorker('studio', 'node', pinnedQueue(LAUNCHED), 'worker-menus', 't1')]);
+  assert.deepEqual(alone.calls.filter((call) => !Array.isArray(call)).map(withoutId), [versionRead('studio')]);
+});
+
+test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or credential-bearing gives no item and none of its text', () => {
+  const generations = new Map([['t7', GENERATION], ['t8', GENERATION]]);
+  const read = (run) => asPrinted(/** @type {Relay} */ (queueCommand).readWorkerItems({ run, generations }));
+  const WORDS = 'QUOKKAVELVET';
+  const asked = [{ ...COLOUR, question: 'Which ' + WORDS + ' colour?' }];
+  const seven = remoteItem('t7', 1, { questions: asked });
+  const eight = remoteItem('t8', 2, { questions: asked });
+  const text = JSON.stringify({ items: [seven, eight], unread: [] });
+  const MIB = 1024 * 1024;
+
+  // The largest reply taken: 50 items in exactly 1 MiB, each kind and state among them, fields the Inbox does not know dropped.
+  const most = [eight, remoteItem('t7', 3, WITHHELD), remoteItem('t7', 4, PLAN), remoteItem('t7', 5, { answerable: false, delivery: 'undelivered', handledAt: MENU_START }),
+    ...Array.from({ length: 46 }, (_, index) => remoteItem('t7', 10 + index))];
+  const largest = JSON.stringify({ items: most.map((item) => ({ ...item, cause: WORDS, words: WORDS, category: WORDS })), unread: ['t8'] }).padEnd(MIB);
+  assert.equal(Buffer.byteLength(largest), MIB);
+  assert.deepEqual(read(workerRun(largest)), { items: asPrinted(most), unread: ['t8'] });
+
+  const items = (...list) => workerRun(JSON.stringify({ items: list, unread: [] }));
+  const changed = (fields) => items({ ...seven, ...fields }, eight);
+  const rows = {
+    'hc fails': { ...workerRun(text), code: 1 },
+    'hc prints no JSON': { code: 0, stdout: WORDS, stderr: '' },
+    'the command fails': workerRun(text, { code: 1 }),
+    'the command times out': workerRun(text, { timed_out: true }),
+    'a signal ends the command': workerRun(text, { code: null, signal: 9 }),
+    'the output is truncated': workerRun(text, { truncated: true }),
+    'the output is no base64': workerRun(text, { stdout: '!' + Buffer.from(text).toString('base64') }),
+    'the output is no UTF-8': workerRun(text, { stdout: Buffer.concat([Buffer.from(text), Buffer.from([0x20, 0xff])]).toString('base64') }),
+    'the output is over 1 MiB': workerRun(text.padEnd(MIB + 1)),
+    'the output is no JSON': workerRun(text + WORDS),
+    'the output is no object': workerRun('null'),
+    'over 50 items': items(...Array.from({ length: 51 }, (_, index) => ({ ...seven, askId: askIdOf(index + 1) }))),
+    'no list of items': workerRun(JSON.stringify({ items: { 0: seven }, unread: [] })),
+    'no list of unread terminals': workerRun(JSON.stringify({ items: [seven, eight] })),
+    'an unread terminal that was not asked for': workerRun(JSON.stringify({ items: [seven, eight], unread: ['t9'] })),
+    'an item that is no object': items(seven, null),
+    'a terminal that was not asked for': changed({ terminal: 't9' }),
+    'another generation': changed({ generation: '4108:1798416000007' }),
+    'an ask id of another shape': changed({ askId: 'f'.repeat(31) }),
+    'a digest of another shape': changed({ digest: 'd'.repeat(63) }),
+    'a card that is no text': changed({ card: 857 }),
+    'a card that is no number': changed({ card: WORDS }),
+    'an unknown kind': changed({ kind: WORDS }),
+    'a tool name that is no text': changed({ toolName: 7 }),
+    'a time that is no number': changed({ askedAt: WORDS }),
+    'a question without questions': changed({ questions: undefined }),
+    'a question without options': changed({ questions: [{ question: WORDS }] }),
+    'a permission without its call': changed({ ...PERMISSION, input: undefined }),
+    'a permission whose whole is no flag': changed({ ...PERMISSION, whole: WORDS }),
+    'a plan without its text': changed({ ...PLAN, plan: undefined }),
+    'an answerable that is no flag': changed({ answerable: WORDS }),
+    'an unknown delivery': changed({ answerable: false, delivery: WORDS }),
+    'a handled time that is no number': changed({ answerable: false, delivery: 'sent', handledAt: WORDS }),
+    'a held question': changed({ toolName: 'request_user_input' }),
+    ...Object.fromEntries(Object.entries(LEFT_OUT).map(([kind, question]) => [kind, changed({ questions: [...asked, question] })])),
+  };
+  for (const [name, run] of Object.entries(rows)) {
+    const result = read(run);
+    assert.deepEqual({ ...result, unread: result.unread.toSorted() }, { items: [], unread: ['t7', 't8'] }, name + ': no item, and every terminal asked for is unread');
+  }
+
+  for (const [name, content] of Object.entries({ question: LEAKY_QUESTION, plan: LEAKY_PLAN })) {
+    const result = read(items(remoteItem('t7', 1, content), eight));
+    assert.deepEqual(result, { items: [asPrinted(eight)], unread: ['t7'] }, 'a ' + name + ' that looks like it holds a credential leaves its own terminal unread');
+  }
+});
+
+test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed', async () => {
+  const id = askIdOf(1);
+  const digest = 'd'.repeat(64);
+  const sent = JSON.stringify(blueOf(id));
+  const reply = (result) => workerRun(JSON.stringify({ result }));
+  // Every call one relayed answer makes, in order; a refusal stops after the first few, as its row counts.
+  const whole = [['machine', 'ls', '--json'], ['get', 'macbook/t7', '--json'],
+    onWorker('macbook', 'node', pinnedQueue(LAUNCHED), 'worker-answer', 't7', id, digest, GENERATION, '--answer', sent)];
+  const [NONE, MACHINE, RECORD, ALL] = [0, 1, 2, 3];
+  /** @type {Record<string, { word: string, calls: number, machines?: object[], record?: object | string, run?: object, home?: string | null, machineId?: string, env?: object, answer?: string, stopped?: string }>} */
+  const rows = {
+    ...Object.fromEntries(['saved', 'changed', 'answered', 'elsewhere', 'invalid', 'caller'].map((word) => ['the worker answers ' + word, { word, calls: ALL, run: reply(word) }])),
+    'another machine id': { word: 'machine', calls: MACHINE, machineId: 'studio-core' },
+    'a machine that is not connected': { word: 'machine', calls: MACHINE, machines: [machineRow('macbook', { state: 'unreachable' })] },
+    'a machine that is not listed': { word: 'machine', calls: MACHINE, machines: [machineRow('studio')] },
+    'a machine listed twice': { word: 'machine', calls: MACHINE, machines: [machineRow('macbook'), machineRow('macbook', { id: 'other-core' })] },
+    'an ended terminal': { word: 'changed', calls: RECORD, record: remoteJob({ state: 'finished' }) },
+    'a missing terminal': { word: 'changed', calls: RECORD, record: 'not_found' },
+    'the generation of another process': { word: 'changed', calls: RECORD, record: remoteJob({ pid: 4108 }) },
+    'the generation of another start': { word: 'changed', calls: RECORD, record: remoteJob({ created_ms: 1_798_416_000_008 }) },
+    'a record that cannot be read': { word: 'elsewhere', calls: RECORD, record: 'unavailable' },
+    'a record read that never ends': { word: 'elsewhere', calls: RECORD, stopped: 'get' },
+    'a copy under another root': { word: 'elsewhere', calls: RECORD, record: remoteJob({ argv: launchedFrom('/tmp/other/.git/fabraik-workflow/' + LAUNCHED) }) },
+    'a copy of another commit than its label': { word: 'elsewhere', calls: RECORD, record: remoteJob({ argv: launchedFrom(pinnedRoot(LAUNCHED_LATER)) }) },
+    'a label without launch arguments': { word: 'elsewhere', calls: RECORD, record: remoteJob({ argv: undefined }) },
+    'a worker without a Home path': { word: 'elsewhere', calls: RECORD, home: null },
+    'a caller in a Herdr terminal': { word: 'caller', calls: NONE, env: { HC_TERMINAL_ID: 't3' } },
+    'a caller in a coordinated job': { word: 'caller', calls: NONE, env: { FABRAIK_COORDINATED_JOB: '1' } },
+    'an answer by Chief': { word: 'caller', calls: NONE, answer: JSON.stringify({ ...blueOf(id), by: 'chief', window: 'c'.repeat(32), rationale: 'Blue fits.' }) },
+    'an answer by the Coordinator': { word: 'caller', calls: NONE, answer: JSON.stringify({ ...blueOf(id), by: 'coordinator' }) },
+    'an answer that is not JSON': { word: 'invalid', calls: NONE, answer: '{"format": 1,' },
+    'an answer over 64 KiB': { word: 'invalid', calls: NONE, answer: sent + ' '.repeat(64 * 1024) },
+    'an answer that names another ask': { word: 'invalid', calls: NONE, answer: JSON.stringify(blueOf('f'.repeat(32))) },
+    'an answer that looks like it holds a credential': { word: 'invalid', calls: NONE, answer: JSON.stringify(colourAnswer(id, 'use ' + SYNTHETIC_CREDENTIAL)) },
+    'a relay run that hc fails': { word: 'unconfirmed', calls: ALL, run: { ...reply('saved'), code: 1 } },
+    'a relay run that never ends': { word: 'unconfirmed', calls: ALL, run: reply('saved'), stopped: 'exec' },
+    'a worker command that fails': { word: 'unconfirmed', calls: ALL, run: workerRun(JSON.stringify({ result: 'saved' }), { code: 1 }) },
+    'a worker command that times out': { word: 'unconfirmed', calls: ALL, run: workerRun(JSON.stringify({ result: 'saved' }), { timed_out: true }) },
+    'a truncated reply': { word: 'unconfirmed', calls: ALL, run: workerRun(JSON.stringify({ result: 'saved' }), { truncated: true }) },
+    'a reply that is no JSON': { word: 'unconfirmed', calls: ALL, run: workerRun('saved') },
+    'an unknown word': { word: 'unconfirmed', calls: ALL, run: reply('constructor') },
+    'a word only this computer gives': { word: 'unconfirmed', calls: ALL, run: reply('machine') },
+  };
+
+  const outcomes = {};
+  for (const [name, row] of Object.entries(rows)) {
+    const { hc, calls } = relay({ machines: row.machines ?? [machineRow('studio'), machineRow('macbook')], jobs: { macbook: { t7: row.record ?? remoteJob() } },
+      runs: { macbook: { 'worker-answer': row.run ?? reply('saved') } } }, { stopped: ([verb]) => verb === row.stopped });
+    const word = await /** @type {Relay} */ (queueCommand).remoteAnswer({ machine: 'macbook', machineId: row.machineId ?? 'macbook-core', terminal: 't7', askId: id, digest,
+      generation: GENERATION, answer: row.answer ?? sent, env: row.env ?? {}, readWorkers: () => new Map([['macbook', row.home === null ? undefined : MACBOOK_HOME]]), hc });
+    outcomes[name] = { word, calls };
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.entries(rows).map(([name, { word, calls }]) => [name, { word, calls: whole.slice(0, calls) }])),
+    'each row gives its word, and an answer leaves only for the exact machine, job and copy');
+});
+
+// The queue command on the computer that draws the Inbox: its lead file holds `lead` and `bin` is first on its PATH.
+const inboxQueue = (t, lead, bin) => {
+  const home = temporaryFolder(t, 'herdr-relay-home-');
+  const queue = queueOutsideHerdr({ XDG_CONFIG_HOME: leadFolder(t, lead), PATH: bin + delimiter + process.env.PATH });
+  return (args, extra) => queue([...args, '--home', home], extra);
+};
+
+test("578 the remote commands reach a worker through hc, pass on a worker's refusal and fail loudly when hc cannot run", { skip: withoutShebang }, (t) => {
+  const lead = { workers: { macbook: { home: MACBOOK_HOME } } };
+  const ask = remoteItem('t7', 1);
+  const herdr = standInHerdr(t, { machines: [machineRow('macbook')], versions: { macbook: 4 }, jobs: { macbook: { t7: remoteJob() } },
+    runs: { macbook: { 'worker-menus t7': printedMenus([ask]), 'worker-answer': workerRun('{"result":"changed"}\n') } } });
+  const queue = inboxQueue(t, lead, herdr.bin);
+  const sent = JSON.stringify(blueOf(ask.askId));
+  const wait = ['remote-wait', '{"macbook":3}'];
+  const answer = ['remote-answer', 'macbook', 'macbook-core', 't7', ask.askId, ask.digest, GENERATION, '--answer', sent];
+  const outcome = ({ status, stdout, stderr }) => ({ status, stderr, printed: status === 0 ? JSON.parse(stdout) : stdout });
+
+  assert.deepEqual(outcome(queue(['remote-menus'])), { status: 0, stderr: '', printed: { machines: [
+    { name: 'macbook', id: 'macbook-core', version: 4, reached: true, unread: [], items: [ask] }] } });
+  const menuRuns = [jobList('macbook'), onWorker('macbook', 'node', pinnedQueue(LAUNCHED), 'worker-menus', 't7')];
+  assert.deepEqual(herdr.calls().filter(([verb]) => verb === 'exec'), menuRuns);
+  assert.deepEqual(outcome(queue(wait)), { status: 0, stderr: '', printed: { changed: ['macbook'] } });
+  assert.deepEqual(outcome(queue(answer)), { status: 0, stderr: '', printed: { result: 'changed' } }, "a worker's refusal is a result");
+  const relayed = [...menuRuns, onWorker('macbook', 'node', pinnedQueue(LAUNCHED), 'worker-answer', 't7', ask.askId, ask.digest, GENERATION, '--answer', sent)];
+  assert.deepEqual(herdr.calls().filter(([verb]) => verb === 'exec'), relayed);
+  const made = herdr.calls().length;
+  assert.deepEqual(outcome(queue(answer, { HC_TERMINAL_ID: 't9' })), { status: 0, stderr: '', printed: { result: 'caller' } });
+  assert.equal(herdr.calls().length, made, 'a refused caller runs no hc');
+
+  const failing = temporaryFolder(t, 'herdr-relay-bin-');
+  writeFileSync(join(failing, 'hc'), '#!/bin/sh\necho QUOKKAVELVET >&2\nexit 1\n', { mode: 0o755 });
+  for (const [why, PATH] of Object.entries({ 'hc is missing': temporaryFolder(t, 'herdr-relay-bin-'), 'hc fails': failing })) {
+    for (const command of [wait, ['remote-menus'], answer]) {
+      const run = queue(command, { PATH });
+      assert.deepEqual({ status: run.status, stdout: run.stdout }, { status: 1, stdout: '' }, why + ': ' + command[0] + ' fails and prints no result');
+      assert.match(run.stderr, /^queue: [^\n]+\n$/, why + ': ' + command[0] + ' says so in one line');
+      assert.doesNotMatch(run.stderr, /QUOKKAVELVET/, 'without what hc printed');
+    }
+  }
+});
+
+test("578 menus names the lead file's workers, and without one names none and calls no Herdr command", { skip: withoutShebang }, (t) => {
+  const herdr = standInHerdr(t, { machines: [machineRow('macbook')], versions: { macbook: 4 }, jobs: { macbook: {} }, runs: {} });
+  const menus = (lead) => {
+    const run = inboxQueue(t, lead, herdr.bin)(['menus', blockedAt('t1')]);
+    assert.deepEqual({ status: run.status, stderr: run.stderr }, { status: 0, stderr: '' }, JSON.stringify(lead));
+    const { workers, problems } = JSON.parse(run.stdout);
+    return { workers, problems };
+  };
+  assert.deepEqual(menus({ cap: 3, workers: { macbook: { home: MACBOOK_HOME, cap: 2 }, studio: {} } }), { workers: ['macbook', 'studio'], problems: [] });
+  for (const lead of [undefined, {}, { cap: 'off' }, { workers: {} }]) {
+    assert.deepEqual(menus(lead), { workers: undefined, problems: [] }, 'no worker is named for the lead file ' + JSON.stringify(lead));
+  }
+  const refused = ['{"workers": QUOKKAVELVET', [], { workers: ['macbook'] }, { workers: { local: {} } }, { workers: { 'QUOKKAVELVET/1': {} } },
+    { workers: { macbook: 'QUOKKAVELVET' } }, ...['QUOKKAVELVET', '/', '/home/owner/', '/home/../QUOKKAVELVET', '/home/QUOKKA\nVELVET', 7].map((home) => ({ workers: { macbook: { home } } }))];
+  for (const lead of refused) {
+    const { workers, problems } = menus(lead);
+    assert.equal(workers, null, 'the workers are unknown for the lead file ' + JSON.stringify(lead));
+    assert.equal(problems.length, 1, 'and one line says so');
+    assert.doesNotMatch(problems[0], /QUOKKA/, 'without what the file holds');
+  }
+  assert.deepEqual(herdr.calls(), [], 'the local menus call no Herdr command');
 });
