@@ -751,7 +751,9 @@ const UNLISTED = { items: [], problems: ["Stopped jobs: Herdr's terminal list co
 test('queue menus prints the waiting menus as JSON, writes nothing and refuses any other argument shape', (t) => {
   const home = temporaryFolder(t, 'herdr-queue-home-');
   const id = writeAsk(home, 't1', 1);
-  const menus = (...args) => spawnSync(process.execPath, [QUEUE, 'menus', ...args], { encoding: 'utf8' });
+  // No lead file of this computer's may name a worker in what is printed.
+  const env = { ...process.env, XDG_CONFIG_HOME: leadFolder(t, undefined) };
+  const menus = (...args) => spawnSync(process.execPath, [QUEUE, 'menus', ...args], { encoding: 'utf8', env });
   const files = () => readdirSync(home, { recursive: true }).sort();
   const before = files();
 
@@ -790,14 +792,14 @@ test('queue menus prints the waiting menus as JSON, writes nothing and refuses a
   if (made !== undefined && /** @type {NodeJS.ErrnoException | undefined} */ (made.error)?.code !== 'ENOENT') {
     assert.equal(made.error, undefined, 'mkfifo starts');
     assert.equal(made.status, 0, `the named pipe is made: ${made.stderr}`);
-    const piped = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt('t7'), '--home', home], { encoding: 'utf8', timeout: 10_000 });
+    const piped = spawnSync(process.execPath, [QUEUE, 'menus', blockedAt('t7'), '--home', home], { encoding: 'utf8', timeout: 10_000, env });
     assert.equal(piped.status, 0, `menus returns with a named pipe as a newer ask: ${piped.stderr}`);
     const listed = JSON.parse(piped.stdout);
     assert.ok(listed.items.every((item) => item.terminal !== 't7' || item.answerable !== true), "no ask of the terminal is answerable");
     const stuckLines = listed.problems.filter((problem) => problem.startsWith(`Waiting menu t7/${askIdOf(2)}:`));
     assert.deepEqual(stuckLines, [`Waiting menu t7/${askIdOf(2)}: ask.json is no regular file, so the job's hook may be stuck`],
       'the panel says the record is no regular file, in exactly one line');
-    const refused = spawnSync(process.execPath, [QUEUE, 'waiting-menu', 't7', '--home', home], { encoding: 'utf8', timeout: 10_000 });
+    const refused = spawnSync(process.execPath, [QUEUE, 'waiting-menu', 't7', '--home', home], { encoding: 'utf8', timeout: 10_000, env });
     assert.equal(refused.status, 1, `waiting-menu refuses: ${refused.stderr}`);
     assert.ok(refused.stderr.includes(`t7/${pipeId}: no waiting ask: a record of the job is no regular file`), refused.stderr);
   }
@@ -1974,6 +1976,10 @@ const WITHHELD = { ...PERMISSION, input: 'Not shown here: it looks like it holds
 const LEAKY_QUESTION = { questions: [{ ...COLOUR, question: 'Which QUOKKAVELVET colour?',
   options: [{ label: 'Red', description: 'Uses ' + SYNTHETIC_CREDENTIAL }, { label: 'Blue', description: 'The cool one' }] }] };
 const LEAKY_PLAN = { ...PLAN, plan: 'AXOLOTLPRISM\n1. Export ' + SYNTHETIC_CREDENTIAL + '.' };
+// Synthetic credentials `redact` has no pattern for, built from pieces so that no secret scanner reads one here.
+const BASIC_VALUE = Buffer.from(['made-up-user', 'made-up-pass-1'].join(':')).toString('base64');
+const BASIC_HEADER = ['Authorization:', 'Basic', BASIC_VALUE].join(' ');
+const LABELLED_VALUE = ['Zq7', 'madeUpValue'].join('');
 const byTerminal = (items) => items.toSorted((a, b) => a.terminal.localeCompare(b.terminal));
 
 test("578 worker-menus lists a native job record's asks with digest and generation, leaves out delivery, marker and approval questions, and names an unreadable terminal", async (t) => {
@@ -2048,14 +2054,15 @@ const withoutShebang = process.platform === 'win32' && 'the controlled PATH uses
 
 test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a question or plan that looks like it holds a credential', { skip: withoutShebang }, (t) => {
   const home = temporaryFolder(t, 'herdr-worker-home-');
-  const asks = { t1: {}, t2: PLAN, t3: WITHHELD, t4: LEAKY_QUESTION, t5: LEAKY_PLAN };
+  const asks = { t1: {}, t2: PLAN, t3: WITHHELD, t4: LEAKY_QUESTION, t5: LEAKY_PLAN,
+    t6: { ...PLAN, plan: 'NARWHALQUARTZ\n1. Call it with ' + BASIC_HEADER } };
   const ids = Object.entries(asks).map(([address, fields], index) => writeAsk(home, address, index + 1, { fields }));
   const queue = workerQueue(t, home, Object.fromEntries(Object.keys(asks).map((address) => [address, jobRecord(address)])));
 
   const run = queue(['worker-menus', ...Object.keys(asks)]);
 
   assert.deepEqual({ status: run.status, stderr: run.stderr }, { status: 0, stderr: '' });
-  for (const kept of [SYNTHETIC_CREDENTIAL, 'QUOKKAVELVET', 'AXOLOTLPRISM', ids[3], ids[4]]) {
+  for (const kept of [SYNTHETIC_CREDENTIAL, 'QUOKKAVELVET', 'AXOLOTLPRISM', ids[3], ids[4], BASIC_VALUE, 'NARWHALQUARTZ', ids[5]]) {
     assert.ok(!run.stdout.includes(kept), 'nothing of an ask that looks like it holds a credential is printed: ' + kept);
   }
   const { items, unread } = JSON.parse(run.stdout);
@@ -2066,7 +2073,7 @@ test('ANTI-REGRESSION: worker-menus prints a clean ask whole and nothing of a qu
     { ...common('t2', 1), kind: 'plan', toolName: 'ExitPlanMode', plan: PLAN.plan },
     { ...common('t3', 2), kind: 'permission', toolName: 'Bash', input: WITHHELD.input, whole: false },
   ], 'a clean ask, and a permission whose text the hook withheld, is printed whole');
-  assert.deepEqual(unread.toSorted(), ['t4', 't5'], 'the terminal of a withheld ask is named as unread');
+  assert.deepEqual(unread.toSorted(), ['t4', 't5', 't6'], 'the terminal of a withheld ask is named as unread');
 });
 
 const pickOf = (question, label) => (id) => ({ format: 1, askId: id, by: 'panel', answers: { [question.question]: { choices: [label] } } });
@@ -2271,7 +2278,7 @@ test('578 remote-wait names the worker whose version already changed or that rin
   const seen = { macbook: 4, studio: 9 };
   const versions = { macbook: 4, studio: 9, spare: 2 };
   const missed = { jsonrpc: '2.0', method: 'missed', params: { seq: 12, terminals: [] } };
-  /** @type {Record<string, { seen?: object, versions?: object, after?: (line: { push: (message: object) => void, end: () => void }) => void, ends: string[] | string }>} */
+  /** @type {Record<string, { seen?: object, versions?: object, replies?: number, after?: (line: { push: (message: object) => void, end: () => void }) => void, ends: string[] | string }>} */
   const rows = {
     'a version that already changed': { versions: { ...versions, macbook: 5 }, ends: ['macbook'] },
     'two versions that already changed': { versions: { ...versions, macbook: 5, studio: 1 }, ends: ['macbook', 'studio'] },
@@ -2287,6 +2294,8 @@ test('578 remote-wait names the worker whose version already changed or that rin
     'missed events': { after: ({ push }) => push(missed), ends: ['macbook', 'studio', 'spare'] },
     'its limit': { ends: [] },
     'the end of its own connection': { after: ({ end }) => end(), ends: FAILED },
+    // Two replies are the subscription's and macbook's version, so the ring comes before studio's version.
+    'a ring after a changed version': { versions: { ...versions, macbook: 5 }, replies: 2, after: ({ push }) => push(ringOf('studio')), ends: ['macbook', 'studio'] },
   };
 
   for (const [name, row] of Object.entries(rows)) {
@@ -2298,7 +2307,7 @@ test('578 remote-wait names the worker whose version already changed or that rin
       row.after?.(line);
       setImmediate(() => limit.abort());
     };
-    const { connect, calls, held } = relay({ versions: row.versions ?? versions }, { replies: 1 + Object.keys(asked).length, after });
+    const { connect, calls, held } = relay({ versions: row.versions ?? versions }, { replies: row.replies ?? 1 + Object.keys(asked).length, after });
     const waiting = /** @type {Relay} */ (queueCommand).remoteWait({ readWorkers, seen: asked, connect, timeout: (ms) => {
       limits.push(ms);
       return limit.signal;
@@ -2447,16 +2456,35 @@ test('ANTI-REGRESSION: a worker reply that is truncated, oversized, malformed or
     const result = read(items(remoteItem('t7', 1, content), eight));
     assert.deepEqual(result, { items: [asPrinted(eight)], unread: ['t7'] }, 'a ' + name + ' that looks like it holds a credential leaves its own terminal unread');
   }
+
+  const clean = ['Which token: blue or green?', 'Use basic authorization for this page?', 'password: string', 'The key: 3 cards']
+    .map((question, index) => remoteItem('t7', index + 1, { questions: [{ ...COLOUR, question }] }));
+  assert.deepEqual(read(items(...clean)), { items: asPrinted(clean), unread: [] }, 'words about a credential that hold none are shown whole');
+
+  const labelled = {
+    'a Basic Authorization header': BASIC_HEADER,
+    'the header written as JSON': JSON.stringify({ Authorization: ['Basic', BASIC_VALUE].join(' ') }, null, 1),
+    'another scheme': ['Authorization:', 'Digest', LABELLED_VALUE].join(' '),
+    'a password with a colon': 'password: ' + LABELLED_VALUE,
+    'a quoted api_key with a colon': '"api_key": "' + LABELLED_VALUE + '"',
+    'a client_secret with a colon': 'client_secret: ' + LABELLED_VALUE,
+  };
+  const given = Object.fromEntries(Object.entries(labelled).map(([name, input]) => {
+    const { items: shown, unread } = read(items(remoteItem('t7', 1, { ...PERMISSION, input }), eight));
+    return [name, { shown: shown.map(({ terminal }) => terminal), unread }];
+  }));
+  assert.deepEqual(given, Object.fromEntries(Object.keys(labelled).map((name) => [name, { shown: ['t8'], unread: ['t7'] }])),
+    'an ask with a header or labelled value of a credential is withheld, and only its own terminal is unread');
 });
 
-test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed', async () => {
+test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow copy it was shown, never from a Herdr terminal or for another answerer, and reports a lost reply as unconfirmed', async (t) => {
   const id = askIdOf(1);
   const digest = 'd'.repeat(64);
   const sent = JSON.stringify(blueOf(id));
   const reply = (result) => workerRun(JSON.stringify({ result }));
   // Every call one relayed answer makes, in order; a refusal stops after the first few, as its row counts.
-  const whole = [['machine', 'ls', '--json'], ['get', 'macbook/t7', '--json'],
-    onWorker('macbook', 'node', pinnedQueue(LAUNCHED), 'worker-answer', 't7', id, digest, GENERATION, '--answer', sent)];
+  const whole = [['machine', 'ls', '--json'], ['get', 'macbook-core/t7', '--json'],
+    onWorker('macbook-core', 'node', pinnedQueue(LAUNCHED), 'worker-answer', 't7', id, digest, GENERATION, '--answer', sent)];
   const [NONE, MACHINE, RECORD, ALL] = [0, 1, 2, 3];
   /** @type {Record<string, { word: string, calls: number, machines?: object[], record?: object | string, run?: object, home?: string | null, machineId?: string, env?: object, answer?: string, stopped?: string }>} */
   const rows = {
@@ -2493,13 +2521,38 @@ test('ANTI-REGRESSION: remote-answer reaches only the machine, job and workflow 
     'a word only this computer gives': { word: 'unconfirmed', calls: ALL, run: reply('machine') },
   };
 
+  const send = (hc, row = /** @type {{ machineId?: string, answer?: string, env?: object, home?: string | null }} */ ({})) => /** @type {Relay} */ (queueCommand)
+    .remoteAnswer({ machine: 'macbook', machineId: row.machineId ?? 'macbook-core', terminal: 't7', askId: id, digest, generation: GENERATION,
+      answer: row.answer ?? sent, env: row.env ?? {}, readWorkers: () => new Map([['macbook', row.home === null ? undefined : MACBOOK_HOME]]), hc });
+
+  await t.test('an answer that holds an Authorization header is invalid and reaches no hc', async () => {
+    const { hc, calls } = relay({ machines: [machineRow('macbook')], jobs: { macbook: { t7: remoteJob() } },
+      runs: { macbook: { 'worker-answer': reply('saved') } } });
+    const word = await send(hc, { answer: JSON.stringify(colourAnswer(id, BASIC_HEADER)) });
+    assert.deepEqual({ word, calls }, { word: 'invalid', calls: [] });
+  });
+
+  await t.test('a name that moves to another machine after the machine list was read takes nothing with it', async () => {
+    const jobs = { t7: remoteJob() };
+    const run = { 'worker-answer': reply('saved') };
+    const world = { machines: [machineRow('macbook')], jobs: { macbook: jobs, 'macbook-was': jobs }, runs: { macbook: run, 'macbook-was': run } };
+    const { hc, calls } = relay(world);
+    const word = await send(async (args) => {
+      const listed = await hc(args);
+      if (args[0] === 'machine') world.machines = [machineRow('macbook-was', { id: 'macbook-core' }), machineRow('macbook', { id: 'other-core' })];
+      return listed;
+    });
+    const toNew = calls.filter(([verb, target, machine]) => (verb === 'get' && /^(macbook|other-core)\//.test(target))
+      || (verb === 'exec' && ['macbook', 'other-core'].includes(machine)));
+    assert.deepEqual(toNew, [], 'nothing, the answer text included, is addressed to the machine that now has the name');
+    assert.deepEqual({ word, calls }, { word: 'saved', calls: whole }, 'the machine that was checked is read and answered');
+  });
+
   const outcomes = {};
   for (const [name, row] of Object.entries(rows)) {
     const { hc, calls } = relay({ machines: row.machines ?? [machineRow('studio'), machineRow('macbook')], jobs: { macbook: { t7: row.record ?? remoteJob() } },
       runs: { macbook: { 'worker-answer': row.run ?? reply('saved') } } }, { stopped: ([verb]) => verb === row.stopped });
-    const word = await /** @type {Relay} */ (queueCommand).remoteAnswer({ machine: 'macbook', machineId: row.machineId ?? 'macbook-core', terminal: 't7', askId: id, digest,
-      generation: GENERATION, answer: row.answer ?? sent, env: row.env ?? {}, readWorkers: () => new Map([['macbook', row.home === null ? undefined : MACBOOK_HOME]]), hc });
-    outcomes[name] = { word, calls };
+    outcomes[name] = { word: await send(hc, row), calls };
   }
   assert.deepEqual(outcomes, Object.fromEntries(Object.entries(rows).map(([name, { word, calls }]) => [name, { word, calls: whole.slice(0, calls) }])),
     'each row gives its word, and an answer leaves only for the exact machine, job and copy');
@@ -2529,22 +2582,24 @@ test("578 the remote commands reach a worker through hc, pass on a worker's refu
   assert.deepEqual(herdr.calls().filter(([verb]) => verb === 'exec'), menuRuns);
   assert.deepEqual(outcome(queue(wait)), { status: 0, stderr: '', printed: { changed: ['macbook'] } });
   assert.deepEqual(outcome(queue(answer)), { status: 0, stderr: '', printed: { result: 'changed' } }, "a worker's refusal is a result");
-  const relayed = [...menuRuns, onWorker('macbook', 'node', pinnedQueue(LAUNCHED), 'worker-answer', 't7', ask.askId, ask.digest, GENERATION, '--answer', sent)];
-  assert.deepEqual(herdr.calls().filter(([verb]) => verb === 'exec'), relayed);
+  const answered = herdr.calls().filter(([verb]) => verb === 'exec');
   const made = herdr.calls().length;
   assert.deepEqual(outcome(queue(answer, { HC_TERMINAL_ID: 't9' })), { status: 0, stderr: '', printed: { result: 'caller' } });
   assert.equal(herdr.calls().length, made, 'a refused caller runs no hc');
 
   const failing = temporaryFolder(t, 'herdr-relay-bin-');
   writeFileSync(join(failing, 'hc'), '#!/bin/sh\necho QUOKKAVELVET >&2\nexit 1\n', { mode: 0o755 });
-  for (const [why, PATH] of Object.entries({ 'hc is missing': temporaryFolder(t, 'herdr-relay-bin-'), 'hc fails': failing })) {
-    for (const command of [wait, ['remote-menus'], answer]) {
-      const run = queue(command, { PATH });
-      assert.deepEqual({ status: run.status, stdout: run.stdout }, { status: 1, stdout: '' }, why + ': ' + command[0] + ' fails and prints no result');
-      assert.match(run.stderr, /^queue: [^\n]+\n$/, why + ': ' + command[0] + ' says so in one line');
-      assert.doesNotMatch(run.stderr, /QUOKKAVELVET/, 'without what hc printed');
-    }
+  const missing = temporaryFolder(t, 'herdr-relay-bin-');
+  for (const [why, command, PATH] of /** @type {[string, string[], string][]} */ ([['hc is missing', wait, missing],
+    ['hc fails', ['remote-menus'], failing], ['hc fails', answer, failing]])) {
+    const run = queue(command, { PATH });
+    assert.deepEqual({ status: run.status, stdout: run.stdout }, { status: 1, stdout: '' }, why + ': ' + command[0] + ' fails and prints no result');
+    assert.match(run.stderr, /^queue: [^\n]+\n$/, why + ': ' + command[0] + ' says so in one line');
+    assert.doesNotMatch(run.stderr, /QUOKKAVELVET/, 'without what hc printed');
   }
+  // Compared last, so that a relay addressed wrongly hides none of the runs above.
+  const relayed = [...menuRuns, onWorker('macbook-core', 'node', pinnedQueue(LAUNCHED), 'worker-answer', 't7', ask.askId, ask.digest, GENERATION, '--answer', sent)];
+  assert.deepEqual(answered, relayed);
 });
 
 test("578 menus names the lead file's workers, and without one names none and calls no Herdr command", { skip: withoutShebang }, (t) => {
@@ -2566,6 +2621,7 @@ test("578 menus names the lead file's workers, and without one names none and ca
     assert.equal(workers, null, 'the workers are unknown for the lead file ' + JSON.stringify(lead));
     assert.equal(problems.length, 1, 'and one line says so');
     assert.doesNotMatch(problems[0], /QUOKKA/, 'without what the file holds');
+    assert.ok(problems[0].endsWith('so their questions were not read'), 'and says they were not read: ' + problems[0]);
   }
   assert.deepEqual(herdr.calls(), [], 'the local menus call no Herdr command');
 });

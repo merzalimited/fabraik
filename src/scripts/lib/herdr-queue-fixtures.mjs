@@ -1829,7 +1829,7 @@ export function plantStaleLock(state) {
 // version of the document fabraik.inbox; `jobs`, by machine, the record of each address that machine's own job list names; and
 // `runs`, by machine, the finished run of a queue command there, by its words after the script's path, or by `worker-answer`
 // alone. A version or record that is a string is the kind of the error Herdr gives, and a machine without jobs or without the
-// run fails that command.
+// run fails that command. `get` and `exec` take a machine by its name or, as `machines` holds it, its permanent id.
 
 // The finished `hc exec --json` run of a worker command that printed `printed`; `fields` replace fields of its reply.
 export function workerRun(printed, fields = {}) {
@@ -1841,15 +1841,16 @@ export function workerRun(printed, fields = {}) {
 export function herdrRun(world, args) {
   const printed = (reply) => ({ code: 0, stdout: JSON.stringify(reply), stderr: '' });
   const [verb, target] = args;
+  const named = (word) => world.machines.find((row) => row.id === word)?.name ?? word;
   if (args.join(' ') === 'machine ls --json') return printed({ machines: world.machines });
   if (verb === 'get' && args.length === 3 && args[2] === '--json') {
     const [machine, address] = target.split('/');
-    const record = world.jobs[machine]?.[address] ?? 'not_found';
+    const record = world.jobs[named(machine)]?.[address] ?? 'not_found';
     if (typeof record !== 'string') return printed({ ...record, address: target });
     return { code: record === 'not_found' ? 3 : 1, stdout: '', stderr: JSON.stringify({ error: { kind: record, message: record + ' ' + target } }) };
   }
   if (verb === 'exec' && target === '--on') {
-    const machine = args[2];
+    const machine = named(args[2]);
     const words = args.slice(args.indexOf('--') + 1);
     const jobs = world.jobs[machine];
     if (words[0] === 'hc' && jobs) {

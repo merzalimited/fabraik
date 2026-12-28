@@ -6502,7 +6502,7 @@ test('ANTI-REGRESSION: the Inbox never says nobody needs you while a read of the
 const NOBODY = 'Nobody needs you. 0 running.';
 const SENT = 'Sent; waiting for the job to take it';
 const RETRY_MS = 60_000;
-const WORKERS_UNREAD = 'Worker machines: the lead file could not be read, so their questions are not shown';
+const WORKERS_UNREAD = 'Worker machines: the lead file could not be read, so their questions were not read';
 const MACBOOK_UNREACHED = 'macbook cannot be reached, so its questions were not read.';
 const MACBOOK_UNREAD = 'Some questions on macbook could not be read. Check its tabs.';
 
@@ -6625,6 +6625,14 @@ test('578 the Inbox shows local and machine-badged remote questions and permissi
   await pressHandled(host);
   const drawn = strings(host.render());
   assert.ok(drawn.includes('card 8') && drawn.includes(SENT), `with its receipt: ${drawn.join(' | ')}`);
+
+  // macbook/t3 and studio/t3 ask under one ask id, and the read after the answer still lists both as they were.
+  const twins = await fleetScene({ workers: ['macbook', 'studio'], machines: [workerRead('macbook', [question]), workerRead('studio', [partial])],
+    answer: () => printed({ result: 'saved' }) });
+  await press(twins, buttonOf(twins.render(), remoteKey('macbook', 3), '8080'));
+  tree = twins.render();
+  assert.ok(!strings(tree).includes('Which port on macbook?'), `the answered ask on macbook left Needs you: ${strings(tree).join(' | ')}`);
+  assert.deepEqual(controlNames(cardShowing(tree, 'npm run deploy')), ['Deny', sendName(9)], "studio's ask of the same id still waits with its answers");
 });
 
 // new behaviour (card #578, S3 test 2)
@@ -6729,6 +6737,41 @@ test("ANTI-REGRESSION: an unread worker's last known ask stays shown with no con
   const unlisted = await fleetScene({ workers: null });
   assert.deepEqual(inboxSaid(unlisted), unsure, 'a list of workers never read');
   assert.ok(listLines(unlisted).includes(WORKERS_UNREAD), 'and its problem is drawn');
+
+  await t.test('a read overtaken by a queued full re-read restores no control', async () => {
+    /** @type {Fleet} */
+    const fleet = { workers: ['macbook'], machines: readWhole };
+    const host = await fleetScene(fleet);
+    const listed = () => host.batch(ASKS_FOLDER, [`${ASKS_FOLDER}/t1/${menuAskId(1)}/ask.json`]);
+    const overtaken = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+    fleet.hold = overtaken.promise;
+    const reading = host.click(refreshControl(host.render()));
+    await nextTurn();
+    fleet.workers = null;
+    await listed();
+    assertLastKnown(host.render(), first, 'the list of workers lost during a read');
+    const queued = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+    Object.assign(fleet, { workers: ['macbook'], hold: queued.promise });
+    await listed();
+    overtaken.resolve();
+    await reading;
+    await nextTurn();
+    assert.equal(workersNamed(host).length, 3, 'the queued read of every worker is running');
+    assertLastKnown(host.render(), first, 'once the overtaken read lands');
+    queued.resolve();
+    await nextTurn();
+    assertAnswerable(host.render(), first, 'once the queued read lands');
+  });
+
+  await t.test('a last known card has no Open', async () => {
+    /** @type {Fleet} */
+    const fleet = { workers: ['macbook'], machines: readWhole, agents: [herdrAgent('macbook/t3', 'blocked', 3)] };
+    const host = await fleetScene(fleet);
+    assert.deepEqual(controlNames(cardShowing(host.render(), 'Which port first?')), ['8080', '9090', 'Open', sendName(7)], 'read whole, its card has one Open');
+    fleet.machines = [unreachedWorker('macbook')];
+    await workerChanged(host, 'macbook');
+    assertLastKnown(host.render(), first, 'blocked, its ask last known');
+  });
 });
 
 // new behaviour (card #578, S3 test 3)
