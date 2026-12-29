@@ -530,6 +530,44 @@ test('768 ANTI-REGRESSION: interrupted publication requires fresh verification a
 });
 
 // new behaviour
+test('769 ANTI-REGRESSION: rebuild an absent recorded bundle', async (t) => {
+  const fx = fixture(t);
+  const { home, env, source, commit } = fx;
+  const { run } = transport(source, env);
+  const { materializeWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const oracle = expected(fx, 'sonnet');
+  const initial = await materializeWorkflowBundle({ home: home.folder, env, spawnSync: run });
+  const bytes = checkBundle(initial, commit, oracle);
+  const store = dirname(initial.folder);
+  assert.equal(dirname(store), join(env.XDG_STATE_HOME, 'fabraik-lead', 'bundles'));
+  const ledger = join(store, 'verified.json');
+  const key = basename(initial.folder);
+  const recorded = { current: key, publications: [{ key, sha256: hash(bytes) }] };
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), recorded);
+  makeWritable(initial.folder);
+  rmSync(initial.folder, { recursive: true });
+
+  const smoke = t.mock.fn((file, args, options) => {
+    assert.equal(resolve(options.cwd, args[0]), join(options.cwd, ENTRY));
+    assert.equal(lstatSync(initial.folder, { throwIfNoEntry: false }), undefined);
+    checkSealed(options.cwd);
+    const result = run(file, args, options);
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.toString(), 'usage: node scripts/coordinator.mjs open --login NAME\n');
+    return result;
+  });
+  const restored = await materializeWorkflowBundle({
+    home: home.folder, env,
+    spawnSync: (file, args, options) => file === process.execPath ? smoke(file, args, options) : run(file, args, options),
+  });
+  assert.equal(smoke.mock.callCount(), 1);
+  assert.equal(restored.folder, initial.folder);
+  assert.deepEqual(checkBundle(restored, commit, oracle), bytes);
+  checkSealed(restored.folder);
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), recorded);
+});
+
+// new behaviour
 test('768 ANTI-REGRESSION: collection keeps every reference and five verified publications', async (t) => {
   const { root, home, env, source, reviewed, commit } = fixture(t);
   const { run } = transport(source, env);
