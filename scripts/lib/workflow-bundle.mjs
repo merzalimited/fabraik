@@ -332,8 +332,8 @@ function activate(root, payload, key, spawnSync, lock) {
   const { current, publications } = readLedger(root);
   const recorded = publications.find((entry) => entry.key === key);
   const existing = lstatSync(folder, { throwIfNoEntry: false });
-  if (recorded) {
-    if (!existing || recorded.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
+  if (recorded && recorded.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
+  if (recorded && existing) {
     verifyBundle(folder, publication);
   } else {
     // An interrupted rename or collection can leave an unrecorded key. Prove it afresh in place.
@@ -348,7 +348,7 @@ function activate(root, payload, key, spawnSync, lock) {
       throw problem ?? new Error(`workflow bundle publication collision at ${folder}`);
     }
     if (!existing) renameSync(candidate, folder);
-    publications.push(publication);
+    if (!recorded) publications.push(publication);
   }
   if (key !== current) writeLedger(root, { current: key, publications }, lock);
   return { folder, built: !existing };
