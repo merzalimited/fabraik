@@ -176,6 +176,11 @@ home's rule wins.
 7. **Delivery.** Deliver by pull request only, and run no `scripts/gates/pre-push-main` from the project.
 8. **An enrolled project's job.** Where the entry is coordinated and records a `repositoryId`, the clone lives at
    `projects/<name>` and the job runs on the Home's workflow, never the project's.
+   - **Project tools.** Run package managers, test runners, cloud and database tools in the disposable job worktree.
+     On Claude Code use item 4a's scratch script. For a direct command on Codex use the
+     [explicit `cd` prefix](codex.md#3-start-the-job). In coordinated jobs marked with `PRE_APPROVED_RUN_REPO`,
+     both guards refuse recognized tools in the Home root checkout and its subfolders because stray files block
+     Home updates. Unmarked sessions have no such protection.
    - **Files.** The worklog, each receipt of the Home's `scripts/run-log.mjs` and the saved review folder are under
      `<home>/.claude/worklog/<name>/`, never in the project's worktree. Run `run-log.mjs` from the job worktree through
      the scratch-script form.

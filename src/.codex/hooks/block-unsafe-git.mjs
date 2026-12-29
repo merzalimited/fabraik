@@ -40,7 +40,7 @@ let operatingRoot = "";
  * @param {Awaited<ReturnType<typeof loadGuard>>} guard
  */
 async function judge(raw, {
-  READ_ONLY_SEAT, blockReason, checkoutContext, homeJobWorktrees, CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard,
+  READ_ONLY_SEAT, blockReason, checkoutContext, homeJobWorktrees, isHomeRootCheckout, CODEX_HERDR_BIND, bindCodexHerdrJob, codexCommandForGuard,
   codexCwdForGuard, homeCodexLaunch, readCodexAppRun, readCodexHerdrDeliveryBinding, readCodexHerdrTerminal, SEAT_ROLE_ENV,
   treeSettings,
 }) {
@@ -121,6 +121,7 @@ async function judge(raw, {
     runUnavailable,
     herdrTerminal: Boolean(herdr?.terminal || homeCodex),
     homeJobs: () => homeJobWorktrees(operatingRoot),
+    isEnrolledHomeRoot: process.env.PRE_APPROVED_RUN_REPO === undefined ? undefined : (dir) => isHomeRootCheckout(dir, operatingRoot),
     homeCodex,
   });
   if (reason) refuse(reason, connection === null);

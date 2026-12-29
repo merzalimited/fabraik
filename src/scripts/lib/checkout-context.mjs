@@ -1,4 +1,4 @@
-// Resolves Git checkout identity for the root-checkout guard rule, the home job worktrees and the app run connection, and
+// Resolves Git checkout identity for the checkout guard rules, the home job worktrees and the app run connection, and
 // reads the native Codex job identity off its Herdr record.
 // Git decides whether a directory is the root checkout or a linked worktree. In the root checkout,
 // --git-dir and --git-common-dir name the same .git directory. A linked worktree has a private
@@ -43,6 +43,23 @@ const sameDirectory = (path, other) => {
   return one.dev === two.dev && one.ino === two.ino;
 };
 
+// No read uses an inherited index, follows a replacement or starts a file monitor.
+function checkoutReader(dir) {
+  const git = gitRunner(dir);
+  return (folder, ...args) => git(['--no-replace-objects', '-c', 'core.fsmonitor=false', '-C', folder, ...args]).replace(/\r?\n$/, '');
+}
+
+// Nested clones and linked worktrees have their own top level even when they live under Home.
+export function isHomeRootCheckout(dir, operatingRoot) {
+  try {
+    const read = checkoutReader(dir);
+    return sameDirectory(read(dir, 'rev-parse', '--show-toplevel'), operatingRoot);
+  } catch {
+    // A directory created earlier in the submitted command may not yet exist.
+    return false;
+  }
+}
+
 // Whether Fabraik manages the main working tree holding `dir`: it is the repository of `operatingRoot`, the root the hook
 // runs for; it holds a Fabraik settings file or manifest on disk, in the index or in HEAD; or a Home of the hook's own lists
 // it, recognised by its folder: the hook's main checkout, or the Home whose projects/ holds that checkout; a listed
@@ -55,9 +72,7 @@ function isManaged(dir, operatingRoot) {
   // Each of these makes the command act on another repository, or on its refs or files.
   const redirected = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_REFERENCE_BACKEND'].find((name) => process.env[name] !== undefined);
   if (redirected) throw new Error(`${redirected} is set, so the command may act on another repository`);
-  // No read uses an inherited index, follows a replacement or starts a file monitor.
-  const git = gitRunner(dir);
-  const read = (folder, ...args) => git(['--no-replace-objects', '-c', 'core.fsmonitor=false', '-C', folder, ...args]).replace(/\r?\n$/, '');
+  const read = checkoutReader(dir);
   const commonDir = (folder) => read(folder, 'rev-parse', '--path-format=absolute', '--git-common-dir');
   const ownCommonDir = commonDir(operatingRoot);
   const targetCommonDir = commonDir(dir);
