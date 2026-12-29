@@ -1,9 +1,8 @@
 // unsafe-git.test.mjs — mutation-proof unit tests for the PreToolUse(Bash) guard rules.
 // Run: node --test scripts/lib/   (or `npm run test:scripts`)
 //
-// Every blocked fixture asserts the exact rule reason, or for the run session rules the opening words
-// the launcher's witness reads and the text the reason must name, never a bare truthy, so a rule that
-// fires for the wrong reason reddens a test instead of hiding behind another rule's verdict.
+// Blocked fixtures check the exact rule reason or its required guidance, including the opening words
+// the launcher's witness reads for run sessions, so a refusal by the wrong rule fails the test.
 
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -999,6 +998,42 @@ test('ANTI-REGRESSION: a cd that could have failed keeps the old directory as a 
   assert.equal(blockReason(`cd "${JOB}" || exit 1; git commit -m "wip"`, inJob), '');
   // `&&` replaces the set, so a cd into a worktree from the root still passes.
   assert.equal(blockReason(`cd "${JOB}" && git commit -m "wip"`, inRoot), '');
+});
+
+test('726 ANTI-REGRESSION: enrolled project tools stay out of the Home root', () => {
+  const run = { preApproved: { boundCard: '726' } };
+  const enrolled = { ...run, isEnrolledHomeRoot: isRootCheckout };
+  const tools = [
+    'npm test', 'npx playwright test', 'pnpm install', 'yarn install', 'bun test', 'bunx vitest',
+    'pip install .', 'pip3 install .', 'cargo test', 'vitest run', 'jest', 'pytest', 'playwright test',
+    'node --test', 'go test ./...', 'python -m pytest', 'python3 -m pytest',
+    'aws s3 ls', 'az account show', 'gcloud config list', 'wrangler dev', 'firebase deploy', 'vercel build',
+    'supabase status', 'psql -l', 'mysql --version', 'prisma generate',
+    'CI=1 npm test', 'env CI=1 pytest', '/usr/local/bin/supabase status',
+    'node scripts/run-log.mjs label -- npm test', 'node /home/scripts/run-log.mjs label -- node --test',
+  ];
+  for (const command of tools) {
+    assert.equal(blockReason(command, inJob, enrolled), '', command);
+    assert.equal(blockReason(command, inJob), '', `standalone: ${command}`);
+    assert.equal(blockReason(command, inJob, run), '', `Home repository job: ${command}`);
+  }
+  for (const command of [
+    `cd "${JOB}" && npm test`, 'cd "$JOB" && npm test', 'cd ../elsewhere && npm test',
+    'echo "supabase status && npm test"', 'node scripts/board.mjs --intake',
+    'node scripts/owner-queue.mjs', 'hc ls --json', 'git status --short', 'gh issue view 726',
+    'cat .claude/worklog/job-726.md', 'bash /tmp/check-project.sh',
+  ]) assert.equal(blockReason(command, inRoot, enrolled), '', command);
+
+  const refused = (command, checkout) => {
+    const reason = blockReason(command, checkout, enrolled);
+    assert.match(reason, /Home root/i, `expected Home root refusal of ${command}`);
+    assert.match(reason, /job worktree/i, command);
+  };
+  for (const command of [
+    ...tools, 'cd .agents && npm test', `cd "${JOB}"; npm test`, 'cd "$JOB"; npm test',
+    `cd "${JOB}" || npm test`, 'cd .claude/worktrees/gone\nnpm test',
+  ]) refused(command, inRoot);
+  refused(`cd "${ROOT}" && npm test`, inJob);
 });
 
 test('without a checkout context, or at a directory the guard cannot resolve, the rule is not judged', () => {

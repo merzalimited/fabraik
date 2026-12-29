@@ -1597,7 +1597,7 @@
     },
     {
       "path": "scripts/lib/checkout-context.test.mjs",
-      "sha256": "423fa8aa5e1f6c56a02d08b3d48a9bc5d869b8261a7f2f4c6f693403186e5132"
+      "sha256": "6a594a94a0ac6725ab7498b1b5442ab13a419cd0a86a38d1bde2f476c11dcced"
     },
     {
       "path": "scripts/lib/cli-flags.mjs",
@@ -2033,7 +2033,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "bfc9d84dd2b125439f10f1d78f0716736e420738e6eceb1f4c4e6bd827f68395"
+      "sha256": "c464a2040acce2975c2bc5039a317b97a999a5c14f7175fcb58f4f75cb4b4bbb"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",

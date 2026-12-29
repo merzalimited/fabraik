@@ -142,8 +142,8 @@ const partialClone = (scratch) => {
   return partial;
 };
 const HOME_LIST = '.agents/home-projects.json';
-const listing = (...entries) => JSON.stringify({ projects: entries.map(([name, path, coordinated]) => ({
-  name, path, repository: `acme/${name}`, board: { tracker: 'github', owner: 'acme', project: 1 }, ...(coordinated && { coordinated }),
+const listing = (...entries) => JSON.stringify({ projects: entries.map(([name, path, coordinated, repositoryId]) => ({
+  name, path, repository: `acme/${name}`, repositoryId, board: { tracker: 'github', owner: 'acme', project: 1 }, ...(coordinated && { coordinated }),
 })) });
 const ROOT_RULE = /in the integration checkout: the root stays on main/;
 const FREED_WORK = ['git commit -m x', 'git branch topic', 'git switch -c topic'];
@@ -462,9 +462,7 @@ test('704 a Git too old to refuse a lazy fetch keeps the refusal, names the opti
   assert.ok(!existsSync(started), 'no transport started');
 });
 
-// Each hook must judge by the root it runs for: only that root's list names the listed repository, and neither carries a
-// Fabraik file. The hook runs as its runtime runs it, from a disposable Home holding the modules under test.
-// Recurring cost: one disposable copy of scripts/lib and two short hook starts per runtime, no network.
+// Each hook runs from a disposable Home holding the modules under test.
 const TREE = fileURLToPath(new URL('../..', import.meta.url));
 const exitsRefused = (run) => run.status === 2;
 const HOOKS = {
@@ -476,7 +474,19 @@ const HOOKS = {
     refused: (run) => run.status === 0 && JSON.parse(run.stdout).decision === 'deny',
   },
 };
+const installHook = (scratch, home, hook) => {
+  cpSync(join(TREE, 'scripts', 'lib'), join(home, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
+  put(home, 'scripts/lib/board-config.mjs', "export const TRACKER = 'github';\n");
+  mkdirSync(dirname(join(home, hook)), { recursive: true });
+  copyFileSync(join(TREE, hook), join(home, hook));
+  // No mark of the session that runs the suite reaches the hook.
+  const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
+  for (const name of [...JOB_IDENTITY_ENV, SEAT_ROLE_ENV, 'CLAUDE_CODE_ENTRYPOINT']) delete env[name];
+  return env;
+};
 for (const [runtime, { hook, payload, refused }] of Object.entries(HOOKS)) {
+  // Only the hook's own root lists the repository. Neither target carries a Fabraik file.
+  // Recurring cost: one disposable copy of scripts/lib and two short hook starts per runtime, no network.
   test(`704 the ${runtime} hook frees a commit in a repository its own root does not list and refuses it in one it lists`, {
     skip: !existsSync(join(TREE, hook)) && `this tree holds no ${runtime} hook`,
   }, (t) => {
@@ -485,18 +495,49 @@ for (const [runtime, { hook, payload, refused }] of Object.entries(HOOKS)) {
     const listed = init(join(scratch, 'listed'));
     const unlisted = init(join(scratch, 'unlisted'));
     put(home, HOME_LIST, listing(['listed', listed]));
-    cpSync(join(TREE, 'scripts', 'lib'), join(home, 'scripts', 'lib'), { recursive: true, filter: (path) => !path.endsWith('.test.mjs') });
-    put(home, 'scripts/lib/board-config.mjs', "export const TRACKER = 'github';\n");
-    mkdirSync(dirname(join(home, hook)), { recursive: true });
-    copyFileSync(join(TREE, hook), join(home, hook));
-    // No mark of the session that runs the suite reaches the hook.
-    const env = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
-    for (const name of [...JOB_IDENTITY_ENV, SEAT_ROLE_ENV, 'CLAUDE_CODE_ENTRYPOINT']) delete env[name];
+    const env = installHook(scratch, home, hook);
     const commitIn = (cwd) => spawnSync(process.execPath, [join(home, hook)], { cwd, env, input: JSON.stringify(payload(cwd, 'git commit -m x')), encoding: 'utf8' });
     const freed = commitIn(unlisted);
     assert.deepEqual([freed.status, freed.stdout, freed.stderr], [0, '', '']);
     const held = commitIn(listed);
     assert.ok(refused(held), `${held.status} ${held.stdout} ${held.stderr}`);
     assert.match(held.stdout + held.stderr, ROOT_RULE);
+  });
+
+  if (runtime === 'Antigravity') continue;
+  // Only the real hook can distinguish a Home subfolder from a nested checkout by Git identity.
+  // Recurring cost: one disposable Home, enrolled clone and linked worktree, six hook starts per runtime.
+  test(`726 ANTI-REGRESSION: ${runtime} protects the Home root`, {
+    skip: !existsSync(join(TREE, hook)) && `this tree holds no ${runtime} hook`,
+  }, (t) => {
+    const scratch = scratchFolder(t);
+    const home = init(join(scratch, 'home'));
+    const project = init(join(home, 'projects', 'alpha'));
+    const job = join(home, 'worktrees', 'alpha', 'job-726');
+    git(project, 'worktree', 'add', '-q', job, '-b', 'job/726');
+    const repositoryId = 'R_alpha';
+    put(home, HOME_LIST, listing(['alpha', project, true, repositoryId]));
+    const unmarked = installHook(scratch, home, hook);
+    /** @type {NodeJS.ProcessEnv} */
+    const marked = {
+      ...unmarked, PRE_APPROVED_RUN_SESSION: '2026-11-04T12:00:00Z', PRE_APPROVED_RUN_CARD: '726', PRE_APPROVED_RUN_REPO: repositoryId,
+    };
+    const tool = 'supabase status';
+    const judge = (cwd, command = tool, env = marked) => spawnSync(process.execPath, [join(home, hook)], {
+      cwd, env, input: JSON.stringify({ cwd, tool_input: { command } }), encoding: 'utf8',
+    });
+    const allowed = ({ status, stdout, stderr }) => assert.deepEqual([status, stdout, stderr], [0, '', '']);
+    allowed(judge(job));
+    allowed(judge(project));
+    allowed(judge(home, tool, unmarked));
+    if (runtime === 'Codex') allowed(judge(home, `cd "${job}" && ${tool}`));
+    else allowed(judge(job, 'mkdir -p tmp/app && cd tmp/app && npm init'));
+    for (const cwd of [home, join(home, '.agents')]) {
+      const held = judge(cwd);
+      assert.equal(held.status, 2, `expected refusal of ${tool} in ${cwd}: ${held.stdout} ${held.stderr}`);
+      assert.equal(held.stdout, '');
+      assert.match(held.stderr, /Home root/i);
+      assert.match(held.stderr, /job worktree/i);
+    }
   });
 }
