@@ -1436,8 +1436,6 @@ if (fs.existsSync(${JSON.stringify(delivery)}) && process.env.HOME !== ${JSON.st
     reply({ data: { viewer: { login: 'octocat' }, repository: { ...repository,
       issue: { ...issue, comments: page(issue.comments) }, pullRequests: page(pulls) } } });
   }
-  if (args[0] === 'issue' && args[1] === 'view' && args[2] === '5') reply(issue);
-  if (args[0] === 'pr' && args[1] === 'list' && args.includes('job/5') && args.includes('merged')) reply(pulls);
 }
 if (args.join(' ').endsWith(' --hostname github.com')) args.splice(-2);
 ${trackerAnswer}
@@ -2097,6 +2095,8 @@ test('577 coordinator home: the start command prepares and launches a placed job
   });
 });
 
+const macForeground = { name: '2.1.357', pid: 91, argv: ['/Users/op/.local/bin/claude'] };
+
 // new behaviour: card #579. The publication uses GitHub's seconds, while board-claim writes the minute of the claim.
 const workerClaim = (host, createdAt) => ({
   id: 'IC_57', url: `https://github.com/${PREPARED_ENTRY.repository}/issues/5#issuecomment-57`, author: { login: 'octocat' },
@@ -2117,6 +2117,7 @@ test('ANTI-REGRESSION: 579 worker retirement requires exact merged job evidence'
   const expected = { address: 't91', created_ms: Date.parse(runStart) + 300, labels };
   const terminal = { ...expected, state: 'finished', status: null };
   const live = (state) => ({ ...expected, state: 'live', foreground: { name: 'claude', pid: 91 }, status: { app: 'claude-code', state } });
+  const mac = { ...live('done'), foreground: macForeground };
   const evidence = { platform: 'linux', login: 'octocat', hostname: 'studio.local', repositoryId, claim, comments: [claim], expected, terminal,
     status: '', index: 'H README.md\0' };
   // The local interface still requires fetched main, even for a matching closed card and squash merge.
@@ -2148,6 +2149,9 @@ test('ANTI-REGRESSION: 579 worker retirement requires exact merged job evidence'
     { comments: [{ ...claim, id: 'IC_58' }] }, { expected: undefined }, { terminal: undefined },
     { terminal: { ...terminal, created_ms: expected.created_ms + 1 } }, { terminal: { ...terminal, address: 't92' } },
     { terminal: { ...terminal, labels: { ...labels, 'fabraik.session': '12345678-1234-4123-8123-123456789abc' } } },
+    { terminal: { ...terminal, labels: { ...labels, 'fabraik.runtime': 'codex' } } },
+    { platform: 'darwin', terminal: { ...mac, foreground: { ...macForeground, argv: ['/Users/op/.local/bin/other'] } } },
+    { platform: 'linux', terminal: mac },
     ...['working', 'blocked', 'error', 'unknown'].map((state) => ({ terminal: live(state) })),
     { terminal: { ...live('done'), foreground: null } }, { terminal: { ...live('done'), status: { app: 'other', state: 'done' } } },
     ...[' M README.md\0', 'M  README.md\0', '?? notes\0', '!! .env\0', '!! nested/node_modules/\0', '!! node_modules\0', '?? truncated'].map((status) => ({ status })),
@@ -2157,10 +2161,20 @@ test('ANTI-REGRESSION: 579 worker retirement requires exact merged job evidence'
     { author: { login: 'someone' } }, { id: '' }, { url: claim.url.replace('/5#', '/6#') },
     { body: claim.body.replace('Claude Code', 'Codex') }, { body: claim.body + '\nextra' },
     workerClaim('studio.local', '2026-11-19T12:06:01Z'), { body: claim.body.replace('12:06', '11:06') },
+    { createdAt: '2026-11-19T12:08:01Z' }, { body: claim.body.replace('12:06', '12:07') },
   ]) {
     const wrong = { ...claim, ...change };
     refused({}, { claim: wrong, comments: [wrong] });
   }
+  const delayed = { ...claim, createdAt: '2026-11-19T12:07:01Z' };
+  const earlier = { ...expected, created_ms: Date.parse(runStart) - 1000 };
+  const outcome = (proof) => classify(facts, { ...evidence, ...proof }).cls;
+  assert.deepEqual({
+    delayedPublication: outcome({ claim: delayed, comments: [delayed] }),
+    workerClockLag: outcome({ expected: earlier, terminal: { ...terminal, ...earlier } }),
+    nativeClaude: outcome({ platform: 'darwin', terminal: mac }),
+    seenTurn: outcome({ terminal: { ...terminal, labels: { ...labels, 'herdr.seen': '1' } } }),
+  }, { delayedPublication: 'merged-pr', workerClockLag: 'merged-pr', nativeClaude: 'merged-pr', seenTurn: 'merged-pr' });
 });
 
 // Run the same project sweep with the recheck supplied by automatic reconciliation. The monitor itself is outside this claim.
@@ -2230,6 +2244,7 @@ function startRetirementJob(fixture, world, platform) {
   const job = jobs.find(({ address }) => address === 'worker/t91');
   assert.equal(job.address, 'worker/t91');
   job.parent = null;
+  if (platform === 'darwin') job.foreground = macForeground;
   const sibling = jobs.find(({ address }) => address === 'worker/t92') ??
     { ...job, address: 'worker/t92', name: 'other-job-6', labels: { ...job.labels, 'fabraik.repository': 'R_other', 'fabraik.card': '6' } };
   const save = () => writeFileSync(jobsFile, JSON.stringify([job, sibling]));
@@ -2321,6 +2336,7 @@ test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', 
   assert.deepEqual(jobs(), [job, sibling]);
   assert.deepEqual(targets(mac.admin), untouched);
   job.status.state = 'done';
+  job.labels['herdr.seen'] = '1';
   save();
   const first = sweep();
   assert.equal(first.status, 0, first.said);
