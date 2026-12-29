@@ -455,6 +455,7 @@ test('ANTI-REGRESSION: settings state distinguishes enrolled absence from broken
   git(root, 'add', manifest);
   publish('manifest without settings');
   assert.deepEqual(await state(...pair), refusal, 'an enrolled installation cannot omit its settings');
+  assert.deepEqual(await state(), refusal, 'a standalone installation cannot omit its settings');
   writeFileSync(join(root, settings), 'PRIVATE-SETTINGS');
   git(root, 'add', settings);
   publish('malformed settings');

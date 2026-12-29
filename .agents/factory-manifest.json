@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "c935374766910c3db071fee343c4a208a23432a647e3e68fafda13203de44b43"
+      "sha256": "d25eb370e800974742ac80aa9b287a8f8beeadeb0dc307441b2b0e46f96b314c"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
