@@ -61,13 +61,18 @@ function trustedDrift(target, local, previous) {
   return findings;
 }
 
-// A Home holds a lock and a cache, no vendor tree: both are judged against the attested release, and nothing else is.
+// A release Home's lock and cache are judged against the attested release.
 async function checkHome({ root, exec, log, env, platform, home, gitEnv }) {
   const refused = (cause) => { log(`lock: refused (${cause}); restore ${LOCK_PATH} from Git history`); log('cache: not judged, because the lock was refused'); return 1; };
   let lock;
   try { lock = parseLock(readRegular(root, LOCK_PATH)); } catch (error) {
     const message = /** @type {Error} */ (error).message;
     return refused(message.startsWith('lock ') ? message : `lock cannot be read: ${quote(message)}`);
+  }
+  if (lock.mode === 'git') {
+    log('lock: the Home uses a Git lock, so there is no release to check');
+    log('cache: not judged, because Git mode selects no release');
+    return 1;
   }
   let committed;
   try { committed = committedLockState(root, gitEnv, lock); } catch (error) {

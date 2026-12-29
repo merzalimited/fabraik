@@ -1,6 +1,5 @@
-// home-release.mjs — a Home's release is its lock plus a cache verified against the attested release. The lock
-// `.agents/fabraik-lock.json` names one canonical release; the cache folder, keyed by that release's asset digest,
-// holds the release's files read-only. Neither grants trust by itself: each is judged against what loadRelease attests.
+// home-release.mjs — a Home's lock selects an attested release or canonical Git. A release cache is keyed by
+// the asset digest and holds read-only files. Both release lock and cache are judged against what loadRelease attests.
 //   parseLock(bytes): the lock record, or throws `lock <field> <cause>`.
 //   renderLock(record): the lock's bytes for a record, in its fixed key order.
 //   lockProblem(lock, release): the first lock field that differs from the release, as a sentence, or null.
@@ -31,7 +30,7 @@ import { isRecord, kindOf } from '../../src/scripts/lib/runtimes.mjs';
 
 export const LOCK_PATH = '.agents/fabraik-lock.json';
 const LOCK_LIMIT = 4096;
-const LOCK_KEYS = ['version', 'canonical', 'tag', 'commit', 'id', 'assetId', 'digest'];
+const RELEASE_FIELDS = ['canonical', 'tag', 'commit', 'id', 'assetId', 'digest'];
 const COMMIT = /^[0-9a-f]{40}$/;
 const CACHE_PATH = 'fabraik/releases';
 // A rename that fails for one of these found the final folder name already taken.
@@ -49,12 +48,19 @@ export function parseLock(bytes) {
     throw new Error('lock is not UTF-8 JSON');
   }
   if (!isRecord(record)) throw new Error('lock must hold one JSON object');
-  const unknown = Object.keys(record).find((key) => !LOCK_KEYS.includes(key));
+  const { version, mode = 'release', canonical, tag, commit, id, assetId, digest } = record;
+  if (version !== 1 && version !== 2) throw lockError('version', 'must be 1 or 2');
+  if (mode !== 'release' && mode !== 'git') throw lockError('mode', 'must be release or git');
+  const keys = mode === 'git' ? ['version', 'canonical'] : ['version', ...RELEASE_FIELDS];
+  if (version === 2 && Object.hasOwn(record, 'mode')) keys.push('mode');
+  const unknown = Object.keys(record).find((key) => !keys.includes(key));
   if (unknown !== undefined) throw new Error(`lock has an unknown key ${quote(unknown)}`);
-  const absent = LOCK_KEYS.find((key) => !Object.hasOwn(record, key));
+  const absent = keys.find((key) => !Object.hasOwn(record, key));
   if (absent !== undefined) throw new Error(`lock lacks the key ${quote(absent)}`);
-  const { version, canonical, tag, commit, id, assetId, digest } = record;
-  if (version !== 1) throw lockError('version', 'must be 1');
+  if (mode === 'git') {
+    if (canonical !== 'merzalimited/fabraik') throw lockError('canonical', 'must be merzalimited/fabraik in Git mode');
+    return { version, mode, canonical };
+  }
   try {
     requireReleaseRepository(canonical);
   } catch {
@@ -63,16 +69,18 @@ export function parseLock(bytes) {
   if (typeof commit !== 'string' || !COMMIT.test(commit)) throw lockError('commit', 'must be 40 lowercase hex digits');
   const problem = receiptProblem({ tag, id, assetId, digest });
   if (problem !== null) throw lockError(problem.field, problem.cause);
-  return { version, canonical, tag, commit, id, assetId, digest };
+  return { version, ...(version === 2 ? { mode } : {}), canonical, tag, commit, id, assetId, digest };
 }
 
-export function renderLock({ canonical, tag, commit, id, assetId, digest }) {
-  return `${JSON.stringify({ version: 1, canonical, tag, commit, id, assetId, digest }, null, 2)}\n`;
+export function renderLock(record) {
+  const { version = 1, mode, canonical, tag, commit, id, assetId, digest } = record;
+  return `${JSON.stringify({ version, mode, canonical, tag, commit, id, assetId, digest }, null, 2)}\n`;
 }
 
 export function lockProblem(lock, release) {
-  const expected = { version: 1, canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
-  const field = LOCK_KEYS.find((key) => lock[key] !== expected[key]);
+  if (lock.mode === 'git') return 'a Git lock does not select a release';
+  const expected = { canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
+  const field = RELEASE_FIELDS.find((key) => lock[key] !== expected[key]);
   return field === undefined ? null : `lock ${field} differs from the canonical release (${lock[field]}, release ${expected[field]})`;
 }
 

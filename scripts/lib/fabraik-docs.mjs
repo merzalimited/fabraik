@@ -217,6 +217,7 @@ async function previewInputs({ target, exec, env, platform, home }) {
   } catch (error) {
     return refusal(`the Home lock cannot be read (${quote(/** @type {Error} */ (error).message)}); restore ${LOCK_PATH} from Git history`);
   }
+  if (lock.mode === 'git') return refusal('the Home uses a Git lock and docs preview needs a release');
   let committed;
   try {
     committed = committedLockState(homeRoot, { ...gitEnv, GIT_OPTIONAL_LOCKS: '0' }, lock);

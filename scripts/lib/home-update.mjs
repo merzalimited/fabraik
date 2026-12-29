@@ -138,6 +138,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
     const committed = spawnSync('git', ['-C', root, 'cat-file', 'blob', oid], { env });
     if (committed.status !== 0) throw new Error('the lock committed at HEAD could not be read');
     lock = parseLock(committed.stdout);
+    if (lock.mode === 'git') throw new Error('the Home uses a Git lock and cannot be updated to a release');
   } catch (error) {
     return refuse(message(error));
   }
@@ -216,7 +217,7 @@ export async function runHomeUpdate({ root, tag, exec, log, env: handed, platfor
   } catch (error) {
     return refuse(message(error));
   }
-  const verified = { version: 1, canonical: next.manifest.canonical, commit: next.commit, ...next.metadata };
+  const verified = { ...lock, canonical: next.manifest.canonical, commit: next.commit, ...next.metadata };
   const bytes = renderLock(verified);
 
   // Steps 6 to 9, run once the hold allows.
