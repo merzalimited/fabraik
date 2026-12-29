@@ -112,6 +112,16 @@ independently demonstrable outcome goes back to the owner as a split proposal. E
 an expected result grounded outside the code and a construction mode, as [The evidence bar](AI-WORKFLOW-evidence.md)
 explains.
 
+Where review is required, the reviewer checks the first plan and any replacement design in full. On a repair pass,
+the reviewer uses earlier findings and the changes to check open issues, fixes and their effects across the plan.
+The session fixes every true finding before building. It can check a local correction against its source without
+another pass when the [plan review rubric](../src/.agents/skills/resume/references/plan-review.md#plan-review-rubric) allows it.
+
+An old problem first spotted during a repair check does not count as damage caused by the fix. This avoids false
+stops and saves passes for changes that need a reviewer. Chief gets fewer unnecessary requests to grant one more
+pass (`B extra pass`) or remove unnecessary work (`B simplify`). Both options keep the same
+[limits](../src/.agents/skills/resume/references/chief-delegation.md).
+
 Where the repository turns plan approval on, the session presents the completed plan after any plan review. The agents
 build nothing until the owner says yes. The session makes any change the owner asks for and presents the plan again.
 No guard holds this gate.

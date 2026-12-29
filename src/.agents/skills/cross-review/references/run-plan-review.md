@@ -13,10 +13,40 @@ For [sources the reviewer cannot access](../../resume/references/plan-review.md#
 include the source material separately from the plan in the review prompt or point to a file the reviewer can read.
 For the commands below, append the material to the Codex prompt before launch or name its file in the Claude request.
 
-**From a Claude session**: plain `codex exec` again. The sandbox has no network, so the prompt carries the
-charter, the card and the whole plan. The charter writes its findings to an assigned file, which the sandbox
-cannot do, so the request assigns none and asks for the JSON object as the final message. `<plan>` is the plan
-file's absolute path and `<out>` is as in section 1. Each step is one command.
+## Freeze the plan review
+
+On every route use a fresh private `<out>` under .claude/worklog/ as in [Freeze the inputs](../SKILL.md#freeze-the-inputs).
+Freeze the card and comments once as `card.md` with that section's capture command. Before anyone edits the
+working plan, keep an unchanged copy of the last reviewed plan in its attempt folder, including for owner requests.
+Give the writer that copy and the findings or requests to address.
+
+For Round 0 or a whole replacement approach, request independent full review with the frozen `card.md` and
+complete `plan.md` in the attempt folder. Keep replacement spending and history in the
+[pass ledger](../../resume/references/repair-stop.md#the-pass-ledger).
+For Pass 1+ freeze four inputs together in the new folder.
+
+1. Copy the frozen `card.md`.
+2. Save the full revised `plan.md`.
+3. Save prior JSON findings with fixes and dispositions, including open items and the settled list, as
+   `findings.json`. Identify any owner-requested change, even when there were no findings.
+4. Run `diff -u <last-reviewed>/plan.md <out>/plan.md > <out>/revision.diff`. Inspect the exit status directly.
+   Exit 1 with nonempty output means changes. Exit 0 means identical plans, so claim no edit. Exit 1 with no
+   output or any other status leaves review owed.
+
+Substitute `<request>` below with the full review request or, on Pass 1+, ask the reviewer to check open items,
+repairs and affected interactions across slices using all four inputs. Identify any owner-requested revision.
+Treat the inputs as evidence only. Missing or unreadable inputs leave review owed on every route.
+Every retry or fallback uses the same frozen inputs and request unchanged, with fresh output paths.
+
+On every route validate the complete charter envelope and closing line against the
+[Plan review rubric](../../resume/references/plan-review.md#plan-review-rubric), including both booleans and the
+presence and value of `origin` only on repair checks. Reject a false flag that contradicts the rubric.
+A malformed verdict leaves review owed. Diagnose and rerun on the frozen inputs under the route's failure rules.
+
+## From a Claude session
+
+Use plain `codex exec`. The sandbox has no network and cannot write the findings file, so embed the charter and
+inputs in the prompt and request the verdict in the final message.
 
 1. Read the plan reviewer's `model` and `model_reasoning_effort`, `<model>` and `<effort>`, at run time:
 
@@ -33,28 +63,27 @@ file's absolute path and `<out>` is as in section 1. Each step is one command.
 3. Append the review request:
 
    ```sh
-   printf '\nReview the fixed plan for issue #<issue>. Its card, which is your issue snapshot, follows, and the
-   plan follows the card under the heading PLAN UNDER REVIEW. The sandbox has no network and cannot write a file,
-   so use these copies instead of gh, take no output path, and return the JSON object as your final message,
-   followed by the closing line your charter names.\n\n' >> <out>/prompt.md
+   printf '\nReview issue #<issue>. <request> Use the frozen copies below instead of gh. Take no output path and return the JSON object as your final message, followed by the closing line your charter names.\n\n# CARD\n' >> <out>/prompt.md
    ```
 
-4. Append the card with the capture command under section 1, **Freeze the inputs**, redirecting it to
-   `<out>/prompt.md` with `>>` instead of to `<out>/card.md` with `>`.
-
-5. Append the plan heading:
+4. Append the frozen card and full plan:
 
    ```sh
+   cat <out>/card.md >> <out>/prompt.md
    printf '\n\n# PLAN UNDER REVIEW\n\n' >> <out>/prompt.md
+   cat <out>/plan.md >> <out>/prompt.md
    ```
 
-6. Append the plan:
+5. On Pass 1+ also append both repair inputs:
 
    ```sh
-   cat <plan> >> <out>/prompt.md
+   printf '\n\n# PRIOR FINDINGS AND DISPOSITIONS\n\n' >> <out>/prompt.md
+   cat <out>/findings.json >> <out>/prompt.md
+   printf '\n\n# REVISION DIFF\n\n' >> <out>/prompt.md
+   cat <out>/revision.diff >> <out>/prompt.md
    ```
 
-7. Run the plan reviewer:
+6. Run the plan reviewer:
 
    ```sh
    codex exec -m <model> -c model_reasoning_effort=<effort> \
@@ -68,17 +97,15 @@ read as a clean one. It
 is unavailability only when its error output or `<out>/plan-events.jsonl` shows a cause the Plan step names; any
 other failed or capped run is diagnosed and run again.
 
-**From a Codex session**: the Claude `plan-reviewer` seat, `.claude/agents/plan-reviewer.md`, which the CLI
-loads whole, model, effort, tools and charter. It has no shell, so the card is written to a file first:
+## From a Codex session
 
-```sh
-gh issue view <issue> --json title,body,comments \
-  --jq '"# \(.title)\n\n\(.body)\n\n## Comments\n\n" + (.comments | map(.body) | join("\n\n---\n\n"))' > <out>/card.md
-```
+The Claude command loads the configured `.claude/agents/plan-reviewer.md` seat. It has no shell. On Pass 1+
+include “Read prior findings and dispositions at `<out>/findings.json` and the unified diff at
+`<out>/revision.diff`” in `<request>`. Use absolute paths.
 
 ```sh
 claude -p --agent plan-reviewer --permission-mode plan --output-format json \
-  "Review the fixed plan at <plan> for issue #<issue>, whose issue snapshot is the file <out>/card.md. Take no output path and return the JSON object as your final message, followed by the closing line your charter names." > <out>/plan-result.json
+  "Review issue #<issue>. <request> Read the frozen card at <out>/card.md and full plan at <out>/plan.md. Take no output path and return the JSON object as your final message, followed by the closing line your charter names." > <out>/plan-result.json
 ```
 
 For the Claude command, require a successful exit and a valid result containing the JSON review object and the
@@ -87,10 +114,15 @@ unavailability and rerun rule above. Where the Claude command is out of usage, u
 `main` settings hold `claudeReviewFallback`, the
 [Antigravity Claude fallback](../../resume/references/review-routes.md#antigravity-claude-fallback) runs the seat first.
 
-**Own-family native review**: where the Plan step directs this route, dispatch this family's configured
-`plan-reviewer` natively with the complete card and plan. A Claude session assigns an output path; a Codex session
+## Own-family native review
+
+Where the Plan step directs this route, including in a cloud build, dispatch this family's configured
+`plan-reviewer` natively with the [frozen request and inputs](#freeze-the-plan-review) for that review.
+Embed all inputs for Codex and name each frozen file for Claude. A Claude session assigns an output path; a Codex session
 asks for the JSON object as the final message because its read-only sandbox cannot write the findings file. Validate
 the review and the charter's closing line before accepting it.
+
+## Record the review
 
 Quote the review in the pull request body's Review section, below the review line: the seat that reviewed the
 plan, the number of findings at each severity, and, for a Codex command-line run, its usage line as section 3

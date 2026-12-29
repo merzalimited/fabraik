@@ -25,6 +25,49 @@ plan, the plan-reviewer follows them independently. This includes work on the wo
   the repository's settings file names one runtime, read [references/review-routes.md](review-routes.md)
   whole before the plan review runs again or another seat reviews the plan. In a cloud build, read "Reviews in a cloud
   build" in [references/cloud-build.md](cloud-build.md) before the plan review runs.
+- Use [the plan dispatch instructions](../../cross-review/references/run-plan-review.md) on every route, including
+  native cloud review. Freeze the last reviewed plan before anyone revises it.
+
+## Plan review rubric
+
+Round 0 and every replacement of the whole approach (including a fresh architect's design or the owner's smaller
+design) get independent full review. Pass 1+ means a repair check. Apply all four lenses in the `plan-reviewer`
+charter to open items, fixes and interactions they can affect across the full plan. Keep the checks on observer
+discrimination, plausible mutations and the threat model.
+
+Apply the [Finding bar](review-and-push.md#6-verify-and-review) unchanged before grading each finding.
+
+| Severity | Effect |
+|---|---|
+| `blocking` | The plan cannot be implemented safely or feasibly as written. |
+| `material` | The defect has consequential but bounded effects. |
+| `minor` | A local correction suffices, such as fixing a test filename, selector or phrasing within the same test tier. |
+
+Each finding carries two JSON booleans. Set `floor` true exactly where the Finding bar's **Floor** applies. Set
+`recheck` true if any of these holds, false otherwise.
+
+- The finding is `blocking` or `floor` is true.
+- Its fix changes a slice boundary, seam, state location, or the observer or expected result for a protected invariant.
+- Its fix changes a guard outcome, the threat boundary, a threat model entry or link, or a surface in the
+  `security review` row of the Surfaces table.
+- It follows a plan change the owner requested under [Plan approval](plan-approval.md).
+
+On Pass 1+ include `origin` on every finding. Classify by cause wherever the defect appears. An unresolved prior
+finding is `open`. Otherwise damage the revision introduced is `repair`, even in another slice. Any other newly
+noticed defect that already existed is `late`, even beside an edit. Omit `origin` on full reviews.
+
+## Settling the plan
+
+For Plan alone this rubric replaces the seat-check test in **Repair**. The session verifies each finding against
+the evidence and applies the triggers above to the actual fix. Raise `recheck` to true whenever required, never
+lower it. Use that effective value for settlement and the [Repair stop](repair-stop.md). On a card requiring plan
+review, an owner-requested revision itself always needs review, even without a finding.
+
+Fix every true finding in the plan before Build. For `recheck: false`, check the fix directly against the cited
+source and settle it without spending a pass. For `recheck: true`, keep it open until the reviewer confirms the
+repair. Record each settlement with its evidence in the pass ledger and settled list. Once all true findings are
+fixed and no required check remains open, Plan review clears even after Round 0. Proceed to Build subject to
+the owner asks and approval in "4. Plan", including re-presentation after an owner-requested change.
 
 ## Threat boundary and destructive automation
 
