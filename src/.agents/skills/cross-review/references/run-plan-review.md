@@ -16,8 +16,10 @@ For the commands below, append the material to the Codex prompt before launch or
 ## Freeze the plan review
 
 On every route use a fresh private `<out>` under .claude/worklog/ as in [Freeze the inputs](../SKILL.md#freeze-the-inputs).
-Freeze the card and comments once as `card.md` with that section's capture command. Before anyone edits the
-working plan, keep an unchanged copy of the last reviewed plan in its attempt folder, including for owner requests.
+Freeze the card and comments once as `card.md`. Use that section's capture command locally and the
+[built-in GitHub tools in a cloud build](../../resume/references/cloud-build.md#the-route).
+Before anyone edits the working plan, keep an unchanged copy of the last reviewed plan in its attempt folder,
+including for owner requests.
 Give the writer that copy and the findings or requests to address.
 
 For Round 0 or a whole replacement approach, request independent full review with the frozen `card.md` and
@@ -100,8 +102,8 @@ other failed or capped run is diagnosed and run again.
 ## From a Codex session
 
 The Claude command loads the configured `.claude/agents/plan-reviewer.md` seat. It has no shell. On Pass 1+
-include “Read prior findings and dispositions at `<out>/findings.json` and the unified diff at
-`<out>/revision.diff`” in `<request>`. Use absolute paths.
+give the absolute paths to `findings.json` and `revision.diff` as plain text in `<request>`. Use absolute paths
+for the card and plan too.
 
 ```sh
 claude -p --agent plan-reviewer --permission-mode plan --output-format json \

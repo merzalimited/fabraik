@@ -111,7 +111,7 @@
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
-      "sha256": "35a6333f9e395d692748ea95c9c1b5541781d675d941ca0a82dda8c0e4205c89"
+      "sha256": "5e81e0ff937ea23970cf5907bcc53ea908196ea960c8dc2b20fc7452e8feb30d"
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
@@ -799,7 +799,7 @@
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
-      "sha256": "35a6333f9e395d692748ea95c9c1b5541781d675d941ca0a82dda8c0e4205c89"
+      "sha256": "5e81e0ff937ea23970cf5907bcc53ea908196ea960c8dc2b20fc7452e8feb30d"
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
