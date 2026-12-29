@@ -270,9 +270,18 @@ export function failureReport(error) {
 }
 
 const GITHUB_LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 // Match the standalone panel's notification attribution rule for a login as stored.
 export const isGitHubLogin = (value) => typeof value === 'string' && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value);
+
+// What a worker's marks admit, undefined for a claim that carries neither FABRAIK_ mark, or null for marks
+// that are not all valid.
+export function workerMarks(env) {
+  const { FABRAIK_ADMITTED_LOGIN: login, FABRAIK_ADMITTED_HOME_COMMIT: commit, GH_HOST: host } = env;
+  if (login === undefined && commit === undefined) return undefined;
+  return isGitHubLogin(login) && COMMIT.test(commit ?? '') && host === 'github.com' ? { login, commit } : null;
+}
 
 // The GitHub login gh is signed in as, or null where the read fails or prints anything but one login.
 /** @param {(args: string[]) => string} [execute] */

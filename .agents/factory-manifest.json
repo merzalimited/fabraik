@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "2d6c2a925120e629c68253cdc4284f2b2e0acf75aea1f4d241015faf7690c310"
+      "sha256": "116bf951dd61a26beb273ed8852ee0237b0c466ca072bb40e77559593a9a6510"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1749,7 +1749,7 @@
     },
     {
       "path": "scripts/lib/gh-exec.mjs",
-      "sha256": "faafc153958058fe79a8f79085665400b9f96e702456db2310bcb02e87be4207"
+      "sha256": "1f960686514c4a7ca7bce2a30da2eb76fc829ba7d90af9162fc40f2c69f96fc1"
     },
     {
       "path": "scripts/lib/gh-exec.test.mjs",
