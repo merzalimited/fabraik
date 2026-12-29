@@ -316,20 +316,41 @@ function readSeat(git, oid, runtime, seat, entry, named, recorded) {
   return { state: { ...state, turnCap: cap === undefined ? null : Math.min(cap, shipped.maxTurns) }, shared: restored.data };
 }
 
-/**
- * The project half of readSettingsState, which reads nothing of the machine: fetched main's, or commit `oid`'s, stored
- * settings, the repository its manifest names canonical, its project snapshot and the classifier of a project change.
- * @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string }} options
- */
-export function readProjectSettings({
+/** @param {{ root: string, oid?: string, git?: (args: string[], captureBytes?: (bytes: Buffer) => void) => string }} options */
+function projectFiles({
   root,
   oid: pinned,
   git = defaultRunner(gitExecutable(), 'git.exe', { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' } }),
 }) {
   const oid = pinned ?? fetchedMain(git, root);
-  const settingsBytes = fileAt(git, oid, SETTINGS_PATH);
-  const settingsText = settingsBytes?.toString('utf8');
+  const settingsText = fileAt(git, oid, SETTINGS_PATH)?.toString('utf8');
   const manifestBytes = fileAt(git, oid, MANIFEST_PATH);
+  return { git, oid, settingsText, manifestBytes };
+}
+
+/**
+ * The project half of readSettingsState, which reads nothing of the machine: fetched main's, or commit `oid`'s, stored
+ * settings, the repository its manifest names canonical, its project snapshot and the classifier of a project change.
+ * @param {Parameters<typeof projectFiles>[0]} options
+ */
+export function readProjectSettings(options) {
+  return projectSettings(projectFiles(options));
+}
+
+// Only an enrolled project without either file is governed by its Home. The panel must never offer defaults for a
+// missing settings file as if the project had saved them.
+/** @param {{ root: string, enrolled: boolean }} options */
+export function readPanelProject({ root, enrolled }) {
+  const files = projectFiles({ root });
+  if (files.settingsText === undefined) {
+    if (enrolled && files.manifestBytes === undefined) return null;
+    throw new Error(`${SETTINGS_PATH} is missing at fetched main ${files.oid}`);
+  }
+  return projectSettings(files);
+}
+
+/** @param {ReturnType<typeof projectFiles>} files */
+function projectSettings({ git, oid, settingsText, manifestBytes }) {
   if (manifestBytes === undefined) throw new Error(`${MANIFEST_PATH} is missing at fetched main ${oid}`);
   const manifest = parseManifest(manifestBytes.toString('utf8'), MANIFEST_PATH);
   const header = readSettingsHeader(settingsText, SETTINGS_PATH);

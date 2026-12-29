@@ -1875,7 +1875,9 @@ test('Home-governed projects show where to change seats and workflow settings', 
   await press(host, control(host.render(), 'This machine'));
   await stageOracle(host);
   assert.ok(!isDisabled(saveControl(host.render())));
-  assert.ok(takesPress(option(host.render(), 'Wait for you', 'Always')));
+  assert.ok(isCurrent(option(host.render(), 'Wait for you', 'On screen')));
+  await pick(host, 'Wait for you', 'Always');
+  assert.ok(isCurrent(option(host.render(), 'Wait for you', 'Always')));
   isSent(host, 'settings-pulls', []);
 });
 

@@ -7,7 +7,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "6da544255356c88cf396683541f9d71f3e3faef1e8e0f80b8537b55fdc4d57b1"
+      "sha256": "b78cacbae2099a4235e73df2dbaf958eab68163a411372319eb84be60d1d6a81"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "d6c3d1d3df39e1a9a4dc0ccce7fb5e747e403c88350dd14f7c81b91d1f9de9b5"
+      "sha256": "cf283dfd5089e50c8de5d41d343d5c1f65346448dac5f390a11d192e3ad7c800"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -1501,7 +1501,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-settings.test.mjs",
-      "sha256": "7ae980d90e0c8c740e7ae8ac2db1c413cbcd25c53c7537b6403759ef4ab9e708"
+      "sha256": "41323d6c6575c2fcc9f8c08fe5f7d8e18bb25665f8787d67ce58b51848930773"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
@@ -1889,7 +1889,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "1d2e7a567db99e8153958be64834a151151b66c3abc1e6d9802e192abcdcaaac"
+      "sha256": "eea4e1b733080411f2e3b754d53a134b0a61772e643e34e87347890af8b6cc2c"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
@@ -2001,7 +2001,7 @@
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "1e2f35037f0e1ea40ea80365a70e2c5e71e92d36fe801a38d9d9f8b9ab10e133"
+      "sha256": "d4a225ff2b53b395641a6b1ca456546406f39191394ec1bf581e9eb1e346ac4e"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
@@ -2078,7 +2078,7 @@
     },
     {
       "path": "scripts/owner-queue.mjs",
-      "sha256": "42462bc4b829cda27b5219bca16bb4163b30d438604eca5d606c10c2b5a26065",
+      "sha256": "d22c51a858154a38a13ddcdb6c6430b88633f2856e83b0c9a8df01c138cbbe2b",
       "executable": true
     },
     {
@@ -2099,7 +2099,7 @@
     },
     {
       "path": "scripts/settings.mjs",
-      "sha256": "5e0f9b4515254d5c7340cb85a10ce42e2d2a0174eddb2101731cfbfa0d751106"
+      "sha256": "e473c46ced358f99f8a250e22a03c12972ee50e8d76d687ca784fa15c72dd27a"
     },
     {
       "path": "scripts/verify-issue-publish.mjs",

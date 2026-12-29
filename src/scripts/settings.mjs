@@ -5,7 +5,8 @@
 // `state`: reads the shared cap, fetches origin's main, then prints one JSON line, `{ readAt, cap, schema, project }`: the cap,
 // or `{ "problem": <cause> }` where it cannot be read, the settings schema and fetched main's project settings and seat
 // values, with `choices`: each value the Queue panel offers that main does not already hold, as `{ key, value, tier,
-// direction }` from the classifier, null for the key left out. Exit 0 when printed; 1, with only `{ cap }` on
+// direction }` from the classifier, null for the key left out. An enrolled clone with neither settings nor manifest
+// prints `{ readAt, cap, project: { homeGoverned: true } }`. Exit 0 when printed; 1, with only `{ cap }` on
 // stdout, when main cannot be fetched or read, the reason on stderr.
 // No refusal quotes the lead file or the settings file, which can hold a private value pasted into the wrong field.
 // `main`, `state`, `pull`, `undo` and `status` take `--project=<name> --clone=<path>` together, to act on that enrolled
@@ -59,7 +60,7 @@ import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { fetchHomeCommit } from './lib/resume-start.mjs';
 import { SETTINGS_PATH, treeSettings } from './lib/runtimes.mjs';
 import { fetchPinned, gitSteps, NO_HOOKS, openSettingsPull, ownedRun, parseChanges, saveToMain, undoSettingsSave } from './lib/settings-save.mjs';
-import { SETTINGS_SCHEMA, leadFilePath, parseCap, projectChoices, readCap, readProjectSettings, settingsProposal, writeCap } from './lib/settings-state.mjs';
+import { SETTINGS_SCHEMA, leadFilePath, parseCap, projectChoices, readCap, readPanelProject, settingsProposal, writeCap } from './lib/settings-state.mjs';
 
 const USAGE = [
   'usage: node scripts/settings.mjs main <key>=<value|default> | seat.<runtime>.<seat>.<setting>=<value|default> ... [--project=<name> --clone=<path>]',
@@ -90,8 +91,8 @@ function takeEnrolled(args) {
   return project.length === 1 && clone.length === 1 && project[0] !== '' && clone[0] !== '' ? { rest, enrolled: { project: project[0], clone: clone[0] } } : null;
 }
 
-// Fetched main's project settings with the judged choices, read from `root` after fetching origin's main, with no hook
-// where `root` is the clone of the enrolled project `enrolled`. A reader's refusal can quote the settings
+// Fetched main's settings and judged choices or its Home-governed marker. Fetch with hooks off for an enrolled
+// clone. A reader's refusal can quote the settings
 // file, so a fixed sentence naming the file stands in for it. A fetch that outruns `fetchTimeoutMs` is a failed fetch, so
 // the reader still prints the cap inside the queue's own deadline.
 function fetchedProject(root, fetchTimeoutMs, enrolled) {
@@ -101,14 +102,15 @@ function fetchedProject(root, fetchTimeoutMs, enrolled) {
     { cwd: root, env: { ...gitEnvironment(), GIT_NO_LAZY_FETCH: '1' }, stdio: 'ignore', timeout: fetchTimeoutMs });
   if (fetched.error || fetched.status !== 0) throw new Error('main could not be fetched from origin');
   try {
-    const project = readProjectSettings({ root });
-    return { ...project.snapshot, choices: projectChoices(project) };
+    const project = readPanelProject({ root, enrolled });
+    return project === null ? { project: { homeGoverned: true } }
+      : { schema: SETTINGS_SCHEMA, project: { ...project.snapshot, choices: projectChoices(project) } };
   } catch {
     throw new Error(`the settings on fetched main cannot be read; repair ${SETTINGS_PATH} there through a pull request`);
   }
 }
 
-// The shared cap and fetched main's project settings as one JSON line. The cap is read first and apart: one that cannot be
+// The shared cap and fetched main's project state as one JSON line. The cap is read first and apart: one that cannot be
 // read is its problem, a fixed sentence naming the lead file, since the reader's refusal can quote it; a project that
 // cannot be read prints the cap alone before the throw.
 function printState(root, env, print, fetchTimeoutMs, enrolled) {
@@ -119,14 +121,14 @@ function printState(root, env, print, fetchTimeoutMs, enrolled) {
   } catch {
     cap = { problem: `${lead} cannot be read: make it a readable JSON object whose cap is a whole number from 1, or "off"` };
   }
-  let project;
+  let state;
   try {
-    project = fetchedProject(root, fetchTimeoutMs, enrolled);
+    state = fetchedProject(root, fetchTimeoutMs, enrolled);
   } catch (error) {
     print(JSON.stringify({ cap }));
     throw error;
   }
-  print(JSON.stringify({ readAt: new Date().toISOString(), cap, schema: SETTINGS_SCHEMA, project }));
+  print(JSON.stringify({ readAt: new Date().toISOString(), cap, ...state }));
 }
 
 const COMMIT = new RegExp(`^${COMMIT_TEXT}$`);
@@ -307,7 +309,7 @@ export async function main(args, {
       const folder = named ? enrolled(named).root : root;
       const project = named && { name: named.project, clone: named.clone };
       if (args[0] === 'state') {
-        printState(folder, env, print, fetchTimeoutMs, project);
+        printState(folder, env, print, fetchTimeoutMs, named !== undefined);
         return 0;
       }
       if (args[0] === 'main') return await saveToMain(request, { root: folder, print, printError, printProgress, enrolled: project });

@@ -55,7 +55,8 @@
 // Esc closes it alone. One opened with `{ view: "settings" }` draws the
 // Settings view: it runs `queue.mjs settings-read` as it opens and at each Refresh, and shows the machine's concurrency cap,
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
-// scope to that project; a project's scope edits its seats across its runtimes, and its Save sends every staged seat of the
+// scope to that project. A Home-governed scope names the Home where settings are managed. An installed project's scope
+// edits its seats across its runtimes, and its Save sends every staged seat of the
 // project in one `queue.mjs settings-save`, then reads again, and stages its Review routes and Owner gates, which go to main
 // through `settings-save` where the reader's tier allows and otherwise by pull request through `settings-pull`; a tightening
 // saved is undone by pull request through `settings-undo`, and `settings-pulls` reads the project's settings pull requests as
@@ -1917,6 +1918,8 @@ function openView(view, repository, fields = {}) {
 // holding a `value` or a `problem`, each project its repository and folder.
 const isSettingsRead = (read) => typeof read?.readAt === "string" && isTime(read.readAt) && typeof read.cap === "object" && read.cap !== null
   && Array.isArray(read.projects) && read.projects.every((project) => typeof project?.repository === "string" && typeof project.folder === "string");
+const editableProject = (project) => project.problem === undefined && project.governingHome === undefined;
+const homeGuidance = (project) => `Manage seats and workflow settings in the Home at ${project.governingHome}.`;
 // A cap is `off` or a whole number from 1.
 const CAP_VALUE = /^(off|[1-9]\d*)$/;
 const CAP_PROBLEM = "Problem: the cap is a whole number from 1, or off.";
@@ -2988,7 +2991,7 @@ export default class Queue extends View {
     return settings;
   }
 
-  // Runs `queue.mjs settings-read`, then the pull request read the scope shown is due, every project's being due again after a
+  // Runs `queue.mjs settings-read`, then the pull request read the scope shown is due, each eligible project's due again after a
   // Refresh; Refresh and Save take no press while either runs, so one read runs at a time. A read that
   // lands keeps the cap box's text where the owner has changed it since the last read, and a project scope whose project
   // the read no longer lists stays the scope, named by the folder it was last read under, and shows again when a read lists
@@ -3030,7 +3033,7 @@ export default class Queue extends View {
           read.projects.push(...[...last.values()].filter((project) => !listed.has(project.repository))
             .map((project) => ({ ...project, refreshFailed: rosterProblem })));
         }
-        for (const project of read.projects.filter((found) => found.problem === undefined)) {
+        for (const project of read.projects.filter(editableProject)) {
           for (const seat of project.seats) {
             const key = seatKey(project.repository, seat);
             const draft = settings.drafts.get(key);
@@ -3055,7 +3058,7 @@ export default class Queue extends View {
           settings.turns.set_value(String(savedValues(open.seat).maxTurns));
         }
         const save = settings.seatSave;
-        const target = read.projects.find((project) => project.repository === save?.repository && project.problem === undefined);
+        const target = read.projects.find((project) => project.repository === save?.repository && editableProject(project));
         if (save !== null && save.failure !== null && (target === undefined || this.stagedSeats(target).length === 0)) settings.seatSave = null;
       }
       cx.notify();
@@ -3079,10 +3082,10 @@ export default class Queue extends View {
   }
 
   // The project of the scope shown whose pull requests no read has asked for since it was first shown or last refreshed; none
-  // for a project unread or of a release that has no pull request route.
+  // for a project unread, governed by its Home or of a release that has no pull request route.
   duePulls() {
     const { read, scope, pulls } = this.settings;
-    const project = read?.projects.find((found) => found.repository === scope && found.problem === undefined && Array.isArray(found.choices));
+    const project = read?.projects.find((found) => found.repository === scope && editableProject(found) && Array.isArray(found.choices));
     return project !== undefined && pulls.get(project.repository)?.due !== false ? project : undefined;
   }
 
@@ -3370,7 +3373,7 @@ export default class Queue extends View {
   // The open seat and its project as the latest read gives them, or undefined.
   openSeat() {
     const { read, open } = this.settings;
-    const project = open === null ? undefined : read?.projects.find((found) => found.repository === open.repository && found.problem === undefined);
+    const project = open === null ? undefined : read?.projects.find((found) => found.repository === open.repository && editableProject(found));
     const seat = project?.seats.find((found) => found.runtime === open?.runtime && found.seat === open?.seat);
     return seat === undefined ? undefined : { project, seat };
   }
@@ -3379,7 +3382,7 @@ export default class Queue extends View {
   // closes the add-ons editor where the scope or a read leaves it undrawn, so Esc finds neither hidden.
   collapseHidden(cx) {
     const settings = this.settings;
-    const editor = settings.read?.projects.find((found) => found.repository === settings.editing && found.problem === undefined && Array.isArray(found.choices));
+    const editor = settings.read?.projects.find((found) => found.repository === settings.editing && editableProject(found) && Array.isArray(found.choices));
     if (editor === undefined || settings.scope !== settings.editing) settings.editing = null;
     if (settings.open === null) return;
     const open = this.openSeat();
@@ -5694,9 +5697,9 @@ export default class Queue extends View {
       .text_size(13).line_height(1.35).children(this.coordinatorControls(t, board, coordinator, shortcut))];
   }
 
-  // The drafts of `project`, its staged seats and choices; none for a project unread.
+  // Only projects with their own readable settings can have staged seats and choices.
   draftCount(project) {
-    if (project.problem !== undefined) return 0;
+    if (!editableProject(project)) return 0;
     return this.stagedSeats(project).length + CHOICE_GROUPS.reduce((sum, group) => sum + this.stagedChoices(project, group).length, 0);
   }
 
@@ -5765,7 +5768,7 @@ export default class Queue extends View {
     const projects = read.projects.filter((found) => found.problem === undefined);
     const column = () => v_flex().w_full().max_w(1008).mx_auto().px(24);
     const project = projects.find((found) => found.repository === scope);
-    const footer = project === undefined ? null : this.seatFooter(t, project);
+    const footer = project !== undefined && editableProject(project) ? this.seatFooter(t, project) : null;
     const gone = scope !== null && project === undefined && !read.projects.some((found) => found.repository === scope);
     const parts = [
       ...(failed === null ? [] : [part(["refresh-failed", problemLine(t, `Refresh failed: ${failed}`).text_size(12)])]),
@@ -5827,6 +5830,7 @@ export default class Queue extends View {
           .child(v_flex().flex_1().min_w(0).gap(2)
             .child(div().font_semibold().child(project.folder))
             .child(mutedLine(t, typeof project.clone === "string" ? project.clone : project.repository).text_size(12))
+            .when(project.governingHome !== undefined, (el) => el.child(mutedLine(t, homeGuidance(project)).text_size(12)))
             .when(project.runtimes.length === 1, (el) => el.child(mutedLine(t, `Runs ${runtimeName(project.runtimes[0])} only.`).text_size(12))))
           .child(controlButton(t, `fabraik-queue-scope-open-${project.repository}`, "Open settings",
             (_event, cx) => { this.takeKeyboardInSettings(); this.showScope(project.repository, cx); }).accessibility_label(`Open settings for ${project.folder}`))]))),
@@ -5845,6 +5849,7 @@ export default class Queue extends View {
   // runtime control, or the one runtime it runs, beside the Changed only filter, the seat list of the runtime shown, each
   // seat a row of the card, then a card for each group of choices, or why the project's release offers none.
   projectScope(t, project) {
+    if (project.governingHome !== undefined) return [part(["intro", mutedLine(t, homeGuidance(project))])];
     const settings = this.settings;
     const { runtimes } = project;
     const runtime = shownRuntime(project, settings.runtime);

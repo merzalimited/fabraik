@@ -171,7 +171,8 @@
 //
 // The settings commands, `settings-read`, `settings-cap`, `settings-save`, `settings-pull`, `settings-undo` and
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
-// and `--clone`, never a script in an enrolled clone. `settings-read` also prints each project's `choices`, the
+// and `--clone`, never a script in an enrolled clone. For a clone governed by its Home, `settings-read` prints
+// `governingHome` from the roster and empty seats and runtimes. For other projects it also prints `choices`, the
 // values the panel offers with their tier and direction, and `values`, its nine panel settings, both only where its reader
 // prints `choices`, and no other setting; such a reader must print all eight stored panel keys with values they can have and
 // no choice twice, or its project is one problem line. `settings-save` takes seat changes and project operands of the first four panel
@@ -1891,12 +1892,18 @@ function settingsChoice(choice) {
 // `settings` or `choices` of the wrong shape. A reader that prints `choices` must also print each of the eight stored panel
 // keys in `settings` with a value it can have, no key and value twice in `choices`, and no fallback model, held or offered,
 // its schema does not list; the `values` are those keys and the runtimes, no other setting passed on. A reader
-// that prints no `choices` has neither `choices` nor `values` here.
-function settingsDocument(text) {
+// that prints no `choices` has neither `choices` nor `values` here. Only a Home reading its enrolled clone may
+// report that it governs the clone in place of reporting local settings.
+/** @param {string} text @param {Source['via']} [via] */
+function settingsDocument(text, via) {
   const document = jsonObject(text);
   const cap = printedCap(document?.cap);
-  if (document === undefined || cap === undefined || !isObject(document.project)
-    || !listOf(document.project.runtimes, isName) || !Array.isArray(document.project.seats)) return undefined;
+  if (document === undefined || cap === undefined || !isObject(document.project)) return undefined;
+  if (Object.hasOwn(document.project, 'homeGoverned')) {
+    return via !== undefined && isDeepStrictEqual(document.project, { homeGoverned: true })
+      ? { cap, governingHome: via.home, runtimes: [], seats: [] } : undefined;
+  }
+  if (!listOf(document.project.runtimes, isName) || !Array.isArray(document.project.seats)) return undefined;
   const schema = settingsSchema(document.schema);
   const seats = document.project.seats.map(settingsSeat);
   if (schema === undefined || seats.includes(undefined)) return undefined;
@@ -1950,7 +1957,7 @@ async function readSettings(source, settingsDeadlineMs) {
     const run = await runSettings(host, ['state', ...pair], { timeout: settingsDeadlineMs, env: process.env });
     if (run.missing || run.status === 2) return unread(SETTINGS_OLDER_RELEASE);
     if (run.status !== 0) return unread(oneLine(run.stderr), printedCap(jsonObject(run.stdout)?.cap));
-    const document = settingsDocument(run.stdout);
+    const document = settingsDocument(run.stdout, via);
     if (document === undefined) return unread(SETTINGS_NO_DOCUMENT);
     const { cap, ...settings } = document;
     return { project: { repository, folder, clone: via === undefined ? null : repository, ...settings, ...roster }, cap };
@@ -1961,8 +1968,8 @@ async function readSettings(source, settingsDeadlineMs) {
 
 /**
  * Prints, as JSON, the time it read, the machine's cap as the first registered repository's reader gives it, whether or not
- * that reader read its project, and each source a refresh selects with the seats of its own `scripts/settings.mjs state`
- * (an enrolled clone's through its Home with `--project` and `--clone`, as `readerSource` says), run in parallel; a source
+ * that reader read its project, and each source a refresh selects with its settings or governing Home. The readers run
+ * in parallel (an enrolled clone's through its Home with `--project` and `--clone`, as `readerSource` says). A source
  * whose reader is older, fails or prints a document of the wrong shape or whose parts disagree is its one problem line, the
  * others still drawn, and a registered Home whose roster cannot be read carries that cause as `rosterProblem`. It throws
  * where no repository is registered.

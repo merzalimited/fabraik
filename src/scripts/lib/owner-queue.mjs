@@ -155,10 +155,27 @@ function attempt(sources, name, read) {
   }
 }
 
-const manifestRelease = (root, readFile) => {
-  const manifest = readIfPresent(readFile, join(root, '.agents', 'factory-manifest.json'));
-  return manifest === null ? null : (JSON.parse(manifest.toString()).release?.tag ?? null);
-};
+// Only absence lets an enrolled clone use its Home's release. A damaged local installation stays visible.
+function manifestRelease(root, readFile, home) {
+  const local = readIfPresent(readFile, join(root, MANIFEST_PATH));
+  const fromHome = local === null && home !== undefined;
+  const manifest = fromHome ? readIfPresent(readFile, join(home, MANIFEST_PATH)) : local;
+  if (manifest === null) return null;
+  let release;
+  try {
+    release = parseManifest(manifest.toString(), MANIFEST_PATH).release;
+  } catch {
+    // Parser errors can quote private file contents.
+    throw new Error(`${fromHome ? 'the Home' : 'the repository'} has a malformed workflow manifest at ${MANIFEST_PATH}`);
+  }
+  // Match the panel's receipt and tag bounds without depending on the optional Herdr add-on.
+  if (!isRecord(release) || Object.keys(release).length !== 4) return null;
+  const { id, assetId, digest, tag } = release;
+  return Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(assetId) && assetId > 0
+    && typeof digest === 'string' && /^sha256:[0-9a-f]{64}$/.test(digest)
+    && typeof tag === 'string' && tag.length <= 64 && /^v?\d+\.\d+\.\d+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?$/.test(tag)
+    ? tag : null;
+}
 
 // Each `job/<card>` branch → the worktree that has it checked out.
 function jobWorktrees(porcelain) {
@@ -530,7 +547,7 @@ function notificationEvidence({ login, hostname, items, shown, executor, reposit
  *   pause?: (ms: number) => void,
  *   run: (args: string[], options?: { timeout?: number }) => string, readFile: (path: string) => string | Buffer, listFolder: (path: string) => string[],
  *   fileTime: (path: string) => string, hostname: string, login?: string | null,
- *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string, notifications?: boolean,
+ *   board?: import('./board.mjs').BoardIdentity, repositoryName?: string, project?: string, home?: string, notifications?: boolean,
  * }} QueueReaders
  */
 
@@ -556,7 +573,7 @@ function readQueueBoard({ executor, pause, board: identity }, { opening, budget 
 // `login` read; `started` holds the outcomes of the card detail batches a caller started, as fetchCardDetails takes them,
 // and `pulls` the open pull requests a caller read, which only the board section shows.
 /** @param {QueueReaders} readers @param {ReturnType<typeof readQueueBoard>} boarded @param {{ login: string | null, started?: import('./board-read.mjs').StartedDetails, pulls?: { from: string } & ReturnType<typeof readOpenPulls> }} read */
-function finishQueue({ root, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started, pulls }) {
+function finishQueue({ root, home, executor, run, readFile, listFolder, fileTime, hostname, board: identity, repositoryName, notifications = true }, { sources, board, problem, cards, omission }, { login, started, pulls }) {
   const details = board === undefined ? undefined
     : attempt(sources, 'details', () => readDetails({ executor, started, board: identity }, cards.map((card) => card.number)));
   const unread = details === undefined ? [] : cards.filter((card) => detailUnread(details.get(card.number)));
@@ -632,7 +649,7 @@ function finishQueue({ root, executor, run, readFile, listFolder, fileTime, host
   }));
   const document = {
     format: FORMAT,
-    release: manifestRelease(root, readFile),
+    release: manifestRelease(root, readFile, home),
     host: hostname,
     readAt: new Date().toISOString(),
     fetchedAt: merges?.fetchedAt ?? null,
