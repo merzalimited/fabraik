@@ -8,7 +8,7 @@ import {
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
 import { leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
-import { longRealpath, MANIFEST_PATH, parseManifest, regionText, renderedSeats, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
+import { longRealpath, MANIFEST_PATH, parseManifest, readManifest, regionText, renderedSeats, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { ghExec } from '../../src/scripts/lib/gh-exec.mjs';
 import { projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
 import { policyText } from '../../src/scripts/lib/lane/command.mjs';
@@ -393,6 +393,16 @@ export async function materializeWorkflowBundle({ home, env = process.env, exec 
   } finally {
     lock.release();
   }
+}
+
+export async function resolveWorkflowCommand(home, command) {
+  if (!/^scripts\/[^/\\]+\.mjs$/.test(command)) throw new Error('expected a top-level scripts/<command>.mjs path');
+  const { folder } = await materializeWorkflowBundle({ home });
+  // The bundle also contains Home inputs. Only the verified workflow manifest authorizes a command.
+  if (!readManifest(folder).entries.some(({ path }) => path === command)) {
+    throw new Error('command is not listed in the verified workflow manifest');
+  }
+  return join(folder, command);
 }
 
 function referenceKeys(inventory) {

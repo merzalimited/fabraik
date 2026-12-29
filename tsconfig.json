@@ -12,6 +12,7 @@
     "skipLibCheck": true
   },
   "include": [
+    "fabraik-run.mjs",
     "scripts/**/*.mjs",
     ".claude/hooks/**/*.mjs",
     ".codex/hooks/**/*.mjs",
