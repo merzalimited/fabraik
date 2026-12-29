@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRealpath } from './factory-sync.mjs';
+import { workerMarks } from './gh-exec.mjs';
 import { jobWorklogDir } from './home-project.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
@@ -2237,12 +2238,26 @@ export function publicationRunners({ cwd, env = process.env, git, exec, platform
   };
 }
 
+// A placed Claude job needs its inherited github.com host to claim. Only an own-branch push or an explicit Home
+// form supplies the job here. Its marks grant no authority over the checkout, origin or reviewed head.
+/** @param {NodeJS.ProcessEnv} env @param {Pick<PublicationOptions, 'coordinated' | 'boundCard' | 'bound'> | null} job */
+export function publicationOverride(env, job) {
+  if (env.GH_REPO !== undefined) return 'GH_REPO';
+  if (env.GH_HOST === undefined) return undefined;
+  if (job?.coordinated && job.boundCard && job.bound?.repositoryId && workerMarks(env)) return undefined;
+  return 'GH_HOST';
+}
+
 /** @param {string} kind @param {string} segment @param {PublicationOptions} options @returns {string} */
-function publicationDecision(kind, segment, { boundCard, coordinated = false, appJob, codexHerdr, bound, completeCard = false, pinnedPull, pinnedSource,
-  undo = false, env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
-  repository }) {
+function publicationDecision(kind, segment, options) {
+  const { boundCard, coordinated = false, appJob, codexHerdr, bound, completeCard = false, pinnedPull, pinnedSource,
+    undo = false, env = process.env, exec, git, platform = process.platform, exists = existsSync, executable = isExecutable, listHooks = readHooks, cwd,
+    repository } = options;
   const refuse = (why) => `${REFUSAL}${why}`;
-  const named = ['GH_REPO', 'GH_HOST'].find((name) => env[name] !== undefined);
+  // A Herdr job's direct push to main is its mark's one form. Every other push must land on its own branch of origin.
+  const direct = kind === 'push' && (codexHerdr ? pinnedSource !== undefined : coordinated && segment === 'git push origin HEAD:main');
+  const workerRoute = kind === 'push' ? !direct : repository !== undefined;
+  const named = publicationOverride(env, workerRoute ? options : null);
   if (named) return refuse(`publishes nothing with ${named} set: gh would act on what it names, not on origin`);
   try {
     const herdr = coordinated || !!codexHerdr;
@@ -2266,8 +2281,6 @@ function publicationDecision(kind, segment, { boundCard, coordinated = false, ap
         return refuse('publishes only its bound card');
       }
     }
-    // A Herdr job's direct push to main is its mark's one form; any other push lands only on its own branch of origin.
-    const direct = kind === 'push' && (codexHerdr ? pinnedSource !== undefined : coordinated && segment === 'git push origin HEAD:main');
     if (kind === 'push' && !direct) {
       const words = segment.split(/\s+/);
       const args = words.slice(words.indexOf('push') + 1);
