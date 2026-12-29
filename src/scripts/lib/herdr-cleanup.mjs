@@ -510,12 +510,21 @@ export async function localCleanupProof(scope, observation, git, reserveOuter) {
 
   const generation = replay ? replay.value.generation : match?.generation;
   const witnessPath = join(folder, `witness-${generation}.json`);
-  const witnessed = witnessSnapshot(witnessPath);
-  const witness = witnessed?.value;
-  if (!witness || Object.keys(witness).length !== 13 || witness.origin !== origin || !validIdentity(witness.worktree)
-      || !validIdentity(witness.gitAdmin) || (match && !agreesWithWitness(match, witness))
+  let witnessed;
+  try {
+    witnessed = witnessSnapshot(witnessPath);
+  } catch {
+    throw new Error('the original checkout witness is unreadable or malformed');
+  }
+  if (!witnessed) throw new Error('the original checkout witness is missing for this terminal generation. See Owner-approved manual cleanup');
+  const witness = witnessed.value;
+  if (!witness || Object.keys(witness).length !== 13) throw new Error('the original checkout witness is unreadable or malformed');
+  if (witness.origin !== origin) throw new Error('the original checkout witness does not match the repository origin');
+  if (!validIdentity(witness.worktree)) throw new Error('the original checkout witness has an invalid worktree identity');
+  if (!validIdentity(witness.gitAdmin)) throw new Error('the original checkout witness has an invalid Git administration directory identity');
+  if ((match && !agreesWithWitness(match, witness))
       || (replay && !validWakeWitness(witness, scope, card, generation))) {
-    throw new Error('the associated native generation has no valid original checkout witness');
+    throw new Error('the original checkout witness does not match this terminal generation');
   }
   const placement = replay ? replay.value.placement : match?.placement;
   if (replay && (!placement || Object.keys(placement).length !== 3
@@ -664,6 +673,40 @@ export async function localCleanupProof(scope, observation, git, reserveOuter) {
 // `witnessFault` names a known failure in code, so a caller can report it without printing anything the error holds.
 const witnessFault = (error, fault) => Object.assign(error, { witnessFault: fault });
 
+const WITNESS_CAUSES = new Map([
+  ['native', 'the native Claude job or Bash event could not be verified'],
+  ['launch', 'the Claude launch does not match its session and marks'],
+  ['process', 'the Claude job process could not be verified'],
+  ['ancestry', 'startup is not a descendant of the job process'],
+  ['pin', 'the active Claude workflow pin could not be verified'],
+  ['parent', 'the native Claude job parent could not be verified'],
+  ['placement', 'the native Claude job and parent placement could not be verified'],
+  ['checkout', 'the registered job checkout could not be verified'],
+  ['changed', 'the checkout or Git administration directory changed'],
+  ['generation', 'the job changed during registration'],
+  ['lock', 'another cleanup holds the lock'],
+  ['locking', 'the cleanup lock could not be verified'],
+  ['existing', 'an existing witness is unreadable or conflicts'],
+  ['publication', 'the checkout witness could not be published'],
+]);
+
+export const witnessCause = (fault) => WITNESS_CAUSES.get(fault);
+
+/** @returns {never} */
+function failWitness(fault) {
+  throw witnessFault(new Error(witnessCause(fault)), fault);
+}
+
+// Preserve the original error for other callers. Claude reports only the fixed cause for the failed check.
+/** @template T @param {string} fault @param {() => T} check @returns {T} */
+function witnessCheck(fault, check) {
+  try {
+    return check();
+  } catch (error) {
+    throw witnessFault(error, fault);
+  }
+}
+
 export function publishCleanupRecord(path, bytes, verify) {
   let present;
   try {
@@ -746,23 +789,26 @@ function checkoutWitness({ root, card, terminalAddress, terminalCreatedMs, paren
  *   expected?: ReturnType<typeof directoryIdentity>[], confirm?: () => Promise<void> }} CheckoutWitnessObservation */
 async function recordCheckoutWitness(job, /** @type {CheckoutWitnessObservation} */ { worktree, admin, git, verify, expected, confirm }) {
   const { root, card } = job;
-  const { name, bytes, observed } = checkoutWitness(job, { worktree, admin, git });
+  const { name, bytes, observed } = witnessCheck('checkout', () => checkoutWitness(job, { worktree, admin, git }));
   if (expected && !isDeepStrictEqual([observed.checkout, observed.gitAdmin], expected)) {
-    throw new Error('the checkout or Git administration directory changed');
+    failWitness('changed');
   }
   verify();
 
   const folder = witnessFolder(root);
-  const lock = await lockLeadFile(join(folder, 'cleanup.lock'), { waitMs: 0 });
+  const lock = await lockLeadFile(join(folder, 'cleanup.lock'), job.runtime === 'claude' && confirm ? {} : { waitMs: 0 })
+    .catch((error) => { throw witnessFault(error, 'locking'); });
   if (!lock) throw witnessFault(new Error('the repository cleanup lock is held'), 'lock');
   try {
     const recheck = () => {
-      lock.check();
-      const current = checkedJobCheckout(root, card, git);
-      if (worktree !== current.worktree || admin !== current.admin
-          || !isDeepStrictEqual(checkoutRecord(git, root, worktree, admin), observed)) {
-        throw new Error('the checkout or Git administration directory changed');
-      }
+      witnessCheck('locking', () => lock.check());
+      witnessCheck('changed', () => {
+        const current = checkedJobCheckout(root, card, git);
+        if (worktree !== current.worktree || admin !== current.admin
+            || !isDeepStrictEqual(checkoutRecord(git, root, worktree, admin), observed)) {
+          throw new Error('the checkout or Git administration directory changed');
+        }
+      });
       verify();
     };
     recheck();
@@ -823,7 +869,7 @@ function witnessGit(root) {
 async function claudeCheckoutProof({ root, launchRoot, worktree, code, marks, folder, asks = (_sessionId) => true, runs = (_pinRoot) => true }) {
   const address = process.env.HC_TERMINAL_ID;
   const hc = herdrCommand('hc', 5000);
-  const terminal = await readRecord(hc, address, 'verify the witness job', (value) => value);
+  const terminal = await readRecord(hc, address, 'verify the witness job', (value) => value).catch(() => failWitness('native'));
   const { labels, parent, pid, foreground, created_ms: created, cwd: launchFolder, argv } = terminal ?? {};
   const card = Number(marks.boundCard);
   const { preApprovedStart: runStart } = marks;
@@ -838,51 +884,54 @@ async function claudeCheckoutProof({ root, launchRoot, worktree, code, marks, fo
       || typeof parent !== 'string' || !LOCAL_HERDR_TERMINAL.test(parent) || parent === address
       || typeof spaceId !== 'string' || !spaceId || labels['herdr.space'] !== spaceId || typeof tabId !== 'string' || !tabId
       || terminal.status?.app !== 'claude-code' || foreground?.name !== 'claude' || foreground.pid !== pid
-      || foreground.cwd !== folder) throw new Error('the native Claude job or Bash event could not be verified');
+      || foreground.cwd !== folder) failWitness('native');
 
   const prefix = jobLaunchMarks(card, runStart, code, marks.boundRepository);
-  const launch = Array.isArray(argv) ? argv.slice(prefix.length + 2) : [];
+  if (!Array.isArray(argv)) failWitness('launch');
+  const launch = argv.slice(prefix.length + 2);
   const [program, mode, auto, sessionFlag, launchedSession, separator, prompt] = launch;
   const current = foreground.argv;
-  if (!isDeepStrictEqual(argv?.slice?.(0, prefix.length + 2), [...prefix, `ANTHROPIC_MODEL=${labels['fabraik.model']}`,
+  if (!isDeepStrictEqual(argv.slice(0, prefix.length + 2), [...prefix, `ANTHROPIC_MODEL=${labels['fabraik.model']}`,
     `CLAUDE_CODE_EFFORT_LEVEL=${labels['fabraik.effort']}`])
       || program !== 'claude' || mode !== '--permission-mode' || auto !== 'auto'
       || (sessionFlag !== '--session-id' && sessionFlag !== '--resume') || launchedSession !== sessionId
       || separator !== '--' || typeof prompt !== 'string' || launch.length !== 7
       || !Array.isArray(current) || typeof current[0] !== 'string' || basename(current[0]) !== 'claude'
-      || !isDeepStrictEqual(current.slice(1), launch.slice(1))) throw new Error('the Claude launch does not match its session and marks');
+      || !isDeepStrictEqual(current.slice(1), launch.slice(1))) failWitness('launch');
 
-  const start = claudeProcess(pid, folder, current);
+  const processStart = () => witnessCheck('process', () => claudeProcess(pid, folder, current));
+  const start = processStart();
   const verify = () => {
-    if (claudeProcess(pid, folder, current) !== start) throw new Error('the Claude foreground process generation changed');
+    if (processStart() !== start) failWitness('process');
   };
 
-  const pin = verifyJobPin({ env: process.env, cwd: worktree, drift: false });
-  if (!runs(pin.root) || pin.commit !== labels['fabraik.workflow']) {
-    throw new Error('the active Claude hook does not match the native job workflow pin');
-  }
+  witnessCheck('pin', () => {
+    const pin = verifyJobPin({ env: process.env, cwd: worktree, drift: false });
+    if (!runs(pin.root) || pin.commit !== labels['fabraik.workflow']) failWitness('pin');
+  });
 
-  const lead = await readRecord(hc, parent, 'verify the witness parent', (value) => value);
+  const lead = await readRecord(hc, parent, 'verify the witness parent', (value) => value).catch(() => failWitness('parent'));
   const leadLaunch = Array.isArray(lead?.argv) ? herdrLaunchArgv(lead.argv) : [];
   const leadEnd = leadLaunch.findIndex((word, index) => index > 0 && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
   const leadEnv = leadLaunch.slice(1, leadEnd < 0 ? undefined : leadEnd);
   if (lead?.address !== parent || !positiveInteger(lead.created_ms) || lead.created_ms > created
       || !managedPath(lead.cwd) || (lead.state !== 'live' && lead.state !== 'finished')
       || leadLaunch[0] !== LAUNCH_PROGRAM || !leadEnv.includes('FABRAIK_COORDINATED_COORDINATOR=1')) {
-    throw new Error('the native Claude job parent could not be verified');
+    failWitness('parent');
   }
-  const { space, terminals } = await coordinatorTerminals({ root, coordinatorRoot: lead.cwd, herdrApp: herdrCommand('herdr-app', 5000), hc });
+  const { space, terminals } = await coordinatorTerminals({ root, coordinatorRoot: lead.cwd, herdrApp: herdrCommand('herdr-app', 5000), hc })
+    .catch(() => failWitness('placement'));
   const tabs = space?.tabs.filter(({ name }) => name === `job ${card}`);
   const parentRecord = terminals.find((entry) => entry?.address === parent);
   if (space?.id !== spaceId || space.folder !== root || !parentRecord || parentRecord.createdMs !== lead.created_ms
       || parentRecord.state !== lead.state || tabs?.length !== 1 || tabs[0].id !== tabId
       || !Array.isArray(tabs[0].terminals) || tabs[0].terminals.filter((entry) => entry?.terminal === address).length !== 1) {
-    throw new Error('the native Claude job and parent placement could not be verified');
+    failWitness('placement');
   }
 
-  const git = witnessGit(root);
-  const { worktree: registered, admin } = checkedJobCheckout(root, card, git);
-  if (registered !== worktree) throw new Error('the native Claude foreground does not match its registered worktree');
+  const git = witnessCheck('checkout', () => witnessGit(root));
+  const { worktree: registered, admin } = witnessCheck('checkout', () => checkedJobCheckout(root, card, git));
+  if (registered !== worktree) failWitness('checkout');
   return { pid, job: { root, card, terminalAddress: address, terminalCreatedMs: created, parentAddress: parent,
     launchFolder, runStart, runtime: 'claude', sessionId }, observation: { worktree, admin, git, verify } };
 }
@@ -929,11 +978,18 @@ async function codexCheckoutProof({ launchRoot, worktree }) {
 // `root` is the integration clone, `launchRoot` the folder the job was launched in (a Home for an enrolled project's job,
 // otherwise `root`) and `worktree` the job checkout the read named; the Claude process works in `payload.cwd`.
 export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, code, payload, marks }) {
-  const { job, observation } = await claudeCheckoutProof({ root, launchRoot, worktree, code, marks, folder: payload.cwd,
-    asks: (sessionId) => payload.session_id === sessionId && typeof payload.tool_use_id === 'string' && Boolean(payload.tool_use_id.trim())
-      && !Object.hasOwn(payload, 'agent_id') && !Object.hasOwn(payload, 'agent_type'),
-    runs: (pinRoot) => pinRoot === code && isAbsolute(code) && realpathSync.native(code) === code });
-  await recordCheckoutWitness(job, observation);
+  if (Object.hasOwn(payload, 'agent_id') || Object.hasOwn(payload, 'agent_type') || !CLAUDE_SESSION.test(payload.session_id ?? '')
+      || typeof payload.tool_use_id !== 'string' || !payload.tool_use_id.trim() || worktree === root) return;
+  try {
+    const { job, observation } = await claudeCheckoutProof({ root, launchRoot, worktree, code, marks, folder: payload.cwd,
+      asks: (sessionId) => payload.session_id === sessionId,
+      runs: (pinRoot) => pinRoot === code && isAbsolute(code) && realpathSync.native(code) === code });
+    await recordCheckoutWitness(job, observation);
+  } catch (error) {
+    // A failed native proof alone cannot tell us whether the read even named this job's checkout.
+    if (checkedJobCheckout(root, marks.boundCard, witnessGit(root)).worktree !== worktree) return;
+    return witnessCause(/** @type {{ witnessFault?: string }} */ (error).witnessFault ?? 'publication');
+  }
 }
 
 // Whether this process descends from `pid`. queue.mjs holds its own walk, because it is standalone.
@@ -948,7 +1004,7 @@ function descendsFrom(pid) {
 
 // The identities of the checkout `worktree` and of its Git administration directory as they stand now.
 export const registrationIdentities = ({ root, worktree }) =>
-  [worktree, linkedAdmin(root, worktree, witnessGit(root))].map(directoryIdentity);
+  witnessCheck('checkout', () => [worktree, linkedAdmin(root, worktree, witnessGit(root))].map(directoryIdentity));
 
 // Records, for the checkout `worktree` that job startup has just created and verified, the witness its HEAD check would.
 // Startup cannot tell a root session from its child, so the live job and the checkout are what it proves. `expected` holds
@@ -956,18 +1012,18 @@ export const registrationIdentities = ({ root, worktree }) =>
 // the integration clone and `launchRoot` the folder the job was launched in.
 export async function recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected }) {
   const address = process.env.HC_TERMINAL_ID;
-  if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw new Error('HC_TERMINAL_ID must name a local terminal');
+  if (!address || !LOCAL_HERDR_TERMINAL.test(address)) throw witnessFault(new Error('HC_TERMINAL_ID must name a local terminal'), 'native');
   const claudeProof = () => claudeCheckoutProof({ root, launchRoot, worktree, code: process.env.FABRAIK_WORKFLOW_ROOT, folder: launchRoot,
     marks: { boundCard: process.env.PRE_APPROVED_RUN_CARD, preApprovedStart: process.env.PRE_APPROVED_RUN_SESSION,
       boundRepository: process.env.PRE_APPROVED_RUN_REPO } });
   const prove = async () => {
     const proof = await (runtime === 'codex' ? codexCheckoutProof({ launchRoot, worktree }) : claudeProof());
-    if (!descendsFrom(proof.pid)) throw new Error('startup is not a descendant of the job process');
+    if (!witnessCheck('process', () => descendsFrom(proof.pid))) failWitness('ancestry');
     return proof;
   };
   const proven = await prove();
   await recordCheckoutWitness(proven.job, { ...proven.observation, expected, confirm: async () => {
-    if (!isDeepStrictEqual((await prove()).job, proven.job)) throw new Error('the job changed during registration');
+    if (!isDeepStrictEqual((await prove()).job, proven.job)) failWitness('generation');
   } });
 }
 

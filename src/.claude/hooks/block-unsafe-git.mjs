@@ -174,10 +174,17 @@ process.stdin.on("end", async () => {
     try {
       if (treeSettings(code).herdr) {
         const { recordClaudeCheckoutWitness } = await import("../../scripts/lib/herdr-cleanup.mjs");
-        await recordClaudeCheckoutWitness({ ...witnessedCheckout(cmd, payload, marks), launchRoot: installedRoot, code, payload, marks });
+        const cause = await recordClaudeCheckoutWitness({ ...witnessedCheckout(cmd, payload, marks), launchRoot: installedRoot, code, payload, marks });
+        if (cause) {
+          console.error(`block-unsafe-git: checkout witness unavailable: ${cause}`);
+          console.log(JSON.stringify({ hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            additionalContext: `Checkout witness unavailable: ${cause}. If this job resumed after a restart, relay this cause to the Coordinator once.`,
+          } }));
+        }
       }
-    } catch (error) {
-      console.error(`block-unsafe-git: checkout witness unavailable: ${/** @type {Error} */ (error).message.slice(0, 400)}`);
+    } catch {
+      // An unverified checkout is not a job read. Never echo a path or a tool error to the session.
     }
   }
   process.exit(0);

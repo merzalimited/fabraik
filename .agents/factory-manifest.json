@@ -703,7 +703,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "237a61cab3aa335e27540e801cff7609f9043c7beec8157cb741ae189ce9da50"
+      "sha256": "ccad77ed21247c6012587525c2a21fb590e5d7013f1d779a038e6d9d08ab1b0e"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "1bcf904770b552be989a203c46d73f045b334799558f42eee40f9b16c4adf28a"
+      "sha256": "03f50c9dd348ad2ddc1fc4281845f11b23f9a087dad6958c94eb9863c6a60f2e"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "fe2a740f3bbd17fe71aa08c0587e136a059dc41ca33a2a30c3aa8724f3b6e5ff"
+      "sha256": "118613ee0c69ded274df650faa79b4d2256382f4f193f5e876f552d26aa24915"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "74dd20376490371dd82d239921caa0d244fe2eef16b76a4fb95c7c95d4f72bc3"
+      "sha256": "245aef0bc7da78e2522e557fd6f638c7a011a1ded5ee0fdfe5989253f9719985"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
