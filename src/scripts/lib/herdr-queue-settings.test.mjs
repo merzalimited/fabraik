@@ -1842,6 +1842,43 @@ test('an unconfirmed save or pull request keeps the choices and holds Retry unti
   }
 });
 
+// new behaviour: #736. Only the owning repository offers local settings and reads its pull requests.
+test('Home-governed projects show where to change seats and workflow settings', async () => {
+  const clone = '/clones/widgets';
+  const governed = { repository: clone, folder: 'widgets', clone, governingHome: '/repos/home', runtimes: [], seats: [] };
+  const guidance = 'Manage seats and workflow settings in the Home at /repos/home.';
+  const host = await settingsScene(settingsReadOf({ projects: [governed, choiceProject()] }));
+  const machine = host.render();
+  says(machine, clone);
+  says(machine, guidance);
+  assert.deepEqual(problemLines(machine), []);
+
+  const checkScope = () => {
+    const tree = host.render();
+    assert.ok(controlsIn(tree).some((node) => labelOf(node) === 'widgets, current scope'));
+    says(tree, guidance);
+    assert.deepEqual(problemLines(tree), []);
+    saysNot(tree, 'Update the Home first');
+    saysNot(tree, 'settings live in its repository');
+    for (const heading of ['Seats', 'Review routes', 'Owner gates', 'Add-ons']) assert.ok(!draws(tree, heading), heading);
+    assert.equal(seatRows(tree).size, 0);
+    assert.deepEqual(nodesOf(tree, 'input'), []);
+    assert.ok(noSeatFooter(tree));
+    assert.deepEqual(commandsOf(host, 'settings-pulls'), []);
+  };
+  await openProject(host, 'widgets');
+  checkScope();
+  await press(host, refreshControl(host.render()));
+  assert.equal(commandsOf(host, 'settings-read').length, 2);
+  checkScope();
+
+  await press(host, control(host.render(), 'This machine'));
+  await stageOracle(host);
+  assert.ok(!isDisabled(saveControl(host.render())));
+  assert.ok(takesPress(option(host.render(), 'Wait for you', 'Always')));
+  isSent(host, 'settings-pulls', []);
+});
+
 // Claim Q.
 // new behaviour
 test('Settings opened for a project shows that project, and an unread project or an older release says why', async () => {

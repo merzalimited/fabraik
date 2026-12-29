@@ -18,7 +18,8 @@ import { isDeepStrictEqual, promisify } from 'node:util';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import { NO_TERMINALS, pinnedRoot, writable } from './coordinator-fixtures.mjs';
 import { installFakeGh } from './fake-gh.mjs';
-import { appendChiefAudit, askFolder, CHIEF_WINDOW, chiefAuditFile, DELIVERED, openChiefWindow, releasedHome, TAB, writeAsk } from './herdr-queue-fixtures.mjs';
+import { refresh } from '../../.agents/herdr/fabraik-queue/queue.mjs';
+import { appendChiefAudit, askFolder, CHIEF_WINDOW, chiefAuditFile, collectorDocument, DELIVERED, openChiefWindow, RELEASE, releasedHome, TAB, writeAsk } from './herdr-queue-fixtures.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { jobWorklogDir, readJobPolicy } from './home-project.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot, workflowStore } from './workflow-pin.mjs';
@@ -7263,6 +7264,79 @@ test('home owner queue: the real command run from a Home reads a script-free enr
   assert.ok(collected.stdout.includes(ENROLLED_TITLE), collected.stdout);
   assert.equal(collected.stdout.includes(HOME_BOARD_TITLE), false, 'the Home\'s own board was read');
   assert.deepEqual(readSources(collected.reads).boards, [`organization:${ENROLLED_OWNER}#${ENROLLED_PROJECT}`]);
+});
+
+// new behaviour: #736 and the installed release record in INSTALL-RELEASE-REFERENCE.md.
+test("ANTI-REGRESSION: Decisions uses the enrolled project's governing release", async (t) => {
+  const copied = copyOwnerQueueToolkit();
+  t.after(() => copied.cleanup());
+  const { home, clone, wire } = enrolledHome(t, copied.root);
+  const manifest = (release) => JSON.stringify({ canonical: 'example/workflow', entries: [], release });
+  const file = (root) => join(root, '.agents', 'factory-manifest.json');
+  const args = ['--project=enrolled', `--clone=${clone}`];
+  writeFileSync(file(home), manifest(RELEASE));
+  const read = wire(args);
+  assert.equal(read.code, 0, read.stderr);
+  const enrolled = JSON.parse(read.stdout);
+  assert.equal(enrolled.release, 'v1.0.0');
+
+  const panel = releasedHome(t, [home]);
+  const decisions = async (document) => {
+    await refresh({
+      home: panel.home,
+      runRoster: () => ({ format: 1, projects: [{ name: 'enrolled', path: clone }] }),
+      runCollector: (repository) => repository === clone ? document : collectorDocument({}),
+    });
+    const { problems, items } = panel.cache();
+    assert.ok(items.some((item) => item.repository === clone), JSON.stringify(problems));
+    return problems.filter((line) => line.startsWith('enrolled: ') && line.includes('release'));
+  };
+  assert.deepEqual(await decisions(enrolled), []);
+
+  const privateText = 'PRIVATE';
+  const malformed = (message) => {
+    assert.match(message, /manifest/i);
+    assert.match(message, /invalid|malformed|not valid|cannot|could not|unreadable|corrupt|failed|bad/i);
+    assert.ok(!message.includes(privateText));
+  };
+  writeFileSync(file(home), privateText);
+  const refused = wire(args);
+  assert.equal(refused.code, 1);
+  assert.equal(refused.stdout, '');
+  malformed(refused.stderr);
+
+  const collected = async (local, governing, standalone = false) => {
+    const model = actModel();
+    if (local !== undefined) model.files[file(ROOT)] = local;
+    if (governing !== undefined) model.files[file(home)] = governing;
+    return collect({ ...modelReaders(model), executor: actExec(model).exec, login: 'owner', ...(!standalone && { home }) });
+  };
+  const newer = await collected(undefined, manifest({ ...RELEASE, tag: 'v1.1.0' }));
+  assert.equal(newer.release, 'v1.1.0');
+  assert.match((await decisions(newer)).join('\n'), /enrolled: reports release v1\.1\.0, newer than this panel's release v1\.0\.0/);
+  const local = manifest({ ...RELEASE, tag: 'v0.9.0' });
+  assert.equal((await collected(local, manifest(RELEASE))).release, 'v0.9.0');
+
+  const missing = 'enrolled: its release is missing or is not a release tag, so the panel cannot tell whether it is newer than its own v1.0.0';
+  for (const governing of [undefined, manifest(undefined), manifest({ ...RELEASE, digest: 'bad' })]) {
+    const document = await collected(undefined, governing);
+    assert.equal(document.release, null);
+    assert.deepEqual(await decisions(document), [missing]);
+  }
+  assert.equal((await collected(undefined, manifest(RELEASE), true)).release, null);
+  for (const receipt of [undefined, { ...RELEASE, extra: 1 }, { ...RELEASE, id: 0 }, { ...RELEASE, assetId: 2 ** 53 },
+    { ...RELEASE, digest: 'bad' }, { ...RELEASE, tag: 'latest' }, { ...RELEASE, tag: `v1.0.${'9'.repeat(60)}` }]) {
+    assert.equal((await collected(manifest(receipt), manifest(RELEASE))).release, null, JSON.stringify(receipt));
+  }
+  for (const bad of [privateText, JSON.stringify({ canonical: privateText, release: RELEASE })]) {
+    for (const result of [() => collected(bad, manifest(RELEASE)), () => collected(undefined, bad), () => collected(bad, undefined, true)]) {
+      await assert.rejects(result, (error) => {
+        assert.ok(error instanceof Error);
+        malformed(error.message);
+        return true;
+      });
+    }
+  }
 });
 
 // new behaviour: card #249, the negative wire. Oracle: the plan's refusal of a clone whose origin is not the entry's

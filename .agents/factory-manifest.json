@@ -1501,11 +1501,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-settings.test.mjs",
-      "sha256": "f182ea1b4c04d7a506bfaf8804b3c22578adfd59920160df203a1ed323d49a7b"
+      "sha256": "7ae980d90e0c8c740e7ae8ac2db1c413cbcd25c53c7537b6403759ef4ab9e708"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "b335b1ea61a0f58f87022a00125865c764b3526d48b3f1daf1c15c67085ece0d"
+      "sha256": "78ee29d701f8546f3041eaeee21970b79482c6670346b4c6b1c6dabbe6b93fd2"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1893,7 +1893,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "c40a83999ec7f9d8d39473a6d0915cf85b0c55c60e18ff2a6323c5ba1100bed2"
+      "sha256": "a0421060c95b4b4f3899e4e428f5c2f50473b3af5e5fb2a5a23f050861af1355"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",
@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "e65a21c476d1f26867dc03541ae4dd1617d84f5a7ca275e9183e242be34f61c6"
+      "sha256": "c935374766910c3db071fee343c4a208a23432a647e3e68fafda13203de44b43"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
