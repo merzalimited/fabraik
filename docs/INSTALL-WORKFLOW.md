@@ -566,9 +566,17 @@ job's tab ends whatever runs in it without asking.
 The home's sweep cleans up jobs on the coordinating machine only. After a job on a worker has merged, you also remove
 its worktree and its `job/<N>` branch there.
 
-**Before you remove them,** check that the job has stopped, that `git status --ignored` in the worktree shows nothing
-you want to keep, and that the branch still ends at the last commit of the merged pull request. Work added later
-may exist nowhere else. If you are unsure, keep both.
+**Before you remove them,** check that the job has stopped and that the branch still ends at the last commit of the
+merged pull request. Then run both commands in the worktree, with their options, because a plain `git status` can hide
+files:
+
+```sh title="Terminal"
+git status --untracked-files=normal --ignored
+git ls-files -v | grep -v '^H '
+```
+
+The first must list nothing you want to keep. The second must print nothing: a line there names a file whose edits Git
+may be hiding. Work added later may exist nowhere else. If you are unsure, keep both.
 
 While the worktree or the branch remains, a start for that card is refused, with `could not prepare the job: destination`
 or `could not prepare the job: branch` where no earlier check stops it. The same line can answer a second start of a job
