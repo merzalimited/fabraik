@@ -158,14 +158,15 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   delivery; where the head moves after the review, the session judges this again at the final head before pushing it. An
   upstream finding is settled and holds no merge: the Review findings block names its card's link, no count of the
   review line includes it, and **Not done** does not name it; any other such finding is named under **Not done** and
-  goes to the owner as a plain-language decision, and the owner may set it aside as deferred where the **Repair stop**
-  allows. Fix each other true finding by the cheapest valid fix it names. A wording finding is fixed by shortening the
+  goes to the owner in plain words for possible deferral under the **Repair stop**.
+  Fix each other true finding by the cheapest valid fix it names. A wording finding is fixed by shortening the
   claim and linking the rule's owning home, never by adding inline caveats, and a claim whose wording still fails after
   two fixes is simplified, never patched again. A wrong fact, or text that must match another record exactly, is
-  corrected against its source. A true finding whose every fix costs more than it is worth goes to the owner as a
-  plain-language decision, and the owner may set it aside as deferred where the **Repair stop** allows; a finding is
-  dismissed, with a reason, only when it is false or when the first standing security guarantee in `AGENTS.md` calls it
-  a known limit of an accident-catcher. An accepted risk is dismissed only in `security-reviewer`'s own verdict, as its
+  corrected against its source. Where every fix costs more than it is worth, ask the owner or
+  [Chief where eligible](chief-delegation.md#claude-code-deferrals) in plain words. Deferral with or without a
+  ticket needs approval under the **Repair stop**. A finding is dismissed, with a reason, only when it is false
+  or when the first standing security guarantee in `AGENTS.md` calls it a known limit of an accident-catcher.
+  An accepted risk is dismissed only in `security-reviewer`'s own verdict, as its
   charter says; another seat's report of it blocks until fixed or sent to the owner. A repair pass by a reviewer seat, the
   same reviewer with its context intact where it can be reached, runs for a repair that adds behaviour no test covers,
   changes a guard the guard rule above names, a threat model entry or link, or a surface in the Surfaces table's `security review` row, or, in release

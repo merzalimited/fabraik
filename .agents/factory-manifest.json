@@ -251,7 +251,7 @@
     },
     {
       "path": ".agents/skills/resume/references/chief-delegation.md",
-      "sha256": "af591b88156a1d3113e6aadb107f9d0ba043771bbf6b570faa32728c7d09d8b3"
+      "sha256": "5674c4c08f9026063161438af913f946c10792b3440d308e7be1be8d957c05e9"
     },
     {
       "path": ".agents/skills/resume/references/claim-reads.md",
@@ -279,7 +279,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "a20f08b3d4235e7f0a2abc35dc813610c23dfd5d5406cc1ce2fb9a5c1a8ce901"
+      "sha256": "7ef40ff02172790329a9e454a704986f23c7c03f362a74511712832bbd04978f"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "c5528ac2e7f44f69b1ad194d4b74cfb8b7c29342d8a58594c526c4934c380bad"
+      "sha256": "b5b6ff7527033ae2ef4e71fd18161bcce4d16ed914205387cbd0902f8c845f50"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -331,11 +331,11 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "820709a89c591ac0cf9e9029ddae0f5aaefe42367291c770b9aec5620a14e7c2"
+      "sha256": "227b116c13e12d5330e28bf42f46a387bbd66ebaae788e763fce8ecb98185b5b"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
-      "sha256": "97de083ba5de7b653e144289bd77a1deaa7641f35ab440d242ecfd89d1891a4e"
+      "sha256": "fc5669ead10eb55fa5cd3610222f23e9b79db55e1412c9628df9ad636517ccc5"
     },
     {
       "path": ".agents/skills/resume/references/owner-approved-fallback.md",
@@ -387,7 +387,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "4839a9347a2422caa9fe5096825b3b6b8a857d7e7f0b650fbadbd894f5ec9518"
+      "sha256": "13b61dc9a4bdf3d7fa1623cad727a0aa923d9c891bb868a72b91ba9de46e9049"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/chief-delegation.md",
-      "sha256": "af591b88156a1d3113e6aadb107f9d0ba043771bbf6b570faa32728c7d09d8b3"
+      "sha256": "5674c4c08f9026063161438af913f946c10792b3440d308e7be1be8d957c05e9"
     },
     {
       "path": ".claude/skills/resume/references/claim-reads.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "a20f08b3d4235e7f0a2abc35dc813610c23dfd5d5406cc1ce2fb9a5c1a8ce901"
+      "sha256": "7ef40ff02172790329a9e454a704986f23c7c03f362a74511712832bbd04978f"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "c5528ac2e7f44f69b1ad194d4b74cfb8b7c29342d8a58594c526c4934c380bad"
+      "sha256": "b5b6ff7527033ae2ef4e71fd18161bcce4d16ed914205387cbd0902f8c845f50"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -1019,11 +1019,11 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "820709a89c591ac0cf9e9029ddae0f5aaefe42367291c770b9aec5620a14e7c2"
+      "sha256": "227b116c13e12d5330e28bf42f46a387bbd66ebaae788e763fce8ecb98185b5b"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",
-      "sha256": "97de083ba5de7b653e144289bd77a1deaa7641f35ab440d242ecfd89d1891a4e"
+      "sha256": "fc5669ead10eb55fa5cd3610222f23e9b79db55e1412c9628df9ad636517ccc5"
     },
     {
       "path": ".claude/skills/resume/references/owner-approved-fallback.md",
@@ -1075,7 +1075,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "4839a9347a2422caa9fe5096825b3b6b8a857d7e7f0b650fbadbd894f5ec9518"
+      "sha256": "13b61dc9a4bdf3d7fa1623cad727a0aa923d9c891bb868a72b91ba9de46e9049"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1274,7 +1274,7 @@
     },
     {
       "path": ".github/pull_request_template.md",
-      "sha256": "218338c4a6cec49f8c1005e76d8a8b751c9003ebf4af367e19fc1149938ea38a"
+      "sha256": "74de910cc4f572365edc54c07b72fc6ee9818b6cff3a1a98e615aa60f28ccf34"
     },
     {
       "path": ".github/workflows/docs-site-build.yml",
@@ -1287,7 +1287,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "05d7dcdd8ab8eade9cf4fa107ed2799e1b07600bf0e909d7ed79f94a5e3875dd"
+      "sha256": "7766619a06aa885dc06d53270f2a3da0153b8efee871019516daedb70f698cb3"
     },
     {
       "path": "CLAUDE.md",
@@ -1477,7 +1477,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
-      "sha256": "613df08e0224ad6d645386455240ba5448cddc8d0fa84e30db8cd1cd83f2bde1"
+      "sha256": "1625d44848fd2b0ab2fb972c235e68517f628193782a98ac387bd6ae532906e8"
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
@@ -1513,15 +1513,15 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "962b79fe329c918db04065db5128f064c743bed1b72126cb9eb42f7157cf4a80"
+      "sha256": "bb5f109d616b014ea4b58d6ca07a494ea01f323b479e4b3533d7396ae0eafff7"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "4c2515e6978103bedbd53f2fbbded5e9dfc9947a2a1cde0f4828ab097f7320bf"
+      "sha256": "c8cfba5f8abfcebb9d2f3d2b2df1137e8a973873856094039cb477bb2be35f72"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "e81a2a8db3f1c539b0dcc4b11c7df45266dbb0963b2cb6910e94a7b2dce8d45e"
+      "sha256": "5cb681837216615862003eb4734ac2b305cb3e29ed1b3613698705faab7e87fb"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1889,11 +1889,11 @@
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
-      "sha256": "c0285ae164f6b39d6f8859f237f39839a228098fd03efb6f90937ee9ba29c893"
+      "sha256": "1d2e7a567db99e8153958be64834a151151b66c3abc1e6d9802e192abcdcaaac"
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "d39bb9d154982866fceeb76cda66879197bf6100c720d608ff86d82f762d8f8d"
+      "sha256": "c40a83999ec7f9d8d39473a6d0915cf85b0c55c60e18ff2a6323c5ba1100bed2"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

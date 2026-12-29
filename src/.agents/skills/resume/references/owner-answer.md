@@ -74,7 +74,7 @@ the head.
   | Header | `Deferral` | `Testing gaps` | `Settings` |
   | Owner-only retry after failed or timed-out Chief settlement | `Owner defer` | `Owner gaps` | Does not apply |
   | Options, in order | `Deferral: use the Queue panel`, `Run one more pass`, `Park the card` | `Testing gaps: use Queue panel`, `Park the card` | `Settings: use the Queue panel`, `Park the card` |
-  | Text names | The card, each finding in plain words, its follow-up card, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
+  | Text names | The card, each finding in plain words with its follow-up card or its identifier and an explicit proposal for no ticket, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
   | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
 
   The first option approves nothing. Its description is `This tab records nothing. Approve in the Queue panel or tell the
@@ -93,9 +93,14 @@ the head.
   identical change in the same pull request, as **The `check` contract** in
   [merge-on-evidence.md](merge-on-evidence.md#7-push-authorisation-merging-on-evidence) says; any other moved head or a
   changed finding asks again. Only the owner may approve a deferral that also discloses testing gaps or failures.
-  For [Claude Code tracked deferrals](chief-delegation.md#claude-code-tracked-deferrals) the external writer can
-  record `Chief approved <N> tracked deferrals at review <64 hex>` after delivery, with `1 tracked deferral` for one.
-  This approval covers only that pull request, head and review.
+  For [Claude Code deferrals](chief-delegation.md#claude-code-deferrals) the external writer records Chief's
+  approval after verified delivery. The count covers all deferred findings in that pull request at that exact
+  head and review. The status must match the record.
+
+  | Deferred entries | Status description | For one |
+  |---|---|---|
+  | All numbered | `Chief approved <N> tracked deferrals at review <64 hex>` | `Chief approved 1 tracked deferral at review <64 hex>` |
+  | Any `"accepted-wont-fix"` | `Chief approved <N> structured deferrals at review <64 hex>` | `Chief approved 1 structured deferral at review <64 hex>` |
 - **The testing-gaps approval.** A review that defers nothing but discloses a `Failed:` or `Untested:` line asks this
   question, never the deferral; [the merge route](herdr-job.md#the-merge-route) says when it qualifies and holds. The
   review value is the same fingerprint, and the owner's pick records the approval as the deferral's does. By hand the

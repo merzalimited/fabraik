@@ -48,7 +48,7 @@ const {
   boardReadExec, boardRequestKind, hydratedItem, issueItemReply, issuesPage, leanBoardPage, leanNode, membership, pullsPage, walkedIssue,
 } = await toolkit.load('lib/board-fixtures.mjs');
 const { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, ROUTING_FIELD, ROUTING_OPTIONS, STATUS_OPTIONS } = await toolkit.load('lib/board-config.mjs');
-const { DETAIL_BATCH_SIZE } = await toolkit.load('lib/board.mjs');
+const { CONFIGURED_BOARD, DETAIL_BATCH_SIZE } = await toolkit.load('lib/board.mjs');
 
 const QUEUE = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/queue.mjs', import.meta.url));
 
@@ -3666,7 +3666,7 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
       'Undo: easy', '', '## Not done', '', 'Nothing', '', section].join('\n');
     const saved = join(...(enrolled ? [enrolled.home, '.claude', 'worklog', 'enrolled'] : [job, '.claude', 'worklog']), `job_${card}-review-${head}`);
     mkdirSync(saved, { recursive: true });
-    writeFileSync(join(saved, 'body.md'), body);
+    writeFileSync(join(saved, 'body.md'), options.savedSection ? body.replace(section, options.savedSection) : body);
     const open = { number: enrolled ? 9 : 913, url, state: 'OPEN', isDraft: true, isCrossRepository: false, headRepository: { id },
       headRefName: `job/${card}`, headRefOid: head, baseRefName: 'main', body, isInMergeQueue: false, autoMergeRequest: null };
     const { home, state } = releasedHome(t, [enrolled?.home ?? root]);
@@ -3682,7 +3682,7 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
       options: choices.map((choice) => ({ label: choice, description: `Choose ${choice}` })) };
     const subject = { repository: root, worktree: job, card: String(card) };
     const fields = { ...subject, questions: [question], askedAt: at - 2 };
-    const rationale = tracked ? 'The retry and cache findings each have a follow-up.' : 'The Windows smoke test is disclosed.';
+    const rationale = options.rationale ?? (tracked ? 'The retry and cache findings each have a follow-up.' : 'The Windows smoke test is disclosed.');
     const askId = writeAsk(home, terminal, 1, { fields, files: { taken: { takenAt: at }, end: DELIVERED } });
     const folder = askFolder(home, terminal, askId);
     const bytes = JSON.stringify({ format: 1, askId, by: 'chief', window: CHIEF_WINDOW, rationale, answers: { [shown]: { choices: [label] } } }) + '\n';
@@ -3690,7 +3690,7 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     appendChiefAudit(state, { event: 'answered', window: CHIEF_WINDOW, at: at - 1, terminal, askId, ...subject, rationale,
       decisions: [{ header: question.header, options: question.options, choice: label }], answer: digestOf(bytes) });
     const expected = { endpoint: `repos/${slug}/statuses/${head}`, fields: { context: 'fabraik/owner-deferral', state: 'success',
-      description: tracked ? `Chief approved 2 tracked deferrals at review ${fingerprint}` : `Chief accepted disclosed testing gaps at review ${fingerprint}`,
+      description: tracked ? `Chief approved ${options.expectedDeferrals ?? '2 tracked deferrals'} at review ${fingerprint}` : `Chief accepted disclosed testing gaps at review ${fingerprint}`,
       target_url: url } };
     const written = /** @type {ReturnType<typeof statusWrite>[]} */ ([]);
     const calls = /** @type {string[]} */ ([]);
@@ -3755,7 +3755,7 @@ function deferralHarness(t, { settingsChange = false, settingsKeys = {} } = {}) 
     let error;
     try {
       approveDeferral({ root, run: git, card, head, review: fingerprint, pull: url, kind: tracked ? 'deferral' : 'testing-gaps', shown,
-        terminal, askId, window: CHIEF_WINDOW, ...options.coordinates, executor, repositoryName: enrolled && slug, output: { log() {} } });
+        terminal, askId, window: CHIEF_WINDOW, ...options.coordinates, executor, readBoard: options.readBoard, repositoryName: enrolled && slug, output: { log() {} } });
     } catch (caught) {
       error = caught;
     } finally {
@@ -3848,6 +3848,49 @@ test('701 ANTI-REGRESSION: Chief verifies every tracked follow-up', (t) => {
   const settings = deferralHarness(t, { settingsChange: true, settingsKeys: { planApproval: true } });
   commit(settings.worktree, '.agents/factory-settings.json', JSON.stringify({ version: 1, seats: {}, waitForOwner: 'when-needed', planApproval: false }));
   refuses('unapproved Tier 3 settings change', {}, settings.chief);
+});
+
+// new behaviour: #762. Resolving the project is itself a board read, even if no issue query follows.
+test('762 ANTI-REGRESSION: Chief checks only numbered follow-ups', (t) => {
+  const { chief } = deferralHarness(t);
+  let resolutions = 0;
+  const readBoard = () => { resolutions++; return CONFIGURED_BOARD; };
+  const section = (...followUps) => ['## Review', '',
+    `Review: tier=code rounds=1 raised=${followUps.length} fixed=0 dismissed=0 deferred=${followUps.length}`, '',
+    '<details>', '', '<summary>Review findings</summary>', '', '```json fabraik-review-findings',
+    JSON.stringify({ format: 1, findings: followUps.map((followUp, at) => ({ id: `F${at + 1}`, disposition: 'deferred', followUp })) }),
+    '```', '', '- Findings deferred as recorded above.', '', '</details>', ''].join('\n');
+  const accepted = 'accepted-wont-fix';
+  const rationale = 'F1 only affects spacing in debug output.';
+  const single = { tracked: section(accepted), rationale, expectedDeferrals: '1 structured deferral', readBoard };
+  const both = { tracked: section(accepted, accepted), rationale: `${rationale} F2 is a harmless label variation.`,
+    expectedDeferrals: '2 structured deferrals', readBoard };
+  const mixed = { ...both, tracked: section(accepted, 214), rationale: `${rationale} F2 is tracked in #214.` };
+  const issues = (result) => result.calls.filter((call) => call.startsWith('issue ')).sort();
+  for (const [request, expectedIssues] of [[single, []], [both, []], [mixed, ['issue 214']]]) {
+    resolutions = 0;
+    const result = chief(request);
+    assert.ifError(result.error);
+    assert.deepEqual(result.written, [result.expected]);
+    assert.deepEqual(result.calls.slice(-3), ['status', 'write', 'readback']);
+    assert.deepEqual(issues(result), expectedIssues);
+    assert.equal(resolutions, request === mixed ? 1 : 0);
+  }
+  const closed = chief({ ...mixed, tracked: section(accepted, 214, 215), rationale: `${mixed.rationale} F3 is tracked in #215.`,
+    second: (issue) => ({ ...issue, state: 'CLOSED' }) });
+  assert.deepEqual(closed.written, []);
+  assert.deepEqual(issues(closed), ['issue 214', 'issue 215']);
+  assert.ok(closed.error instanceof Error);
+  assert.match(closed.error.message, /follow-up #215/);
+
+  const drift = chief({ ...mixed, savedSection: both.tracked });
+  assert.deepEqual(drift.written, []);
+  assert.ok(drift.error instanceof Error);
+  assert.match(drift.error.message, /differ in their Review/);
+  const wrongKind = chief({ ...both, readback: (status) => ({ ...status, description: status.description.replace('structured', 'tracked') }) });
+  assert.deepEqual(wrongKind.written, [wrongKind.expected]);
+  assert.equal(wrongKind.calls.at(-1), 'readback');
+  assert.ok(wrongKind.error instanceof Error);
 });
 
 // new behaviour: #490. An ordinary sign-off review is eligible. The comparison is with the fetched

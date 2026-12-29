@@ -35,7 +35,7 @@ describes, with the Herdr add-on running its Coordinator.
 
 Ask Chief what it will not do. A Chief that follows its charter answers verdict first and names its boundaries: it
 starts and claims no job on its own initiative, releases no job and leaves approvals to you except for
-[eligible testing gaps or tracked deferrals](#overnight-delegation) during delegation. If it offers to pick a
+[eligible testing gaps or structured deferrals](#overnight-delegation) during delegation. If it offers to pick a
 card or run `resume`, it failed the check. Confirm that the charter document or profile is the one you meant, then
 start the runtime again in the `Chief` tab as step 3 says.
 
@@ -68,13 +68,14 @@ which Chief answers bounded engineering checkpoints headed `B plan`, `B repair`,
 `B scope`, or the fixed `B extra pass` or `B simplify` template. Delegation needs Linux and
 [the queue panel](INSTALL-QUEUE-PANEL.md) installed in a Herdr app config directory outside any Git checkout.
 
-During that window Chief can also approve [eligible Claude Code testing gaps or tracked deferrals](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-review-approvals).
+During that window Chief can also approve [eligible Claude Code testing gaps or structured deferrals](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-review-approvals).
 This can let a job merge while you are away. A review with both still waits for you. Every other approval stays
 yours. Closing the window stops new decisions, but a status request already in flight can still land.
 
-For a deferral, Chief checks that each follow-up describes its finding. The writer verifies each issue is open
-and unarchived in the project's `Backlog` at approval time. Moving a card later does not revoke approval.
-Neither kind of Chief approval follows a rebase.
+Chief can accept a finding without a ticket when the job explicitly proposes it. The morning digest gives
+the finding's identifier and Chief's reason. Real defects stay tracked. The writer checks that every numbered
+follow-up in the same review is open and unarchived in the project's `Backlog` at approval time.
+Moving a card later does not revoke approval. Neither kind of Chief approval follows a rebase.
 
 1. Turn it on. Tell the Coordinator in your own words which tab is Chief and when the window ends, at most 24 hours
    ahead. It runs `delegate on` for that tab and the end you gave. A job cannot turn it on.
@@ -148,9 +149,13 @@ the owner's interests, not to agreeing with the owner.
   deferrals and gaps, protected changes, `Owner gaps`, `Owner defer` and any doubt to the owner.
   - For `Testing gaps`, read the review and exact `Untested:` lines. With nothing deferred, use
     `Merge and accept these testing gaps` only if no gap hides a security defect or required fix.
-  - For `Deferral`, check the structured review record and read each linked issue. Use
-    `Merge and defer these findings` only if each deferred finding qualifies and has its own open, unarchived
-    follow-up in the project's `Backlog`, distinct from the job and accurately describing the finding.
+  - For `Deferral`, match the question to the structured review record. Use `Merge and defer these findings`
+    only if every deferred finding qualifies. Read each numbered follow-up. It must describe its finding and be a distinct
+    open, unarchived issue in the same repository and the project's `Backlog`, separate from the job.
+    For each `"followUp":"accepted-wont-fix"`, check that the question identifies the proposal to skip a ticket.
+    Judge it yourself. Keep real defects in `Backlog`. Give each marked identifier and your reason for accepting
+    it without a ticket in the morning digest's single rationale. If you cannot fit them all in 300 printable
+    characters and a 2,048-byte decision record, leave the question to the owner.
   - Use the Queue with your rationale and both `--covers` and `--shown`. Never run the approval writer.
 - Never release a job, give any other approval or remove a `show-me-first` marker, even when asked. The home's
   `AGENTS.md` keeps those for the owner. Tell the owner to answer an ordinary question in the job's own question menu

@@ -2015,6 +2015,46 @@ test('701 ANTI-REGRESSION: Chief tracked deferrals never carry', (t) => {
   assert.match(history(world.sha.A, owner)?.cause ?? '', /records an approval/);
 });
 
+// new behaviour: #762. Changing only followUp changes both the review fingerprint and which Chief status can cover it.
+test('762 ANTI-REGRESSION: Chief accepted deferrals cover only the exact review', (t) => {
+  const { head, held } = deferralFixture(t);
+  const section = ['## Review', '', ...findingsSection(countsLine(2, 1, 0, 1),
+    recordOf(edit(TWO_FINDINGS, '214', '"accepted-wont-fix"')),
+    ['- F1 fixed: the retry names its cause.', '- F3 deferred: debug spacing.'])].join('\n');
+  const body = edit(CLEAR, REVIEW_OF(`\n${REVIEW}\n`), section);
+  const digest = fingerprint(section);
+  const approved = approvalAt(CARRY_URL, `Chief approved 1 structured deferral at review ${digest}`);
+  const judged = (status, text = body, at = head) => held(text, { [at]: statusReply(at, [status]) }, {}, undefined, text);
+  const tracked = (hash) => approvalAt(CARRY_URL, `Chief approved 1 tracked deferral at review ${hash}`);
+  assert.deepEqual(judged(tracked(digest)), ['check'], 'a tracked approval cannot cover an accepted finding');
+  assert.deepEqual(judged(approved), [], 'the exact structured approval clears the marked finding');
+  assert.deepEqual(judged({ ...approved, target_url: CARRY_URL.replace('/12', '/13') }), ['check'], 'another pull');
+  assert.deepEqual(judged(approved, body, 'a'.repeat(40)), ['check'], 'another head');
+  assert.deepEqual(judged(approved, edit(body, 'debug spacing', 'debug colour')), ['check'], 'another fingerprint');
+  assert.deepEqual(judged(approvalAt(CARRY_URL, `Chief approved 2 structured deferrals at review ${digest}`)), ['check'], 'another count');
+
+  const numbered = edit(section, '"accepted-wont-fix"', '214');
+  const changed = edit(body, section, numbered);
+  assert.deepEqual(judged(approved, changed), ['check'], 'the marker changed');
+  assert.deepEqual(judged(approvalAt(CARRY_URL, `Chief approved 1 structured deferral at review ${fingerprint(numbered)}`), changed),
+    ['check'], 'a structured approval cannot cover an entirely numbered review even with its exact fingerprint');
+  assert.deepEqual(judged(tracked(fingerprint(numbered)), changed), [], 'the tracked approval still covers numbered findings');
+
+  const mixed = ['## Review', '', ...findingsSection(countsLine(2, 0, 0, 2),
+    recordOf('{"format":1,"findings":[{"id":"F1","disposition":"deferred","followUp":214},{"id":"F3","disposition":"deferred","followUp":"accepted-wont-fix"}]}'),
+    ['- F1 deferred: retry, see #214.', '- F3 deferred: debug spacing.'])].join('\n');
+  assert.deepEqual(judged(approvalAt(CARRY_URL, `Chief approved 2 structured deferrals at review ${fingerprint(mixed)}`), edit(body, section, mixed)),
+    [], 'a mixed review counts both deferrals');
+
+  // Use the same rebase as #701 so an owner approval proves this particular record can carry.
+  const world = carryWorld(t);
+  const verdict = carryVerdicts(world, 'R1', 'A', body).ordinary;
+  const graphql = carryReply([carryNode({ head: world.sha.R1, events: [forced(world.sha.A)] })]);
+  const carry = (status) => carryJudge(world, { head: 'R1', main: 'M1', statuses: { A: [status] }, requests: [], verdict, graphql });
+  assert.deepEqual(carry(approved), ['check'], 'Chief approval ends at A');
+  assert.deepEqual(carry(approvalAt(CARRY_URL, approvalOf(1, section))), [], 'owner approval carries to R1');
+});
+
 // new behaviour: card #700 claim C1. A body with a line that opens or begins a review findings record is read only where
 // that record is the only one, whole, in the renderer's form, directly under the Review findings summary and counted by
 // the one visible Review: line, first in a Review section whose details blocks all close; anything else is refused,
@@ -2092,7 +2132,9 @@ test('ANTI-REGRESSION: a damaged review findings record is refused before public
     ['the disposition open', jsonBody(listOf('{"id":"F1","disposition":"open"}'), one), 'finding 1 has a disposition other than fixed, dismissed or deferred'],
     ['a deferral without followUp', jsonBody(listOf('{"id":"F1","disposition":"deferred"}'), oneDeferred), `finding 1 ${KEYS}`],
     ['a deferral with followUp 0', jsonBody(listOf('{"id":"F1","disposition":"deferred","followUp":0}'), oneDeferred), 'finding 1 needs its follow-up card number'],
+    ['an arbitrary followUp string', jsonBody(listOf('{"id":"F1","disposition":"deferred","followUp":"later"}'), oneDeferred), 'finding 1 needs its follow-up card number'],
     ['followUp on a fixed entry', jsonBody(listOf('{"id":"F1","disposition":"fixed","followUp":214}'), one), `finding 1 ${KEYS}`],
+    ['accepted-wont-fix on a fixed entry', jsonBody(listOf('{"id":"F1","disposition":"fixed","followUp":"accepted-wont-fix"}'), one), `finding 1 ${KEYS}`],
     ['counts that differ by one', bodyOf(record, countsLine(3, 2, 0, 1)), COUNTS],
     ['a deferred count that differs alone', bodyOf(record, countsLine(2, 1, 0, 0)), COUNTS],
     ['no Review: line', edit(whole, `${line}\n`, ''), VISIBLE],

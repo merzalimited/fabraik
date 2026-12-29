@@ -427,7 +427,7 @@ test('701 ANTI-REGRESSION: Claude deferral relay and take', async (t) => {
   const accept = 'Merge and defer these findings';
   const again = 'Run one more pass';
   const park = 'Park the card';
-  const question = chiefQuestion('Deferral', [accept, again, park], `Card 857 defers a finding to #214.\n${covers}`);
+  const question = chiefQuestion('Deferral', [accept, again, park], `Card 857 proposes won't-fix for F1 and defers F2 to #214.\n${covers}`);
   const home = releasedHome(t, [repository]);
   openChiefWindow(home.state);
   const writes = /** @type {{ root: string, args: string[] }[]} */ ([]);
@@ -436,7 +436,8 @@ test('701 ANTI-REGRESSION: Claude deferral relay and take', async (t) => {
   let n = 0;
   const ask = (questions) => chiefAsk(home, 't1', ++n, { repository, worktree, questions, askedAt: Date.now() });
   const at = ask([question]);
-  const record = chiefRecord(at.id, choose(question, accept));
+  const rationale = "Accept F1 as won't-fix because the typo appears only in a test fixture. F2 is tracked in #214.";
+  const record = chiefRecord(at.id, { ...choose(question, accept), rationale });
   const beforeLink = () => queueMicrotask(() => {
     writeFileSync(join(at.folder, 'taken.json'), JSON.stringify({ takenAt: Date.now() }));
     writeFileSync(join(at.folder, 'end.json'), JSON.stringify(DELIVERED));
@@ -446,6 +447,7 @@ test('701 ANTI-REGRESSION: Claude deferral relay and take', async (t) => {
   assert.equal(readFileSync(join(at.folder, 'answer.json'), 'utf8'), bytes);
   const [line] = chiefAudit(home.state).slice(1);
   assert.deepEqual(line.decisions, [{ header: 'Deferral', options: question.options, choice: accept }]);
+  assert.equal(line.rationale, rationale);
   assert.equal(line.answer, sha256(bytes));
   assert.equal(writes.length, 1);
   assert.equal(writes[0].root, repository);

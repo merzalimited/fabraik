@@ -96,7 +96,7 @@ deferred.
 | `raised` | Findings reported across every round, the external review's included, a finding reported more than once counted once. In a self-review, the findings the session records in the Review section. A candidate the reviewer discarded itself is not one, nor is an upstream finding, as the `resume` skill defines it under "6. Verify and review", which no field of the line counts |
 | `fixed` | Raised findings repaired in this pull request |
 | `dismissed` | Raised findings judged false and dismissed with a reason |
-| `deferred` | True findings not fixed here, each carried to a follow-up card or set aside by the owner because every fix costs more than it is worth, as the Review section names |
+| `deferred` | True findings left unfixed here. Name each follow-up card or mark the proposed exception with `"followUp":"accepted-wont-fix"` in the structured record. Only the owner or [Chief where eligible](../.agents/skills/resume/references/chief-delegation.md#claude-code-deferrals) may accept a deferral without a ticket |
 
 The line holds exactly these six fields, in this order. It begins at the start of a line with `Review: ` and ends after
 the `deferred` value. A parser ignores trailing whitespace and a carriage return. Single spaces separate the fields.
