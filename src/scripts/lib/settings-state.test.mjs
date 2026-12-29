@@ -95,6 +95,7 @@ const DEFAULT_SETTINGS = {
   coordinator: { runtime: 'claude', model: 'opus', effort: 'medium' },
   externalReviewUnavailable: null,
   jobHistory: false,
+  securityProfile: 'customer-product',
 };
 
 // Fetched main as a map from path to { mode, text }. Each seat is { path, canonical, rendered }: the manifest records
@@ -632,17 +633,30 @@ test('settings state: a change to a key with no tier is classified untiered', as
   await refusedChange({}, projectChange('jobHistory', 'yes'), /jobHistory.*must be true or false/);
 
   // The settings reader's own causes: an unknown key, and a retired one.
-  await refusedChange(
-    {},
-    projectChange('foo', 1),
-    `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory; found "foo"; ${RECOVERY}`,
-  );
+  await refusedChange({}, projectChange('foo', 1), UNKNOWN_KEY);
   await refusedChange(
     {},
     projectChange('preApprovedRun', true),
     `${SETTINGS}: preApprovedRun is retired: remove it; waitForOwner sets when finished work waits for you`,
   );
   await refusedChange({}, { scope: 'cluster', key: 'cap', value: 6 }, 'unknown settings scope "cluster"');
+});
+
+// new behaviour
+test('ANTI-REGRESSION: securityProfile changes require owner approval', async () => {
+  const customer = 'customer-product';
+  const personal = 'personal-tool';
+  const text = (securityProfile) => JSON.stringify({ version: 1, securityProfile });
+  for (const [from, to] of [[undefined, customer], [customer, undefined]]) {
+    assert.deepEqual(await classified({ securityProfile: from }, projectChange('securityProfile', to)), { outcome: 'unchanged' });
+    assert.deepEqual(settingsChangeTiers(text(from), text(to)), []);
+  }
+  for (const [from, to] of [[undefined, personal], [customer, personal], [personal, customer], [personal, undefined]]) {
+    assert.deepEqual(await classified({ securityProfile: from }, projectChange('securityProfile', to)), { outcome: 'untiered' });
+    assert.throws(() => settingsChangeTiers(text(from), text(to)), {
+      message: 'the tier of securityProfile is not defined, so this change cannot be classified',
+    });
+  }
 });
 
 test('settings state: a change that leaves the effective value as it is is unchanged', async () => {
@@ -701,7 +715,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory and securityProfile; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [

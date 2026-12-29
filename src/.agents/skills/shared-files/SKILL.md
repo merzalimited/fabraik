@@ -228,13 +228,24 @@ other value and a file naming one runtime still refused: no update, check or hoo
 byte an update writes, no seat and no runtime; `fabraik init` writes it only on a yes to its cross-family disclosure,
 and a session reads it on `main` as the owner's standing authorization for the reviews the tiers call cross-family. It may also hold `claudeReviewFallback`, `{ "runtime": "antigravity", "model": <ID> }` with an Antigravity Claude ID the settings check lists, read on fetched `main` only: no update byte, seat or runtime changes. It may hold `autoReviewFallback`, `true` or `false`, read on this repository's fetched `main` only, and never by a Home job, as [the stand-in reference](../resume/references/owner-approved-fallback.md) says: it changes no byte an update writes, no seat and no runtime, and is set only once the installed release knows the key. It may hold `jobHistory`, `true` or `false`, which the settings check admits: it turns on content-free per-job history records kept outside the checkout, and changes no byte an update writes, no seat and no runtime.
 
+**How a repository chooses its security profile.** The `security-reviewer` charter reads `securityProfile` at the
+reviewed project's original base commit. An absent file or key means `"customer-product"`, with full multi-tenant
+review. For a single-owner tool, even one published as open source, `"personal-tool"` trusts the owner's devices
+and keeps credential custody and the project's stated threat boundaries. Both profiles keep the same review
+triggers, test-driven development, red and green receipts, discrimination proofs and executed mutations.
+
+Install a release that supports the key in the project and any Home running the command before opting in with
+`node scripts/settings.mjs pull securityProfile=personal-tool`. A change in either direction, including removing
+`"personal-tool"` to restore the default, opens a draft requiring the owner's approval of the exact head and base
+policy. The proposed value never governs its own review.
+
 **How a Tier 2 settings change reaches `main`.** `node scripts/settings.mjs main <changes>`, for example
 `node scripts/settings.mjs main waitForOwner=always`, saves one batch of Tier 2 settings changes to `main` as one commit
 with no pull request, and reports `Saved to main` only once `main` holds that commit. A change is `<key>=<value>` or
 `seat.<runtime>.<seat>.<setting>=<value>`, and `default` removes the key. The save refuses a batch holding a change above
 Tier 2 and names the route that change needs, and it refuses `externalReviewUnavailable`, `version`, `deliveryLane`,
-`coordinator` and `jobHistory`, which have no tier. A change to `.agents/factory-settings.json` takes the pull request
-route whatever the gate's exit, and a job never delivers it directly. Only the save takes it to `main`, run by the
+`coordinator`, `jobHistory` and `securityProfile`, which have no tier. A change to `.agents/factory-settings.json` takes
+the pull request route whatever the gate's exit, and a job never delivers it directly. Only the save takes it to `main`, run by the
 owner, or by an agent after the owner's yes to that exact batch, given through the runtime's prompt or, where the agent
 cannot show one, in chat; a yes to one batch never covers another. Claude Code asks before a save through its permission
 list; Codex asks through `.codex/rules/settings.rules`, which only a repository that runs Codex receives; the

@@ -13,7 +13,7 @@ import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, nee
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECOVERY = 'if a newer copy of the shared workflow admits this, undo the edit, apply the release update that installs that copy, then make the edit again';
-const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback and jobHistory';
+const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory and securityProfile';
 
 const header = (extra) => readSettingsHeader(JSON.stringify({ version: 1, ...extra }), 'settings.json');
 
@@ -246,9 +246,9 @@ test('ANTI-REGRESSION: waitForOwner is admitted as always, on-screen or when-nee
 
 test('the settings keys are exactly the keys the settings reader admits', async () => {
   const { SETTINGS_KEYS } = await import('./runtimes.mjs');
-  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory']);
+  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile']);
   assert.equal(Object.isFrozen(SETTINGS_KEYS), true);
-  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true };
+  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true, securityProfile: 'personal-tool' };
   for (const key of SETTINGS_KEYS) {
     assert.doesNotThrow(() => readSettingsHeader(JSON.stringify({ version: 1, [key]: valid[key] }), 'settings.json'), key);
   }
@@ -263,6 +263,23 @@ test('jobHistory admits true and false and refuses any other value', () => {
   assert.equal(readSettingsHeader('{"version":1,"seats":{},"jobHistory":false}', 'settings.json').jobHistory, false);
   assert.equal(header({}).jobHistory, false);
   assert.throws(() => header({ jobHistory: 'yes' }), { message: 'settings.json: jobHistory: must be true or false; found "yes"' });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: securityProfile requires an explicit valid personal-tool opt-in', () => {
+  for (const omitted of [readSettingsHeader(undefined, 'settings.json'), header({})]) {
+    assert.partialDeepStrictEqual(omitted, { securityProfile: 'customer-product' });
+    assert.equal(Object.hasOwn(omitted.settings, 'securityProfile'), false);
+  }
+  for (const securityProfile of ['customer-product', 'personal-tool']) {
+    assert.partialDeepStrictEqual(header({ securityProfile }), { securityProfile });
+  }
+  for (const securityProfile of [null, true, false, 1, ['personal-tool'], {}, 'Personal-tool', ' personal-tool', 'personal-tool ', 'unknown']) {
+    const refusal = { message: `settings.json: securityProfile: must be customer-product or personal-tool; found ${JSON.stringify(securityProfile)}` };
+    assert.throws(() => header({ securityProfile }), refusal);
+    const text = JSON.stringify({ version: 1, futureKey: true, securityProfile });
+    assert.throws(() => readSettingsHeader(text, 'settings.json', { admitUnknownKeys: true }), refusal);
+  }
 });
 
 test('coordinator settings default to opus at medium and refuse any other shape', () => {

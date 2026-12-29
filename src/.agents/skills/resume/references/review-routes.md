@@ -248,6 +248,9 @@ words goes what shows the owner picked the card with them in it. The job leaves 
 change; it goes on a card of its own, for the owner to approve there.
 `show-me-first` holds delivery and approves no entry.
 
+When a `personal-tool` guard change relies on the owner's card, the dispatch quotes the words naming the guard and
+the exact limits of the change, with evidence that the owner picked the card with those words in it.
+
 On the authorized dual-runtime route `security-reviewer` runs on the other family from the session that wrote the diff.
 A Claude session uses the [named read-only seat launcher](codex.md#named-read-only-seat-launcher). A Codex session runs
 
