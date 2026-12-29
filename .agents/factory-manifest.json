@@ -1513,7 +1513,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
-      "sha256": "962b79fe329c918db04065db5128f064c743bed1b72126cb9eb42f7157cf4a80"
+      "sha256": "bb5f109d616b014ea4b58d6ca07a494ea01f323b479e4b3533d7396ae0eafff7"
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
@@ -1521,7 +1521,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "71b97399907cb6d1900c7b51f3dba174e47ae5c5675a822550e40eeb8ec17a5a"
+      "sha256": "5cb681837216615862003eb4734ac2b305cb3e29ed1b3613698705faab7e87fb"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1893,7 +1893,7 @@
     },
     {
       "path": "scripts/lib/owner-queue.test.mjs",
-      "sha256": "d39bb9d154982866fceeb76cda66879197bf6100c720d608ff86d82f762d8f8d"
+      "sha256": "c40a83999ec7f9d8d39473a6d0915cf85b0c55c60e18ff2a6323c5ba1100bed2"
     },
     {
       "path": "scripts/lib/posix-shell.mjs",

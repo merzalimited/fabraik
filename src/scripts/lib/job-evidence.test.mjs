@@ -4425,6 +4425,13 @@ test('ANTI-REGRESSION: a full render writes the review findings record its Revie
   assert.deepEqual(reviewOf(two), rendered('raised=2 fixed=1 dismissed=0 deferred=1',
     '{"format":1,"findings":[{"id":"F1","disposition":"fixed"},{"id":"F2","disposition":"deferred","followUp":214}]}'), two.stderr);
 
+  // new behaviour: #762 counts both the explicit acceptance and the numbered follow-up as deferrals.
+  const mixed = runRecord(dir, '--render', recordOption(dir, [
+    { id: 'F1', disposition: 'deferred', followUp: 'accepted-wont-fix' }, { id: 'F2', disposition: 'deferred', followUp: 214 },
+  ]));
+  assert.deepEqual(reviewOf(mixed), rendered('raised=2 fixed=0 dismissed=0 deferred=2',
+    '{"format":1,"findings":[{"id":"F1","disposition":"deferred","followUp":"accepted-wont-fix"},{"id":"F2","disposition":"deferred","followUp":214}]}'), mixed.stderr);
+
   const merged = runRecord(dir, '--render', [...recordOption(dir, [fixed]), '--raised', '1']);
   assert.deepEqual(reviewOf(merged), rendered('raised=1 fixed=1 dismissed=0 deferred=0',
     '{"format":1,"findings":[{"id":"F1","disposition":"fixed"}]}'), merged.stderr);
