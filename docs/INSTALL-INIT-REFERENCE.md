@@ -398,9 +398,12 @@ a bundle. A missing reader or malformed inventory stops collection before deleti
 
 The collector keeps every referenced bundle, the current bundle and the five most recent distinct verified
 publications in ledger order. Reusing a bundle does not change its publication order. It rechecks each publication
-against the ledger, reports damaged or unrecorded entries and leaves them in place. It moves each verified removal
-candidate outside its published name before updating the ledger and deleting the staged files. An interrupted
-removal can leave a `.collect-*` directory for inspection.
+against the ledger, reports damaged or unrecorded entries and leaves them in place.
+
+For each verified bundle it can remove, the collector first writes the ledger without that entry. It then moves
+the folder to a `.collect-*` directory and deletes the staged files. An interruption before the move can leave
+an unrecorded folder under its original key. An interruption after the move can leave the `.collect-*` directory
+for inspection.
 
 ## The questions
 
