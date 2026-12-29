@@ -23,15 +23,15 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
-import { lockLeadFile } from './cap-lock.mjs';
-import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from './coordinator-fixtures.mjs';
+import { shortAlias, shortNameOf } from '../../src/scripts/lib/board-toolkit-copy.mjs';
+import { lockLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
+import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from '../../src/scripts/lib/coordinator-fixtures.mjs';
 import { runCheck } from './fabraik-check.mjs';
 import * as docsModule from './fabraik-docs.mjs';
 import { runUpdate } from './fabraik-update.mjs';
-import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from '../../src/scripts/lib/factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
-import { localReadEnv, unbornHead } from './home-release.mjs';
+import { localReadEnv, parseLock, renderLock, unbornHead } from './home-release.mjs';
 
 // The namespace import, never a named one, so this file loads and its tests register before runDocsPreview exists; `docs`
 // is the module typed as the preview's callers use it.
@@ -584,9 +584,9 @@ test('init --home writes the Home lane policy with a default product policy when
 // untracked file's owner execute bit alone.
 const HOME_POLICY_TEXT = '{"schema":1,"direct":[],"settingsSave":"render","assets":[],"reviewAssets":[],"prose":[],"releaseNotes":[],"instructionRoots":[],"citations":[]}\n';
 /** @param {import('node:test').TestContext} t @param {ReturnType<typeof home>} fx */
-async function homeInit(t, fx) {
+async function homeInit(t, fx, exec = serve(t)) {
   const lines = [];
-  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec: serve(t), log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec, log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
   return { status, lines, text: lines.join('\n') };
 }
 
@@ -1339,6 +1339,72 @@ function addEntries(fx, root, agents) {
   git(['read-tree', 'HEAD']);
   return git(['ls-tree', '-r', '-z', 'HEAD']);
 }
+
+// new behaviour
+test('768 ANTI-REGRESSION: release locks retain attestation and git locks never select a release', async (t) => {
+  const exec = t.mock.fn(serve(t));
+  const fetch = t.mock.method(globalThis, 'fetch');
+  const fx = updatable(t, { lock: lockText({ version: '2' }) });
+  const checked = await fx.check(exec);
+  assert.equal(checked.status, 0, reply(checked));
+  assert.ok(checked.text.includes(`attested commit ${COMMIT}`), reply(checked));
+  assert.deepEqual(exec.mock.calls.map(({ arguments: [args] }) => args.slice(0, 3)), [
+    ['release', 'verify', TAG], ['release', 'verify-asset', TAG],
+  ]);
+  assert.ok(fetch.mock.callCount() > 0);
+
+  const explicit = home(t, { lock: lockText({ version: '2', mode: '"release"' }) });
+  const accepted = await explicit.check(exec);
+  assert.equal(accepted.status, 0, reply(accepted));
+  const unavailable = await explicit.check((args) => {
+    if (args[1] === 'verify-asset') throw new Error('asset attestation denied');
+    return exec(args);
+  });
+  assert.equal(unavailable.status, 4, reply(unavailable));
+  assert.match(unavailable.text, /asset attestation denied/);
+  const wrong = home(t, { lock: lockText({ version: '2', commit: `"${'f'.repeat(40)}"` }) });
+  const mismatch = await wrong.check(exec);
+  assert.equal(mismatch.status, 1, reply(mismatch));
+  assert.match(mismatch.text, /lock commit differs from the canonical release/);
+
+  const updated = await homeUpdate(fx, T2.tag, exec);
+  assert.equal(updated.status, 0, reply(updated));
+  const committed = JSON.parse(homeGit(fx)('show', `HEAD:${LOCK}`));
+  assert.deepEqual({ mode: 'release', ...committed }, { ...JSON.parse(lockFor(T2)), version: 2, mode: 'release' });
+
+  const git = { version: 2, mode: 'git', canonical: CANONICAL };
+  const parsed = parseLock(Buffer.from(JSON.stringify(git)));
+  assert.deepEqual(parsed, git);
+  assert.deepEqual(JSON.parse(renderLock(parsed)), git);
+  const receipt = JSON.parse(lockText());
+  for (const invalid of [
+    { ...git, canonical: LEGACY }, { ...git, canonical: 'example/fabraik' }, { version: 2, mode: 'git' },
+    { ...git, version: 1 }, { ...git, ref: 'main' }, { ...git, tag: TAG }, { ...git, commit: COMMIT },
+    { ...receipt, ...git }, { version: 2, canonical: CANONICAL }, { ...receipt, version: 2, digest: 'invalid' },
+    { ...receipt, version: 2, mode: 'unknown' }, { ...receipt, mode: 'release' },
+  ]) {
+    assert.throws(() => parseLock(Buffer.from(JSON.stringify(invalid))), /lock/i, JSON.stringify(invalid));
+  }
+
+  const tracked = updatable(t, { lock: JSON.stringify(git), cache: false });
+  const before = lockState(tracked);
+  exec.mock.resetCalls();
+  fetch.mock.resetCalls();
+  const lines = [];
+  const preview = await docs.runDocsPreview({
+    target: productIn(tracked), exec, log: (line) => lines.push(line), env: tracked.env, platform: process.platform, home: tracked.user, run: fixtureRun(),
+  });
+  for (const result of [
+    await tracked.check(exec), await homeUpdate(tracked, undefined, exec), await homeInit(t, tracked, exec),
+    { status: preview, text: lines.join('\n') },
+  ]) {
+    assert.equal(result.status, 1, reply(result));
+    assert.match(result.text, /\bgit[- ](?:mode|lock)\b|\bmode[ =:"]+git\b/i, reply(result));
+  }
+  assert.equal(exec.mock.callCount(), 0, 'no GitHub CLI calls for a Git lock');
+  assert.equal(fetch.mock.callCount(), 0, 'no catalog, metadata or asset requests for a Git lock');
+  assert.deepEqual(lockState(tracked), before);
+});
 
 // The entries of an `ls-tree -r -z` listing other than the lock's.
 const exceptLock = (listing) => listing.split('\0').filter((line) => !line.endsWith(`\t${LOCK}`));
