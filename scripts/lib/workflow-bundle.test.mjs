@@ -1,6 +1,7 @@
 // One Home and one canonical repository. Redirect the inspected fetch locally and serve GitHub in process.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs, {
   chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
@@ -8,6 +9,7 @@ import fs, {
 import { syncBuiltinESMExports } from 'node:module';
 import { devNull, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { externalLockProbe } from '../../src/scripts/lib/coordinator-fixtures.mjs';
@@ -573,19 +575,29 @@ function launcher({ root, home, env }) {
   writeFileSync(join(root, 'git'), `#!/bin/sh
 PATH="\${PATH#*:}"
 export GIT_ALLOW_PROTOCOL=file
+for arg do
+  if [ "$arg" = fetch ]; then
+    echo fetch >> "\${0%/*}/fetches"
+    if [ -f "\${0%/*}/offline" ]; then echo 'fixture offline' >&2; exit 1; fi
+  fi
+done
 exec git -c "url.\${0%/*}/canonical.insteadOf=${REMOTE}" "$@"
 `, { mode: 0o755 });
   const machine = {
     PATH: `${root}:${process.env.PATH}`, HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_STATE_HOME: env.XDG_STATE_HOME,
   };
   const executable = fileURLToPath(new URL('../../fabraik-run.mjs', import.meta.url));
-  return (...args) => {
+  const run = (...args) => {
     const result = spawnSync(process.execPath, [executable, ...args], {
       cwd: home.folder, env: machine, encoding: 'utf8', input: 'from stdin\n',
     });
     assert.ifError(result.error);
     return result;
   };
+  run.hold = () => spawn(process.execPath, [executable, 'run', ENTRY, 'hold'], {
+    cwd: home.folder, env: machine, timeout: 30000,
+  });
+  return run;
 }
 
 // new behaviour
@@ -632,6 +644,224 @@ if (!args.length) {
     assert.equal(refused.stdout, '', path ?? 'missing command');
     assert.match(refused.stderr, /usage|command|script|manifest/i, path ?? 'missing command');
     assert.doesNotMatch(refused.stderr, /MODULE_NOT_FOUND|verified stderr|usage: node scripts\/coordinator\.mjs/, path ?? 'missing command');
+  }
+});
+
+function rolloutCommand(version) {
+  return `import { once } from 'node:events';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { usage } from './lib/usage.mjs';
+const version = '${version}';
+const action = process.argv[2];
+if (!action) {
+  console.error(usage);
+  process.exitCode = version === 'C' ? 1 : 2;
+} else {
+  appendFileSync(join(process.env.HOME, 'dispatches'), version);
+  const report = () => {
+    const { commit } = JSON.parse(readFileSync(new URL('../bundle.json', import.meta.url), 'utf8'));
+    console.log(JSON.stringify({ version, commit, file: process.argv[1], action }));
+  };
+  report();
+  if (action === 'hold') {
+    await once(process.stdin.resume(), 'end');
+    report();
+  }
+}
+`;
+}
+
+function rollbackFixture(t) {
+  const fx = fixture(t);
+  const { root, home, env } = fx;
+  const run = launcher(fx);
+  const state = join(env.XDG_STATE_HOME, 'fabraik-lead');
+  const store = join(state, 'bundles', hash(home.folder));
+  const proof = join(state, 'workflow-git', hash(home.folder));
+  const pin = join(root, 'config', 'fabraik', hash(home.folder), 'pin');
+  const tip = join(proof, 'tip');
+  const ledger = join(store, 'verified.json');
+  const dispatches = () => readFileSync(join(root, 'dispatches'), 'utf8');
+  const fetches = () => readFileSync(join(root, 'fetches'), 'utf8');
+  const offline = () => {
+    writeFileSync(join(root, 'offline'), '');
+    const before = fetches();
+    return () => assert.equal(fetches(), before, 'cached rollback attempted a fetch');
+  };
+  const hashes = new Map();
+  const launch = (version, commit, model = 'sonnet', action = 'local') => {
+    const child = run('run', ENTRY, action);
+    assert.equal(child.status, 0, child.stderr);
+    if (!hashes.has(model)) hashes.set(model, expected(fx, model).configHash);
+    const path = join(store, `${commit.slice(0, 12)}-${hashes.get(model)}`);
+    assert.deepEqual(JSON.parse(child.stdout), { version, commit, file: join(path, ENTRY), action });
+    assert.equal(readFileSync(join(path, SEAT), 'utf8'), seat(model));
+    return path;
+  };
+  const select = (target, commit) => {
+    const child = run('pin', target);
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(readFileSync(pin, 'utf8').trim(), commit);
+    assert.equal(lstatSync(pin).mode & 0o777, 0o600);
+  };
+  const refuse = (reason, ...args) => {
+    const before = dispatches();
+    const selection = readFileSync(ledger);
+    const record = readFileSync(pin);
+    const child = run(...args);
+    assert.ok(child.status, child.stderr);
+    assert.match(child.stderr, reason);
+    assert.doesNotMatch(child.stderr, /usage: node fabraik-run|pin previous/i);
+    assert.equal(child.stdout, '');
+    assert.equal(dispatches(), before);
+    assert.deepEqual(readFileSync(ledger), selection);
+    assert.deepEqual(readFileSync(pin), record);
+    return child.stderr;
+  };
+
+  const a = commitCommand(fx, rolloutCommand('A'));
+  const first = launch('A', a);
+  const b = commitCommand(fx, rolloutCommand('B'));
+  const second = launch('B', b);
+  assert.equal(dispatches(), 'AB');
+  assert.equal(fetches(), 'fetch\nfetch\n');
+  return { fx, run, launch, select, refuse, offline, a, b, first, second, pin, tip, ledger, proof, dispatches };
+}
+
+// new behaviour
+test('769 ANTI-REGRESSION: refuse unproven rollback commits', {
+  skip: process.platform === 'win32' && 'the launcher fixture uses a POSIX Git stand-in',
+}, (t) => {
+  const { fx, launch, select, refuse, offline, a, b, first, pin, tip, proof } = rollbackFixture(t);
+  const { source, home, reviewed } = fx;
+  const noFetch = offline();
+  select(a, a);
+  assert.equal(readFileSync(tip, 'utf8').trim(), b);
+  const selectedPin = readFileSync(pin);
+  const rejectPin = (target, reason) => refuse(reason, 'pin', target);
+  rejectPin(a.slice(0, 12), /full|40 (?:lowercase )?hex/i);
+  rejectPin(b, /tip|proper ancestor|strict ancestor/i);
+  const tree = source.git(['rev-parse', 'HEAD^{tree}']);
+  rejectPin(tree, /commit (?:object|directly)|not a commit|type.*tree/i);
+  // Keep a real root commit with B's tree in the object store so an existence check alone would accept it.
+  const unrelated = source.git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit-tree', tree], 'unrelated\n');
+  mkdirSync(join(proof, 'objects', 'pack'), { recursive: true });
+  source.git(['pack-objects', join(proof, 'objects', 'pack', 'pack')], `${unrelated}\n`);
+  rejectPin(unrelated, /ancestor|ancestry/i);
+  writeFileSync(pin, 'invalid\n');
+  refuse(/invalid.*pin|pin.*(?:invalid|malformed|full)/i, 'run', ENTRY, 'local');
+  writeFileSync(pin, selectedPin);
+  const checked = readFileSync(tip);
+  writeFileSync(tip, `${a}\n`);
+  refuse(/tip|proper ancestor|strict ancestor/i, 'run', ENTRY, 'local');
+  writeFileSync(tip, checked);
+  replaceBoard(first, 'damaged\n');
+  refuse(/bundle.*(?:hash|differ|damaged)|board-config/i, 'run', ENTRY, 'local');
+  rejectPin(a, /bundle.*(?:hash|differ|damaged)|board-config/i);
+  replaceBoard(first, selected[BOARD]);
+  launch('A', a);
+  noFetch();
+
+  renameSync(proof, join(fx.root, 'absent-proof'));
+  rejectPin(a, /proof|ancestry|fetch.*offline/i);
+  refuse(/proof|ancestry|fetch.*offline/i, 'run', ENTRY, 'local');
+  const lock = { version: 2, canonical: CANONICAL, tag: TAG, commit: fx.first.commit, id: ID, assetId: ASSET_ID, digest: fx.first.digest };
+  put(home.folder, { [LOCK]: json(lock) });
+  home.git(['add', LOCK]);
+  home.commit();
+  reviewed();
+  rejectPin(a, /release|Git (?:mode|lock)/i);
+});
+
+// new behaviour
+test('769 ANTI-REGRESSION: offline rollback survives a broken candidate', {
+  skip: process.platform === 'win32' && 'the launcher fixture uses a POSIX Git stand-in',
+}, async (t) => {
+  const { fx, run, launch, select, refuse, offline, a, b, first, second, pin, tip, ledger, dispatches } = rollbackFixture(t);
+  const { root, home, reviewed, env } = fx;
+  const held = run.hold();
+  const closed = once(held, 'close');
+  const lines = createInterface({ input: held.stdout })[Symbol.asyncIterator]();
+  const report = async () => {
+    const line = await lines.next();
+    assert.ok(!line.done, 'held command stopped before reporting its bundle');
+    return JSON.parse(line.value);
+  };
+  const original = { version: 'B', commit: b, file: join(second, ENTRY), action: 'hold' };
+  try {
+    assert.deepEqual(await report(), original);
+    const before = readFileSync(ledger);
+    const c = commitCommand(fx, rolloutCommand('C'));
+    const broken = run('run', ENTRY, 'local');
+    const noFetch = offline();
+    select('previous', b);
+    assert.ok(broken.status, broken.stderr);
+    assert.match(broken.stderr, /smoke/i);
+    assert.match(broken.stderr, /pin previous/i);
+    assert.equal(broken.stdout, '');
+    assert.equal(dispatches(), 'ABB');
+    assert.deepEqual(readFileSync(ledger), before);
+    assert.equal(readFileSync(tip, 'utf8').trim(), c);
+    launch('B', b);
+    select(a, a);
+    launch('A', a);
+    assert.equal(JSON.parse(readFileSync(ledger, 'utf8')).current, basename(first));
+    const { collectWorkflowBundles } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+    const collection = await collectWorkflowBundles({
+      home: home.folder, env,
+      readReferences: () => ({ live: [basename(second)], parked: [], resumable: [], unresolved: [], rollback: [basename(first)] }),
+    });
+    assert.deepEqual(collection.problems, []);
+    assert.deepEqual(collection.retained.sort(), [basename(first), basename(second)].sort());
+    makeWritable(first);
+    rmSync(first, { recursive: true });
+    launch('A', a, 'sonnet', 'prepare-remote');
+    checkSealed(first);
+
+    put(home.folder, { [SETTINGS]: settings('haiku') });
+    home.git(['add', SETTINGS]);
+    home.commit();
+    reviewed();
+    home.git(['switch', '-qc', 'local']);
+    put(home.folder, { [SETTINGS]: settings('opus') });
+    home.git(['add', SETTINGS]);
+    home.commit();
+    put(home.folder, { [SETTINGS]: 'dirty\n', 'note.txt': 'untracked\n' });
+    const homeState = () => [
+      home.git(['rev-parse', 'HEAD', 'refs/remotes/origin/main']), home.git(['status', '--porcelain']),
+      readFileSync(join(home.folder, SETTINGS), 'utf8'), readFileSync(join(home.folder, 'note.txt'), 'utf8'),
+    ];
+    const local = homeState();
+    launch('A', a, 'haiku');
+    select(b, b);
+    launch('B', b, 'haiku');
+    select(a, a);
+    const d = commitCommand(fx, rolloutCommand('D'));
+    unlinkSync(join(root, 'offline'));
+    launch('A', a, 'haiku', 'prepare-remote');
+    writeFileSync(join(root, 'offline'), '');
+    assert.deepEqual(homeState(), local);
+    home.git(['update-ref', '-d', 'refs/remotes/origin/main']);
+    const resumed = run('resume');
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.equal(readFileSync(pin, 'utf8').trim(), '');
+    noFetch();
+
+    home.git(['restore', SETTINGS]);
+    unlinkSync(join(home.folder, 'note.txt'));
+    home.git(['switch', '-q', 'main']);
+    reviewed();
+    const unavailable = refuse(/fetch.*offline/i, 'run', ENTRY, 'local');
+    assert.match(unavailable, /retry.*connect/i);
+    unlinkSync(join(root, 'offline'));
+    launch('D', d, 'haiku');
+    held.stdin.end();
+    assert.deepEqual(await report(), original);
+    assert.deepEqual(await closed, [0, null]);
+  } finally {
+    if (!held.stdin.writableEnded) held.stdin.end();
+    await closed;
   }
 });
 
