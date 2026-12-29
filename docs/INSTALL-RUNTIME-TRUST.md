@@ -85,6 +85,10 @@ When the version cannot be verified, for example while Herdr does not answer, th
 guard and the Stop gate block the job. If an update changes the definitions, review them in `/hooks` before you resume
 a stopped Codex job.
 
+For Home jobs, review Codex hook definitions in the Home root. A
+[workflow bundle](INSTALL-INIT-REFERENCE.md#workflow-bundles) carries no Codex hook configuration.
+Building one leaves the live job's verified snapshot and hook source unchanged.
+
 The automatic update of the root checkout passes a running Linux Codex Herdr job only once the job is proven settled. Its
 stored workflow version, its Herdr record, its live process and the record its `HEAD` check saved of its worktree must
 all match, and every process it runs must work in that worktree. Codex itself may stay in the folder it started in. So

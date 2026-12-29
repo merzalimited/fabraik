@@ -107,6 +107,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   try {
     if (lstatSync(join(root, MANIFEST_PATH), { throwIfNoEntry: false }) !== undefined) throw new Error(`${MANIFEST_PATH} is present, so this repository holds an installed workflow, not a Home`);
     lock = readLock(root);
+    if (lock?.mode === 'git') throw new Error('the Home uses a Git lock and cannot be initialized from a release');
     if (lock !== undefined && lock.tag !== tag) throw new Error(`the Home is locked to ${lock.tag}; init does not change a Home's lock`);
     homeRepositories(root);
     settingsText = readSettingsFile(root);
@@ -163,7 +164,7 @@ export async function runHomeInit({ target, tag, canonical, exec, log, env: hand
   }
 
   const { digest } = release.metadata;
-  const verified = { version: 1, canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
+  const verified = lock ?? { version: 1, canonical: release.manifest.canonical, commit: release.commit, ...release.metadata };
   const files = [...POLICY_FILES, [LOCK_PATH, renderLock(verified)]];
   const absent = files.filter(([path]) => lstatSync(join(root, path), { throwIfNoEntry: false }) === undefined);
   const cacheLine = `cache ${cache.folder} ${cache.built ? 'built' : 'verified'}`;

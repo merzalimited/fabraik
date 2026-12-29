@@ -16,87 +16,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, normalize } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { shortAlias, shortNameOf } from './board-toolkit-copy.mjs';
-import { lockLeadFile } from './cap-lock.mjs';
-import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from './coordinator-fixtures.mjs';
+import { shortAlias, shortNameOf } from '../../src/scripts/lib/board-toolkit-copy.mjs';
+import { lockLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
+import { DELIVERY_ID, DELIVERY_LOCK_LEAF, DELIVERY_ORIGIN, DELIVERY_REPO, deliveryWorld } from '../../src/scripts/lib/coordinator-fixtures.mjs';
 import { runCheck } from './fabraik-check.mjs';
 import * as docsModule from './fabraik-docs.mjs';
 import { runUpdate } from './fabraik-update.mjs';
-import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from './factory-sync.mjs';
+import { MANIFEST_PATH, gitEnvironment, honoursFileModes } from '../../src/scripts/lib/factory-sync.mjs';
 import { runHomeInit } from './home-init.mjs';
-import { localReadEnv, unbornHead } from './home-release.mjs';
+import {
+  TAG, CANONICAL, COMMIT, ID, ASSET_ID, LOCK, HOME_POLICY_TEXT, FILES, hash, release, T1, T2, T3,
+  HOLD_BASE, LANE_ONLY, COORDINATOR_ONLY, NEITHER, serve, makeWritable,
+} from './home-release-fixtures.mjs';
+import { localReadEnv, lockProblem, parseLock, renderLock, unbornHead } from './home-release.mjs';
 
 // The namespace import, never a named one, so this file loads and its tests register before runDocsPreview exists; `docs`
 // is the module typed as the preview's callers use it.
 const docs = /** @type {{ runDocsPreview: (options: Record<string, unknown>) => Promise<number> }} */ (/** @type {unknown} */ (docsModule));
 
-const TAG = 'v1.4.0';
-const CANONICAL = 'merzalimited/fabraik';
-const COMMIT = '0123456789abcdef0123456789abcdef01234567';
-const ID = 41;
-const ASSET_ID = 410;
-const LOCK = '.agents/fabraik-lock.json';
-const FILES = [
-  { path: '.githooks/home-fixture', bytes: '#!/bin/sh\nexit 0\n', executable: true },
-  { path: 'docs/home-fixture.md', bytes: '# Home fixture\n' },
-  { path: 'scripts/lib/home-fixture.mjs', bytes: 'export const fixture = 1;\n' },
-];
-
-const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const RELEASES = `https://api.github.com/repos/${CANONICAL}/releases`;
-
-// A synthetic release from hand-written files: its payload, metadata, digest, cache folder name and the folders its
-// files sit in.
-function release({ tag, id, assetId, commit, publishedAt, files, decisions = ['Keep customer files.'], adoptable = /** @type {string[] | undefined} */ (undefined) }) {
-  const entries = files.map(({ path, bytes, executable }) => ({ path, ...(executable ? { executable: true } : {}), sha256: hash(bytes) }));
-  const payload = JSON.stringify({
-    format: adoptable === undefined ? 1 : 2, tag, renderer: 1, decisions, requiredSettings: [], ...(adoptable === undefined ? {} : { adoptable }),
-    manifest: { canonical: CANONICAL, entries },
-    files: files.map(({ path, bytes }) => ({ path, base64: Buffer.from(bytes).toString('base64') })),
-  });
-  const digest = `sha256:${hash(payload)}`;
-  const metadata = JSON.stringify({
-    id, url: `${RELEASES}/${id}`, tag_name: tag, draft: false, prerelease: false, immutable: true, published_at: publishedAt,
-    assets: [{ id: assetId, url: `${RELEASES}/assets/${assetId}`, name: 'fabraik-release.json', state: 'uploaded', size: Buffer.byteLength(payload), digest }],
-  });
-  const folders = [...new Set(files.flatMap(({ path }) => path.split('/').slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join('/'))))];
-  return { tag, id, assetId, commit, files, payload, digest, metadata, folders, folderName: digest.replace(':', '-') };
-}
-
-// T1 is the release every `home check` and `home init` test serves. T2 and T3 are the update targets: T3 is the newest
-// by publish time and carries a lower version number than T2, and only T2 ships the builder seat.
-const T1 = release({ tag: TAG, id: ID, assetId: ASSET_ID, commit: COMMIT, publishedAt: '2026-01-01T00:00:00Z', files: FILES });
-const T2 = release({
-  tag: 'v1.6.0', id: 43, assetId: 430, commit: '2'.repeat(40), publishedAt: '2026-02-01T00:00:00Z',
-  files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release two\n' }, FILES[2], { path: '.claude/agents/builder.md', bytes: '---\nname: builder\nmodel: opus\n---\n' }],
-  adoptable: ['Standards rule: release two.'],
-});
-const T3 = release({
-  tag: 'v1.5.0', id: 42, assetId: 420, commit: '3'.repeat(40), publishedAt: '2026-03-01T00:00:00Z',
-  files: [FILES[0], { path: 'docs/home-fixture.md', bytes: '# Home fixture, release three\n' }, FILES[2]],
-  decisions: ['Choose release three.'], adoptable: ['Retired check: "three"\nlines.'],
-});
-// The hold's releases ship both contract files an activation is judged by: DELIVERY_LANE_CONTRACT (workflow-pin.mjs) and
-// HOME_COORDINATOR_CONTRACT (coordinator.mjs). Against HOLD_BASE, each of the next two changes one contract alone and the
-// last changes neither.
-const LANE_CONTRACT = 'scripts/lib/delivery-lane-contract.test.mjs';
-const HOME_CONTRACT = 'scripts/lib/herdr-cleanup.mjs';
-const holdRelease = (tag, id, publishedAt, { lane = '// lane v1\n', coordinator = '// coordinator v1\n', docs = '# Home fixture, contracts\n' } = {}) => release({
-  tag, id, assetId: id * 10, commit: `${'c'.repeat(38)}${id}`, publishedAt,
-  files: [FILES[0], { path: 'docs/home-fixture.md', bytes: docs }, FILES[2], { path: LANE_CONTRACT, bytes: lane }, { path: HOME_CONTRACT, bytes: coordinator }],
-});
-const HOLD_BASE = holdRelease('v2.0.0', 50, '2026-04-01T00:00:00Z');
-const LANE_ONLY = holdRelease('v2.1.0', 51, '2026-04-02T00:00:00Z', { lane: '// lane v2\n' });
-const COORDINATOR_ONLY = holdRelease('v2.2.0', 52, '2026-04-03T00:00:00Z', { coordinator: '// coordinator v2\n' });
-const NEITHER = holdRelease('v2.3.0', 53, '2026-04-04T00:00:00Z', { docs: '# Home fixture, contracts, edited\n' });
-const { payload, digest: DIGEST, metadata: METADATA, folderName: FOLDER_NAME, folders: FOLDERS } = T1;
+const { digest: DIGEST, metadata: METADATA, folderName: FOLDER_NAME, folders: FOLDERS } = T1;
 const OTHER_DIGEST = `sha256:${'1'.repeat(64)}`;
 
 // The builder package of a standalone docs release, by hand: its package manifest declares `version` and a docs:open
@@ -124,47 +68,6 @@ function lockText(fields = {}) {
 
 // The lock bytes a Home locked to `locked` holds.
 const lockFor = (locked) => lockText({ tag: `"${locked.tag}"`, commit: `"${locked.commit}"`, id: String(locked.id), assetId: String(locked.assetId), digest: `"${locked.digest}"` });
-
-// The releases served the way GitHub serves them: attestation through `exec`, metadata, assets and the one catalog
-// page through fetch. `metadata` and `asset` replace T1's; `catalog` lists the releases the catalog page holds, and
-// `onCatalog` runs when that page is requested, before the reply.
-function serve(t, { metadata = METADATA, asset = payload, catalog = [T1, T2, T3], onCatalog = async () => {} } = {}) {
-  const others = [T2, T3, HOLD_BASE, LANE_ONLY, COORDINATOR_ONLY, NEITHER];
-  t.mock.method(globalThis, 'fetch', async (input) => {
-    const url = String(input);
-    if (url === `${RELEASES}/tags/${TAG}`) return new Response(metadata);
-    if (url === `${RELEASES}/assets/${ASSET_ID}`) return new Response(asset);
-    for (const other of others) {
-      if (url === `${RELEASES}/tags/${other.tag}`) return new Response(other.metadata);
-      if (url === `${RELEASES}/assets/${other.assetId}`) return new Response(other.payload);
-    }
-    if (url === `${RELEASES}?per_page=100&page=1`) {
-      await onCatalog();
-      return new Response(`[${catalog.map((listed) => listed.metadata).join(',')}]`);
-    }
-    throw new Error(`unexpected fetch ${url}`);
-  });
-  return (args) => {
-    if (args[0] === 'release' && args[1] === 'verify') {
-      const verified = [T1, ...others].find((candidate) => candidate.tag === args[2]);
-      if (verified === undefined) throw new Error(`unexpected release ${args[2]}`);
-      return JSON.stringify({ attestation: {}, verificationResult: { statement: { subject: [{ uri: `pkg:github/${CANONICAL}@${verified.tag}`, digest: { sha1: verified.commit } }] } } });
-    }
-    if (args[0] === 'release' && args[1] === 'verify-asset') return '';
-    throw new Error(`unexpected gh invocation: ${args.join(' ')}`);
-  };
-}
-
-function makeWritable(root) {
-  const stat = lstatSync(root, { throwIfNoEntry: false });
-  if (stat === undefined || stat.isSymbolicLink()) return;
-  if (!stat.isDirectory()) {
-    chmodSync(root, 0o644);
-    return;
-  }
-  chmodSync(root, 0o755);
-  for (const name of readdirSync(root)) makeWritable(join(root, name));
-}
 
 // The read-only cache folder of `cached` under the cache root `root`, written from its hand-written files; `change`
 // edits the files before they are made read-only.
@@ -582,11 +485,10 @@ test('init --home writes the Home lane policy with a default product policy when
 
 // The oracle for the two tests below is Git's own rule for the mode it records: a tracked file's index mode, and an
 // untracked file's owner execute bit alone.
-const HOME_POLICY_TEXT = '{"schema":1,"direct":[],"settingsSave":"render","assets":[],"reviewAssets":[],"prose":[],"releaseNotes":[],"instructionRoots":[],"citations":[]}\n';
 /** @param {import('node:test').TestContext} t @param {ReturnType<typeof home>} fx */
-async function homeInit(t, fx) {
+async function homeInit(t, fx, exec = serve(t)) {
   const lines = [];
-  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec: serve(t), log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
+  const status = await runHomeInit({ target: fx.target, tag: TAG, canonical: CANONICAL, exec, log: (line) => lines.push(line), env: { ...process.env, ...fx.env }, platform: process.platform, home: fx.user });
   return { status, lines, text: lines.join('\n') };
 }
 
@@ -1339,6 +1241,75 @@ function addEntries(fx, root, agents) {
   git(['read-tree', 'HEAD']);
   return git(['ls-tree', '-r', '-z', 'HEAD']);
 }
+
+// new behaviour
+test('768 ANTI-REGRESSION: release locks retain attestation and git locks never select a release', async (t) => {
+  const exec = t.mock.fn(serve(t));
+  const fetch = t.mock.method(globalThis, 'fetch');
+  const fx = updatable(t, { lock: lockText({ version: '2' }) });
+  const checked = await fx.check(exec);
+  assert.equal(checked.status, 0, reply(checked));
+  assert.ok(checked.text.includes(`attested commit ${COMMIT}`), reply(checked));
+  assert.deepEqual(exec.mock.calls.map(({ arguments: [args] }) => args.slice(0, 3)), [
+    ['release', 'verify', TAG], ['release', 'verify-asset', TAG],
+  ]);
+  assert.ok(fetch.mock.callCount() > 0);
+
+  const explicit = home(t, { lock: lockText({ version: '2', mode: '"release"' }) });
+  const accepted = await explicit.check(exec);
+  assert.equal(accepted.status, 0, reply(accepted));
+  const unavailable = await explicit.check((args) => {
+    if (args[1] === 'verify-asset') throw new Error('asset attestation denied');
+    return exec(args);
+  });
+  assert.equal(unavailable.status, 4, reply(unavailable));
+  assert.match(unavailable.text, /asset attestation denied/);
+  const wrong = home(t, { lock: lockText({ version: '2', commit: `"${'f'.repeat(40)}"` }) });
+  const mismatch = await wrong.check(exec);
+  assert.equal(mismatch.status, 1, reply(mismatch));
+  assert.match(mismatch.text, /lock commit differs from the canonical release/);
+
+  const updated = await homeUpdate(fx, T2.tag, exec);
+  assert.equal(updated.status, 0, reply(updated));
+  const committed = JSON.parse(homeGit(fx)('show', `HEAD:${LOCK}`));
+  assert.deepEqual({ mode: 'release', ...committed }, { ...JSON.parse(lockFor(T2)), version: 2, mode: 'release' });
+
+  const git = { version: 2, mode: 'git', canonical: CANONICAL };
+  const parsed = parseLock(Buffer.from(JSON.stringify(git)));
+  assert.deepEqual(parsed, git);
+  assert.match(lockProblem(parsed, {
+    manifest: { canonical: CANONICAL }, commit: COMMIT, metadata: { tag: TAG, id: ID, assetId: ASSET_ID, digest: DIGEST },
+  }) ?? '', /\bgit lock\b/i);
+  assert.deepEqual(JSON.parse(renderLock(parsed)), git);
+  const receipt = JSON.parse(lockText());
+  for (const invalid of [
+    { ...git, canonical: LEGACY }, { ...git, canonical: 'example/fabraik' }, { version: 2, mode: 'git' },
+    { ...git, version: 1 }, { ...git, ref: 'main' }, { ...git, tag: TAG }, { ...git, commit: COMMIT },
+    { ...receipt, ...git }, { version: 2, canonical: CANONICAL }, { ...receipt, version: 2, digest: 'invalid' },
+    { ...receipt, version: 2, mode: 'unknown' }, { ...receipt, mode: 'release' },
+  ]) {
+    assert.throws(() => parseLock(Buffer.from(JSON.stringify(invalid))), /lock/i, JSON.stringify(invalid));
+  }
+
+  const tracked = updatable(t, { lock: JSON.stringify(git), cache: false });
+  const before = lockState(tracked);
+  exec.mock.resetCalls();
+  fetch.mock.resetCalls();
+  const lines = [];
+  const preview = await docs.runDocsPreview({
+    target: productIn(tracked), exec, log: (line) => lines.push(line), env: tracked.env, platform: process.platform, home: tracked.user, run: fixtureRun(),
+  });
+  for (const result of [
+    await tracked.check(exec), await homeUpdate(tracked, undefined, exec), await homeInit(t, tracked, exec),
+    { status: preview, text: lines.join('\n') },
+  ]) {
+    assert.equal(result.status, 1, reply(result));
+    assert.match(result.text, /\bgit[- ](?:mode|lock)\b|\bmode[ =:"]+git\b/i, reply(result));
+  }
+  assert.equal(exec.mock.callCount(), 0, 'no GitHub CLI calls for a Git lock');
+  assert.equal(fetch.mock.callCount(), 0, 'no catalog, metadata or asset requests for a Git lock');
+  assert.deepEqual(lockState(tracked), before);
+});
 
 // The entries of an `ls-tree -r -z` listing other than the lock's.
 const exceptLock = (listing) => listing.split('\0').filter((line) => !line.endsWith(`\t${LOCK}`));
@@ -2269,7 +2240,7 @@ function cacheInsideProduct(product, cached) {
   return place;
 }
 
-const served = (t, cached = V3) => serve(t, { metadata: cached.metadata, asset: cached.payload });
+const served = (t, cached = V3) => serve(t, { first: cached });
 const fixtureRun = (calls = []) => async (...args) => {
   calls.push(args);
   return { status: 0, signal: null };

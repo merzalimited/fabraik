@@ -20,6 +20,8 @@ every result.
 |---|---|
 | [The command](#the-command) | Options, defaults and the fixed order of work |
 | [Set up a Home](#set-up-a-home) | `init --home`: the lock, the cache, the commit, its refusals and rerun; and [`update` in a Home](#update-a-home) |
+| [Home lock modes](#home-lock-modes) | Which workflow sources the lock accepts and which commands require a release |
+| [Workflow bundles](#workflow-bundles) | Committed inputs, private storage, verification and retention |
 | [The questions](#the-questions) | Each question, its answers-file key, whether it is required, accepted values and where the answer is recorded |
 | [The settings summary and confirmation](#the-settings-summary-and-confirmation) | What init shows before it writes, how `--yes` and a terminal confirm, and how to run it from a script |
 | [What it writes](#what-it-writes) | The shared files, the carried files and the files that belong to the project |
@@ -99,11 +101,11 @@ If cleanup fails, it reports this message:
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" init --home "{{TAG}}" [--target "{{TARGET}}"]
 ```
 
-A Home is a repository that holds no installed workflow, only a lock naming one release and a read-only copy of that
-release on the machine. `init --home` sets one up from `{{TAG}}`, a numbered release tag. It takes no questions, and
-refuses `--answers`, `--yes` and `--from` as usage errors. `--target` defaults to the current directory and must be the top
-folder of a git work tree. Where `.agents/factory-manifest.json` is present the repository holds an installed workflow,
-and the command refuses it. Such a Home runs no jobs yet; it records and verifies its release and nothing more.
+`init --home` sets up a Home with a [release lock](#home-lock-modes) and a read-only release cache on the machine.
+It takes a numbered release tag `{{TAG}}`, asks no questions and refuses `--answers`, `--yes` and `--from` as usage errors.
+`--target` defaults to the current directory and must be the top folder of a git work tree.
+Where `.agents/factory-manifest.json` is present the repository holds an installed workflow,
+and the command refuses it. Setup alone does not start jobs or build a [workflow bundle](#workflow-bundles).
 
 The command proves the release as an install does: `gh` must be installed and signed in, and the release and its asset
 `fabraik-release.json` must verify against the canonical repository the distribution's manifest names. Git 2.45 or
@@ -111,40 +113,62 @@ later is needed too, to read the Home without fetching. A failed proof refuses w
 
 #### The files and the commit
 
-The command writes three files in the `.agents` folder, each only where its path holds nothing, and never overwrites or deletes one:
+The command writes each missing file in the `.agents` folder and keeps the files already there.
 
 | File | Holds |
 |---|---|
 | `home-projects.json` | `{"projects":[]}` |
 | `factory-settings.json` | `{ "version": 1, "seats": {} }`, the policy a Home's seat overrides go in |
-| `fabraik-lock.json` | The lock |
-
-The lock is one JSON object of seven fields, in this order. It is at most 4096 bytes, and an unknown or missing key is
-refused.
-
-| Field | Value |
-|---|---|
-| `version` | `1` |
-| `canonical` | The canonical release repository |
-| `tag` | The release tag |
-| `commit` | The 40-digit lowercase commit the release attests |
-| `id` | The release identifier |
-| `assetId` | The identifier of the asset `fabraik-release.json` |
-| `digest` | The asset digest, `sha256:` and 64 hex digits |
+| `lane-policy.json` | The Home lane policy, with no direct routes and the document locations for enrolled projects under `products.default` |
+| `fabraik-lock.json` | A version 1 release lock |
 
 The lock is written last. Each file is staged inside the repository's git folder and published by hard link, so a
 killed run leaves no partial file in the work tree.
 
-The command then commits whichever of the three files `HEAD` does not already track, with the message
-`Lock Fabraik Home to <tag>`. The commit is a pathspec commit: the three paths only, so any other staged change stays
-staged and out of the commit. Git commits each of those paths from its work-tree version, so a staged version of one
+The command then commits whichever of these files `HEAD` does not already track, with the message
+`Lock Fabraik Home to <tag>`. The commit covers only these paths. Other staged changes stay staged and out of
+the commit. Git commits each of those paths from its work-tree version, so a staged version of one
 of them is replaced by that work-tree copy. It uses the repository's own Git identity, which
-the command checks before it writes anything, and only where a commit is needed: a Home whose three files `HEAD`
-already tracks needs none, so a fresh clone can rebuild its cache without one. For the commit, Git's hooks folder is
+the command checks before writing if a commit is needed. When `HEAD` already tracks all four files, a fresh
+clone can rebuild its cache without a Git identity. For the commit, Git's hooks folder is
 pointed at an empty folder, so no hook file in the repository's hooks folder runs. A hook configured with
 `hook.<name>.command` in Git's configuration still runs, as it does for any commit in that repository. Without an
 identity where a commit is needed, the command refuses with
 `no Git identity for the Home commit; set user.name and user.email in the Home repository`.
+
+#### Home lock modes
+
+Do not switch a live Home to Git mode. Job evidence reads the lock on the Home's fetched
+`origin/main` and uses its asset digest to find `scripts/lane.mjs` in [the release cache](#the-cache).
+A Git lock has no digest, so lane checks reject it even with a verified bundle on disk.
+
+The lock in `<home>/.agents/fabraik-lock.json` holds one UTF-8 JSON object of at most 4096 bytes. Version 1
+accepts exactly the seven release fields below. Version 2 also accepts `mode`, which defaults to `release`.
+A release update keeps the lock version. Release locks of either version require the same
+[release and asset attestations](INSTALL-RELEASE-REFERENCE.md#the-release). A failed proof stops the operation
+without switching to Git.
+
+| Field | Accepted value |
+|---|---|
+| `version` | `1` or `2` |
+| `mode` | Version 2 only. Omit or use `"release"` for a release lock. Use `"git"` only in the separate shape below |
+| `canonical` | For a release, `merzalimited/fabraik` or `zaingulel/fabraik` |
+| `tag` | A numbered release tag |
+| `commit` | The attested commit, 40 lowercase hexadecimal digits |
+| `id` | The release identifier, a positive safe integer |
+| `assetId` | The identifier of `fabraik-release.json`, a positive safe integer |
+| `digest` | The asset digest, `sha256:` followed by 64 lowercase hexadecimal digits |
+
+The [bundle materializer](#workflow-bundles) also accepts this exact Git lock. It refuses a different repository,
+a caller-selected branch or commit, release-specific fields and any other extra key.
+
+```json title="Git lock for bundle materialization only"
+{"version":2,"mode":"git","canonical":"merzalimited/fabraik"}
+```
+
+With a Git lock, `init --home`, Home `update`, [Home `check`](INSTALL-CHECK.md#check-a-home) and
+`docs preview` using that Home refuse with exit 1 before loading a release. Standalone installations still use
+their installed manifest.
 
 #### The cache
 
@@ -181,7 +205,7 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
 
 - The target is not the top folder of a git work tree.
 - The Home holds `.agents/factory-manifest.json`.
-- The lock is invalid, differs from the attested release, or names another tag. The message for the last reads
+- The lock selects [Git mode](#home-lock-modes), is invalid, differs from the attested release, or names another tag. The message for the last reads
   `the Home is locked to <tag>; init does not change a Home's lock`.
 - A file `HEAD` tracks is missing from the work tree:
   `<path> is tracked at HEAD but missing; restore it from Git history`.
@@ -194,6 +218,7 @@ A refusal prints `init --home: refused (<cause>); nothing was written to the Hom
 - The Home's current branch's ref names no commit, with or without a lock: `HEAD does not resolve to a commit`.
 - `HEAD` names a ref that is not a branch, such as a tag, where init has a file to commit: `HEAD names <ref>, not a branch; check out a branch`. A cache-only run proceeds on such a `HEAD`, since it moves no ref.
 - The project list or the settings file is a link, is not a regular file, or does not parse.
+- The lane engine rejects the existing Home policy.
 - A commit is needed and there is no Git identity.
 - The cache folder is a link: `the cache folder <folder> is a link; remove the link itself, removing nothing through it, and run again`.
 - The release cannot be proven, its cache cannot be published, or the staging folder cannot be made in the git folder.
@@ -207,8 +232,8 @@ The command is safe to run again, and a rerun adopts whatever an interrupted run
 - Files written but not committed are committed.
 - A cache folder that is missing is rebuilt, and the run exits 0.
 
-A Home whose three files are committed, whose lock matches the release and whose cache folder verifies exits 3. If only
-the cache folder was missing, the rerun rebuilds it and exits 0.
+The command exits 3 if all four files are committed, the lock matches the release and the cache verifies.
+If only the cache folder was missing, the rerun rebuilds it and exits 0.
 
 | Exit | Meaning |
 |---|---|
@@ -231,8 +256,7 @@ the run exits 4.
 
 #### Check a Home
 
-[`check`](INSTALL-CHECK.md#check-a-home) verifies a Home's lock and cache against the attested release and reports
-what it finds.
+[`check`](INSTALL-CHECK.md#check-a-home) verifies a release lock and its cache against the attested release.
 
 #### Update a Home
 
@@ -240,7 +264,7 @@ what it finds.
 node "{{FABRAIK_DISTRIBUTION}}/scripts/fabraik.mjs" update [{{TAG}}] [--target "{{TARGET}}"]
 ```
 
-In a Home, `update` moves the lock to another release. `{{TAG}}` is optional here, and `--from` and `--answers` are usage
+In [release mode](#home-lock-modes), `update` moves the Home lock to another release. `{{TAG}}` is optional here, and `--from` and `--answers` are usage
 errors. Outside a Home, `update` still needs a tag. The lock's `canonical` repository is the authority for every release
 read.
 
@@ -321,6 +345,65 @@ its cause and is not retried.
 Roll back only with `fabraik update <older tag>`, which verifies and holds the same way. A rollback that changes a
 contract is held while a job or delivery remains. Moving the lock outside the command, with `git revert`, `reset`,
 `merge` or `pull`, bypasses these checks, and is a known limit until each job records the release it started on.
+
+#### Workflow bundles
+
+The distribution's [bundle materializer](../scripts/lib/workflow-bundle.mjs) combines verified workflow files
+with committed Home configuration. It runs separately from installation, the release cache and
+[live job snapshots](INSTALL-RUNTIME-TRUST.md#confirm-trust-and-hooks). Publishing a bundle leaves job pins alone.
+
+In either [lock mode](#home-lock-modes), `materializeWorkflowBundle` requires Git 2.45 or later and the root of a
+clean Home checkout on `main` at the same commit as its fetched `origin/main`. It reads the lock and inputs from
+that commit with replacement objects and lazy fetching disabled. In addition to the lock, the Home must
+supply all the required inputs below as regular Git files. Setup creates only the first three in `.agents`.
+
+| Location | Inputs |
+|---|---|
+| `.agents` | `factory-settings.json`, `home-projects.json`, non-executable `lane-policy.json` and `REPOSITORY.md` |
+| Home root | `GLOSSARY.md` and `AGENTS.md` with its shared region markers in place |
+| `scripts/lib` | `board-config.mjs` and, if present, the Home's own `doc-lint.mjs` outside the shared manifest |
+| `docs` | `README.md`, `CODING-STANDARDS.md`, `TESTING-STRATEGY.md`, `DESIGN-SYSTEM.md`, `ISSUE-TRACKER.md` and `HOME-COORDINATOR.md` |
+
+Release mode verifies the attested release against every release field, even on reuse. Git mode fetches only
+`refs/heads/main` into `refs/remotes/origin/main` from `https://github.com/merzalimited/fabraik.git` in a fresh,
+bare repository outside product worktrees. The anonymous fetch uses no inherited Git settings, templates,
+redirects, prompts, tags or submodules. Git checks incoming objects and runs `fsck --full --strict`. The ref must
+point directly to a commit. The materializer checks blob identities, sizes and modes, manifest ownership, empty
+canonical seat defaults and each fingerprint, including the shared region of `AGENTS.md`.
+
+The bundle uses installed paths. It combines the verified shared region with the Home's manual and renders
+seat overrides from Home settings in memory, recording the replaced defaults in the bundle manifest.
+The Home root keeps its Codex configuration. The bundle omits `.codex/hooks.json` from both files and manifest.
+
+##### Bundle identity and storage
+
+The private store is `fabraik-lead/bundles/<sha256 of physical Home path>/` under `XDG_STATE_HOME`
+(default `~/.local/state`). The materializer and collector share `bundle.lock` there.
+
+| Entry | Meaning |
+|---|---|
+| `<first 12 hex digits of canonical commit>-<configHash>/` | Read-only bundle directory. The full SHA-256 configuration hash covers the JSON array of Home inputs sorted by path, each with its path, Git mode and blob identifier. For `AGENTS.md` the identifier covers the copy with the shared region emptied and both markers kept |
+| `bundle.json` inside each bundle | Full canonical commit, configuration hash, exact input records and a payload inventory with paths, modes and SHA-256 hashes. It records neither a Home commit nor a timestamp |
+| `verified.json` beside the bundles | The current key and publication order, with the hash of each bundle's metadata |
+
+A committed change confined to `wiki/` or `sources/` leaves the key unchanged for the same workflow commit.
+See [verification and recovery](INSTALL-CHECK.md#workflow-bundle-verification) before handling a damaged store.
+
+##### Bundle retention
+
+Collection does not run automatically. `collectWorkflowBundles` calls a trusted `readReferences` function under
+the store lock for a complete inventory. Each of `live`, `parked`, `resumable`, `unresolved` (launches) and `rollback` (pins) must be an array
+of exact bundle keys. Supply an empty array only for a known empty category. A Home commit alone cannot identify
+a bundle. A missing reader or malformed inventory stops collection before deletion.
+
+The collector keeps every referenced bundle, the current bundle and the five most recent distinct verified
+publications in ledger order. Reusing a bundle does not change its publication order. It rechecks each publication
+against the ledger, reports damaged or unrecorded entries and leaves them in place.
+
+For each verified bundle it can remove, the collector first writes the ledger without that entry. It then moves
+the folder to a `.collect-*` directory and deletes the staged files. An interruption before the move can leave
+an unrecorded folder under its original key. An interruption after the move can leave the `.collect-*` directory
+for inspection.
 
 ## The questions
 
