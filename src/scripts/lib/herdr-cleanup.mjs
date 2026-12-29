@@ -12,7 +12,7 @@ import { nativeBindIdentity } from './checkout-context.mjs';
 import { checkedBindingIdentity, checkedCodexPlacement, checkedHomeBinding, checkedHomeJobCheckout, checkedStandaloneBinding,
   jobLaunchMarks, readCodexBinding } from './herdr-binding.mjs';
 import { checkedJobCheckout, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
-import { coordinatorTerminals, herdrLaunchArgv, listSpaces } from './herdr-roster.mjs';
+import { coordinatorTerminals, foregroundProgram, herdrLaunchArgv, listSpaces } from './herdr-roster.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { isGitHubLogin, runGh } from './gh-exec.mjs';
 import { deliveryOriginSlug, localHomeProject } from './home-project.mjs';
@@ -991,7 +991,7 @@ export function checkedWorkerLaunch(record, { address, home, project, repository
   const login = argv?.find((word) => word.startsWith('FABRAIK_ADMITTED_LOGIN='))?.slice('FABRAIK_ADMITTED_LOGIN='.length);
   if (!LOCAL_HERDR_TERMINAL.test(address) || record.address !== address || cwd !== home
       || name !== jobTerminalName(project, `-job-${card}`) || !positiveInteger(created_ms)
-      || labels?.['fabraik.role'] !== 'job' || labels['fabraik.runtime'] !== undefined || labels['fabraik.card'] !== String(card)
+      || labels?.['fabraik.role'] !== 'job' || Object.hasOwn(labels, 'fabraik.runtime') || labels['fabraik.card'] !== String(card)
       || !nativeId(repositoryId) || labels['fabraik.repository'] !== repositoryId || labels['fabraik.workflow'] !== commit
       || !validRunStart(labels['fabraik.runstart']) || !CLAUDE_SESSION.test(labels['fabraik.session'])
       || !nativeId(labels['fabraik.model']) || !MODEL_NAME.test(labels['fabraik.model']) || !EFFORT_LEVELS.includes(labels['fabraik.effort'])
@@ -999,7 +999,8 @@ export function checkedWorkerLaunch(record, { address, home, project, repository
       || !isGitHubLogin(login) || !isDeepStrictEqual(argv, placedJobArgv(home, project, labels, login))) {
     throw new Error('the worker launch does not match its placement');
   }
-  return { address, argv, labels, cwd, name, created_ms };
+  const keys = [...RESUMED_LABELS, 'fabraik.role', 'fabraik.repository', 'fabraik.space', 'herdr.space', 'herdr.tab'];
+  return { address, argv, labels: Object.fromEntries(keys.map((key) => [key, labels[key]])), cwd, name, created_ms };
 }
 
 function workerHerdr() {
@@ -1086,7 +1087,7 @@ export async function recordWorkerCheckout({ root, home, worktree, expected, env
   try {
     const live = async () => {
       const { raw, generation } = await workerTerminal(hc, job);
-      if (raw.state !== 'live' || raw.foreground?.name !== 'claude' || raw.status?.app !== 'claude-code'
+      if (raw.state !== 'live' || foregroundProgram(raw) !== 'claude' || raw.status?.app !== 'claude-code'
           || !generation.argv.slice(1, generation.argv.indexOf('claude')).every((word) => {
             const at = word.indexOf('=');
             return env[word.slice(0, at)] === word.slice(at + 1);

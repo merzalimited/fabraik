@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "f16f7b58e058c15d08e49dfc8fbd2caa911b6769bda6fbfd455277cd19d71e08"
+      "sha256": "a17d3c09007cad01f3714e5a215087ef809820dbb0cdc18f2dcd872a5a527567"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "69de17d96c7e37e2c6c98bdda6237f59dbc2dbbe454506e8d69e67db0c2e8b07"
+      "sha256": "1bcf904770b552be989a203c46d73f045b334799558f42eee40f9b16c4adf28a"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "15e1456f16ee277cbea2bdc16d4551bcb12aa680e04f0ee85465ba7c5be9876e"
+      "sha256": "fe2a740f3bbd17fe71aa08c0587e136a059dc41ca33a2a30c3aa8724f3b6e5ff"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",

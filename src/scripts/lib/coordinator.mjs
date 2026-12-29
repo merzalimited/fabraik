@@ -885,7 +885,7 @@ async function sweepWorker({ root, project, git, fleet, workerReads, workerExec,
         cause = 'the job inventory or launch is ambiguous';
         if (!label || !job.repository) throw new Error();
         const { record } = await readJob(hc, job.address);
-        if (!workerMayRetire(record)) {
+        if (!workerMayRetire(record, 'darwin')) {
           if (record.state !== 'live' || record.status?.state !== 'working') hold(WORKER_HOLDS.get('activity'), label);
           continue;
         }

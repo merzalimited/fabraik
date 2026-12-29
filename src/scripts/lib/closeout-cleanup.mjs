@@ -748,11 +748,11 @@ function verifiedCandidate(pr, { repository, job }) {
     validMergeTimestamp(pr.mergedAt));
 }
 
-// GitHub dates comments to the second. The board claim itself carries only the minute.
+// The worker and Coordinator clocks can differ by a second. GitHub dates comments to the second.
 export function workerClaim({ repository, issue }, { login, hostname, comments, expected }) {
   const start = expected?.labels?.['fabraik.runstart'];
   const created = Math.floor(expected?.created_ms / 1000) * 1000;
-  if (!validMergeTimestamp(start) || !(created >= Date.parse(start)) || !isGitHubLogin(login)
+  if (!validMergeTimestamp(start) || !(created >= Date.parse(start) - 1000) || !isGitHubLogin(login)
       || typeof hostname !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(hostname)
       || !Array.isArray(comments) || comments.some((entry) => typeof entry?.body !== 'string' || !validMergeTimestamp(entry.createdAt))) return;
   const claims = comments.filter(({ body }) => body.trimStart().startsWith('Claim:'));
@@ -762,11 +762,19 @@ export function workerClaim({ repository, issue }, { login, hostname, comments, 
   if (current.length !== 1 || claim !== claims.at(-1) || typeof claim.id !== 'string' || !claim.id.trim()
       || typeof claim.author?.login !== 'string' || claim.author.login.toLowerCase() !== login.toLowerCase()
       || !link || link[1].toLowerCase() !== `https://github.com/${repository}/issues/${issue}`.toLowerCase()) return;
-  if (claim.body === `Claim: ${hostname}, Claude Code, ${claim.createdAt.slice(0, 16)}Z`) return claim;
+  const published = Date.parse(claim.createdAt);
+  if (published < Date.parse(start)) return;
+  // The board formats the minute before moving the card and assigning it, so publication can cross a minute.
+  for (const time of [published, published - 60_000]) {
+    if (Math.floor(time / 60_000) >= Math.floor(created / 60_000)
+        && claim.body === `Claim: ${hostname}, Claude Code, ${new Date(time).toISOString().slice(0, 16)}Z`) return claim;
+  }
 }
 
-export function workerMayRetire(terminal) {
-  return terminal.state === 'finished' || (terminal.state === 'live' && terminal.foreground?.name === 'claude'
+export function workerMayRetire(terminal, platform) {
+  // Herdr is optional outside worker cleanup.
+  const { foregroundProgram } = createRequire(import.meta.url)('./herdr-roster.mjs');
+  return terminal.state === 'finished' || (terminal.state === 'live' && foregroundProgram(terminal, platform) === 'claude'
     && Number.isSafeInteger(terminal.foreground.pid) && terminal.foreground.pid > 0 && terminal.status?.app === 'claude-code'
     && ['idle', 'done'].includes(terminal.status.state));
 }
@@ -777,9 +785,11 @@ export function classifyWorkerDelivery(facts, worker) {
   const labels = expected?.labels;
   if (!['linux', 'darwin'].includes(platform) || !expected || !terminal || !LOCAL_HERDR_TERMINAL.test(expected.address)
       || !Number.isSafeInteger(expected.created_ms) || expected.created_ms <= 0 || labels?.['fabraik.role'] !== 'job'
-      || !CLAUDE_SESSION.test(labels['fabraik.session']) || labels['fabraik.runtime'] !== undefined
-      || !Object.entries(expected).every(([key, value]) => isDeepStrictEqual(terminal[key], value))) return hold('worker generation');
-  if (!workerMayRetire(terminal)) return hold('worker activity');
+      || !CLAUDE_SESSION.test(labels['fabraik.session']) || !isObject(terminal.labels)
+      || Object.hasOwn(labels, 'fabraik.runtime') || Object.hasOwn(terminal.labels, 'fabraik.runtime')
+      || !Object.entries(labels).every(([key, value]) => terminal.labels[key] === value)
+      || !Object.entries(expected).every(([key, value]) => key === 'labels' || isDeepStrictEqual(terminal[key], value))) return hold('worker generation');
+  if (!workerMayRetire(terminal, platform)) return hold('worker activity');
   if (!facts.repository || !facts.repositoryId || worker.repositoryId !== facts.repositoryId || labels['fabraik.repository'] !== facts.repositoryId
       || !POSITIVE_INTEGER.test(facts.issue) || labels['fabraik.card'] !== facts.issue || facts.job !== `job/${facts.issue}`
       || facts.card !== 'CLOSED') return hold('worker card');
