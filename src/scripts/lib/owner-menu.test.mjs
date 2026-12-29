@@ -63,6 +63,8 @@ const COLOUR = { question: 'Which colour do you pick?', header: 'Colour', multiS
   options: [{ label: 'Red', description: 'The warm one' }, { label: 'Blue', description: 'The cool one' }] };
 const LETTERS = { question: 'Which letters go in?', header: 'Letters', multiSelect: true,
   options: ['A', 'B', 'C', 'D'].map((label) => ({ label, description: `The letter ${label}` })) };
+const JOB_COLOUR = { ...COLOUR, header: 'Owner' };
+const JOB_LETTERS = { ...LETTERS, header: 'Owner' };
 const DELIVER = { question: 'Deliver card 857 at the version the decision card shows?', header: 'Deliver', multiSelect: false,
   options: [{ label: 'Yes, deliver', description: 'Push and merge this version' }, { label: 'No, put aside', description: 'Keep it unmerged' }] };
 
@@ -181,7 +183,7 @@ test('outside a coordinated Herdr job the hook prints nothing, writes nothing an
 
 test('a panel choice for a one-question ask allows with the chosen label, records the take and claims no delivery', async (t) => {
   const fx = menuFixture(t);
-  const questions = [COLOUR];
+  const questions = [JOB_COLOUR];
   const asked = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [COLOUR.question]: { choices: ['Blue'] } } }),
   ]);
@@ -202,7 +204,7 @@ test('a panel choice for a one-question ask allows with the chosen label, record
 
 test('a multi-question answer joins each question\'s choices in option order and then its typed text', async (t) => {
   const fx = menuFixture(t);
-  const questions = [COLOUR, LETTERS];
+  const questions = [JOB_COLOUR, JOB_LETTERS];
   const asked = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), (ask) => [
     () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel',
       answers: { [COLOUR.question]: { choices: ['Red'] }, [LETTERS.question]: { choices: ['C', 'A'], text: 'also D' } } }),
@@ -213,7 +215,7 @@ test('a multi-question answer joins each question\'s choices in option order and
 
 test('an answer wrong in shape is set aside as rejected.json with no decision, and the hook waits on for a valid one', async (t) => {
   const fx = menuFixture(t);
-  const questions = [COLOUR, LETTERS];
+  const questions = [JOB_COLOUR, JOB_LETTERS];
   const valid = { [COLOUR.question]: { choices: ['Red'] }, [LETTERS.question]: { choices: ['B'] } };
   const wrong = {
     'a wrong askId': () => ({ format: 1, askId: '0'.repeat(32), by: 'panel', answers: valid }),
@@ -325,7 +327,7 @@ test('every ask records the job\'s main checkout, or why it could not be read', 
   const fx = menuFixture(t);
   const asks = [
     [permissionRequest(fx.worktree, 'Bash', { command: 'npm test' }), { choice: 'Deny' }],
-    [permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [COLOUR] }), { answers: { [COLOUR.question]: { choices: ['Red'] } } }],
+    [permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [JOB_COLOUR] }), { answers: { [COLOUR.question]: { choices: ['Red'] } } }],
     [permissionRequest(fx.worktree, 'ExitPlanMode', { plan: '# Plan\n\nShip it.' }), { choice: 'Keep planning' }],
   ];
   for (const [input, given] of asks) {
@@ -365,15 +367,15 @@ test('an old hook whose ask the tab answered leaves a newer ask and its answer u
   let newer = { result: undefined, id: '' };
   let newerFiles = {};
   // While the old hook waits, the owner answers its menu in the job's tab and the job asks again, answered from the panel.
-  const old = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [COLOUR] }), () => [
+  const old = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [JOB_COLOUR] }), () => [
     async () => {
-      newer = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [LETTERS] }), (ask) => [
+      newer = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [JOB_LETTERS] }), (ask) => [
         () => fx.answer(ask.id, { format: 1, askId: ask.id, by: 'panel', answers: { [LETTERS.question]: { choices: ['B'] } } }),
       ]);
       newerFiles = fx.snapshot(newer.id);
     },
   ]);
-  assert.deepEqual(newer.result, decided({ behavior: 'allow', updatedInput: { questions: [LETTERS], answers: { [LETTERS.question]: 'B' } } }));
+  assert.deepEqual(newer.result, decided({ behavior: 'allow', updatedInput: { questions: [JOB_LETTERS], answers: { [LETTERS.question]: 'B' } } }));
   assert.equal(old.result, undefined, 'the superseded hook ends with no decision');
   assert.deepEqual(fx.snapshot(newer.id), newerFiles, 'the old hook renames and writes nothing in the newer ask');
   for (const name of ['taken.json', 'rejected.json']) assert.ok(!existsSync(fx.file(old.id, name)), `the old hook leaves no ${name}`);
@@ -381,7 +383,7 @@ test('an old hook whose ask the tab answered leaves a newer ask and its answer u
 
 test('PostToolUse ends a waiting ask the tab answered, and marks delivered only the answer the panel sent', async (t) => {
   const fx = menuFixture(t);
-  const questions = [COLOUR];
+  const questions = [JOB_COLOUR];
   let after;
   const tab = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), () => [
     async () => { after = await ownerMenu(answered(fx.worktree, questions, { [COLOUR.question]: 'Red' }), fx.seams(null)); },
@@ -406,15 +408,15 @@ test('PostToolUse with malformed questions leaves a job\'s waiting ask open and 
     'missing': undefined,
     'not a list': {},
     'no options': [{ question: COLOUR.question }],
-    'a null option': [{ ...COLOUR, options: [null] }],
+    'a null option': [{ ...JOB_COLOUR, options: [null] }],
   };
   const outcomes = {};
-  await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [COLOUR] }), (ask) => [async () => {
+  await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions: [JOB_COLOUR] }), (ask) => [async () => {
     for (const [name, questions] of Object.entries(malformed)) {
       const printed = await ownerMenu(answered(fx.worktree, questions, answers), fx.seams(null)).catch((error) => `${error}`);
       outcomes[name] = { printed, ended: existsSync(fx.file(ask.id, 'end.json')) };
     }
-    await ownerMenu(answered(fx.worktree, [COLOUR], answers), fx.seams(null));
+    await ownerMenu(answered(fx.worktree, [JOB_COLOUR], answers), fx.seams(null));
     outcomes['well formed'] = fx.json(ask.id, 'end.json');
   }]);
   const open = { printed: undefined, ended: false };
@@ -795,7 +797,7 @@ const JOB_ASKS = {
   'a testing-gaps question': questionAsk(GAPS_QUESTION, 'Park the card'),
   'a settings question': questionAsk(APPROVAL_QUESTIONS['the settings question'], 'Park the card'),
   'a question offering I removed the marker': questionAsk(MARKER_QUESTION, 'Park the card'),
-  'an ordinary question': questionAsk(COLOUR, 'Red'),
+  'an ordinary question': questionAsk(JOB_COLOUR, 'Red'),
   'a permission': { toolName: 'Bash', toolInput: { command: 'npm test' }, given: { choice: 'Deny' } },
   'a plan': { toolName: 'ExitPlanMode', toolInput: { plan: '# Plan\n\nShip it.' }, given: { choice: 'Keep planning' } },
 };
@@ -867,14 +869,14 @@ test('ANTI-REGRESSION: a marker question of any shape records the head and saved
   const [removed] = MARKER_QUESTION.options;
   const rows = {
     'the marker question alone': { questions: [MARKER_QUESTION], records: read },
-    'beside an ordinary question': { questions: [COLOUR, MARKER_QUESTION], session: fake, records: fakeRead },
+    'beside an ordinary question': { questions: [JOB_COLOUR, MARKER_QUESTION], session: fake, records: fakeRead },
     'a multi-select marker question': { questions: [{ ...MARKER_QUESTION, multiSelect: true }], session: fake, records: fakeRead },
     'a repeated marker label': { questions: [{ ...MARKER_QUESTION, options: [removed, ...MARKER_QUESTION.options] }], session: fake, records: fakeRead },
     'beside a deliver question': { questions: [DELIVER, MARKER_QUESTION], session: fake, records: fakeRead },
     'a failed HEAD read': { questions: [MARKER_QUESTION], session: unreadHead, records: { versionUnread: 'the HEAD read failed' } },
     'a repository the Home does not coordinate': { questions: [MARKER_QUESTION], session: uncoordinated,
       records: { versionUnread: cause, repositoryUnread: cause } },
-    'an ordinary question': { questions: [COLOUR], session: fake, records: {} },
+    'an ordinary question': { questions: [JOB_COLOUR], session: fake, records: {} },
   };
   const actual = {};
   for (const [row, { questions, session = job, records }] of Object.entries(rows)) {
@@ -944,7 +946,7 @@ const runHook = (input, env, hook = HOOK) => spawnSync(process.execPath, [hook],
 
 test('the hook wrapper hands PostToolUse to the library, which ends the waiting ask', { skip: withoutClaude }, async (t) => {
   const fx = menuFixture(t);
-  const questions = [COLOUR];
+  const questions = [JOB_COLOUR];
   /** @type {ReturnType<typeof runHook> | undefined} */
   let wire;
   const waited = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), () => [
@@ -1078,7 +1080,7 @@ function assertRings(requests, count) {
 
 test("578 a worker job's question and permission ring fabraik.inbox when asked and when ended, with no ask text, a decision waits for its end ring, and a local job rings nothing", async (t) => {
   const worker = { FABRAIK_ADMITTED_HOME_COMMIT: HEAD };
-  const questions = [COLOUR];
+  const questions = [JOB_COLOUR];
   const asksQuestion = (fx) => permissionRequest(fx.worktree, 'AskUserQuestion', { questions });
   const asksPermission = (fx) => permissionRequest(fx.worktree, 'Bash', { command: 'npm test' });
   const tabAnswer = (fx) => answered(fx.worktree, questions, { [COLOUR.question]: 'Red' });
@@ -1191,7 +1193,7 @@ test('578 a ring that fails, conflicts or hangs is tried and leaves the ask and 
 
   // The hook run that ends a question in the job's tab keeps its end signal and its silence too.
   const failing = doorbell(fx, faults['its command fails'].reply);
-  const questions = [COLOUR];
+  const questions = [JOB_COLOUR];
   const tabbed = await waitOn(fx, permissionRequest(fx.worktree, 'AskUserQuestion', { questions }), () => [async () => {
     const before = failing.requests.length;
     assert.equal(await asWorker(failing.hook)(answered(fx.worktree, questions, { [COLOUR.question]: 'Red' }), fx.seams(null)), undefined);
@@ -2034,7 +2036,7 @@ test('ANTI-REGRESSION: held Codex markers bind the verified worktree review', as
     return record;
   };
   const marker = { ...MARKER_QUESTION, id: 'marker', header: 'Review' };
-  const preview = { ...codexQuestions[0], id: 'preview', header: marker.header, question: 'Which palette should the preview use?' };
+  const preview = { ...codexQuestions[0], id: 'preview', header: 'Owner', question: 'Which palette should the preview use?' };
   const recorded = await held([preview, marker]);
   assert.deepEqual(recorded.version, { head, identity: expected }, 'the marker on the second tab binds the product head and Home body and screenshot');
   assert.equal(recorded.versionUnread, undefined);
@@ -2051,9 +2053,11 @@ test('ANTI-REGRESSION: held Codex markers bind the verified worktree review', as
 
 test('1126 Codex returns the queue answer to the exact native question', async (t) => {
   const observed = [];
+  const jobQuestions = codexQuestions.map((q) => ({ ...q, header: 'Owner' }));
   for (const role of ['job', 'coordinator']) {
     const fx = codexMenuFixture(t, role);
-    const input = codexInput(fx.cwd);
+    const questions = role === 'job' ? jobQuestions : codexQuestions;
+    const input = codexInput(fx.cwd, questions);
     const by = role === 'job' ? 'coordinator' : 'panel';
     let stagedLink = false;
     const waited = await waitOn(fx, input, (ask) => [
@@ -2094,7 +2098,7 @@ test('1126 Codex returns the queue answer to the exact native question', async (
       options: record.questions.map(({ id, header, question, options }) => ({ id, header, question, options })),
     }, {
       repository: fx.main, role, terminal: 't7', terminalPid: 2401, terminalCreatedMs: 1_794_999_999_000,
-      worktree: fx.cwd, card: role === 'job' ? '857' : undefined, options: codexQuestions,
+      worktree: fx.cwd, card: role === 'job' ? '857' : undefined, options: questions,
     });
     assert.equal(record.deadline, START + 86_340_000);
     assert.ok(!Object.hasOwn(record, 'version') && !Object.hasOwn(record, 'versionUnread'));
@@ -2120,11 +2124,11 @@ test('1126 Codex returns the queue answer to the exact native question', async (
   ]);
 
   const refused = codexMenuFixture(t, 'job');
-  const credential = { ...codexQuestions[0], options: [{ label: 'Blue', description: 'use ghp_abcdefghijklmnopqrstuvwxyz0123456789' }] };
+  const credential = { ...jobQuestions[0], options: [{ label: 'Blue', description: 'use ghp_abcdefghijklmnopqrstuvwxyz0123456789' }] };
   for (const input of [
-    { ...codexInput(refused.cwd), agent_id: 'agent-subtask', agent_type: 'explorer' },
+    { ...codexInput(refused.cwd, jobQuestions), agent_id: 'agent-subtask', agent_type: 'explorer' },
     codexInput(refused.cwd, [credential]),
-    codexInput(refused.cwd, [{ ...codexQuestions[0], id: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' }]),
+    codexInput(refused.cwd, [{ ...jobQuestions[0], id: 'ghp_abcdefghijklmnopqrstuvwxyz0123456789' }]),
   ]) {
     await ownerMenu(input, refused.seams(null));
     assert.deepEqual(refused.asks(), [], 'a child or credential-bearing question publishes nothing');
@@ -2170,6 +2174,86 @@ const chiefAllowed = (q, label) => chiefAllowedEach([[q, label]]);
 const setAsideWhy = (fx, id) => (id && existsSync(fx.file(id, 'rejected.json')) ? fx.json(id, 'rejected.json').reason : 'nothing was set aside');
 // A step in which the job's tab answers ask `ask`.
 const tabEnds = (fx, ask) => () => writeFileSync(fx.file(ask.id, 'end.json'), `${JSON.stringify({ reason: "answered in the job's tab" })}\n`);
+
+// new behaviour: #735. Both native calls must refuse before publication, including the stored Class-A
+// cases in herdr-queue-chief.test.mjs which a job can no longer submit.
+const HEADER_HINT = 'Use B plan, B repair, B scope, B test list or B doc align, an exact B extra pass or B simplify alone, or Owner for human-only questions.';
+
+async function checkJobHeaders(t, runtime, denial) {
+  const codex = runtime === 'Codex';
+  const plan = chiefQuestion('B plan', ['Option A', 'Option B']);
+  const trim = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
+  const scope = { ...COLOUR, header: 'Scope' };
+  const approval = chiefQuestion('Review', ['Park the card', 'Run one more pass'], `Accept this review?\n${APPROVAL_LINE} review ${'b'.repeat(64)}.`);
+  const passLabels = EXTRA_PASS.options.map(({ label }) => label);
+  const invalid = {
+    'Card 136': [{ ...COLOUR, header: 'Card 136' }],
+    Scope: [scope],
+    'unknown after approval': [approval, scope],
+    'approval mention': [{ ...scope, question: 'Should we update the Approval covers example?' }],
+    Purchase: [chiefQuestion('Purchase', ['Approve purchase', 'Park the card'])],
+    Budget: [chiefQuestion('Budget', passLabels)],
+    'unknown after B plan': [plan, chiefQuestion('Budget', ['Option A', 'Option B'], 'Budget: which plan do we buy?')],
+    'B trade-off': [chiefQuestion('B trade-off', ['Option A', 'Option B'])],
+    'B extra-pass': [chiefQuestion('B extra-pass', passLabels)],
+    'altered extra pass': [chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])],
+    'extra pass beside plan': [EXTRA_PASS, plan],
+    'altered trim': [chiefQuestion('B simplify', ['Keep both', 'Park the card'])],
+    'reversed trim': [{ ...trim, options: trim.options.toReversed() }],
+    'extended trim': [chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])],
+    'trim beside plan': [trim, plan],
+    ...(!codex && { 'multi-select fixed template': [{ ...EXTRA_PASS, multiSelect: true }] }),
+  };
+
+  const submit = async (questions) => {
+    const held = codex ? codexMenuFixture(t, 'job') : undefined;
+    const fx = held ?? menuFixture(t);
+    const bell = doorbell(fx);
+    let wakes = 0;
+    const input = held
+      ? codexInput(held.cwd, questions.map(({ question, header, options }, i) => ({ id: `tab-${i}`, question, header, options })))
+      : permissionRequest(fx.worktree, 'AskUserQuestion', { questions });
+    const { result } = await waitOn(fx, input, (ask) => [
+      held ? () => { fx.state.clock = HELD_DEADLINE; } : tabEnds(fx, ask),
+    ], (call, seams) => bell.hook(call, {
+      ...seams, env: { ...seams.env, FABRAIK_ADMITTED_HOME_COMMIT: HEAD },
+      wakeJobQuestion: async () => { wakes += 1; },
+    }));
+    return {
+      published: fx.asks().map((id) => fx.json(id, 'ask.json').questions.map((q) => q.header)),
+      waited: fx.state.clock !== START, rang: bell.requests.length > 0, wakes, result, writes: held?.writes,
+    };
+  };
+
+  for (const question of [JOB_COLOUR, plan, EXTRA_PASS, trim, approval]) {
+    const accepted = await submit([question]);
+    assert.deepEqual(accepted.published, [[question.header]], question.header);
+    assert.ok(accepted.waited && (codex ? accepted.wakes > 0 : accepted.rang), question.header);
+  }
+
+  // Read every outcome before asserting so the red records every prohibited publication.
+  const publications = {};
+  const outcomes = {};
+  for (const [name, questions] of Object.entries(invalid)) {
+    const { published, ...outcome } = await submit(questions);
+    if (published.length) publications[name] = published;
+    outcomes[name] = outcome;
+  }
+  assert.deepEqual(publications, {}, `${runtime} published invalid job headers in the Inbox`);
+  for (const [name, outcome] of Object.entries(outcomes)) {
+    assert.deepEqual(outcome, { waited: false, rang: false, wakes: 0, ...denial }, name);
+  }
+}
+
+test('735 ANTI-REGRESSION: Claude refuses invalid coordinated job headers before Inbox publication', async (t) => {
+  await checkJobHeaders(t, 'Claude', { result: decided({ behavior: 'deny', message: HEADER_HINT }), writes: undefined });
+});
+
+test('735 ANTI-REGRESSION: Codex refuses invalid coordinated job headers before Inbox publication', async (t) => {
+  await checkJobHeaders(t, 'Codex', { result: undefined, writes: [{ hookSpecificOutput: {
+    hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: HEADER_HINT,
+  } }] });
+});
 
 // Opens Chief's window in the Herdr home of `fx` by hand, as `delegate on` writes it, until 30 minutes past the fake clock's
 // start; `fields` override the record.

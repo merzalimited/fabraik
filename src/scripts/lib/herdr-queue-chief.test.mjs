@@ -522,8 +522,8 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
   const CLASS_A = 'Chief answers only a Class-B checkpoint, and ';
   // Each Class-A ask: the fields the relay reads, the call the hook holds and the answer Chief gives. `forwarded: false` marks
   // an ask the forwarding step leaves out: one refused only for its answer, which forwarding never sees, or a `B simplify`
-  // variant or the trade-off menu, which the relay and hook still refuse; `hooked: false` one the hook's call cannot carry;
-  // `anyRefusal` one the relay may refuse for a reason other than its class.
+  // variant or the trade-off menu. `hooked: false` marks stored asks a hook cannot publish, including the invalid
+  // headers covered by the #735 refusal tests. `anyRefusal` allows a relay refusal for a reason other than its class.
   const questionCall = (questions) => ({ fields: { questions }, call: { tool_name: 'AskUserQuestion', tool_input: { questions } } });
   const single = (q, body = /** @type {object} */ (choose(q, q.options[0].label))) => ({ ...questionCall([q]), body });
   const tabs = (picks) => ({ ...questionCall(picks.map(([q]) => q)), body: chooseEach(picks) });
@@ -538,16 +538,16 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'an Owner question': single(ownerQuestion),
     'a B plan tab followed by an Owner tab': tabs([[PLAN, 'Option A'], [ownerQuestion, 'Option B']]),
     'an unfamiliar header with an exact approval line': single(chiefQuestion('Review', ['Park the card', 'Run one more pass'], `Accept this review?\n${covers}`)),
-    'an Approve purchase checkpoint': single(chiefQuestion('Purchase', ['Approve purchase', 'Park the card'])),
-    'an untagged Budget question': single(chiefQuestion('Budget', passLabels)),
-    'the header B extra-pass': single(chiefQuestion('B extra-pass', passLabels)),
-    'the label Run two more passes': single(chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])),
-    'B simplify with an altered first choice': single(chiefQuestion('B simplify', ['Keep both', 'Park the card'])),
-    'B simplify with its choices reversed': { ...single(chiefQuestion('B simplify', ['Park the card', 'Remove as proposed'])), forwarded: false },
+    'an Approve purchase checkpoint': { ...single(chiefQuestion('Purchase', ['Approve purchase', 'Park the card'])), hooked: false },
+    'an untagged Budget question': { ...single(chiefQuestion('Budget', passLabels)), hooked: false },
+    'the header B extra-pass': { ...single(chiefQuestion('B extra-pass', passLabels)), hooked: false },
+    'the label Run two more passes': { ...single(chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])), hooked: false },
+    'B simplify with an altered first choice': { ...single(chiefQuestion('B simplify', ['Keep both', 'Park the card'])), hooked: false },
+    'B simplify with its choices reversed': { ...single(chiefQuestion('B simplify', ['Park the card', 'Remove as proposed'])), forwarded: false, hooked: false },
     'B simplify with a plain third choice':
-      { ...single(chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])), forwarded: false },
-    'the exact B simplify template beside a B plan tab': tabs([[SIMPLIFY, 'Remove as proposed'], [PLAN, 'Option A']]),
-    'the exact B trade-off menu': { ...single(TRADE_OFF), forwarded: false },
+      { ...single(chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])), forwarded: false, hooked: false },
+    'the exact B simplify template beside a B plan tab': { ...tabs([[SIMPLIFY, 'Remove as proposed'], [PLAN, 'Option A']]), hooked: false },
+    'the exact B trade-off menu': { ...single(TRADE_OFF), forwarded: false, hooked: false },
     'the marker answer under B plan': single(chiefQuestion('B plan', ['I removed the marker', 'Park the card'])),
     'a Yes, deliver choice under B plan': single(chiefQuestion('B plan', ['Option A', 'Option B', 'Yes, deliver'])),
     'a deferral approval under B repair': single(chiefQuestion('B repair', ['Fix it now', 'Merge and defer these findings'])),
@@ -559,8 +559,8 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'a version on a B plan ask': { ...single(PLAN), fields: { questions: [PLAN], version: { head: '1'.repeat(40), identity: '2'.repeat(40) } }, hooked: false },
     'one option': single(chiefQuestion('B plan', ['Option A'])),
     'five options': single(chiefQuestion('B plan', ['Option A', 'Option B', 'Option C', 'Option D', 'Option E'])),
-    'an extra pass beside another tab': tabs([[EXTRA_PASS, 'Run one more pass'], [PLAN, 'Option A']]),
-    'a mixed menu with an untagged tab': tabs([[PLAN, 'Option A'], [budget, 'Option A']]),
+    'an extra pass beside another tab': { ...tabs([[EXTRA_PASS, 'Run one more pass'], [PLAN, 'Option A']]), hooked: false },
+    'a mixed menu with an untagged tab': { ...tabs([[PLAN, 'Option A'], [budget, 'Option A']]), hooked: false },
     'a mixed menu whose second tab offers Yes, deliver': tabs([[PLAN, 'Option A'], [chiefQuestion('B scope', ['Option A', 'Yes, deliver']), 'Option A']]),
     'a multi-select question': single({ ...PLAN, multiSelect: true }),
     'a mixed menu whose second tab is multi-select': tabs([[PLAN, 'Option A'], [{ ...chiefQuestion('B test list', ['Keep both', 'Drop one']), multiSelect: true }, 'Keep both']]),
@@ -2508,10 +2508,11 @@ test('1213 the waiting-menu typing clause follows a Sent to Antigravity handoff 
 // answers the real hook, which returns the owner's words as the answer to the question.
 test("a coordinator relay through waiting-menu and answer-menu reaches the job's waiting hook", async (t) => {
   const home = temporaryFolder(t, 'herdr-relay-');
+  const colour = { ...COLOUR, header: 'Owner' };
   const WORDS = "it's the green one, please";
   let clock = MENU_START;
   let looks = 0;
-  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [COLOUR] } }, {
+  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [colour] } }, {
     root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
     git: () => { throw new Error('the relay folder is no checkout'); },
     hc: async () => ({ code: 0, stdout: JSON.stringify({ status: { state: 'blocked' } }), stderr: '' }),
@@ -2537,7 +2538,7 @@ test("a coordinator relay through waiting-menu and answer-menu reaches the job's
   assert.deepEqual(result, {
     hookSpecificOutput: {
       hookEventName: 'PermissionRequest',
-      decision: { behavior: 'allow', updatedInput: { questions: [COLOUR], answers: { [COLOUR.question]: WORDS } } },
+      decision: { behavior: 'allow', updatedInput: { questions: [colour], answers: { [colour.question]: WORDS } } },
     },
   });
 });
