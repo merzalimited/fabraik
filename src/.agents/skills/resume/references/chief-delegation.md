@@ -178,14 +178,21 @@ Chief may accept the exact `Untested:` disclosures. Both the saved write-up and 
 `deferred=0`. Independent review and Chief must judge whether a gap outside the guard floor hides a security
 defect or a finding that the Finding bar requires the job to fix. If in doubt, leave the question for the owner.
 
-### Claude Code tracked deferrals
+### Claude Code deferrals
 
 Chief may approve only findings the [Repair stop](repair-stop.md) allows the owner to defer. The saved write-up
-and published body must have the same validated structured review record and disclose no failures or testing gaps.
-Each deferred entry must name a different positive `followUp` issue number, never the job's own. Duplicate records,
-repeated issues and findings tracked only in prose do not qualify. Read every linked issue and check that it
-describes its finding. The writer checks the issue's identity and board state, leaving that judgment to Chief.
-Leave any doubt to the owner.
+and published body must contain the same single validated structured review record with at least one deferral
+and no disclosed failures or testing gaps. Prose alone never qualifies. Check each deferred finding against
+the question and its `followUp`. The record can use either form or both.
+
+- **Issue number.** Read the issue and check that it describes the finding. Each number must be positive,
+  distinct and different from the job's own. The writer checks each issue live as described below.
+- **`"accepted-wont-fix"`.** The job proposes no ticket. Only the owner or Chief can accept that choice.
+  Judge each marked finding independently. Accept a low-risk edge case only when every fix costs more than
+  it is worth. Keep real defects in `Backlog`. For the morning digest, give each marked finding's identifier
+  and the reason it needs no ticket in your single `rationale`. The relay checks format and size. You judge
+  the reasons. Leave the whole question to the owner if anything is unclear or the reasons cannot fit within
+  300 printable characters and a 2,048-byte decision record.
 
 ### Recording either approval
 
@@ -223,7 +230,7 @@ The kind must match the delivered question. The last three arguments travel toge
    replacement objects disabled. Changes to the guard floor (including which guard paths the manifest lists),
    the threat model or the guard-loosening ledger (index or entries) block it. Tier 3 or higher settings changes need owner approval for this head
    and policy. On enrolled projects the Home classifies the change without running product code.
-   Only for tracked deferrals does the writer resolve the project's board and query GitHub live for every follow-up.
+   The writer resolves the project's board only if there are numbered follow-ups and checks every one live on GitHub.
    Each issue must match the repository and issue number and be `OPEN`. The full list of project items, including
    archived ones, must show exactly one match for the board owner and project number, unarchived with single-select
    `Status` set to `Backlog`. Missing, ambiguous or incomplete results block approval. The writer reads the approval

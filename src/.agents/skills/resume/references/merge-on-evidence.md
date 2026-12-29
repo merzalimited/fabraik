@@ -73,8 +73,9 @@ with no leading zeros. It is settled when `raised` equals `fixed` plus `dismisse
 so a true finding left unfixed waits, except an upstream finding as **Repair** under "6. Verify and review" defines
 it, which no count includes; the add-on's counts must also nest as the template says, or the work waits.
 For a Herdr job the owner's approval lifts the `deferred` hold and covers any disclosed `Failed:` or `Untested:`
-lines. With no such disclosures, [Chief's tracked deferral approval](chief-delegation.md#claude-code-tracked-deferrals)
-also lifts it for the named pull request at the exact head. Both bodies must still match the structured record.
+lines. With no such disclosures, [Chief's deferral approval](chief-delegation.md#claude-code-deferrals)
+also lifts it for the named pull request at the exact head. Both bodies must still match the structured record
+and its [status description](owner-answer.md#a-herdr-job), including whether any entry omits a ticket.
 The guard does not recheck follow-up issues at merge. The `fabraik/owner-deferral` status names the deferred count
 and the review fingerprint [A Herdr job](owner-answer.md#a-herdr-job) defines. Only an owner's deferral approval
 carries from an earlier head, only within the pull request it names, only where git shows the identical change at both heads, and only where GitHub shows the earlier head was that pull request's just before a force push. The body holds exactly one line reading `## Review`, the heading of its last section, and keeps the Decision card at the end of Evidence; a body without that line, or with a line above it holding `]:`, as a link or footnote definition does, cannot be approved, and its judgement stops as unreadable. A sign-off fallback still needs `deferred=0`.

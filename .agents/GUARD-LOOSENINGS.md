@@ -108,3 +108,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L81](guard-loosenings/chief.md#l81) | `chief` | Chief approves tracked Claude Code deferrals at the exact head | #701 | herdr-queue-chief.test.mjs, owner-queue.test.mjs, merge-evidence.test.mjs, owner-menu.test.mjs |
 | [L82](guard-loosenings/settings-approvals.md#l82) | `settings-approvals` | The dispatching machine's Queue panel answers a worker job's asks | #578 | herdr-queue-menus.test.mjs |
 | [L83](guard-loosenings/git-delivery.md#l83) | `git-delivery` | A placed job publishes with its inherited github.com host | #763 | coordinator-home.test.mjs |
+| [L84](guard-loosenings/chief.md#l84) | `chief` | Chief accepts explicitly marked Claude Code deferrals without a ticket | #762 | job-evidence.test.mjs, herdr-queue-chief.test.mjs, owner-queue.test.mjs, merge-evidence.test.mjs |

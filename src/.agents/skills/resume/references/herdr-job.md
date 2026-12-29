@@ -218,14 +218,15 @@ fallback](review-routes.md#owner-approved-primary-fallback), which also governs 
 
 **A deferral or a settings change.** A true finding the [Repair stop](repair-stop.md) lets the owner defer, testing gaps with
 nothing deferred, or settings past Tier 2 need a recorded approval under [A Herdr job](owner-answer.md#a-herdr-job).
-Only [eligible Claude Code testing gaps or tracked deferrals](chief-delegation.md#claude-code-review-approvals) can go to Chief. Each needs a pushed
+Only [eligible Claude Code testing gaps or structured deferrals](chief-delegation.md#claude-code-review-approvals) can go to Chief. Each needs a pushed
 commit, so use the pull request route and hold no reservation while waiting. With nothing deferred, every Herdr
 merge needs one valid zero-deferral review line and raw `Review:`, `Failed:` and `Untested:` lines matching the
 guard's reading at every line break, fences and comments included. Rewrite any line it flags. Testing gaps also
 need that review line first in its section, both labels, no blank disclosure, no unclosed HTML comment and no
 fallback or owner skip anywhere. Otherwise clear the gaps or the owner merges by hand.
 
-1. Settle all other findings and checks and file each follow-up card. Run the [route verdict](#choose-the-delivery-route).
+1. Settle all other findings and checks. File each required follow-up card and mark each proposal to defer
+   without a ticket in the [finding record](deliver.md#evidence-for-publication). Run the [route verdict](#choose-the-delivery-route).
    On `reserved`, fetch and rebase without a reservation and carry or renew review as in merge step 1. On `queue`,
    rebase only for a GitHub conflict. Take any final rebase before asking since neither testing-gap approvals nor Chief approvals carry. Push the draft
    with final body and screenshots as **Final rebase** in [Deliver](deliver.md#delivery) says, skipping its opening

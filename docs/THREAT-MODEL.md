@@ -13,9 +13,11 @@ it links.
 - **Chief**, with [L64](../.agents/guard-loosenings/chief.md#l64) shell access, may approve two kinds of Claude Code
   review during an open window. For [L80](../.agents/guard-loosenings/chief.md#l80) Chief and independent review judge
   `Untested` gaps with nothing deferred. For [L81](../.agents/guard-loosenings/chief.md#l81) Chief judges whether
-  each follow-up describes its deferred finding. The writer verifies distinct open, unarchived issues in the project's
-  `Backlog` at approval time only. Later board moves do not revoke approval. Neither case allows disclosed failures,
-  mixed gaps and deferrals or rebase carry. A write in flight can land after closure.
+  each numbered follow-up describes its finding. The writer verifies distinct open, unarchived issues in the
+  project's `Backlog` at approval time only. Later board moves do not revoke approval.
+  Under [L84](../.agents/guard-loosenings/chief.md#l84) Chief judges each explicit proposal to forgo a ticket
+  and explains each choice in the digest. Code checks the record and delivery. Neither approval allows disclosed
+  failures, mixed gaps and deferrals or rebase carry. A write in flight can land after closure.
 - **The installed release of the workflow**, where its files match their recorded fingerprints.
 - **GitHub**, for enforcing rulesets and required checks.
 - **The owner's personal devices and enrolled Herdr workers**, for doing what they are documented to do. One owner

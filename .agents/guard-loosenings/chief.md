@@ -93,9 +93,9 @@ PR / Card: #701
 As an exception to L13, L64 and the owner approval rule for deferrals in L65, Chief may approve a Claude Code
 job's tracked deferrals during an open window. Only findings eligible for deferral qualify. Both the saved and
 published reviews must contain the same single validated structured record, with at least one deferred finding
-and no disclosed failure or testing gap. Each deferred entry must name a distinct positive follow-up issue number
-other than the job's. Duplicate records and prose alone never qualify. L65 still reserves mixed disclosures for
-the owner. L80 still requires zero deferrals for testing gaps.
+and no disclosed failure or testing gap. Except under [L84](#l84), each deferred entry must name a distinct
+positive follow-up issue number other than the job's. Duplicate records and prose alone never qualify.
+L65 still reserves mixed disclosures for the owner. L80 still requires zero deferrals for testing gaps.
 
 The job's lone single-select `AskUserQuestion` tab `Deferral` must offer `Merge and defer these findings`,
 `Run one more pass` and `Park the card` in that order after restoration. Only the first choice qualifies.
@@ -123,3 +123,29 @@ Guard test:
 - `701 ANTI-REGRESSION: Chief verifies every tracked follow-up` in `scripts/lib/owner-queue.test.mjs`
 - `701 ANTI-REGRESSION: Chief tracked deferrals never carry` in `scripts/lib/merge-evidence.test.mjs`
 - `701 ANTI-REGRESSION: Claude tracked deferral settlement` in `scripts/lib/owner-menu.test.mjs`
+
+## L84
+
+PR / Card: #762
+
+As an exception to [L81](#l81), a Claude Code job may propose no ticket for one or more deferred findings
+by setting each such entry's `followUp` to exactly `"accepted-wont-fix"`. The question must identify each
+proposal. The marker grants no approval. Only the owner or Chief can accept it. All other L81 conditions
+apply, including the open window and verified delivery for Chief. Protected findings remain nondeferrable.
+
+Chief judges each proposal, keeps real defects in `Backlog` and gives each marked identifier and reason in the
+morning digest's single rationale. The relay checks format and size. Doubt or insufficient space within 300
+printable characters and a 2,048-byte decision record leaves the whole question to the owner.
+
+The external writer skips issue checks only for marked entries. It resolves no board when all deferrals are
+marked and verifies every numbered follow-up live in a mixed record. With any marker it writes
+`Chief approved <N> structured deferrals at review <64 hex>` or `Chief approved 1 structured deferral at review <64 hex>`.
+The count includes all deferred findings. Numbered-only records retain L81's tracked form. Readback and merge
+require the matching form, count, pull request, exact head and review fingerprint. No Chief approval follows a rebase.
+
+Guard test:
+
+- `ANTI-REGRESSION: a full render writes the review findings record its Review totals come from` in `scripts/lib/job-evidence.test.mjs`
+- `701 ANTI-REGRESSION: Claude deferral relay and take` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `762 ANTI-REGRESSION: Chief checks only numbered follow-ups` in `scripts/lib/owner-queue.test.mjs`
+- `762 ANTI-REGRESSION: Chief accepted deferrals cover only the exact review` in `scripts/lib/merge-evidence.test.mjs`
