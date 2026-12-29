@@ -214,8 +214,18 @@ test('768 ANTI-REGRESSION: only reviewed objects and selected Home inputs determ
   const exec = t.mock.fn(serve(t, { first }));
   const original = expected(fx, 'sonnet');
   const { materializeWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const searchPath = process.env.PATH;
+  assert.ok(searchPath);
+  const copied = { ...env, Path: searchPath, TeMp: root };
   const build = (state = env.XDG_STATE_HOME) => materializeWorkflowBundle({
-    home: home.folder, env: { ...env, XDG_STATE_HOME: state }, exec, spawnSync: run,
+    home: home.folder, env: { ...copied, XDG_STATE_HOME: state }, exec,
+    spawnSync: (file, args, options) => {
+      if (file !== process.execPath) {
+        assert.equal(options.env.Path, searchPath, 'Git lost the copied Path');
+        assert.equal(options.env.TeMp, root, 'Git lost the copied TeMp');
+      }
+      return run(file, args, options);
+    },
   });
   const initial = await build();
   const bytes = checkBundle(initial, commit, original);
@@ -454,6 +464,69 @@ test('768 ANTI-REGRESSION: broken entrypoints preserve the verified bundle', asy
   unpublished();
   checkSmoke(1, false);
   assert.deepEqual(readFileSync(ledger), published);
+
+  candidate = commitCommand(fx, COMMAND);
+  const recovered = await build();
+  checkSmoke(2, true);
+  const third = { key: key(candidate), sha256: hash(checkBundle(recovered, candidate, oracle)) };
+  checkSealed(recovered.folder);
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), { current: third.key, publications: [first, second, third] });
+  assert.equal(readFileSync(board, 'utf8'), 'changed cache bytes\n');
+});
+
+// new behaviour
+test('768 ANTI-REGRESSION: interrupted publication requires fresh verification and smoke', async (t) => {
+  const fx = fixture(t);
+  const { home, env, source, commit, reviewed } = fx;
+  const { run } = transport(source, env);
+  const { materializeWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  let tamper = false;
+  const smoke = t.mock.fn((file, args, options) => {
+    assert.equal(resolve(options.cwd, args[0]), join(options.cwd, ENTRY));
+    const result = run(file, args, options);
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.toString(), 'usage: node scripts/coordinator.mjs open --login NAME\n');
+    if (tamper) replaceBoard(options.cwd, 'changed after smoke\n');
+    return result;
+  });
+  const smoked = () => smoke.mock.calls.map(({ arguments: args }) => args[2].cwd);
+  const build = () => materializeWorkflowBundle({
+    home: home.folder, env,
+    spawnSync: (file, args, options) => file === process.execPath ? smoke(file, args, options) : run(file, args, options),
+  });
+  const initial = await build();
+  const first = { key: basename(initial.folder), sha256: hash(checkBundle(initial, commit, expected(fx, 'sonnet'))) };
+  const ledger = join(dirname(initial.folder), 'verified.json');
+  unlinkSync(ledger);
+  smoke.mock.resetCalls();
+  assert.equal((await build()).folder, initial.folder);
+  assert.deepEqual(smoked(), [initial.folder]);
+  const before = readFileSync(ledger);
+  assert.deepEqual(JSON.parse(before.toString()), { current: first.key, publications: [first] });
+
+  put(home.folder, { [SETTINGS]: settings('haiku') });
+  home.git(['add', SETTINGS]);
+  home.commit();
+  reviewed();
+  const next = await build();
+  const second = { key: basename(next.folder), sha256: hash(checkBundle(next, commit, expected(fx, 'haiku'))) };
+  writeFileSync(ledger, before);
+  smoke.mock.resetCalls();
+  tamper = true;
+  await assert.rejects(build(), /bundle|inventory|differ|hash|board-config/i);
+  assert.deepEqual(smoked(), [next.folder]);
+  assert.deepEqual(readFileSync(ledger), before);
+  tamper = false;
+  await assert.rejects(build(), /bundle|inventory|differ|hash|board-config/i);
+  assert.equal(smoke.mock.callCount(), 1, 'damaged orphan must not run');
+  assert.equal(readFileSync(join(next.folder, BOARD), 'utf8'), 'changed after smoke\n');
+  assert.deepEqual(readFileSync(ledger), before);
+
+  replaceBoard(next.folder, selected[BOARD]);
+  assert.equal((await build()).folder, next.folder);
+  assert.deepEqual(smoked(), [next.folder, next.folder]);
+  checkSealed(next.folder);
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), { current: second.key, publications: [first, second] });
 });
 
 // new behaviour
@@ -496,6 +569,37 @@ test('768 ANTI-REGRESSION: collection keeps every reference and five verified pu
   }
 
   const lock = join(store, 'bundle.lock');
+  const rename = renameSync;
+  let stillRecorded = true;
+  const move = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (!basename(String(to)).startsWith('.collect-')) return rename(from, to);
+    assert.equal(from, folders[6]);
+    stillRecorded = readFileSync(ledger, 'utf8').includes(keys[6]);
+    throw new Error('interrupted move');
+  });
+  syncBuiltinESMExports();
+  try {
+    const report = await collect(() => references).then(
+      ({ problems }) => problems.join('\n'), (error) => error.message);
+    assert.match(report, /interrupted move/);
+  } finally {
+    move.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.equal(stillRecorded, false, 'victim still in ledger when moved');
+  checkSealed(folders[6]);
+  assert.equal(hash(readFileSync(join(folders[6], 'bundle.json'))), records[6].sha256);
+  const tip = home.git(['rev-parse', 'HEAD']);
+  assert.equal((await publish(6)).folder, folders[6]);
+  const retry = JSON.parse(readFileSync(ledger, 'utf8'));
+  assert.equal(retry.current, keys[6]);
+  assert.deepEqual(retry.publications.filter(({ key }) => key === keys[6]), [records[6]]);
+  home.git(['restore', '--source', tip, '--staged', '--worktree', 'GLOSSARY.md']);
+  home.git(['update-ref', 'refs/heads/main', tip]);
+  reviewed();
+  writeFileSync(ledger, before);
+  assert.deepEqual(readdirSync(store).sort(), initial);
+
   const result = await collect(() => {
     assert.equal(externalLockProbe(lock), 'busy');
     return references;
