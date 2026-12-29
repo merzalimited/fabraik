@@ -40,9 +40,11 @@ const blobId = (bytes, length) => createHash(length === 40 ? 'sha1' : 'sha256').
 const sealedMode = (mode) => mode === '100755' ? 0o555 : 0o444;
 
 function gitRunner(env, root, spawnSync) {
+  const kept = Object.entries(env).filter(([name, value]) =>
+    value !== undefined && ['PATH', 'SYSTEMROOT', 'TEMP', 'TMP'].includes(name.toUpperCase()));
   // A fresh HOME also keeps Git's HTTP transport from reading the user's .netrc.
   const isolated = localReadEnv({
-    PATH: env.PATH, SystemRoot: env.SystemRoot, TEMP: env.TEMP, TMP: env.TMP, HOME: root, USERPROFILE: root,
+    ...Object.fromEntries(kept), HOME: root, USERPROFILE: root,
     GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https',
   });
   requireNoFetch(isolated);
@@ -223,7 +225,6 @@ function writeBundle(folder, payload) {
   if (process.platform !== 'win32') {
     for (const directory of [...folders].sort().reverse()) chmodSync(directory, 0o555);
   }
-  return folders;
 }
 
 function sealedFile(file, mode) {
@@ -285,10 +286,7 @@ function verifyBundle(folder, { key, sha256 }) {
 function readLedger(root) {
   const path = join(root, LEDGER);
   const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat) {
-    if (readdirSync(root).some((name) => BUNDLE_KEY.test(name))) throw new Error('missing workflow bundle ledger');
-    return { current: null, publications: [] };
-  }
+  if (!stat) return { current: null, publications: [] };
   if (!stat.isFile()) throw new Error('expected a regular workflow bundle ledger');
   const fd = openLeadFile(path);
   try {
@@ -309,26 +307,15 @@ function readLedger(root) {
   }
 }
 
-function stageBundle(root, payload, publication, spawnSync) {
-  const stage = mkdtempSync(join(root, '.stage-'));
-  const folders = writeBundle(stage, payload);
-  verifyBundle(stage, publication);
+function smokeProblem(folder, spawnSync) {
   const result = spawnSync(process.execPath, ['scripts/coordinator.mjs'], {
-    cwd: stage, env: {}, timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 65536,
+    cwd: folder, env: {}, timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 65536,
   });
-  verifyBundle(stage, publication);
   if (result.error || result.status !== 2 || result.stdout.length ||
       !/^usage: node scripts\/coordinator\.mjs open --login [^\r\n]+\r?\n$/.test(result.stderr.toString())) {
-    // Only discard a failed stage whose complete contents still match what we wrote.
-    if (process.platform === 'win32') {
-      for (const path of payload.keys()) chmodSync(join(stage, path), 0o644);
-    } else {
-      for (const directory of folders) chmodSync(directory, 0o700);
-    }
-    rmSync(stage, { recursive: true });
-    throw new Error(`coordinator.mjs smoke failed (${result.error?.message ?? result.signal ?? `unexpected usage response, exit ${result.status}`})`);
+    return new Error(`coordinator.mjs smoke failed (${result.error?.message ?? result.signal ?? `unexpected usage response, exit ${result.status}`})`);
   }
-  return stage;
+  return null;
 }
 
 function writeLedger(root, ledger, lock) {
@@ -341,33 +328,38 @@ function writeLedger(root, ledger, lock) {
 function activate(root, payload, key, spawnSync, lock) {
   const folder = join(root, key);
   const publication = { key, sha256: hash(payload.get(METADATA).data) };
-  const existing = lstatSync(folder, { throwIfNoEntry: false });
-  const stage = existing ? null : stageBundle(root, payload, publication, spawnSync);
   lock.check();
   const { current, publications } = readLedger(root);
   const recorded = publications.find((entry) => entry.key === key);
-  if (current !== key) verifyCurrent(root, { current, publications });
-  if (stage) {
-    if (recorded || lstatSync(folder, { throwIfNoEntry: false })) throw new Error(`workflow bundle publication collision at ${folder}`);
-    renameSync(stage, folder);
-    publications.push(publication);
-  } else {
-    if (recorded?.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
+  const existing = lstatSync(folder, { throwIfNoEntry: false });
+  if (recorded) {
+    if (!existing || recorded.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
     verifyBundle(folder, publication);
+  } else {
+    // An interrupted rename or collection can leave an unrecorded key. Prove it afresh in place.
+    const candidate = existing ? folder : mkdtempSync(join(root, '.stage-'));
+    if (!existing) writeBundle(candidate, payload);
+    verifyBundle(candidate, publication);
+    const problem = smokeProblem(candidate, spawnSync);
+    const inventory = verifyBundle(candidate, publication);
+    lock.check();
+    if (problem || (!existing && lstatSync(folder, { throwIfNoEntry: false }))) {
+      if (!existing) removeStagedBundle(candidate, inventory);
+      throw problem ?? new Error(`workflow bundle publication collision at ${folder}`);
+    }
+    if (!existing) renameSync(candidate, folder);
+    publications.push(publication);
   }
   if (key !== current) writeLedger(root, { current: key, publications }, lock);
   return { folder, built: !existing };
 }
 
-function verifyCurrent(root, { current, publications }) {
-  if (!current) return;
-  verifyBundle(join(root, current), publications.find((entry) => entry.key === current));
-  return current;
-}
-
 function previousBundle(root) {
   try {
-    return verifyCurrent(root, readLedger(root));
+    const { current, publications } = readLedger(root);
+    if (!current) return;
+    verifyBundle(join(root, current), publications.find((entry) => entry.key === current));
+    return current;
   } catch {
     // A damaged ledger or bundle cannot support a fallback claim.
     return;
@@ -458,10 +450,11 @@ export async function collectWorkflowBundles({ home, env = process.env, readRefe
       verified++;
       if (verified <= 5 || record.key === ledger.current || referenced.has(record.key)) continue;
       const stage = join(root, `.collect-${randomUUID()}`);
-      lock.check();
-      renameSync(folder, stage);
+      // A stop before the move leaves a recoverable unrecorded folder, never a record for a missing key.
       ledger.publications.splice(i, 1);
       writeLedger(root, ledger, lock);
+      lock.check();
+      renameSync(folder, stage);
       removeStagedBundle(stage, inventory);
       removed.push(record.key);
     }
