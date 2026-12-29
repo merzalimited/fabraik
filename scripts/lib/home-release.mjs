@@ -73,7 +73,7 @@ export function parseLock(bytes) {
 }
 
 export function renderLock(record) {
-  const { version = 1, mode, canonical, tag, commit, id, assetId, digest } = record;
+  const { version, mode, canonical, tag, commit, id, assetId, digest } = record;
   return `${JSON.stringify({ version, mode, canonical, tag, commit, id, assetId, digest }, null, 2)}\n`;
 }
 
