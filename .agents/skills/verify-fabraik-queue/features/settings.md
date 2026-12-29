@@ -1,11 +1,11 @@
 # Settings
 
 Settings is an overlay that shows and changes the settings the owner may set from the panel. Its pinned scope bar holds
-"This machine", with the cap on agents running at once, and one pill for each project. A project's scope holds its seats
-by runtime, then Review routes, Owner gates and Add-ons. Seats save to `main` in one commit from a footer. A choice in
-Review routes or Owner gates saves to `main` where `main` takes it directly and otherwise opens a protected pull
-request. Add-ons always open one pull request. The project's open settings pull requests are drawn as lines in its
-scope. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-view) describes each part.
+"This machine", with the cap on agents running at once, and one pill for each project. A project's scope names the Home that
+manages its settings or shows its own seats by runtime, then Review routes, Owner gates and Add-ons. Seats save to `main`
+in one commit from a footer. A choice in Review routes or Owner gates saves to `main` where `main` takes it directly
+and otherwise opens a protected pull request. Add-ons always open one pull request. The project's scope lists its open settings
+pull requests. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-view) describes each part.
 
 ## Sub-features
 
@@ -64,11 +64,17 @@ repository in `$R` and nothing reaches GitHub. Build it before the window starts
    manifest's, so the save takes the adopter route, which Fabraik's own push gate refuses. If `saveToMain` refuses the
    stand-in, stop and report it.
 2. **Stand-in Home.** `$R/standin-home` is built as the stand-in project is, with the bare origin `$R/ssh/standin/home`
-   and the origin `git@github.com:standin/home`. Its `.agents/home-projects.json` lists one entry: `"name": "client"`,
+   and the origin `git@github.com:standin/home`. Keep the installed `client` for saves. Its entry in the Home's
+   `.agents/home-projects.json` has `"name": "client"`,
    `"path": "$R/standin-home/projects/client"`, `"repository": "standin/client"`, `"repositoryId": "R_standin_client"`,
    `"board": { "tracker": "github", "owner": "standin", "project": 1 }` and `"coordinated": true`. That path is a third
    clone, built like the stand-in project with the bare origin `$R/ssh/standin/client` and the origin
    `git@github.com:standin/client`.
+
+   Add a second entry with the same board and coordination flag, replacing `client` with `zero` in the name, path,
+   `repository` and `repositoryId`. Give `$R/ssh/standin/zero` a `main` branch with one empty commit and clone
+   `git@github.com:standin/zero` through the same `$R/fake-ssh` command into `$R/standin-home/projects/zero`. Leave the
+   checkout and `main` free of any Fabraik installation.
    Register the worktree, the stand-in project and the Home with `node scripts/fabraik.mjs herdr <tag> --repository
    <worktree root> --repository $R/standin-settings --repository $R/standin-home`. The panel reaches `client` through the
    Home, and the pair `--project=client --clone=$R/standin-home/projects/client` aims the Home's settings command at it.
@@ -91,10 +97,12 @@ repository in `$R` and nothing reaches GitHub. Build it before the window starts
    path written out. Set `XDG_CONFIG_HOME=$P/config` there too, so the cap writes no owner file. The board answers let
    the Floor and each stand-in's Board draw. Any `fake gh: unexpected call` problem line belongs to the fixture
    and is no failure of Settings. The frozen observations of the other pages do not apply to this window: start it for
-   this page and the Board's Project settings.
+   this page, the Board's Project settings and the `zero` check in [Decisions](decisions.md).
 4. **Bootstrap.** The panel install alone uses the real `gh`: run it with `env -u BOARD_TOOLKIT_GH` and `GH_CONFIG_DIR` set
    to the owner's gh folder, which `XDG_CONFIG_HOME=$P/config` hides, so `gh` verifies and loads the release with reads
-   only. Record it as bootstrap in the receipts. From the window's start every settings call meets the fake.
+   only. Record it as bootstrap in the receipts. Copy the `release` object from `$P/home/fabraik-queue/machine.json`
+   into the stand-in Home's local `.agents/factory-manifest.json`, keeping the rest of that manifest intact. From
+   the window's start every settings call meets the fake.
 5. **Isolation proof.** Before the first press, read `/proc/<pid>/environ` of the window's pid. It holds `XDG_CONFIG_HOME`
    and `BOARD_TOOLKIT_GH` naming the fake, and none of `GH_CONFIG_DIR`, `GH_TOKEN` and `GITHUB_TOKEN`. Each stand-in's
    `origin` names no host git can reach but through `$R/fake-ssh`. Any call in `$R/gh-calls.log` the drive did not
@@ -140,6 +148,11 @@ as [the visual reference](../../../../src/.agents/skills/resume/references/visua
   reads "Saved on this machine. Applies at once.", and `$P/config` holds the cap while the owner's own config is
   untouched. Check the Enrolled projects card names `client` with its path and "Open settings". Capture as
   `<slice>-settings-machine`.
+- In the same card, check that `zero` shows its clone path and "Manage seats and workflow settings in the Home at
+  $R/standin-home." with the full path. Press its "Open settings", then Refresh. Before and after Refresh, `zero`
+  stays selected and shows the same guidance without a repair or update warning, editor, Save button or pull request
+  controls. Check that `$R/gh-calls.log` has no pull request read for `standin/zero`. Capture as
+  `<slice>-settings-zero`. Select `client` and check that its seats and settings choices are editable.
 - Batch save: in the stand-in's scope change a seat on each runtime. Its scope pill reads "2 unsaved", each runtime
   "1 unsaved", and no other scope carries a pill. The footer names both seats with "Applies to next jobs;
   running jobs stay pinned." and the saved count on Save. Press it: "Saving to main", then "Saved to main as <7

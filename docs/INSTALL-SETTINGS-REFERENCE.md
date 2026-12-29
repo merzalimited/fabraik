@@ -217,6 +217,15 @@ A Home runs `state`, `main`, `pull`, `undo`, `status` and `approve-settings` for
 acts on the clone. Give both options, each with a value: half a pair exits 2 with the usage on stderr. A name the Home does
 not enroll, a clone that is not that project's clone, or a clone whose `origin` git sends to another repository than the listed one by a URL rewrite, exits 1 with the reason on stderr, before any fetch or write.
 
+For an enrolled clone, `state` checks `.agents/factory-settings.json` and `.agents/factory-manifest.json` at the same
+fetched `main` commit. If both are absent, it prints `readAt`, `cap` and `"project": { "homeGoverned": true }`.
+Queue Settings points to the Home listed for that clone. Manage seats and workflow settings in the Home's own scope.
+A project with its own installation keeps its own saves and pull requests.
+
+A standalone repository and the Home itself need both files. A single missing file or a malformed file fails the read
+for any repository. The command exits 1, prints only the cap on standard output and reports the error on standard
+error. Settings checks the manifest without requiring a release tag.
+
 No code of the project runs, since its clone's `core.hooksPath` can name a folder the project commits:
 
 - Every git command of the run has hooks off, the fetch of `main` included.

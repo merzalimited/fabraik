@@ -99,6 +99,12 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   reads `Green` and Red is no longer pressed. Capture with
   `node scripts/run-log.mjs <slice>-decisions-toggle -- herdr-app shot $R/decisions/toggle.png`. Do not press Send
   answers.
+- In the separate [Settings fixture](settings.md), use the fake `gh` and run
+  `FABRAIK_QUEUE_NOTIFICATIONS=omit node scripts/owner-queue.mjs --project=zero --clone="$R/standin-home/projects/zero"` in `$R/standin-home`.
+  Check that the collector reports the Home manifest's `release.tag` as `release` and that it matches the panel's
+  installed tag. Open Decisions and press Refresh. Once the read finishes, open the project list and check that
+  it includes `zero` and no release warning names it.
+  Capture as `<slice>-decisions-zero`.
 - Deferral approval (`decisions.deferral`), on a stand-in scene of its own that starts no agent and reaches no GitHub:
   - Make a stand-in repository `$R/standin` with a linked worktree on `job/901`, and install the panel for it. Its
     `scripts/owner-queue.mjs` prints a fixed read as in [board.md](board.md), logs the arguments of every write, fails
