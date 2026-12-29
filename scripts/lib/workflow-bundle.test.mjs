@@ -1,13 +1,15 @@
 // One Home and one canonical repository. Redirect the inspected fetch locally and serve GitHub in process.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import {
+import fs, {
   chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
-  renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+  renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { devNull, tmpdir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
+import { externalLockProbe } from '../../src/scripts/lib/coordinator-fixtures.mjs';
 import { ASSET_ID, CANONICAL, COMMIT, HOME_POLICY_TEXT, ID, LOCK, TAG, hash, makeWritable, release, serve } from './home-release-fixtures.mjs';
 
 const REMOTE = 'https://github.com/merzalimited/fabraik.git';
@@ -452,4 +454,125 @@ test('768 ANTI-REGRESSION: broken entrypoints preserve the verified bundle', asy
   unpublished();
   checkSmoke(1, false);
   assert.deepEqual(readFileSync(ledger), published);
+});
+
+// new behaviour
+test('768 ANTI-REGRESSION: collection keeps every reference and five verified publications', async (t) => {
+  const { root, home, env, source, reviewed, commit } = fixture(t);
+  const { run } = transport(source, env);
+  const { materializeWorkflowBundle, collectWorkflowBundles } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const publish = async (number) => {
+    put(home.folder, { 'GLOSSARY.md': `# Glossary ${number}\n` });
+    home.git(['add', 'GLOSSARY.md']);
+    home.commit();
+    reviewed();
+    return materializeWorkflowBundle({ home: home.folder, env, spawnSync: run });
+  };
+
+  // All keys share a canonical commit. Reopen an older current key outside the newest five.
+  /** @type {string[]} */
+  const folders = [];
+  for (let i = 0; i < 12; i++) folders.push((await publish(i)).folder);
+  const keys = folders.map((folder) => basename(folder));
+  const store = dirname(folders[0]);
+  const ledger = join(store, 'verified.json');
+  const records = folders.map((folder, i) => ({ key: keys[i], sha256: hash(readFileSync(join(folder, 'bundle.json'))) }));
+  assert.equal((await publish(5)).built, false);
+  const before = readFileSync(ledger);
+  assert.deepEqual(JSON.parse(before.toString()), { current: keys[5], publications: records });
+  utimesSync(folders[6], 2000000000, 2000000000);
+  utimesSync(folders[7], 1000000000, 1000000000);
+  assert.equal(typeof collectWorkflowBundles, 'function', 'missing collectWorkflowBundles export');
+
+  const references = { live: [keys[0]], parked: [keys[1]], resumable: [keys[2]], unresolved: [keys[3]], rollback: [keys[4]] };
+  const collect = (readReferences) => collectWorkflowBundles({ home: home.folder, env, readReferences });
+  const { live, parked, resumable, unresolved } = references;
+  const initial = readdirSync(store).sort();
+  for (const invalid of [{ live, parked, resumable, unresolved }, { ...references, live: [commit] }]) {
+    await assert.rejects(collect(() => invalid), /inventory|reference|rollback|key|commit/i);
+    assert.deepEqual(readFileSync(ledger), before);
+    assert.deepEqual(readdirSync(store).sort(), initial);
+    checkSealed(folders[6]);
+  }
+
+  const lock = join(store, 'bundle.lock');
+  const result = await collect(() => {
+    assert.equal(externalLockProbe(lock), 'busy');
+    return references;
+  });
+  const kept = [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11];
+  assert.deepEqual(result.removed, [keys[6]]);
+  assert.deepEqual(result.retained.toSorted(), kept.map((i) => keys[i]).sort());
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(readdirSync(store).sort(), initial.filter((name) => name !== keys[6]));
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), { current: keys[5], publications: kept.map((i) => records[i]) });
+  for (const i of kept) {
+    checkSealed(folders[i]);
+    assert.equal(hash(readFileSync(join(folders[i], 'bundle.json'))), records[i].sha256);
+  }
+
+  // Drop one pin and interrupt the first destructive step. The original name must already be free.
+  let interrupted = '';
+  const removal = t.mock.method(fs, 'unlinkSync', (path) => {
+    interrupted = String(path);
+    assert.equal(externalLockProbe(lock), 'busy');
+    assert.equal(lstatSync(folders[0], { throwIfNoEntry: false }), undefined);
+    assert.ok(!readFileSync(ledger, 'utf8').includes(keys[0]));
+    throw new Error('interrupted unlink');
+  });
+  syncBuiltinESMExports();
+  try {
+    const report = await collect(() => ({ ...references, live: [] })).then(
+      ({ problems }) => problems.join('\n'), (error) => error.message);
+    assert.match(report, /interrupted unlink/);
+  } finally {
+    removal.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(interrupted);
+  const stage = relative(store, interrupted).split(sep)[0];
+  assert.ok(!keys.includes(stage) && stage !== '..');
+  assert.ok(lstatSync(interrupted).isFile());
+  const restored = await publish(0);
+  assert.equal(restored.folder, folders[0]);
+  assert.equal(restored.built, true);
+  assert.equal(hash(readFileSync(join(restored.folder, 'bundle.json'))), records[0].sha256);
+
+  // The newest damaged publication cannot displace a good one. Valid JSON alone cannot replace a ledger digest.
+  replaceBoard(folders[11], 'damaged\n');
+  const metadata = join(folders[1], 'bundle.json');
+  const altered = readFileSync(metadata, 'utf8') + '\n';
+  chmodSync(metadata, 0o644);
+  writeFileSync(metadata, altered);
+  chmodSync(metadata, 0o444);
+  const foreign = join(root, 'foreign.mjs');
+  const board = join(folders[2], BOARD);
+  if (process.platform === 'win32') {
+    linkSync(board, foreign);
+  } else {
+    chmodSync(dirname(board), 0o755);
+    renameSync(board, foreign);
+    symlinkSync(foreign, board);
+    chmodSync(dirname(board), 0o555);
+  }
+  const writable = join(folders[3], BOARD);
+  chmodSync(writable, 0o644);
+  const unknown = `${commit.slice(0, 12)}-${'f'.repeat(64)}`;
+  put(join(store, unknown), { note: 'unrecorded' });
+  const final = await collect(() => ({ live: [], parked: [], resumable: [], unresolved: [], rollback: [] }));
+  assert.deepEqual(final.removed.toSorted(), [keys[4], keys[5]].sort());
+  for (const name of [keys[1], keys[2], keys[3], keys[11], unknown, stage]) {
+    assert.ok(final.problems.some((message) => message.includes(name) && message.trim() !== name), name);
+  }
+  for (const i of [4, 5]) assert.equal(lstatSync(folders[i], { throwIfNoEntry: false }), undefined);
+  for (const i of [0, 7, 8, 9, 10]) checkSealed(folders[i]);
+  assert.equal(readFileSync(metadata, 'utf8'), altered);
+  if (process.platform === 'win32') assert.equal(lstatSync(foreign).nlink, 2);
+  else assert.ok(lstatSync(board).isSymbolicLink());
+  assert.equal(lstatSync(foreign).mode & 0o222, 0);
+  assert.equal(readFileSync(foreign, 'utf8'), selected[BOARD]);
+  assert.ok(lstatSync(writable).mode & 0o200);
+  assert.equal(readFileSync(join(folders[11], BOARD), 'utf8'), 'damaged\n');
+  assert.equal(readFileSync(join(store, unknown, 'note'), 'utf8'), 'unrecorded');
+  assert.ok(lstatSync(interrupted).isFile());
 });
