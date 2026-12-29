@@ -1,11 +1,11 @@
 // A bundle combines one verified workflow with selected objects from the Home's reviewed main.
 // Neither checkout supplies code to the materializer.
 import { spawnSync as spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
-import { leadStateFolder, lockLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
+import { leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
 import { longRealpath, MANIFEST_PATH, parseManifest, regionText, renderedSeats, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { ghExec } from '../../src/scripts/lib/gh-exec.mjs';
 import { projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
@@ -29,6 +29,9 @@ const HOME_FILES = [
   'docs/ISSUE-TRACKER.md', 'docs/HOME-COORDINATOR.md',
 ];
 const METADATA = 'bundle.json';
+const LEDGER = 'verified.json';
+const BUNDLE_KEY = /^[0-9a-f]{12}-[0-9a-f]{64}$/;
+const bundleKey = (commit, configHash) => `${commit.slice(0, 12)}-${configHash}`;
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const blobId = (bytes, length) => createHash(length === 40 ? 'sha1' : 'sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 const sealedMode = (mode) => mode === '100755' ? 0o555 : 0o444;
@@ -206,7 +209,6 @@ function composeBundle({ inputs, files, configHash }, { commit, manifest, files:
 }
 
 function writeBundle(folder, payload) {
-  mkdirSync(folder, { mode: 0o700 });
   const folders = new Set([folder]);
   for (const [path, { data, mode }] of payload) {
     const file = join(folder, path);
@@ -215,7 +217,151 @@ function writeBundle(folder, payload) {
     writeFileSync(file, data, { flag: 'wx' });
     chmodSync(file, mode);
   }
-  for (const directory of [...folders].sort().reverse()) chmodSync(directory, 0o555);
+  if (process.platform !== 'win32') {
+    for (const directory of [...folders].sort().reverse()) chmodSync(directory, 0o555);
+  }
+  return folders;
+}
+
+function sealedFile(file, mode) {
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error(`expected a regular bundle file with one link at ${file}`);
+  if (process.platform === 'win32' ? stat.mode & 0o222 : (stat.mode & 0o7777) !== mode) {
+    throw new Error(`bundle file mode differs at ${file}`);
+  }
+  return readFileSync(file);
+}
+
+function sealedDirectory(directory) {
+  const stat = lstatSync(directory);
+  if (!stat.isDirectory() || (process.platform !== 'win32' && (stat.mode & 0o7777) !== 0o555)) {
+    throw new Error(`expected a sealed bundle directory at ${directory}`);
+  }
+}
+
+// The metadata digest comes from the independent composition or a private publication record.
+// Walk actual names without following links, including empty folders absent from the inventory.
+function verifyBundle(folder, { key, sha256 }) {
+  sealedDirectory(folder);
+  const bytes = sealedFile(join(folder, METADATA), 0o444);
+  if (hash(bytes) !== sha256) throw new Error(`bundle metadata differs at ${folder}`);
+  const { commit, configHash, files } = JSON.parse(policyText(bytes, METADATA));
+  if (bundleKey(commit, configHash) !== key) throw new Error(`bundle identity differs at ${folder}`);
+  const pending = new Map();
+  const directories = new Set();
+  for (const file of files) {
+    pending.set(file.path, file);
+    const parts = file.path.split('/');
+    for (let i = 1; i < parts.length; i++) directories.add(parts.slice(0, i).join('/'));
+  }
+  function walk(directory, prefix) {
+    for (const name of readdirSync(directory, { encoding: 'buffer' })) {
+      const path = prefix + policyText(name, 'bundle filename');
+      if (path === METADATA) continue;
+      const full = join(folder, path);
+      if (directories.delete(path)) {
+        sealedDirectory(full);
+        walk(full, path + '/');
+      } else {
+        const file = pending.get(path);
+        if (!file) throw new Error(`unexpected bundle entry ${path}`);
+        if (hash(sealedFile(full, file.mode)) !== file.sha256) throw new Error(`bundle hash differs for ${path}`);
+        pending.delete(path);
+      }
+    }
+  }
+  walk(folder, '');
+  if (pending.size) throw new Error(`missing bundle file ${pending.keys().next().value}`);
+}
+
+function readLedger(root) {
+  const path = join(root, LEDGER);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) {
+    if (readdirSync(root).some((name) => BUNDLE_KEY.test(name))) throw new Error('missing workflow bundle ledger');
+    return { current: null, publications: [] };
+  }
+  if (!stat.isFile()) throw new Error('expected a regular workflow bundle ledger');
+  const fd = openLeadFile(path);
+  try {
+    const ledger = JSON.parse(policyText(readFileSync(fd), LEDGER));
+    const keys = new Set();
+    if (!Array.isArray(ledger?.publications) || Object.keys(ledger).length !== 2) throw new Error('invalid workflow bundle ledger');
+    for (const entry of ledger.publications) {
+      if (typeof entry?.key !== 'string' || !BUNDLE_KEY.test(entry.key) || keys.has(entry.key) ||
+          typeof entry.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(entry.sha256) || Object.keys(entry).length !== 2) {
+        throw new Error('invalid workflow bundle publication');
+      }
+      keys.add(entry.key);
+    }
+    if (!keys.has(ledger.current)) throw new Error('missing current workflow bundle publication');
+    return ledger;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function stageBundle(root, payload, publication, spawnSync) {
+  const stage = mkdtempSync(join(root, '.stage-'));
+  const folders = writeBundle(stage, payload);
+  verifyBundle(stage, publication);
+  const result = spawnSync(process.execPath, ['scripts/coordinator.mjs'], {
+    cwd: stage, env: {}, timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 65536,
+  });
+  verifyBundle(stage, publication);
+  if (result.error || result.status !== 2 || result.stdout.length ||
+      !/^usage: node scripts\/coordinator\.mjs open --login [^\r\n]+\r?\n$/.test(result.stderr.toString())) {
+    // Only discard a failed stage whose complete contents still match what we wrote.
+    if (process.platform === 'win32') {
+      for (const path of payload.keys()) chmodSync(join(stage, path), 0o644);
+    } else {
+      for (const directory of folders) chmodSync(directory, 0o700);
+    }
+    rmSync(stage, { recursive: true });
+    throw new Error(`coordinator.mjs smoke failed (${result.error?.message ?? result.signal ?? `unexpected usage response, exit ${result.status}`})`);
+  }
+  return stage;
+}
+
+function activate(root, payload, key, spawnSync, lock) {
+  const folder = join(root, key);
+  const publication = { key, sha256: hash(payload.get(METADATA).data) };
+  const existing = lstatSync(folder, { throwIfNoEntry: false });
+  const stage = existing ? null : stageBundle(root, payload, publication, spawnSync);
+  lock.check();
+  const { current, publications } = readLedger(root);
+  const recorded = publications.find((entry) => entry.key === key);
+  if (current !== key) verifyCurrent(root, { current, publications });
+  if (stage) {
+    if (recorded || lstatSync(folder, { throwIfNoEntry: false })) throw new Error(`workflow bundle publication collision at ${folder}`);
+    renameSync(stage, folder);
+    publications.push(publication);
+  } else {
+    if (recorded?.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
+    verifyBundle(folder, publication);
+  }
+  if (key !== current) {
+    const temporary = join(root, `.${LEDGER}.${randomUUID()}`);
+    writeFileSync(temporary, `${JSON.stringify({ current: key, publications }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    lock.check();
+    renameSync(temporary, join(root, LEDGER));
+  }
+  return { folder, built: !existing };
+}
+
+function verifyCurrent(root, { current, publications }) {
+  if (!current) return;
+  verifyBundle(join(root, current), publications.find((entry) => entry.key === current));
+  return current;
+}
+
+function previousBundle(root) {
+  try {
+    return verifyCurrent(root, readLedger(root));
+  } catch {
+    // A damaged ledger or bundle cannot support a fallback claim.
+    return;
+  }
 }
 
 export async function materializeWorkflowBundle({ home, env = process.env, exec = ghExec, spawnSync = spawn }) {
@@ -231,17 +377,12 @@ export async function materializeWorkflowBundle({ home, env = process.env, exec 
     const payload = composeBundle(config, workflow);
     const { commit } = workflow;
     const { configHash } = config;
-    const folder = join(root, `${commit.slice(0, 12)}-${configHash}`);
+    return { ...activate(root, payload, bundleKey(commit, configHash), spawnSync, lock), commit, configHash };
+  } catch (cause) {
     lock.check();
-    const existing = lstatSync(folder, { throwIfNoEntry: false });
-    if (!existing) writeBundle(folder, payload);
-    else {
-      const metadata = join(folder, METADATA);
-      if (!existing.isDirectory() || !lstatSync(metadata).isFile() || !readFileSync(metadata).equals(payload.get(METADATA).data)) {
-        throw new Error(`the existing workflow bundle differs at ${folder}`);
-      }
-    }
-    return { folder, built: !existing, commit, configHash };
+    const previous = previousBundle(root);
+    if (!previous) throw cause;
+    throw new Error(`${/** @type {Error} */ (cause).message}. Previous verified bundle ${previous} remains available.`, { cause });
   } finally {
     lock.release();
   }
