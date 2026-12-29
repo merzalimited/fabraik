@@ -9,6 +9,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { devNull, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { externalLockProbe } from '../../src/scripts/lib/coordinator-fixtures.mjs';
 import { ASSET_ID, CANONICAL, COMMIT, HOME_POLICY_TEXT, ID, LOCK, TAG, hash, makeWritable, release, serve } from './home-release-fixtures.mjs';
 
@@ -565,6 +566,73 @@ test('769 ANTI-REGRESSION: rebuild an absent recorded bundle', async (t) => {
   assert.deepEqual(checkBundle(restored, commit, oracle), bytes);
   checkSealed(restored.folder);
   assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), recorded);
+});
+
+function launcher({ root, home, env }) {
+  // The real launcher starts its own Git processes. Redirect only the canonical URL and allow only local transport.
+  writeFileSync(join(root, 'git'), `#!/bin/sh
+PATH="\${PATH#*:}"
+export GIT_ALLOW_PROTOCOL=file
+exec git -c "url.\${0%/*}/canonical.insteadOf=${REMOTE}" "$@"
+`, { mode: 0o755 });
+  const machine = {
+    PATH: `${root}:${process.env.PATH}`, HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_STATE_HOME: env.XDG_STATE_HOME,
+  };
+  const executable = fileURLToPath(new URL('../../fabraik-run.mjs', import.meta.url));
+  return (...args) => {
+    const result = spawnSync(process.execPath, [executable, ...args], {
+      cwd: home.folder, env: machine, encoding: 'utf8', input: 'from stdin\n',
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+}
+
+// new behaviour
+test('769 ANTI-REGRESSION: dispatch only verified workflow commands', {
+  skip: process.platform === 'win32' && 'the fixture uses a POSIX Git stand-in and signal termination',
+}, (t) => {
+  const fx = fixture(t);
+  const { home, reviewed, env } = fx;
+  const decoy = "console.log('Home decoy');\n";
+  const unlisted = 'scripts/unlisted.mjs';
+  put(home.folder, { [ENTRY]: decoy, [unlisted]: decoy });
+  home.git(['add', ENTRY, unlisted]);
+  home.commit();
+  reviewed();
+  const commit = commitCommand(fx, `import { readFileSync } from 'node:fs';
+import { usage } from './lib/usage.mjs';
+const args = process.argv.slice(2);
+if (!args.length) {
+  console.error(usage);
+  process.exitCode = 2;
+} else if (args[0] === 'terminate') {
+  process.kill(process.pid, 'SIGTERM');
+} else {
+  console.log(JSON.stringify({ file: process.argv[1], cwd: process.cwd(), args, input: readFileSync(0, 'utf8') }));
+  console.error('verified stderr');
+  process.exitCode = 17;
+}
+`);
+  const run = launcher(fx);
+  const args = ['two words', '', '--flag', '$HOME', '*', 'a;b'];
+  const child = run('run', ENTRY, ...args);
+  assert.equal(child.status, 17, child.stderr);
+  assert.equal(child.stderr, 'verified stderr\n');
+  const key = `${commit.slice(0, 12)}-${expected(fx, 'sonnet').configHash}`;
+  const file = join(env.XDG_STATE_HOME, 'fabraik-lead', 'bundles', hash(home.folder), key, ENTRY);
+  assert.deepEqual(JSON.parse(child.stdout), { file, cwd: home.folder, args, input: 'from stdin\n' });
+
+  const terminated = run('run', ENTRY, 'terminate');
+  assert.equal(terminated.signal, 'SIGTERM', terminated.stderr);
+  assert.equal(terminated.status, null);
+  for (const path of [undefined, '--help', 'scripts/../scripts/coordinator.mjs', join(home.folder, ENTRY), unlisted, 'scripts/lib/usage.mjs', BOARD]) {
+    const refused = path === undefined ? run('run') : run('run', path, 'refused');
+    assert.ok(refused.status && refused.status !== 17, `${path}: ${refused.stderr}`);
+    assert.equal(refused.stdout, '', path ?? 'missing command');
+    assert.match(refused.stderr, /usage|command|script|manifest/i, path ?? 'missing command');
+    assert.doesNotMatch(refused.stderr, /MODULE_NOT_FOUND|verified stderr|usage: node scripts\/coordinator\.mjs/, path ?? 'missing command');
+  }
 });
 
 // new behaviour

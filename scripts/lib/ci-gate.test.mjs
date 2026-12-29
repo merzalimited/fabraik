@@ -2356,7 +2356,7 @@ test('the installed factory matrix covers all platforms and sample shapes', () =
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   assert.equal(pkg.scripts.test, 'npm run test:scripts');
-  assert.equal(pkg.scripts['tree:lint'], 'eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
+  assert.equal(pkg.scripts['tree:lint'], 'eslint fabraik-run.mjs scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs');
   assert.equal(pkg.scripts['tree:test:scripts'], 'node --test --test-concurrency=2 "scripts/lib/*.test.mjs"');
   assert.equal(pkg.scripts['tree:test:installed'], 'node --test --test-concurrency=2 "scripts/integration/*.test.mjs"');
   for (const name of ['lint', 'lint:site', 'lint:docs', 'test:scripts', 'test:installed', 'docs:build', 'docs:preview']) {
