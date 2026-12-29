@@ -2225,6 +2225,48 @@ const settingsCall = (args, cwd) => JSON.stringify({ args, cwd });
 const OLDER_RELEASE = 'its Fabraik release has no settings reader; update it to read its settings here';
 const NO_DOCUMENT = 'its settings reader printed no settings document';
 
+// new behaviour: #736. The roster supplies the Home's path. A project cannot name its own governor.
+test('ANTI-REGRESSION: settings-read accepts Home governance only through the roster', (t) => {
+  const { base, homeRepository, clone, other } = homeRoute(t);
+  const record = join(base, 'settings.jsonl');
+  const owned = join(homeRepository, 'projects', 'owned');
+  const conflict = join(homeRepository, 'projects', 'conflict');
+  for (const folder of [owned, conflict]) mkdirSync(folder);
+  const projects = [{ name: 'widgets', path: clone }, { name: 'owned', path: owned }, { name: 'conflict', path: conflict }];
+  writeFileSync(join(homeRepository, 'scripts', 'owner-queue.mjs'), recordingReader(join(base, 'owner-calls.jsonl'),
+    { projects: { format: 1, projects } }));
+  const installed = JSON.parse(stubState({ cap: 7 }));
+  const marker = { readAt: installed.readAt, cap: 7, project: { homeGoverned: true } };
+  installSettingsReader(homeRepository, record, [
+    { command: 'state', arg: '--project=widgets', stdout: JSON.stringify(marker) },
+    { command: 'state', arg: '--project=owned', stdout: stubState({ cap: 7, seats: stubSeats(45) }) },
+    { command: 'state', arg: '--project=conflict', stdout: JSON.stringify({ ...installed, project: { ...installed.project, homeGoverned: true } }) },
+    { command: 'state', stdout: JSON.stringify(installed) },
+  ]);
+  installSettingsReader(other, record, [{ command: 'state', stdout: JSON.stringify(marker) }]);
+  const broken = join(base, 'broken');
+  const cause = 'settings: the settings on fetched main cannot be read; repair .agents/factory-settings.json there through a pull request';
+  installSettingsReader(broken, record, [{ command: 'state', status: 1, stdout: '{"cap":7}', stderr: cause }]);
+  const { home } = releasedHome(t, [homeRepository, other, broken]);
+  const read = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const document = JSON.parse(read.stdout);
+  assert.deepEqual(document.cap, { value: 7 });
+  const byRepository = (path) => document.projects.find(({ repository }) => repository === path);
+  assert.deepEqual(byRepository(clone), {
+    repository: clone, folder: 'widgets', clone, governingHome: homeRepository, seats: [], runtimes: [],
+  });
+  assert.ok(settingsCalls(record).includes(settingsCall(['state', '--project=widgets', `--clone=${clone}`], homeRepository)));
+  assert.deepEqual(byRepository(homeRepository).seats, stubSeats(60));
+  assert.deepEqual(byRepository(owned).seats, stubSeats(45));
+  assert.equal(byRepository(owned).governingHome, undefined);
+  for (const repository of [other, conflict]) {
+    assert.equal(byRepository(repository).problem, NO_DOCUMENT, repository);
+    assert.equal(byRepository(repository).governingHome, undefined);
+  }
+  assert.equal(byRepository(broken).problem, cause);
+});
+
 test("queue settings-read gathers each listed project's settings and names an older or failing reader as a problem", (t) => {
   const route = homeRoute(t);
   const base = route.base;

@@ -238,8 +238,11 @@ project", "No Coordinator tab in this project's space" or "Coordinator not runni
 machine, never another project's. Where the read holds no board for the project, it says "No board read for this
 project".
 
-Settings shows and changes the settings the project's own files hold, in five sections. This machine holds the cap on
-agents running at once, which saves at once and applies on this machine only. A project's scope holds the other four.
+In Settings, "This machine" holds the cap on agents running at once. It saves at once and applies on this machine only.
+If a Home manages a project's seats and workflow settings, the Enrolled projects row and the project's own scope
+both point you to that Home. Choose the Home's scope to make changes. The project has no local editor or Save button.
+
+A project with its own installation has four sections, even when a Home enrolls it.
 Seats lists the project's seats by runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat
 edits its draft, and one Save commits every staged seat of the project to `main` in one commit. A Claude seat
 names its model without a version, since Claude Code picks the version when a job starts. A seat's change applies
@@ -266,10 +269,12 @@ install" on it. [The settings reference](INSTALL-SETTINGS-REFERENCE.md#changes-p
 directly and which need a pull request. A project whose Fabraik release cannot open settings pull requests shows
 "Update the Home first" or "Update it first" in place of these three sections.
 
-Settings reads each project's `main` and its settings pull requests as a project's scope first shows, on Refresh and
-after a pull request opens, never on a timer, and keeps your unsaved drafts through a read, dropping any change `main`
-already holds. It runs one read at a time, and one write: Refresh takes no press while a read or a save runs, and Save
-none while a read runs. A project whose settings cannot be read, or whose Fabraik release has no settings reader, shows
+Settings reads each project's `main` when it opens and on Refresh. For projects that offer settings pull requests, it
+reads them when you first open the scope, on Refresh and after a pull request opens. It never reads on a timer.
+A read keeps your unsaved drafts and drops any change `main` already holds. Settings runs one read and one write at
+a time. Refresh is off during a read or save, and Save is off during a read.
+
+A project whose settings cannot be read, or whose Fabraik release has no settings reader, shows
 a "Problem:" line while the others are drawn, as does a Home whose project list cannot be read. A failed save shows
 "Save failed:" and its cause with Retry, and keeps your drafts; a failed pull request shows "Pull request failed:" and
 keeps your choices. A save or pull request that ended with no result reads "not confirmed". After a pull request or an
@@ -292,13 +297,17 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   A project that a registered Home enrolls is read through that Home's `owner-queue.mjs`, never a script in its clone: the
   Home's project list names the clone, and the Home reads its board and merge reports. A clone that is also registered on
   its own is read once, through its Home.
-- **Settings.** Each repository's `scripts/settings.mjs` reads and saves its settings: `state` reads `main`, also just
-  before a seat save so its "Undo" knows what the save replaced, `main` saves, `pull` and `undo` open a pull
-  request, and `status` reads the open settings pull requests and each one's state.
-  A project that a registered Home enrolls runs the Home's `scripts/settings.mjs` with `--project` and `--clone` for all
-  of these, never a script in its clone, and a save reaches `main` through the same writer the settings command uses. From
-  an enrolled clone no git hook runs and its classifier is never run, except that a save to its `main` runs the project's
-  own pre-push hook and push gate on its one push, as [the settings
+- **Workflow release.** The collector checks the [release record](INSTALL-RELEASE-REFERENCE.md#the-installed-release-record)
+  in the checkout's `.agents/factory-manifest.json`. Only an enrolled clone with no local manifest uses its Home's
+  manifest. A malformed manifest stops collection for that project. Decisions warns if the governing manifest is
+  missing, its release record is missing or invalid, or the release is newer than the panel's.
+- **Settings.** The `state` command of `scripts/settings.mjs` reads fetched `main`, including just before a seat save
+  so "Undo" knows what the save replaced. For a project with its own installation, `main` saves, `pull` and `undo`
+  open a pull request, and `status` reads the open settings pull requests and each one's state.
+  For an enrolled project the panel runs the Home's `scripts/settings.mjs` with `--project` and `--clone`. If fetched
+  `main` has neither the settings file nor the manifest, the panel shows the Home's path and skips the project's
+  settings pull requests. The Home skips the clone's classifier and git hooks except for the project's own pre-push
+  hook and push gate on the one push of a save to `main`, as [the settings
   reference](INSTALL-SETTINGS-REFERENCE.md#run-it-for-an-enrolled-project) says. The machine cap is written through the
   script that serves the first registered repository: its own, or its Home's where a Home enrolls it.
 - **Worker machines.** The lead file names the workers. Each job's questions are read from its own computer, by the

@@ -1004,8 +1004,8 @@ slide. Opacity: 60 percent on a dragged card while a column would take it, as on
 
 Settings is one scrolling column of the settings the owner may change from the panel, under a pinned scope bar and above
 a fixed seats footer, which is drawn only while it has something to say. Its scopes are "This machine", which holds the
-cap on agents running at once, and each project the read lists, which holds that project's seats, its Review routes, its
-Owner gates and its Add-ons. Nothing in it is drawn for a value that was not read.
+cap on agents running at once, and each project the read lists. An editable project holds its seats, Review routes,
+Owner gates and Add-ons. Nothing in it is drawn for a value that was not read.
 
 #### Theme roles
 
@@ -1078,8 +1078,8 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   scope opens on it when Settings is opened for that project. A scope whose project a successful read no longer lists
   stays the chosen scope: no other pill is current, no footer is drawn, and the column holds only the problem note
   "Problem: <folder> is no longer among this machine's projects, so its settings are not shown. Choose another scope
-  above.". Pressing "This machine" opens it as usual, and the project shows again when a later read lists it. A
-  project's scope draws under the intro, before its first heading, the notes of its settings
+  above.". Pressing "This machine" opens it as usual, and the project shows again when a later read lists it. An
+  editable project's scope draws under the intro, before its first heading, the notes of its settings
   pull requests:
   - a problem note, "Problem: settings pull requests could not be read: <cause>. Refresh to try again.", while the
     latest read of them failed, the pull lines already drawn kept;
@@ -1093,7 +1093,11 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   be read. The Enrolled projects card follows, read-only: each project's name, its path in `muted` at 12, an enrolled
   clone's clone path, else the repository's own, "Runs <Runtime> only." where it has one runtime, and an outlined
   "Open settings" at the right that switches the scope to that project.
-- A project's scope opens on "Seats" with its note, "Saves to main in one commit.". Under it a runtime control of
+- For a project governed by its Home, keep the scope pill, clone path and "Open settings". Under the path, show
+  "Manage seats and workflow settings in the Home at <path>." with the Home's path, left aligned in `muted` at 12.
+  The selected scope shows only that line as its left-aligned `muted` intro at 12.5. It has no draft count, pull
+  request lines, editor or footer.
+- An editable project's scope opens on "Seats" with its note, "Saves to main in one commit.". Under it a runtime control of
   the project's runtimes, "Claude Code" and "Codex", is the pill's segmented pattern; each segment carries "<n>
   unsaved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At
   the right, the outlined toggle "Changed only (<n>)" filters the list to the seats that differ from their release

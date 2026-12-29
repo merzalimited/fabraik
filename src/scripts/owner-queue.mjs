@@ -336,7 +336,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
     // An enrolled project is read from its clone, and read and written on the GitHub board its Home lists.
     const { project, clone, ...fields } = /** @type {{ project?: string, clone?: string }} */ (request);
     // `prepare-approval` reads the Home holding this script, so it runs from the enrolled clone too.
-    const home = project !== undefined && verb === 'prepare-approval' ? scriptHome() : undefined;
+    const home = project === undefined ? undefined : verb === 'prepare-approval' ? scriptHome() : workingHome();
     const enrolled = project === undefined ? null : enrolledProject({ project, clone: /** @type {string} */ (clone), home });
     // The configured tracker is read unless the request names an enrolled project, so a retired one is refused.
     if (enrolled === null) configuredTracker();
@@ -378,7 +378,7 @@ export function main(args = process.argv.slice(2), output = console, relay = und
       fileTime: (path) => statSync(path).mtime.toISOString(),
       hostname: hostname(),
       notifications: !reading || setting === undefined,
-      ...(!reading ? { login: readGitHubLogin() } : { start: ghStart }),
+      ...(!reading ? { login: readGitHubLogin() } : { start: ghStart, home }),
       ...(enrolled !== null && { board: enrolled.readBoard(ghExec), repositoryName: enrolled.repository, project }),
     };
     if (verb === 'relay') {

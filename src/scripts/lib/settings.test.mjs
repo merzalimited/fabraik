@@ -412,8 +412,55 @@ function checkoutWith(waitForOwner, /** @type {{ settings?: object, hookMarkers?
   git(root, 'remote', 'add', 'origin', origin);
   git(root, 'push', '-q', 'origin', 'HEAD:main');
   if (hookMarkers !== undefined) git(root, 'config', 'core.hooksPath', 'hooks');
-  return { root, oid: git(root, 'rev-parse', 'HEAD'), env };
+  return { root, oid: git(root, 'rev-parse', 'HEAD'), env, git };
 }
+
+// new behaviour: #736. Keep the checkout's copies while the bare origin loses them, so only fetched main can answer.
+test('ANTI-REGRESSION: settings state distinguishes enrolled absence from broken installations', async () => {
+  const { root, git } = checkoutWith('on-screen');
+  const env = { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() };
+  mkdirSync(join(env.XDG_CONFIG_HOME, 'fabraik'));
+  writeFileSync(join(env.XDG_CONFIG_HOME, 'fabraik', 'lead.json'), ORIGINAL);
+  const settings = '.agents/factory-settings.json';
+  const manifest = '.agents/factory-manifest.json';
+  const publish = (message) => {
+    git(root, 'commit', '-q', '-m', message);
+    git(root, 'push', '-q', 'origin', 'HEAD:main');
+  };
+  const state = async (...args) => {
+    const printed = [];
+    const errors = [];
+    const code = await main(['state', ...args], {
+      root, env, enrolled: () => ({ root }), print: (line) => printed.push(line), printError: (line) => errors.push(line),
+    });
+    assert.equal(printed.length, 1, errors.join('\n'));
+    return { code, errors, document: JSON.parse(printed[0]) };
+  };
+  const pair = ['--project=widgets', `--clone=${root}`];
+  const refusal = {
+    code: 1, document: { cap: 3 },
+    errors: ['settings: the settings on fetched main cannot be read; repair .agents/factory-settings.json there through a pull request'],
+  };
+
+  git(root, 'rm', '-q', '--cached', settings, manifest);
+  publish('no installation');
+  const governed = await state(...pair);
+  assert.equal(governed.code, 0, governed.errors.join('\n'));
+  assert.deepEqual(governed.errors, []);
+  assert.ok(Number.isFinite(Date.parse(governed.document.readAt)));
+  assert.equal(governed.document.cap, 3);
+  assert.deepEqual(governed.document.project, { homeGoverned: true });
+  assert.deepEqual(await state(), refusal, 'a standalone project needs an installation');
+
+  git(root, 'add', manifest);
+  publish('manifest without settings');
+  assert.deepEqual(await state(...pair), refusal, 'an enrolled installation cannot omit its settings');
+  assert.deepEqual(await state(), refusal, 'a standalone installation cannot omit its settings');
+  writeFileSync(join(root, settings), 'PRIVATE-SETTINGS');
+  git(root, 'add', settings);
+  publish('malformed settings');
+  assert.deepEqual(await state(), refusal, 'the command keeps the cap and never quotes malformed settings');
+});
 
 // new behaviour
 test('settings: --project and --clone target the enrolled clone for state and main, and one without the other is refused', async () => {
