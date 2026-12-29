@@ -1,14 +1,17 @@
 // One Home and one canonical repository. Redirect the inspected fetch locally and serve GitHub in process.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs, {
   chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
   renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { devNull, tmpdir } from 'node:os';
+import os, { devNull, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { externalLockProbe } from '../../src/scripts/lib/coordinator-fixtures.mjs';
 import { ASSET_ID, CANONICAL, COMMIT, HOME_POLICY_TEXT, ID, LOCK, TAG, hash, makeWritable, release, serve } from './home-release-fixtures.mjs';
 
@@ -527,6 +530,451 @@ test('768 ANTI-REGRESSION: interrupted publication requires fresh verification a
   assert.deepEqual(smoked(), [next.folder, next.folder]);
   checkSealed(next.folder);
   assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), { current: second.key, publications: [first, second] });
+});
+
+// new behaviour
+test('769 ANTI-REGRESSION: rebuild an absent recorded bundle', async (t) => {
+  const fx = fixture(t);
+  const { home, env, source, commit } = fx;
+  const { run } = transport(source, env);
+  const { materializeWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const oracle = expected(fx, 'sonnet');
+  const initial = await materializeWorkflowBundle({ home: home.folder, env, spawnSync: run });
+  const bytes = checkBundle(initial, commit, oracle);
+  const store = dirname(initial.folder);
+  assert.equal(dirname(store), join(env.XDG_STATE_HOME, 'fabraik-lead', 'bundles'));
+  const ledger = join(store, 'verified.json');
+  const key = basename(initial.folder);
+  const recorded = { current: key, publications: [{ key, sha256: hash(bytes) }] };
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), recorded);
+  makeWritable(initial.folder);
+  rmSync(initial.folder, { recursive: true });
+
+  const smoke = t.mock.fn((file, args, options) => {
+    assert.equal(resolve(options.cwd, args[0]), join(options.cwd, ENTRY));
+    assert.equal(lstatSync(initial.folder, { throwIfNoEntry: false }), undefined);
+    checkSealed(options.cwd);
+    const result = run(file, args, options);
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr.toString(), 'usage: node scripts/coordinator.mjs open --login NAME\n');
+    return result;
+  });
+  const restored = await materializeWorkflowBundle({
+    home: home.folder, env,
+    spawnSync: (file, args, options) => file === process.execPath ? smoke(file, args, options) : run(file, args, options),
+  });
+  assert.equal(smoke.mock.callCount(), 1);
+  assert.equal(restored.folder, initial.folder);
+  assert.deepEqual(checkBundle(restored, commit, oracle), bytes);
+  checkSealed(restored.folder);
+  assert.deepEqual(JSON.parse(readFileSync(ledger, 'utf8')), recorded);
+});
+
+function launcher({ root, home, env }) {
+  // The real launcher starts its own Git processes. Redirect only the canonical URL and allow only local transport.
+  writeFileSync(join(root, 'git'), `#!/bin/sh
+PATH="\${PATH#*:}"
+export GIT_ALLOW_PROTOCOL=file
+for arg do
+  if [ "$arg" = fetch ]; then
+    echo fetch >> "\${0%/*}/fetches"
+    if [ -f "\${0%/*}/offline" ]; then echo 'fixture offline' >&2; exit 1; fi
+  fi
+done
+exec git -c "url.\${0%/*}/canonical.insteadOf=${REMOTE}" "$@"
+`, { mode: 0o755 });
+  const machine = {
+    PATH: `${root}:${process.env.PATH}`, HOME: root, XDG_CONFIG_HOME: join(root, 'config'), XDG_STATE_HOME: env.XDG_STATE_HOME,
+  };
+  const executable = fileURLToPath(new URL('../../fabraik-run.mjs', import.meta.url));
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, [executable, ...args], {
+      cwd: home.folder, env: machine, encoding: 'utf8', input: 'from stdin\n',
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+  run.hold = () => spawn(process.execPath, [executable, 'run', ENTRY, 'hold'], {
+    cwd: home.folder, env: machine, timeout: 30000,
+  });
+  return run;
+}
+
+// new behaviour
+test('769 ANTI-REGRESSION: dispatch only verified workflow commands', {
+  skip: process.platform === 'win32' && 'the fixture uses a POSIX Git stand-in and signal termination',
+}, (t) => {
+  const fx = fixture(t);
+  const { home, reviewed, env } = fx;
+  const decoy = "console.log('Home decoy');\n";
+  const unlisted = 'scripts/unlisted.mjs';
+  put(home.folder, { [ENTRY]: decoy, [unlisted]: decoy });
+  home.git(['add', ENTRY, unlisted]);
+  home.commit();
+  reviewed();
+  const commit = commitCommand(fx, `import { readFileSync } from 'node:fs';
+import { usage } from './lib/usage.mjs';
+const args = process.argv.slice(2);
+if (!args.length) {
+  console.error(usage);
+  process.exitCode = 2;
+} else if (args[0] === 'terminate') {
+  process.kill(process.pid, 'SIGTERM');
+} else {
+  console.log(JSON.stringify({ file: process.argv[1], cwd: process.cwd(), args, input: readFileSync(0, 'utf8') }));
+  console.error('verified stderr');
+  process.exitCode = 17;
+}
+`);
+  const run = launcher(fx);
+  const args = ['two words', '', '--flag', '$HOME', '*', 'a;b'];
+  const child = run('run', ENTRY, ...args);
+  assert.equal(child.status, 17, child.stderr);
+  assert.equal(child.stderr, 'verified stderr\n');
+  const key = `${commit.slice(0, 12)}-${expected(fx, 'sonnet').configHash}`;
+  const file = join(env.XDG_STATE_HOME, 'fabraik-lead', 'bundles', hash(home.folder), key, ENTRY);
+  assert.deepEqual(JSON.parse(child.stdout), { file, cwd: home.folder, args, input: 'from stdin\n' });
+
+  const terminated = run('run', ENTRY, 'terminate');
+  assert.equal(terminated.signal, 'SIGTERM', terminated.stderr);
+  assert.equal(terminated.status, null);
+  for (const path of [undefined, '--help', 'scripts/../scripts/coordinator.mjs', join(home.folder, ENTRY), unlisted, 'scripts/lib/usage.mjs', BOARD]) {
+    const refused = path === undefined ? run('run') : run('run', path, 'refused');
+    assert.ok(refused.status && refused.status !== 17, `${path}: ${refused.stderr}`);
+    assert.equal(refused.stdout, '', path ?? 'missing command');
+    assert.match(refused.stderr, /usage|command|script|manifest/i, path ?? 'missing command');
+    assert.doesNotMatch(refused.stderr, /MODULE_NOT_FOUND|verified stderr|usage: node scripts\/coordinator\.mjs/, path ?? 'missing command');
+  }
+});
+
+function rolloutCommand(version) {
+  return `import { once } from 'node:events';
+import { appendFileSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { usage } from './lib/usage.mjs';
+const version = '${version}';
+const action = process.argv[2];
+if (!action) {
+  console.error(usage);
+  process.exitCode = version === 'C' ? 1 : 2;
+} else {
+  appendFileSync(join(process.env.HOME, 'dispatches'), version);
+  const report = () => {
+    const { commit } = JSON.parse(readFileSync(new URL('../bundle.json', import.meta.url), 'utf8'));
+    console.log(JSON.stringify({ version, commit, file: process.argv[1], action }));
+  };
+  report();
+  if (action === 'hold') {
+    await once(process.stdin.resume(), 'end');
+    report();
+  }
+}
+`;
+}
+
+function rollbackFixture(t) {
+  const fx = fixture(t);
+  const { root, home, env } = fx;
+  const run = launcher(fx);
+  const state = join(env.XDG_STATE_HOME, 'fabraik-lead');
+  const store = join(state, 'bundles', hash(home.folder));
+  const proof = join(state, 'workflow-git', hash(home.folder));
+  const pin = join(root, 'config', 'fabraik', hash(home.folder), 'pin');
+  const tip = join(proof, 'tip');
+  const ledger = join(store, 'verified.json');
+  const dispatches = () => readFileSync(join(root, 'dispatches'), 'utf8');
+  const fetches = () => readFileSync(join(root, 'fetches'), 'utf8');
+  const offline = () => {
+    writeFileSync(join(root, 'offline'), '');
+    const before = fetches();
+    return () => assert.equal(fetches(), before, 'cached rollback attempted a fetch');
+  };
+  const hashes = new Map();
+  const launch = (version, commit, model = 'sonnet', action = 'local') => {
+    const child = run('run', ENTRY, action);
+    assert.equal(child.status, 0, child.stderr);
+    if (!hashes.has(model)) hashes.set(model, expected(fx, model).configHash);
+    const path = join(store, `${commit.slice(0, 12)}-${hashes.get(model)}`);
+    assert.deepEqual(JSON.parse(child.stdout), { version, commit, file: join(path, ENTRY), action });
+    assert.equal(readFileSync(join(path, SEAT), 'utf8'), seat(model));
+    return path;
+  };
+  const select = (target, commit) => {
+    const child = run('pin', target);
+    assert.equal(child.status, 0, child.stderr);
+    assert.equal(readFileSync(pin, 'utf8').trim(), commit);
+    assert.equal(lstatSync(pin).mode & 0o777, 0o600);
+  };
+  const refuse = (reason, ...args) => {
+    const before = dispatches();
+    const selection = readFileSync(ledger);
+    const record = readFileSync(pin);
+    const child = run(...args);
+    assert.ok(child.status, child.stderr);
+    assert.match(child.stderr, reason);
+    assert.doesNotMatch(child.stderr, /usage: node fabraik-run|pin previous/i);
+    assert.equal(child.stdout, '');
+    assert.equal(dispatches(), before);
+    assert.deepEqual(readFileSync(ledger), selection);
+    assert.deepEqual(readFileSync(pin), record);
+    return child.stderr;
+  };
+
+  const a = commitCommand(fx, rolloutCommand('A'));
+  const first = launch('A', a);
+  const b = commitCommand(fx, rolloutCommand('B'));
+  const second = launch('B', b);
+  assert.equal(dispatches(), 'AB');
+  assert.equal(fetches(), 'fetch\nfetch\n');
+  return { fx, run, launch, select, refuse, offline, a, b, first, second, pin, tip, ledger, proof, dispatches };
+}
+
+// new behaviour
+test('769 ANTI-REGRESSION: refuse unproven rollback commits', {
+  skip: process.platform === 'win32' && 'the launcher fixture uses a POSIX Git stand-in',
+}, (t) => {
+  const { fx, launch, select, refuse, offline, a, b, first, pin, tip, proof } = rollbackFixture(t);
+  const { source, home, reviewed } = fx;
+  const noFetch = offline();
+  select(a, a);
+  assert.equal(readFileSync(tip, 'utf8').trim(), b);
+  const selectedPin = readFileSync(pin);
+  const rejectPin = (target, reason) => refuse(reason, 'pin', target);
+  rejectPin(a.slice(0, 12), /full|40 (?:lowercase )?hex/i);
+  rejectPin(b, /tip|proper ancestor|strict ancestor/i);
+  const tree = source.git(['rev-parse', 'HEAD^{tree}']);
+  rejectPin(tree, /commit (?:object|directly)|not a commit|type.*tree/i);
+  // Keep a real root commit with B's tree in the object store so an existence check alone would accept it.
+  const unrelated = source.git(['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit-tree', tree], 'unrelated\n');
+  mkdirSync(join(proof, 'objects', 'pack'), { recursive: true });
+  source.git(['pack-objects', join(proof, 'objects', 'pack', 'pack')], `${unrelated}\n`);
+  rejectPin(unrelated, /ancestor|ancestry/i);
+  writeFileSync(pin, 'invalid\n');
+  refuse(/invalid.*pin|pin.*(?:invalid|malformed|full)/i, 'run', ENTRY, 'local');
+  writeFileSync(pin, selectedPin);
+  const checked = readFileSync(tip);
+  writeFileSync(tip, `${a}\n`);
+  refuse(/tip|proper ancestor|strict ancestor/i, 'run', ENTRY, 'local');
+  writeFileSync(tip, checked);
+  replaceBoard(first, 'damaged\n');
+  refuse(/bundle.*(?:hash|differ|damaged)|board-config/i, 'run', ENTRY, 'local');
+  rejectPin(a, /bundle.*(?:hash|differ|damaged)|board-config/i);
+  replaceBoard(first, selected[BOARD]);
+  launch('A', a);
+  noFetch();
+
+  renameSync(proof, join(fx.root, 'absent-proof'));
+  rejectPin(a, /proof|ancestry|fetch.*offline/i);
+  refuse(/proof|ancestry|fetch.*offline/i, 'run', ENTRY, 'local');
+  const lock = { version: 2, canonical: CANONICAL, tag: TAG, commit: fx.first.commit, id: ID, assetId: ASSET_ID, digest: fx.first.digest };
+  put(home.folder, { [LOCK]: json(lock) });
+  home.git(['add', LOCK]);
+  home.commit();
+  reviewed();
+  rejectPin(a, /release|Git (?:mode|lock)/i);
+});
+
+// new behaviour
+test('769 ANTI-REGRESSION: offline rollback survives a broken candidate', {
+  skip: process.platform === 'win32' && 'the launcher fixture uses a POSIX Git stand-in',
+}, async (t) => {
+  const { fx, run, launch, select, refuse, offline, a, b, first, second, pin, tip, ledger, dispatches } = rollbackFixture(t);
+  const { root, home, reviewed, env } = fx;
+  const held = run.hold();
+  const closed = once(held, 'close');
+  const lines = createInterface({ input: held.stdout })[Symbol.asyncIterator]();
+  const report = async () => {
+    const line = await lines.next();
+    assert.ok(!line.done, 'held command stopped before reporting its bundle');
+    return JSON.parse(line.value);
+  };
+  const original = { version: 'B', commit: b, file: join(second, ENTRY), action: 'hold' };
+  try {
+    assert.deepEqual(await report(), original);
+    const before = readFileSync(ledger);
+    const c = commitCommand(fx, rolloutCommand('C'));
+    const broken = run('run', ENTRY, 'local');
+    const noFetch = offline();
+    select('previous', b);
+    assert.ok(broken.status, broken.stderr);
+    assert.match(broken.stderr, /smoke/i);
+    assert.match(broken.stderr, /pin previous/i);
+    assert.equal(broken.stdout, '');
+    assert.equal(dispatches(), 'ABB');
+    assert.deepEqual(readFileSync(ledger), before);
+    assert.equal(readFileSync(tip, 'utf8').trim(), c);
+    launch('B', b);
+    select(a, a);
+    launch('A', a);
+    assert.equal(JSON.parse(readFileSync(ledger, 'utf8')).current, basename(first));
+    const { collectWorkflowBundles } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+    const collection = await collectWorkflowBundles({
+      home: home.folder, env,
+      readReferences: () => ({ live: [basename(second)], parked: [], resumable: [], unresolved: [], rollback: [basename(first)] }),
+    });
+    assert.deepEqual(collection.problems, []);
+    assert.deepEqual(collection.retained.sort(), [basename(first), basename(second)].sort());
+    makeWritable(first);
+    rmSync(first, { recursive: true });
+    launch('A', a, 'sonnet', 'prepare-remote');
+    checkSealed(first);
+
+    put(home.folder, { [SETTINGS]: settings('haiku') });
+    home.git(['add', SETTINGS]);
+    home.commit();
+    reviewed();
+    home.git(['switch', '-qc', 'local']);
+    put(home.folder, { [SETTINGS]: settings('opus') });
+    home.git(['add', SETTINGS]);
+    home.commit();
+    put(home.folder, { [SETTINGS]: 'dirty\n', 'note.txt': 'untracked\n' });
+    const homeState = () => [
+      home.git(['rev-parse', 'HEAD', 'refs/remotes/origin/main']), home.git(['status', '--porcelain']),
+      readFileSync(join(home.folder, SETTINGS), 'utf8'), readFileSync(join(home.folder, 'note.txt'), 'utf8'),
+    ];
+    const local = homeState();
+    launch('A', a, 'haiku');
+    select(b, b);
+    launch('B', b, 'haiku');
+    select(a, a);
+    const d = commitCommand(fx, rolloutCommand('D'));
+    unlinkSync(join(root, 'offline'));
+    launch('A', a, 'haiku', 'prepare-remote');
+    writeFileSync(join(root, 'offline'), '');
+    assert.deepEqual(homeState(), local);
+    home.git(['update-ref', '-d', 'refs/remotes/origin/main']);
+    const resumed = run('resume');
+    assert.equal(resumed.status, 0, resumed.stderr);
+    assert.equal(readFileSync(pin, 'utf8').trim(), '');
+    noFetch();
+
+    home.git(['restore', SETTINGS]);
+    unlinkSync(join(home.folder, 'note.txt'));
+    home.git(['switch', '-q', 'main']);
+    reviewed();
+    const unavailable = refuse(/fetch.*offline/i, 'run', ENTRY, 'local');
+    assert.match(unavailable, /retry.*connect/i);
+    unlinkSync(join(root, 'offline'));
+    launch('D', d, 'haiku');
+    held.stdin.end();
+    assert.deepEqual(await report(), original);
+    assert.deepEqual(await closed, [0, null]);
+  } finally {
+    if (!held.stdin.writableEnded) held.stdin.end();
+    await closed;
+  }
+});
+
+function resolverFixture(t) {
+  const fx = fixture(t);
+  const env = { ...fx.env, XDG_CONFIG_HOME: join(fx.root, 'config') };
+  const { run } = transport(fx.source, env);
+  const pin = join(env.XDG_CONFIG_HOME, 'fabraik', hash(fx.home.folder), 'pin');
+  return { fx, pin, options: { home: fx.home.folder, env, spawnSync: run } };
+}
+
+// new behaviour
+test('769 ANTI-REGRESSION: resume requires a pin for this Home', async (t) => {
+  const { fx, pin, options } = resolverFixture(t);
+  const { resolveWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  commitCommand(fx, rolloutCommand('B'));
+  await resolveWorkflowBundle({ ...options, action: { pin: fx.commit } });
+  const selected = readFileSync(pin, 'utf8');
+  assert.equal(selected.trim(), fx.commit);
+  const wrong = join(options.home, 'docs');
+  const otherPin = join(options.env.XDG_CONFIG_HOME, 'fabraik', hash(wrong), 'pin');
+  await assert.rejects(resolveWorkflowBundle({ ...options, home: wrong, action: 'resume' }), /pin|Home.*root/i);
+  assert.equal(lstatSync(otherPin, { throwIfNoEntry: false }), undefined);
+  assert.equal(readFileSync(pin, 'utf8'), selected);
+  unlinkSync(pin);
+  await assert.rejects(resolveWorkflowBundle({ ...options, action: 'resume' }), /pin/i);
+  assert.equal(lstatSync(pin, { throwIfNoEntry: false }), undefined);
+});
+
+// new behaviour
+test('769 ANTI-REGRESSION: changed selection discards the staged candidate', async (t) => {
+  const { fx, pin, options } = resolverFixture(t);
+  const { resolveWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const initial = await resolveWorkflowBundle(options);
+  assert.equal(initial.commit, fx.commit);
+  const store = dirname(initial.folder);
+  const ledger = join(store, 'verified.json');
+  const before = readFileSync(ledger);
+  const entries = readdirSync(store).sort();
+  const next = commitCommand(fx, rolloutCommand('B'));
+  await assert.rejects(resolveWorkflowBundle({
+    ...options,
+    spawnSync: (file, args, settings) => {
+      if (file === process.execPath) {
+        assert.equal(JSON.parse(readFileSync(join(settings.cwd, 'bundle.json'), 'utf8')).commit, next);
+        writeFileSync(pin, `${fx.commit}\n`, { mode: 0o600 });
+      }
+      return options.spawnSync(file, args, settings);
+    },
+  }), /selection changed.*retry/i);
+  assert.equal(readFileSync(pin, 'utf8').trim(), fx.commit);
+  assert.deepEqual(readFileSync(ledger), before);
+  assert.deepEqual(readdirSync(store).sort(), entries, 'stale selection left a candidate in the bundle store');
+});
+
+// new behaviour
+test('769 ANTI-REGRESSION: verify private folders before preparation', {
+  skip: process.platform !== 'linux' && 'the simulated platform observations use a Linux filesystem',
+}, async (t) => {
+  const { home, env } = fixture(t);
+  const { materializeWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const store = join(env.XDG_STATE_HOME, 'fabraik-lead', 'bundles', hash(home.folder));
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(descriptor);
+  const profile = t.mock.method(os, 'homedir', () => home.folder);
+  const listing = t.mock.method(childProcess, 'execFileSync', (file, args) => {
+    assert.equal(file, '/bin/ls');
+    assert.equal(args[0], '-lde');
+    return args[1] === store ? 'drwx------ +\n 0: group:everyone allow add_file,only_inherit\n' : 'drwx------\n';
+  });
+  // Include the Git version probe, which runs before the injected transport.
+  const preparation = t.mock.method(childProcess, 'spawnSync', (file) => {
+    throw new Error(`unexpected preparation with ${file}`);
+  });
+  try {
+    syncBuiltinESMExports();
+    const build = () => materializeWorkflowBundle({ home: home.folder, env });
+    Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+    await assert.rejects(build(), /profile/i);
+    Object.defineProperty(process, 'platform', { ...descriptor, value: 'darwin' });
+    await assert.rejects(build(), /access control list|ACL/i);
+    assert.deepEqual(preparation.mock.calls.map(({ arguments: [file] }) => file), [], 'Git or smoke ran before refusal');
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+    preparation.mock.restore();
+    listing.mock.restore();
+    profile.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+// new behaviour
+test('769 ANTI-REGRESSION: unpinned launches enforce Home and release admission', async (t) => {
+  const { fx, options } = resolverFixture(t);
+  const { home, first, reviewed, commit } = fx;
+  const { resolveWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const exec = t.mock.fn(serve(t, { first }));
+  const launch = () => resolveWorkflowBundle({ ...options, exec });
+  // The launcher has its own admission path, so the materializer's release checks cannot prove it.
+  put(home.folder, { 'wiki/note.md': 'Wiki edit.\n' });
+  await assert.rejects(launch(), /dirty|clean|uncommitted/i);
+  home.git(['restore', 'wiki/note.md']);
+  const lock = { version: 2, canonical: CANONICAL, tag: TAG, commit: COMMIT, id: ID, assetId: ASSET_ID, digest: first.digest };
+  put(home.folder, { [LOCK]: json(lock) });
+  home.git(['add', LOCK]);
+  home.commit();
+  reviewed();
+  checkBundle(await launch(), COMMIT, expected(fx, 'sonnet'));
+  assert.deepEqual(exec.mock.calls.map(({ arguments: [args] }) => args.slice(0, 3)), [
+    ['release', 'verify', TAG], ['release', 'verify-asset', TAG],
+  ]);
+  first.commit = commit;
+  await assert.rejects(launch(), /lock.*commit|commit.*(differ|mismatch)/i);
 });
 
 // new behaviour

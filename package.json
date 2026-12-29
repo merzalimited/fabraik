@@ -15,7 +15,7 @@
     "test:installed": "node scripts/gates/candidate.mjs run test:installed",
     "docs:build": "node scripts/gates/candidate.mjs run docs:build",
     "docs:preview": "node scripts/gates/candidate.mjs run docs:preview",
-    "tree:lint": "eslint scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs",
+    "tree:lint": "eslint fabraik-run.mjs scripts .claude/hooks .codex/hooks docs-site .agents/herdr eslint.config.mjs && tsc && node scripts/static-checks.mjs",
     "tree:lint:site": "tsc -p tsconfig.site.json",
     "tree:lint:docs": "node scripts/doc-lint.mjs",
     "tree:test:scripts": "node --test --test-concurrency=2 \"scripts/lib/*.test.mjs\"",

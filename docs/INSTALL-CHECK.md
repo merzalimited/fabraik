@@ -118,15 +118,17 @@ read-only and Windows keeps no executable bit, so neither is judged there.
 
 ## Workflow bundle verification
 
-The [bundle materializer](INSTALL-INIT-REFERENCE.md#workflow-bundles) verifies its own store separately from
-`check`. Release cache repair instructions apply only to the cache. Keep bundle directories and their
-`verified.json` ledger intact when investigating a failure.
+The [bundle materializer](INSTALL-INIT-REFERENCE.md#workflow-bundles) and
+[launcher](INSTALL-INIT-REFERENCE.md#run-a-verified-command) verify bundles separately from `check`.
+Release cache repair instructions apply only to the cache. Keep the [private stores](INSTALL-INIT-REFERENCE.md#bundle-identity-and-storage)
+intact when investigating a failure.
 
-For a new key with no folder, the materializer stages the bundle beside its destination. It checks the sealed
+For a missing folder, the materializer stages the bundle beside its destination. It checks the sealed
 tree before and after running `scripts/coordinator.mjs` locally with no arguments and an empty environment. Within ten seconds
 the command must exit 2 with empty standard output and one usage line on standard error starting with
 `usage: node scripts/coordinator.mjs open --login`. This checks that the entrypoint and its imports load
-without starting a job. The materializer then renames the directory into place and atomically replaces the ledger.
+without starting a job. The materializer then renames the directory into place. It records a new publication
+only for a new key. Rebuilding a missing recorded folder requires the original metadata hash to match.
 
 To reuse a recorded bundle, the materializer composes the expected metadata again and requires the ledger hash to match.
 Verification checks the full identity, file hashes, exact names and modes, including unexpected directories.
@@ -135,8 +137,13 @@ Directories have mode `0555`. Windows checks read-only files but cannot enforce 
 
 | Symptom | What to do |
 |---|---|
-| The Home is dirty or differs from fetched `origin/main` | Save local work and use a clean Home on the reviewed `main` commit. Check the [required inputs](INSTALL-INIT-REFERENCE.md#workflow-bundles) if a file is missing or invalid |
-| Release proof, Git object checks or the coordinator smoke check fail | Correct the reported access, source or entrypoint error and repeat materialization. Failure leaves the current selection unchanged. The diagnostic names a previous bundle only if it still verifies. The caller receives an error even then |
+| Materialization or an unpinned launch reports a dirty Home or a mismatch with fetched `origin/main` | Save local work and use a clean Home on the reviewed `main` commit. For a pin or pinned run, check the [required inputs](INSTALL-INIT-REFERENCE.md#workflow-bundles) at the Home's fetched `origin/main` even if local files look correct |
+| The launcher reports a failed Git fetch | Retry when connected. An unpinned Git run always fetches. Pinning or a pinned run can also need a fetch if the checked tip or the requested commit is missing locally. The launcher exits without running the requested command or switching to a cached version |
+| The coordinator smoke check fails on a new Git tip | The launcher leaves the current bundle in place and stops before dispatch. If that bundle still verifies, the unpinned launcher suggests [`pin previous`](INSTALL-INIT-REFERENCE.md#roll-back-a-git-workflow). Check the commit it selects and repeat the command. Once the entrypoint is fixed upstream, run `resume` and retry while connected |
+| No verified proper ancestor is available | Check the publication ledger and the checked Fabraik tip. If the earlier folder is absent, pin its full ancestor commit explicitly to rebuild it from retained objects. Reconnect if the commit must be fetched |
+| The launcher refuses a pin or tip record | Check the reported file, ownership, permissions and full commit against a trusted copy. Restore a damaged record before retrying. Even `resume` validates the pin before clearing it |
+| The launcher reports that selection changed during preparation | Check the pin, the checked tip and the Home's fetched `origin/main` again before retrying. Another operation changed one of them |
+| Release proof, Git object checks or bundle materialization fail | Correct the reported access, source or entrypoint error and retry. The materializer names a previous bundle only if it still verifies. The caller receives an error even then |
 | An interrupted publication or collection leaves a folder under its bundle key with no ledger entry | Retry materialization for the same key. The materializer verifies the folder in place against the expected bundle, runs the coordinator smoke check and verifies the folder again. It records the key only if all three checks pass |
 | The current bundle is damaged | Preserve the folder for inspection. The materializer cannot offer it as a fallback. With a valid ledger, it can publish a verified bundle under a different key without overwriting the damaged folder |
 | A publication collides, the ledger differs or the inventory fails verification | Compare the reported key, ledger and metadata with the [bundle identity](INSTALL-INIT-REFERENCE.md#bundle-identity-and-storage). Investigate the interrupted write or changed files before retrying. The materializer refuses to overwrite a conflicting bundle |

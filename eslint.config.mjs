@@ -10,7 +10,7 @@ import jsdocAnyReason from './scripts/lib/jsdoc-any-rule.mjs';
 
 export default [
   { ignores: ['docs-site/.docusaurus/**'] },
-  workflowBlock,
+  { ...workflowBlock, files: [...workflowBlock.files, 'fabraik-run.mjs'] },
   {
     plugins: { fabraik: { rules: { 'jsdoc-any-reason': jsdocAnyReason } } },
     rules: { 'fabraik/jsdoc-any-reason': 'error' },
@@ -59,6 +59,6 @@ export default [
     },
     rules,
   },
-  // The shared realpath rule, extended to the docs-site programs that run in Node.
-  { ...realpathBlock, files: [...realpathBlock.files, 'docs-site/*.mjs', 'docs-site/docusaurus.config.js'] },
+  // The shared realpath rule also covers the launcher and the docs-site programs that run in Node.
+  { ...realpathBlock, files: [...realpathBlock.files, 'fabraik-run.mjs', 'docs-site/*.mjs', 'docs-site/docusaurus.config.js'] },
 ];

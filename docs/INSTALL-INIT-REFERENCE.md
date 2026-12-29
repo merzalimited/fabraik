@@ -22,6 +22,7 @@ every result.
 | [Set up a Home](#set-up-a-home) | `init --home`: the lock, the cache, the commit, its refusals and rerun; and [`update` in a Home](#update-a-home) |
 | [Home lock modes](#home-lock-modes) | Which workflow sources the lock accepts and which commands require a release |
 | [Workflow bundles](#workflow-bundles) | Committed inputs, private storage, verification and retention |
+| [Run a verified command](#run-a-verified-command) | Launch from Home, pin a Git workflow offline and resume tracking |
 | [The questions](#the-questions) | Each question, its answers-file key, whether it is required, accepted values and where the answer is recorded |
 | [The settings summary and confirmation](#the-settings-summary-and-confirmation) | What init shows before it writes, how `--yes` and a terminal confirm, and how to run it from a script |
 | [What it writes](#what-it-writes) | The shared files, the carried files and the files that belong to the project |
@@ -159,10 +160,10 @@ without switching to Git.
 | `assetId` | The identifier of `fabraik-release.json`, a positive safe integer |
 | `digest` | The asset digest, `sha256:` followed by 64 lowercase hexadecimal digits |
 
-The [bundle materializer](#workflow-bundles) also accepts this exact Git lock. It refuses a different repository,
-a caller-selected branch or commit, release-specific fields and any other extra key.
+The [bundle materializer](#workflow-bundles) and [launcher](#run-a-verified-command) also accept this exact Git
+lock. The lock accepts no other repository, branch, commit, release fields or extra keys.
 
-```json title="Git lock for bundle materialization only"
+```json title="Git lock for workflow bundles"
 {"version":2,"mode":"git","canonical":"merzalimited/fabraik"}
 ```
 
@@ -375,16 +376,78 @@ The bundle uses installed paths. It combines the verified shared region with the
 seat overrides from Home settings in memory, recording the replaced defaults in the bundle manifest.
 The Home root keeps its Codex configuration. The bundle omits `.codex/hooks.json` from both files and manifest.
 
+##### Run a verified command
+
+Run the launcher from the physical root of the Home checkout. Replace `{{FABRAIK_DISTRIBUTION}}` with the
+absolute path to the complete [fixed distribution](INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution) outside
+Home. Keep that checkout unchanged so a broken update cannot replace the launcher or its imports.
+Replace `{{COMMAND}}` with the name of a top-level script in the verified workflow manifest, without `.mjs`.
+
+```sh title="Terminal"
+node "{{FABRAIK_DISTRIBUTION}}/fabraik-run.mjs" run scripts/{{COMMAND}}.mjs
+```
+
+Append the script's arguments after its path. The launcher verifies the selected bundle, building it if absent,
+and runs the exact listed path from that folder. It keeps Home as the working directory and passes through
+arguments, standard streams, exit status and signal termination. A Home wrapper must invoke the distribution's
+launcher in place and preserve those behaviours. A script that finds Home from its own file path sees the
+bundle instead. Such scripts need separate root handling before use with the launcher.
+
+| Launcher exit before dispatch | Meaning |
+|---|---|
+| 0 | `pin` or `resume` succeeded |
+| 1 | The launcher reports the cause, including an invalid path, unlisted command, refused pin or failed verification |
+| 2 | The launcher prints usage for an unknown action, missing operand or extra arguments to `pin` or `resume` |
+
+Without a pin, `run` requires the [clean Home and committed inputs](#workflow-bundles) above. A release lock
+requires the full attested release check on every run and refuses a Git pin. With a Git lock, each unpinned
+run fetches Fabraik's `main`. The launcher records its tip after Git checks the objects and before testing the
+candidate. A failed candidate can therefore be the checked tip even though it never became the current bundle.
+
+##### Roll back a Git workflow
+
+Use one of these commands from the same Home root. Keep a [release lock for live jobs](#home-lock-modes).
+
+| Command | Effect |
+|---|---|
+| `node "{{FABRAIK_DISTRIBUTION}}/fabraik-run.mjs" pin previous` | Searches publication order newest first for an available verified bundle whose commit is a proper ancestor of the checked Fabraik tip. If B worked and its successor C failed the smoke check, this can select B again |
+| `node "{{FABRAIK_DISTRIBUTION}}/fabraik-run.mjs" pin {{COMMIT}}` | Selects a specific proper ancestor. Supply the full commit identifier, 40 lowercase hexadecimal digits. The tip itself, abbreviations, tags and unrelated commits fail |
+| `node "{{FABRAIK_DISTRIBUTION}}/fabraik-run.mjs" resume` | Clears the pin locally without fetching or reading the Home lock or inputs. The next unpinned Git run fetches Fabraik's `main` again |
+
+A successful pin prints the full commit and holds it across restarts until you change or clear it. Pinning and
+each pinned run check ancestry and read the lock and inputs from the Home's local `refs/remotes/origin/main`.
+They ignore the checked-out branch, local commits ahead of that ref and working changes. A change to the
+reviewed Home inputs can produce a new bundle for the pinned workflow. Rollback needs no Home commit or push
+and leaves running commands on their original bundles.
+
+Offline selection needs the reviewed Home objects, the checked Fabraik tip and the retained Git objects to
+prove ancestry and build or verify the selected bundle. A bundle folder alone cannot prove ancestry.
+`pin previous` also needs an eligible publication still on disk. The command you launch may itself need
+a connection. See
+[verification and recovery](INSTALL-CHECK.md#workflow-bundle-verification) if selection fails.
+
+A fresh local process or noninteractive remote command entering the same Home on the same machine with the
+same user configuration and state directories reads the pin without session state. A command preparing remote
+work runs from the selected folder and can read the full commit from its `bundle.json`. The launcher does
+not carry that selection to a separate worker or rebuild the bundle on another machine.
+
 ##### Bundle identity and storage
 
 The private store is `fabraik-lead/bundles/<sha256 of physical Home path>/` under `XDG_STATE_HOME`
-(default `~/.local/state`). The materializer and collector share `bundle.lock` there.
+(default `~/.local/state`). The launcher, materializer and collector share `bundle.lock` there.
 
 | Entry | Meaning |
 |---|---|
 | `<first 12 hex digits of canonical commit>-<configHash>/` | Read-only bundle directory. The full SHA-256 configuration hash covers the JSON array of Home inputs sorted by path, each with its path, Git mode and blob identifier. For `AGENTS.md` the identifier covers the copy with the shared region emptied and both markers kept |
 | `bundle.json` inside each bundle | Full canonical commit, configuration hash, exact input records and a payload inventory with paths, modes and SHA-256 hashes. It records neither a Home commit nor a timestamp |
 | `verified.json` beside the bundles | The current key and publication order, with the hash of each bundle's metadata |
+
+The launcher uses the same physical Home path hash for two other private locations on this machine.
+
+| Location | Contents |
+|---|---|
+| `fabraik/<hash>/pin` under `XDG_CONFIG_HOME` (default `~/.config`) | Full pinned commit or an empty file after `resume`. The launcher replaces the file atomically with mode `0600` on Unix |
+| `fabraik-lead/workflow-git/<hash>/` under `XDG_STATE_HOME` | `tip` holds the last checked Fabraik commit. `objects/` retains Git objects for offline verification and incremental fetches. These use disk space outside bundle collection |
 
 A committed change confined to `wiki/` or `sources/` leaves the key unchanged for the same workflow commit.
 See [verification and recovery](INSTALL-CHECK.md#workflow-bundle-verification) before handling a damaged store.
