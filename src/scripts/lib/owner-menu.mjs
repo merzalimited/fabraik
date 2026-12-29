@@ -4,7 +4,9 @@
 // PRE_APPROVED_RUN_CARD and HC_TERMINAL_ID set. The sole local Claude Coordinator, marked FABRAIK_COORDINATED_COORDINATOR=1,
 // can hand off only AskUserQuestion while the project's Herdr add-on is enabled.
 //
-// PermissionRequest records the ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
+// To prevent accidental routing to the owner, both job hooks deny unrecognized nonapproval headers before publication.
+// Admission to the Inbox grants Chief no authority to answer.
+// PermissionRequest records the admitted ask as `ask.json` in its own folder `<Herdr home>/data/fabraik-asks/<terminal>/<askId>/` and
 // waits for `answer.json`, which the queue panel or the coordinator writes there. A Claude job ask records its main checkout
 // as `repository`, or why it could not be read as `repositoryUnread`. A Claude job whose hook's operating root `root` is a Home
 // records every ask's `worktree` and `repository`, and a deliver or marker menu's `version`, from its card's worktree of the
@@ -127,6 +129,7 @@ const LEGACY_CHECKPOINTS = {
 };
 const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
 const OWNER_ONLY_LABELS = [APPROVE_LABEL, DEFER_LABEL, GAPS_LABEL, SETTINGS_LABEL, MARKER_REMOVED_LABEL];
+const HEADER_HINT = 'Use B plan, B repair, B scope, B test list or B doc align, an exact B extra pass or B simplify alone, or Owner for human-only questions.';
 const RATIONALE_MAX = 300;
 // The ordinary decisions Chief may make for one job, its main checkout and card, in one window, an extra pass not one of
 // them; CHIEF_DECISION_CAP in .agents/herdr/fabraik-queue/queue.mjs.
@@ -314,6 +317,14 @@ function codexQuestions(questions) {
 
 const offers = (question, label) => question.options.some((option) => option.label === label);
 
+function validJobHeaders(questions) {
+  return questions.every(({ header, question, options, multiSelect }) => header === 'Owner' || CHIEF_KINDS.includes(header)
+    || options.some(({ label }) => OWNER_ONLY_LABELS.includes(label))
+    || ENDS_ON_APPROVAL_LINE.test(question.slice(question.lastIndexOf('\n') + 1))
+    || (questions.length === 1 && !multiSelect && [EXTRA_PASS, TRIM].includes(header)
+      && isDeepStrictEqual(options.map(({ label }) => label), LEGACY_CHECKPOINTS[header])));
+}
+
 // The deliver question of `questions`: undefined where none offers APPROVE_LABEL, `{ question }` for the one
 // single-choice question that does with no repeated choice, or `{ cause }` saying why the menu is no deliver question whose
 // version the hook can capture.
@@ -398,6 +409,10 @@ async function awaitAnswer(input, context) {
   const toolInput = input.tool_input;
   if (kind === 'question' && !wellFormed(toolInput.questions)) return undefined;
   if (kind === 'plan' && typeof toolInput.plan !== 'string') return undefined;
+  const jobContent = coordinator ? undefined : askContent(kind, input.tool_name, toolInput);
+  if (jobContent?.questions && !validJobHeaders(jobContent.questions)) {
+    return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: HEADER_HINT } } };
+  }
   let version;
   let repository;
   let checkout = { worktree: input.cwd, git: context.git };
@@ -428,7 +443,7 @@ async function awaitAnswer(input, context) {
   mkdirSync(folder, { recursive: true });
   const askedAt = now();
   const content = coordinator ? { worktree: coordinator.repository, questions: context.questions, ...coordinator }
-    : { worktree: checkout.worktree, card: context.card, ...askContent(kind, input.tool_name, toolInput), ...version, ...(repository ?? repositoryOf(checkout.git)) };
+    : { worktree: checkout.worktree, card: context.card, ...jobContent, ...version, ...(repository ?? repositoryOf(checkout.git)) };
   const ask = { format: 1, id, terminal, pid: process.pid, kind, toolName: input.tool_name, ...content, askedAt };
   writeAtomic(join(folder, 'ask.json'), `${JSON.stringify(ask)}\n`);
   ring();
@@ -554,6 +569,13 @@ async function awaitHeldAnswer(input, context) {
   if (!identity || identity.role !== (job ? 'job' : 'coordinator') || identity.repository !== root || identity.terminal !== terminal
       || !positiveInteger(identity.terminalPid) || !positiveInteger(identity.terminalCreatedMs)
       || (job && (identity.card !== card || !identity.worktree))) return;
+  const restored = job ? restoreApproval(questions) : questions;
+  if (job && !validJobHeaders(restored)) {
+    await writeCodexDecision({ hookSpecificOutput: {
+      hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: HEADER_HINT,
+    } });
+    return;
+  }
   let review;
   if (job && questions.some((q) => offers(q, MARKER_REMOVED_LABEL))) {
     const worktree = identity.worktree;
@@ -564,7 +586,7 @@ async function awaitHeldAnswer(input, context) {
     }
   }
   const published = publishHeldAsk(store, { toolName: CODEX_QUESTION, identity, worktree: identity.worktree ?? root, review,
-    questions: job ? restoreApproval(questions) : questions, askedAt: now(), deadline });
+    questions: restored, askedAt: now(), deadline });
   if (!published) return;
   const { ask, folder } = published;
 
