@@ -2210,6 +2210,10 @@ for (const method of ['execFile', 'spawn', 'execFileSync', 'spawnSync']) {
         args.length === 2 && args[0] === '-lde' && options[0]?.encoding === 'utf8') {
       return 'drwx------  2 worker  staff  64 Jan  1 00:00 ' + args[1] + '\\n';
     }
+    if (${platform === 'linux' && process.platform === 'darwin'} && method === 'spawnSync' && file === 'cat' &&
+        args.length === 1 && args[0] === '/proc/self/mountinfo' && options[0]?.encoding === 'utf8') {
+      return { status: 0, signal: null, stdout: '36 35 98:0 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\\n', stderr: '' };
+    }
     const tool = basename(file);
     if (tool === 'hc' || tool === 'gh') file = join(scratch, 'bin', tool);
     if (tool === 'git') {
@@ -2382,7 +2386,7 @@ test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', 
   const interrupted = sweep();
   assert.equal(interrupted.status, 4, interrupted.said);
   assert.match(interrupted.said, /\bworker\b/i);
-  assert.deepEqual(targets(linux.admin), { ...untouched, checkout: false, admin: false, tip: linux.head });
+  assert.deepEqual(targets(linux.admin), { ...untouched, checkout: false, admin: false, tip: linux.head }, interrupted.said);
   assert.deepEqual(interrupted.effects, [remove, drop(linux.head)], interrupted.said);
   rmSync(lock);
   workerPrograms(fixture, world, 'linux');
