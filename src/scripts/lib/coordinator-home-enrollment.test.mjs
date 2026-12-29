@@ -2192,6 +2192,10 @@ const scratch = ${JSON.stringify(scratch)};
 for (const method of ['execFile', 'spawn', 'execFileSync', 'spawnSync']) {
   const run = child[method];
   child[method] = (file, args, ...options) => {
+    if (${platform === 'darwin' && process.platform !== 'darwin'} && method === 'execFileSync' && file === '/bin/ls' &&
+        args.length === 2 && args[0] === '-lde' && options[0]?.encoding === 'utf8') {
+      return 'drwx------  2 worker  staff  64 Jan  1 00:00 ' + args[1] + '\\n';
+    }
     const tool = basename(file);
     if (tool === 'hc' || tool === 'gh') file = join(scratch, 'bin', tool);
     if (tool === 'git') {
