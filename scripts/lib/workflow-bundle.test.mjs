@@ -1,9 +1,12 @@
 // One Home and one canonical repository. Redirect the inspected fetch locally and serve GitHub in process.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
+  renameSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { devNull, tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { ASSET_ID, CANONICAL, COMMIT, HOME_POLICY_TEXT, ID, LOCK, TAG, hash, makeWritable, release, serve } from './home-release-fixtures.mjs';
 
@@ -277,4 +280,176 @@ test('768 ANTI-REGRESSION: only reviewed objects and selected Home inputs determ
   assert.equal(observed.fetches, transports);
   assert.equal(observed.bare, transports);
   assert.equal(observed.checks, transports);
+});
+
+function commitCommand({ source, manifest }, command) {
+  manifest.entries.find(({ path }) => path === ENTRY).sha256 = hash(command);
+  put(source.folder, { [MANIFEST]: json(manifest), [`src/${ENTRY}`]: command });
+  source.git(['add', MANIFEST, `src/${ENTRY}`]);
+  source.git(['update-index', '--chmod=+x', `src/${ENTRY}`]);
+  source.commit();
+  return source.git(['rev-parse', 'HEAD']);
+}
+
+function checkSealed(folder) {
+  const posix = process.platform !== 'win32';
+  for (const path of ['', ...readdirSync(folder, { recursive: true, encoding: 'utf8' })]) {
+    const stat = lstatSync(join(folder, path));
+    if (stat.isDirectory()) {
+      if (posix) assert.equal(stat.mode & 0o777, 0o555, path);
+    } else {
+      assert.ok(stat.isFile(), path);
+      assert.equal(stat.mode & 0o222, 0, path);
+      if (posix) assert.equal(stat.mode & 0o777, path === join(ENTRY) ? 0o555 : 0o444, path);
+    }
+  }
+}
+
+function replaceBoard(folder, bytes) {
+  const file = join(folder, BOARD);
+  chmodSync(file, 0o644);
+  writeFileSync(file, bytes);
+  chmodSync(file, 0o444);
+}
+
+// new behaviour
+test('768 ANTI-REGRESSION: broken entrypoints preserve the verified bundle', async (t) => {
+  const fx = fixture(t);
+  const { home, source, env, commit } = fx;
+  const { run } = transport(source, env);
+  const { materializeWorkflowBundle } = await import(new URL('./workflow-bundle.mjs', import.meta.url).href);
+  const oracle = expected(fx, 'sonnet');
+  const key = (oid) => `${oid.slice(0, 12)}-${oracle.configHash}`;
+  let candidate = commit;
+  let tamper = false;
+  const smoke = t.mock.fn((file, args, options) => {
+    const { cwd, timeout } = options;
+    assert.equal(args.length, 1);
+    assert.equal(join(cwd, ENTRY), resolve(cwd, args[0]));
+    assert.ok(Number.isSafeInteger(timeout) && timeout > 0);
+    assert.ok(options.env);
+    for (const name of Object.keys(options.env)) assert.doesNotMatch(name, /^(NODE_OPTIONS|GH_TOKEN|GITHUB_TOKEN|AWS_SECRET_ACCESS_KEY)$/i);
+    const parent = dirname(cwd);
+    assert.equal(dirname(parent), join(env.XDG_STATE_HOME, 'fabraik-lead', 'bundles'));
+    assert.equal(lstatSync(join(parent, key(candidate)), { throwIfNoEntry: false }), undefined);
+    const record = join(parent, 'verified.json');
+    if (lstatSync(record, { throwIfNoEntry: false })) {
+      assert.notEqual(JSON.parse(readFileSync(record, 'utf8')).current, key(candidate));
+    }
+    checkSealed(cwd);
+    const result = run(file, args, options);
+    if (tamper) replaceBoard(cwd, 'changed after smoke\n');
+    return { ...result, stage: cwd };
+  });
+  const build = () => materializeWorkflowBundle({
+    home: home.folder,
+    env: { ...env, NODE_OPTIONS: '--no-warnings', GH_TOKEN: 'fixture', GITHUB_TOKEN: 'fixture', AWS_SECRET_ACCESS_KEY: 'fixture' },
+    spawnSync: (file, args, options) => file === process.execPath ? smoke(file, args, options) : run(file, args, options),
+  });
+
+  const initial = await build();
+  const original = checkBundle(initial, commit, oracle);
+  const store = dirname(initial.folder);
+  const ledger = join(store, 'verified.json');
+  const first = { key: key(commit), sha256: hash(original) };
+  const checkSmoke = (number, valid, expectedCount = number) => {
+    assert.equal(smoke.mock.callCount(), expectedCount);
+    const result = smoke.mock.calls[number - 1].result;
+    assert.ok(result);
+    assert.equal(dirname(result.stage), store);
+    assert.equal(result.status, valid ? 2 : 1);
+    if (valid) assert.equal(result.stderr.toString(), 'usage: node scripts/coordinator.mjs open --login NAME\n');
+    else assert.match(result.stderr.toString(), /SyntaxError/);
+  };
+  const unpublished = () => assert.equal(lstatSync(join(store, key(candidate)), { throwIfNoEntry: false }), undefined);
+  const failure = (error) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /smoke|entrypoint|coordinator\.mjs/i);
+    assert.ok(error.message.includes(first.key), error.message);
+    return true;
+  };
+
+  // The invalid commands have matching fingerprints. Only loading the entrypoint exposes the defects.
+  candidate = commitCommand(fx, 'export const = ;\n');
+  await assert.rejects(build(), failure, 'syntax-invalid coordinator must not be published');
+  unpublished();
+  checkSmoke(1, true, 2);
+  checkSmoke(2, false);
+  const before = readFileSync(ledger);
+  assert.deepEqual(JSON.parse(before.toString()), { current: first.key, publications: [first] });
+  if (process.platform !== 'win32') assert.equal(lstatSync(ledger).mode & 0o077, 0);
+  assert.deepEqual(checkBundle(initial, commit, oracle), original);
+
+  candidate = commitCommand(fx, COMMAND.replace('{ usage }', '{ missing as usage }'));
+  await assert.rejects(build(), failure, 'missing named export must not be published');
+  unpublished();
+  checkSmoke(3, false);
+  assert.deepEqual(readFileSync(ledger), before);
+  assert.deepEqual(checkBundle(initial, commit, oracle), original);
+
+  candidate = commitCommand(fx, COMMAND);
+  tamper = true;
+  await assert.rejects(build(), /bundle|inventory|differ|hash|board-config/i);
+  unpublished();
+  checkSmoke(4, true);
+  assert.deepEqual(readFileSync(ledger), before);
+  tamper = false;
+  const next = await build();
+  checkSmoke(5, true);
+  const bytes = checkBundle(next, candidate, oracle);
+  const second = { key: key(candidate), sha256: hash(bytes) };
+  const published = readFileSync(ledger);
+  assert.deepEqual(JSON.parse(published.toString()), { current: second.key, publications: [first, second] });
+  checkSealed(next.folder);
+  assert.deepEqual(await build(), { ...next, built: false });
+
+  const damaged = async () => {
+    await assert.rejects(build(), /bundle|inventory|differ|link|mode|writable|unexpected|hash/i);
+    assert.deepEqual(readFileSync(ledger), published);
+  };
+  const board = join(next.folder, BOARD);
+  const parent = dirname(board);
+  const extra = join(parent, 'extra');
+  chmodSync(parent, 0o755);
+  mkdirSync(extra);
+  chmodSync(parent, 0o555);
+  await damaged();
+  chmodSync(parent, 0o755);
+  rmdirSync(extra);
+  chmodSync(parent, 0o555);
+
+  const alias = join(fx.root, 'board.mjs');
+  linkSync(board, alias);
+  await damaged();
+  if (process.platform === 'win32') chmodSync(alias, 0o644);
+  unlinkSync(alias);
+  chmodSync(board, 0o644);
+  await damaged();
+  chmodSync(board, 0o444);
+  if (process.platform !== 'win32') {
+    chmodSync(parent, 0o755);
+    await damaged();
+    renameSync(board, alias);
+    symlinkSync(alias, board);
+    chmodSync(parent, 0o555);
+    await damaged();
+    chmodSync(parent, 0o755);
+    unlinkSync(board);
+    renameSync(alias, board);
+    chmodSync(parent, 0o555);
+  }
+
+  replaceBoard(next.folder, 'changed cache bytes\n');
+  await damaged();
+  smoke.mock.resetCalls();
+  candidate = commitCommand(fx, 'export const = ;\n');
+  await assert.rejects(build(), (error) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /smoke|entrypoint|coordinator\.mjs/i);
+    assert.ok(!error.message.includes(second.key), error.message);
+    return true;
+  });
+  unpublished();
+  checkSmoke(1, false);
+  assert.deepEqual(readFileSync(ledger), published);
 });
