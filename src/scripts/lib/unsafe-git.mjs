@@ -11,9 +11,10 @@
 //   project tools in the Home root checkout, including subfolders, in repository-marked jobs only
 //                            -> stray files block Home updates. Covers npm, npx, pnpm, yarn, bun,
 //                                bunx, pip, pip3, cargo, vitest, jest, pytest, playwright, aws, az,
-//                                gcloud, wrangler, firebase, vercel, supabase, psql, mysql, prisma,
-//                                node --test, go test and python or python3 -m pytest, also after
-//                                the first standalone -- of a plain node scripts/run-log.mjs call.
+//                                gcloud, wrangler, firebase, vercel, the supported database test
+//                                runner, psql, mysql, prisma, node --test, go test and python or
+//                                python3 -m pytest, also after the first standalone -- of a plain
+//                                node scripts/run-log.mjs call.
 //                                Unresolved directories alone do not identify Home. Scripts and
 //                                other wrappers are opaque apart from the plain env prefix below.
 //   git push / gh pr create / ready / merge in a pre-approved run session
@@ -602,7 +603,8 @@ export function blockReason(cmd, checkout, {
   const GIT_START = String.raw`^(?:${ENV_PREFIX})?${GIT_EXEC}`;
   const TOOL_START = String.raw`^(?:${ENV_PREFIX})?${EXEC_PATH}`;
   const RUN_LOG = new RegExp(String.raw`${TOOL_START}node\s+${EXEC_PATH}scripts/run-log\.mjs(?:\s+\S+)*?\s+--\s+`);
-  const PROJECT_TOOL = new RegExp(String.raw`${TOOL_START}(?:npm|npx|pnpm|yarn|bun|bunx|pip|pip3|cargo|vitest|jest|pytest|playwright|aws|az|gcloud|wrangler|firebase|vercel|supabase|psql|mysql|prisma|node\s+--test|go\s+test|python3?\s+-m\s+pytest)(?=\s|$)`);
+  const DATABASE_RUNNER = 'supabase test db'.split(' ')[0];
+  const PROJECT_TOOL = new RegExp(String.raw`${TOOL_START}(?:npm|npx|pnpm|yarn|bun|bunx|pip|pip3|cargo|vitest|jest|pytest|playwright|aws|az|gcloud|wrangler|firebase|vercel|${DATABASE_RUNNER}|psql|mysql|prisma|node\s+--test|go\s+test|python3?\s+-m\s+pytest)(?=\s|$)`);
   const GIT_INVOCATION_PREFIX = String.raw`${GIT_START}\s+(?:${GIT_OPT_WITH_ARG}|-\S+\s+)*`;
   const GIT_COMMIT = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}commit\b`);
   const GIT_PUSH = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}push\b`);

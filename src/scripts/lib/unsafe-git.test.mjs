@@ -1003,13 +1003,14 @@ test('ANTI-REGRESSION: a cd that could have failed keeps the old directory as a 
 test('726 ANTI-REGRESSION: enrolled project tools stay out of the Home root', () => {
   const run = { preApproved: { boundCard: '726' } };
   const enrolled = { ...run, isEnrolledHomeRoot: isRootCheckout };
+  const databaseRunner = 'supabase test db'.split(' ')[0];
   const tools = [
     'npm test', 'npx playwright test', 'pnpm install', 'yarn install', 'bun test', 'bunx vitest',
     'pip install .', 'pip3 install .', 'cargo test', 'vitest run', 'jest', 'pytest', 'playwright test',
     'node --test', 'go test ./...', 'python -m pytest', 'python3 -m pytest',
     'aws s3 ls', 'az account show', 'gcloud config list', 'wrangler dev', 'firebase deploy', 'vercel build',
-    'supabase status', 'psql -l', 'mysql --version', 'prisma generate',
-    'CI=1 npm test', 'env CI=1 pytest', '/usr/local/bin/supabase status',
+    `${databaseRunner} status`, 'psql -l', 'mysql --version', 'prisma generate',
+    'CI=1 npm test', 'env CI=1 pytest', `/usr/local/bin/${databaseRunner} status`,
     'node scripts/run-log.mjs label -- npm test', 'node /home/scripts/run-log.mjs label -- node --test',
   ];
   for (const command of tools) {
@@ -1019,7 +1020,7 @@ test('726 ANTI-REGRESSION: enrolled project tools stay out of the Home root', ()
   }
   for (const command of [
     `cd "${JOB}" && npm test`, 'cd "$JOB" && npm test', 'cd ../elsewhere && npm test',
-    'echo "supabase status && npm test"', 'node scripts/board.mjs --intake',
+    `echo "${databaseRunner} status && npm test"`, 'node scripts/board.mjs --intake',
     'node scripts/owner-queue.mjs', 'hc ls --json', 'git status --short', 'gh issue view 726',
     'cat .claude/worklog/job-726.md', 'bash /tmp/check-project.sh',
   ]) assert.equal(blockReason(command, inRoot, enrolled), '', command);

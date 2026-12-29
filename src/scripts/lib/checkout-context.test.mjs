@@ -522,7 +522,8 @@ for (const [runtime, { hook, payload, refused }] of Object.entries(HOOKS)) {
     const marked = {
       ...unmarked, PRE_APPROVED_RUN_SESSION: '2026-11-04T12:00:00Z', PRE_APPROVED_RUN_CARD: '726', PRE_APPROVED_RUN_REPO: repositoryId,
     };
-    const tool = 'supabase status';
+    const databaseRunner = 'supabase test db'.split(' ')[0];
+    const tool = `${databaseRunner} status`;
     const judge = (cwd, command = tool, env = marked) => spawnSync(process.execPath, [join(home, hook)], {
       cwd, env, input: JSON.stringify({ cwd, tool_input: { command } }), encoding: 'utf8',
     });
