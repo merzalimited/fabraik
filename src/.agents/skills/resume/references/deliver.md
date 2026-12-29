@@ -8,6 +8,7 @@
   - Receipt reuse
   - Generated manifest overlap
   - Evidence for publication
+  - Post-Ready CI notes
   - The pull request route
     - Step 1: Rebase, settle the convergence checks, push and open the draft
     - Step 2: The external review
@@ -199,6 +200,21 @@ Evidence-only rendering leaves review validation to the session. Exit 3 or 2 emi
 owed checks under **Receipt reuse**, missing reviews under the authorized review route, and invalid inputs from
 their diagnostics, then repeat the render. Use the template's slots and the saved-body and publication checks.
 
+### Post-Ready CI notes
+
+If the only update after Ready is the outcome of continuous integration (CI) that ran on the unchanged reviewed
+head, post a comment with `gh pr comment <pr> --body-file <note>`. Name the full reviewed commit and the outcome,
+such as a retry that passed locally and on GitHub. From a [home](home-job.md), include `--repo github.com/<repository>`.
+Leave the pre-Ready evidence, saved review and published body intact. Keep the same Ready attempt without
+returning to draft or restarting CI. The comment grants no approval and settles no check. Require the original
+checks and verify the reviewed head again before the pinned merge or queue submission.
+
+Follow [declared-check settlement](merge-on-evidence.md#after-ready) separately. Before rebasing or changing
+code, the reviewed head or any pre-Ready local or review evidence, return the pull request to draft. If queued,
+[withdraw the entry](herdr-job.md#deliver-through-the-native-merge-queue) first. If holding a reservation,
+follow **Release while waiting** in [Deliver](deliver-reserve.md). Follow the route's repair and review steps
+and require fresh CI before merge.
+
 ### The pull request route
 
 1. Rebase onto `origin/main`. A rebase replays commits without the commit gate, so in the canonical repository each
@@ -246,6 +262,7 @@ their diagnostics, then repeat the render. Use the template's slots and the save
    Otherwise judge automatic delivery again under **At push** in [Merging on evidence](merge-on-evidence.md).
    Revalidate any skip, and any security verdict as [Security review](review-routes.md#security-review) says, before
    Ready and merge. Use `gh pr ready <pr>` to start continuous integration (CI).
+   To record a CI outcome, follow [Post-Ready CI notes](#post-ready-ci-notes).
    A Claude Code Herdr job arms the pull request and holds its watch as **Watch a Claude Code Herdr merge** in [deliver-reserve.md](deliver-reserve.md) says before
    [the pinned merge](herdr-job.md#the-merge-route). Other jobs without a declared check run the standalone
    `gh pr merge --auto --squash --delete-branch --match-head-commit <head> <pr>`, with the pull request's current head the

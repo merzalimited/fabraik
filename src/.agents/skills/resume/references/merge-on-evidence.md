@@ -305,7 +305,8 @@ off before releasing any reservation. A Claude Code holder stops any active watc
 ending the holder. Follow the custody order in [Deliver](deliver-reserve.md) under **Release while waiting**
 and **Release the reservation**. If custody cannot be settled, use [stopped delivery](herdr-recovery.md).
 For a required runner confirmed offline that only the owner can start, use the existing runner recovery to ask once
-after restoring draft and releasing any reservation. Any unrelated change after Ready returns through the review
+after restoring draft and releasing any reservation. Follow [Post-Ready CI notes](deliver.md#post-ready-ci-notes)
+for a CI comment. For any other change unrelated to settlement after Ready, return to draft and repeat the review
 and final-rebase route. A marker hold follows the owner route and preserves a matching same-head settlement.
 
 ## Baselined checks
