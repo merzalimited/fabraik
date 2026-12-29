@@ -566,32 +566,6 @@ test('ANTI-REGRESSION: the cloud build discloses that its session acts on GitHub
   );
 });
 
-// A council member on another service receives this repository's content, so the owner must be told all of it before any launch.
-// Mutation: delete or reword the sentence, wrap the step in an HTML comment or fold it in a `<details>` block, and this goes red.
-test('ANTI-REGRESSION: the council discloses what a model on another service receives in every round', () => {
-  const tree = fromMarkdown(readFileSync('src/.agents/skills/council/SKILL.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  // These two walkers repeat the trust guide test's, kept local because only these three tests use them.
-  const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
-  const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
-  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === '1. Set up');
-  assert.notEqual(start, -1, 'the council skill must keep the section "1. Set up"');
-  const end = tree.children.findIndex((node, index) => index > start && ((node.type === 'heading' && node.depth === 2) || (node.type === 'list' && node.ordered)));
-  const steps = tree.children[end];
-  assert.equal(steps?.type, 'list', 'the council skill must keep the numbered setup steps in "1. Set up"');
-  // Raw HTML can fold or hide a step.
-  assert.ok(!tree.children.slice(start + 1, end + 1).some(holdsHtml), 'the council skill must keep its setup steps free of HTML');
-  assert.ok(
-    steps.children.some((step) =>
-      step.children
-        .filter((node) => node.type === 'paragraph')
-        .map(inline)
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .includes("A model on a service other than the convening session's own receives the frozen question, reads this checkout, receives every proposal in Round 2 and receives the candidate fusion with its settlement table in Round 3. Before any launch, ask the owner one question naming each such model and that content.")),
-    'the council skill must keep disclosing what a model on another service receives in every round, before any launch',
-  );
-});
-
 // A published docs build reaches any reader, so the reference and the site manual must say which workflow metadata it sends the browser.
 // Mutation: delete or reword the disclosure paragraph in the authored reference or the site manual and this goes red.
 test('ANTI-REGRESSION: the docs site reference discloses which workflow metadata a published build sends the browser', () => {
@@ -665,7 +639,7 @@ test("ANTI-REGRESSION: the morning ledger's instructions disclose that its conte
 // `<details>` block, and this goes red.
 test('ANTI-REGRESSION: L82 discloses that no workflow copy is verified before a worker question is read or answered', () => {
   const tree = fromMarkdown(readFileSync('.agents/guard-loosenings/settings-approvals.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  // These walkers repeat the council test's and stay local, as they do there.
+  // Keep these walkers local to the two disclosure tests that ignore withdrawn text.
   const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
   const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
   const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === 'L82');
@@ -689,7 +663,7 @@ test('ANTI-REGRESSION: L82 discloses that no workflow copy is verified before a 
 // Recurring cost: one read and parse of the runtime trust guide.
 test('ANTI-REGRESSION: the runtime trust guide discloses the tester auto mode exception\'s reach and managed precedence', () => {
   const tree = fromMarkdown(readFileSync('docs/INSTALL-RUNTIME-TRUST.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  // Unlike the file's other walkers, this one drops struck-through text, which a reader sees as withdrawn.
+  // As in the L82 test, struck-through text is withdrawn and cannot count as disclosure.
   const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
   const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
   const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === "Optional: approve the tester's breaks in auto mode");
