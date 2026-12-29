@@ -1513,7 +1513,8 @@ function writeCache(paths, readStartedAt, readId, problems, machineProblems, ite
     format: CACHE_FORMAT, readStartedAt, readId, refreshedAt: now.toISOString(), fetchedAt, digestUnread, machineProblems, ...shown,
   });
   const tooLarge = (shown) => Buffer.byteLength(cache(shown)) > CACHE_MAX_BYTES - FAILED_READ_BYTES;
-  let shown = { problems, items, boards, unboarded };
+  const current = items.filter((item) => item.category !== 'menu' || item.handledAt === undefined || isToday(item.handledAt));
+  let shown = { problems, items: current, boards, unboarded };
   if (tooLarge(shown)) {
     shown = {
       ...shown,
@@ -2475,9 +2476,9 @@ async function proof({ home, key, head, identity }) {
 // --- Waiting menus ---------------------------------------------------------------------------------------------------
 //
 // A coordinated job or Coordinator records its ask under `<home>/data/fabraik-asks/<terminal>/<askId>/` as
-// `scripts/lib/owner-menu.mjs` writes it. A refresh lists the newest ask that waits or has a receipt, with the cause
-// and words for older failed answers, and an older ask whose answer went through today, without its words. An answered ask carries
-// `handledAt`, when its `end.json` was written, in epoch milliseconds. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
+// `scripts/lib/owner-menu.mjs` writes it. A refresh keeps waiting and in-flight asks, failed answers with their cause
+// and words, and only today's successful answers, without their words if superseded. Only successful answers carry
+// `handledAt`, when `end.json` was written, in epoch milliseconds. Claude menus wait while blocked. Hook-held Codex and Antigravity questions wait
 // while the verified generation reports working in their own app and their hook and deadline are active, with native IDs
 // for each question. Coordinator questions have no card. Claude delivery questions and Claude or Codex job marker
 // questions attach a decision version. A Claude handoff uses the hook's delivery receipt. A held question distinguishes
