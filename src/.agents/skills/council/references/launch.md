@@ -39,7 +39,7 @@ where only the Codex seats are installed, the `developer_instructions` of `.code
 `<request>`. Write the session-only policy of the
 [Antigravity supplemental review](../../resume/references/review-routes.md#optional-antigravity-supplemental-review) to
 `<launch>/settings.json`, with `<peer-out>` set to the attempt folder. Then run, with `<model>` set to the listed `-high`
-form of the requested model or, when unnamed, the table's model.
+form of the selected model.
 
 ```sh
 agy --model "<model>" --effort high --sandbox --disable-slash-commands --settings "<launch>/settings.json" \
