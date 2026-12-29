@@ -1,19 +1,19 @@
 // A bundle combines one verified workflow with selected objects from the Home's reviewed main.
 // Neither checkout supplies code to the materializer.
-import { spawnSync as spawn } from 'node:child_process';
+import { execFileSync, spawnSync as spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { devNull, homedir } from 'node:os';
+import { devNull, homedir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
-import { changeableAncestor, leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
+import { aclGrantsOthers, changeableAncestor, leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
 import { longRealpath, MANIFEST_PATH, parseManifest, readManifest, regionText, renderedSeats, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { ghExec } from '../../src/scripts/lib/gh-exec.mjs';
 import { projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
 import { policyText } from '../../src/scripts/lib/lane/command.mjs';
 import { parsePolicy } from '../../src/scripts/lib/lane/policy.mjs';
-import { isCanonicalLeadFolder } from '../../src/scripts/lib/pre-approved-run.mjs';
+import { insideWindowsProfile, isCanonicalLeadFolder } from '../../src/scripts/lib/pre-approved-run.mjs';
 import { SETTINGS_PATH } from '../../src/scripts/lib/runtimes.mjs';
 import { checkOwnership, loadRelease, MAX_BYTES } from './fabraik-release.mjs';
 import { sourcePath } from './factory-commit.mjs';
@@ -347,7 +347,7 @@ function writeLedger(root, ledger, lock) {
   writeRecord(join(root, LEDGER), `${JSON.stringify(ledger, null, 2)}\n`, lock);
 }
 
-function prepareBundle(root, config, workflow, spawnSync) {
+async function publishBundle(root, config, workflow, spawnSync, selection) {
   const { commit } = workflow;
   const { configHash } = config;
   const payload = composeBundle(config, workflow);
@@ -358,36 +358,41 @@ function prepareBundle(root, config, workflow, spawnSync) {
   if (recorded && recorded.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
   const built = !lstatSync(folder, { throwIfNoEntry: false });
   const candidate = built ? mkdtempSync(join(root, '.stage-')) : folder;
-  if (built || !recorded) {
-    // An interrupted rename or collection can leave an unrecorded key. Prove it afresh in place.
-    if (built) writeBundle(candidate, payload);
-    verifyBundle(candidate, publication);
-    const problem = smokeProblem(candidate, spawnSync);
-    if (problem) {
-      const inventory = verifyBundle(candidate, publication);
-      if (built) removeStagedBundle(candidate, inventory);
-      throw problem;
+  let staged = false;
+  try {
+    if (built || !recorded) {
+      // An interrupted rename or collection can leave an unrecorded key. Prove it afresh in place.
+      if (built) writeBundle(candidate, payload);
+      verifyBundle(candidate, publication);
+      staged = built;
+      const problem = smokeProblem(candidate, spawnSync);
+      if (problem) {
+        if (!built) verifyBundle(candidate, publication);
+        throw problem;
+      }
     }
+    return await withStoreLock(root, (lock) => {
+      selection?.checkSelection();
+      lock.check();
+      const { current, publications } = readLedger(root);
+      const latest = publications.find((entry) => entry.key === key);
+      verifyBundle(candidate, publication);
+      if (recorded?.sha256 !== latest?.sha256 || (built && lstatSync(folder, { throwIfNoEntry: false }))) {
+        throw new Error(`workflow bundle publication collision at ${folder}. Retry selection.`);
+      }
+      lock.check();
+      if (built) {
+        renameSync(candidate, folder);
+        staged = false;
+      }
+      if (!latest) publications.push(publication);
+      if (key !== current) writeLedger(root, { current: key, publications }, lock);
+      if (selection?.pinPath) writeRecord(selection.pinPath, `${commit}\n`, lock);
+      return { folder, built, commit, configHash };
+    });
+  } finally {
+    if (staged) removeStagedBundle(candidate, verifyBundle(candidate, publication));
   }
-  return { publication, candidate, recorded, bundle: { folder, built, commit, configHash } };
-}
-
-function activate(root, { publication, candidate, recorded, bundle }, lock) {
-  const { folder, built } = bundle;
-  const { key } = publication;
-  lock.check();
-  const { current, publications } = readLedger(root);
-  const latest = publications.find((entry) => entry.key === key);
-  const inventory = verifyBundle(candidate, publication);
-  if (recorded?.sha256 !== latest?.sha256 || (built && lstatSync(folder, { throwIfNoEntry: false }))) {
-    if (built) removeStagedBundle(candidate, inventory);
-    throw new Error(`workflow bundle publication collision at ${folder}. Retry selection.`);
-  }
-  lock.check();
-  if (built) renameSync(candidate, folder);
-  if (!latest) publications.push(publication);
-  if (key !== current) writeLedger(root, { current: key, publications }, lock);
-  return bundle;
 }
 
 function previousBundle(root) {
@@ -404,8 +409,17 @@ function previousBundle(root) {
 
 function privateFolder(path) {
   mkdirSync(path, { recursive: true, mode: 0o700 });
-  if (!isCanonicalLeadFolder(path) || (process.platform !== 'win32' && changeableAncestor(path))) {
+  // Match checkLockFolder before preparation, including directories that never hold a lock.
+  if (process.platform === 'win32') {
+    const profile = longRealpath(homedir());
+    if (!insideWindowsProfile(profile, longRealpath(path))) throw new Error(`${path} must be inside the user profile ${profile} on Windows`);
+    return path;
+  }
+  if (!isCanonicalLeadFolder(path) || changeableAncestor(path)) {
     throw new Error(`expected a private workflow directory at ${path}`);
+  }
+  if (process.platform === 'darwin' && aclGrantsOthers(execFileSync('/bin/ls', ['-lde', path], { encoding: 'utf8' }), userInfo().username, true)) {
+    throw new Error(`${path} has an access control list that lets another account change it`);
   }
   return path;
 }
@@ -433,8 +447,7 @@ export async function materializeWorkflowBundle({ home, env = process.env, exec 
     const runner = gitRunner(env, root, spawnSync);
     const config = reviewedHome(physical, runner(physical));
     const workflow = await verifiedWorkflow(config.lock, root, runner, exec);
-    const prepared = prepareBundle(root, config, workflow, spawnSync);
-    return await withStoreLock(root, (lock) => activate(root, prepared, lock));
+    return await publishBundle(root, config, workflow, spawnSync);
   } catch (cause) {
     const previous = await withStoreLock(root, () => previousBundle(root));
     if (!previous) throw cause;
@@ -523,7 +536,7 @@ export async function resolveWorkflowBundle({ home, env = process.env, exec = gh
   const readPin = () => readSelection(settings, 'pin');
   if (action === 'resume') {
     return withStoreLock(root, (lock) => {
-      readPin();
+      if (!readPin()) throw new Error(`No active workflow pin for Home ${physical}. Run resume from the pinned Home root.`);
       writeRecord(pinPath, '', lock);
       return { commit: null };
     });
@@ -553,21 +566,14 @@ export async function resolveWorkflowBundle({ home, env = process.env, exec = gh
   const workflow = gitMode
     ? await selectedGitWorkflow({ root, runner, proof, config, target, selection, publishTip })
     : await verifiedWorkflow(config.lock, root, runner, exec);
-  let prepared;
   try {
-    prepared = prepareBundle(root, config, workflow, spawnSync);
+    return await publishBundle(root, config, workflow, spawnSync, { checkSelection, pinPath: requested ? pinPath : undefined });
   } catch (cause) {
     if (gitMode && !target && cause instanceof SmokeFailure && await withStoreLock(root, () => previousBundle(root))) {
       throw new Error(`${cause.message}. Run fabraik-run.mjs pin previous to roll back.`, { cause });
     }
     throw cause;
   }
-  return withStoreLock(root, (lock) => {
-    checkSelection();
-    const bundle = activate(root, prepared, lock);
-    if (requested) writeRecord(pinPath, `${bundle.commit}\n`, lock);
-    return bundle;
-  });
 }
 
 export async function resolveWorkflowCommand(home, command) {
@@ -598,7 +604,7 @@ function referenceKeys(inventory) {
   return keys;
 }
 
-// Only touch names the sealed walk verified under this lock. A partial removal stays outside the published namespace.
+// Only touch names the sealed walk verified. A partial removal stays outside the published namespace.
 function removeStagedBundle(stage, { folders, paths }) {
   if (process.platform !== 'win32') {
     for (const folder of folders) chmodSync(join(stage, folder), 0o755);
