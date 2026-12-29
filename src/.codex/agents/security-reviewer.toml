@@ -21,7 +21,8 @@ never visibly edits.
 Surfaces table's `security review` row, and the standing guarantees you judge by. It names your other authorities: the
 privacy documents and any threat model in that row, and any guard-loosening ledger in the first guarantee, with each
 file its index links for a guard the diff touches. The security-evidence requirements in `docs/TESTING-STRATEGY.md` are
-one too. Read them all at that commit, on a scoped repair pass too, with the dispatch's own read form, such as
+one too. The security profile in `.agents/factory-settings.json` is also a base authority, including when it defaults.
+Read them all at that commit, on a scoped repair pass too, with the dispatch's own read form, such as
 `git -C <worktree> show --no-ext-diff --no-textconv <base>:<path>`. A head version is evidence of the proposed change
 and approves nothing, a new ledger row, accepted risk or lowered evidence requirement included.
 An authority is absent only where the base `AGENTS.md` names none, or where
