@@ -251,7 +251,7 @@
     },
     {
       "path": ".agents/skills/resume/references/chief-delegation.md",
-      "sha256": "5674c4c08f9026063161438af913f946c10792b3440d308e7be1be8d957c05e9"
+      "sha256": "595b0e29f8ecc92069733eafc1a9a2ff8e68d6a9ccaee6096cd92a9d810a534b"
     },
     {
       "path": ".agents/skills/resume/references/claim-reads.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "849c9b29bbd221dd5946f2833c7707d7fe092e64390a0cd0174a4e61ba52a8a7"
+      "sha256": "53596fca89db93d001def311295683fda5c7fc98ff0b56b50c689c044ff0bfbc"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -395,7 +395,7 @@
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
-      "sha256": "a7fa016a40988071c30c16df3dea1c277f07befd041e69bad8ee816e698052cd"
+      "sha256": "e4be8c86d8332c3d8ac05afb17f21bef68be85625d6f78ceb79c5fd981c7d2a9"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/chief-delegation.md",
-      "sha256": "5674c4c08f9026063161438af913f946c10792b3440d308e7be1be8d957c05e9"
+      "sha256": "595b0e29f8ecc92069733eafc1a9a2ff8e68d6a9ccaee6096cd92a9d810a534b"
     },
     {
       "path": ".claude/skills/resume/references/claim-reads.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "849c9b29bbd221dd5946f2833c7707d7fe092e64390a0cd0174a4e61ba52a8a7"
+      "sha256": "53596fca89db93d001def311295683fda5c7fc98ff0b56b50c689c044ff0bfbc"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -1083,7 +1083,7 @@
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",
-      "sha256": "a7fa016a40988071c30c16df3dea1c277f07befd041e69bad8ee816e698052cd"
+      "sha256": "e4be8c86d8332c3d8ac05afb17f21bef68be85625d6f78ceb79c5fd981c7d2a9"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",

@@ -20,22 +20,39 @@ Delegation works only on Linux.
   engineering checkpoints strictly within the card's approved outcome, scope and reversibility, such as a plan, a repair,
   a test list, a documentation alignment or a scope choice. It also includes the two review approvals below.
 
-Any ambiguous, unclassified or unreadable question is Class A. A checkpoint's kind is a routing hint and never decides
-who answers: code checks an ask's form and never its meaning, so Chief checks each question against the approved card,
-its scope and its reversibility, and refuses what it cannot settle. The relay and the job's hook take a Chief answer
-only for an ask from a job, not the Coordinator, that every tab passes, or the whole ask is Class A and waits for the
-owner. For [Claude Code review approvals](#claude-code-review-approvals) use the separate menu rules below. These rules apply to all other checkpoints.
+Any ambiguous, unclassified or unreadable question is Class A.
 
-- Each tab is single-select, with 2 to 4 options.
-- Each tab's header is one of `B plan`, `B repair`, `B test list`, `B doc align` or `B scope`. Alternatively the whole ask
-  is one tab holding an exact fixed template, its choices in this order: `B extra pass` with `Run one more pass` and
-  `Park the card`, or `B simplify` with `Remove as proposed` and `Park the card`.
-- No tab offers `Yes, deliver`, `Merge and defer these findings`, `Merge and accept these testing gaps`, `Approve this settings change` or `I removed the
-  marker`, ends on an `Approval covers` line, or carries a `version`. A mixed menu with one such tab is refused whole.
+## Job question headers
+
+For a coordinated Claude Code or Codex job, choose the exact header for each tab even when delegation is off.
+The Coordinator's own questions are exempt and always stay with the owner.
+
+- For an ordinary Class-B checkpoint use `B plan`, `B repair`, `B scope`, `B test list` or `B doc align`.
+- For a Class-B extra pass or trim use one single-select tab alone with these choices in order.
+  - `B extra pass` offers `Run one more pass` and `Park the card`.
+  - `B simplify` offers `Remove as proposed` and `Park the card`.
+- For a human-only question use `Owner`. Keep [approval and marker questions](owner-answer.md#a-herdr-job) unchanged.
+
+The hook restores approval choices before checking headers. It exempts only the tab that ends with an exact
+`Approval covers` line or offers `Yes, deliver`, `Merge and defer these findings`, `Merge and accept these testing gaps`,
+`Approve this settings change` or `I removed the marker`. To keep a mislabelled checkpoint from waiting on the owner,
+the hook refuses the whole menu before it reaches the Inbox if any other tab fails. Correct the header or template
+using the hint and retry the native question.
+
+## Who can answer
+
+Passing the header check grants no authority. Code checks form, so Chief checks each question
+against the approved card, its scope and its reversibility, and refuses what it cannot settle. The relay and the
+job's hook take a Chief answer only if every tab qualifies. One `Owner` tab keeps the whole menu with the owner.
+For [Claude Code review approvals](#claude-code-review-approvals) use the separate menu rules below. For all other
+Class-B checkpoints the following conditions apply.
+
+- Each tab is an ordinary Class-B checkpoint with 2 to 4 options and a single choice, or the whole menu matches one fixed template.
+- No tab offers an owner-only choice listed above or ends on an approval line. The ask carries no version or version error.
 - No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
 
-The relay and hook refuse runtime permission and plan prompts, marker and delivery options, mixed menus and every
-approval outside the two exceptions below. The meaning-level Class-A doors, money, external
+The relay and hook refuse Chief's answer to runtime permission and plan prompts, marker and delivery options, mixed
+Class-A and Class-B menus and every approval outside the two exceptions below. The meaning-level Class-A doors, money, external
 accounts and repositories, publishing releases or packages, and deploys, and the owner's direction, rest on Chief's charter, which
 refuses ambiguity, and on the job's rule below that a Chief answer never authorises a Class-A action.
 
@@ -47,8 +64,7 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
 
 **The job's rules.** A job that asks a Class-B checkpoint, or acts on an answer marked as Chief's, follows these.
 
-- Ask a listed checkpoint, one fixed template alone or one review approval question below. Put everything else in an
-  ordinary question to the owner. A Class-A question is the owner's whatever header it carries.
+- A Class-A question is the owner's whatever header it carries.
 - A Chief answer never authorises a Class-A action. The job takes the answer for its one checkpoint and, where the action
   needs the owner, asks the owner.
 - Record each Chief answer in the worklog: each tab's header and choice, Chief's rationale and the `askId`.
@@ -60,7 +76,7 @@ charter, the rationale it gives, the morning digest and every guarded Class-A ac
   allows it. A second is refused with `the job's one extra pass is spent`. It is not counted in the cap
   below.
 - **`B simplify`** is for one trim at a Repair stop, only where [repair-stop.md](repair-stop.md) lets the strike go to
-  Chief. The question names what is removed. The job never asks a trim under another header, and Chief refuses one that
+  Chief. The question names what is removed. The job never asks Chief for a trim under another header. Chief refuses one that
   is not a pure removal keeping every acceptance criterion, required test, guard and product meaning. A sign-off card's
   trim is eligible; removing or loosening a guard is Class A. It buys no extra pass and resets no strike. Every other
   choice at a non-converging stop is the owner's.

@@ -95,10 +95,11 @@ job asks the owner to choose between parking the card and the smallest design th
 addition, still meets every acceptance criterion and keeps every required test and constraint, and says what it gives
 up. Where that design needs a round no budget covers, whether or not a seat checks it, the question names that one
 round and any exception to the correction ceiling, and his pick buys it. Once for the job, while a delegation window is
-open, Chief may answer instead, through the exact `B simplify` question in [Chief delegation](chief-delegation.md), only
+open, Chief may answer instead, through the [exact `B simplify` template](chief-delegation.md#job-question-headers), only
 where the design does nothing but remove work the card did not ask for, keeps every acceptance criterion, required test,
 guard and product meaning, and needs no round outside its budget and no exception to the ceiling. That trim buys no pass
-and resets no strike. The job builds the pick, which ends the stop.
+and resets no strike. For an owner-only decision here, a coordinated Claude Code or Codex job uses `Owner`.
+The job builds the pick, which ends the stop.
 A finding the design removes is settled by removal, once any check **Repair** requires has run. The scope keeps its
 name, what it spent and its finding history, and the triggers above apply to any check the pick needs; every later
 scope starts clean.
@@ -112,8 +113,10 @@ completed seat review. For any repair or review that would spend a pass, the job
 parking the card.
 
 **Extra passes.** An extra pass is one named round past one converging scope's cap. The owner's yes to that round buys
-it. So does the job's one Chief answer of `Run one more pass`, as [Chief delegation](chief-delegation.md)
-says, while fewer than two scopes of the job are struck. An owner yes renews no budget, and a push approval, a marker
+it. So does the job's one Chief answer of `Run one more pass` on the
+[exact `B extra pass` template](chief-delegation.md#job-question-headers) while fewer than two scopes of the job
+are struck. For an extra pass only the owner can grant, a coordinated Claude Code or Codex job uses `Owner`.
+An owner yes renews no budget, and a push approval, a marker
 release or a deferral approval buys no pass. Approving optional machinery adds no acceptance criterion.
 
 **Deferral.** A finding the **Finding bar**'s floor names, one on behaviour the card requires, or one that a test does
