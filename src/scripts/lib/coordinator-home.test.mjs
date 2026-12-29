@@ -13,9 +13,11 @@ import { boardRequestKind, issueItemReply, leanBoardPage, leanNode, membership }
 import { followMain } from './coordinator.mjs';
 import { observeCodexBinding } from './herdr-binding.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
+import { workerMarks } from './gh-exec.mjs';
 import { localHomeProject } from './home-project.mjs';
+import { blockReason } from './unsafe-git.mjs';
 import { STORE } from './workflow-pin.mjs';
-import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, SESSION, RUN_AT, KEPT_SESSION, KEPT_RUN, keptLabels, pinGit, pinMark, liveRecord,
+import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, SESSION, RUN_AT, WAKE_RECEIPT, KEPT_SESSION, KEPT_RUN, keptLabels, pinGit, pinMark, liveRecord,
   deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_CAPABILITIES, CODEX_JOB_PROMPT, CODEX_PINNED_GUIDANCE, jobFixture, READY_BOARD, worktreeOf, addKept,
   launchesReplacement, resumeOptions, advanceMain, retainedArgv, workflowLabels, addRetained, trackerWrites, assertStartReadsOnly, codexExecutable,
   CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, commitCodexContracts, pinnedProject, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
@@ -2116,6 +2118,120 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start launches one nativel
     under.details.t0 = { ...liveRecord({ foreground: 'codex', argv: ['/usr/bin/env', 'codex'] }), address: 't0', cwd: world.home };
     assert.deepEqual(outcome(under, await startPlaced(world, under), 5), expected({ created: newSpace }));
   });
+});
+
+// New behaviour: #763, L25, L37 and L69. Both checks see the environment the worker was actually given.
+test('ANTI-REGRESSION: 763 a placed job claims and publishes only its own reviewed branch', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const { code, lines, events } = await startPlaced(world, placedJob(world));
+  assert.equal(code, 0, lines.join('\n'));
+  const launch = launchedAs(events.find(({ tool, args }) => tool === 'hc' && args[0] === 'run')?.args);
+  assert.ok(launch);
+  const claude = launch.argv.indexOf('claude');
+  assert.equal(launch.argv[0], '/usr/bin/env');
+  assert.ok(claude > 1);
+  /** @type {NodeJS.ProcessEnv} */
+  const launched = Object.fromEntries(launch.argv.slice(1, claude).map((word) => {
+    const at = word.indexOf('=');
+    assert.ok(at > 0);
+    return [word.slice(0, at), word.slice(at + 1)];
+  }));
+  assert.deepEqual(workerMarks(launched), { login: 'owner', commit: world.commit });
+  assert.deepEqual([launched.PRE_APPROVED_RUN_SESSION, launched.PRE_APPROVED_RUN_CARD, launched.PRE_APPROVED_RUN_REPO, launched.FABRAIK_COORDINATED_JOB],
+    [RUN_AT, '5', 'R_enrolled', '1']);
+
+  const worktree = join(world.home, 'worktrees', 'enrolled', 'job-5');
+  pinGit(world.enrolled, 'worktree', 'add', '-b', 'job/5', worktree);
+  const head = pinGit(worktree, 'rev-parse', 'HEAD');
+  const base = 'a11ce5ed'.repeat(5);
+  const repository = `${ENROLLED_OWNER}/enrolled`;
+  const origin = `https://github.com/${repository}.git`;
+  const entry = { path: worktree, head, branch: 'refs/heads/job/5', repository };
+  const review = join(world.home, '.claude', 'worklog', 'enrolled', `job_5-review-${head}`);
+  const receipt = WAKE_RECEIPT.replace(/head=\S+/, `head=${head}`);
+  const clear = [
+    '## Not done', '', 'Nothing', '', '## Merge Danger', '', 'Undo: easy, a later commit reverts it.', 'Reach: narrow, one file.', '',
+    '## Evidence', '', 'no visual change', '', 'Passed: focused tests.', receipt, 'Failed: none', 'Untested: none', `Reviewed commit: ${head}`, '',
+    '## Review', '', 'Review: tier=code rounds=1 raised=0 fixed=0 dismissed=0 deferred=0', '',
+  ].join('\n');
+  mkdirSync(review, { recursive: true });
+  writeFileSync(join(review, 'body.md'), clear);
+
+  // The clone redirects origin to disk. Stand in for external reads here since importing unsafe-git.test runs its suite.
+  /** @type {string[]} */
+  const unexpected = [];
+  const unread = (call) => {
+    unexpected.push(call);
+    throw new Error(`unexpected read: ${call}`);
+  };
+  const git = (args, cwd) => {
+    const call = args.join(' ');
+    if (cwd !== worktree) return unread(`git in ${cwd}: ${call}`);
+    if (call === 'remote get-url origin' || call === 'remote get-url --push --all origin') return `${origin}\n`;
+    if (call === 'symbolic-ref --quiet --short HEAD') return 'job/5\n';
+    if (call === 'rev-parse --show-toplevel') return `${worktree}\n`;
+    if (call === 'rev-parse HEAD') return `${head}\n`;
+    if (call === '--no-replace-objects rev-parse --verify --quiet refs/remotes/origin/main^{commit}') return `${base}\n`;
+    if (args[0] === '--no-replace-objects' && args[1] === 'ls-tree') return `100644 ${'e'.repeat(40)} .agents/factory-settings.json\n`;
+    if (call === 'config --get-all remote.origin.push') throw Object.assign(new Error('unset'), { status: 1 });
+    return unread(`git ${call}`);
+  };
+  const id = 'R_enrolled';
+  const pullRequest = { number: 12, state: 'OPEN', headRefName: 'job/5', baseRefName: 'main', headRepository: { id }, isCrossRepository: false,
+    headRefOid: head, baseRefOid: base, isDraft: false, autoMergeRequest: null, isInMergeQueue: false, isMergeQueueEnabled: false };
+  const empty = { pageInfo: { hasNextPage: false }, nodes: [] };
+  const issue = { state: 'OPEN', title: 'Enrolled job', lastEditedAt: null, labels: empty, comments: empty };
+  const judge = (command, env = launched, body = clear) => {
+    const exec = (args) => {
+      const call = args.join(' ');
+      if (call === `repo view --json id,nameWithOwner,defaultBranchRef -- ${origin}`) return JSON.stringify({ id, nameWithOwner: repository, defaultBranchRef: { name: 'main' } });
+      if (call === 'repo view --json id') return JSON.stringify({ id });
+      if (call === 'pr view 12 --json body') return JSON.stringify({ body });
+      if (call === `api repos/${repository}/commits/${head}/status?per_page=100`) return JSON.stringify({ sha: head, total_count: 0, statuses: [] });
+      if (call.startsWith('api graphql -f ') && args.slice(4, 9).join(' ') === `-f owner=${ENROLLED_OWNER} -f name=enrolled -F`) {
+        if (args[9] === 'number=12' && args[3].includes('pullRequest(')) return JSON.stringify({ data: { repository: { id, pullRequest } } });
+        if (args[9] === 'number=5' && args[3].includes('issue(')) return JSON.stringify({ data: { viewer: { login: 'owner' }, repository: { id, issue } } });
+      }
+      return unread(`gh ${call}`);
+    };
+    const { PRE_APPROVED_RUN_SESSION: start, PRE_APPROVED_RUN_CARD: boundCard, PRE_APPROVED_RUN_REPO: repositoryId } = env;
+    const bound = repositoryId === undefined ? undefined : { repositoryId, worktree: () => worktree };
+    const preApproved = start === undefined ? null : { start, boundCard, coordinated: env.FABRAIK_COORDINATED_JOB === '1', bound, env, git, exec };
+    const checkout = { cwd: command.startsWith('git push') ? worktree : world.home, isRootCheckout: (dir) => dir === world.home };
+    return blockReason(command, checkout, { preApproved, env, homeJobs: () => [entry], publication: { git, exec } });
+  };
+
+  const push = 'git push -u origin job/5';
+  const draft = `gh pr create --repo github.com/${repository} --head job/5 --base main --draft --title Change --body-file body.md`;
+  const ready = `gh pr ready --repo github.com/${repository} 12`;
+  const merge = `gh pr merge --squash --delete-branch --match-head-commit ${head} --repo github.com/${repository} 12`;
+  const allowed = { push: judge(push), draft: judge(draft), ready: judge(ready), merge: judge(merge) };
+  const refused = {
+    host: judge(push, { ...launched, GH_HOST: 'github.example.com' }),
+    repo: judge(push, { ...launched, GH_REPO: 'other/project' }),
+    inlineHost: judge(`GH_HOST=github.com ${ready}`),
+    inlineRepo: judge(`GH_REPO=other/project ${draft}`),
+    origin: judge(ready.replace(repository, 'other/project')),
+    binding: judge(push, { ...launched, PRE_APPROVED_RUN_REPO: 'R_other' }),
+    branch: judge('git push origin job/6'),
+    pin: judge(merge.replace(head, base)),
+    review: judge(merge, launched, clear.replace(`Reviewed commit: ${head}`, `Reviewed commit: ${base}`)),
+    missingLogin: judge(push, { ...launched, FABRAIK_ADMITTED_LOGIN: undefined }),
+    missingCommit: judge(push, { ...launched, FABRAIK_ADMITTED_HOME_COMMIT: undefined }),
+    unmarked: judge(push, { ...launched, FABRAIK_ADMITTED_LOGIN: undefined, FABRAIK_ADMITTED_HOME_COMMIT: undefined }),
+  };
+  assert.deepEqual(unexpected, []);
+  for (const reason of [refused.host, refused.missingLogin, refused.missingCommit, refused.unmarked]) assert.match(reason, /publishes nothing with GH_HOST set/);
+  assert.match(refused.repo, /publishes nothing with GH_REPO set/);
+  assert.match(refused.inlineHost, /command naming GH_HOST/);
+  assert.match(refused.inlineRepo, /command naming GH_REPO/);
+  assert.deepEqual(allowed, { push: '', draft: '', ready: '', merge: '' });
+  assert.match(refused.origin, /exactly one home job worktree with that origin/);
+  assert.match(refused.binding, /only in its bound origin repository/);
+  assert.match(refused.branch, /pushes only its own branch job\/5 to origin/);
+  assert.match(refused.pin, /exactly one home job worktree with that origin/);
+  assert.match(refused.review, /the review covered .*Check the published body of pull request #12/);
 });
 
 // new behaviour: card #577. Oracle: its criteria 1 and 2, the plan's order, refusal lines and time limits, Herdr's error kinds, and the
