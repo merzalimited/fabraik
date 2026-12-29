@@ -5,7 +5,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 It owns what a repair spends, when repairing stops, what buys a pass past a cap, and the pass ledger. The **Finding
 bar** and **Repair** under "6. Verify and review" in [review-and-push.md](review-and-push.md) own how a finding is
-judged, fixed and checked.
+judged, fixed and checked. In Plan only, the [Plan review rubric](plan-review.md#plan-review-rubric) and
+[plan settlement](plan-review.md#settling-the-plan) govern which repairs need a seat's check throughout this file.
 
 ## Budgets
 
@@ -14,7 +15,8 @@ A job repairs in separate scopes, each with its own budget, baseline and kinds o
 and spends one from its scope's budget.
 
 - **Plan** has two passes, from the first plan review until Build starts. A pass is a revised plan with the seat's
-  check of it. A plan fix the session settles itself as **Repair** says spends nothing.
+  check of it, including a full review of a replacement approach. A replacement keeps prior spending, strikes
+  and finding history. A fix the session settles itself under the rubric spends nothing.
 - **Build** has two corrections and two hardening rounds for each slice. It starts at the first builder dispatch or
   the session's own first edit, whichever comes first, and ends when the review of the final tree starts. The slices
   are those the plan names when its review settles or, where no plan review is owed, when Build starts; a plan that
@@ -58,8 +60,12 @@ the Chief trim and the strikes carry over.
 
 ## When a scope stops converging
 
-A true finding is **hygiene** where it is dead code, an unused parameter, an orphaned import, a wording fix that cuts
-and links, a factual correction checked against its source, or a test-only or code fix the session settles itself as
+In Plan only, a true finding is **substantive** exactly when its effective `recheck` is true. All others are
+**hygiene**. Count only substantive findings for **Plateau** and **Reopened spot**, including `late` findings.
+**Off the card** counts every true finding.
+
+In Build and Final, a true finding is **hygiene** where it is dead code, an unused parameter, an orphaned import,
+a wording fix that cuts and links, a factual correction checked against its source, or a test-only or code fix the session settles itself as
 **Repair** says with no seat's check. Hygiene is still fixed, spends only what "Budgets" says and never counts below,
 except under **Off the card**. Every other true finding is **substantive**: its fix needs a seat's check, a plan
 revision or a design change.
@@ -70,7 +76,11 @@ check's findings join the baseline only while the baseline holds no substantive 
 
 A scope is non-converging as soon as one of these holds:
 
-- **New kind.** A repair's check, or any other review of the scope after its first whose findings do not join the
+- **New kind.** In Plan only, a Pass 1+ finding strikes exactly when its `origin` is `repair` and its effective
+  `recheck` is true. Neither `open` nor `late` strikes here. Repair a `late` finding within the same two-pass
+  budget, with any required check. Full reviews, replacements included, cannot strike New kind. All other
+  triggers still apply.
+  In Build and Final, a repair's check, or any other review after the first whose findings do not join the
   baseline, raises a substantive finding of a kind the scope has not raised. A finding is of a known kind only where its
   row cites the exact earlier finding of that scope it repeats. In Build, a revised contract inside the frozen slice
   raises no new kind.
@@ -96,10 +106,10 @@ scope starts clean.
 ## At a cap
 
 While a scope converges and its budget covers the repair a finding needs, the job makes that repair without asking,
-whatever the finding. Once the budget is spent, a repair that spends nothing, as "Budgets" says, still goes on, unless
-it settles a plan finding that is blocking or that the **Finding bar**'s floor names: that needs a seat's completed
-check. For any other repair, that check, or a review that would spend a pass, the job asks for one extra pass or
-recommends parking the card.
+whatever the finding. Once the budget is spent, a repair that spends nothing, as "Budgets" says, still goes on.
+In Plan, settle only fixes with effective `recheck: false` this way. Every required Plan check still needs a
+completed seat review. For any repair or review that would spend a pass, the job asks for one extra pass or recommends
+parking the card.
 
 **Extra passes.** An extra pass is one named round past one converging scope's cap. The owner's yes to that round buys
 it. So does the job's one Chief answer of `Run one more pass`, as [Chief delegation](chief-delegation.md)
@@ -107,9 +117,10 @@ says, while fewer than two scopes of the job are struck. An owner yes renews no 
 release or a deferral approval buys no pass. Approving optional machinery adds no acceptance criterion.
 
 **Deferral.** A finding the **Finding bar**'s floor names, one on behaviour the card requires, or one that a test does
-not discriminate a protected invariant is never deferred and never ships unsettled. The owner may defer any other true
-finding **Repair** lets him set aside. Where Final converges at its cap and only findings he may defer are left, a
-Herdr job asks the deferral question instead of an extra pass, as **A deferral or a settings change** in
+not discriminate a protected invariant is never deferred and never ships unsettled. Plan clears only with every
+true finding fixed. In Build and Final the owner may defer any other true finding **Repair** lets him set aside.
+Where Final converges at its cap and only findings he may defer are left, a Herdr job asks the deferral question
+instead of an extra pass, as **A deferral or a settings change** in
 [the merge route](herdr-job.md#the-merge-route) says. Where that route first needs a review no budget covers, the job
 asks for that review as an extra pass, or recommends parking, before the deferral question. A finding that needs an
 unsettled design, owner judgment or evidence that cannot be bounded, or would change the card's outcome, product
@@ -131,9 +142,13 @@ the ledger first, and a count it cannot read is spent.
 | Scope | `1/Plan`, `1/Build/S2` or `1/Final`, or `job` for the opening row and a split, which carry the job-wide counts |
 | Round | `build`, `baseline`, `pass 1`, `correction 1`, `hardening 2`, `rebase 1`, `extra` or `answer`, with any retries used |
 | Spent | The scope's count and, for a correction, the job's, such as `1 of 2, job 3 of 6` |
-| Findings | Each true finding in a few words as `F1`, `F2`, marked `hygiene`, or `substantive` with `new`, `known R3 F1` or `reopened R3 F1` |
+| Findings | Each true finding in a few words as `F1`, `F2`, marked `hygiene` or `substantive`. In Build and Final mark substantive findings with `new`, `known R3 F1` or `reopened R3 F1` |
 | Evidence | Each dispatch, by its handoff or attempt name; the change, as two full commits or, before a commit, by the handoff and validation record that hold it; and each receipt, by its label and line in the run log. Unavailable proof reads `unverified` |
 | Result | `pending`, `clean`, `converging`, `struck` with its reason, `spent, check unrun`, or the choice an answer made |
+
+In Plan record each finding's severity, `floor`, effective `recheck`, Pass 1+ `origin` where applicable and
+disposition. Cite earlier rows for open or reopened findings. Add source-checked settlements to the row
+they resolve without charging a round.
 
 Every `reviewer` and `reviewer-supplemental` dispatch in Final gets the ledger, its rows only, in the `--context` file
 of `cross-review` or its frozen prompt, beside every input `cross-review` and

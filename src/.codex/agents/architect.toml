@@ -101,6 +101,8 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    follow-up card.
 
 Rules:
+- When revising a reviewed plan, work from the frozen copy. Preserve untouched sections verbatim and map each
+  changed section to the finding it settles or the owner's request.
 - Plans edit sources, never a file the Conventions table marks generated.
 - Every slice follows `docs/CODING-STANDARDS.md`, what a test or tool may cost included: a builder cannot change the plan once it arrives, so a design the standards forbid is fixed here.
 - Honesty issues get detector + advisory + evidence (input side) or a non-blank failure state (output side).

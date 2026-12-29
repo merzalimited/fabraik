@@ -5,6 +5,10 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 
 ## Plan review
 
+Follow [Freeze the plan review](../../cross-review/references/run-plan-review.md#freeze-the-plan-review) before
+revising the plan and on every dispatch. Use its validation and the same frozen request and inputs on retries,
+Antigravity and own-family routes, including [native cloud review](cloud-build.md#reviews-in-a-cloud-build).
+
 Where a Codex-built job's Claude Code `plan-reviewer` dispatch is evidenced out of usage, unauthenticated or failing
 and the [Antigravity Claude fallback](#antigravity-claude-fallback) is eligible, run it first. Run this family's own
 `plan-reviewer` natively by `cross-review` section 4 if authorization is declined, or if the other family's provider
@@ -107,7 +111,9 @@ For a primary retry with a peer, use the original supplemental output path as `<
 to leave that folder and its findings unread. For a seat with no peer, omit the peer-directory entry from the policy.
 Give the prompt the seat's role and frozen inputs. For `reviewer` use the base,
 head, card, plan, pending list, settled list and any original context. For `security-reviewer` use the base, head,
-card, plan, pending list and settled list. For `plan-reviewer` use the card and plan. Direct it to read its charter,
+card, plan, pending list and settled list. For `plan-reviewer` reuse the [plan request](#plan-review) with
+all its frozen files, including prior findings with dispositions and the revision diff on Pass 1+.
+Direct it to read its charter,
 `docs/CODING-STANDARDS.md`, `docs/TESTING-STRATEGY.md` and the Surfaces and standing security guarantees at the end
 of `AGENTS.md`. `security-reviewer` reads that strategy and `AGENTS.md` only as its charter's **Base-commit
 authorities** says. Give the reviewer no output path. Ask it to return its complete JSON verdict and
