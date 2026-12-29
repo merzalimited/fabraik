@@ -183,7 +183,7 @@ export function validateReceipt(receipt) {
   return receipt;
 }
 
-function checkOwnership(manifest) {
+export function checkOwnership(manifest) {
   const owned = [...CUSTOMER_PATHS, ...CARRIED_PATHS, SETTINGS_PATH, MANIFEST_PATH].map(fold);
   for (const entry of manifest.entries) {
     const key = fold(entry.path);
