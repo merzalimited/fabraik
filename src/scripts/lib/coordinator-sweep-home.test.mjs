@@ -11,7 +11,7 @@ import { SCRIPTS, OFF_LINUX, settingsText, space, ENROLLED_OWNER, wakeBytes, wak
 // new behaviour: card #250's guard, witness and cleanup criterion for a Home-root launch. The Home's project sweep takes
 // the witness path under the Home's fetched main, finds the job terminal the Home launched through its repository label,
 // and keeps the job without its own product's witness of that generation. Oracle: the plan's S5 inputs and exact hold line.
-// Recurring cost: six disposable Home fixtures with real Git and native command doubles, seven sweeps, no network.
+// Recurring cost: seven disposable Home fixtures with real Git and native command doubles, eight sweeps, no network.
 test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through the project sweep on its own product's witness, and keeps it otherwise", (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const card = 5;
@@ -37,6 +37,13 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
     assert.deepEqual(f.targets(card), f.before.get(card), observed.said);
     assert.deepEqual(observed.writes, [], observed.said);
   };
+  const heldForWitness = (f, proof, cause) => {
+    const before = wakeProofBytes(proof);
+    const observed = sweep(f);
+    kept(f, observed);
+    assert.deepEqual(wakeProofBytes(proof), before, observed.said);
+    assert.ok(observed.said.includes(cause), `expected ${cause}\n${observed.said}`);
+  };
   const retired = (f, observed, { address, pane, proof }) => {
     assert.equal(observed.result.status, 0, observed.said);
     assert.deepEqual(f.targets(card), wakeAbsent, observed.said);
@@ -61,7 +68,12 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
     'no witness': () => {
       const { f, proof } = fixture();
       unlinkSync(proof.witness);
-      kept(f, sweep(f));
+      heldForWitness(f, proof, 'the original checkout witness is missing for this terminal generation. See Owner-approved manual cleanup');
+    },
+    'a malformed witness': () => {
+      const { f, proof } = fixture();
+      writeFileSync(proof.witness, '{', { mode: 0o600 });
+      heldForWitness(f, proof, 'the original checkout witness is unreadable or malformed');
     },
     "no witness, the Home's Herdr off": () => {
       const { f, proof } = fixture({ herdr: false });
@@ -74,7 +86,7 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
       const { f, proof } = fixture();
       const other = JSON.parse(f.original.get(card));
       writeFileSync(proof.witness, `${JSON.stringify({ ...other, terminalCreatedMs: other.terminalCreatedMs + 1 })}\n`, { mode: 0o600 });
-      kept(f, sweep(f));
+      heldForWitness(f, proof, 'the original checkout witness does not match this terminal generation');
     },
     'the same product terminal at the Home with no placement and no checkpoint': () => {
       const { f, address } = fixture();
@@ -110,7 +122,7 @@ test("ANTI-REGRESSION: Home cleanup removes a finished enrolled job only through
       failed.push(`${input}: ${/** @type {Error} */ (error).message}`);
     }
   }
-  assert.deepEqual(failed, []);
+  assert.deepEqual(failed, [], 'the sweep must name each failed witness check and preserve the job');
 });
 
 // existing behaviour: card #434. An enrolled project's `prepare` script may run `git config core.hooksPath`, which in a
