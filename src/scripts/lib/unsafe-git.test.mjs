@@ -2540,6 +2540,28 @@ const PINNED_PULL = {
   isInMergeQueue: false, isMergeQueueEnabled: false,
 };
 
+test('728 a post-Ready CI note uses a comment and leaves the reviewed merge pin intact', () => {
+  const references = new URL('../../.agents/skills/resume/references/', import.meta.url);
+  const deliver = readFileSync(new URL('deliver.md', references), 'utf8');
+  const herdr = readFileSync(new URL('herdr-job.md', references), 'utf8');
+  const notes = deliver.split(/^### Post-Ready CI notes\r?$/m)[1]?.split(/^#{1,3} /m)[0] ?? '';
+  const commands = Array.from(notes.matchAll(/`(gh\s[^`]+)`/g), ([, command]) => command);
+  assert.deepEqual(commands, ['gh pr comment <pr> --body-file <note>'], 'Post-Ready CI notes must use only gh pr comment');
+  assert.match(herdr, /\]\(deliver\.md#post-ready-ci-notes\)/);
+  const codex = herdr.split(/^## Codex Herdr jobs\r?$/m)[1]?.split(/^#{1,2} /m)[0] ?? '';
+  const merge = codex.match(/`(gh pr merge [^`]+)`/)?.[1];
+  assert.equal(merge, 'gh pr merge --squash --delete-branch --match-head-commit <head> <number>');
+
+  const number = String(PINNED_PULL.number);
+  const comment = commands[0].replace('<pr>', number).replace('<note>', 'note.md');
+  const pinned = merge.replace('<head>', HEAD_COMMIT).replace('<number>', number);
+  const reviewed = { pinnedPull: PINNED_PULL };
+  assert.equal(pinnedDelivery(comment, reviewed).reason, '', comment);
+  assert.equal(pinnedDelivery(pinned, reviewed).reason, '', pinned);
+  const moved = { pinnedPull: { ...PINNED_PULL, headRefOid: ANSWERED_COMMIT } };
+  assert.match(pinnedDelivery(pinned, moved).reason, /different or unreadable head/);
+});
+
 // The pinned merge cases for one Herdr mark, `options` as pinnedDelivery takes them: a merge pinned to no full head,
 // to another head, or whose head has moved refuses naming the head, an --admin merge refuses as in every session, a
 // marked card or an unreadable review refuses with its cause, and the pinned merge of the checked current head is
