@@ -17,7 +17,7 @@ import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collec
   decisionCards, MENU_START, COLOUR, askIdOf, askFolder, GONE_PID, blockedAt, writeAsk, PERMISSION, TAKEN, DELIVERED, TAB, menuItem, strings,
   panelCache, waitingMenu as waitingMenuItem, inboxScene, herdrAgent, READ_IN_DECISIONS, viewSpec, CODEX,
   controlName, sendName, storedShot, jobTerminal, homeRoute, nodeWithId, flatText, bytesUnder, SYNTHETIC_CREDENTIAL, DEFER_LABEL, SETTINGS_LABEL,
-  workerRun, herdrRun, herdrReply, standInHerdr, leadFolder } from './herdr-queue-fixtures.mjs';
+  workerRun, herdrRun, herdrReply, standInHerdr, leadFolder, floorCard, localTime, NOON_12TH } from './herdr-queue-fixtures.mjs';
 
 // One public initialization per group supplies the opaque source fingerprint; the remaining cases clone its
 // valid journal and inject only the clock, collectors and native command boundary. No account or network is used.
@@ -1942,6 +1942,54 @@ test("an answered menu carries when its end was recorded, and today's stays list
   assert.equal(answered?.delivery, 'delivered', "today's answered ask stays listed");
   assert.equal(answered.words, undefined, 'and carries no words');
   assert.ok(!JSON.stringify(answered).includes('QUOKKAVELVET'), 'the reply is nowhere in it');
+});
+
+test('a refresh keeps every board and current menu when old terminal receipts would overflow the cache', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: NOON_12TH });
+  const repositories = [temporaryFolder(t, 'herdr-first-'), temporaryFolder(t, 'herdr-second-')];
+  const { home, state, cache } = releasedHome(t, repositories);
+  const path = join(state, 'queue.json');
+  const stale = repositories.map((repository) => ({ repository, unreadable: 'too large to show', problems: [] }));
+  writeFileSync(path, JSON.stringify({ ...panelCache([]), refreshedAt: localTime(11, 23), boards: stale }));
+
+  // Four final receipts of 192 KiB each fit alone, as do the two 160 KiB boards. Together they exceed 1 MiB.
+  const padded = { ...COLOUR, options: COLOUR.options.map((option) => ({ ...option, description: 'x'.repeat(96 * 1024) })) };
+  const cards = repositories.map((_, index) => [floorCard(index + 1, 'a'.repeat(160 * 1024), 'Ready')]);
+  const askedAt = Date.parse(localTime(11, 18));
+  const yesterday = Date.parse(localTime(11, 23, 59));
+  const today = Date.parse(localTime(12, 0, 1));
+  const waiting = writeAsk(home, 'waiting', 1, { fields: { askedAt } });
+  const sent = writeAsk(home, 'sending', 2, { fields: { askedAt }, files: { answer: colourAnswer(askIdOf(2), 'Blue') } });
+  const endedAsk = (n, question, end, endedAt) => {
+    const terminalName = `t${n}`;
+    const answer = colourAnswer(askIdOf(n), 'the green one, please');
+    const fields = { askedAt, pid: GONE_PID, questions: [question] };
+    const files = { answer, end, ...(end === DELIVERED && { taken: { takenAt: endedAt - 1000 } }) };
+    const id = writeAsk(home, terminalName, n, { fields, files });
+    utimesSync(join(askFolder(home, terminalName, id), 'end.json'), endedAt / 1000, endedAt / 1000);
+    return id;
+  };
+  const interruptedId = endedAsk(3, COLOUR, TAB, yesterday);
+  const handledId = endedAsk(4, COLOUR, DELIVERED, today);
+  for (const n of [5, 6, 7, 8]) endedAsk(n, padded, DELIVERED, yesterday);
+  const store = join(home, 'data', 'fabraik-asks');
+  const before = bytesUnder(store);
+
+  await refresh({ home, terminals: blockedAt('waiting', 'sending'),
+    runCollector: (repository) => collectorDocument({ board: { cards: cards[repositories.indexOf(repository)] } }) });
+  const saved = cache();
+  assert.deepEqual(saved.problems, []);
+  assert.deepEqual(saved.boards.map((board) => board.unreadable), [undefined, undefined]);
+  assert.deepEqual(saved.boards.map((board) => [board.repository, board.cards]), repositories.map((repo, i) => [repo, cards[i]]));
+  assert.ok(statSync(path).size < 1024 * 1024);
+  assert.deepEqual(saved.items.map((item) => item.askId).sort(), [waiting, sent, interruptedId, handledId]);
+  assert.equal(menuItem(saved, waiting).answerable, true);
+  assert.equal(menuItem(saved, sent).delivery, 'sent');
+  const interrupted = menuItem(saved, interruptedId);
+  assert.deepEqual([interrupted.delivery, interrupted.words], ['undelivered', 'the green one, please']);
+  const handled = menuItem(saved, handledId);
+  assert.deepEqual([handled.delivery, handled.handledAt], ['delivered', today]);
+  assert.deepEqual(bytesUnder(store), before);
 });
 
 // --- A worker's asks, read and answered from another computer (card #578) ---
