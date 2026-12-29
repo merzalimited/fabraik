@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { constants } from 'node:os';
-import { resolveWorkflowCommand } from './scripts/lib/workflow-bundle.mjs';
+import { resolveWorkflowBundle, resolveWorkflowCommand } from './scripts/lib/workflow-bundle.mjs';
 
 async function run(file, args) {
   const child = spawn(process.execPath, [file, ...args], { stdio: 'inherit' });
@@ -20,14 +20,20 @@ async function run(file, args) {
 }
 
 const [action, command, ...args] = process.argv.slice(2);
-if (action !== 'run' || !command) {
-  console.error('usage: node fabraik-run.mjs run scripts/<command>.mjs [args...]');
-  process.exitCode = 2;
-} else {
-  try {
+try {
+  if (action === 'run' && command) {
     await run(await resolveWorkflowCommand(process.cwd(), command), args);
-  } catch (cause) {
-    console.error(`fabraik-run: ${/** @type {Error} */ (cause).message}`);
-    process.exitCode = 1;
+  } else if (action === 'pin' && command && !args.length) {
+    const result = await resolveWorkflowBundle({ home: process.cwd(), action: { pin: command } });
+    console.log(`Pinned workflow ${result.commit}`);
+  } else if (action === 'resume' && command === undefined) {
+    await resolveWorkflowBundle({ home: process.cwd(), action });
+    console.log('Workflow pin cleared');
+  } else {
+    console.error('usage: node fabraik-run.mjs run scripts/<command>.mjs [args...] | pin <previous|full-commit> | resume');
+    process.exitCode = 2;
   }
+} catch (cause) {
+  console.error(`fabraik-run: ${/** @type {Error} */ (cause).message}`);
+  process.exitCode = 1;
 }

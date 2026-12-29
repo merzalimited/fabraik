@@ -5,14 +5,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { devNull } from 'node:os';
+import { devNull, homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
+import { changeableAncestor, leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
 import { longRealpath, MANIFEST_PATH, parseManifest, readManifest, regionText, renderedSeats, replaceRegion } from '../../src/scripts/lib/factory-sync.mjs';
 import { ghExec } from '../../src/scripts/lib/gh-exec.mjs';
 import { projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
 import { policyText } from '../../src/scripts/lib/lane/command.mjs';
 import { parsePolicy } from '../../src/scripts/lib/lane/policy.mjs';
+import { isCanonicalLeadFolder } from '../../src/scripts/lib/pre-approved-run.mjs';
 import { SETTINGS_PATH } from '../../src/scripts/lib/runtimes.mjs';
 import { checkOwnership, loadRelease, MAX_BYTES } from './fabraik-release.mjs';
 import { sourcePath } from './factory-commit.mjs';
@@ -33,6 +34,7 @@ const HOME_FILES = [
 const METADATA = 'bundle.json';
 const LEDGER = 'verified.json';
 const LOCK = 'bundle.lock';
+const COMMIT = /^[0-9a-f]{40}$/;
 const BUNDLE_KEY = /^[0-9a-f]{12}-[0-9a-f]{64}$/;
 const bundleKey = (commit, configHash) => `${commit.slice(0, 12)}-${configHash}`;
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -48,10 +50,11 @@ function gitRunner(env, root, spawnSync) {
     GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'https',
   });
   requireNoFetch(isolated);
-  return (cwd) => (args, input = '', maxBuffer = MAX_BYTES) => {
+  return (cwd, objects = '') => (args, input = '', maxBuffer = MAX_BYTES) => {
     const run = spawnSync('git', ['-c', `core.hooksPath=${devNull}`, '-c', 'core.fsmonitor=false', ...args], {
-      cwd, env: isolated, input, maxBuffer,
+      cwd, env: objects ? { ...isolated, GIT_OBJECT_DIRECTORY: objects } : isolated, input, maxBuffer,
     });
+    if (args[0] === 'merge-base' && !run.error && run.status === 1) return null;
     if (run.error || run.status !== 0) {
       const cause = run.error?.message ?? (run.stderr?.toString().trim().split('\n')[0] || run.signal || `exit ${run.status}`);
       throw new Error(`git ${args.join(' ')} failed (${cause})`);
@@ -121,14 +124,17 @@ function readFiles(git, tree, paths) {
   return files;
 }
 
-function reviewedHome(home, git) {
-  if (git(['rev-parse', '--show-prefix']).toString() !== '\n' || git(['branch', '--show-current']).toString() !== 'main\n') {
-    throw new Error('the Home must be the root of a checkout on main');
+function reviewedHome(home, git, pinned = false) {
+  if (git(['rev-parse', '--show-prefix']).toString() !== '\n' || git(['rev-parse', '--is-inside-work-tree']).toString() !== 'true\n') {
+    throw new Error('the Home must be the root of a checkout');
   }
-  const commit = commitAt(git, 'HEAD');
-  if (commit !== commitAt(git, REVIEWED)) throw new Error('Home main must match fetched origin/main');
-  if (git(['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=none']).length) {
-    throw new Error('the Home must be clean, with no uncommitted changes');
+  const commit = commitAt(git, REVIEWED);
+  if (!pinned) {
+    if (git(['branch', '--show-current']).toString() !== 'main\n') throw new Error('the Home must be on main');
+    if (commit !== commitAt(git, 'HEAD')) throw new Error('Home main must match fetched origin/main');
+    if (git(['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all', '--ignore-submodules=none']).length) {
+      throw new Error('the Home must be clean, with no uncommitted changes');
+    }
   }
   const tree = treeAt(git, commit, [LOCK_PATH, ...HOME_FILES, DOC_LINT]);
   const paths = tree.has(DOC_LINT) ? [...HOME_FILES, DOC_LINT] : [...HOME_FILES];
@@ -146,40 +152,50 @@ function reviewedHome(home, git) {
     const { mode, oid } = files.get(path);
     return { path, mode, oid };
   });
-  return { lock, files, inputs, configHash: hash(JSON.stringify(inputs)) };
+  return { commit, lock, files, inputs, configHash: hash(JSON.stringify(inputs)) };
 }
 
-function fetchWorkflow(root, runner, canonical) {
-  const bare = mkdtempSync(join(root, '.fetch-'));
+function fetchTip(git) {
   try {
-    const git = runner(bare);
-    git(['init', '--bare', '--template=']);
-    git(['-c', 'http.followRedirects=false', '-c', 'fetch.fsckObjects=true', 'fetch', '--no-tags', '--no-recurse-submodules', REMOTE, `refs/heads/main:${REVIEWED}`]);
-    git(['fsck', '--full', '--strict']);
-    const commit = commitAt(git, REVIEWED);
-    const tree = treeAt(git, commit, [MANIFEST_PATH, 'src']);
-    const bytes = readFiles(git, tree, [MANIFEST_PATH]).get(MANIFEST_PATH).data;
-    const manifest = parseManifest(policyText(bytes, MANIFEST_PATH), MANIFEST_PATH);
-    if (manifest.canonical !== canonical || manifest.seatDefaults.size) throw new Error('expected the canonical manifest with empty seat defaults');
-    checkOwnership(manifest);
-    const sources = readFiles(git, tree, [...new Set(manifest.entries.map(({ path }) => sourcePath(path)))]);
-    const files = new Map();
-    for (const entry of manifest.entries) {
-      const path = sourcePath(entry.path);
-      const source = sources.get(path);
-      if ((source.mode === '100755') !== (entry.executable === true)) throw new Error(`${path} mode differs from the manifest`);
-      const data = 'region' in entry ? Buffer.from(regionText(policyText(source.data, path), path)) : source.data;
-      if (hash(data) !== entry.sha256) throw new Error(`${path} fingerprint differs from the manifest`);
-      files.set(entry.path, data);
-    }
-    return { commit, manifest, files };
-  } finally {
-    rmSync(bare, { recursive: true, force: true });
+    git(['-c', 'http.followRedirects=false', '-c', 'fetch.fsckObjects=true', 'fetch', '--no-auto-maintenance',
+      '--no-tags', '--no-recurse-submodules', REMOTE, `+refs/heads/main:${REVIEWED}`]);
+  } catch (cause) {
+    throw new Error(`${/** @type {Error} */ (cause).message}. Retry when connected.`, { cause });
   }
+  git(['fsck', '--full', '--strict']);
+  return commitAt(git, REVIEWED);
+}
+
+function gitWorkflow(git, commit, canonical) {
+  const tree = treeAt(git, commit, [MANIFEST_PATH, 'src']);
+  const bytes = readFiles(git, tree, [MANIFEST_PATH]).get(MANIFEST_PATH).data;
+  const manifest = parseManifest(policyText(bytes, MANIFEST_PATH), MANIFEST_PATH);
+  if (manifest.canonical !== canonical || manifest.seatDefaults.size) throw new Error('expected the canonical manifest with empty seat defaults');
+  checkOwnership(manifest);
+  const sources = readFiles(git, tree, [...new Set(manifest.entries.map(({ path }) => sourcePath(path)))]);
+  const files = new Map();
+  for (const entry of manifest.entries) {
+    const path = sourcePath(entry.path);
+    const source = sources.get(path);
+    if ((source.mode === '100755') !== (entry.executable === true)) throw new Error(`${path} mode differs from the manifest`);
+    const data = 'region' in entry ? Buffer.from(regionText(policyText(source.data, path), path)) : source.data;
+    if (hash(data) !== entry.sha256) throw new Error(`${path} fingerprint differs from the manifest`);
+    files.set(entry.path, data);
+  }
+  return { commit, manifest, files };
 }
 
 async function verifiedWorkflow(lock, root, runner, exec) {
-  if (lock.mode === 'git') return fetchWorkflow(root, runner, lock.canonical);
+  if (lock.mode === 'git') {
+    const bare = mkdtempSync(join(root, '.fetch-'));
+    try {
+      const git = runner(bare);
+      git(['init', '--bare', '--template=']);
+      return gitWorkflow(git, fetchTip(git), lock.canonical);
+    } finally {
+      rmSync(bare, { recursive: true, force: true });
+    }
+  }
   const release = await loadRelease({ tag: lock.tag, canonical: lock.canonical, exec });
   const problem = lockProblem(lock, release);
   if (problem) throw new Error(problem);
@@ -280,7 +296,7 @@ function verifyBundle(folder, { key, sha256 }) {
   }
   walk(folder, '');
   if (pending.size) throw new Error(`missing bundle file ${pending.keys().next().value}`);
-  return { paths, folders };
+  return { commit, paths, folders };
 }
 
 function readLedger(root) {
@@ -307,51 +323,71 @@ function readLedger(root) {
   }
 }
 
+class SmokeFailure extends Error {}
+
 function smokeProblem(folder, spawnSync) {
   const result = spawnSync(process.execPath, ['scripts/coordinator.mjs'], {
     cwd: folder, env: {}, timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 65536,
   });
   if (result.error || result.status !== 2 || result.stdout.length ||
       !/^usage: node scripts\/coordinator\.mjs open --login [^\r\n]+\r?\n$/.test(result.stderr.toString())) {
-    return new Error(`coordinator.mjs smoke failed (${result.error?.message ?? result.signal ?? `unexpected usage response, exit ${result.status}`})`);
+    return new SmokeFailure(`coordinator.mjs smoke failed (${result.error?.message ?? result.signal ?? `unexpected usage response, exit ${result.status}`})`);
   }
   return null;
 }
 
-function writeLedger(root, ledger, lock) {
-  const temporary = join(root, `.${LEDGER}.${randomUUID()}`);
-  writeFileSync(temporary, `${JSON.stringify(ledger, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+function writeRecord(path, text, lock) {
+  const temporary = join(dirname(path), `.record-${randomUUID()}`);
+  writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 });
   lock.check();
-  renameSync(temporary, join(root, LEDGER));
+  renameSync(temporary, path);
 }
 
-function activate(root, payload, key, spawnSync, lock) {
+function writeLedger(root, ledger, lock) {
+  writeRecord(join(root, LEDGER), `${JSON.stringify(ledger, null, 2)}\n`, lock);
+}
+
+function prepareBundle(root, config, workflow, spawnSync) {
+  const { commit } = workflow;
+  const { configHash } = config;
+  const payload = composeBundle(config, workflow);
+  const key = bundleKey(commit, configHash);
   const folder = join(root, key);
   const publication = { key, sha256: hash(payload.get(METADATA).data) };
-  lock.check();
-  const { current, publications } = readLedger(root);
-  const recorded = publications.find((entry) => entry.key === key);
-  const existing = lstatSync(folder, { throwIfNoEntry: false });
+  const recorded = readLedger(root).publications.find((entry) => entry.key === key);
   if (recorded && recorded.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
-  if (recorded && existing) {
-    verifyBundle(folder, publication);
-  } else {
+  const built = !lstatSync(folder, { throwIfNoEntry: false });
+  const candidate = built ? mkdtempSync(join(root, '.stage-')) : folder;
+  if (built || !recorded) {
     // An interrupted rename or collection can leave an unrecorded key. Prove it afresh in place.
-    const candidate = existing ? folder : mkdtempSync(join(root, '.stage-'));
-    if (!existing) writeBundle(candidate, payload);
+    if (built) writeBundle(candidate, payload);
     verifyBundle(candidate, publication);
     const problem = smokeProblem(candidate, spawnSync);
-    const inventory = verifyBundle(candidate, publication);
-    lock.check();
-    if (problem || (!existing && lstatSync(folder, { throwIfNoEntry: false }))) {
-      if (!existing) removeStagedBundle(candidate, inventory);
-      throw problem ?? new Error(`workflow bundle publication collision at ${folder}`);
+    if (problem) {
+      const inventory = verifyBundle(candidate, publication);
+      if (built) removeStagedBundle(candidate, inventory);
+      throw problem;
     }
-    if (!existing) renameSync(candidate, folder);
-    if (!recorded) publications.push(publication);
   }
+  return { publication, candidate, recorded, bundle: { folder, built, commit, configHash } };
+}
+
+function activate(root, { publication, candidate, recorded, bundle }, lock) {
+  const { folder, built } = bundle;
+  const { key } = publication;
+  lock.check();
+  const { current, publications } = readLedger(root);
+  const latest = publications.find((entry) => entry.key === key);
+  const inventory = verifyBundle(candidate, publication);
+  if (recorded?.sha256 !== latest?.sha256 || (built && lstatSync(folder, { throwIfNoEntry: false }))) {
+    if (built) removeStagedBundle(candidate, inventory);
+    throw new Error(`workflow bundle publication collision at ${folder}. Retry selection.`);
+  }
+  lock.check();
+  if (built) renameSync(candidate, folder);
+  if (!latest) publications.push(publication);
   if (key !== current) writeLedger(root, { current: key, publications }, lock);
-  return { folder, built: !existing };
+  return bundle;
 }
 
 function previousBundle(root) {
@@ -366,38 +402,177 @@ function previousBundle(root) {
   }
 }
 
-async function lockBundleStore(home, env) {
-  const physical = longRealpath(home);
-  const root = join(leadStateFolder(env), 'bundles', hash(physical));
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  const lock = await lockLeadFile(join(root, LOCK));
-  if (!lock) throw new Error(`could not lock the workflow bundle store ${root}`);
-  return { physical, root, lock };
+function privateFolder(path) {
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  if (!isCanonicalLeadFolder(path) || (process.platform !== 'win32' && changeableAncestor(path))) {
+    throw new Error(`expected a private workflow directory at ${path}`);
+  }
+  return path;
 }
 
-export async function materializeWorkflowBundle({ home, env = process.env, exec = ghExec, spawnSync = spawn }) {
-  const { physical, root, lock } = await lockBundleStore(home, env);
+function bundleStore(home, env) {
+  const physical = longRealpath(home);
+  const root = join(leadStateFolder(env), 'bundles', hash(physical));
+  privateFolder(root);
+  return { physical, root };
+}
+
+async function withStoreLock(root, work) {
+  const lock = await lockLeadFile(join(root, LOCK));
+  if (!lock) throw new Error(`could not lock the workflow bundle store ${root}`);
   try {
-    const runner = gitRunner(env, root, spawnSync);
-    const config = reviewedHome(physical, runner(physical));
-    const workflow = await verifiedWorkflow(config.lock, root, runner, exec);
-    const payload = composeBundle(config, workflow);
-    const { commit } = workflow;
-    const { configHash } = config;
-    return { ...activate(root, payload, bundleKey(commit, configHash), spawnSync, lock), commit, configHash };
-  } catch (cause) {
-    lock.check();
-    const previous = previousBundle(root);
-    if (!previous) throw cause;
-    throw new Error(`${/** @type {Error} */ (cause).message}. Previous verified bundle ${previous} remains available.`, { cause });
+    return await work(lock);
   } finally {
     lock.release();
   }
 }
 
+export async function materializeWorkflowBundle({ home, env = process.env, exec = ghExec, spawnSync = spawn }) {
+  const { physical, root } = bundleStore(home, env);
+  try {
+    const runner = gitRunner(env, root, spawnSync);
+    const config = reviewedHome(physical, runner(physical));
+    const workflow = await verifiedWorkflow(config.lock, root, runner, exec);
+    const prepared = prepareBundle(root, config, workflow, spawnSync);
+    return await withStoreLock(root, (lock) => activate(root, prepared, lock));
+  } catch (cause) {
+    const previous = await withStoreLock(root, () => previousBundle(root));
+    if (!previous) throw cause;
+    throw new Error(`${/** @type {Error} */ (cause).message}. Previous verified bundle ${previous} remains available.`, { cause });
+  }
+}
+
+function readSelection(directory, name) {
+  const path = join(directory, name);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat) return '';
+  if (!stat.isFile() || stat.size > 41) throw new Error(`invalid workflow ${name} record`);
+  const fd = openLeadFile(path);
+  try {
+    const bytes = readFileSync(fd);
+    const value = bytes.toString().replace(/\n$/, '');
+    if (!COMMIT.test(value) && !(name === 'pin' && value === '')) {
+      throw new Error(`invalid workflow ${name} record, expected a full commit`);
+    }
+    return value;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function hasCommit(git, commit) {
+  const type = git(['cat-file', '--batch-check=%(objecttype)'], `${commit}\n`).toString().trim();
+  if (type === `${commit} missing`) return false;
+  if (type !== 'commit') throw new Error(`${commit} is not a commit object`);
+  return true;
+}
+
+function properAncestor(git, commit, tip) {
+  return commit !== tip && git(['merge-base', '--is-ancestor', commit, tip]) !== null;
+}
+
+function previousAncestor(root, git, tip) {
+  for (const publication of readLedger(root).publications.reverse()) {
+    const folder = join(root, publication.key);
+    if (!lstatSync(folder, { throwIfNoEntry: false })) continue;
+    const { commit } = verifyBundle(folder, publication);
+    if (typeof commit !== 'string' || !COMMIT.test(commit)) throw new Error(`invalid bundle commit at ${folder}`);
+    if (hasCommit(git, commit) && properAncestor(git, commit, tip)) return commit;
+  }
+  throw new Error('no previously verified proper ancestor of the checked workflow tip');
+}
+
+// Only the checked tip gives retained objects authority. Never reuse refs, config or hooks from an earlier fetch.
+async function selectedGitWorkflow({ root, runner, proof, config, target, selection, publishTip }) {
+  const objects = privateFolder(join(proof, 'objects'));
+  const bare = mkdtempSync(join(proof, '.fetch-'));
+  try {
+    const git = runner(bare, objects);
+    git(['init', '--bare', '--template=']);
+    const { tip } = selection;
+    const available = tip && hasCommit(git, tip);
+    if (available) git(['update-ref', REVIEWED, tip]);
+    const explicit = target && target !== 'previous';
+    const present = explicit && hasCommit(git, target);
+    if (!target || !available || (explicit && !present)) await publishTip(fetchTip(git));
+    let commit = selection.tip;
+    if (target === 'previous') {
+      commit = previousAncestor(root, git, selection.tip);
+    } else if (target) {
+      if (!(present || hasCommit(git, target)) || !properAncestor(git, target, selection.tip)) {
+        throw new Error('pin must be a proper ancestor of the checked workflow tip');
+      }
+      commit = target;
+    }
+    return gitWorkflow(git, commit, config.lock.canonical);
+  } finally {
+    rmSync(bare, { recursive: true, force: true });
+  }
+}
+
+/** @param {{home: string, env?: NodeJS.ProcessEnv, exec?: typeof ghExec, spawnSync?: typeof spawn, action?: 'run' | 'resume' | {pin: string}}} options */
+export async function resolveWorkflowBundle({ home, env = process.env, exec = ghExec, spawnSync = spawn, action = 'run' }) {
+  const requested = typeof action === 'object' ? action.pin : undefined;
+  if (requested !== undefined && requested !== 'previous' && !COMMIT.test(requested)) {
+    throw new Error('pin requires a full commit of 40 lowercase hex digits or previous');
+  }
+  const { physical, root } = bundleStore(home, env);
+  const id = hash(physical);
+  const settings = privateFolder(join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'fabraik', id));
+  const pinPath = join(settings, 'pin');
+  const readPin = () => readSelection(settings, 'pin');
+  if (action === 'resume') {
+    return withStoreLock(root, (lock) => {
+      readPin();
+      writeRecord(pinPath, '', lock);
+      return { commit: null };
+    });
+  }
+
+  const runner = gitRunner(env, root, spawnSync);
+  const homeGit = runner(physical);
+  const pin = await withStoreLock(root, readPin);
+  const target = requested ?? pin;
+  const config = reviewedHome(physical, homeGit, Boolean(target));
+  const gitMode = config.lock.mode === 'git';
+  if (target && !gitMode) throw new Error('workflow pins require Git mode, the Home has a release lock');
+  const proof = join(leadStateFolder(env), 'workflow-git', id);
+  if (gitMode) privateFolder(proof);
+  const readTip = () => gitMode ? readSelection(proof, 'tip') : '';
+  const selection = { tip: await withStoreLock(root, readTip) };
+  const checkSelection = () => {
+    if (pin !== readPin() || selection.tip !== readTip() || config.commit !== commitAt(homeGit, REVIEWED)) {
+      throw new Error('workflow selection changed during preparation. Retry selection.');
+    }
+  };
+  const publishTip = (commit) => withStoreLock(root, (lock) => {
+    checkSelection();
+    writeRecord(join(proof, 'tip'), `${commit}\n`, lock);
+    selection.tip = commit;
+  });
+  const workflow = gitMode
+    ? await selectedGitWorkflow({ root, runner, proof, config, target, selection, publishTip })
+    : await verifiedWorkflow(config.lock, root, runner, exec);
+  let prepared;
+  try {
+    prepared = prepareBundle(root, config, workflow, spawnSync);
+  } catch (cause) {
+    if (gitMode && !target && cause instanceof SmokeFailure && await withStoreLock(root, () => previousBundle(root))) {
+      throw new Error(`${cause.message}. Run fabraik-run.mjs pin previous to roll back.`, { cause });
+    }
+    throw cause;
+  }
+  return withStoreLock(root, (lock) => {
+    checkSelection();
+    const bundle = activate(root, prepared, lock);
+    if (requested) writeRecord(pinPath, `${bundle.commit}\n`, lock);
+    return bundle;
+  });
+}
+
 export async function resolveWorkflowCommand(home, command) {
   if (!/^scripts\/[^/\\]+\.mjs$/.test(command)) throw new Error('expected a top-level scripts/<command>.mjs path');
-  const { folder } = await materializeWorkflowBundle({ home });
+  const { folder } = await resolveWorkflowBundle({ home });
   // The bundle also contains Home inputs. Only the verified workflow manifest authorizes a command.
   if (!readManifest(folder).entries.some(({ path }) => path === command)) {
     throw new Error('command is not listed in the verified workflow manifest');
@@ -437,8 +612,8 @@ function removeStagedBundle(stage, { folders, paths }) {
 }
 
 export async function collectWorkflowBundles({ home, env = process.env, readReferences }) {
-  const { root, lock } = await lockBundleStore(home, env);
-  try {
+  const { root } = bundleStore(home, env);
+  return withStoreLock(root, async (lock) => {
     if (typeof readReferences !== 'function') throw new Error('missing workflow bundle reference reader');
     const referenced = referenceKeys(await readReferences());
     lock.check();
@@ -469,7 +644,5 @@ export async function collectWorkflowBundles({ home, env = process.env, readRefe
       removed.push(record.key);
     }
     return { removed, retained: ledger.publications.map(({ key }) => key), problems };
-  } finally {
-    lock.release();
-  }
+  });
 }
