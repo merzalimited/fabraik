@@ -660,7 +660,7 @@ export const balancedDeferred = (body, source) => {
 
 // Both actors share this context. Only an owner's approval of deferred findings can carry to another head.
 export const DEFERRAL_CONTEXT = 'fabraik/owner-deferral';
-const DEFERRAL_DESCRIPTION = /^(?:Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|Chief approved (?:(1) tracked deferral|([2-9]|[1-9]\d+) tracked deferrals)|(?:Owner|Chief) accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
+const DEFERRAL_DESCRIPTION = /^(?:Owner approved (?:(1) deferred finding|([2-9]|[1-9]\d+) deferred findings)|Chief approved (?:(1) (tracked|structured) deferral|([2-9]|[1-9]\d+) (tracked|structured) deferrals)|(?:Owner|Chief) accepted disclosed testing gaps) at review ([0-9a-f]{64})$/;
 const STATUS_STATES = ['error', 'failure', 'pending', 'success'];
 const isStatus = (status) => isObject(status) && isText(status.context) && STATUS_STATES.includes(status.state);
 const ofContext = (statuses, context) => statuses.filter((status) => status.context.toLowerCase() === context);
@@ -767,10 +767,9 @@ function statusApproval(entry, { head, context, description }) {
   return { fields, url };
 }
 
-// The approval at `head` as { actor, count, fingerprint, pull }, the pull request URL shown
-// or null for an older owner approval that names none, or null, as readApproval reads it. An approval of testing gaps reads as
-// count 0n, and one naming no pull request throws as malformed, since only the older approval of a count names none.
-/** @returns {{ actor: string, count: bigint, fingerprint: string, pull: string | null } | null} */
+// Only an older owner approval of a count can omit the pull request URL. Testing gaps have count 0n.
+// A Chief approval of a count also names the kind of deferral record it covers.
+/** @returns {{ actor: string, chiefKind?: 'tracked' | 'structured', count: bigint, fingerprint: string, pull: string | null } | null} */
 export function readDeferralApproval(head, runners, replaceChief = false) {
   return deferralOf(head, readApproval(head, DEFERRAL_CONTEXT, DEFERRAL_DESCRIPTION, runners, replaceChief));
 }
@@ -778,14 +777,15 @@ export function readDeferralApproval(head, runners, replaceChief = false) {
 /** @returns {ReturnType<typeof readDeferralApproval>} */
 function deferralOf(head, approval) {
   if (!approval) return null;
-  const [description, one, many, trackedOne, trackedMany, fingerprint] = approval.fields;
+  const [description, one, many, chiefOne, singularKind, chiefMany, pluralKind, fingerprint] = approval.fields;
+  const chiefKind = singularKind ?? pluralKind;
   const actor = description.startsWith('Chief ') ? 'Chief' : 'Owner';
-  const count = BigInt(one ?? many ?? trackedOne ?? trackedMany ?? 0);
+  const count = BigInt(one ?? many ?? chiefOne ?? chiefMany ?? 0);
   if ((count === 0n || actor === 'Chief') && approval.url === null) {
-    const kind = count === 0n ? 'testing gaps' : 'tracked deferrals';
+    const kind = count === 0n ? 'testing gaps' : `${chiefKind} deferrals`;
     throw new UnusableApproval(`the ${DEFERRAL_CONTEXT} status of ${head} is malformed: its approval of ${kind} names no pull request`);
   }
-  return { actor, count, fingerprint, pull: approval.url };
+  return { actor, count, fingerprint, pull: approval.url, ...(chiefKind && { chiefKind }) };
 }
 
 // A pull request's URL, as the approval records it.
@@ -1169,7 +1169,7 @@ export function deferralCovered(body, source, approval) {
   if (approval === null) return false;
   const counted = approval.count === 0n ? testingGapsEligible(body, source) : approval.count === deferredFindings(readable(body), source);
   const covered = counted && (approval.actor !== 'Chief' || (approval.count === 0n
-    ? onlyUntested(body, source) : trackedFollowUps(body, source) !== null))
+    ? onlyUntested(body, source) : approval.chiefKind === chiefDeferralKind(approval.count, trackedFollowUps(body, source))))
     && approval.fingerprint === reviewFingerprint(body, source);
   if (!covered && approval.malformed !== undefined) throw approval.malformed;
   return covered;
@@ -1505,7 +1505,9 @@ export function parseReviewFindings(text) {
     const number = typeof id === 'string' && /^F[1-9]\d{0,5}$/.test(id) ? Number(id.slice(1)) : 0;
     if (number <= last) throw refuse('needs an id F<number> above the one before it');
     last = number;
-    if (deferred && !(Number.isSafeInteger(followUp) && followUp > 0)) throw refuse('needs its follow-up card number');
+    if (deferred && followUp !== 'accepted-wont-fix' && !(Number.isSafeInteger(followUp) && followUp > 0)) {
+      throw refuse('needs its follow-up card number');
+    }
     return deferred ? { id, disposition, followUp } : { id, disposition };
   });
 }
@@ -1555,11 +1557,21 @@ function reviewRecord(body, source) {
 }
 
 // Only the writer checks the live board. The structured record and disclosures remain verifiable at merge.
+// An empty list means every deferral was explicitly accepted. Null means Chief cannot approve the record.
+/** @returns {number[] | null} */
 export function trackedFollowUps(body, source) {
   const record = reviewRecord(body, source);
   if (!record || disclosedLines(body, source).length !== 0) return null;
-  const numbers = record.findings.filter(({ disposition }) => disposition === 'deferred').map(({ followUp }) => followUp);
-  return numbers.length > 0 && new Set(numbers).size === numbers.length ? numbers : null;
+  const deferred = record.findings.filter(({ disposition }) => disposition === 'deferred');
+  const numbers = deferred.map(({ followUp }) => followUp).filter((value) => typeof value === 'number');
+  return deferred.length > 0 && new Set(numbers).size === numbers.length ? numbers : null;
+}
+
+// The record's deferred count includes marked findings, which have no issue number.
+/** @param {bigint} count @param {number[] | null} numbers */
+export function chiefDeferralKind(count, numbers) {
+  if (numbers === null) return null;
+  return BigInt(numbers.length) === count ? 'tracked' : 'structured';
 }
 
 const recordMismatch = (saved, published) =>
@@ -1942,7 +1954,7 @@ function readPinnedPull(number, origin, exec) {
 }
 
 /** @typedef {{ reason: string, detail: string }} ReadinessFinding */
-/** @typedef {{ actor?: string, count: bigint, fingerprint: string, malformed?: Error }} ProposedApproval */
+/** @typedef {{ actor?: string, chiefKind?: 'tracked' | 'structured', count: bigint, fingerprint: string, malformed?: Error }} ProposedApproval */
 
 // The finding a ready, merge or approval meets on pull request `pull` of card `card`, or undefined where none: one that
 // is not open from job/<card> of the repository `repositoryId` into main, and one carrying an auto-merge request or a
