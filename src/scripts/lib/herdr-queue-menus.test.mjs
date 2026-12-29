@@ -1629,7 +1629,7 @@ function assertRelayReach(tree, terminalRead) {
 test('answer-menu accepts and refuses exactly the answers the owner-menu hook accepts and refuses', async (t) => {
   const queueHome = temporaryFolder(t, 'herdr-queue-parity-');
   const hookHome = temporaryFolder(t, 'herdr-hook-parity-');
-  const questions = [COLOUR, LETTERS];
+  const questions = [COLOUR, LETTERS].map((q) => ({ ...q, header: 'Owner' }));
   const valid = { [COLOUR.question]: { choices: ['Red'] }, [LETTERS.question]: { choices: ['A', 'C'], text: 'also D' } };
   const record = (id, answers = valid, askId = id) => ({ format: 1, askId, by: 'panel', answers });
   const colour = (id, entry) => record(id, { ...valid, [COLOUR.question]: entry });

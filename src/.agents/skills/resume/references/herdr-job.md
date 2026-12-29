@@ -16,6 +16,11 @@ in the Fabraik Queue **Inbox**, where the owner picks an option or types an answ
 answer in flight and the native prompt visible, the owner can answer in the original tab. To relay or type into
 a job, follow [the Coordinator's answer procedure](herdr-lead.md#coordinator).
 
+In a Claude Code or Codex job, give each ordinary tab the matching Class-B `B ...` header or `Owner` for a
+human-only decision. Use the [exact headers and templates](chief-delegation.md#job-question-headers) and keep
+approval and marker questions unchanged. Before asking a Class-B checkpoint or acting on an answer marked as
+Chief's, read [Chief delegation](chief-delegation.md) whole.
+
 A job also uses that tool for a command or local action the owner must take and any follow-up after parking or closeout,
 never in closing chat text, which skips the Inbox. Exact labels:
 
@@ -40,9 +45,6 @@ title, each question with its options and any recommendation, and the owner answ
 Otherwise it follows [A chat-only ask](herdr-stopped-job.md#a-chat-only-ask). A redirected job asks only where the
 decision is still unanswered and no ask of its own waits, after following **Release while waiting** in
 [Deliver](deliver-reserve.md).
-
-Before asking a Class-B checkpoint, or acting on an answer marked as Chief's, read
-[Chief delegation](chief-delegation.md) whole.
 
 A button or free text in an ordinary question only answers that question. Tool and plan authorizations use their
 permission or plan prompts. The marker release, and the picks that record an approval and cannot be made in the
