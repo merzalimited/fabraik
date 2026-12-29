@@ -30,7 +30,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './board.mjs';
 import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
-import { ghExec, isGitHubLogin, readGitHubLogin } from './gh-exec.mjs';
+import { ghExec, readGitHubLogin, workerMarks } from './gh-exec.mjs';
 import { homeJobOf, workingHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
@@ -42,7 +42,6 @@ export const RUNTIMES = ['Claude Code', 'Codex', 'Claude Code cloud'];
 
 const HOSTNAME = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 const ISSUE = /^[1-9]\d*$/;
-const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
 export const BOARD_CLAIM_USAGE =
   'usage: node scripts/board-claim.mjs <issue#> --intake <file> --runtime "<Claude Code|Codex|Claude Code cloud>"\n' +
@@ -348,14 +347,6 @@ function claim(call, { board, repo }, exec, { hostname, now }, before, output) {
   return 0;
 }
 
-// What a worker's marks admit, undefined for a claim that carries neither FABRAIK_ mark, or null for marks
-// that are not all valid.
-function workerMarks() {
-  const { FABRAIK_ADMITTED_LOGIN: login, FABRAIK_ADMITTED_HOME_COMMIT: commit, GH_HOST: host } = process.env;
-  if (login === undefined && commit === undefined) return undefined;
-  return isGitHubLogin(login) && COMMIT.test(commit ?? '') && host === 'github.com' ? { login, commit } : null;
-}
-
 export function main(args = process.argv.slice(2), deps = {}) {
   const output = deps.output ?? console;
   if (args.includes('--help')) {
@@ -393,7 +384,7 @@ export function main(args = process.argv.slice(2), deps = {}) {
   const exec = deps.ghExec ?? ghExec;
   // A worker's claim secures Git before the project lookup, which starts Git and gh.
   let worker;
-  const marks = call.check ? undefined : workerMarks();
+  const marks = call.check ? undefined : workerMarks(process.env);
   if (marks !== undefined) {
     if (marks === null) return refuseWorker('marks');
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: not-windows, secureHomeGit refuses Windows

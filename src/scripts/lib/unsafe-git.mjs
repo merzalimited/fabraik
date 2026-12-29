@@ -10,8 +10,9 @@
 //   git push / gh pr create / ready / merge in a pre-approved run session
 //                            -> judged at the one directory the segment resolves to after a `cd`
 //                                or `-C` in the chain, and refused where none resolves: the session
-//                                acts only in its origin repository (no GH_REPO, GH_HOST, -R or
-//                                --repo but the home forms below and the home draft
+//                                acts only in its origin repository (no GH_REPO or -R, GH_HOST only
+//                                as publicationOverride permits, --repo only in the home forms below
+//                                and the home draft
 //                                `gh pr create --repo github.com/<owner>/<name> --head job/<n> --base
 //                                main --draft --title <title> --body-file <file>`, admitted only from
 //                                exactly one home job worktree with that origin on job/<n>, the
@@ -37,7 +38,8 @@
 //                                that origin, and `gh pr merge --squash --delete-branch
 //                                --match-head-commit <full commit> --repo github.com/<owner>/<name>
 //                                <n>` where such a worktree's HEAD is that commit, with no GH_REPO or
-//                                GH_HOST in the command or environment; the host keeps gh on
+//                                GH_HOST in the command and only a placed job's inherited github.com
+//                                host allowed in the environment. The explicit host keeps gh on
 //                                github.com whatever host it would default to, so a bare
 //                                <owner>/<name> is refused. A pre-approved run session publishes
 //                                those from that one worktree.
@@ -202,7 +204,7 @@
 // file itself and a `git config` that removes or renames the whole `core` section are not judged.
 import { posix, win32 } from 'node:path';
 import { enrolledClone, homeJobOf } from './home-project.mjs';
-import { COMMIT_TEXT, DEFERRAL_CONTEXT, publicationRunners, publishCheck, pullSettingsRefusal, SETTINGS_CONTEXT, SHOW_FIRST } from './merge-evidence.mjs';
+import { COMMIT_TEXT, DEFERRAL_CONTEXT, publicationOverride, publicationRunners, publishCheck, pullSettingsRefusal, SETTINGS_CONTEXT, SHOW_FIRST } from './merge-evidence.mjs';
 
 export const CODEX_HERDR_UNAVAILABLE = 'a Codex Herdr job binding is unavailable';
 const REASON_ADMIN = 'gh pr merge --admin merges past the required checks: drop --admin so the checks gate the merge';
@@ -720,7 +722,7 @@ export function blockReason(cmd, checkout, {
     const pinnedSource = kind === 'push' && codexHerdr && cmd === raw ? PINNED_PUSH.exec(cmd)?.[1] : undefined;
     return publishCheck(kind, raw, { ...preApproved, pinnedPull, pinnedSource, undo, cwd, repository: home?.repository });
   };
-  // A home form, whole and with no GH_REPO or GH_HOST in the command or the environment, gives { repository, matches },
+  // A whole home form with no command or inherited override gives { repository, matches },
   // the home job worktrees whose origin is the named repository in any letter case and, for a merge, whose HEAD is its
   // pin, or, for a draft, whose branch is the job/<n> it names; any other segment gives undefined and reads no worktree.
   // The draft binds gh to one home job's repository and card (AGENTS.md guarantee 1). Known limit: an agent that
@@ -730,7 +732,7 @@ export function blockReason(cmd, checkout, {
     const ready = merge ? null : HOME_READY.exec(raw);
     const create = merge || ready ? null : HOME_CREATE.exec(raw);
     const form = merge ?? ready ?? create;
-    if (!form || /\b(?:GH_REPO|GH_HOST)\b/i.test(sanitized) || env.GH_REPO !== undefined || env.GH_HOST !== undefined) return undefined;
+    if (!form || /\b(?:GH_REPO|GH_HOST)\b/i.test(sanitized) || publicationOverride(env, preApproved)) return undefined;
     const repository = merge ? merge[2] : form[1];
     const matches = homeJobs().filter((entry) => entry.repository.toLowerCase() === repository.toLowerCase()
       && (!merge || entry.head === merge[1]) && (!create || entry.branch === `refs/heads/job/${create[2]}`));

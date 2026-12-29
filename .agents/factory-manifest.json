@@ -1517,7 +1517,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "c67f0e486042bf8344dd22dad7a53761c7120a15e58032ff9e7857341667f86c"
+      "sha256": "4c2515e6978103bedbd53f2fbbded5e9dfc9947a2a1cde0f4828ab097f7320bf"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "2d6c2a925120e629c68253cdc4284f2b2e0acf75aea1f4d241015faf7690c310"
+      "sha256": "116bf951dd61a26beb273ed8852ee0237b0c466ca072bb40e77559593a9a6510"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1669,7 +1669,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "67cba8b72a7f11655cd959e5d73a4b4b66f207fc855abc878d9f124d73cb1885"
+      "sha256": "5ecff5f02d0565f997114475b7903f08d65c440baee4d717b22918e13e6909ea"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
@@ -1749,7 +1749,7 @@
     },
     {
       "path": "scripts/lib/gh-exec.mjs",
-      "sha256": "faafc153958058fe79a8f79085665400b9f96e702456db2310bcb02e87be4207"
+      "sha256": "1f960686514c4a7ca7bce2a30da2eb76fc829ba7d90af9162fc40f2c69f96fc1"
     },
     {
       "path": "scripts/lib/gh-exec.test.mjs",
@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "80d36dfa32be98fb616a52b79a71d714f5d8d3050b9d9fd23dfbf894080cbcb4"
+      "sha256": "fcefb26f32afcd3ab3b2f095acb79c27b5449b4460efd454f5510e4aa4968105"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",

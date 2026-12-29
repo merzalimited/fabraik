@@ -141,7 +141,7 @@ PR / Card: #1201
 On card #1201 the owner approved that a pre-approved run session publishes in any ordinary shape, where
 before the guard judged the session's claim, the `waitForOwner` level, every wait reason, the open pull request queue,
 auto-merge state, required checks and the form of each command. The guard refuses a run session's push, `gh pr create`,
-ready or merge only for work acting on another repository or checkout (`GH_REPO` or `GH_HOST` set, `-R` or `--repo` on
+ready or merge only for work acting on another repository or checkout (`GH_REPO` set, `GH_HOST` set outside L83, `-R` or `--repo` on
 a merge, `gh` acting on another repository, a `cd` or `-C` into another checkout, a HEAD that is not its own `job/<n>`
 branch, `remote.origin.pushurl` or `remote.origin.push` set), for a push naming anything but `origin` and its own branch
 (a `+` refspec, `--all`, `--mirror`, `--delete`, `-d` or `--prune`), and for a ready, merge or direct push while its
@@ -198,7 +198,7 @@ github.com/<owner/name> <pr>` only where a job worktree under the home's `worktr
 worktree's HEAD is that commit. The `github.com/` host keeps the GitHub CLI on github.com whatever host it would default
 to, so a bare `<owner/name>` stays refused. A job worktree here is a linked worktree of the clone at
 `projects/<project>`. A pre-approved or Herdr session runs its publication checks in that worktree against the named
-repository. `GH_REPO`, `GH_HOST`, a pull request address and `--admin` stay refused. Known limit: an agent that
+repository. `GH_REPO`, `GH_HOST` outside L83, a pull request address and `--admin` stay refused. Known limit: an agent that
 deliberately fakes a worktree can pass, as with every accident-catcher.
 
 Guard test:
@@ -318,3 +318,17 @@ Guard test:
 - `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a project a Home lists in another letter case` in `scripts/lib/checkout-context.test.mjs`
 - `ANTI-REGRESSION: 704 branch work stays refused in the root checkout of a project a Home lists by a link and its parent folder` in `scripts/lib/checkout-context.test.mjs`
 - `704 commit, branch and switch pass in the root checkout of a repository Fabraik does not manage` in `scripts/lib/checkout-context.test.mjs`
+
+## L83
+
+PR / Card: #763
+
+A coordinated Claude Code job bound to a card and repository may inherit `GH_HOST=github.com` only with the valid
+worker login and Home commit marks that claiming requires. The exception to L25 and L37 covers a push to the job's
+own branch on `origin` and the explicit Home `--repo github.com/<owner>/<name>` forms for draft creation, ready,
+withdrawal to draft and pinned merge. It excludes direct pushes to `main`. The guard still refuses `GH_REPO`, any
+other host and either variable in the command. L69 and the checkout, origin, branch and review checks still apply.
+
+Guard test:
+
+- `ANTI-REGRESSION: 763 a placed job claims and publishes only its own reviewed branch` in `scripts/lib/coordinator-home.test.mjs`
