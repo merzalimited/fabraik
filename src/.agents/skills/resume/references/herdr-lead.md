@@ -35,13 +35,13 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
   inventory and read `cards`. End the turn when nothing needs action. Wait in
   chat for the next wake, with the single alarm if a deadline is pending.
 - **Wakes.** Handle owner messages, native notes, alarms, watcher exits and
-  [judgment batches](coordinator-runtime.md#judgment-batches). With active monitoring, `board-move` and
-  `board-add` queue a Ready signal. Otherwise they try to send `A card moved to Ready.`
-  After publishing a question, a Codex job attempts the
-  non-forced wake `A job is waiting for an answer in the queue.` to the sole verified local Coordinator, including
-  a replacement. A blocked or ambiguous recipient is skipped. A move on GitHub's board is seen at the next scan.
-  A wake waits up to Herdr's draft wait (60 seconds by default) for unsent owner input. After the owner answers
-  the Coordinator's question, reconcile [deferred notices](#job-watch-notices) and the fresh job inventory.
+  [judgment batches](coordinator-runtime.md#judgment-batches). `board-move` and `board-add` queue Ready under active
+  monitoring, else try sending `A card moved to Ready.` The next scan sees GitHub board moves.
+  On publishing a question, Codex tries to send `A job is waiting for an answer in the queue.` without force to the
+  sole verified local Coordinator, even a replacement. Skip blocked or ambiguous targets.
+  Record Claude's checkout witness failure or relayed cause. Change nothing. Expect a hold if recovery fails.
+  Wakes allow Herdr's draft wait (default 60 seconds) for unsent owner input. Once the owner answers you,
+  reconcile [deferred notices](#job-watch-notices) and fresh job inventory.
 - **An alarm.** For one wake at a set time, start `hc run --bg --name <folder>-alarm -- sleep <seconds>`, with `<folder>` cut to 26 characters.
   Use the ordinary notifying launch so the exit note wakes the Coordinator. On that note, `hc get <alarm> --json`
   showing exit 0 means the deadline arrived. Report an unexpected exit or a failed alarm command with its cause.

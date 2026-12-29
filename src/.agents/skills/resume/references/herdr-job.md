@@ -311,18 +311,18 @@ reservation, and follow the final-rebase route again after the repair and its re
 
 ## Claude Code Herdr jobs
 
-A Claude Code session whose first message is the job prompt, which names `resume`, card N and Herdr, is a coordinated
-job. It is a plain, kept session, run-marked and bound to card N, and follows `resume` for that card with these changes.
+A Claude Code session whose first message is the job prompt naming `resume`, card N and Herdr is a coordinated job.
+It is plain, kept, run-marked and bound to N. Follow `resume` with these changes.
 
-- **Its card.** Card N is its pick: it claims a new card as "3. Start the job" says, and carries on an unfinished one
-  from its branch and worklog. Resumed after a restart with no branch for card N,
-  it claims card N again before any other step, as "3. Start the job" says from a fresh intake: where that intake does
-  not show the card in `Ready` with no assignee it claims nothing, and otherwise it handles each `board-claim` exit as
-  that step and [exceptions.md](exceptions.md) say. It carries on only after exit 0, and otherwise stops and asks the
-  owner through its question menu.
-- **Asking the owner.** Where `resume` would park the card or stop for the owner, use [the native question
-  menu](#owner-questions) after the decision card where one applies. Keep the question in that menu and the job
-  open until the card is merged or the owner ends it, so the answer returns to the waiting job. The question frees the running place.
+- **Its card.** Card N is its pick. Claim a new card under "3. Start the job" or resume an unfinished one from its
+  branch and worklog.
+  On restart with a worktree, first re-enter it and run `git rev-parse HEAD` (under a Home, use the exact read in [home-job.md](home-job.md) from the Home root). Relay any fixed witness failure cause to the Coordinator once.
+  On restart without a branch for N, first repeat step 3 from fresh intake. Reclaim N if `Ready` and unassigned,
+  else claim nothing. Handle each `board-claim` exit per step 3 and [exceptions.md](exceptions.md). Continue only on exit 0.
+  Otherwise stop and ask the owner through the question menu.
+- **Asking the owner.** When `resume` would park or stop for the owner, use [the native question menu](#owner-questions)
+  after any required decision card. Keep the question there and the job open until merge or the owner ends it so the
+  answer reaches the waiting job. The question frees the running place.
 - **The owner's answer.** The owner handles the marker, settings and any deferral or gap outside Chief's two exceptions. The marker's
   removal, the answer `I removed the marker` that wakes the job, the approving picks and a restart while waiting follow
   [A Herdr job](owner-answer.md#a-herdr-job).

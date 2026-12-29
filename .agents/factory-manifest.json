@@ -299,11 +299,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "53596fca89db93d001def311295683fda5c7fc98ff0b56b50c689c044ff0bfbc"
+      "sha256": "f60fd0780dcb2e96a238c0f485c3b08210a81dc99bee77e5950bf94fd5297129"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "54d980795695a01225f556b5ba486f086c87805a3e543e9c41f2ce0a8f738021"
+      "sha256": "6ed8b42fca3eebacd2eaa7673529567b8f14c1cad13cf4ecb059c418302da2ce"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "c0158a9247bf463e7c88c1c9a0c1959533ee7b3178ce4779f5e72e39443fd456"
+      "sha256": "e19df29a83a51af0cfdc4c43cb9b23871099854e3dae70d099e2d9690b6f522a"
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
@@ -987,11 +987,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "53596fca89db93d001def311295683fda5c7fc98ff0b56b50c689c044ff0bfbc"
+      "sha256": "f60fd0780dcb2e96a238c0f485c3b08210a81dc99bee77e5950bf94fd5297129"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "54d980795695a01225f556b5ba486f086c87805a3e543e9c41f2ce0a8f738021"
+      "sha256": "6ed8b42fca3eebacd2eaa7673529567b8f14c1cad13cf4ecb059c418302da2ce"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1015,7 +1015,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "c0158a9247bf463e7c88c1c9a0c1959533ee7b3178ce4779f5e72e39443fd456"
+      "sha256": "e19df29a83a51af0cfdc4c43cb9b23871099854e3dae70d099e2d9690b6f522a"
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
