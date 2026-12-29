@@ -17,7 +17,7 @@ import * as boardConfig from './board-config.mjs';
 import { INTAKE_EXIT } from './board.mjs';
 import { homeConfigPreflight, homeGitLine, homeGitPath, jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
-import { ghStart } from './gh-exec.mjs';
+import { ghStart, workerMarks } from './gh-exec.mjs';
 import { enrolledClone, localHomeProject, portableProjectName } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { gitExecutable } from './posix-shell.mjs';
@@ -207,12 +207,17 @@ function checkRepoWorktreeHooks(git, target) {
 // none is recorded. It takes the checkout's identities now, before startup verifies the checkout, so the witness names only
 // what was verified. A failure here is thrown by the returned function, for recordRegistrationWitness to report.
 function prepareRegistrationWitness({ root, launchRoot, worktree, runtime }, env, platform) {
-  if (platform !== 'linux' || env.FABRAIK_COORDINATED_JOB !== '1') return undefined;
+  const marks = workerMarks(env);
+  if (env.FABRAIK_COORDINATED_JOB !== '1' || (platform !== 'linux' && !(platform === 'darwin' && marks !== undefined))) return undefined;
   try {
     if (!treeSettings(launchRoot).herdr) return undefined;
     // Loaded only here, because the module is absent where Herdr is off.
-    const { recordRegistrationCheckoutWitness, registrationIdentities } = createRequire(import.meta.url)('./herdr-cleanup.mjs');
+    const { recordRegistrationCheckoutWitness, recordWorkerCheckout, registrationIdentities } = createRequire(import.meta.url)('./herdr-cleanup.mjs');
     const expected = registrationIdentities({ root, worktree });
+    if (marks !== undefined) {
+      if (!marks || runtime !== 'claude' || root === launchRoot) throw new Error('invalid worker marks');
+      return () => recordWorkerCheckout({ root, home: launchRoot, worktree, expected, env, marks });
+    }
     return () => recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected });
   } catch (error) {
     return async () => { throw error; };
@@ -222,7 +227,7 @@ function prepareRegistrationWitness({ root, launchRoot, worktree, runtime }, env
 // Runs what prepareRegistrationWitness returned, once startup has verified the checkout, so a startup that fails later
 // still leaves a witness. No failure here changes startup's result.
 /** @param {(() => Promise<void>) | undefined} record @param {Pick<Console, 'error'>} output */
-async function recordRegistrationWitness(record, output) {
+async function recordRegistrationWitness(record, output, worker = false) {
   try {
     await record?.();
   } catch (error) {
@@ -231,7 +236,8 @@ async function recordRegistrationWitness(record, output) {
     const cause = fault === 'lock' ? 'another cleanup holds the lock'
       : fault === 'existing' ? 'an existing witness is unreadable or conflicts'
         : 'the checkout or its record could not be verified or written';
-    const next = fault === 'existing' ? 'cleanup waits until the original witness is readable and matches' : 'the worktree HEAD check can record it';
+    const next = worker ? 'worker retirement needs the original matching startup witness, otherwise clean up manually'
+      : fault === 'existing' ? 'cleanup waits until the original witness is readable and matches' : 'the worktree HEAD check can record it';
     output.error(`resume-start: checkout witness not recorded: ${cause}; ${next}.`);
   }
 }
@@ -418,7 +424,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     step = 'worktree identity';
     const recordWitness = prepareRegistrationWitness({ root: clone, launchRoot: home, worktree: target, runtime }, env, platform);
     verifyJobWorktree(jobGit, { target, commonDir, branch, commit, platform });
-    await recordRegistrationWitness(recordWitness, output);
+    await recordRegistrationWitness(recordWitness, output, workerMarks(env) !== undefined);
     step = 'fetched worktree tree';
     checkHomeTree(jobGit, commit.length);
     step = 'worktree restore';

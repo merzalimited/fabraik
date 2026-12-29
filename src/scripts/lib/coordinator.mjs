@@ -16,13 +16,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { classifyTerminal, herdrCommand, hiddenCause, isHerdrTimeout, isLive, jobTerminalListing, jobTerminals, LAUNCH_PROGRAM, readableTerminal, readRecord } from './board-claim.mjs';
 import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, sortForDisplay } from './board.mjs';
-import { jobSeams, sweepJobs, validMergeTimestamp } from './closeout-cleanup.mjs';
+import { jobSeams, sweepJobs, validMergeTimestamp, workerMayRetire } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, nativeCodexLaunch, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
-import { publishCleanupRecord, RESUMED_LABELS, verifyCodexCheckoutWitness } from './herdr-cleanup.mjs';
+import { checkedWorkerLaunch, homeJobPrompt, jobTerminalName, placedJobArgv, publishCleanupRecord, RESUMED_LABELS, verifyCodexCheckoutWitness } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
 import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
 import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
@@ -40,7 +40,7 @@ import { isWorkerHome, MACHINE } from './settings-state.mjs';
 import { cardRef } from './tracker.mjs';
 import { checkoutAtVersion, CODEX_SHARED_CONTRACTS, contractChanges, DELIVERY_LANE_CONTRACT, onReviewedMain, pinCapabilities, queueRecoveryMode, repairWorkflowSnapshot, selectWorkflowVersion, STORE, verifyJobPin, verifyWorkflowSnapshot, workflowDrift, workflowStore } from './workflow-pin.mjs';
 
-export { herdrCommand };
+export { herdrCommand, homeJobPrompt };
 export { deliveryProcessStart };
 // home-update.mjs reads the spaces through this module.
 export { listSpaces };
@@ -833,18 +833,109 @@ export function sweepStopAllowed(raw, witness, selector, proveCodexProcess) {
   }
 }
 
-/** @param {{ root: string, project?: string, git: (args: string[]) => string, herdrApp: HerdrCommand, hc: HerdrCommand, recheck?: () => Promise<void>, parent?: string, print: (line: string) => void, proveCodexProcess: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
-export async function sweepCoordinator({ root, project, git, herdrApp, hc, parent, print, proveCodexProcess, recheck }) {
+// A worker never supplies diagnostic text. A timed-out or malformed answer may follow a partial removal.
+const WORKER_HOLDS = new Map([
+  ['platform', 'the worker platform or Git is unsupported'], ['clone', 'the project clone failed preflight'],
+  ['home-commit', 'the worker Home is not at the reviewed commit'], ['home-changed', 'the worker Home changed'],
+  ['pin-damaged', 'the launch pin is missing or damaged'], ['pin-failed', 'the launch pin could not be verified'],
+  ['lock', 'cleanup is already running'], ['witness', 'the original worker startup witness is missing or conflicts'],
+  ['delivery', 'the GitHub account, claim, closed card or merged pull request could not be verified'],
+  ['generation', 'the original terminal generation could not be confirmed'], ['activity', 'the job is not ready to stop'],
+  ['checkout', 'the checkout is dirty, changed or could not be verified'], ['checkpoint', 'the saved cleanup proof conflicts or could not be written'],
+  ['stop', 'the job stop could not be confirmed'], ['remove', 'worktree removal could not be confirmed'],
+  ['branch', 'branch removal could not be confirmed'], ['terminal', 'terminal removal could not be confirmed'],
+]);
+
+async function sweepWorker({ root, project, git, fleet, workerReads, workerExec, authorize, print }) {
+  let machine;
+  let cause = 'the worker placement could not be read';
+  let held = false;
+  const hold = (reason, card = '') => {
+    held = true;
+    print(`cleanup sweep: worker ${machine ?? 'unknown'}${card}: held: ${reason}.`);
+  };
+  try {
+    const lead = fleet();
+    machine = lead.placement.get(project);
+    if (!machine || machine === 'local') return false;
+    const home = lead.homes.get(machine);
+    if (!home) throw new Error();
+    cause = 'the reviewed Home and current project placement could not be confirmed';
+    const { commit, projects, settings } = readReviewedHome({ git, home: root, workerHome: home });
+    checkMainHerdrSetting(settings, 'the reviewed Home');
+    const entry = projects.find(({ name }) => name === project);
+    const clone = join(root, 'projects', project);
+    const local = launchableEntryAt(root, clone, settings.runtimes);
+    if (!entry || entry.path !== `${home}/projects/${project}` || local.name !== project
+        || !isDeepStrictEqual(projectIdentity({ ...entry, path: clone }), projectIdentity(local))
+        || !pinCapabilities({ cwd: root, commit }).has('worker-job')) throw new Error();
+    const { repositoryId } = local;
+    const state = await workerJobs([machine], workerReads);
+    const { jobs, unknown } = /** @type {WorkerState} */ (state.get(machine));
+    if (unknown !== undefined) {
+      hold(unknown);
+      return true;
+    }
+    const read = workerReader(workerExec, machine, { timeout: 90, env: PREPARATION_ENV });
+    const hc = workerReads.hc(WORKER_READ_MS);
+    for (const job of jobs.filter(({ repository }) => repository === repositoryId || repository === undefined)) {
+      const card = Number(job.name);
+      const label = Number.isSafeInteger(card) ? ` #${card}` : '';
+      try {
+        cause = 'the job inventory or launch is ambiguous';
+        if (!label || !job.repository) throw new Error();
+        const { record } = await readJob(hc, job.address);
+        if (!workerMayRetire(record, 'darwin')) {
+          if (record.state !== 'live' || record.status?.state !== 'working') hold(WORKER_HOLDS.get('activity'), label);
+          continue;
+        }
+        const address = job.address.slice(machine.length + 1);
+        const expected = checkedWorkerLaunch({ ...record, address }, { address, home, project, repositoryId, card, commit });
+        const { records } = await cardRecords(hc, { repositoryId, card, worker: machine });
+        const { records: own } = await cardRecords(workerOwnList(hc, machine), { repositoryId, card });
+        if (records?.length !== 1 || own?.length !== 1 || records[0].address !== job.address || own[0].address !== address
+            || ![records[0], own[0]].every((row) => row.live === job.live && row.live === (record.state === 'live')
+              && row.name === record.name && row.cwd === home)) throw new Error();
+        cause = 'the Coordinator or placement changed before retirement';
+        const text = git(['cat-file', 'blob', `${commit}:scripts/lib/worker-home.mjs`]);
+        await authorize();
+        const current = fleet();
+        if (current.placement.get(project) !== machine || current.homes.get(machine) !== home || selectWorkflowVersion({ cwd: root }) !== commit) throw new Error();
+        cause = 'retirement could not be confirmed, check the worker before retrying';
+        const request = randomUUID();
+        const { stdout, stderr } = read(['node', '--input-type=module', '--eval', `${text}\nawait reportRetirement(...process.argv.slice(1));\n`,
+          request, home, project, String(card), commit, JSON.stringify(expected)]);
+        const reply = JSON.parse(stdout);
+        if (stderr !== '' || reply.request !== request) throw new Error();
+        if (reply.retired === true) print(`cleanup sweep: worker ${machine}${label}: retired.`);
+        else hold(WORKER_HOLDS.get(reply.code) ?? cause, label);
+      } catch {
+        hold(cause, label);
+      }
+    }
+  } catch {
+    hold(cause);
+  }
+  return held;
+}
+
+/** @param {{ root: string, project?: string, fleet?: () => import('./settings-state.mjs').Fleet, workerReads?: WorkerReads, workerExec?: FinishedHerdrCommand, git: (args: string[]) => string, herdrApp: HerdrCommand, hc: HerdrCommand, recheck?: () => Promise<void>, parent?: string, print: (line: string) => void, proveCodexProcess: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
+export async function sweepCoordinator({ root, project, fleet, workerReads, workerExec, git, herdrApp, hc, parent, print, proveCodexProcess, recheck }) {
   if (longRealpath(root) !== root) throw new Error('run sweep from the canonical integration root');
   integrationGitDir(root, git);
   const seams = jobSeams();
   if (!seams) throw new Error('Git is unavailable for cleanup');
-  const result = await sweepJobs(seams, { root, project, authorize: async () => {
+  const authorize = async () => {
     await recheck?.();
     return verifySweepCoordinator({ root, herdrApp, hc, parent });
-  },
+  };
+  const result = await sweepJobs(seams, { root, project, authorize,
     liveStopAllowed: (raw, witness, selector) => sweepStopAllowed(raw, witness, selector, proveCodexProcess) });
   for (const line of result.lines) print(line);
+  if (project && fleet && workerReads && workerExec && (result.exitCode === 0 || result.exitCode === 4)) {
+    const held = await sweepWorker({ root, project, git, fleet, workerReads, workerExec, authorize, print });
+    if (held && !recheck && !result.exitCode) return 4;
+  }
   return result.exitCode;
 }
 
@@ -2195,9 +2286,6 @@ const CODEX_HOME_WORD = 'CODEX_HOME=';
 const CODEX_HOOK_DISPATCH = 'codex-hook-dispatch';
 const CODEX_LAUNCH_HELD = 'Codex child launch is held pending job binding and guard activation';
 export const ENVIRONMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
-// hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
-const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
-
 // Leaves the store's copy of `commit` verified, repairing it, which prints the paths it moves, where it fails the check.
 function ensureWorkflowSnapshot(root, commit, dir) {
   try {
@@ -2930,8 +3018,6 @@ async function removeReplacement(hc, address) {
 
 // The prompts a job session starts with, and is resumed with after a restart.
 export const jobPrompt = (card) => `Run the resume skill for card #${card} as a Herdr job.`;
-// The prompt of a job the home launches at its root for its enrolled project `name`.
-export const homeJobPrompt = (card, name) => `Run the resume skill for card #${card} of the Home project ${name} as a Herdr job, from the Home root.`;
 // A path the shell would split or expand is one single-quoted word, each embedded quote written '\''.
 const shellWord = (text) => (/^[A-Za-z0-9_./:@%+,=-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 // A home job, given its `home` and project `name`, reads its waits through its project and its home job worktree.
@@ -5376,8 +5462,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, journalPath
     const { model, effort } = jobChoice ?? claudeSessionOf(settings);
     const labels = { 'herdr.space': place.space, 'herdr.tab': place.tab, 'fabraik.role': 'job', 'fabraik.space': space.id, 'fabraik.card': String(card), 'fabraik.session': session,
       'fabraik.workflow': commit, 'fabraik.model': model, 'fabraik.effort': effort, 'fabraik.repository': repositoryId, 'fabraik.runstart': runStart };
-    const argv = [...jobLaunchMarks(card, runStart, `${workerHome}/.git/${STORE}/${commit}`, repositoryId), 'GH_HOST=github.com', `FABRAIK_ADMITTED_LOGIN=${login}`,
-      `FABRAIK_ADMITTED_HOME_COMMIT=${commit}`, `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', '--session-id', session, '--', homeJobPrompt(card, entry.name)];
+    const argv = placedJobArgv(workerHome, entry.name, labels, login);
     const journal = { version: 1, project: entry.name, worker: machine, workerHome, name, labels, argv, startedAt: runStart };
     try {
       writeLaunchJournal(journalPath, journal, flushFolder);

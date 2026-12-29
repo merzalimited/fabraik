@@ -1,12 +1,13 @@
-// worker-preparation.mjs — decides whether a worker is ready to take a card. worker-home.mjs imports it from the verified
-// copy of the reviewed commit, never from the live Home, in a process secureHomeGit has made safe. It only reads.
+// worker-preparation.mjs — prepares or retires a placed worker job. worker-home.mjs imports it from the verified
+// copy of the reviewed commit, never from the live Home, in a process secureHomeGit has made safe.
 
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { longRealpath } from './factory-sync.mjs';
 import { checkWorktreeDestination, main as resumeStart, npmScriptsOff, RESUME_START_EXIT } from './resume-start.mjs';
-import { reviewedHomeProblem, runGit } from './worker-home.mjs';
+import { localHomeProject } from './home-project.mjs';
+import { reviewedHomeProblem, runGit, workerGitEnvironment } from './worker-home.mjs';
 
 // The preflight's words may hold a credential, and the Coordinator refuses a reply that comes with any.
 const SILENT = { log() {}, error() {} };
@@ -107,4 +108,22 @@ export async function prepareWorkerJob({ home, pin, project, card, commit }) {
   // Last, so that a Home changed while preparation ran is refused.
   const problem = reviewedHomeProblem(home, commit);
   return problem ? refused(problem) : { ready: true, commit, homeMain, cloneMain };
+}
+
+// Only the clone preflight is common to preparation and retirement. A failed Git read never proves absence.
+export async function retireWorkerJob(job) {
+  const { home, pin, project, card, expected } = job;
+  const root = join(home, 'projects', project);
+  if (!await isSoundClone({ ...job, clone: root })) return { retired: false, code: 'clone' };
+  const { repository, repositoryId, root: listed } = localHomeProject({ home, listHome: pin, name: project });
+  const worktree = join(home, 'worktrees', project, `job-${card}`);
+  const env = workerGitEnvironment(lstatSync(worktree, { throwIfNoEntry: false }) ? worktree : root);
+  if (!env || !repositoryId || listed !== root) return { retired: false, code: 'clone' };
+  const git = (args) => {
+    const result = runGit(['-C', root, ...args], env);
+    if (result.status !== 0) throw new Error('worker Git failed');
+    return result.stdout;
+  };
+  const { retireWorkerCheckout } = await import('./herdr-cleanup.mjs');
+  return retireWorkerCheckout({ ...job, address: expected.address, root, repository, repositoryId, worktree, git });
 }

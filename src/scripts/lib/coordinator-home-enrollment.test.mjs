@@ -5,13 +5,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { deflateSync } from 'node:zlib';
 import { KIND_LABELS } from './board-config.mjs';
+import { classifyJob } from './closeout-cleanup.mjs';
 import * as coordinatorModule from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { writeProgramPreload } from './fake-gh.mjs';
@@ -21,7 +22,7 @@ import { prepareWorkerJob } from './worker-preparation.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
   NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
-  changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, writable } from './coordinator-fixtures.mjs';
+  changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, WAKE_PARENT, wakeCoordinatorTab, writable } from './coordinator-fixtures.mjs';
 
 // The repository ID GitHub gives the enrollment candidate's origin.
 const CANDIDATE_ID = 'R_kgDOCandidate';
@@ -1361,10 +1362,10 @@ test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is 
 // options being writeProgramPreload's. Its one `gh` answers `--version` alone, for the worker and the Coordinator.
 // With `placed` the Home also holds a clone of enrolled and a board with card 5 Ready, `gh` answers the tracker reads, and `hc` and
 // `herdr-app` keep the spaces and jobs a start opens on the connected worker, their ids there starting `worker/`; `start` then starts
-// card 5 once, on the worker `prepare` would use.
+// card 5 once, on the worker `prepare` would use. Retirement also runs the worker's copy of hc on its own bare addresses.
 /** @param {import('node:test').TestContext} t @param {{ placed?: boolean }} [options] */
 function workerFixture(t, { placed = false } = {}) {
-  const { root, calls, run, fake, git, trackerAnswer } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true,
+  const { root, calls, run, fake, git, realGit, trackerAnswer } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true,
     ...(placed && { listing: homeListing, projects: ['enrolled'], enrolled: true,
       tracker: { nodes: [], comments: {}, drafts: [], boards: { [ENROLLED_OWNER]: enrolledBoardPage([enrolledIssue(5)]) } } }) });
   const scratch = dirname(root);
@@ -1387,8 +1388,13 @@ function workerFixture(t, { placed = false } = {}) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   }
-  // The reviewed commit's own board-config.mjs may read it.
-  if (existsSync(join(scripts, '..', '.agents', 'card-kinds.json'))) cpSync(join(scripts, '..', '.agents', 'card-kinds.json'), join(root, '.agents', 'card-kinds.json'));
+  // The raw src tree only re-exports the root's board configuration. The installed scripts already have it.
+  const sourceRoot = join(scripts, '..');
+  const raw = basename(sourceRoot) === 'src' && existsSync(join(sourceRoot, '..', 'scripts', 'lib', 'board-config.mjs'));
+  const configuration = raw ? join(sourceRoot, '..') : sourceRoot;
+  if (raw) cpSync(join(configuration, 'scripts', 'lib', 'board-config.mjs'), join(root, 'scripts', 'lib', 'board-config.mjs'));
+  const kinds = join(configuration, '.agents', 'card-kinds.json');
+  if (existsSync(kinds)) cpSync(kinds, join(root, '.agents', 'card-kinds.json'));
   mkdirSync(join(root, 'bin'));
   // The monitor fails so that Git still reads every file itself.
   for (const [name, then] of [['git', ''], ['gh-planted', 'exit 1\n'], ['monitor', 'exit 1\n'], ['filter', 'exec cat\n']]) {
@@ -1415,15 +1421,30 @@ function workerFixture(t, { placed = false } = {}) {
     return { folder, home, store, pin: join(store, commit), account: join(folder, 'account'), work: join(folder, 'work') };
   };
 
+  const delivery = join(scratch, 'delivery.json');
   // The tracker's fake matches a call by its exact words, which name no host.
   fake('gh', `if (args.join(' ') === '--version') process.stdout.write('gh version 2.108.0 (2026-12-16)\\n');
 else ${placed ? `{
+const fs = require('node:fs');
+if (fs.existsSync(${JSON.stringify(delivery)}) && process.env.HOME !== ${JSON.stringify(scratch)}) {
+  const { repository, issue, pulls } = JSON.parse(fs.readFileSync(${JSON.stringify(delivery)}, 'utf8'));
+  const query = args.find((word) => word.startsWith('query='));
+  const reply = (value) => { process.stdout.write(JSON.stringify(value)); process.exit(0); };
+  if (args.includes('graphql') && query && !query.includes('mutation')) {
+    const pageInfo = { hasNextPage: false, hasPreviousPage: false, endCursor: null, startCursor: null };
+    const page = (nodes) => ({ nodes, totalCount: nodes.length, pageInfo });
+    reply({ data: { viewer: { login: 'octocat' }, repository: { ...repository,
+      issue: { ...issue, comments: page(issue.comments) }, pullRequests: page(pulls) } } });
+  }
+}
 if (args.join(' ').endsWith(' --hostname github.com')) args.splice(-2);
 ${trackerAnswer}
 }` : 'process.exit(1);'}`);
+  const spaces = join(scratch, 'spaces.json');
   if (placed) {
-    const spaces = join(scratch, 'spaces.json');
-    writeFileSync(spaces, JSON.stringify(homeListing(basename(root), root, true)));
+    const listing = homeListing(basename(root), root, true);
+    listing.spaces[0].tabs = [wakeCoordinatorTab('tbc')];
+    writeFileSync(spaces, JSON.stringify(listing));
     fake('herdr-app', `const fs = require('node:fs');
 const listing = JSON.parse(fs.readFileSync(${JSON.stringify(spaces)}, 'utf8'));
 const flag = (name) => args[args.indexOf(name) + 1];
@@ -1437,9 +1458,11 @@ else if (args[1] === 'space.new') {
   }
   // The reply is built as workerReply builds it, since the fake runs in its own process.
   const setup = join(scratch, 'worker-setup.json');
+  const jobsFile = join(scratch, 'jobs.json');
+  const offline = join(scratch, 'offline');
   // What the worker's Herdr and its two tools answer a placed start; a job is recorded in the shapes a real one was captured in.
   const placedReplies = `const fs = require('node:fs');
-const jobsFile = ${JSON.stringify(join(scratch, 'jobs.json'))};
+const jobsFile = ${JSON.stringify(jobsFile)};
 const jobs = fs.existsSync(jobsFile) ? JSON.parse(fs.readFileSync(jobsFile, 'utf8')) : [];
 const answer = (reply) => {
   process.stdout.write(typeof reply === 'string' ? reply : JSON.stringify(reply));
@@ -1449,22 +1472,38 @@ const pairsOf = (words) => words.flatMap((word, at) => (words[at - 1] === '--lab
 const pairs = pairsOf(args.slice(0, args.includes('--') ? args.indexOf('--') : undefined));
 const matching = (wanted) => jobs.filter(({ labels }) => wanted.every(([key, value]) => labels[key] === value)).map(row);
 const row = ({ address, cwd, name, parent, state }) => ({ address, agent: 'claude', cwd, name, parent, state, turn: 0 });
-if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [{ name: 'worker', state: 'connected' }], terminals: matching(pairs) });
+const coordinator = { ...${WIRE_COORDINATOR_GET['get:t0:--json']}, address: '${WAKE_PARENT}', cwd: ${JSON.stringify(root)}, created_ms: 1795089982000 };
+const own = (job) => ({ ...job, address: job.address.slice(job.address.indexOf('/') + 1) });
+if (process.env.HOME !== ${JSON.stringify(scratch)}) {
+  if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [], terminals: matching(pairs).map(own) });
+  const job = jobs.find((entry) => own(entry).address === args[1]);
+  if (!job) process.exit(1);
+  if (args[0] === 'get') answer(own(job));
+  if (args[0] === 'kill' && job.state === 'live') {
+    Object.assign(job, { state: 'finished', exit_code: 143, signal: 15, reason: 'killed', finished_ms: Date.now(), status: null });
+    delete job.foreground;
+  } else if (args[0] === 'rm' && job.state === 'finished') jobs.splice(jobs.indexOf(job), 1);
+  else process.exit(1);
+  fs.writeFileSync(jobsFile, JSON.stringify(jobs));
+  answer({});
+}
+if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [{ name: 'worker', state: fs.existsSync(${JSON.stringify(offline)}) ? 'disconnected' : 'connected' }],
+  terminals: [...(pairs.length ? [] : [row(coordinator)]), ...matching(pairs)] });
 if (args[0] === 'get') {
   const job = jobs.find(({ address }) => address === args[1]);
-  if (args[1] !== 't0' && !job) process.exit(1);
-  answer(job ?? ${JSON.stringify(WIRE_COORDINATOR_GET['get:t0:--json'])});
+  if (args[1] !== coordinator.address && !job) process.exit(1);
+  answer(job ?? coordinator);
 }
 if (args[0] === 'run') {
   const flag = (name) => args[args.indexOf(name) + 1];
   const job = { address: flag('--on') + '/t91', argv: args.slice(args.indexOf('--') + 1), created_ms: Date.now(), cwd: flag('--cwd'), exit_code: null, finished_ms: null, foreground: { name: 'claude', pid: 91 },
-    keep: false, labels: Object.fromEntries(pairs), name: flag('--name'), parent: 't0', pid: 91, reason: null, rm: false, signal: null, state: 'live', status: { app: 'claude-code', state: 'working' }, turn: 0 };
+    keep: false, labels: Object.fromEntries(pairs), name: flag('--name'), parent: coordinator.address, pid: 91, reason: null, rm: false, signal: null, state: 'live', status: { app: 'claude-code', state: 'working' }, turn: 0 };
   fs.writeFileSync(jobsFile, JSON.stringify([...jobs, job]));
   answer(row(job));
 }
 const tool = args.slice(args.indexOf('--') + 1);
 // The worker lists its own jobs by their bare addresses.
-const ownList = () => JSON.stringify({ hidden_finished: 0, machines: [], terminals: matching(pairsOf(tool)).map((job) => ({ ...job, address: job.address.slice(job.address.indexOf('/') + 1) })) });
+const ownList = () => JSON.stringify({ hidden_finished: 0, machines: [], terminals: matching(pairsOf(tool)).map(own) });
 const printed = tool[0] === 'hc' && tool[1] === 'ls' ? ownList() : tool.join(' ') === 'claude --version' ? '2.1.357 (Claude Code)\\n' : tool[0] === '/usr/bin/env' && tool.includes('gh') ? 'octocat\\n' : undefined;
 if (args[0] === 'exec' && printed) answer({ code: 0, ms: 120, signal: null, stderr: '', stdout: Buffer.from(printed).toString('base64'), timed_out: false, truncated: false });
 `;
@@ -1504,10 +1543,11 @@ process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.s
   /** @param {ReturnType<typeof workerCopy>} world */
   const start = (world) => {
     setWorker(world);
-    const { status, stdout, stderr } = run(['start', '--project', 'enrolled', '5', '--login', 'octocat'], { HC_TERMINAL_ID: 't0', XDG_STATE_HOME: stateHome });
+    const { status, stdout, stderr } = run(['start', '--project', 'enrolled', '5', '--login', 'octocat'], { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome });
     return { status, said: `${stdout}${stderr}`, made: calls() };
   };
-  return { root, git, marks, commit, cloneMain, workerCopy, prepare, start, stateHome };
+  return { root, git, marks, commit, cloneMain, workerCopy, prepare, start, stateHome,
+    calls, run, realGit, setWorker, spaces, jobsFile, delivery, offline, setup };
 }
 
 // A worker's own environment before anything is planted in it.
@@ -2053,4 +2093,316 @@ test('577 coordinator home: the start command prepares and launches a placed job
       opened: callsOf(made, 'herdr-app', 'do') },
     { status: 1, said: 'Card 5 not started: worker worker could not prepare the job: home-changed.\n', preparations: 1, launches: [], opened: [] });
   });
+});
+
+const macForeground = { name: '2.1.357', pid: 91, argv: ['/Users/op/.local/bin/claude'] };
+
+// new behaviour: card #579. The publication uses GitHub's seconds, while board-claim writes the minute of the claim.
+const workerClaim = (host, createdAt) => ({
+  id: 'IC_57', url: `https://github.com/${PREPARED_ENTRY.repository}/issues/5#issuecomment-57`, author: { login: 'octocat' },
+  createdAt, body: `Claim: ${host}, Claude Code, ${createdAt.slice(0, 16)}Z`,
+});
+const workerPull = (headRefOid, oid, mergedAt) => ({
+  url: `https://github.com/${PREPARED_ENTRY.repository}/pull/27`, number: 27, state: 'MERGED', isCrossRepository: false,
+  headRefName: 'job/5', baseRefName: 'main', headRefOid, mergeCommit: { oid }, mergedAt, body: 'Closes #5',
+});
+
+test('ANTI-REGRESSION: 579 worker retirement requires exact merged job evidence', () => {
+  const runStart = '2026-11-19T12:06:15Z';
+  const claim = workerClaim('studio.local', '2026-11-19T12:06:27Z');
+  const pull = workerPull(OID, CLONE_MAIN, '2026-11-19T12:11:00Z');
+  const { repository, repositoryId } = PREPARED_ENTRY;
+  const facts = { repository, repositoryId, issue: '5', job: 'job/5', head: OID, tip: OID, card: 'CLOSED', pulls: [pull], main: null };
+  const labels = { ...keptLabels(5, { runStart }), 'fabraik.repository': repositoryId };
+  const expected = { address: 't91', created_ms: Date.parse(runStart) + 300, labels };
+  const terminal = { ...expected, state: 'finished', status: null };
+  const live = (state) => ({ ...expected, state: 'live', foreground: { name: 'claude', pid: 91 }, status: { app: 'claude-code', state } });
+  const mac = { ...live('done'), foreground: macForeground };
+  const evidence = { platform: 'linux', login: 'octocat', hostname: 'studio.local', repositoryId, claim, comments: [claim], expected, terminal,
+    status: '', index: 'H README.md\0' };
+  // The local interface still requires fetched main, even for a matching closed card and squash merge.
+  assert.deepEqual(classifyJob(facts), { cls: 'unknown', reason: 'fetched main is unavailable' });
+  const classify = /** @type {(facts: object, worker: object) => ReturnType<typeof classifyJob>} */ (classifyJob);
+  for (const platform of ['linux', 'darwin']) {
+    for (const current of [terminal, live('done'), live('idle')]) {
+      const approved = classify(facts, { ...evidence, terminal: current, platform });
+      assert.equal(approved.cls, 'merged-pr', JSON.stringify(approved));
+    }
+  }
+  const refused = (change, proof = {}) => {
+    const result = classify({ ...facts, ...change }, { ...evidence, ...proof });
+    assert.ok('reason' in result && result.reason, JSON.stringify({ change, proof, result }));
+  };
+  for (const change of [
+    { repository: 'other/enrolled' }, { repositoryId: 'R_other' }, { issue: '6' }, { job: 'job/6' }, { card: 'OPEN' },
+    { card: undefined }, { head: CLONE_MAIN }, { tip: CLONE_MAIN }, { head: null }, { tip: null }, { pulls: undefined },
+    { pulls: [pull, { ...pull, number: 28, url: pull.url.replace('/27', '/28') }] },
+    { main: CLONE_MAIN, pulls: [], reach: { [OID]: 'yes' }, closes: true, direct: OID },
+  ]) refused(change);
+  for (const change of [
+    { state: 'OPEN' }, { isCrossRepository: true }, { headRefName: 'job/6' }, { headRefOid: CLONE_MAIN }, { baseRefName: 'release' },
+    { url: 'https://github.com/other/enrolled/pull/27' }, { mergeCommit: null }, { mergedAt: null },
+  ]) refused({ pulls: [{ ...pull, ...change }] });
+  for (const proof of [
+    { login: 'someone' }, { hostname: 'worker' }, { platform: 'win32' }, { claim: undefined }, { comments: undefined }, { comments: [] },
+    { comments: [claim, { ...claim, id: 'IC_58', url: claim.url.slice(0, -1) + '8' }] },
+    { comments: [{ ...claim, id: 'IC_58' }] }, { expected: undefined }, { terminal: undefined },
+    { terminal: { ...terminal, created_ms: expected.created_ms + 1 } }, { terminal: { ...terminal, address: 't92' } },
+    { terminal: { ...terminal, labels: { ...labels, 'fabraik.session': '12345678-1234-4123-8123-123456789abc' } } },
+    { terminal: { ...terminal, labels: { ...labels, 'fabraik.runtime': 'codex' } } },
+    { platform: 'darwin', terminal: { ...mac, foreground: { ...macForeground, argv: ['/Users/op/.local/bin/other'] } } },
+    { platform: 'linux', terminal: mac },
+    ...['working', 'blocked', 'error', 'unknown'].map((state) => ({ terminal: live(state) })),
+    { terminal: { ...live('done'), foreground: null } }, { terminal: { ...live('done'), status: { app: 'other', state: 'done' } } },
+    ...[' M README.md\0', 'M  README.md\0', '?? notes\0', '!! .env\0', '!! nested/node_modules/\0', '!! node_modules\0', '?? truncated'].map((status) => ({ status })),
+    { index: 'h README.md\0' }, { index: 'S README.md\0' }, { index: undefined }, { status: undefined },
+  ]) refused({}, proof);
+  for (const change of [
+    { author: { login: 'someone' } }, { id: '' }, { url: claim.url.replace('/5#', '/6#') },
+    { body: claim.body.replace('Claude Code', 'Codex') }, { body: claim.body + '\nextra' },
+    workerClaim('studio.local', '2026-11-19T12:06:01Z'), { body: claim.body.replace('12:06', '11:06') },
+    { createdAt: '2026-11-19T12:08:01Z' }, { body: claim.body.replace('12:06', '12:07') },
+  ]) {
+    const wrong = { ...claim, ...change };
+    refused({}, { claim: wrong, comments: [wrong] });
+  }
+  const delayed = { ...claim, createdAt: '2026-11-19T12:07:01Z' };
+  const earlier = { ...expected, created_ms: Date.parse(runStart) - 1000 };
+  const outcome = (proof) => classify(facts, { ...evidence, ...proof }).cls;
+  assert.deepEqual({
+    delayedPublication: outcome({ claim: delayed, comments: [delayed] }),
+    workerClockLag: outcome({ expected: earlier, terminal: { ...terminal, ...earlier } }),
+    nativeClaude: outcome({ platform: 'darwin', terminal: mac }),
+    seenTurn: outcome({ terminal: { ...terminal, labels: { ...labels, 'herdr.seen': '1' } } }),
+  }, { delayedPublication: 'merged-pr', workerClockLag: 'merged-pr', nativeClaude: 'merged-pr', seenTurn: 'merged-pr' });
+});
+
+// Run the same project sweep with the recheck supplied by automatic reconciliation. The monitor itself is outside this claim.
+const reconciliationSweep = `
+import { execFileSync, spawnSync } from 'node:child_process';
+import { herdrCommand, sweepCoordinator } from './scripts/lib/coordinator.mjs';
+import { readFleet } from './scripts/lib/settings-state.mjs';
+const hc = (ms) => herdrCommand('hc', ms);
+process.exitCode = await sweepCoordinator({
+  root: process.cwd(), project: 'enrolled', parent: '${WAKE_PARENT}', print: console.log, recheck: async () => {},
+  git: (args) => execFileSync('git', args, { encoding: 'utf8' }), herdrApp: herdrCommand('herdr-app'), hc: hc(5000),
+  fleet: () => readFleet(process.env.HOME + '/.config/fabraik/lead.json'),
+  workerReads: { hc, clock: () => performance.now() }, workerExec: (args) => spawnSync('hc', args, { encoding: 'utf8' }),
+});`;
+
+// The worker secures PATH before starting programs. Route only external hc and gh calls to the fixture, and put Git
+// effects in their ordered call log. A worker must never contact a remote during retirement.
+function workerPrograms(fixture, world, platform, interrupt = false) {
+  const scratch = dirname(fixture.root);
+  const lock = join(world.home, 'projects', 'enrolled', '.git', 'refs', 'heads', 'job', '5.lock');
+  const after = interrupt ? { word: 'remove', run: [process.execPath, '--eval', `require('node:fs').writeFileSync(${JSON.stringify(lock)}, '', { flag: 'wx' })`] } : undefined;
+  const { url } = fixture.setWorker(world, { platform, after });
+  const preload = `import ${JSON.stringify(url)};
+import child from 'node:child_process';
+import { appendFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+const scratch = ${JSON.stringify(scratch)};
+for (const method of ['execFile', 'spawn', 'execFileSync', 'spawnSync']) {
+  const run = child[method];
+  child[method] = (file, args, ...options) => {
+    if (${platform === 'darwin' && process.platform !== 'darwin'} && method === 'execFileSync' && file === '/bin/ls' &&
+        args.length === 2 && args[0] === '-lde' && options[0]?.encoding === 'utf8') {
+      return 'drwx------  2 worker  staff  64 Jan  1 00:00 ' + args[1] + '\\n';
+    }
+    if (${platform === 'linux' && process.platform === 'darwin'} && method === 'spawnSync' && file === 'cat' &&
+        args.length === 1 && args[0] === '/proc/self/mountinfo' && options[0]?.encoding === 'utf8') {
+      return { status: 0, signal: null, stdout: '36 35 98:0 / / rw,relatime shared:1 - ext4 /dev/sda1 rw\\n', stderr: '' };
+    }
+    const tool = basename(file);
+    if (tool === 'hc' || tool === 'gh') file = join(scratch, 'bin', tool);
+    if (tool === 'git') {
+      if (args.includes('fetch') && !args.some((arg) => arg.startsWith('url.file://'))) throw new Error('unexpected worker fetch');
+      if (args.includes('update-ref') || args.includes('remove') || args.includes('branch')) {
+        appendFileSync(join(scratch, 'calls.jsonl'), JSON.stringify({ tool: 'worker-git', args }) + '\\n');
+      }
+    }
+    return run(file, args, ...options);
+  };
+}
+syncBuiltinESMExports();`;
+  const setup = JSON.parse(readFileSync(fixture.setup, 'utf8'));
+  setup.preload = 'data:text/javascript,' + encodeURIComponent(preload);
+  writeFileSync(fixture.setup, JSON.stringify(setup));
+  return { preload: setup.preload, lock };
+}
+
+function startRetirementJob(fixture, world, platform) {
+  const { git, root, spaces, jobsFile, delivery, realGit } = fixture;
+  const { home, pin, account } = world;
+  const clone = join(home, 'projects', 'enrolled');
+  const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
+  const listing = homeListing(basename(root), root, true);
+  // No unrelated local job tab. Every local terminal in the sweep must have a pane and a confirmed launch folder.
+  listing.spaces[1].tabs = [];
+  listing.spaces[0].tabs = [wakeCoordinatorTab('tbc')];
+  writeFileSync(spaces, JSON.stringify(listing));
+  const started = fixture.start(world);
+  assert.equal(started.status, 0, started.said);
+  const jobs = JSON.parse(readFileSync(jobsFile, 'utf8'));
+  const job = jobs.find(({ address }) => address === 'worker/t91');
+  assert.equal(job.address, 'worker/t91');
+  job.parent = null;
+  if (platform === 'darwin') job.foreground = macForeground;
+  const sibling = jobs.find(({ address }) => address === 'worker/t92') ??
+    { ...job, address: 'worker/t92', name: 'other-job-6', labels: { ...job.labels, 'fabraik.repository': 'R_other', 'fabraik.card': '6' } };
+  const save = () => writeFileSync(jobsFile, JSON.stringify([job, sibling]));
+  save();
+  const created = new Date(job.created_ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const repository = { id: PREPARED_ENTRY.repositoryId, nameWithOwner: PREPARED_ENTRY.repository };
+  const issue = { state: 'OPEN', number: 5, comments: [workerClaim(hostname(), created)] };
+  writeFileSync(delivery, JSON.stringify({ repository, issue, pulls: [] }));
+  const { preload } = workerPrograms(fixture, world, platform);
+  const marks = Object.fromEntries(job.argv.slice(1, job.argv.indexOf('claude')).map((word) => word.split(/=(.*)/s)));
+  // Only the startup fetch uses a local transport. Origin reads still see the enrolled GitHub repository.
+  const startup = `
+import { spawnSync } from 'node:child_process';
+import { main } from './scripts/lib/resume-start.mjs';
+const run = (file, args, options) => spawnSync(file, args.includes('fetch')
+  ? ['-c', ${JSON.stringify(`url.file://${clone}.insteadOf=${ENROLLED_ORIGIN}`)}, ...args] : args, options);
+process.exitCode = await main(['--home-job', 'enrolled', '5', 'claude'], { home: { listHome: ${JSON.stringify(pin)}, spawnSync: run } });`;
+  const ready = spawnSync(process.execPath, ['--import', preload, '--input-type=module', '--eval', startup], {
+    cwd: home, encoding: 'utf8', env: { ...ownEnvironment(account), PATH: dirname(realGit), ...marks, HC_TERMINAL_ID: 't91',
+      GIT_ALLOW_PROTOCOL: 'file', npm_config_ignore_scripts: 'true' },
+  });
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.equal(git(worktree, 'symbolic-ref', 'HEAD'), 'refs/heads/job/5');
+  assert.equal(git(worktree, 'rev-parse', 'HEAD'), fixture.cloneMain);
+  const admin = git(worktree, 'rev-parse', '--absolute-git-dir');
+  writeFileSync(join(worktree, '.gitignore'), '/node_modules/\n');
+  writeFileSync(join(worktree, 'package.json'), '{}\n');
+  git(worktree, 'add', '.gitignore', 'package.json');
+  git(worktree, 'commit', '-qm', 'Add the package');
+  const head = git(worktree, 'rev-parse', 'HEAD');
+  const merge = git(clone, 'commit-tree', `${head}^{tree}`, '-p', fixture.cloneMain, '-m', 'Squash #5');
+  assert.notEqual(merge, head);
+  const modules = join(worktree, 'node_modules');
+  mkdirSync(modules);
+  writeFileSync(join(modules, 'installed'), 'package');
+  assert.equal(git(worktree, 'status', '--porcelain', '--ignored'), '!! node_modules/');
+  const merged = workerPull(head, merge, new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'));
+  const delivered = { repository, issue: { ...issue, state: 'CLOSED', stateReason: 'COMPLETED' }, pulls: [merged] };
+  writeFileSync(delivery, JSON.stringify(delivered));
+  return { job, sibling, save, clone, worktree, admin, head, delivered };
+}
+
+// new behaviour, wire proof: card #579. One placed worker, two actual startup generations, only the native commands and
+// GitHub doubled. A launch or local sweep failure must never count as evidence of a missing remote effect.
+test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const fixture = workerFixture(t, { placed: true });
+  const { root, git, calls, run, realGit, jobsFile, delivery, stateHome, offline } = fixture;
+  const world = fixture.workerCopy();
+  const scratch = dirname(root);
+  const temporary = join(scratch, 'tmp');
+  const tools = join(scratch, 'sweep-bin');
+  mkdirSync(temporary);
+  mkdirSync(tools);
+  symlinkSync(realGit, join(tools, 'git'));
+  const env = { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome, TMPDIR: temporary, PATH: `${tools}:${join(scratch, 'bin')}` };
+  const jobs = () => JSON.parse(readFileSync(jobsFile, 'utf8'));
+  const sweep = (automatic = false) => {
+    const before = calls().length;
+    const result = automatic ? run(['--eval', reconciliationSweep], env, root, '--input-type=module')
+      : run(['sweep', '--project', 'enrolled'], env);
+    const said = result.stdout + result.stderr;
+    const effects = calls().slice(before).flatMap(({ tool, args }) => {
+      if (tool === 'hc' && ['kill', 'rm', 'send'].includes(args[0])) return [[tool, ...args.filter((arg) => arg !== '--json')]];
+      if (tool === 'herdr-app' && args[0] !== 'ls') return [[tool, ...args]];
+      if (tool !== 'worker-git') return [];
+      const update = args.indexOf('update-ref');
+      const remove = args.indexOf('worktree');
+      if (update >= 0) return [args.slice(update)];
+      if (remove >= 0 && args[remove + 1] === 'remove') return [args.slice(remove).filter((arg) => arg !== '--')];
+      return args.includes('branch') && args.some((arg) => ['-D', '-d', '--delete'].includes(arg)) ? [args] : [];
+    });
+    return { status: result.status, said, effects };
+  };
+  const branch = 'refs/heads/job/5';
+  const mac = startRetirementJob(fixture, world, 'darwin');
+  const { clone, worktree, head, job, sibling, save } = mac;
+  const other = join(world.home, 'worktrees', 'enrolled', 'job-6');
+  git(clone, 'worktree', 'add', '-q', '-b', 'job/6', other, 'main');
+  const targets = (admin) => ({
+    checkout: existsSync(worktree), admin: existsSync(admin), tip: git(clone, 'for-each-ref', '--format=%(objectname)', branch),
+    terminals: jobs().map(({ address }) => address),
+  });
+  const untouched = { checkout: true, admin: true, tip: head, terminals: ['worker/t91', 'worker/t92'] };
+  const removed = { checkout: false, admin: false, tip: '', terminals: ['worker/t92'] };
+  assert.deepEqual(targets(mac.admin), untouched);
+  const working = sweep();
+  assert.equal(working.status, 0, working.said);
+  assert.deepEqual(working.effects, [], working.said);
+  assert.deepEqual(jobs(), [job, sibling]);
+  assert.deepEqual(targets(mac.admin), untouched);
+  job.status.state = 'done';
+  job.labels['herdr.seen'] = '1';
+  save();
+  const first = sweep();
+  assert.equal(first.status, 0, first.said);
+  assert.deepEqual(targets(mac.admin), removed, `verified merged job must be retired: ${first.said}`);
+  const remove = ['worktree', 'remove', worktree];
+  const drop = (oid) => ['update-ref', '--no-deref', '-d', branch, oid];
+  assert.deepEqual(first.effects, [['hc', 'kill', 't91'], remove, drop(head), ['hc', 'rm', 't91']], first.said);
+  assert.deepEqual(jobs(), [sibling]);
+  assert.equal(git(other, 'rev-parse', 'HEAD'), fixture.cloneMain);
+
+  const linux = startRetirementJob(fixture, world, 'linux');
+  Object.assign(linux.job, { state: 'finished', status: null, reason: 'exited', exit_code: 0, finished_ms: Date.now() });
+  delete linux.job.foreground;
+  linux.save();
+  const held = (automatic = false) => {
+    const observed = sweep(automatic);
+    assert.equal(observed.status, automatic ? 0 : 4, observed.said);
+    assert.match(observed.said, /\bworker\b/i);
+    assert.deepEqual(observed.effects, [], observed.said);
+    assert.deepEqual(targets(linux.admin), { ...untouched, tip: linux.head });
+    assert.deepEqual(jobs(), [linux.job, linux.sibling]);
+  };
+  writeFileSync(offline, '');
+  held();
+  rmSync(offline);
+  const dirty = join(worktree, 'notes');
+  writeFileSync(dirty, 'uncommitted');
+  held();
+  held(true);
+  assert.equal(readFileSync(dirty, 'utf8'), 'uncommitted');
+  rmSync(dirty);
+  git(worktree, 'update-index', '--assume-unchanged', 'README.md');
+  held();
+  git(worktree, 'update-index', '--no-assume-unchanged', 'README.md');
+  const original = join(world.folder, 'original');
+  renameSync(worktree, original);
+  cpSync(original, worktree, { recursive: true });
+  held();
+  renameSync(worktree, join(world.folder, 'replacement'));
+  renameSync(original, worktree);
+
+  const { lock } = workerPrograms(fixture, world, 'linux', true);
+  const interrupted = sweep();
+  assert.equal(interrupted.status, 4, interrupted.said);
+  assert.match(interrupted.said, /\bworker\b/i);
+  assert.deepEqual(targets(linux.admin), { ...untouched, checkout: false, admin: false, tip: linux.head }, interrupted.said);
+  assert.deepEqual(interrupted.effects, [remove, drop(linux.head)], interrupted.said);
+  rmSync(lock);
+  workerPrograms(fixture, world, 'linux');
+  // A checkpoint cannot authorize a retry after the delivery evidence changes.
+  writeFileSync(delivery, JSON.stringify({ ...linux.delivered, pulls: [] }));
+  const lost = sweep();
+  assert.equal(lost.status, 4, lost.said);
+  assert.match(lost.said, /\bworker\b/i);
+  assert.deepEqual(lost.effects, []);
+  assert.deepEqual(targets(linux.admin), { ...untouched, checkout: false, admin: false, tip: linux.head });
+  writeFileSync(delivery, JSON.stringify(linux.delivered));
+  const retried = sweep();
+  assert.equal(retried.status, 0, retried.said);
+  assert.deepEqual(retried.effects, [drop(linux.head), ['hc', 'rm', 't91']], retried.said);
+  assert.deepEqual(targets(linux.admin), removed);
+  assert.deepEqual(jobs(), [linux.sibling]);
+  assert.equal(git(other, 'symbolic-ref', 'HEAD'), 'refs/heads/job/6');
+  assert.equal(git(other, 'rev-parse', 'HEAD'), fixture.cloneMain);
 });

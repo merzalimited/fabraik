@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -12,15 +12,16 @@ import { nativeBindIdentity } from './checkout-context.mjs';
 import { checkedBindingIdentity, checkedCodexPlacement, checkedHomeBinding, checkedHomeJobCheckout, checkedStandaloneBinding,
   jobLaunchMarks, readCodexBinding } from './herdr-binding.mjs';
 import { checkedJobCheckout, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
-import { coordinatorTerminals, herdrLaunchArgv, listSpaces } from './herdr-roster.mjs';
+import { coordinatorTerminals, foregroundProgram, herdrLaunchArgv, listSpaces } from './herdr-roster.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
-import { deliveryOriginSlug } from './home-project.mjs';
+import { isGitHubLogin, runGh } from './gh-exec.mjs';
+import { deliveryOriginSlug, localHomeProject } from './home-project.mjs';
 import { readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { nativeCodexLaunch, proveCodexRecord } from './process-inspection.mjs';
-import { isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot } from './pre-approved-run.mjs';
-import { CLAUDE_SESSION, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
-import { verifyJobPin } from './workflow-pin.mjs';
+import { isCanonicalLeadFolder, managedPath, readManagedRecordSnapshot, readWorktreeRecords } from './pre-approved-run.mjs';
+import { CLAUDE_SESSION, EFFORT_LEVELS, LOCAL_HERDR_TERMINAL, MODEL_NAME } from './runtimes.mjs';
+import { STORE, verifyJobPin } from './workflow-pin.mjs';
 
 const hash = (text) => createHash('sha256').update(text, 'utf8').digest('hex');
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
@@ -968,4 +969,269 @@ export async function recordRegistrationCheckoutWitness({ root, launchRoot, work
   await recordCheckoutWitness(proven.job, { ...proven.observation, expected, confirm: async () => {
     if (!isDeepStrictEqual((await prove()).job, proven.job)) throw new Error('the job changed during registration');
   } });
+}
+
+// hc names are unique among live terminals and 1-32 of a-z 0-9 - _; the folder is cut to leave room for `suffix`.
+export const jobTerminalName = (root, suffix) => basename(root).toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 32 - suffix.length) + suffix;
+
+// The prompt of a job the home launches at its root for its enrolled project `name`.
+export const homeJobPrompt = (card, name) => `Run the resume skill for card #${card} of the Home project ${name} as a Herdr job, from the Home root.`;
+
+export function placedJobArgv(home, project, labels, login) {
+  const { 'fabraik.card': card, 'fabraik.runstart': start, 'fabraik.workflow': commit, 'fabraik.repository': repository,
+    'fabraik.session': session, 'fabraik.model': model, 'fabraik.effort': effort } = labels;
+  return [...jobLaunchMarks(card, start, `${home}/.git/${STORE}/${commit}`, repository), 'GH_HOST=github.com', `FABRAIK_ADMITTED_LOGIN=${login}`,
+    `FABRAIK_ADMITTED_HOME_COMMIT=${commit}`, `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`,
+    'claude', '--permission-mode', 'auto', '--session-id', session, '--', homeJobPrompt(card, project)];
+}
+
+// Only stable launch fields travel from the Coordinator. Herdr's worker-local address has no machine prefix.
+export function checkedWorkerLaunch(record, { address, home, project, repositoryId, card, commit }) {
+  const { argv, labels, cwd, name, created_ms } = record;
+  const login = argv?.find((word) => word.startsWith('FABRAIK_ADMITTED_LOGIN='))?.slice('FABRAIK_ADMITTED_LOGIN='.length);
+  if (!LOCAL_HERDR_TERMINAL.test(address) || record.address !== address || cwd !== home
+      || name !== jobTerminalName(project, `-job-${card}`) || !positiveInteger(created_ms)
+      || labels?.['fabraik.role'] !== 'job' || Object.hasOwn(labels, 'fabraik.runtime') || labels['fabraik.card'] !== String(card)
+      || !nativeId(repositoryId) || labels['fabraik.repository'] !== repositoryId || labels['fabraik.workflow'] !== commit
+      || !validRunStart(labels['fabraik.runstart']) || !CLAUDE_SESSION.test(labels['fabraik.session'])
+      || !nativeId(labels['fabraik.model']) || !MODEL_NAME.test(labels['fabraik.model']) || !EFFORT_LEVELS.includes(labels['fabraik.effort'])
+      || !['fabraik.space', 'herdr.space', 'herdr.tab'].every((key) => nativeId(labels[key]))
+      || !isGitHubLogin(login) || !isDeepStrictEqual(argv, placedJobArgv(home, project, labels, login))) {
+    throw new Error('the worker launch does not match its placement');
+  }
+  const keys = [...RESUMED_LABELS, 'fabraik.role', 'fabraik.repository', 'fabraik.space', 'herdr.space', 'herdr.tab'];
+  return { address, argv, labels: Object.fromEntries(keys.map((key) => [key, labels[key]])), cwd, name, created_ms };
+}
+
+function workerHerdr() {
+  const local = join(homedir(), '.local', 'bin', 'hc');
+  return herdrCommand(lstatSync(local, { throwIfNoEntry: false }) ? local : 'hc', 5000);
+}
+
+async function workerTerminal(hc, job) {
+  const { address, repositoryId, card } = job;
+  const rows = await readCleanupTerminals(hc, ['fabraik.role=job', `fabraik.repository=${repositoryId}`, `fabraik.card=${card}`]);
+  const [row] = rows;
+  if (rows.length !== 1 || row.address !== address) throw new Error('ambiguous worker inventory');
+  const raw = await readRecord(hc, address, 'verify the worker generation', (value) => value);
+  if (row.state !== raw.state || row.cwd !== raw.cwd || row.name !== raw.name
+      || (row.created_ms !== undefined && row.created_ms !== raw.created_ms)) throw new Error('worker inventory changed');
+  return { raw, generation: checkedWorkerLaunch(raw, job) };
+}
+
+// GitHub supplies the signed-in account and repository identity in the same response as the card and its claims.
+// A second merged pull already disqualifies the branch, so a longer pull list never needs another page.
+const WORKER_QUERY = `query($owner:String!, $name:String!, $card:Int!, $branch:String!, $after:String) {
+  viewer { login }
+  repository(owner:$owner, name:$name) {
+    id nameWithOwner
+    issue(number:$card) {
+      number state
+      comments(first:100, after:$after) {
+        totalCount pageInfo { hasNextPage endCursor } nodes { id url author { login } createdAt body }
+      }
+    }
+    pullRequests(first:2, headRefName:$branch, states:[MERGED]) {
+      totalCount pageInfo { hasNextPage } nodes { number url state isCrossRepository headRefName headRefOid baseRefName mergedAt mergeCommit { oid } }
+    }
+  }
+}`;
+
+function workerDelivery({ repository, repositoryId, card }, expected) {
+  const [owner, name] = repository.split('/');
+  const job = `job/${card}`;
+  const comments = [];
+  let first;
+  let after;
+  do {
+    const response = JSON.parse(runGh(['api', 'graphql', '--hostname', 'github.com', '-f', `query=${WORKER_QUERY}`,
+      '-f', `owner=${owner}`, '-f', `name=${name}`, '-F', `card=${card}`, '-f', `branch=${job}`, ...(after ? ['-f', `after=${after}`] : [])],
+    { ...process.env, GH_PROMPT_DISABLED: '1' }));
+    const { viewer, repository: repo } = response.data;
+    const { issue, pullRequests: pulls } = repo;
+    const page = issue.comments;
+    const login = viewer.login;
+    if (response.errors || !isGitHubLogin(login) || !expected.argv.some((word) => word.toLowerCase() === `fabraik_admitted_login=${login.toLowerCase()}`)
+        || repo.id !== repositoryId || repo.nameWithOwner.toLowerCase() !== repository.toLowerCase() || issue.number !== Number(card)
+        || !Array.isArray(page.nodes) || !Number.isSafeInteger(page.totalCount) || typeof page.pageInfo.hasNextPage !== 'boolean'
+        || !Array.isArray(pulls.nodes) || pulls.nodes.length !== pulls.totalCount || pulls.pageInfo.hasNextPage !== false) throw new Error('incomplete worker delivery');
+    const current = { login, repositoryId, repository, job, issue: String(card), card: issue.state, pulls: pulls.nodes, count: page.totalCount };
+    first ??= current;
+    if (!isDeepStrictEqual(first, current)) throw new Error('worker delivery changed while paging');
+    comments.push(...page.nodes);
+    after = page.pageInfo.hasNextPage && page.pageInfo.endCursor;
+    if (page.pageInfo.hasNextPage && (!nativeId(after) || !page.nodes.length || comments.length >= first.count)) throw new Error('incomplete worker claims');
+  } while (after);
+  if (comments.length !== first.count || new Set(comments.map(({ id }) => id)).size !== first.count) throw new Error('incomplete worker comments');
+  return { ...first, comments, hostname: hostname(), expected, platform: process.platform };
+}
+
+const workerKey = ({ address, created_ms, cwd }) => generationKey(address, created_ms, null, cwd);
+const recordBytes = (record) => Buffer.from(`${JSON.stringify(record)}\n`);
+
+export async function recordWorkerCheckout({ root, home, worktree, expected, env, marks }) {
+  const { workerClaim } = await import('./closeout-cleanup.mjs');
+  const address = env.HC_TERMINAL_ID;
+  const card = Number(env.PRE_APPROVED_RUN_CARD);
+  const project = basename(root);
+  const { commit, root: pin } = verifyJobPin({ env, cwd: home, drift: false });
+  const { repository, repositoryId, root: clone } = localHomeProject({ home, listHome: pin, name: project });
+  if (!positiveInteger(card) || !LOCAL_HERDR_TERMINAL.test(address) || !repositoryId || commit !== marks.commit || clone !== root
+      || root !== join(home, 'projects', project) || worktree !== join(home, 'worktrees', project, `job-${card}`)) throw new Error('invalid worker startup');
+  const job = { address, home, project, repository, repositoryId, card, commit };
+  const git = witnessGit(root);
+  const hc = workerHerdr();
+  const folder = witnessFolder(root);
+  const lock = await lockLeadFile(join(folder, 'cleanup.lock'), { waitMs: 0 });
+  if (!lock) throw witnessFault(new Error('the repository cleanup lock is held'), 'lock');
+  try {
+    const live = async () => {
+      const { raw, generation } = await workerTerminal(hc, job);
+      if (raw.state !== 'live' || foregroundProgram(raw) !== 'claude' || raw.status?.app !== 'claude-code'
+          || !generation.argv.slice(1, generation.argv.indexOf('claude')).every((word) => {
+            const at = word.indexOf('=');
+            return env[word.slice(0, at)] === word.slice(at + 1);
+          })) throw new Error('the live worker job does not match the startup environment');
+      return generation;
+    };
+    const generation = await live();
+    const delivery = workerDelivery(job, generation);
+    const claim = workerClaim(delivery, delivery);
+    if (!claim || delivery.card !== 'OPEN' || !isDeepStrictEqual(await live(), generation)) throw new Error('unverified worker claim');
+    const [checkout, admin] = expected;
+    const reflog = branchIdentity(git, card, git(['rev-parse', 'refs/heads/job/' + card]).trim())?.identity;
+    const verify = () => {
+      lock.check();
+      const current = checkedJobCheckout(root, card, git);
+      if (current.worktree !== worktree || current.admin !== admin.path || !isDeepStrictEqual(expected, registrationIdentities({ root, worktree }))
+          || !reflog || !isDeepStrictEqual(targetIdentity(reflog.path), reflog)) throw new Error('the worker checkout changed');
+    };
+    verify();
+    const witness = { generation, repository, repositoryId, claim, checkout, admin, reflog, platform: process.platform };
+    publishCleanupRecord(join(folder, `worker-${workerKey(generation)}.json`), recordBytes(witness), verify);
+  } finally {
+    lock.release();
+  }
+}
+
+// Unfiltered branch reads distinguish absence from a symbolic ref or a Git error. The reflog identifies the
+// branch even if another job reuses its name and commit.
+function workerTargets({ root, card, worktree, git, repository }, witness, workerContentsSafe) {
+  const branch = `refs/heads/job/${card}`;
+  integrationGitDir(root, git);
+  if (deliveryOriginSlug(readOrigin({ git })).toLowerCase() !== repository.toLowerCase()) throw new Error('worker origin changed');
+  const refs = git(['for-each-ref', '--format=%(refname)%00%(objecttype)%00%(objectname)%00%(symref)', branch]);
+  const tip = refs === '' ? null : refs.split('\0')[2];
+  if (refs && (!FULL_COMMIT.test(tip) || refs !== `${branch}\0commit\0${tip}\0\n`)) throw new Error('not a direct job branch');
+  const reflog = branchIdentity(git, card, tip);
+  if (reflog && !isDeepStrictEqual(reflog.identity, witness.reflog)) throw new Error('worker branch changed');
+  const records = readWorktreeRecords(git).filter((record) => record.path === worktree || record.branch === `job/${card}`);
+  if (!lstatSync(worktree, { throwIfNoEntry: false })) {
+    if (records.length || lstatSync(witness.admin.path, { throwIfNoEntry: false })) throw new Error('worker checkout still registered');
+    return { tip, reflog, checkout: false };
+  }
+  const [record] = records;
+  if (!tip || records.length !== 1 || record.path !== worktree || record.head !== tip || record.branch !== `job/${card}`
+      || !isDeepStrictEqual(directoryIdentity(worktree), witness.checkout) || !isDeepStrictEqual(directoryIdentity(witness.admin.path), witness.admin)
+      || linkedAdmin(root, worktree, git) !== witness.admin.path) throw new Error('worker checkout changed');
+  const read = (...args) => git(['-C', worktree, ...args]);
+  if (read('symbolic-ref', '--no-recurse', 'HEAD') !== `${branch}\n` || read('rev-parse', 'HEAD') !== `${tip}\n`
+      || !workerContentsSafe(worktree)) throw new Error('unsafe worker checkout');
+  const index = read('ls-files', '-v', '-z');
+  let status = read('status', '--porcelain', '-z', '--untracked-files=normal', '--ignored=matching', '--ignore-submodules=none');
+  // Plain worktree removal also deletes ignored entries. Only the real, root install of a tracked package is disposable.
+  if (status === '!! node_modules/\0' && index.split('\0').includes('H package.json')
+      && lstatSync(join(worktree, 'package.json')).isFile() && lstatSync(join(worktree, 'node_modules')).isDirectory()) status = '';
+  return { tip, reflog, checkout: true, status, index, head: record.head };
+}
+
+// Every attempt must see the original launch and claim. Only an immutable receipt of a verified clean delivery
+// permits a missing checkout or branch, and the terminal must outlast both Git effects.
+export async function retireWorkerCheckout(job) {
+  const { classifyJob, classifyWorkerDelivery, workerContentsSafe } = await import('./closeout-cleanup.mjs');
+  const { root, repository, repositoryId, expected, address, worktree, card, git } = job;
+  const hc = workerHerdr();
+  const folder = witnessFolder(root);
+  const lock = await lockLeadFile(join(folder, 'cleanup.lock'), { waitMs: 0 });
+  if (!lock) return { retired: false, code: 'lock' };
+  let code = 'witness';
+  try {
+    const key = workerKey(expected);
+    const path = join(folder, `worker-${key}.json`);
+    const pending = join(folder, `retire-${key}.json`);
+    const original = readManagedRecordSnapshot(path);
+    const witness = original.value;
+    if (!isDeepStrictEqual(witness.generation, expected) || witness.platform !== process.platform || witness.repository !== repository
+        || witness.repositoryId !== repositoryId || !validIdentity(witness.checkout) || witness.checkout.path !== worktree
+        || !validIdentity(witness.admin) || !validIdentity(witness.reflog) || !witness.claim) throw new Error('wrong worker witness');
+    let saved = witnessSnapshot(pending);
+    const verify = () => {
+      lock.check();
+      requireLeadFolder(folder);
+      if (!isDeepStrictEqual(readManagedRecordSnapshot(path), original) || !isDeepStrictEqual(witnessSnapshot(pending), saved)) {
+        throw new Error('worker proof changed');
+      }
+    };
+    const inspect = async () => {
+      code = 'delivery';
+      const delivery = workerDelivery(job, expected);
+      code = 'checkout';
+      const targets = workerTargets(job, witness, workerContentsSafe);
+      const { checkout, tip, reflog } = targets;
+      const prior = saved?.value;
+      if (!checkout && (!prior || !FULL_COMMIT.test(prior.head) || !isDeepStrictEqual(prior.reflog?.identity, witness.reflog))) {
+        throw new Error('unproven missing checkout');
+      }
+      const head = checkout ? targets.head : prior.head;
+      code = 'generation';
+      const { raw, generation } = await workerTerminal(hc, job);
+      if (!isDeepStrictEqual(generation, expected) || (!checkout && raw.state !== 'finished')) throw new Error('worker generation changed');
+      const facts = { ...delivery, head, tip: tip ?? head };
+      const proof = { ...delivery, ...targets, claim: witness.claim, terminal: raw };
+      const result = checkout ? classifyJob(facts, proof) : classifyWorkerDelivery(facts, proof);
+      if (result.cls !== 'merged-pr') {
+        code = result.reason === 'worker checkout' ? 'checkout' : result.reason === 'worker activity' ? 'activity' : 'delivery';
+        throw new Error('worker job held');
+      }
+      const receipt = { witness: hash(original.bytes), head, reflog: reflog ?? prior.reflog, pull: delivery.pulls[0] };
+      code = 'checkpoint';
+      verify();
+      saved = publishCleanupRecord(pending, recordBytes(receipt), verify);
+      return { checkout, tip, live: raw.state === 'live' };
+    };
+    let current = await inspect();
+    if (current.live) {
+      code = 'stop';
+      await observeNativeEffect(hc, ['kill', address], async () => {
+        const { raw, generation } = await workerTerminal(hc, job);
+        if (raw.state !== 'finished' || !isDeepStrictEqual(generation, expected)) throw new Error('worker did not finish');
+      });
+      current = await inspect();
+      if (current.live) throw new Error('worker is still live');
+    }
+    if (current.checkout) {
+      code = 'remove';
+      git(['worktree', 'remove', '--', worktree]);
+      current = await inspect();
+      if (current.checkout || !current.tip) throw new Error('unexpected worker removal');
+    }
+    if (current.tip) {
+      code = 'branch';
+      git(['update-ref', '--no-deref', '-d', `refs/heads/job/${card}`, current.tip]);
+      current = await inspect();
+      if (current.checkout || current.tip) throw new Error('worker branch remains');
+    }
+    code = 'terminal';
+    await observeNativeEffect(hc, ['rm', address], async () => {
+      if ((await readCleanupTerminals(hc)).some((row) => row.address === address)) throw new Error('worker terminal remains');
+    });
+    verify();
+    unlinkSync(pending);
+    unlinkSync(path);
+    return { retired: true };
+  } catch {
+    return { retired: false, code };
+  } finally {
+    lock.release();
+  }
 }

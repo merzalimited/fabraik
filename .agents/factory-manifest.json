@@ -1440,7 +1440,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "fb41e0531858969614103f63357520c519e38be9083fbf43a5802d0e398a6453",
+      "sha256": "7ff52f5cd961a671c1768072dae7a8be13283bd790c17283a9ef51757a7195cd",
       "executable": true
     },
     {
@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "b944a0551ffe097e3d2f550e11b009028899624c1f24574e20aac9695e903feb"
+      "sha256": "a17d3c09007cad01f3714e5a215087ef809820dbb0cdc18f2dcd872a5a527567"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1661,7 +1661,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "0f51ecb5727a51fae8ac6bdb2a6f58ff77507adbe04a6ff8bedeebb06abd14f0"
+      "sha256": "3681148345e26f4e5def6b27a466e7156c2728b8e049326047bacefce840fcf3"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "0e61bec822973c12e748f2e342c4c40f392b5107cbbadbdbc7e9ff2e18833173"
+      "sha256": "1bcf904770b552be989a203c46d73f045b334799558f42eee40f9b16c4adf28a"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "7d752c338f60c26d6f947ebab68701cdee9c30928752614178c988d5a372b168"
+      "sha256": "fe2a740f3bbd17fe71aa08c0587e136a059dc41ca33a2a30c3aa8724f3b6e5ff"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "4e37e2594cbb63062e4b38987304a38d5174121cc16fb58fbb67d59de7cf49c7"
+      "sha256": "74dd20376490371dd82d239921caa0d244fe2eef16b76a4fb95c7c95d4f72bc3"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
@@ -2041,11 +2041,11 @@
     },
     {
       "path": "scripts/lib/worker-home.mjs",
-      "sha256": "b87c3e687d502da859e6cf80d356c84cf4cb38f5df9320832185473ace9a8d8d"
+      "sha256": "113575984906079460420f2fd37376bc1f44f3038bdaf090819f68afd0e20cb0"
     },
     {
       "path": "scripts/lib/worker-preparation.mjs",
-      "sha256": "1c92a7e487be23777581b6eae70ec48caa000c14141d0d2310d2dee29cb91cd6"
+      "sha256": "4ecf03abf7a535fe725bea357ba95e08b192595a2def29acd0797abeb3be5a38"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",

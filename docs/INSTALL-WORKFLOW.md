@@ -560,23 +560,56 @@ Codex reviews start from there. Then run the full command under [Check a worker 
 start prepares its own read-only copy of the reviewed home. Start jobs from one machine only.
 
 **What a start leaves.** A project's first job on a worker opens its space there with one spare shell. Each later job
-tab keeps one Help pane. A job's record stays until you remove it, which you do before its card starts again. Closing a
-job's tab ends whatever runs in it without asking.
+tab keeps one Help pane. The job's record must be gone before its card starts again. Closing a job's tab ends whatever
+runs in it without asking.
 
-The home's sweep cleans up jobs on the coordinating machine only. After a job on a worker has merged, you also remove
-its worktree and its `job/<N>` branch there.
+**After a merge.** During automatic reconciliation, the Coordinator runs a project sweep that also checks the
+project's assigned worker. On macOS and Linux, including headless Linux, the worker can retire a Claude Code job
+only after these checks pass.
 
-**Before you remove them,** check that the job has stopped and that the branch still ends at the last commit of the
-merged pull request. Then run both commands in the worktree, with their options, because a plain `git status` can hide
-files:
+- The terminal, session, worktree and branch match the original launch. The worker still has its startup record and
+  the read-only copy of the reviewed home that launched the job.
+- GitHub shows the closed card and the same claim for this run, with the original account, worker hostname and Claude
+  Code. Exactly one pull request from `job/<N>` in that repository merged into `main`. Both the checkout and the branch
+  still point to the pull request's last commit.
+- The worktree has no staged or unstaged changes, untracked files, submodule changes, nested checkouts or mounted
+  storage. Git flags that can hide edits also block cleanup. The only ignored content allowed is a real
+  `node_modules` directory at the root beside a tracked `package.json`. Cleanup deletes its contents too.
+
+**Herdr can escalate to a forced stop.** The sweep asks Herdr to stop a verified live job only if Claude Code is
+in the foreground and Herdr reports `done` or `idle`. It leaves working jobs alone.
+
+Once the worker confirms that the original terminal has finished, it removes the worktree without force, deletes the
+unused branch only at the verified commit, then removes the finished terminal record. It checks each step and closes
+no tab or pane.
+
+**If the sweep reports a hold,** check the named worker and what remains before retrying. An unreachable worker,
+a failed check or conflicting records stop cleanup for that job. A lost reply can mean a step already ran.
+
+Restore the connection or save any local work outside the checkout. Keep the terminal record and have the
+Coordinator run the project sweep again from the home root on the coordinating machine.
+
+```sh title="Terminal"
+node scripts/coordinator.mjs sweep --project {{PROJECT_NAME}}
+```
+
+A worker hold gives this command exit 4. Automatic reconciliation reports the hold and can continue. The worker
+rechecks the launch, claim, merge and remaining targets. It accepts a missing worktree or branch only with saved
+proof from the earlier sweep. The sweep never updates the worker's home or clones and never frees a claim.
+
+**If you must clean up by hand,** for example when an older job lacks its startup record, first verify the worker,
+job, claim and merge yourself. Check that the job has stopped and the branch still ends at the merged pull request's
+last commit. Work added later may exist nowhere else. Run both commands in the job's worktree because a plain
+`git status` can hide files.
 
 ```sh title="Terminal"
 git status --untracked-files=normal --ignored
 git ls-files -v | grep -v '^H '
 ```
 
-The first must list nothing you want to keep. The second must print nothing: a line there names a file whose edits Git
-may be hiding. Work added later may exist nowhere else. If you are unsure, keep both.
+The first must list nothing you want to keep. The second must print nothing. A line there names a file whose edits
+Git may be hiding. If any check fails or you are unsure, keep what remains. Otherwise remove only that job's
+worktree and unused branch without force, then its finished terminal record.
 
 While the worktree or the branch remains, a start for that card is refused, with `could not prepare the job: destination`
 or `could not prepare the job: branch` where no earlier check stops it. The same line can answer a second start of a job
