@@ -2,7 +2,9 @@
 // Neither checkout supplies code to the materializer.
 import { spawnSync as spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync, closeSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync,
+} from 'node:fs';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
 import { leadStateFolder, lockLeadFile, openLeadFile } from '../../src/scripts/lib/cap-lock.mjs';
@@ -30,6 +32,7 @@ const HOME_FILES = [
 ];
 const METADATA = 'bundle.json';
 const LEDGER = 'verified.json';
+const LOCK = 'bundle.lock';
 const BUNDLE_KEY = /^[0-9a-f]{12}-[0-9a-f]{64}$/;
 const bundleKey = (commit, configHash) => `${commit.slice(0, 12)}-${configHash}`;
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -249,6 +252,8 @@ function verifyBundle(folder, { key, sha256 }) {
   if (bundleKey(commit, configHash) !== key) throw new Error(`bundle identity differs at ${folder}`);
   const pending = new Map();
   const directories = new Set();
+  const paths = [METADATA];
+  const folders = [''];
   for (const file of files) {
     pending.set(file.path, file);
     const parts = file.path.split('/');
@@ -261,17 +266,20 @@ function verifyBundle(folder, { key, sha256 }) {
       const full = join(folder, path);
       if (directories.delete(path)) {
         sealedDirectory(full);
+        folders.push(path);
         walk(full, path + '/');
       } else {
         const file = pending.get(path);
         if (!file) throw new Error(`unexpected bundle entry ${path}`);
         if (hash(sealedFile(full, file.mode)) !== file.sha256) throw new Error(`bundle hash differs for ${path}`);
+        paths.push(path);
         pending.delete(path);
       }
     }
   }
   walk(folder, '');
   if (pending.size) throw new Error(`missing bundle file ${pending.keys().next().value}`);
+  return { paths, folders };
 }
 
 function readLedger(root) {
@@ -323,6 +331,13 @@ function stageBundle(root, payload, publication, spawnSync) {
   return stage;
 }
 
+function writeLedger(root, ledger, lock) {
+  const temporary = join(root, `.${LEDGER}.${randomUUID()}`);
+  writeFileSync(temporary, `${JSON.stringify(ledger, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  lock.check();
+  renameSync(temporary, join(root, LEDGER));
+}
+
 function activate(root, payload, key, spawnSync, lock) {
   const folder = join(root, key);
   const publication = { key, sha256: hash(payload.get(METADATA).data) };
@@ -340,12 +355,7 @@ function activate(root, payload, key, spawnSync, lock) {
     if (recorded?.sha256 !== publication.sha256) throw new Error(`workflow bundle publication differs at ${folder}`);
     verifyBundle(folder, publication);
   }
-  if (key !== current) {
-    const temporary = join(root, `.${LEDGER}.${randomUUID()}`);
-    writeFileSync(temporary, `${JSON.stringify({ current: key, publications }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-    lock.check();
-    renameSync(temporary, join(root, LEDGER));
-  }
+  if (key !== current) writeLedger(root, { current: key, publications }, lock);
   return { folder, built: !existing };
 }
 
@@ -364,12 +374,17 @@ function previousBundle(root) {
   }
 }
 
-export async function materializeWorkflowBundle({ home, env = process.env, exec = ghExec, spawnSync = spawn }) {
+async function lockBundleStore(home, env) {
   const physical = longRealpath(home);
   const root = join(leadStateFolder(env), 'bundles', hash(physical));
   mkdirSync(root, { recursive: true, mode: 0o700 });
-  const lock = await lockLeadFile(join(root, 'bundle.lock'));
+  const lock = await lockLeadFile(join(root, LOCK));
   if (!lock) throw new Error(`could not lock the workflow bundle store ${root}`);
+  return { physical, root, lock };
+}
+
+export async function materializeWorkflowBundle({ home, env = process.env, exec = ghExec, spawnSync = spawn }) {
+  const { physical, root, lock } = await lockBundleStore(home, env);
   try {
     const runner = gitRunner(env, root, spawnSync);
     const config = reviewedHome(physical, runner(physical));
@@ -383,6 +398,74 @@ export async function materializeWorkflowBundle({ home, env = process.env, exec 
     const previous = previousBundle(root);
     if (!previous) throw cause;
     throw new Error(`${/** @type {Error} */ (cause).message}. Previous verified bundle ${previous} remains available.`, { cause });
+  } finally {
+    lock.release();
+  }
+}
+
+function referenceKeys(inventory) {
+  const categories = ['live', 'parked', 'resumable', 'unresolved', 'rollback'];
+  if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory) || Object.keys(inventory).length !== categories.length) {
+    throw new Error('expected a complete workflow bundle reference inventory');
+  }
+  const keys = new Set();
+  for (const category of categories) {
+    if (!Object.hasOwn(inventory, category) || !Array.isArray(inventory[category])) {
+      throw new Error(`missing or invalid ${category} bundle references`);
+    }
+    for (const key of inventory[category]) {
+      if (typeof key !== 'string' || !BUNDLE_KEY.test(key)) throw new Error(`expected an exact ${category} bundle key`);
+      keys.add(key);
+    }
+  }
+  return keys;
+}
+
+// Only touch names the sealed walk verified under this lock. A partial removal stays outside the published namespace.
+function removeStagedBundle(stage, { folders, paths }) {
+  if (process.platform !== 'win32') {
+    for (const folder of folders) chmodSync(join(stage, folder), 0o755);
+  }
+  for (const path of paths) {
+    const file = join(stage, path);
+    if (process.platform === 'win32') chmodSync(file, 0o644);
+    unlinkSync(file);
+  }
+  for (const folder of folders.reverse()) rmdirSync(join(stage, folder));
+}
+
+export async function collectWorkflowBundles({ home, env = process.env, readReferences }) {
+  const { root, lock } = await lockBundleStore(home, env);
+  try {
+    if (typeof readReferences !== 'function') throw new Error('missing workflow bundle reference reader');
+    const referenced = referenceKeys(await readReferences());
+    lock.check();
+    const ledger = readLedger(root);
+    const known = new Set([LOCK, LEDGER, ...ledger.publications.map(({ key }) => key)]);
+    const problems = readdirSync(root).filter((name) => !known.has(name)).map((name) => `unrecorded workflow bundle store entry: ${name}`);
+    const removed = [];
+    let verified = 0;
+    for (let i = ledger.publications.length - 1; i >= 0; i--) {
+      const record = ledger.publications[i];
+      const folder = join(root, record.key);
+      let inventory;
+      try {
+        inventory = verifyBundle(folder, record);
+      } catch (cause) {
+        problems.push(`${record.key}: ${/** @type {Error} */ (cause).message}`);
+        continue;
+      }
+      verified++;
+      if (verified <= 5 || record.key === ledger.current || referenced.has(record.key)) continue;
+      const stage = join(root, `.collect-${randomUUID()}`);
+      lock.check();
+      renameSync(folder, stage);
+      ledger.publications.splice(i, 1);
+      writeLedger(root, ledger, lock);
+      removeStagedBundle(stage, inventory);
+      removed.push(record.key);
+    }
+    return { removed, retained: ledger.publications.map(({ key }) => key), problems };
   } finally {
     lock.release();
   }
