@@ -531,9 +531,13 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
   const credential = 'use ghp_abcdefghijklmnopqrstuvwxyz0123456789';
   const covers = `Approval covers card 857, https://github.com/owner/repository/pull/9, commit ${'a'.repeat(40)} and review ${'b'.repeat(64)}.`;
   const budget = chiefQuestion('Budget', ['Option A', 'Option B'], 'Budget: which plan do we buy?');
+  const ownerQuestion = chiefQuestion('Owner', ['Option A', 'Option B']);
   const coordinatorRoot = (hook) => join(hook.home, 'coordinator');
   /** @type {Record<string, { fields: object, call: object, body: object, coordinator?: boolean, unread?: boolean, forwarded?: boolean, hooked?: boolean, anyRefusal?: boolean }>} */
   const classA = {
+    'an Owner question': single(ownerQuestion),
+    'a B plan tab followed by an Owner tab': tabs([[PLAN, 'Option A'], [ownerQuestion, 'Option B']]),
+    'an unfamiliar header with an exact approval line': single(chiefQuestion('Review', ['Park the card', 'Run one more pass'], `Accept this review?\n${covers}`)),
     'an Approve purchase checkpoint': single(chiefQuestion('Purchase', ['Approve purchase', 'Park the card'])),
     'an untagged Budget question': single(chiefQuestion('Budget', passLabels)),
     'the header B extra-pass': single(chiefQuestion('B extra-pass', passLabels)),
