@@ -279,7 +279,7 @@
     },
     {
       "path": ".agents/skills/resume/references/deliver.md",
-      "sha256": "7ef40ff02172790329a9e454a704986f23c7c03f362a74511712832bbd04978f"
+      "sha256": "ea08f1e697b9a14fc9abae1601db86145a5eeabf8f5e5e167d8428ee442bf88f"
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "b5b6ff7527033ae2ef4e71fd18161bcce4d16ed914205387cbd0902f8c845f50"
+      "sha256": "849c9b29bbd221dd5946f2833c7707d7fe092e64390a0cd0174a4e61ba52a8a7"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -331,7 +331,7 @@
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
-      "sha256": "227b116c13e12d5330e28bf42f46a387bbd66ebaae788e763fce8ecb98185b5b"
+      "sha256": "b66f361157de6627b5919f8bcb4bf07028beb4bd357f93b6d5e6b8e18d488ad6"
     },
     {
       "path": ".agents/skills/resume/references/owner-answer.md",
@@ -967,7 +967,7 @@
     },
     {
       "path": ".claude/skills/resume/references/deliver.md",
-      "sha256": "7ef40ff02172790329a9e454a704986f23c7c03f362a74511712832bbd04978f"
+      "sha256": "ea08f1e697b9a14fc9abae1601db86145a5eeabf8f5e5e167d8428ee442bf88f"
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "b5b6ff7527033ae2ef4e71fd18161bcce4d16ed914205387cbd0902f8c845f50"
+      "sha256": "849c9b29bbd221dd5946f2833c7707d7fe092e64390a0cd0174a4e61ba52a8a7"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -1019,7 +1019,7 @@
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
-      "sha256": "227b116c13e12d5330e28bf42f46a387bbd66ebaae788e763fce8ecb98185b5b"
+      "sha256": "b66f361157de6627b5919f8bcb4bf07028beb4bd357f93b6d5e6b8e18d488ad6"
     },
     {
       "path": ".claude/skills/resume/references/owner-answer.md",

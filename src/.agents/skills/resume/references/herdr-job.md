@@ -89,7 +89,7 @@ Run it once review is settled and nothing waits on the owner but a question unde
 in [the merge route](#the-merge-route), and again after the final fetch and any rebase while
 draft, before `gh pr ready`; the later run governs. A `queue` job whose second run prints `reserved` leaves the
 native route before publishing, reserves, takes the reserved final rebase and runs it a third time. A job holding
-the reservation continues only on `reserved`.
+the reservation continues only on `reserved`. Both routes follow [Post-Ready CI notes](deliver.md#post-ready-ci-notes).
 
 ## Deliver through the native merge queue
 
@@ -302,9 +302,9 @@ route it pushes as [Deliver directly to main](deliver-direct.md#deliver-directly
    rule and run `closeout`. If the result is uncertain, report the observed state and hold. Follow the runner stop
    rule before parking.
 
-Recording the declared check’s result for the same head, with its result receipt and the matching Evidence and
-Decision card summaries, keeps the current Ready attempt. Any other evidence change after Ready takes the pull
-request back to draft with `gh pr ready <number> --undo`. Confirm there is no queued merge, release the
+For [declared-check settlement](merge-on-evidence.md#after-ready) or [Post-Ready CI notes](deliver.md#post-ready-ci-notes),
+follow the linked rule. Before any other evidence change after Ready, return the pull request to draft with
+`gh pr ready <number> --undo`. Confirm there is no queued merge, release the
 reservation, and follow the final-rebase route again after the repair and its review.
 
 ## Claude Code Herdr jobs
