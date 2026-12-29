@@ -34,7 +34,7 @@ import {
   TAG, CANONICAL, COMMIT, ID, ASSET_ID, LOCK, HOME_POLICY_TEXT, FILES, hash, release, T1, T2, T3,
   HOLD_BASE, LANE_ONLY, COORDINATOR_ONLY, NEITHER, serve, makeWritable,
 } from './home-release-fixtures.mjs';
-import { localReadEnv, parseLock, renderLock, unbornHead } from './home-release.mjs';
+import { localReadEnv, lockProblem, parseLock, renderLock, unbornHead } from './home-release.mjs';
 
 // The namespace import, never a named one, so this file loads and its tests register before runDocsPreview exists; `docs`
 // is the module typed as the preview's callers use it.
@@ -1277,6 +1277,9 @@ test('768 ANTI-REGRESSION: release locks retain attestation and git locks never 
   const git = { version: 2, mode: 'git', canonical: CANONICAL };
   const parsed = parseLock(Buffer.from(JSON.stringify(git)));
   assert.deepEqual(parsed, git);
+  assert.match(lockProblem(parsed, {
+    manifest: { canonical: CANONICAL }, commit: COMMIT, metadata: { tag: TAG, id: ID, assetId: ASSET_ID, digest: DIGEST },
+  }) ?? '', /\bgit lock\b/i);
   assert.deepEqual(JSON.parse(renderLock(parsed)), git);
   const receipt = JSON.parse(lockText());
   for (const invalid of [
