@@ -1,5 +1,5 @@
 // worker-home.mjs — makes Git safe in a process that works from a worker's Home, judges that Home, and builds the
-// read-only copy of the reviewed commit that a worker's preparation runs from.
+// read-only copy of the reviewed commit that worker preparation and retirement run from.
 //
 // It imports only `node:` modules, so it can be sent whole to a worker.
 
@@ -77,24 +77,30 @@ export function secureHomeGit(home) {
 export function reviewedHomeProblem(home, commit) {
   const head = runGit(['-C', home, 'rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']);
   if (head.status !== 0 || head.stdout !== `${commit}\nrefs/heads/main\n`) return 'home-commit';
-  // These reads would run a configured filter or file monitor. They are overridden rather than refused, because Git Large
-  // File Storage installs a filter for the whole account even where no file uses it.
-  const filters = runGit(['-C', home, 'config', '--name-only', '-z', '--get-regexp', '^filter\\..*\\.(clean|process)$']);
-  // Exit 1 means no filter is configured.
-  if (filters.status !== 0 && filters.status !== 1) return 'home-changed';
-  const overrides = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null'],
-    ...filters.stdout.split('\0').filter(Boolean).map((name) => [name, ''])];
-  const env = {
-    ...process.env,
-    GIT_CONFIG_COUNT: String(overrides.length),
-    ...Object.fromEntries(overrides.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
-  };
+  const env = workerGitEnvironment(home);
+  if (!env) return 'home-changed';
   const state = runGit(['-C', home, 'status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=dirty'], env);
   if (state.status !== 0 || state.stdout !== '') return 'home-changed';
   // Status reports no edit to an entry marked assume-unchanged, a lower-case tag here, or skip-worktree, tag S.
   const index = runGit(['-C', home, 'ls-files', '-v', '-z'], env);
   const plain = index.status === 0 && index.stdout.split('\0').every((entry) => entry === '' || entry.startsWith('H '));
   return plain ? undefined : 'home-changed';
+}
+
+// Git commands that inspect or remove a checkout must not run a filter from the project.
+export function workerGitEnvironment(home) {
+  // These reads would run a configured filter or file monitor. They are overridden rather than refused, because Git Large
+  // File Storage installs a filter for the whole account even where no file uses it.
+  const filters = runGit(['-C', home, 'config', '--name-only', '-z', '--get-regexp', '^filter\\..*\\.(clean|process)$']);
+  // Exit 1 means no filter is configured.
+  if (filters.status !== 0 && filters.status !== 1) return undefined;
+  const overrides = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null'],
+    ...filters.stdout.split('\0').filter(Boolean).map((name) => [name, ''])];
+  return {
+    ...process.env,
+    GIT_CONFIG_COUNT: String(overrides.length),
+    ...Object.fromEntries(overrides.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
+  };
 }
 
 // Writes the commit's tree into the empty folder `into` from Git's objects alone, and returns the folders it implies.
@@ -165,11 +171,13 @@ function isIntactPin(pin, folders, verify) {
 // Makes sure `pin` in `store` is an intact read-only copy of the commit's tree, and returns the refusal code where it is not.
 // It never changes a pin that is already there, and deletes only the staging folder it made itself.
 /** @param {string} home @param {string} commit @param {string} store @param {string} pin */
-async function publishPin(home, commit, store, pin) {
+async function publishPin(home, commit, store, pin, existingOnly = false) {
   /** @type {string | undefined} */
   let staging;
   try {
-    mkdirSync(store, { recursive: true });
+    if (existingOnly) {
+      if (!lstatSync(store).isDirectory() || !lstatSync(pin).isDirectory()) return 'pin-damaged';
+    } else mkdirSync(store, { recursive: true });
     staging = mkdtempSync(join(store, `${commit}.staging-`));
     const folders = writeCommitTree(home, commit, staging);
     const { verifyWorkflowSnapshot } = await import(pathToFileURL(join(staging, 'scripts', 'lib', 'workflow-pin.mjs')).href);
@@ -178,6 +186,7 @@ async function publishPin(home, commit, store, pin) {
     verify(staging);
     const problem = reviewedHomeProblem(home, commit);
     if (problem) return problem;
+    if (existingOnly) return isIntactPin(pin, folders, verify) ? undefined : 'pin-damaged';
     setWritable(staging, false);
     // macOS renames only a folder that is itself writable, so the top one stays so until it is in place. A copy left
     // that way by a preparation that stopped is refused as damaged.
@@ -235,6 +244,24 @@ export async function reportPreparation(request, home, project, card, commit) {
     verdict = await prepareFromPin(home, project, card, commit);
   } catch {
     verdict = { ready: false, code: 'internal' };
+  }
+  process.stdout.write(`${JSON.stringify({ request, ...verdict })}\n`);
+}
+
+// Retirement verifies the existing launch pin from a fresh staging copy. It never installs or repairs one.
+export async function reportRetirement(request, home, project, card, commit, expected) {
+  let verdict;
+  try {
+    const store = join(home, '.git', 'fabraik-workflow');
+    const pin = join(store, commit);
+    const problem = secureHomeGit(home) ?? await publishPin(home, commit, store, pin, true);
+    if (problem) verdict = { retired: false, code: problem };
+    else {
+      const { retireWorkerJob } = await import(pathToFileURL(join(pin, 'scripts', 'lib', 'worker-preparation.mjs')).href);
+      verdict = await retireWorkerJob({ home, pin, project, card, commit, expected: JSON.parse(expected) });
+    }
+  } catch {
+    verdict = { retired: false, code: 'internal' };
   }
   process.stdout.write(`${JSON.stringify({ request, ...verdict })}\n`);
 }

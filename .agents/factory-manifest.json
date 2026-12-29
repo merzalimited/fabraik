@@ -1440,7 +1440,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "fb41e0531858969614103f63357520c519e38be9083fbf43a5802d0e398a6453",
+      "sha256": "7ff52f5cd961a671c1768072dae7a8be13283bd790c17283a9ef51757a7195cd",
       "executable": true
     },
     {
@@ -1609,7 +1609,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.mjs",
-      "sha256": "b944a0551ffe097e3d2f550e11b009028899624c1f24574e20aac9695e903feb"
+      "sha256": "f16f7b58e058c15d08e49dfc8fbd2caa911b6769bda6fbfd455277cd19d71e08"
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "0e61bec822973c12e748f2e342c4c40f392b5107cbbadbdbc7e9ff2e18833173"
+      "sha256": "69de17d96c7e37e2c6c98bdda6237f59dbc2dbbe454506e8d69e67db0c2e8b07"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "7d752c338f60c26d6f947ebab68701cdee9c30928752614178c988d5a372b168"
+      "sha256": "15e1456f16ee277cbea2bdc16d4551bcb12aa680e04f0ee85465ba7c5be9876e"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "4e37e2594cbb63062e4b38987304a38d5174121cc16fb58fbb67d59de7cf49c7"
+      "sha256": "74dd20376490371dd82d239921caa0d244fe2eef16b76a4fb95c7c95d4f72bc3"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
@@ -2041,11 +2041,11 @@
     },
     {
       "path": "scripts/lib/worker-home.mjs",
-      "sha256": "b87c3e687d502da859e6cf80d356c84cf4cb38f5df9320832185473ace9a8d8d"
+      "sha256": "113575984906079460420f2fd37376bc1f44f3038bdaf090819f68afd0e20cb0"
     },
     {
       "path": "scripts/lib/worker-preparation.mjs",
-      "sha256": "1c92a7e487be23777581b6eae70ec48caa000c14141d0d2310d2dee29cb91cd6"
+      "sha256": "4ecf03abf7a535fe725bea357ba95e08b192595a2def29acd0797abeb3be5a38"
     },
     {
       "path": "scripts/lib/workflow-capabilities.json",

@@ -59,7 +59,8 @@
 // revision through `batch` and confirms that exact revision with `ack`. A stale revision returns 4. `open`
 // opens the coordinator as a Coordinator tab in the project's Herdr space. The login-less route, Herdr's chooser's and the
 // queue panel's, uses the signed-in GitHub login; `open` alone opens the runtime saved as the project's default. `sweep`, run from the verified Coordinator, checks completed local jobs and retires their
-// exact native records and panes. `cards` prints the startable Ready cards in build order,
+// exact native records and panes. A project sweep also asks its placed worker to retire verified merged Claude jobs,
+// keeping remote panes open. `cards` prints the startable Ready cards in build order,
 // then each omitted Ready item and its board reason from the same read.
 // `unfinished` prints each job whose card has a local branch job/N, a job worktree or an open draft pull request,
 // one `#N <verdict>: <detail>` line in card order: running, held, elsewhere, stopped or continue. A held closed card's detail
@@ -485,8 +486,10 @@ async function main(args) {
     if (options.command === 'launch') return launchCoordinator({ ...options, env: process.env, spawn: spawnSync, print });
     if (options.command === 'launch-job') return launchJob({ command: options.words, env: process.env, spawn: spawnSync, print });
     if (options.command === 'sweep') {
-      const git = defaultRunner(gitExecutable(), 'git.exe', { env: gitEnvironment() });
+      const git = defaultRunner(gitExecutable(), 'git.exe', { env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' } });
       return await sweepCoordinator({ root: process.cwd(), project: options.project, git,
+        fleet: () => readFleet(leadFilePath()), workerReads: { hc: (ms) => herdrCommand('hc', ms), clock: () => performance.now() },
+        workerExec: (args) => runCommand('hc', args),
         herdrApp: herdrCommand('herdr-app', 5_000), hc: herdrCommand('hc', 5_000), parent: process.env.HC_TERMINAL_ID, print, proveCodexProcess: proveCodexRecord });
     }
     const chooser = options.command === 'open' && options.login === undefined;
@@ -618,7 +621,7 @@ async function main(args) {
       now: Date.now, fleet: () => readLead(leadFilePath(), listedNames), workerReads,
       capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
     if (options.command === 'reconcile') {
-      return await reconcileCoordinator({ ...shared, login: options.login, rawGh: githubGh,
+      return await reconcileCoordinator({ ...shared, login: options.login, rawGh: githubGh, workerExec: (args) => runCommand('hc', args),
         project: project && { name: options.project, repositoryId: project.repositoryId },
         enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
     }

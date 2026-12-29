@@ -23,8 +23,9 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize, parse, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { herdrCommand, readRecord } from './board-claim.mjs';
+import { isGitHubLogin } from './gh-exec.mjs';
 import { containerLiveness, dockerSnapshot } from './closeout-docker.mjs';
 import {
   findMountAtOrBelow,
@@ -42,7 +43,7 @@ import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJo
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { atOrBelow, pathRelation, relates } from './process-inspection.mjs';
-import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
+import { CLAUDE_SESSION, LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { processesUsing, runFolderPrefix, stopProcesses } from './run-folder.mjs';
 
 const POSITIVE_INTEGER = /^[1-9]\d*$/;
@@ -94,7 +95,7 @@ export function runCommand(command, args, { env } = {}) {
     env,
   });
   const error = /** @type {NodeJS.ErrnoException | undefined} */ (result.error);
-  if (error?.code === 'ENOENT') return { absent: true };
+  if (error?.code === 'ENOENT') return /** @type {const} */ ({ absent: true });
   if (error) return { failed: errorReason(error) };
   if (result.signal) return { failed: result.signal };
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -738,18 +739,69 @@ export function classifyCard({ issue, head, tip, temporaryHeads = [] }, { git, r
   return classifyJob(deriveJob({ issue, job: `job/${issue}`, head, tip, temporaryHeads }, git, run));
 }
 
-// Whether the one merged pull request is this job's, in the origin's repository, merged into fetched main.
-function verifiedCandidate(pr, { repository, job, mergeIn }) {
+// Whether the one merged pull request is this job's, in the origin's repository, merged into main.
+function verifiedCandidate(pr, { repository, job }) {
   const link = isObject(pr) && typeof pr.url === 'string' ? parsePr(pr.url) : null;
   return Boolean(link && isGithubRepository(`https://github.com/${repository}`, link.repository) &&
     link.number === String(pr.number) && pr.state === 'MERGED' && pr.isCrossRepository === false &&
     pr.headRefName === job && pr.baseRefName === 'main' && typeof pr.headRefOid === 'string' && COMMIT.test(pr.headRefOid) &&
-    validMergeTimestamp(pr.mergedAt) && mergeIn === 'yes');
+    validMergeTimestamp(pr.mergedAt));
 }
 
-// The card's class from deriveJob's facts, the first that holds: { cls, reason } to hold it, or { cls, proof } naming
-// what makes a finished job's removal safe.
-export function classifyJob(facts) {
+// GitHub dates comments to the second. The board claim itself carries only the minute.
+export function workerClaim({ repository, issue }, { login, hostname, comments, expected }) {
+  const start = expected?.labels?.['fabraik.runstart'];
+  const created = Math.floor(expected?.created_ms / 1000) * 1000;
+  if (!validMergeTimestamp(start) || !(created >= Date.parse(start)) || !isGitHubLogin(login)
+      || typeof hostname !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(hostname)
+      || !Array.isArray(comments) || comments.some((entry) => typeof entry?.body !== 'string' || !validMergeTimestamp(entry.createdAt))) return;
+  const claims = comments.filter(({ body }) => body.trimStart().startsWith('Claim:'));
+  const current = claims.filter(({ createdAt }) => Date.parse(createdAt) >= created);
+  const [claim] = current;
+  const link = typeof claim?.url === 'string' && /^(https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/[1-9]\d*)#issuecomment-[1-9]\d*$/.exec(claim.url);
+  if (current.length !== 1 || claim !== claims.at(-1) || typeof claim.id !== 'string' || !claim.id.trim()
+      || typeof claim.author?.login !== 'string' || claim.author.login.toLowerCase() !== login.toLowerCase()
+      || !link || link[1].toLowerCase() !== `https://github.com/${repository}/issues/${issue}`.toLowerCase()) return;
+  if (claim.body === `Claim: ${hostname}, Claude Code, ${claim.createdAt.slice(0, 16)}Z`) return claim;
+}
+
+export function workerMayRetire(terminal) {
+  return terminal.state === 'finished' || (terminal.state === 'live' && terminal.foreground?.name === 'claude'
+    && Number.isSafeInteger(terminal.foreground.pid) && terminal.foreground.pid > 0 && terminal.status?.app === 'claude-code'
+    && ['idle', 'done'].includes(terminal.status.state));
+}
+
+export function classifyWorkerDelivery(facts, worker) {
+  const hold = (reason) => ({ cls: 'unknown', reason });
+  const { expected, terminal, claim, platform } = worker ?? {};
+  const labels = expected?.labels;
+  if (!['linux', 'darwin'].includes(platform) || !expected || !terminal || !LOCAL_HERDR_TERMINAL.test(expected.address)
+      || !Number.isSafeInteger(expected.created_ms) || expected.created_ms <= 0 || labels?.['fabraik.role'] !== 'job'
+      || !CLAUDE_SESSION.test(labels['fabraik.session']) || labels['fabraik.runtime'] !== undefined
+      || !Object.entries(expected).every(([key, value]) => isDeepStrictEqual(terminal[key], value))) return hold('worker generation');
+  if (!workerMayRetire(terminal)) return hold('worker activity');
+  if (!facts.repository || !facts.repositoryId || worker.repositoryId !== facts.repositoryId || labels['fabraik.repository'] !== facts.repositoryId
+      || !POSITIVE_INTEGER.test(facts.issue) || labels['fabraik.card'] !== facts.issue || facts.job !== `job/${facts.issue}`
+      || facts.card !== 'CLOSED') return hold('worker card');
+  if (!claim || !isDeepStrictEqual(workerClaim(facts, worker), claim)) return hold('worker claim');
+  const pr = facts.pulls?.[0];
+  if (!Array.isArray(facts.pulls) || facts.pulls.length !== 1 || !verifiedCandidate(pr, facts)
+      || !Number.isSafeInteger(pr.number) || typeof pr.mergeCommit?.oid !== 'string' || !COMMIT.test(pr.mergeCommit.oid)
+      || Date.parse(pr.mergedAt) < Date.parse(claim.createdAt) || facts.head !== pr.headRefOid || facts.tip !== pr.headRefOid) return hold('worker merge');
+  return { cls: 'merged-pr', proof: `merged pull request ${pr.url}` };
+}
+
+function classifyWorkerJob(facts, worker) {
+  const { status, index } = worker ?? {};
+  if (status !== '' || typeof index !== 'string' || (index !== '' && (!index.endsWith('\0')
+      || index.slice(0, -1).split('\0').some((entry) => !entry.startsWith('H ') || entry.length <= 2)))) return { cls: 'unknown', reason: 'worker checkout' };
+  return classifyWorkerDelivery(facts, worker);
+}
+
+// Worker evidence admits only a merged pull request. Local classifications always require fetched main.
+/** @param {object} [worker] */
+export function classifyJob(facts, worker) {
+  if (worker !== undefined) return classifyWorkerJob(facts, worker);
   const unknown = (reason) => ({ cls: 'unknown', reason });
   if (!facts.repository) return unknown('origin names no GitHub repository');
   if (!facts.card) return unknown('its card could not be read');
@@ -762,7 +814,7 @@ export function classifyJob(facts) {
   if (facts.pulls.length > 1) return unknown(`${facts.pulls.length} merged pull requests name its branch`);
   const [pr] = facts.pulls;
   const one = facts.pulls.length === 1;
-  if (one && !verifiedCandidate(pr, facts)) return unknown('its merged pull request does not verify this job in this repository');
+  if (one && (facts.mergeIn !== 'yes' || !verifiedCandidate(pr, facts))) return unknown('its merged pull request does not verify this job in this repository');
   if (one && [facts.head, facts.tip].every((commit) => commit == null || commit === pr.headRefOid)) {
     return { cls: 'merged-pr', proof: `merged pull request ${pr.url}`, unrecorded: typeof pr.body !== 'string' || !hasPublishedReceipt(pr.body) };
   }
@@ -2258,11 +2310,19 @@ function temporaryContents(path, identity, seams, { allowGit }) {
   return top.isDirectory() ? checkoutWithin(path, allowGit) : null;
 }
 
+// Check the device too, since macOS has no Linux mount table.
+export function workerContentsSafe(path) {
+  const mounts = readMountPoints(runCommand, process.platform);
+  return mounts && !findMountAtOrBelow(mounts, [path]) && !checkoutWithin(path, true, lstatSync(dirname(path)).dev);
+}
+
 // A nested Git checkout may hold local commits even if Git ignores the entire folder. Never follow links.
-function checkoutWithin(path, allowGit) {
+/** @param {number} [device] */
+function checkoutWithin(path, allowGit, device) {
   for (const folders = [path]; folders.length;) {
     const folder = /** @type {string} */ (folders.pop());
     try {
+      if (device !== undefined && lstatSync(folder).dev !== device) return 'mounted storage';
       for (const name of readdirSync(folder)) {
         const stat = lstatSync(join(folder, name));
         if (name === '.git' && !(allowGit && folder === path && stat.isFile())) return CHECKOUT_INSIDE;
