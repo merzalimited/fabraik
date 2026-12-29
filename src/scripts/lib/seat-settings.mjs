@@ -64,8 +64,10 @@
 //     `always`. Anything else is refused, and so is the retired key `preApprovedRun`. The launcher, the Herdr coordinator and
 //     the publication guard read it on the fetched `main`, as the `resume` skill says under "2. Work-pick"; updates
 //     leave the value untouched.
+// 17. `securityProfile` accepts only `customer-product` or `personal-tool`. An absent file or key keeps
+//     `customer-product` so that personal review assumptions require an explicit opt-in.
 //
-// The JSON half of rule 1, the list half of rule 9 and rules 10 to 16 are readSettingsHeader (runtimes.mjs), which
+// The JSON half of rule 1, the list half of rule 9 and rules 10 to 17 are readSettingsHeader (runtimes.mjs), which
 // parseSettings calls; rules 2, 4, 5 and the seat half of rule 9 are parseSettings and seatsByPath; 6 is
 // substituteSeatSettings; 7 is overrideProblems. The file half of rule 1 belongs to readSettingsFile (runtimes.mjs); rules 3 and 8 belong to factory-sync.mjs.
 

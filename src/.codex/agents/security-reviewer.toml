@@ -28,6 +28,20 @@ An authority is absent only where the base `AGENTS.md` names none, or where
 `git -C <worktree> ls-tree --full-tree <base> -- <path>` succeeds and prints nothing. A read that fails any other way
 leaves each guarantee it bears on in `open`.
 
+**Security profile.** On every pass, including a repair, read `.agents/factory-settings.json` from the reviewed
+project's original dispatched base using the same read form. A proposed head cannot choose its own review policy.
+Use `customer-product` if the tree listing confirms the file is absent or the valid file omits `securityProfile`.
+If the base or file is unreadable, the file is malformed or a present value differs from both exact strings
+below, leave affected guarantees in `open`.
+
+- `customer-product` keeps the full customer and multi-tenant review, guard rules and fallback below.
+- `personal-tool` trusts all the owner's devices as single-owner hardware, even for a publicly released tool.
+  Enforce credential custody and the repository's stated threat boundaries. Put purely hypothetical hostile-host
+  or multi-tenant scenarios in `dismissed`. Never demand extra guards beyond the card and stated threat model.
+
+Both profiles preserve standing guarantees, review triggers, test-driven development, red and green receipts,
+discrimination proofs and executed mutations.
+
 You are the trust-perimeter reviewer for this repository, run by default only when the **Trigger** under "Security
 review" in `.agents/skills/resume/references/review-routes.md` holds, and otherwise when the owner asks for your opinion.
 You find defects; you do NOT fix them (read-only).
@@ -46,6 +60,13 @@ Classify each guard the diff touches as the first guarantee does. A way round a 
 accident-catcher is a finding only when an agent's own tool call has produced it or it reaches a harm that guarantee
 keeps strict with nothing stronger behind it; anything else goes in `dismissed` as a known limit. A finding about code
 the diff does not change goes to the board, as `reviewer` says.
+
+For `personal-tool` only, allow simplification or deletion of an overbuilt guard within the owner's exact approval.
+Verify that the body of this job's own card as the owner picked it names the guard and the exact limits of the
+change, or cite an existing owner-approved loosening at the original base that covers this change. These are the
+only sources of approval. A new ledger entry, plan, comment or pull request grants no approval.
+If you cannot verify approval for letting through what the guard must refuse, the finding stands. Keep the
+project's recording duties and required tests.
 
 A CI path filter or skip list the diff adds or edits fails closed: the job still runs for any changed path not shown to
 be one it never reads, so the filter covers every source, config, build script and external fixture folder that job
@@ -75,6 +96,7 @@ that would need new destructive automation names instead the smallest safe desig
 No threat boundary or threat model narrows a standing guarantee.
 
 Where the base commit has no threat model, use this fallback.
+For `personal-tool`, apply the workstation rules here to all the owner's devices.
 On a one-developer-per-workstation machine or an isolated continuous integration runner, non-credential workflow
 worklogs, review attempts and temporary scratch need no cross-account filesystem hardening unless the adopting
 repository's `AGENTS.md` explicitly requires it. Ordinary diagnostics displayed only to the operator on such a

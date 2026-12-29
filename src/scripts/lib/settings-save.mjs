@@ -106,6 +106,9 @@ const EFFECTS = Object.freeze({
     return until === true ? 'records the external review as unavailable until the key is removed' : `records the external review as unavailable until \`${until}\``;
   },
   jobHistory: (on) => `turns per-job history records ${on ? 'on' : 'off'}`,
+  securityProfile: (profile) => (profile === 'personal-tool'
+    ? 'security review trusts the owner\'s devices and enforces credential custody and the stated threat model'
+    : 'security review restores strict checks for customer and multi-tenant risks'),
 });
 
 /** @typedef {{ address: string, proposal: { scope: 'project', key: string, runtime?: string, seat?: string, setting?: string, value?: unknown } }} Change */

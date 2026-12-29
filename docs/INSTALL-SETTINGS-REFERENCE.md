@@ -18,6 +18,7 @@ for the owner's yes, except a job a Herdr coordinator starts, which ignores the 
 | Entry | What it gives |
 |---|---|
 | [Keys](#keys) | Every key's accepted values, default when left out and purpose |
+| [Security review](#security-review) | How to opt in to review for a single-owner tool |
 | [Merging on evidence](#merging-on-evidence) | What `on-screen` and `when-needed` let through, and the pages that hold their rules |
 | [Changes past Tier 2](#changes-past-tier-2) | What holds a pull request's settings change for the owner's approval, and what that hold does not stop |
 | [Propose a change with pull](#propose-a-change-with-pull) | How a change past Tier 2 becomes a held draft pull request, and what it prints |
@@ -48,6 +49,7 @@ passes over it, and the pull request's own required check judges it.
 | `crossFamilyReview` | `true`, and only where both runtimes run, as they do when `runtimes` is left out | No cross-family review is authorized | Records the owner's authorization of a review by the other runtime's seat. The session reads it from the fetched `main`; an install reports its state. No update or check acts on it |
 | `waitForOwner` | `"always"`, `"on-screen"` or `"when-needed"` | `always` when the file or the key is missing | Sets when finished work waits for the owner. The session reads it from the fetched `main`; the launcher, the Herdr coordinator and every board check also read it. At `always` every finished card waits for the owner and a run takes no card; at `on-screen` or `when-needed` a run takes `Ready` cards. A job a Herdr coordinator starts ignores it. An update never asks for it and never writes it |
 | `jobHistory` | `true` or `false` | Off unless the file holds `"jobHistory": true` | Turns on content-free per-job history records, kept outside the checkout; [Job history](JOB-HISTORY.md) holds the record format, storage and deletion. The recorder reads it from the checkout the command runs in; an install reports its state |
+| `securityProfile` | `"customer-product"` or `"personal-tool"` | `"customer-product"` when the file or key is absent | Sets the assumptions for [security review](#security-review) at the reviewed project's original base commit |
 | `coordinator` | An object of the optional keys `runtime` (`claude`, `codex` or `antigravity`), `model` (a model name) and `effort` (`low`, `medium`, `high`, `xhigh` or `max`) | Claude Code, `opus`, `medium` | Sets the runtime of the Herdr coordinator's session. Where `runtime` is `claude` or `antigravity`, `model` and `effort` set its model and effort; an Antigravity coordinator defaults to `gemini-4-neon-high` at `medium`, and the jobs it starts run Claude Code at `opus` and `medium`, or Codex where Claude Code is not installed; a Codex coordinator ignores both |
 | `externalReviewUnavailable` | `true`, or a re-check date written `"YYYY-MM-DD"` | Off | Records the external review as unavailable for every job, so none reads the allowance or asks about it, until the key is removed or the date arrives. The session reads it from one fetched `main` commit; the `greptile` skill owns its rules |
 | `supplementalReviewer` | An object with `runtime` (`"antigravity"`) and optional `model` (a model name, defaulting to `"gemini-4-neon-high"`) | Off (uses the repository's existing supplemental seat) | Routes the supplemental review pass to Antigravity (`agy`) on both cross-family routes when `agy` is available on the machine; falls back to the repository's configured supplemental seat and records the fallback when `agy` is unavailable |
@@ -60,6 +62,21 @@ passes over it, and the pull request's own required check judges it.
 remove it; a pre-approved run builds from `Ready`.
 
 `workflowGuides` is retired with the workflow guides. The settings check refuses a file that holds it and says to remove it. `fabraik update` reads a committed value only to verify the release it replaces.
+
+## Security review
+
+`customer-product` keeps strict review for customer and multi-tenant risks. Choose `personal-tool` for a tool
+with one owner, even if its source is public. The reviewer trusts all the owner's devices, enforces credential
+custody and the project's stated threat model, and dismisses hypothetical hostile-host and multi-tenant risks.
+Simplifying or removing an overbuilt guard still requires the owner's approval for that exact change.
+
+Both profiles keep the same review triggers, test-driven development, red and green receipts, discrimination
+proofs and executed mutation tests. A proposed profile change cannot govern its own review.
+
+First install a release that supports `securityProfile` in the project and in any Home running the command.
+To opt in, run `node scripts/settings.mjs pull securityProfile=personal-tool`. To restore the default, use
+`node scripts/settings.mjs pull securityProfile=default`. Either change of profile opens a
+[held draft](#keys-with-no-tier) for the owner's approval of the exact head and base policy.
 
 ## Merging on evidence
 
@@ -217,8 +234,8 @@ save prints and the `status` line a `pull` prints carry it. The approval command
 
 ### Keys with no tier
 
-`version`, `deliveryLane`, `coordinator`, `externalReviewUnavailable` and `jobHistory` have no tier, and `main` refuses a batch that
-changes one, naming `node scripts/settings.mjs pull`. `pull` opens them as a held draft like any other change past Tier 2.
+`version`, `deliveryLane`, `coordinator`, `externalReviewUnavailable`, `jobHistory` and `securityProfile` have no tier.
+`main` refuses a batch that changes one, naming `node scripts/settings.mjs pull`. `pull` opens them as a held draft like any other change past Tier 2.
 `main` refuses a batch whole, so a refused key saves nothing beside it.
 
 `pull` and `undo` are held by the same accident-catcher as the approval above. An agent's plain call opens only a draft

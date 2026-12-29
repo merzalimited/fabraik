@@ -435,7 +435,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "8ed57525a0ab2fe99c65338cf1ad760150692065ff2cd59aabca2d151ae0c8a8"
+      "sha256": "bb3bfdc4b00cc7ad2df4de405bb2bcd27768cbe18c50d4389d1411725a401d7f"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -691,7 +691,7 @@
     },
     {
       "path": ".claude/agents/security-reviewer.md",
-      "sha256": "41132c3c2a1372c7b540a5f771f74cefa9dafda39672db317785f274745bc688"
+      "sha256": "7cb992979072ff6f339f5f9b8cf7fe318b13ebe28d7d0b431879f69b0c7b21f1"
     },
     {
       "path": ".claude/agents/tester.md",
@@ -1123,7 +1123,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "8ed57525a0ab2fe99c65338cf1ad760150692065ff2cd59aabca2d151ae0c8a8"
+      "sha256": "bb3bfdc4b00cc7ad2df4de405bb2bcd27768cbe18c50d4389d1411725a401d7f"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1207,7 +1207,7 @@
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
-      "sha256": "90581500fbe52436ffbf995007232ff4abe4c8c1f2ec57e965b3dae8ba5c9fc3"
+      "sha256": "3d475f34a2e34610f6a5a883e34d60d606bdf2bdc09f458005152925521080c2"
     },
     {
       "path": ".codex/agents/tester.toml",
@@ -1977,7 +1977,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "29fb53d905e84e58a5a9a79c15dd31966b1f3f73dd83dc804943629db700519b"
+      "sha256": "677eec2135cb974f059237779746eafcdfd6893ce74215fd892d8f7d9cee8cea"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
@@ -1985,7 +1985,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
-      "sha256": "e2be60d5fc43d7edeafb4bddd412b57eddc4fe431e0e08c5539340d784c8be83"
+      "sha256": "d12bd9f7c80335b758bdf65e008c8075b8c60abe46ae0671d5c6d4a641f4b39c"
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
@@ -1997,7 +1997,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "8957a213a096840eed51de4d2750bbd843688df1755ca0e739c6d1cc5fece7b7"
+      "sha256": "c51085b56a45da7c3d36c805e2e60053d257bd83ebcc6ef09c10dc916650d8d9"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
