@@ -1532,16 +1532,19 @@ test('settings pull opens a held draft for an untiered key', () => {
   withSaveRemote({ canonical: true }, ({ remote, ok, remoteMain, remoteFile, pull, assertNothingLeft }) => {
     const main = remoteMain();
     const before = branches(ok, remote);
-    const { result, calls } = pull({ number: 7 }, 'jobHistory=true');
+    const { result, calls } = pull({ number: 7 }, 'jobHistory=true', 'securityProfile=personal-tool');
     assert.equal(result.status, 0, output(result));
     const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(before, branches(ok, remote))}`]);
     assert.equal(ok(remote, ['rev-parse', `${head}^`]), main);
     assert.deepEqual(changedPaths(ok, remote, main, head), [SETTINGS_PATH]);
-    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ jobHistory: true })));
+    assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText({ jobHistory: true, securityProfile: 'personal-tool' })));
     openedLines(result, 7, head);
     const created = prCalls(calls, 'create');
     assert.equal(created.length, 1, JSON.stringify(calls));
     assert.ok(created[0].args.includes('--draft'), created[0].args.join(' '));
+    const body = String(created[0].body);
+    assert.ok(body.includes('securityProfile: "customer-product" -> "personal-tool"'), body);
+    assert.ok(body.includes("security review trusts the owner's devices and enforces credential custody and the stated threat model"), body);
     assertNothingLeft('after the pull');
   });
 });

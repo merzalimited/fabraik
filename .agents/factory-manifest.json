@@ -1981,7 +1981,7 @@
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "c3fe7e82832fae0d712ea3a8ed435d2a8b98fa5b842ced8d5a9354f01f3e3d32"
+      "sha256": "6a574b9008cd021a7ad6b52a132d2a81406eb922cdbd20c0f86ca95fddaec7bf"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -1989,7 +1989,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "66c9f7f09bd196c8c1681feb13c3ebcd3b17d619350712ee0c8c74cfdab4cf17"
+      "sha256": "e671316423250cfa3b680bdad91f87fcde06aeb30f60772dbf5a9661b031b5c7"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
@@ -2005,7 +2005,7 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "032a27b1e02be0b970302754f0a904405f28a7bf574755bf9ba901f8f48e5c86"
+      "sha256": "d262d8474e86087173220f927e20c560849ad9e867b4ae238df292bdb1b88862"
     },
     {
       "path": "scripts/lib/settings.test.mjs",
