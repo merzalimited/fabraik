@@ -1,12 +1,21 @@
-// unsafe-git.mjs: Git refusals shared by the Claude and Codex PreToolUse(Bash) guards, plus
+// unsafe-git.mjs: Git and Home checkout refusals shared by the Claude and Codex PreToolUse(Bash) guards, plus
 // cleanup-specific permission for the Claude root hook. The hooks supply checkout facts; direct unit
 // tests cover the policy and subprocess tests cover its wiring. The rules read nothing, except that a
 // home ready, merge or draft reads the home job worktrees through the hook's `homeJobs`, the hooks-path
 // arming step reads the home project list of the checkout it runs in (home-project.mjs), a
 // pre-approved run session's publish is judged on git and GitHub reads (merge-evidence.mjs), and so is
-// every session's ready and merge for the settings hold below.
+// every session's ready and merge for the settings hold below. For a repository-marked job the
+// hook's `isEnrolledHomeRoot` checks the Git top level of a project tool's candidate directories.
 //
 // The rules, judged on each plainly written command segment of an agent's shell call:
+//   project tools in the Home root checkout, including subfolders, in repository-marked jobs only
+//                            -> stray files block Home updates. Covers npm, npx, pnpm, yarn, bun,
+//                                bunx, pip, pip3, cargo, vitest, jest, pytest, playwright, aws, az,
+//                                gcloud, wrangler, firebase, vercel, supabase, psql, mysql, prisma,
+//                                node --test, go test and python or python3 -m pytest, also after
+//                                the first standalone -- of a plain node scripts/run-log.mjs call.
+//                                Unresolved directories alone do not identify Home. Scripts and
+//                                other wrappers are opaque apart from the plain env prefix below.
 //   git push / gh pr create / ready / merge in a pre-approved run session
 //                            -> judged at the one directory the segment resolves to after a `cd`
 //                                or `-C` in the chain, and refused where none resolves: the session
@@ -404,7 +413,7 @@ function apiClearsMarker(args) {
 /** @typedef {Omit<import('./merge-evidence.mjs').PublicationOptions, 'pinnedPull' | 'pinnedSource' | 'cwd' | 'repository'> & { start?: string, tracker?: string }} PreApprovedRun */
 /** @typedef {{ path: string, head: string, branch: string, repository: string }} HomeJob */
 // `publication` injects the git and gh runners the settings hold reads with, defaulting to publicationRunners'.
-/** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], env?: NodeJS.ProcessEnv, homeCodex?: { refusal: string, worktree: string, card?: number, project?: string }, publication?: { git?: (args: string[], cwd?: string) => string, exec?: (args: string[]) => string } }} BlockOptions */
+/** @typedef {{ preApproved?: PreApprovedRun | null, appRun?: boolean, runUnavailable?: string, runMarkUnreadable?: string, herdrTerminal?: boolean, homeJobs?: () => HomeJob[], isEnrolledHomeRoot?: (dir: string) => boolean, env?: NodeJS.ProcessEnv, homeCodex?: { refusal: string, worktree: string, card?: number, project?: string }, publication?: { git?: (args: string[], cwd?: string) => string, exec?: (args: string[]) => string } }} BlockOptions */
 
 /**
  * @param {string | undefined} cmd
@@ -413,7 +422,7 @@ function apiClearsMarker(args) {
  */
 export function blockReason(cmd, checkout, {
   preApproved = null, appRun = false, runUnavailable = '', runMarkUnreadable = '', herdrTerminal = false, homeJobs = () => [], env = process.env,
-  homeCodex = undefined, publication = {},
+  homeCodex = undefined, isEnrolledHomeRoot, publication = {},
 } = {}) {
   cmd = cmd ?? "";
   const codexHerdr = preApproved?.codexHerdr;
@@ -515,9 +524,9 @@ export function blockReason(cmd, checkout, {
     }
     return out;
   })();
-  // Every rule anchors on the git or gh invocation, path-qualified or bare, after any leading
-  // variable assignments (`GIT_AUTHOR_NAME=x git commit`, `GH_TOKEN=x gh pr merge`); a git
-  // invocation may also follow one plain `env` prefix (`env FOO=1 git push`).
+  // Git, gh and project tools can be path-qualified or bare, after any leading variable assignments
+  // (`GIT_AUTHOR_NAME=x git commit`, `GH_TOKEN=x gh pr merge`). Git and project tools may also
+  // follow one plain `env` prefix (`env FOO=1 git push`).
   const EXEC_PATH = String.raw`(?:\S*\/)?`;
   // -R/--repo is inherited by `gh pr`, so it is valid before `pr` or before the subcommand.
   const GH_REPO_OPT = String.raw`(?:-R\S+|--repo=\S+|(?:-R|--repo)\s+\S+)\s+`;
@@ -591,6 +600,9 @@ export function blockReason(cmd, checkout, {
   const GIT_EXEC = String.raw`${EXEC_PATH}${ci('git')}`;
   const ENV_PREFIX = String.raw`${EXEC_PATH}${ci('env')}\s+(?:(?:-i|-|--ignore-environment|--|-u\s*\w+|--unset(?:=|\s+)\w+)\s+)*(?:\w+=\S*\s+)*`;
   const GIT_START = String.raw`^(?:${ENV_PREFIX})?${GIT_EXEC}`;
+  const TOOL_START = String.raw`^(?:${ENV_PREFIX})?${EXEC_PATH}`;
+  const RUN_LOG = new RegExp(String.raw`${TOOL_START}node\s+${EXEC_PATH}scripts/run-log\.mjs(?:\s+\S+)*?\s+--\s+`);
+  const PROJECT_TOOL = new RegExp(String.raw`${TOOL_START}(?:npm|npx|pnpm|yarn|bun|bunx|pip|pip3|cargo|vitest|jest|pytest|playwright|aws|az|gcloud|wrangler|firebase|vercel|supabase|psql|mysql|prisma|node\s+--test|go\s+test|python3?\s+-m\s+pytest)(?=\s|$)`);
   const GIT_INVOCATION_PREFIX = String.raw`${GIT_START}\s+(?:${GIT_OPT_WITH_ARG}|-\S+\s+)*`;
   const GIT_COMMIT = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}commit\b`);
   const GIT_PUSH = new RegExp(String.raw`${GIT_INVOCATION_PREFIX}push\b`);
@@ -954,6 +966,10 @@ export function blockReason(cmd, checkout, {
     }
     const hit = rootCheckoutReason(s, raw) || ruleReason(s, raw, plain, plainRaw);
     if (hit) return hit;
+    if (isEnrolledHomeRoot && PROJECT_TOOL.test(plain.replace(RUN_LOG, ''))
+        && dirs.some((dir) => dir !== null && isEnrolledHomeRoot(dir))) {
+      return 'project tools can leave stray files in the Home root checkout and block Home updates. Run this command inside your disposable job worktree';
+    }
   }
   return '';
 }

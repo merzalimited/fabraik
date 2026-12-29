@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse(Bash) guard: apply Git refusals, then grant cleanup-specific permission only
+// PreToolUse(Bash) guard: apply Git and Home checkout refusals, then grant cleanup-specific permission only
 // from this installed root. The classifier documents the accident-catcher's wider limits.
 // The run's mark reaches the publishing rule here: under PRE_APPROVED_RUN_SESSION a session publishes in its own
 // checkout and origin, pushes only its own branch, and readies or merges nothing while its card carries show-me-first;
@@ -13,7 +13,7 @@
 // names. In the desktop app a first message that cannot be read refuses every publish.
 import { join } from "node:path";
 import { blockReason, cleanupPermission } from "../../scripts/lib/unsafe-git.mjs";
-import { checkoutContext, cleanupTrust, homeJobWorktrees } from "../../scripts/lib/checkout-context.mjs";
+import { checkoutContext, cleanupTrust, homeJobWorktrees, isHomeRootCheckout } from "../../scripts/lib/checkout-context.mjs";
 import { gitRunner } from "../../scripts/lib/factory-sync.mjs";
 import { coordinatedHomeProjects, homeJobOf, homeRepositories, launchableEntryAt, readJobPolicy } from "../../scripts/lib/home-project.mjs";
 import { fileRunMarks } from "../../scripts/lib/run-marks.mjs";
@@ -146,6 +146,7 @@ process.stdin.on("end", async () => {
     preApproved: marks.preApprovedStart === undefined ? null : { boundCard: marks.boundCard, coordinated: marks.coordinated === true, ...bound },
     runMarkUnreadable: marks.unreadable ?? "",
     homeJobs: () => homeJobWorktrees(installedRoot),
+    isEnrolledHomeRoot: environmentMarks.boundRepository === undefined ? undefined : (dir) => isHomeRootCheckout(dir, installedRoot),
   });
   if (reason) {
     console.error(`Blocked: ${reason}. Guards Claude's tool calls only; run it in your own terminal if you truly need it.`);
