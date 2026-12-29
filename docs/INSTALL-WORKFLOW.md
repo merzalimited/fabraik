@@ -476,6 +476,8 @@ A ready result does not prove:
 - that the worker's other listed projects are usable. If another listed path there links to the same clone, the
   worker's own home commands refuse the whole list;
 - that Claude Code is signed in, or that the worker can run Codex jobs;
+- that Codex on the worker is signed in and trusts the home folder and its hooks. Without that trust, a job there cannot
+  start its Codex reviews;
 - what each machine's fetched `origin/main` settings say;
 - that `gh`, `node` or `claude` wrote no cache of its own;
 - that a fact still holds after it was read, so every start proves the worker again.
@@ -552,13 +554,25 @@ Three limits apply:
 
 **Set up a worker once.** Clone the home and its projects there. Turn npm install scripts off for Claude Code: in
 `~/.claude/settings.json` on the worker, set `npm_config_ignore_scripts` to `"true"` under `env`. Trust the home folder,
-as [Trust a worker](INSTALL-RUNTIME-TRUST.md#trust-a-worker) says. Then run the full command under
-[Check a worker machine](#check-a-worker-machine). Each start prepares its own read-only copy of the reviewed home.
-Start jobs from one machine only.
+as [Trust a worker](INSTALL-RUNTIME-TRUST.md#trust-a-worker) says. If the home's settings include Codex, also sign in to
+Codex on the worker, open it once in that folder, trust the folder, then review and trust its hooks in `/hooks`: a job's
+Codex reviews start from there. Then run the full command under [Check a worker machine](#check-a-worker-machine). Each
+start prepares its own read-only copy of the reviewed home. Start jobs from one machine only.
 
 **What a start leaves.** A project's first job on a worker opens its space there with one spare shell. Each later job
 tab keeps one Help pane. A job's record stays until you remove it, which you do before its card starts again. Closing a
 job's tab ends whatever runs in it without asking.
+
+The home's sweep cleans up jobs on the coordinating machine only. After a job on a worker has merged, you also remove
+its worktree and its `job/<N>` branch there.
+
+**Before you remove them,** check that the job has stopped, that `git status --ignored` in the worktree shows nothing
+you want to keep, and that the branch still ends at the last commit of the merged pull request. Work added later
+may exist nowhere else. If you are unsure, keep both.
+
+While the worktree or the branch remains, a start for that card is refused, with `could not prepare the job: destination`
+or `could not prepare the job: branch` where no earlier check stops it. The same line can answer a second start of a job
+that is still running. Neither starts anything.
 
 **An interrupted start.** Before each launch the start saves a journal in `~/.local/state/fabraik-lead/`, or under
 `XDG_STATE_HOME` where you set it, and removes it once the job is proven running or Herdr clearly refused. If the
