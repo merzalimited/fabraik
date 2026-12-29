@@ -2182,6 +2182,7 @@ test('ANTI-REGRESSION: 763 a placed job claims and publishes only its own review
     headRefOid: head, baseRefOid: base, isDraft: false, autoMergeRequest: null, isInMergeQueue: false, isMergeQueueEnabled: false };
   const empty = { pageInfo: { hasNextPage: false }, nodes: [] };
   const issue = { state: 'OPEN', title: 'Enrolled job', lastEditedAt: null, labels: empty, comments: empty };
+  const plainReady = 'gh pr ready 12';
   const judge = (command, env = launched, body = clear) => {
     const exec = (args) => {
       const call = args.join(' ');
@@ -2198,7 +2199,7 @@ test('ANTI-REGRESSION: 763 a placed job claims and publishes only its own review
     const { PRE_APPROVED_RUN_SESSION: start, PRE_APPROVED_RUN_CARD: boundCard, PRE_APPROVED_RUN_REPO: repositoryId } = env;
     const bound = repositoryId === undefined ? undefined : { repositoryId, worktree: () => worktree };
     const preApproved = start === undefined ? null : { start, boundCard, coordinated: env.FABRAIK_COORDINATED_JOB === '1', bound, env, git, exec };
-    const checkout = { cwd: command.startsWith('git push') ? worktree : world.home, isRootCheckout: (dir) => dir === world.home };
+    const checkout = { cwd: command.startsWith('git push') || command === plainReady ? worktree : world.home, isRootCheckout: (dir) => dir === world.home };
     return blockReason(command, checkout, { preApproved, env, homeJobs: () => [entry], publication: { git, exec } });
   };
 
@@ -2209,6 +2210,12 @@ test('ANTI-REGRESSION: 763 a placed job claims and publishes only its own review
   const allowed = { push: judge(push), draft: judge(draft), ready: judge(ready), merge: judge(merge) };
   const refused = {
     host: judge(push, { ...launched, GH_HOST: 'github.example.com' }),
+    directMain: judge('git push origin HEAD:main'),
+    plainReady: judge(plainReady),
+    uncoordinated: judge(push, { ...launched, FABRAIK_COORDINATED_JOB: undefined }),
+    missingCard: judge(push, { ...launched, PRE_APPROVED_RUN_CARD: undefined }),
+    missingRepo: judge(push, { ...launched, PRE_APPROVED_RUN_REPO: undefined }),
+    missingSession: judge(ready, { ...launched, PRE_APPROVED_RUN_SESSION: undefined }),
     repo: judge(push, { ...launched, GH_REPO: 'other/project' }),
     inlineHost: judge(`GH_HOST=github.com ${ready}`),
     inlineRepo: judge(`GH_REPO=other/project ${draft}`),
@@ -2222,7 +2229,11 @@ test('ANTI-REGRESSION: 763 a placed job claims and publishes only its own review
     unmarked: judge(push, { ...launched, FABRAIK_ADMITTED_LOGIN: undefined, FABRAIK_ADMITTED_HOME_COMMIT: undefined }),
   };
   assert.deepEqual(unexpected, []);
-  for (const reason of [refused.host, refused.missingLogin, refused.missingCommit, refused.unmarked]) assert.match(reason, /publishes nothing with GH_HOST set/);
+  for (const reason of [
+    refused.host, refused.missingLogin, refused.missingCommit, refused.unmarked,
+    refused.directMain, refused.plainReady, refused.uncoordinated, refused.missingCard, refused.missingRepo,
+  ]) assert.match(reason, /publishes nothing with GH_HOST set/);
+  assert.match(refused.missingSession, /act only on this repository/);
   assert.match(refused.repo, /publishes nothing with GH_REPO set/);
   assert.match(refused.inlineHost, /command naming GH_HOST/);
   assert.match(refused.inlineRepo, /command naming GH_REPO/);
