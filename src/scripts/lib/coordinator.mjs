@@ -5264,7 +5264,8 @@ function refusedLaunch({ code, stderr }) {
   }
 }
 
-// `run`, limited to `ms`, with nothing a failed call wrote: a placed start or a placed project's round prints no text Herdr or a worker supplied.
+// `run`, limited to `ms`, with no reply's stderr, whatever its exit code: a placed start or a placed project's round prints no text
+// Herdr or a worker supplied.
 /** @param {string} tool @param {(ms: number) => HerdrCommand} run @param {number} ms @returns {HerdrCommand} */
 const quietHerdr = (tool, run, ms) => async (args) => {
   let reply;
@@ -5273,7 +5274,7 @@ const quietHerdr = (tool, run, ms) => async (args) => {
   } catch (error) {
     throw isHerdrTimeout(error) ? error : new Error(`${tool} ${args[0]} did not complete`);
   }
-  return reply.code === 0 ? reply : { ...reply, stderr: '' };
+  return { ...reply, stderr: '' };
 };
 
 // What placed starts use beside WorkerReads: `herdrApp` limited to the milliseconds it is told, `exec` for one finished `hc exec`,
@@ -5360,9 +5361,9 @@ async function confirmLaunch(journal, { workerReads: { hc, clock }, pause, refus
 // just read, then opens the job's tab, writes the launch journal and runs `hc run --on` once. The cap counts the worker's running jobs
 // and each standing launch journal of any project that names this worker or cannot be believed, since its job may be running. An
 // `automatic` start also refuses beside a live job that is or may be the project's and, last before the journal, rechecks its
-// round, the placement and the cap. Only a proven live job, or a refusal by Herdr that left no record in either list, clears the
-// journal; the command's own reply never proves a start. A journal that cannot be deleted is named in a line after the outcome.
-// Every Herdr call is limited.
+// round, the placement and that the worker is not full under the cap then in force. Only a proven live job, or a refusal by Herdr
+// that left no record in either list, clears the journal; the command's own reply never proves a start. A journal that cannot be
+// deleted is named in a line after the outcome. Every Herdr call is limited.
 async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder, journalPath, lockedLead, automatic, settings, root, coordinatorRoot, repository, card, login, runtimeOverride, jobChoice,
   parent, newSessionId, now, workerReads, worker, flushFolder, capLock, git, homeGit, print, deliveryState, platform, proveCodexProcess, readBoard, cardKinds }) {
   const refuse = (cause) => {
@@ -5436,25 +5437,25 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
 
   return await capLock(async () => {
     const lead = lockedLead();
-    const limit = lead.workers.get(machine);
     if (journalStands({ path: journalPath, card, print })) return 1;
     if (selectWorkflowVersion({ cwd: coordinatorRoot }) !== commit) return refuse('the home moved to another version while the start waited; start the card again.');
     const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
     if (unknown !== undefined) return refuse(`worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
-    if (limit !== 'off') {
-      const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
-      for (const { path, card: launched } of standingLaunches(stateFolder)) {
-        const journal = readLaunchJournal(path);
-        if (!journal) continue;
-        // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
-        // nothing, and the lead file enrols that worker with the journal's own Home.
-        const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
-          && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
-          && lead.homes.get(journal.worker) === journal.workerHome;
-        if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
-      }
-      if (taken.length >= limit) return refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
+    const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
+    for (const { path, card: launched } of standingLaunches(stateFolder)) {
+      const journal = readLaunchJournal(path);
+      if (!journal) continue;
+      // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
+      // nothing, and the lead file enrols that worker with the journal's own Home.
+      const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
+        && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
+        && lead.homes.get(journal.worker) === journal.workerHome;
+      if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
     }
+    // The refusal of a worker whose places fill cap `limit`, else undefined.
+    const full = (limit) => (limit === 'off' || taken.length < limit ? undefined
+      : refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`));
+    if (full(lead.workers.get(machine))) return 1;
     const { records } = await cardRecords(workerReads.hc(WORKER_READ_MS), { repositoryId, card, worker: machine });
     const incomplete = 'the job list for the card is incomplete; start the card again.';
     if (!records) return refuse(incomplete);
@@ -5520,7 +5521,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     if (automatic) {
       await automatic.recheck({ hc, herdrApp });
       // Last, because the recheck compares the worker but not its Home path or its cap.
-      if (lockedLead().workers.get(machine) !== limit) return refuse(`the cap of worker ${machine} changed while the start waited; start the card again.`);
+      if (full(lockedLead().workers.get(machine))) return 1;
     }
     try {
       writeLaunchJournal(journalPath, journal, flushFolder);
@@ -8330,7 +8331,7 @@ const allOmitted = ({ candidates, omissions }, cause) => [...omissions, ...candi
 const UNREAD_WORKER_JOBS = "worker jobs unknown: this project's job records on its worker could not be read";
 
 // The evidence one automatic round decides on. Where the project's jobs on its worker cannot be read, `unavailable` is the cause,
-// which holds every Ready card and is reported for each. A placed project's Herdr calls are limited and repeat no failed call's text.
+// which holds every Ready card and is reported for each. A placed project's Herdr calls are limited and repeat no reply's stderr.
 /** @returns {Promise<Record<string, any>>} any because its jobs and pull requests are parsed replies read by name. */
 async function automaticInventory(options, scope, store, gate) {
   const { root, git, project, fleet, workerReads, stateFolder, hostname } = options;
@@ -8491,7 +8492,7 @@ function automaticStart(options, scope, store, gate, inventory) {
       const lead = fleet?.();
       if (placementOf(options.project, lead) !== inventory.machine) throw new Error('project placement changed');
       if (!isDeepStrictEqual(repositoryScope(options, gate, scope.space), scope)) throw new Error('repository changed');
-      const fresh = await automaticInventory(options, scope, store, gate);
+      const fresh = await automaticInventory(current, scope, store, gate);
       if (fresh.unavailable) throw new Error(fresh.unavailable);
       if (fresh.jobs.length || !isDeepStrictEqual(fresh.candidates[0], inventory.candidates[0])) throw new Error('sibling inventory, owner hold or board order changed');
       // A worker's own cap was counted before this recheck.
