@@ -149,3 +149,19 @@ Guard test:
 - `701 ANTI-REGRESSION: Claude deferral relay and take` in `scripts/lib/herdr-queue-chief.test.mjs`
 - `762 ANTI-REGRESSION: Chief checks only numbered follow-ups` in `scripts/lib/owner-queue.test.mjs`
 - `762 ANTI-REGRESSION: Chief accepted deferrals cover only the exact review` in `scripts/lib/merge-evidence.test.mjs`
+
+## L85
+
+PR / Card: #811
+
+On card #811 the owner approved that the question text of every ask L64 or L78 lets Chief answer may contain plain line
+feeds (U+000A), as L80 and L81 questions already may, at forwarding, relay and hook. Every other control character in the
+question, NUL, carriage return, escape and the bidirectional controls included, any control character in a header, option
+label or option description, and any credential match stay refused. An ordinary question with any line that ends on an
+approval line stays the owner's. L64's and L78's other limits apply unchanged.
+
+Guard test:
+
+- `ANTI-REGRESSION: Chief answers an ordinary checkpoint whose question holds line feeds, and any other control character, a line feed outside the question, a credential, or a line that ends on an approval line keeps it the owner's at forwarding, relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `a Chief relay through waiting-menu and answer-menu reaches the job's waiting hook as Chief's answer` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `ANTI-REGRESSION: a Codex job's held question takes a Chief answer only while its window is open and marks it as Chief's` in `scripts/lib/owner-menu.test.mjs`

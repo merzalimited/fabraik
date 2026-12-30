@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "cf283dfd5089e50c8de5d41d343d5c1f65346448dac5f390a11d192e3ad7c800"
+      "sha256": "4ef6b5b0b9eb0b15233e7783ba087b7b951ce69cbeec7b8be6ca5f160f275049"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -251,7 +251,7 @@
     },
     {
       "path": ".agents/skills/resume/references/chief-delegation.md",
-      "sha256": "595b0e29f8ecc92069733eafc1a9a2ff8e68d6a9ccaee6096cd92a9d810a534b"
+      "sha256": "8b035d435f91b03c62c68a889329a1b849a81ba019f27abca0f41dd1efa4d92b"
     },
     {
       "path": ".agents/skills/resume/references/claim-reads.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/chief-delegation.md",
-      "sha256": "595b0e29f8ecc92069733eafc1a9a2ff8e68d6a9ccaee6096cd92a9d810a534b"
+      "sha256": "8b035d435f91b03c62c68a889329a1b849a81ba019f27abca0f41dd1efa4d92b"
     },
     {
       "path": ".claude/skills/resume/references/claim-reads.md",
@@ -1477,7 +1477,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-chief.test.mjs",
-      "sha256": "e0ca730ef29444fecc84df065c7da3df489a2f276d8e978e5cb96f83b166513e"
+      "sha256": "e25bee062ea8aeb0f81275fb10c0a9313b2859f204a4b913f868464fd6ccf7c1"
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
@@ -1881,11 +1881,11 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "72682b3ee0aeef3b90bc9cddd63a248616c40636478548301e9947501265e561"
+      "sha256": "565852757cbde61d4e17a07b02bdb92d1a4a514f0ce311e2082c4dd653ae0924"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "58dc9786e6fa8faab749fef6a28315cd2637586a0802fdb36e21e56309e61d4e"
+      "sha256": "6f292accb0405d1ff197a0644fd0c81fa61fea0d6482bd816cee136a83a6357e"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",

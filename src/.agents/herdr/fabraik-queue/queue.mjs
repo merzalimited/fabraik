@@ -4180,7 +4180,7 @@ function readAudit(path) {
 }
 
 const classA = (why) => new Error(`Chief answers only a Class-B checkpoint, and ${why}`);
-// A question that ends on an approval line: APPROVAL_LINE after a space or as the whole text. Mirrored by
+// A line of a question that ends on an approval line: APPROVAL_LINE after a space or as the whole line. Mirrored by
 // ENDS_ON_APPROVAL_LINE in scripts/lib/owner-menu.mjs.
 const ENDS_ON_APPROVAL_LINE = new RegExp(`(?:^| )${APPROVAL_LINE.source.slice(1)}`);
 const NO_OPENING = 'the Chief delegation audit holds no opening line for this window';
@@ -4191,11 +4191,11 @@ function requireOpening(lines, window) {
 
 // The questions of `ask` where it is a Class-B checkpoint, or throws why the ask is Class A and stays the owner's: a job's
 // question whose every tab is single-choice with distinct labels and string descriptions where it has them, its text free of
-// credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
-// `B extra pass` or `B simplify` template. Only the exact Claude deferral and testing-gaps questions can offer an approval,
-// end on their review line and use line feeds in the question. The ask
-// carries no version, and its card and checkout are read and plain. Mirrored by `chiefCheckpoint` in scripts/lib/owner-menu.mjs, so forwarding,
-// the relay and the job's hook give one verdict.
+// credentials and of control characters but line feeds in the question, and either headed with a CHIEF_KINDS kind with 2 to
+// 4 options or, alone, the exact `B extra pass` or `B simplify` template. Only the exact Claude deferral and testing-gaps
+// questions can offer an approval and end on their review line; no line of any other question ends on an approval line. The
+// ask carries no version, and its card and checkout are read and plain. Mirrored by `chiefCheckpoint` in
+// scripts/lib/owner-menu.mjs, so forwarding, the relay and the job's hook give one verdict.
 function checkpointQuestions(ask) {
   if (ask.kind !== 'question' || ask.role === 'coordinator') throw classA('this is no job question');
   const { questions } = ask;
@@ -4215,7 +4215,7 @@ function checkpointQuestions(ask) {
     && line?.[1] === ask.card && line?.[5] === 'review';
   const texts = questions.flatMap((q) => [q.header,
     ...q.options.flatMap((option) => [option.label, ...(option.description === undefined ? [] : [option.description])])]);
-  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(approval ? question.replaceAll('\n', '') : question))
+  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(question.replaceAll('\n', '')))
       || texts.some((value) => !isString(value) || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
@@ -4225,7 +4225,7 @@ function checkpointQuestions(ask) {
     throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
   }
   if (!approval && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
-  if ((!approval && questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question))) || ask.version !== undefined || ask.versionUnread !== undefined) {
+  if ((!approval && questions.some((q) => q.question.split('\n').some((line) => ENDS_ON_APPROVAL_LINE.test(line)))) || ask.version !== undefined || ask.versionUnread !== undefined) {
     throw classA('it carries an approval line or a version');
   }
   if (!isCardNumber(ask.card) || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {

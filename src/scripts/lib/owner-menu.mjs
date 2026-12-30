@@ -886,7 +886,7 @@ const spendsExtraPass = (decisions) => decisions.some((decision) => decision.hea
 const spendsTrim = (decisions) => decisions.some((decision) => decision.header === TRIM);
 // How many of `decisions` are ordinary: every one but an extra pass.
 const ordinaryDecisions = (decisions) => decisions.filter((decision) => decision.header !== EXTRA_PASS).length;
-// A question that ends on an approval line. Mirrors ENDS_ON_APPROVAL_LINE, built from
+// A line of a question that ends on an approval line. Mirrors ENDS_ON_APPROVAL_LINE, built from
 // APPROVAL_LINE, in .agents/herdr/fabraik-queue/queue.mjs.
 const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
 
@@ -894,9 +894,10 @@ const ENDS_ON_APPROVAL_LINE = new RegExp(`(?:^| )${APPROVAL_LINE.source.slice(1)
 
 // The decision record Chief's answer `record` gives `ask`, `{ decisions, rationale }`, or throws why the ask is Class A and
 // stays the owner's, or why the answer is refused: a job's question whose every tab is single-choice with distinct labels and
-// string descriptions where it has them, its text free of credentials and control characters, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact
-// `B extra pass` or `B simplify` template. Only the exact Claude deferral and testing-gaps questions can offer an approval,
-// end on their review line and use line feeds in the question. The ask
+// string descriptions where it has them, its text free of credentials and of control characters but line feeds in the
+// question, and either headed with a CHIEF_KINDS kind with 2 to 4 options or, alone, the exact `B extra pass` or
+// `B simplify` template. Only the exact Claude deferral and testing-gaps questions can offer an approval and end on their
+// review line; no line of any other question ends on an approval line. The ask
 // carries no version, its card and checkout are read and plain; each tab answered by one of its choices and no text, recorded as its header,
 // its options with any descriptions and the choice; and the answer's rationale. Mirrors `checkpointQuestions` and
 // `chiefCheckpoint` in .agents/herdr/fabraik-queue/queue.mjs, so the relay and the hook give one verdict.
@@ -920,7 +921,7 @@ function chiefCheckpoint(ask, record) {
     && line?.[1] === ask.card && line?.[5] === 'review';
   const texts = questions.flatMap((q) => [q.header,
     ...q.options.flatMap((option) => [option.label, ...(option.description === undefined ? [] : [option.description])])]);
-  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(approval ? question.replaceAll('\n', '') : question))
+  if (questions.some(({ question }) => redact(question) !== question || CONTROL_CHARACTER.test(question.replaceAll('\n', '')))
       || texts.some((value) => typeof value !== 'string' || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
@@ -930,7 +931,7 @@ function chiefCheckpoint(ask, record) {
     throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
   }
   if (!approval && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
-  if ((!approval && questions.some((q) => ENDS_ON_APPROVAL_LINE.test(q.question))) || ask.version !== undefined || ask.versionUnread !== undefined) {
+  if ((!approval && questions.some((q) => q.question.split('\n').some((line) => ENDS_ON_APPROVAL_LINE.test(line)))) || ask.version !== undefined || ask.versionUnread !== undefined) {
     throw classA('it carries an approval line or a version');
   }
   if (!CARD_NUMBER.test(ask.card ?? '') || !isCheckpointPlace(ask.repository) || !isCheckpointPlace(ask.worktree) || ask.repositoryUnread !== undefined) {

@@ -48,8 +48,10 @@ For [Claude Code review approvals](#claude-code-review-approvals) use the separa
 Class-B checkpoints the following conditions apply.
 
 - Each tab is an ordinary Class-B checkpoint with 2 to 4 options and a single choice, or the whole menu matches one fixed template.
-- No tab offers an owner-only choice listed above or ends on an approval line. The ask carries no version or version error.
-- No text of the ask holds a credential or a control character, and its repository and worktree are read and plain.
+- No tab offers an owner-only choice listed above, and no line of its question ends on an approval line. The ask carries no
+  version or version error.
+- Only the question text may contain line feeds. No text of the ask holds a credential or any other control character, and
+  its repository and worktree are read and plain.
 
 The relay and hook refuse Chief's answer to runtime permission and plan prompts, marker and delivery options, mixed
 Class-A and Class-B menus and every approval outside the two exceptions below. The meaning-level Class-A doors, money, external
