@@ -2818,9 +2818,9 @@ test('ANTI-REGRESSION: 577 coordinator home: a standing journal adopts one prove
 /** @param {PlacedWorld} world @param {HomeJob} job @param {ReturnType<typeof automaticRound>} round @param {PlacedOptions} [options] */
 async function placedRound(world, job, round, options = {}) {
   const started = await startPlaced(world, job, { ...options, begin: round.run });
-  const { reports, reservations, pending } = round.file.read();
+  const { reports, reservations, pending, next } = round.file.read();
   return { ...started, launches: started.events.filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').map(({ args }) => launchedAs(args)),
-    reports: reports.map(({ ref, reason }) => [ref, reason]), reservations, pending };
+    reports: reports.map(({ ref, reason }) => [ref, reason]), reservations, pending, next };
 }
 // The cards of the launches `launches`, each as its label.
 const launchedCards = (launches) => launches.flatMap((launch) => (launch?.labels ?? []).filter((label) => label.startsWith('fabraik.card=')));
@@ -2830,15 +2830,13 @@ const boardOf = (...cards) => [enrolledBoardPage(cards.map((card) => (typeof car
 const DISCONNECTED = 'worker worker is unknown: Herdr does not show it connected';
 
 // Writes the whole journal of a launch of card `card` of the repository `repositoryId` on `worker` under that card's own file name, or `text`
-// there. `labels` replaces labels of the journal alone.
-/** @param {PlacedWorld} world @param {{ repositoryId?: string, card?: number, worker?: string, labels?: object, text?: string }} [launch] */
-function standLaunch(world, { repositoryId = 'R_other', card = 21, worker = 'worker', labels = {}, text } = {}) {
+// there. Its Home is `workerHome`, the one placedLead enrols for that worker unless given. `labels` replaces labels of the journal alone.
+/** @param {PlacedWorld} world @param {{ repositoryId?: string, card?: number, worker?: string, workerHome?: string, labels?: object, text?: string }} [launch] */
+function standLaunch(world, { repositoryId = 'R_other', card = 21, worker = 'worker', workerHome = placedLead().homes.get(worker), labels = {}, text } = {}) {
   const launch = placedLaunch(world, { card });
-  const path = launchJournal(world, card, repositoryId);
-  const whole = JSON.stringify({ version: 1, project: 'other', worker, workerHome: WORKER_HOME, name: `other-job-${card}`,
+  const whole = JSON.stringify({ version: 1, project: 'other', worker, workerHome, name: `other-job-${card}`,
     labels: { ...launch.labels, 'fabraik.repository': repositoryId, ...labels }, argv: launch.argv, startedAt: RUN_AT });
-  writeFileSync(path, text ?? whole, { mode: 0o600 });
-  return path;
+  writeFileSync(launchJournal(world, card, repositoryId), text ?? whole, { mode: 0o600 });
 }
 
 // new behaviour: card #784, criteria 1 and 2. Oracle: placedLaunch, the launch card #577 fixed for a manual start, and the criteria's one first
@@ -2860,11 +2858,12 @@ test("ANTI-REGRESSION: 784 an automatic round starts a placed project's first Re
     const job = placedJob(world);
     const round = automaticRound(t, job, world.home);
     const first = await placedRound(world, job, round);
-    const { candidates, jobs } = first.pending ?? { candidates: [], jobs: [] };
-    assert.deepEqual({ code: first.code, launches: first.launches, candidates: candidates.map(({ number }) => number), jobs: jobs.map(({ card, address }) => ({ card, address })) },
-      { code: 4, launches: [launch], candidates: [6], jobs: [{ card: 5, address: 'worker/t91' }] }, first.lines.join('\n'));
-    const next = await placedRound(world, job, round);
-    assert.deepEqual({ code: next.code, launches: next.launches, offered: next.reports.some(([ref]) => ref === '#6') }, { code: 4, launches: [], offered: true }, next.lines.join('\n'));
+    const judged = (batch) => ({ candidates: batch?.candidates.map(({ number }) => number), jobs: batch?.jobs.map(({ card, address }) => ({ card, address })) });
+    const waits = { candidates: [6], jobs: [{ card: 5, address: 'worker/t91' }] };
+    assert.deepEqual({ code: first.code, launches: first.launches, ...judged(first.pending) }, { code: 4, launches: [launch], ...waits }, first.lines.join('\n'));
+    // The first batch is still pending, so what the second round queues goes in `next`.
+    const second = await placedRound(world, job, round);
+    assert.deepEqual({ code: second.code, launches: second.launches, ...judged(second.next) }, { code: 4, launches: [], ...waits }, second.lines.join('\n'));
   });
   await t.test('this machine full and the worker free: the card launches', async () => {
     const job = placedJob(world, { pages: boardOf(5) });
@@ -2874,10 +2873,12 @@ test("ANTI-REGRESSION: 784 an automatic round starts a placed project's first Re
   });
 });
 
-// new behaviour: card #784, criteria 1, 3 and 4. Oracle: the criteria's one first job, owner holds and placement in force at the launch, and
-// herdr-home.md's line for an unknown worker. The control shows the fixture launches; each other row changes one fact as the worker's tab
-// opens, after every earlier check, but the sibling, which is listed from the lock until then. In process. Recurring cost: one Home and
-// clone, and seven rounds over real Git, no network.
+// new behaviour: card #784, criteria 1, 3 and 4. Oracle: the criteria's one first job, owner holds, and placement and cap in force at the launch,
+// herdr-home.md's line for an unknown worker, and the plan's words for an unreadable job list and a changed cap. The control shows the fixture
+// launches; each other row changes one fact as the worker's tab opens, after every earlier check, but the sibling, which is listed from the
+// lock until then, and the job that names no repository, which is there from the start. The last row reads every other row's Herdr calls from the
+// tab's opening to the launch or refusal: none goes through the round's own runners, which take no time limit. In process. Recurring cost: one
+// Home and clone, and ten rounds over real Git, no network.
 test('ANTI-REGRESSION: 784 an automatic worker start rechecks its round under the cap lock', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const world = placedWorld(t);
@@ -2885,51 +2886,76 @@ test('ANTI-REGRESSION: 784 an automatic worker start rechecks its round under th
   const waiting = enrolledIssue(6, 'Backlog');
   const CHANGED = 'Card 5 not started: sibling inventory, owner hold or board order changed';
   const SIBLING = 'Card 5 not started: <cause>';
-  const REFUSED = { code: 4, cards: [], opened: true, journal: undefined };
-  /** @typedef {{ job: HomeJob, track: (options: Parameters<typeof trackerFor>[0]) => void, move: (workerHome: string) => void }} Seam */
-  /** @type {Record<string, { atLock?: (job: HomeJob) => void, atOpen?: (seam: Seam) => void, expected: object }>} */
+  const REFUSED = { code: 4, cards: [], opened: true, journal: undefined, leaked: false };
+  /** @typedef {{ job: HomeJob, track: (options: Parameters<typeof trackerFor>[0]) => void, relead: (change: Parameters<typeof placedLead>[0]) => void }} Seam */
+  /** @type {Record<string, { cap?: number, arrange?: (job: HomeJob) => void, atLock?: (job: HomeJob) => void, atOpen?: (seam: Seam) => void, anyCause?: true, expected: object }>} */
   const rows = {
-    'control: nothing changes': { expected: { code: 0, cards: ['fabraik.card=5'], opened: true, journal: undefined, reports: [] } },
+    'control: nothing changes': { expected: { ...REFUSED, code: 0, cards: ['fabraik.card=5'], reports: [] } },
     'another card moves to In progress': { atOpen: ({ track }) => track({ pages: boardOf(5, enrolledIssue(6, 'In progress')) }), expected: { ...REFUSED, reports: [['#5', CHANGED]] } },
     'the card takes a Needs owner: comment': { atOpen: ({ track }) => track({ pages: boardOf(5, waiting), details: { 5: ['Needs owner: which one?'] } }), expected: { ...REFUSED, reports: [['#5', CHANGED]] } },
     'another card becomes the first': { atOpen: ({ track }) => track({ pages: boardOf(7, 5, waiting) }), expected: { ...REFUSED, reports: [['#5', CHANGED]] } },
-    "only the worker's Home path changes": { atOpen: ({ move }) => move('/home/other/home'),
+    "only the worker's Home path changes": { atOpen: ({ relead }) => relead({ workerHome: '/home/other/home' }),
       expected: { ...REFUSED, reports: [['#5', 'Card 5 not started: the placement of project enrolled changed while the start waited; start the card again.']] } },
     'a sibling job is listed on the worker from the lock until the tab opens': { atLock: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled', 'live'),
       atOpen: ({ job }) => {
         job.terminals = job.terminals.filter(({ address }) => address !== 'worker/t21');
         delete job.details['worker/t21'];
-      }, expected: { ...REFUSED, opened: false, reports: [['#5', SIBLING]] } },
+      }, anyCause: true, expected: { ...REFUSED, opened: false, reports: [['#5', SIBLING]] } },
+    'a live job on the worker names no repository, from the start': { arrange: (job) => addWorkerJob(job, 'worker/t21', undefined, 'live'),
+      anyCause: true, expected: { ...REFUSED, opened: false, reports: [['#5', SIBLING]] } },
     'the worker disconnects': { atOpen: ({ job }) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; }, expected: { ...REFUSED, reports: [['#5', `Card 5 not started: ${DISCONNECTED}`]] } },
+    'the combined job list fails after the read of the worker': { atOpen: ({ job }) => {
+      const { hc } = job;
+      let listings = 0;
+      // The read of the worker and the combined list are the same command. The first to fail would only make the worker unknown.
+      job.hc = async (args) => (args.join(' ') === WORKER_LISTING && ++listings > 1 ? { code: 1, stdout: '', stderr: 'login failed for sk-SECRET' } : hc(args));
+    }, expected: { ...REFUSED, reports: [['#5', "Card 5 not started: worker jobs unknown: this project's job records on its worker could not be read"]] } },
+    "the worker's cap falls to the places taken": { cap: 2, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_other', 'live'), atOpen: ({ relead }) => relead({ cap: 1 }),
+      expected: { ...REFUSED, reports: [['#5', 'Card 5 not started: the cap of worker worker changed while the start waited; start the card again.']] } },
   };
-  for (const [row, { atLock, atOpen, expected }] of Object.entries(rows)) {
+  /** @type {Record<string, string[]>} */
+  const unlimited = {};
+  for (const [row, { cap = 5, arrange, atLock, atOpen, anyCause, expected }] of Object.entries(rows)) {
     await t.test(row, async () => {
       const job = placedJob(world, { pages: boardOf(5, waiting) });
+      arrange?.(job);
       const round = automaticRound(t, job, world.home);
       let { options: tracker } = job.tracker;
-      let workerHome = WORKER_HOME;
+      let lead = placedLead({ cap });
+      let opened = false;
+      unlimited[row] = [];
+      /** @param {'hc' | 'herdrApp'} tool @returns {Hc} */
+      const own = (tool) => (args) => {
+        if (opened && !job.runs().length && !job.lines.some((line) => line.startsWith('Card 5 not started'))) unlimited[row].push(`${tool} ${args.join(' ')}`);
+        return job[tool](args);
+      };
       const rawGh = (args) => tracker.rawGh(args);
       const { herdrApp } = job;
       job.herdrApp = async (args) => {
         const reply = await herdrApp(args);
         if (args[1] === 'space.new') {
-          atOpen?.({ job, track: (options) => { tracker = trackerFor({ repository, ...options }).options; }, move: (path) => { workerHome = path; } });
+          opened = true;
+          atOpen?.({ job, track: (options) => { tracker = trackerFor({ repository, ...options }).options; }, relead: (change) => { lead = placedLead({ cap, ...change }); } });
         }
         return reply;
       };
-      const { code, launches, reports, events, lines } = await placedRound(world, job, round, { gh: rawGh, options: { rawGh }, lead: () => placedLead({ workerHome }),
-        atLock: () => atLock?.(job) });
-      // No document fixes the words that refuse a live sibling job.
-      const shown = atLock ? reports.map(([ref, reason]) => [ref, reason.replace(/(?<=^Card 5 not started: ).+$/, '<cause>')]) : reports;
-      assert.deepEqual({ code, cards: launchedCards(launches), opened: events.some(({ tool, args }) => tool === 'herdr-app' && args[1] === 'space.new'), journal: readJournal(world), reports: shown },
+      const { code, launches, reports, lines } = await placedRound(world, job, round, { gh: rawGh, options: { rawGh, hc: own('hc'), herdrApp: own('herdrApp') },
+        lead: () => lead, atLock: () => atLock?.(job) });
+      // No document fixes the words that refuse a live sibling job, or one that may be a sibling.
+      const shown = anyCause ? reports.map(([ref, reason]) => [ref, reason.replace(/(?<=^Card 5 not started: ).+$/, '<cause>')]) : reports;
+      assert.deepEqual({ code, cards: launchedCards(launches), opened, journal: readJournal(world),
+        leaked: `${lines.join('\n')}${readFileSync(round.file.path, 'utf8')}`.includes('sk-SECRET'), reports: shown },
         expected, lines.join('\n'));
     });
   }
+  await t.test('every Herdr call from the tab opening to the launch or refusal takes a time limit', () => {
+    assert.deepEqual(unlimited, Object.fromEntries(Object.keys(rows).map((row) => [row, []])));
+  });
 });
 
 // new behaviour: card #784, criterion 4. Oracle: herdr-home.md's lines for a full worker and an incomplete list, each count taken from the row's own
-// jobs and journals. Wire proof: the journals are files in a real state folder. Recurring cost: one Home and clone, eight starts and one round
-// over real Git, no network.
+// jobs and journals. A journal counts against another worker only where the lead file enrols that worker with the journal's own Home. Wire
+// proof: the journals are files in a real state folder. Recurring cost: one Home and clone, ten starts and one round over real Git, no network.
 test('ANTI-REGRESSION: 784 an unresolved launch takes a worker place for manual and automatic starts', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const world = placedWorld(t);
@@ -2950,6 +2976,8 @@ test('ANTI-REGRESSION: 784 an unresolved launch takes a worker place for manual 
     'control: a counted job and a launch on another worker': { cap: 2, arrange: sibling, stand: () => standLaunch(world, { worker: 'spare' }), said: LAUNCHED },
     "a launch on another worker under another repository's file name": { stand: () => standLaunch(world, { repositoryId: 'R_sibling', worker: 'spare', labels: { 'fabraik.repository': 'R_other' } }), said: ONE },
     'a launch on another worker whose card label is a list': { stand: () => standLaunch(world, { repositoryId: 'R_sibling', worker: 'spare', labels: { 'fabraik.card': ['21'] } }), said: ONE },
+    'a launch on a worker that is not enrolled': { stand: () => standLaunch(world, { worker: 'gone', workerHome: '/home/gone/home' }), said: ONE },
+    'a launch on another worker with another Home path than the enrolled one': { stand: () => standLaunch(world, { worker: 'spare', workerHome: '/home/moved/home' }), said: ONE },
   };
   for (const [row, { cap = 1, stand, arrange, said, automatic, atLock, ownList }] of Object.entries(rows)) {
     await t.test(row, async () => {
@@ -3008,9 +3036,9 @@ test("ANTI-REGRESSION: 784 an uncertain worker launch holds the project's other 
 });
 
 // new behaviour: card #784, criterion 3. Oracle: the criterion's hold of the placed project alone with its cause on record, herdr-home.md's refusal
-// lines and the hold line of card #609. Wire proof: the rows that read the saved reconciliation record, and the two over a real checkout and
-// followMain. The others run in process and read the printed report lines. Recurring cost: one Home and clone, and eight rounds over real Git,
-// no network.
+// lines, the hold line of card #609, and the exit 6 and reset line of a GitHub quota stop. Wire proof: the rows that read the saved
+// reconciliation record, and the three over a real checkout and followMain. The others run in process and read the printed report lines.
+// Recurring cost: one Home and clone, and nine rounds over real Git, no network.
 test('ANTI-REGRESSION: 784 an unready worker holds only the projects placed on it and records why', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const world = placedWorld(t);
@@ -3069,19 +3097,33 @@ test('ANTI-REGRESSION: 784 an unready worker holds only the projects placed on i
   const localOid = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
   advanceMain(enrolled, 'M2');
   pinGit(enrolled, 'reset', '--hard', localOid);
-  /** @type {Record<string, { arrange: (job: HomeJob) => void, said: string, reports: string[][] }>} */
+  /** @type {Record<string, { arrange: (job: HomeJob) => void, spent?: true, status?: number, said: string, reports: string[][] }>} */
   const stale = {
     'the worker is offline while main is behind: main stays, and each Ready card records why': { arrange: offline, said: `Root update held: ${DISCONNECTED}.`, reports: held(DISCONNECTED) },
     "control: the project's own retained worker job holds a main that is behind, with no report": { arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled'),
       said: 'Root update held: a job of project enrolled is live or retained in terminal worker/t21 on worker worker.', reports: [] },
+    "the worker is offline while main is behind, and GitHub's quota runs out on the board read after the hold: the round stops with the reset": { arrange: offline,
+      spent: true, status: 6, said: `GitHub refused a coordinator tracker read for quota; repeat it after ${new Date(RESET_SECONDS * 1000).toISOString()}.`, reports: [] },
   };
-  for (const [row, { arrange, said, reports: expected }] of Object.entries(stale)) {
+  for (const [row, { arrange, spent = false, status = 4, said, reports: expected }] of Object.entries(stale)) {
     await t.test(row, async () => {
       const job = placedJob(world);
       arrange(job);
-      const { code, launches, reports, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { options: { followMain } });
+      let refusing = false;
+      const rawGh = (args) => {
+        if (!refusing) return job.tracker.options.rawGh(args);
+        if (args[1] === 'rate_limit') return JSON.stringify({ resources: { graphql: { limit: 5000, remaining: 0, reset: RESET_SECONDS } } });
+        throw new Error('API rate limit exceeded for user ID 12345');
+      };
+      // The quota runs out only once followMain has made its own reads.
+      const follow = async (options) => {
+        const result = await followMain(options);
+        refusing = spent;
+        return result;
+      };
+      const { code, launches, reports, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { options: { followMain: follow, rawGh } });
       assert.deepEqual({ code, launches, said: lines.includes(said), main: pinGit(enrolled, 'rev-parse', 'refs/heads/main'), reports: citing(reports, DISCONNECTED) },
-        { code: 4, launches: [], said: true, main: localOid, reports: expected }, lines.join('\n'));
+        { code: status, launches: [], said: true, main: localOid, reports: expected }, lines.join('\n'));
     });
   }
 });

@@ -1661,7 +1661,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home-enrollment.test.mjs",
-      "sha256": "e4fa8a18e4fb520a0ea65e2f5104628906ff6e22948635af9da93c29a231d281"
+      "sha256": "bf2ff0932c4e60c8d9863efd869b497b01795034b48981c6cd3fa00889056c17"
     },
     {
       "path": "scripts/lib/coordinator-home-follow.test.mjs",
@@ -1669,7 +1669,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "963db8a539e6e89cb1b5865215349e4941a48d48ce6dde019dfe2ca400bb6fd1"
+      "sha256": "4bca47c30e99477c4bd151b4b0667674142f9116ebbecc5690449ed04eb4a662"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
@@ -1709,7 +1709,7 @@
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "3f3d68c4dd4ca1e44d7b036316b2dd9a39c7b75586a8e8a1c28da561c485fb26"
+      "sha256": "311b9f4e3486cf1add7fb52942467f492d19dd038ef6cea3d5ecd2e29940084c"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",

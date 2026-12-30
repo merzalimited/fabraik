@@ -4,10 +4,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { deflateSync } from 'node:zlib';
@@ -19,7 +20,7 @@ import { writeProgramPreload } from './fake-gh.mjs';
 import { readSettingsHeader } from './runtimes.mjs';
 import { secureHomeGit } from './worker-home.mjs';
 import { prepareWorkerJob } from './worker-preparation.mjs';
-import { OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
+import { CAP_LOCK_URL, OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
   NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
   changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, WAKE_PARENT, wakeCoordinatorTab, writable, forwardWatcherRecord, reconciliationFile, wakeHash } from './coordinator-fixtures.mjs';
@@ -2130,10 +2131,31 @@ test('577 coordinator home: the start command prepares and launches a placed job
   });
 });
 
+// A child process that holds the cap lock in the folder `state` until 6 seconds after the call log `log`, past its first `from` bytes, shows a
+// worker's preparation. `stop` ends it at any time.
+async function lockUntilPrepared(state, log, from) {
+  const code = `import { readFileSync } from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
+    import { capLock } from ${JSON.stringify(CAP_LOCK_URL)};
+    const prepared = () => readFileSync(${JSON.stringify(log)}).subarray(${from}).toString('utf8').split('\\n').slice(0, -1).map((line) => JSON.parse(line))
+      .some(({ tool, args }) => tool === 'hc' && args[0] === 'exec' && args.includes('node'));
+    await capLock(${JSON.stringify(state)}, async () => {
+      console.log('held');
+      while (!prepared()) await delay(50);
+      await delay(6000);
+    });`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const closed = once(child, 'close');
+  const first = await Promise.race([once(child.stdout, 'data').then(([chunk]) => String(chunk).trim()), closed.then(() => 'ended before holding the lock')]);
+  assert.equal(first, 'held');
+  return { stop: async () => { child.kill('SIGKILL'); await closed; } };
+}
+
 // new behaviour, wire proof: card #784, criterion 1. Oracle: the criterion's one first job, and #676's refusal code. The real command and its
-// verifier process run one round of the project from the Home, against the fakes of the start above. Recurring cost: one Home, and two rounds.
+// verifier process run one round of the project from the Home, against the fakes of the start above. In the accepted round another process
+// holds the real cap lock, as another project's start does. Recurring cost: one Home, two rounds, and the 6 seconds that lock stays held.
 test('ANTI-REGRESSION: 784 the reconcile command prepares and launches a placed card from the Home', { skip: NO_EXTENSIONLESS_FAKES }, async (t) => {
-  const { workerCopy, reconcile, stateHome } = workerFixture(t, { placed: true });
+  const { root, workerCopy, reconcile, stateHome } = workerFixture(t, { placed: true });
   const outcome = ({ status, said, made }, line) => {
     const hcCalls = made.filter(({ tool }) => tool === 'hc').map(({ args }) => args);
     return { status, said: said.includes(line),
@@ -2152,10 +2174,17 @@ test('ANTI-REGRESSION: 784 the reconcile command prepares and launches a placed 
       { status: 4, said: true, preparations: [['enrolled', '5']], launches: [], journals: [] }, round.said);
   });
 
-  await t.test('accepted: one preparation and one launch on the worker', () => {
-    const round = reconcile(workerCopy());
-    assert.deepEqual(outcome(round, "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91"),
-      { status: 0, said: true, preparations: [['enrolled', '5']], launches: [['run', '--on', 'worker']], journals: [] }, round.said);
+  await t.test('accepted: one preparation and one launch on the worker, after another start frees the lock it held for 6 seconds', async () => {
+    const world = workerCopy();
+    const log = join(dirname(root), 'calls.jsonl');
+    const holder = await lockUntilPrepared(join(stateHome, 'fabraik-lead'), log, statSync(log).size);
+    try {
+      const round = reconcile(world);
+      assert.deepEqual(outcome(round, "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91"),
+        { status: 0, said: true, preparations: [['enrolled', '5']], launches: [['run', '--on', 'worker']], journals: [] }, round.said);
+    } finally {
+      await holder.stop();
+    }
   });
 });
 
