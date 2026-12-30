@@ -5627,7 +5627,9 @@ async function loadAgentsModule(source, host) {
     delete globalThis.fabraikAgentsFixtureHost;
   }
 }
-async function installedAgentsSource(t) {
+let agentsInstall;
+// One install serves every caller: the source is a string and no test writes to the bindings.
+const installedAgentsSource = (t) => agentsInstall ??= (async () => {
   const m = herdrMachine(t);
   herdrShipped(m.home);
   const result = await herdrInstall(m, TAG, [m.a]);
@@ -5635,6 +5637,18 @@ async function installedAgentsSource(t) {
   const bindings = agentsBindings(JSON.parse(readFileSync(join(m.home, 'layouts', 'fabraik.json'), 'utf8')));
   assert.equal(bindings.length, 1);
   return { bindings, source: readFileSync(join(m.home, 'mods', bindings[0].content.mod, 'main.js'), 'utf8') };
+})();
+async function agentsPanel(source, { agents, terminals }) {
+  const mod = await loadAgentsModule(source, {
+    agents, terminals, focused: () => ({ agent: 't20', pane: 'p20' }),
+    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
+    props: () => ({}),
+    layout: () => ({ id: 'root', children: [{ id: 'sidebar', size: { px: 268 } }] }),
+  });
+  const panel = new mod.default();
+  const cx = { spawn() {}, focus_handle: () => ({ focus() {}, is_focused: () => false, release() {} }) };
+  panel.init({}, cx);
+  return () => panel.render(cx);
 }
 
 test('ANTI-REGRESSION: the Agents pull request action opens only its exact GitHub URL', async (t) => {
@@ -5767,23 +5781,68 @@ test('the Agents list draws agents started under an agent and leaves out their b
   const terminals = [
     coordinator, row('t21', 't20', 'live', false), jobAgent, row('t23', 't22', 'live', false), row('t24', 't20', 'exited', true, 'idle'),
   ];
-  const mod = await loadAgentsModule(source, {
+  const render = await agentsPanel(source, {
     agents: () => [coordinator, jobAgent], terminals: () => terminals,
-    panes: () => [], spaces: () => [], focused: () => ({ agent: 't20', pane: 'p20' }),
-    nextCommand: () => new Promise(() => {}), notify() {}, run() {},
-    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
-    props: () => ({}), shared: () => undefined, setShared() {}, setAgentOrder() {}, window: () => ({}),
-    openOverlay() {}, closeOverlay() {},
-    layout: () => ({ id: 'root', children: [{ id: 'sidebar', size: { px: 268 } }] }),
   });
-  const panel = new mod.default();
-  const cx = {
-    open_url() {}, stop_propagation() {}, notify() {}, bind_keys() {}, spawn() {},
-    focus_handle: () => ({ focus() {}, is_focused: () => false, release() {} }),
-  };
-  panel.init({}, cx);
-  const ids = agentsFixtureElements(panel.render(cx)).map((node) => node.elementId).filter((id) => /^(?:ag|sub)-t\d+$/.test(id));
+  const ids = agentsFixtureElements(render()).map((node) => node.elementId).filter((id) => /^(?:ag|sub)-t\d+$/.test(id));
   assert.deepEqual(ids, ['ag-t20', 'sub-t22']);
+});
+
+// new behaviour; oracle: card #560 and durations worked out by hand from fixed UTC times.
+test('ANTI-REGRESSION: a nested job row shows how long its job has run and never a made-up time', async (t) => {
+  const { source } = await installedAgentsSource(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-09T12:00:00Z') });
+  const program = { agent: true, key: 'claude', name: 'Claude', icon: null, tint: false, shell: false };
+  const coordinator = { address: 't20', pane: 'p20', parent: null, state: 'live', name: 't20', status: 'idle', program };
+  const job = { address: 't22', pane: 'p22', parent: 't20', state: 'live', name: 'Job 22', status: 'working', program };
+  let terminal = job;
+  const render = await agentsPanel(source, {
+    agents: () => [coordinator, terminal], terminals: () => [coordinator, terminal],
+  });
+  const wordsFor = (labels) => {
+    terminal = labels ? { ...job, labels } : job;
+    const row = agentsFixtureElements(render()).find((node) => node.elementId === 'sub-t22');
+    assert.ok(row, 'sub-t22 renders');
+    return agentsFixtureWords(row);
+  };
+  const started = (start) => ({ 'fabraik.role': 'job', 'fabraik.runstart': start });
+
+  for (const [start, duration] of [
+    ['2026-12-09T12:00:00Z', 'under 1m'],
+    ['2026-12-09T11:59:01Z', 'under 1m'],
+    ['2026-12-09T11:59:00Z', '1m'],
+    ['2026-12-09T11:18:00Z', '42m'],
+    ['2026-12-09T11:00:01Z', '59m'],
+    ['2026-12-09T11:00:00Z', '1h 0m'],
+    ['2026-12-09T08:48:00Z', '3h 12m'],
+    ['2026-12-06T07:55:00Z', '76h 5m'],
+  ]) {
+    assert.deepEqual(wordsFor(started(start)), ['Job 22', duration, 'working'], 'a job started at ' + start);
+  }
+
+  for (const [name, labels] of /** @type {[string, Record<string, unknown> | undefined][]} */ ([
+    ['no labels', undefined],
+    ['job without a start', { 'fabraik.role': 'job' }],
+    ['empty start', started('')],
+    ['start in words', started('yesterday')],
+    ['numeric start', started(1)],
+    ['start one second in the future', started('2026-12-09T12:00:01Z')],
+    ['impossible month and hour', started('2026-13-40T25:00:00Z')],
+    ['impossible day', started('2026-02-30T00:00:00Z')],
+    ['offset instead of Z', started('2026-12-09T11:18:00+00:00')],
+    ['coordinator with a valid start', { 'fabraik.role': 'coordinator', 'fabraik.runstart': '2026-12-09T11:18:00Z' }],
+    ['valid start without a role', { 'fabraik.runstart': '2026-12-09T11:18:00Z' }],
+  ])) {
+    assert.deepEqual(wordsFor(labels), ['Job 22', 'working'], name);
+  }
+
+  const running = started('2026-12-09T08:48:00Z');
+  const delivered = (delivery) => wordsFor({ ...running, 'fabraik.delivery': JSON.stringify(delivery) });
+  assert.deepEqual(delivered({ phase: 'open', repo: 'example/one', pr: 17 }),
+    ['Job 22', '3h 12m', 'Open', 'working'], 'an open delivery follows the time');
+  const reason = 'The delivery watch was stopped';
+  assert.deepEqual(delivered({ phase: 'stopped', reason }),
+    ['Job 22', '3h 12m', 'working', reason], 'a stopped delivery keeps its reason below the row');
 });
 
 test('a verified Codex question marks only its live Agents row and clears', async (t) => {
@@ -6262,7 +6321,8 @@ test('Herdr 0.1.20 derives and renders the Fabraik sheet', async (t) => {
     labels: { 'fabraik.role': 'job', 'fabraik.delivery': '{"phase":"open","repo":"example/one","pr":17}' } };
   const helper = { ...agent('t18'), parent: 't17', pinned: true };
   const command = { ...agent('t19'), parent: 't17', program: { agent: false, key: 'sh', name: 'sh' } };
-  const nested = { ...agent('t20'), parent: 't17', pid: 2404, created_ms: now - 1000, report: { app: 'codex', state: 'working' } };
+  const nested = { ...agent('t20'), parent: 't17', pid: 2404, created_ms: now - 1000, report: { app: 'codex', state: 'working' },
+    labels: { 'fabraik.role': 'job', 'fabraik.runstart': new Date(now - 192 * 60_000).toISOString().replace('.000Z', 'Z') } };
   let terminal = nested;
   const ask = { category: 'menu', terminal: nested.address, role: 'job', kind: 'question',
     toolName: 'request_user_input', terminalPid: nested.pid, terminalCreatedMs: nested.created_ms,
@@ -6384,6 +6444,18 @@ test('Herdr 0.1.20 derives and renders the Fabraik sheet', async (t) => {
     (node) => node.accessibility === 'Needs you' || agentsFixtureWords(node).includes('Needs you'),
   );
   assert.equal(questionMarker(expanded, 'helper-t17-t20'), true, 'the verified question marks its nested row');
+  const runningIn = (view) => agentsFixtureElements(byId(view, 'helper-t17-t20'))
+    .filter((node) => node.accessibility?.startsWith('Running for'));
+  const running = runningIn(expanded).filter((node) => node.accessibility === 'Running for 3h 12m');
+  assert.equal(running.length, 1, "the nested job row has one element named 'Running for 3h 12m'");
+  assert.deepEqual(agentsFixtureWords(running[0]), ['3h 12m']);
+  terminal = { ...nested, labels: { ...nested.labels, 'fabraik.runstart': 'yesterday' } };
+  const unreadable = agents.render(cx);
+  assert.deepEqual(runningIn(unreadable), [], 'an unreadable start names no running time');
+  const nestedWords = agentsFixtureWords(byId(expanded, 'helper-t17-t20'));
+  assert.ok(nestedWords.includes('t20') && nestedWords.includes('3h 12m'), 'the row draws its name and time');
+  assert.deepEqual(agentsFixtureWords(byId(unreadable, 'helper-t17-t20')), nestedWords.filter((word) => word !== '3h 12m'), 'an unreadable start draws no words in place of the time');
+  terminal = nested;
   sidebar.size.px = 44;
   assert.equal(questionMarker(agents.render(cx), 'agent-t20'), true, 'the question marks the same agent on the rail');
   terminal = { ...nested, pid: 2410, created_ms: now - 10 };

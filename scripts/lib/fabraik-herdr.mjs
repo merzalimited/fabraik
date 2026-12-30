@@ -1,9 +1,9 @@
 // Installs the Herdr queue panel from one verified release into the Herdr home and records it, beside an Inbox tab bar,
-// a spaces list drawing each repository's logo, and an Agents list showing each job's delivery state. It derives
-// these mods and a layout from the machine's own Herdr files, then switches to that layout. A panel or derived
-// path already in place is replaced, whole, only when the record proves this command installed it; anything else is
-// refused, and nothing is written before the release is verified and the derivation succeeds. An owned panel's
-// repository list can also be rewritten alone.
+// a spaces list drawing each repository's logo, and an Agents list showing each job's delivery state and how long a
+// nested job has run. It derives these mods and a layout from the machine's own Herdr files, then switches to that
+// layout. A panel or derived path already in place is replaced, whole, only when the record proves this command
+// installed it; anything else is refused, and nothing is written before the release is verified and the derivation
+// succeeds. An owned panel's repository list can also be rewritten alone.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -325,6 +325,20 @@ function unavailableDelivery(t, collapsed) {
     .accessibility_label(DELIVERY_UNAVAILABLE.label).tooltip(DELIVERY_UNAVAILABLE.label)
     .child(collapsed ? "Unavailable" : DELIVERY_UNAVAILABLE.label);
 }
+
+// Repeats the Queue's jobRun start check and runDuration wording: the two mods cannot import each other.
+function jobElapsed(t, terminal, shown) {
+  if (terminal.labels?.["fabraik.role"] !== "job") return null;
+  const runStart = terminal.labels["fabraik.runstart"];
+  if (typeof runStart !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(runStart)) return null;
+  const start = Date.parse(runStart);
+  // Date.parse carries a day its month lacks into the next month, so the time must print back as the label.
+  if (!(start <= Date.now()) || new Date(start).toISOString() !== runStart.replace("Z", ".000Z")) return null;
+  const minutes = Math.floor((Date.now() - start) / 60000);
+  const duration = minutes < 1 ? "under 1m" : minutes < 60 ? minutes + "m" : Math.floor(minutes / 60) + "h " + (minutes % 60) + "m";
+  return div().flex_none().whitespace_nowrap().mx(6).text_size(11).text_color(shown ? t.foreground : t.muted)
+    .accessibility_label("Running for " + duration).child(duration);
+}
 `;
 
 const QUESTIONS_VIEW = String.raw`
@@ -565,7 +579,8 @@ export function deriveAgents(text) {
   const render = text.slice(expanded);
   for (const anchor of [AGENTS_IMPORT, AGENTS_VIEW, AGENTS_INIT, AGENTS_SORT, `    ${AGENTS_ROW}`]) anchorAt(text, anchor, 'Agents view');
   parsedWhole(text, 'Agents view');
-  const subRowStatus = `.when(Boolean(control) && !delivery?.reason, (el) => el.child(control))
+  const subRowStatus = `.when(Boolean(elapsed), (el) => el.child(elapsed))
+      .when(Boolean(control) && !delivery?.reason, (el) => el.child(control))
       .when(delivery?.phase === "unavailable", (el) => el.child(unavailableDelivery(t, false)))
       ${AGENTS_SUB_ROW_STATUS.replace('this.status(t,', 'rowStatus(k.address,')}
     return (delivery?.reason ? v_flex().flex_none().rounded(8)
@@ -573,7 +588,7 @@ export function deriveAgents(text) {
       .child(agentRow).child(div().w_full().min_w(0).pl(39).pr(8).child(control)) : agentRow).id(\`sub-\${k.address}\`);`;
   const subRowWithDelivery = subRow
     .replace(AGENTS_SUB_ROW, '  subRow(t, s, shown, compact, rowStatus, { delivery, control }) {')
-    .replace(AGENTS_SUB_ROW_START, '    const agentRow = h_flex()')
+    .replace(AGENTS_SUB_ROW_START, '    const elapsed = jobElapsed(t, k, on);\n    const agentRow = h_flex()')
     .replace(AGENTS_SUB_ROW_STATUS, () => subRowStatus);
   const subRowsWithDelivery = `      return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority, rowStatus,
         pinnedAddresses.has(s.t.address) ? {} : registerDelivery(s.t)))];`;
@@ -661,13 +676,14 @@ ${DELIVERY_KEYS.trimEnd()};
     [row, row.replace('forced)', 'forced, rowStatus, { delivery, control })')],
     [subRow, subRow.replace('byPriority)', 'byPriority, rowStatus, { delivery, control })')],
     [rowStart, 'const agentRow = h_flex().h(30)'],
-    [subStart, 'const agentRow = h_flex().h(26)'],
+    [subStart, 'const elapsed = jobElapsed(t, k, k.address === shown);\n    const agentRow = h_flex().h(26)'],
     [rowMark, `${controls}
       .child(rowStatus(a.address, a.status, byPriority && !a.pinned));
     return (delivery?.reason ? v_flex().flex_none().rounded(8)
       .when(a.focused, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .child(agentRow).child(div().w_full().min_w(0).px(8).child(control)) : agentRow).id(\`agent-\${a.address}\`);`],
-    [subMark, `${controls}
+    [subMark, `.when(Boolean(elapsed), el => el.child(elapsed))
+      ${controls}
       .child(rowStatus(k.address, status, byPriority));
     return (delivery?.reason ? v_flex().flex_none().rounded(8)
       .when(k.address === shown, el => el.bg(t.selected)).hover(s => s.bg(t.hover))

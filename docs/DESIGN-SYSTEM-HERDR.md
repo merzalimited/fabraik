@@ -11,14 +11,20 @@ delivery control sits before its stock status. The compact rail stacks the contr
 state word below its glyph. A verified pending Codex question uses Herdr's compact `!` status with the blocked
   theme role and accessible name `Needs you` in the rail, expanded row and nested row status slots.
 
+A nested job row gives the job's elapsed time after its name and before the delivery control, in the Queue's own words,
+such as "3h 12m", with the accessible name `Running for 3h 12m`. It never shrinks; the name truncates instead. A
+job with no readable start shows no time. Top-level rows and the rail carry none.
+
 | Herdr role or dimension | Where it goes |
 |---|---|
 | `ansi2`, green | Supplementary `git-compare.svg` glyph for Open |
 | `ansi5`, purple | Supplementary `git-compare.svg` glyph for confirmed Merged |
 | `foreground` | State words, waiting and stopped reasons, and keyboard focus outline |
+| `muted`, or `foreground` on the shown row | The elapsed time, matching the row's name |
 | `selected` and `hover` | The stock row's own surfaces |
 | 24 by 24 minimum, 14 px glyph | Native delivery control and its glyph |
 | 10 px in the rail, 11 px in the expanded list | Delivery words in Herdr's interface font |
+| 11 px, 6 px left and right margins | The elapsed time on a nested job row |
 | 4 px control radius, 1 px outline | The outline is transparent at rest and takes `foreground` on keyboard focus |
 | 4 px gap and horizontal padding | Expanded pull request control |
 | 2 px horizontal and vertical padding | Compact row with delivery state |
