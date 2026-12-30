@@ -1690,6 +1690,21 @@ test('ANTI-REGRESSION: 674 Claude checkout HEAD failures inform only the root jo
   assert.deepEqual([root.stderr, child.stderr], ['', '']);
   assert.deepEqual(namedWitnesses(), [basename(witness)]);
   assert.equal(assertPrivateWitness(witness, sentinel, 'the conflicting witness stays').ino, before.ino);
+
+  // During a rebase Git still registers the managed worktree, but without its job branch.
+  const home = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture' });
+  home.git('-C', home.worktree, 'switch', '-q', '--detach', 'HEAD');
+  const sibling = join(dirname(home.worktree), 'job-8');
+  home.git('-C', home.integration, 'worktree', 'add', '-q', '--detach', sibling, 'HEAD');
+  assert.equal(home.hook({ toolInput: { command: `git -C ${sibling} rev-parse HEAD` } }).stderr, '');
+  assert.equal(home.hook({ payload: { agent_id: 'child' } }).stderr, '');
+
+  const standalone = witnessHookFixture(t, 'claude', { automatedStartup: true, deferStartup: true });
+  standalone.git('worktree', 'add', '-q', '--detach', standalone.worktree, 'HEAD');
+  for (const fixture of [home, standalone]) {
+    fixture.hook({ failureCause: 'the registered job checkout could not be verified' });
+    assert.deepEqual(fixture.namedWitnesses(), []);
+  }
 });
 
 // new behaviour. Oracle: literal native values, the fixture's own Git paths and directory stats, and exact private bytes.
