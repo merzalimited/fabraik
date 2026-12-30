@@ -51,7 +51,10 @@ full revised plan, including effects across slices. Report findings before Build
    staged validation under "5. Build". A list of inputs the code handles the same way is one behaviour, so requiring
    separate mutations for those inputs is a finding.
 4. **Security-privacy**: does the plan omit or misdeclare its `Threat boundary`, as the **Threat boundary** rule in
-   `.agents/skills/resume/references/plan-review.md` says; widen a surface in the `security review` row of the
+   `.agents/skills/resume/references/plan-review.md` says; break the **Provable boundaries** rule there, by a hard
+   guarantee or uncertain distinction with no trustworthy input, accept and refuse pair, ambiguity fallback or disproof
+   test, or by a free-text heuristic as the sole control for a mandatory security guarantee; widen a surface in the
+   `security review` row of the
    Surfaces table in `AGENTS.md`; read persisted or external data an adversary in that boundary can write
    without hostile-input handling in the same slice; or need a `security-reviewer` pass it never names?
 

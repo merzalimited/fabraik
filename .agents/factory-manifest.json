@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "53b67a989a66f438244f61f6f32a6aebb9c31f15874ad0028acc3d25a42a7a63"
+      "sha256": "fdfb4b8ebf6c61cb316e4961ae937f1957e6ff26026c39a92509de4d88d5e31d"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -355,7 +355,7 @@
     },
     {
       "path": ".agents/skills/resume/references/plan-review.md",
-      "sha256": "b8cb347a1299313ecf7baff9b21e3a437c91bf00e9e64c0c1b5b1a278e755c21"
+      "sha256": "5eedcde819dd5c0eabbc9028fffb28e96935ebb43370ba671afbaf34a683b539"
     },
     {
       "path": ".agents/skills/resume/references/pre-approved-deliver.md",
@@ -655,7 +655,7 @@
     },
     {
       "path": ".claude/agents/architect.md",
-      "sha256": "31435d3b3c0da33eef7b42b14ea83bd702788a3873def571fb9fe0bfcdc4876d"
+      "sha256": "a3bc5561597e85604645895d2be04a227b517ccd70d5da6cd06948d6da003967"
     },
     {
       "path": ".claude/agents/builder-lite.md",
@@ -679,7 +679,7 @@
     },
     {
       "path": ".claude/agents/plan-reviewer.md",
-      "sha256": "6274f85facec55711dc28b36de6595e63a5a89d0c293bd081d1dc92bfeaff1f5"
+      "sha256": "1f21a3cfba3bc9c9986120df9b28dd889a9cb529078b4c087379d745304659a2"
     },
     {
       "path": ".claude/agents/reviewer-supplemental.md",
@@ -927,7 +927,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "53b67a989a66f438244f61f6f32a6aebb9c31f15874ad0028acc3d25a42a7a63"
+      "sha256": "fdfb4b8ebf6c61cb316e4961ae937f1957e6ff26026c39a92509de4d88d5e31d"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -1043,7 +1043,7 @@
     },
     {
       "path": ".claude/skills/resume/references/plan-review.md",
-      "sha256": "b8cb347a1299313ecf7baff9b21e3a437c91bf00e9e64c0c1b5b1a278e755c21"
+      "sha256": "5eedcde819dd5c0eabbc9028fffb28e96935ebb43370ba671afbaf34a683b539"
     },
     {
       "path": ".claude/skills/resume/references/pre-approved-deliver.md",
@@ -1171,7 +1171,7 @@
     },
     {
       "path": ".codex/agents/architect.toml",
-      "sha256": "7d31e10a493349174ec261da6cc6f9ff664a9b972381052fae854136cd427c02"
+      "sha256": "d538c32fa1e64423ea7a397786a79633df25c3262c1011dff0ae2f147d914009"
     },
     {
       "path": ".codex/agents/builder-lite.toml",
@@ -1195,7 +1195,7 @@
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
-      "sha256": "7fab5c498eddf32865e32420d67a453ed71d6653abbcf3fd40e54a0f5a1af044"
+      "sha256": "527b47af76fcbbb10e2409fa8a908c5c14f81e2c3af516dd2de6558f930357a6"
     },
     {
       "path": ".codex/agents/reviewer-supplemental.toml",

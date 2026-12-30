@@ -70,6 +70,33 @@ repair. Record each settlement with its evidence in the pass ledger and settled 
 fixed and no required check remains open, Plan review clears even after Round 0. Proceed to Build subject to
 the owner asks and approval in "4. Plan", including re-presentation after an owner-requested change.
 
+## Provable boundaries
+
+A rule that its input cannot decide sends every review back with another true counterexample. So every plan, the
+session's own short plan included, lists under the heading `Provable boundaries` each claim that makes a hard
+guarantee, such as "always" or "never", or that relies on an uncertain distinction. A plan with none says so in one
+line. For each claim it names:
+
+- **Input**: the trustworthy source that decides it. What is judged may be untrusted; the actor guarded against must
+  not be able to change the decision by rewording it.
+- **Pair**: one concrete case it accepts beside the nearest case it refuses.
+- **Fallback**: what happens where the input is missing or leaves the case ambiguous.
+- **Disproof**: a test that fails when the claim is false, or the observation where only a reader can judge it.
+
+A claim missing any of these is narrowed to what its input can decide, or its design changes, before Build.
+
+A heuristic that judges free text by its wording, a pattern or a model alike, is never the sole control for a mandatory
+security guarantee, because one phrasing it misses breaks the guarantee. For such a guarantee it may only back up an
+independent primary control that holds on every miss, and Build starts only once the card states the heuristic's limits
+and which way it fails and the owner has approved both once, as the card states them. The owner's own pick of a card
+that already states both is that approval. The card's place in `Ready`, or a start by a coordinator or a run, is not.
+Where that approval is missing, or either detail has changed since, the session asks through the **Owner ask** of
+"4. Plan" and records the answer on the card.
+
+A hook that only catches the plainly written forms of a harm says so and claims no more. Wording a promise down never
+narrows a mandatory guarantee: a control that must hold however a command is worded still must. Nothing here loosens
+the rule below that output that may hold a credential stays withheld.
+
 ## Threat boundary and destructive automation
 
 - **Threat boundary.** Every plan, the session's own short plan included, declares under the heading
