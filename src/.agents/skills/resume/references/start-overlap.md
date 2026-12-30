@@ -16,9 +16,9 @@ Unknown inventory stops automatic starts in the affected scope.
 The launch rechecks the sole Coordinator, repository, board order, owner comments, placement, machine cap,
 drains and siblings under the start lock. It reserves the launch before starting the job and checks the
 returned terminal's identity. Count that job immediately, even before a claim appears. An uncertain launch
-still holds its reservation. For a placed project the launch goes to its worker, the worker's cap replaces the
-machine cap, and the launch journal is the reservation. An unknown or unready worker holds only the projects placed
-on it, with the cause in `job notes`. Verify its outcome before considering another start.
+still holds its reservation. Verify its outcome before considering another start. For a placed project the launch goes
+to its worker, the worker's cap replaces the machine cap, and the launch journal is the reservation. An unknown or
+unready worker holds only the projects placed on it, with the cause in `job notes`.
 
 When eligible candidates and siblings coexist, the [judgment batch](coordinator-runtime.md#judgment-batches)
 includes candidates, omissions with reasons and the available evidence below. It lists registered worktree
@@ -73,9 +73,9 @@ For a job on a worker, take `<worker>` from its address and `<worker-home>` from
 `hc get <address> --json`. Run each read there as `hc exec --on <worker> --json --timeout 60 -- <command>`, adding
 `-C <running-worktree>` right after `git` where the command names no folder, and change nothing. Use a reply only
 where `hc` itself exits 0 and prints valid JSON, `code` is 0, `signal` is null, `timed_out` and `truncated` are false,
-and `stdout`, decoded from base64 and then from UTF-8, encodes back to exactly the same text. Any other reply leaves
-scope uncertain. So does a path that Git prints inside double quotes, in a list from step 1 or 2 or on a line that
-step 3 displays.
+`stderr`, decoded from base64, is empty, and `stdout`, decoded from base64 and then from UTF-8, encodes back to exactly
+the same text. Any other reply leaves scope uncertain. So does a path that Git prints inside double quotes, in a list
+from step 1 or 2 or on a line that step 3 displays.
 
 First read `git -C <worker-home>/projects/<project> worktree list --porcelain` there. `<running-worktree>` is
 `<worker-home>/worktrees/<project>/job-<N>` only where one entry has that path, the line `branch refs/heads/job/<N>`
@@ -84,6 +84,13 @@ and no `prunable` line. Then make step 1's first read
 It must print four lines in this order: `<running-worktree>`, `<worker-home>/projects/<project>/.git`, the `HEAD` of
 that entry, which is `<running-head>`, and `refs/heads/job/<N>`. Anything else leaves scope uncertain. Only a job
 started this round, with no entry for that path or branch in a fresh read, has no worktree changes yet.
+
+No read there may run a filter or file monitor configured on the worker. Give every Git read there
+`-c core.fsmonitor=false` right after `git`. Before step 2, read
+`git -c core.fsmonitor=false -C <running-worktree> config --name-only --get-regexp '^filter\..*\.(clean|process)$'`
+there. The quotes are for your own shell, and the worker gets the pattern as one word. For this read alone, `code` 1 with
+empty `stdout` means there are none. In step 2, add `-c <name>=` beside `-c core.fsmonitor=false` for each printed name,
+quoted as one word. A printed name that holds `=` leaves scope uncertain.
 
 Do not read its plans there, and ignore any plan for its card on this machine. Judge its intended edits from its card,
 its open pull request and its actual changes. Where those leave open which files it will edit, scope is uncertain.

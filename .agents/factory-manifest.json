@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "39bf3bb5c76091f3450778a72ebcf1219b55debb441199b707e6d880787b78fd"
+      "sha256": "2a95f663ec3f52a2a9264ae1c445ecfd25f8a5ba364bad45c8b2499e04abdb74"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -407,7 +407,7 @@
     },
     {
       "path": ".agents/skills/resume/references/start-overlap.md",
-      "sha256": "e1bd3f67a11d714c08b304850029c80fe057ff884097c20ad52978e075c5bd5d"
+      "sha256": "47a2cd0959b4731f0fb235b7af6dc1afe1b97748f80d1f5c4d413c4868251989"
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "39bf3bb5c76091f3450778a72ebcf1219b55debb441199b707e6d880787b78fd"
+      "sha256": "2a95f663ec3f52a2a9264ae1c445ecfd25f8a5ba364bad45c8b2499e04abdb74"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1095,7 +1095,7 @@
     },
     {
       "path": ".claude/skills/resume/references/start-overlap.md",
-      "sha256": "e1bd3f67a11d714c08b304850029c80fe057ff884097c20ad52978e075c5bd5d"
+      "sha256": "47a2cd0959b4731f0fb235b7af6dc1afe1b97748f80d1f5c4d413c4868251989"
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",
@@ -1440,7 +1440,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "3954b0b692924f8359de9f004cb226988f319b014c2bc07bf440f96a8a01893f",
+      "sha256": "1f89038d4941ddad70fe56aa7c6f95d4869117f95a188c7b7319bb4f9be64f46",
       "executable": true
     },
     {
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "b542075deb0fccaaa2b2461e4273190ca0b44efa713d72b15a1fb8a89e955a0b"
+      "sha256": "018085daf8d5513bd6a6483ade98df47e432ba421047e0272809f3b755fe910d"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1813,7 +1813,7 @@
     },
     {
       "path": "scripts/lib/cap-lock.mjs",
-      "sha256": "75c3ca8062b7d63cd224c906605f63ec009fb87c613f5b3197a62e0d9517e746"
+      "sha256": "c2a9126695fc4094186dcb8168f0818225dece7d09d6c03211ac2095516a85d7"
     },
     {
       "path": "scripts/lib/lane-classify.test.mjs",

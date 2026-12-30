@@ -68,8 +68,9 @@ item 4a says.
   each card that passes, up to the worker's cap. Every running job on a worker takes one of its places, whichever
   project it belongs to. A launch whose outcome is unknown takes one too, shown as `<N> (launch unresolved)`. If its job
   did appear, the two take two places until a `start` of that card settles the launch, which works even at a full cap. A
-  journal that cannot be read, or whose labels do not match its file name, takes a place on every worker. The line after
-  `Card <N> not started: ` says why, and the coordinator reports it:
+  journal that cannot be read, whose labels do not match its file name, or whose worker `lead.json` does not list with the
+  journal's own Home, takes a place on every worker. The line after `Card <N> not started: ` says why, and the
+  coordinator reports it:
   - `worker <w> is unknown: <cause>; starts for projects placed on it wait.`
   - `<k> of <L> running places on worker <w> are taken (cards ...).`
   - `worker <w> has no home in lead.json; set workers.<w>.home.`
@@ -86,11 +87,12 @@ item 4a says.
   skip starts on that worker. Continue in unaffected projects and on other machines.
 
   **An unknown launch.** A line that names a journal means an earlier launch may have left a job running. The journal
-  holds the card on every machine, whatever its placement. It also stops automatic starts of that project. No
-  automatic round settles it. Run `start` once more when the worker is connected and the project is placed on it: it
-  reports the job where it can prove it. If its line calls an earlier launch unresolved, tell the owner that whole line.
-  The journal stays until the owner has emptied that worker of every terminal. Start no jobs while the owner does that.
-  Never delete it yourself.
+  holds the card on every machine, whatever its placement. It also stops automatic starts of that project until its card
+  is closed or back in `Backlog`, and it takes one of the worker's places for as long as it stands. No automatic round
+  settles it. Run `start` once more when the worker is connected and the project is placed on it: it reports the job
+  where it can prove it. If its line calls an earlier launch unresolved, tell the owner that whole line. The journal
+  stays until the owner has emptied that worker of every terminal. Start no jobs while the owner does that. Never delete
+  it yourself.
 
   **A worker's job** that is dead, stopped or unclear waits for the owner. Report its address and what it shows. Never
   kill, remove, relabel, restart or continue it. Its card is the owner's to free, as

@@ -133,6 +133,8 @@ const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
+// One start can hold the cap lock through a slow worker's replies, and another project's start waits for it rather than being refused.
+const START_LOCK_WAIT_MS = 90_000;
 // The subcommands a home runs for an enrolled project, which take `--project <name>` straight after the subcommand.
 const PROJECT_COMMANDS = ['start', 'cards', 'unfinished', 'forward', 'forward-watch', 'follow-main', 'sweep', 'reconcile'];
 const CODEX_HOOK_CONFIG = '.codex/hooks.json';
@@ -619,7 +621,7 @@ async function main(args) {
     };
     const shared = { root, coordinatorRoot, repository: project?.repository, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, fleet: () => readLead(leadFilePath(), listedNames), workerReads,
-      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
+      capLock: (work) => lockMachineCap(work, process.env, START_LOCK_WAIT_MS), git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
     const worker = { herdrApp: (ms) => herdrCommand('herdr-app', ms), exec: (words) => runCommand('hc', words), pause: delay, gh: githubGh,
       prepare: (report, card) => {
         // As for the prepare-worker command, whose Git reads these are. They name the Home's folder, which this process may have left.

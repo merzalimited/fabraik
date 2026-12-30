@@ -5264,7 +5264,7 @@ function refusedLaunch({ code, stderr }) {
   }
 }
 
-// `run`, limited to `ms`, with nothing a failed call wrote: a placed start prints no text Herdr or a worker supplied.
+// `run`, limited to `ms`, with nothing a failed call wrote: a placed start or a placed project's round prints no text Herdr or a worker supplied.
 /** @param {string} tool @param {(ms: number) => HerdrCommand} run @param {number} ms @returns {HerdrCommand} */
 const quietHerdr = (tool, run, ms) => async (args) => {
   let reply;
@@ -5359,9 +5359,10 @@ async function confirmLaunch(journal, { workerReads: { hc, clock }, pause, refus
 // have changed since, that the combined job list holds no record of the card and that the worker's own list names no job but those
 // just read, then opens the job's tab, writes the launch journal and runs `hc run --on` once. The cap counts the worker's running jobs
 // and each standing launch journal of any project that names this worker or cannot be believed, since its job may be running. An
-// `automatic` start also refuses beside a live job of the project and, last before the journal, rechecks its round. Only a proven
-// live job, or a refusal by Herdr that left no record in either list, clears the journal; the command's own reply never proves a
-// start. A journal that cannot be deleted is named in a line after the outcome. Every Herdr call is limited.
+// `automatic` start also refuses beside a live job that is or may be the project's and, last before the journal, rechecks its
+// round, the placement and the cap. Only a proven live job, or a refusal by Herdr that left no record in either list, clears the
+// journal; the command's own reply never proves a start. A journal that cannot be deleted is named in a line after the outcome.
+// Every Herdr call is limited.
 async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder, journalPath, lockedLead, automatic, settings, root, coordinatorRoot, repository, card, login, runtimeOverride, jobChoice,
   parent, newSessionId, now, workerReads, worker, flushFolder, capLock, git, homeGit, print, deliveryState, platform, proveCodexProcess, readBoard, cardKinds }) {
   const refuse = (cause) => {
@@ -5434,7 +5435,8 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
   if (!sameGitHubName(workerLogin, login)) return notReady('it is signed in to another GitHub account than --login names');
 
   return await capLock(async () => {
-    const limit = lockedLead().workers.get(machine);
+    const lead = lockedLead();
+    const limit = lead.workers.get(machine);
     if (journalStands({ path: journalPath, card, print })) return 1;
     if (selectWorkflowVersion({ cwd: coordinatorRoot }) !== commit) return refuse('the home moved to another version while the start waited; start the card again.');
     const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
@@ -5444,9 +5446,11 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
       for (const { path, card: launched } of standingLaunches(stateFolder)) {
         const journal = readLaunchJournal(path);
         if (!journal) continue;
-        // Its worker counts only where its labels give its own file name, compared as they are: a label of another type proves nothing.
+        // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
+        // nothing, and the lead file enrols that worker with the journal's own Home.
         const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
-          && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path;
+          && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
+          && lead.homes.get(journal.worker) === journal.workerHome;
         if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
       }
       if (taken.length >= limit) return refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
@@ -5463,6 +5467,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     if (!ownRecords || ownRecords.some(({ address }) => !jobs.some((job) => job.address === `${machine}/${address}`))
       || jobs.some(({ name, repository: of }) => name === String(card) && of === repositoryId)) return refuse(incomplete);
     if (automatic && jobs.some(({ live, repository: of }) => live && of === repositoryId)) return refuse(`project ${entry.name} already has a live job on worker ${machine}.`);
+    if (automatic && jobs.some(({ live, repository: of }) => live && of === undefined)) return refuse(`a live job on worker ${machine} names no repository, so it may be a job of project ${entry.name}.`);
 
     const folder = `${workerHome}/projects/${entry.name}`;
     let spaces;
@@ -5513,9 +5518,9 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     const argv = placedJobArgv(workerHome, entry.name, labels, login);
     const journal = { version: 1, project: entry.name, worker: machine, workerHome, name, labels, argv, startedAt: runStart };
     if (automatic) {
-      await automatic.recheck();
-      // Last, because the recheck compares the worker but not its Home path.
-      lockedLead();
+      await automatic.recheck({ hc, herdrApp });
+      // Last, because the recheck compares the worker but not its Home path or its cap.
+      if (lockedLead().workers.get(machine) !== limit) return refuse(`the cap of worker ${machine} changed while the start waited; start the card again.`);
     }
     try {
       writeLaunchJournal(journalPath, journal, flushFolder);
@@ -5593,7 +5598,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
 // also refuses a card a worker's record holds; the list that looks for one runs only where the lead file names workers. It
 // otherwise reads the workers only where a contract or list drain is owed, which a job record there that depends on the root
 // pauses.
-/** @param {TrackerTools & { automatic?: { recheck: () => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void>, placed: (address: string) => void }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, worker?: WorkerAdapter, stateFolder?: string, flushFolder?: (folder: string) => void, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
+/** @param {TrackerTools & { automatic?: { recheck: (limited?: { hc: HerdrCommand, herdrApp: HerdrCommand }) => Promise<void>, reserve: () => Promise<void>, confirm: (address: string, args: string[]) => Promise<void>, placed: (address: string) => void }, root: string, coordinatorRoot?: string, repository?: string, homeGit?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, card: number, login?: string, runtimeOverride?: 'claude' | 'codex', jobChoice?: { model: string, effort: string, runtime: 'claude' | 'codex' }, herdrApp: HerdrCommand, hc: HerdrCommand, parent: string | undefined, hostname: string, transcript: (session: string) => 'file' | 'link' | undefined, newSessionId: () => string, now: () => number, cap?: () => number | 'off', fleet?: () => ReturnType<typeof import('./settings-state.mjs').readLead>, workerReads?: WorkerReads, worker?: WorkerAdapter, stateFolder?: string, flushFolder?: (folder: string) => void, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, platform?: NodeJS.Platform, node?: string, checkCodexHooks?: (options: { root: string }) => CodexHookPreflight | Promise<CodexHookPreflight>, readCodexBinding?: (options: { root: string, address: string, wait: boolean }) => CodexBinding | null | Promise<CodexBinding | null>, readCodexClaimHistory?: (options: { root: string, threadId: string }, preflight: CodexHookPreflight) => unknown | Promise<unknown>, proveCodexProcess?: (proof: { native: unknown, codexHome: string, thread: string }) => () => void }} options */
 export async function startJob({ automatic, root, coordinatorRoot = root, repository, card, login, runtimeOverride, jobChoice, herdrApp, hc, parent, hostname, transcript, newSessionId, now, cap, fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, worker, stateFolder = leadStateFolder(), flushFolder = flushFolderToDisk, capLock, git, print, deliveryState,
   homeGit = (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' }),
   platform = process.platform, node = process.execPath, checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess, readBoard, cardKinds, ...tracker }) {
@@ -8321,14 +8326,18 @@ function readyCards(options, { gh }) {
 // The omissions of a round that `cause` stops from starting any Ready card.
 const allOmitted = ({ candidates, omissions }, cause) => [...omissions, ...candidates.map(({ number }) => ({ ref: cardRef(number), reason: cause }))];
 
+// A fixed cause, because the error can carry text Herdr or a worker supplied.
+const UNREAD_WORKER_JOBS = "worker jobs unknown: this project's job records on its worker could not be read";
+
 // The evidence one automatic round decides on. Where the project's jobs on its worker cannot be read, `unavailable` is the cause,
-// which holds every Ready card and is reported for each.
+// which holds every Ready card and is reported for each. A placed project's Herdr calls are limited and repeat no failed call's text.
 /** @returns {Promise<Record<string, any>>} any because its jobs and pull requests are parsed replies read by name. */
 async function automaticInventory(options, scope, store, gate) {
-  const { root, git, hc, project, fleet, workerReads, stateFolder, hostname } = options;
+  const { root, git, project, fleet, workerReads, stateFolder, hostname } = options;
   const { gh } = gate;
   const { board, ready } = readyCards(options, gate);
   const machine = placementOf(project, fleet?.());
+  const hc = machine === 'local' ? options.hc : quietHerdr('hc', workerReads.hc, PLACED_READ_MS);
   const unavailable = (cause) => ({ unavailable: cause, scope, machine, jobs: [], pulls: [], candidates: [], gaps: [cause], omissions: allOmitted(ready, cause) });
   const cards = new Map();
   const running = new Map();
@@ -8358,8 +8367,15 @@ async function automaticInventory(options, scope, store, gate) {
     const row = cards.get(card);
     if (row?.state !== 'CLOSED' && row?.status !== 'Backlog' && !running.has(card)) running.set(card, { card });
   }
-  const { terminals, hiddenFinished } = await jobTerminalListing(hc, ['fabraik.role=job'], true);
-  if (hiddenFinished !== 0) throw new Error('incomplete terminal inventory');
+  let terminals;
+  try {
+    const listing = await jobTerminalListing(hc, ['fabraik.role=job'], true);
+    if (listing.hiddenFinished !== 0) throw new Error('incomplete terminal inventory');
+    ({ terminals } = listing);
+  } catch (error) {
+    if (machine === 'local') throw error;
+    return unavailable(UNREAD_WORKER_JOBS);
+  }
   const visible = new Set();
   const liveCards = new Set();
   const remoteGaps = [];
@@ -8397,8 +8413,7 @@ async function automaticInventory(options, scope, store, gate) {
         if (records.some(({ address }) => address === row.address)) await readRow(row, workerReads.hc(WORKER_READ_MS));
       }
     } catch {
-      // A fixed cause, because the error can carry text Herdr or a worker supplied.
-      return unavailable("worker jobs unknown: this project's job records on its worker could not be read");
+      return unavailable(UNREAD_WORKER_JOBS);
     }
   }
   // Whether card `card` can no longer be underway: closed, or back in Backlog. A card off the board is read from its issue.
@@ -8470,13 +8485,15 @@ function automaticStart(options, scope, store, gate, inventory) {
     if (state.reservations.some((entry) => entry.repositoryId === scope.repositoryId)) throw new Error('a sibling launch is reserved');
   };
   return {
-    recheck: async () => {
+    // A start on a worker gives its own `limited` Herdr runners, because it holds the cap lock through this.
+    recheck: async (limited) => {
+      const current = { ...options, ...limited };
       const lead = fleet?.();
       if (placementOf(options.project, lead) !== inventory.machine) throw new Error('project placement changed');
       if (!isDeepStrictEqual(repositoryScope(options, gate, scope.space), scope)) throw new Error('repository changed');
-      const current = await automaticInventory(options, scope, store, gate);
-      if (current.unavailable) throw new Error(current.unavailable);
-      if (current.jobs.length || !isDeepStrictEqual(current.candidates[0], inventory.candidates[0])) throw new Error('sibling inventory, owner hold or board order changed');
+      const fresh = await automaticInventory(options, scope, store, gate);
+      if (fresh.unavailable) throw new Error(fresh.unavailable);
+      if (fresh.jobs.length || !isDeepStrictEqual(fresh.candidates[0], inventory.candidates[0])) throw new Error('sibling inventory, owner hold or board order changed');
       // A worker's own cap was counted before this recheck.
       const limit = inventory.machine === 'local' ? lead?.cap ?? cap() : 'off';
       if (limit !== 'off') {
@@ -8488,10 +8505,10 @@ function automaticStart(options, scope, store, gate, inventory) {
       options.verifyCode?.();
       verifyMain(options);
       if (readOrigin({ git }) !== options.origin) throw new Error('origin changed before launch');
-      if (options.project && (await coordinatorTerminals({ root: options.root, herdrApp: options.herdrApp, hc, platform: options.platform ?? process.platform })).terminals.some(({ running }) => running)) {
+      if (options.project && (await coordinatorTerminals({ root: options.root, herdrApp: current.herdrApp, hc: current.hc, platform: options.platform ?? process.platform })).terminals.some(({ running }) => running)) {
         throw new Error('the enrolled project now runs its own Coordinator');
       }
-      await reconciliationAuthority(options, monitor);
+      await reconciliationAuthority(current, monitor);
       verify(store.read());
     },
     reserve: () => store.update((state) => {
@@ -8600,6 +8617,7 @@ export async function reconcileRound(input) {
           } catch {
             // The hold is recorded without its cards.
           }
+          if (gate.ended(print)) return HELD_EXIT;
         }
         await recordRound(options, scope, { jobs: [], candidates: [], omissions, gaps: [reason] }, store, true);
         if (result !== 7) return unavailable(reason);

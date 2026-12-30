@@ -633,7 +633,8 @@ To free the card:
 4. For each worker you emptied, run `hc exec --on <worker> -- hc ls --all --table` on the coordinating machine. Only
    once each prints `no live terminals`, delete the journal, if it is still there, and let starts resume.
 
-If you cannot reach a worker, or it still lists a terminal, keep the journal: it holds only this card.
+If you cannot reach a worker, or it still lists a terminal, keep the journal. It holds this card and takes one of the
+worker's places. It also stops automatic starts of its project until the card is closed or back in `Backlog`.
 
 **A card left claimed by a worker's job.** Only you free it. Look at the worker, end anything still running for the card
 and remove its old job record. Then clear the card's assignee and move the card to `Ready`. If a journal still stands,

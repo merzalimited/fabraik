@@ -51,11 +51,11 @@ export function openLeadFile(path, platform = process.platform) {
   return fd;
 }
 
-// Runs work under the cap lock in state, so no other coordinator takes or probes a place meanwhile.
-export async function capLock(state, work) {
+// Runs work under the cap lock in state, so no other coordinator takes or probes a place meanwhile. It waits at most `waitMs` for the lock.
+export async function capLock(state, work, waitMs = 5_000) {
   const path = join(state, 'cap.lock');
-  const lock = await lockLeadFile(path);
-  if (lock === undefined) throw new Error(`${path} stayed locked for 5 s`);
+  const lock = await lockLeadFile(path, { waitMs });
+  if (lock === undefined) throw new Error(`${path} stayed locked for ${waitMs / 1000} s`);
   try {
     return await work();
   } finally {
@@ -66,12 +66,13 @@ export async function capLock(state, work) {
 // The machine's shared state folder, <XDG_STATE_HOME or ~/.local/state>/fabraik-lead.
 export const leadStateFolder = (env = process.env) => join(env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'fabraik-lead');
 
-// Runs work under the machine's cap lock in leadStateFolder.
-export async function lockMachineCap(work, env = process.env) {
+// Runs work under the machine's cap lock in leadStateFolder, waiting for it as capLock does.
+/** @param {() => unknown} work @param {NodeJS.ProcessEnv} [env] @param {number} [waitMs] */
+export async function lockMachineCap(work, env = process.env, waitMs) {
   const state = leadStateFolder(env);
   // The first lock makes the shared fabraik-lead state folder.
   mkdirSync(state, { recursive: true, mode: 0o700 });
-  return await capLock(state, work);
+  return await capLock(state, work, waitMs);
 }
 
 // Off Windows the folder must be private to this account, no ancestor changeable by another; on Windows, whose folder permissions Node cannot read, it
