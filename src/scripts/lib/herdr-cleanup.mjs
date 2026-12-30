@@ -86,7 +86,9 @@ function witnessFolder(root) {
 
 function witnessSnapshot(path) {
   try {
-    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${basename(path)} is a symbolic link`);
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw witnessFault(new Error(`${basename(path)} is a symbolic link`), 'linked');
+    }
     return readManagedRecordSnapshot(path);
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
@@ -513,7 +515,10 @@ export async function localCleanupProof(scope, observation, git, reserveOuter) {
   let witnessed;
   try {
     witnessed = witnessSnapshot(witnessPath);
-  } catch {
+  } catch (error) {
+    if (/** @type {{ witnessFault?: string }} */ (error).witnessFault === 'linked') {
+      throw new Error('the original checkout witness is a symbolic link');
+    }
     throw new Error('the original checkout witness is unreadable or malformed');
   }
   if (!witnessed) throw new Error('the original checkout witness is missing for this terminal generation. See Owner-approved manual cleanup');
