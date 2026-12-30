@@ -620,20 +620,20 @@ async function main(args) {
     const shared = { root, coordinatorRoot, repository: project?.repository, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, fleet: () => readLead(leadFilePath(), listedNames), workerReads,
       capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
-    if (options.command === 'reconcile') {
-      return await reconcileCoordinator({ ...shared, login: options.login, rawGh: githubGh, workerExec: (args) => runCommand('hc', args),
-        project: project && { name: options.project, repositoryId: project.repositoryId },
-        enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
-    }
-    const { card, login, runtimeOverride } = options;
     const worker = { herdrApp: (ms) => herdrCommand('herdr-app', ms), exec: (words) => runCommand('hc', words), pause: delay, gh: githubGh,
-      prepare: (report) => {
-        // As for the prepare-worker command, whose Git reads these are. This process has left the Home's folder.
+      prepare: (report, card) => {
+        // As for the prepare-worker command, whose Git reads these are. They name the Home's folder, which this process may have left.
         process.env.GIT_NO_LAZY_FETCH = '1';
         const reviewedGit = defaultRunner(gitExecutable(), 'git.exe', { cwd: coordinatorRoot, env: { ...gitEnvironment(5_000), GIT_NO_REPLACE_OBJECTS: '1' } });
         return prepareWorker({ project: /** @type {string} */ (options.project), card, home: coordinatorRoot, print: report, platform: process.platform, hc: (words) => runCommand('hc', words),
           readFleet: () => readFleet(leadFilePath()), readHome: (workerHome) => readReviewedHome({ git: reviewedGit, home: coordinatorRoot, workerHome }), git: reviewedGit });
       } };
+    if (options.command === 'reconcile') {
+      return await reconcileCoordinator({ ...shared, worker, login: options.login, rawGh: githubGh, workerExec: (args) => runCommand('hc', args),
+        project: project && { name: options.project, repositoryId: project.repositoryId },
+        enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
+    }
+    const { card, login, runtimeOverride } = options;
     return await startJob({ ...shared, worker, card, login, runtimeOverride, jobChoice });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';
