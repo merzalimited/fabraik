@@ -22,7 +22,7 @@ import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
-import { checkedWorkerLaunch, homeJobPrompt, jobTerminalName, placedJobArgv, publishCleanupRecord, RESUMED_LABELS, verifyCodexCheckoutWitness } from './herdr-cleanup.mjs';
+import { checkedWorkerLaunch, homeJobPrompt, jobTerminalName, placedJobArgv, publishCleanupRecord, RESUMED_LABELS, verifyCodexCheckoutWitness, witnessCause } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
 import { DELIVERY_PROCESS_EXITED, deliveryProcessStart, integrationGitDir } from './herdr-checkout.mjs';
 import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordinatorTabTerminals, coordinatorTerminals, foregroundProgram, INTERACTIVE_SHELLS, interactiveShellName, interpretCoordinatorTerminal,
@@ -946,9 +946,22 @@ const JOB_QUESTION_WAKE = 'A job is waiting for an answer in the queue.';
 // runtime its foreground runs, else its foreground.
 const programOf = ({ runtime, status, foregroundName }) => runtime && status != null ? runtime : COORDINATOR_PROGRAMS.get(foregroundName) ?? foregroundName;
 
-// A job question wakes the sole receptive live Coordinator. A Ready move queues locally or falls back to the original notice.
-// Exit 0 queued or sent; 4 no suitable target, with the reason printed; 1 a Herdr reply could not be read or the send failed.
-export async function wakeCoordinator({ root, herdrApp, hc, print, platform = process.platform, jobQuestion = false }) {
+// A job question or witness failure wakes the sole receptive live Coordinator. Only Ready moves queue locally.
+// Exit 0 queued or sent, 4 no suitable target or invalid notice, 1 a Herdr reply could not be read or the send failed.
+/** @param {{ root: string, herdrApp: HerdrCommand, hc: HerdrCommand, print: (line: string) => void, platform?: NodeJS.Platform,
+ *   jobQuestion?: boolean, witness?: { card: number, project?: string, fault: string } }} options */
+export async function wakeCoordinator({ root, herdrApp, hc, print, platform = process.platform, jobQuestion = false, witness }) {
+  const direct = jobQuestion || witness !== undefined;
+  let line = jobQuestion ? JOB_QUESTION_WAKE : WAKE_LINE;
+  if (witness !== undefined) {
+    const { card, project, fault } = witness;
+    const cause = witnessCause(fault);
+    if (!cause || !Number.isSafeInteger(card) || card < 1
+        || (project !== undefined && (typeof project !== 'string' || !portableProjectName(project)))) return 4;
+    line = `Fabraik job${project === undefined ? '' : ' ' + project} #${card}: checkout witness not recorded: ${cause}.`;
+    // Startup reports only a fixed fallback. Native status and delivery errors can contain private text.
+    print = () => {};
+  }
   let found;
   try {
     found = await coordinatorTerminals({ root, herdrApp, hc, platform });
@@ -957,7 +970,7 @@ export async function wakeCoordinator({ root, herdrApp, hc, print, platform = pr
     return /** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT' ? 4 : 1;
   }
   const running = found.terminals.filter(({ state, running }) => state === 'live' && running);
-  if (!jobQuestion && running.length === 1) {
+  if (!direct && running.length === 1) {
     const store = reconciliationStore(root);
     try {
       if (store.exists() && await store.update(({ monitor, signals }) => {
@@ -977,12 +990,12 @@ export async function wakeCoordinator({ root, herdrApp, hc, print, platform = pr
   }
   const claudes = running.filter((terminal) => programOf(terminal) === 'claude');
   const gated = claudes.length === 0 ? running.find((terminal) => STATUS_GATED.has(programOf(terminal))) : undefined;
-  if ((jobQuestion || gated) && running.length > 1) {
+  if ((direct || gated) && running.length > 1) {
     print('The coordinator is not woken: more than one terminal is running in the Coordinator tab, so the target is ambiguous.');
     return 4;
   }
 
-  let target = claudes.find(({ status }) => (jobQuestion ? ['idle', 'done', 'working'].includes(status) : status !== 'blocked'));
+  let target = claudes.find(({ status }) => (direct ? ['idle', 'done', 'working'].includes(status) : status !== 'blocked'));
   if (gated && ['idle', 'done', 'working'].includes(gated.status)) target = gated;
   if (!target) {
     const blocked = claudes[0] ?? (gated?.status === 'blocked' ? gated : undefined);
@@ -992,7 +1005,7 @@ export async function wakeCoordinator({ root, herdrApp, hc, print, platform = pr
     else print(`No coordinator is running Claude in ${found.tab ? `the ${COORDINATOR_TAB} tab ${found.tab.id}` : `a ${COORDINATOR_TAB} tab`}; open it with coordinator.mjs open.`);
     return 4;
   }
-  const sent = await hc(['send', target.address, jobQuestion ? JOB_QUESTION_WAKE : WAKE_LINE]);
+  const sent = await hc(['send', target.address, line]);
   if (sent.code !== 0) {
     print(`The coordinator is not woken: hc send ${target.address} failed: ${sent.stderr.trim() || `exit ${sent.code}`}`);
     return 1;

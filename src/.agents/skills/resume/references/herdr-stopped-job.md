@@ -142,8 +142,25 @@ finding changes.
 The verified wake's sweep owns retirement. GitHub remains authoritative for the closed issue, exact delivery
 and published receipts. On Linux, a coordinated job's startup records a witness of the exact native generation and
 original checkout once it has created and verified the worktree, before it restores files or installs dependencies. The
-job's guarded worktree HEAD check stays required: it confirms that witness, and records it where startup did not.
-Before effects, the sweep saves a checkpoint with that association, the original commits and local target
+job's required guarded worktree HEAD check confirms that witness or records it if startup did not. Recover in the
+retained worktree after a later startup failure. Recreating it in the same terminal conflicts with the original
+witness.
+
+For a local Linux Claude Code job, failure to record the witness at registration leaves startup's result unchanged.
+The job sees `checkout witness not recorded` with a fixed cause. Startup tries once to send that cause with the card and,
+under a Home, the project to the sole receptive local Coordinator, without force. If it cannot confirm delivery, it tells
+the job locally. Success is silent.
+
+A restart with a retained worktree can skip registration. On re-entry the main Claude Code session must make the
+[guarded HEAD read](herdr-job.md#claude-code-herdr-jobs) for the new terminal generation. The hook reports a witness
+failure to the job alone in standard error and tool context. The resumed job relays only the fixed cause to its
+Coordinator once, without raw errors, repeat alerts or an owner decision.
+
+The sweep names the unmet condition, distinguishing a missing witness for this terminal generation from an
+unreadable or malformed record, a mismatched origin or generation, or an invalid checkout or Git administration
+directory identity. Absence alone does not explain what happened at registration.
+
+Before effects, the sweep saves a checkpoint linking the generation to the checkout, with the original commits and local target
 identities. The checkpoint copies no receipt. If startup or one-card closeout already removed a verified
 local target, the wake uses the saved original commits to rederive the same delivery, verifies surviving
 targets by identity and proves the others absent. It holds a legacy stopped record that lacks the original
@@ -173,3 +190,10 @@ app and terminal inventories, including after an error. If the pane is absent an
 record survives, it freshly verifies that exact record before removing it and checks both inventories again.
 The repository lock spans these checks and effects. Only verified local and native absence clears the
 checkpoint and witness.
+
+### Owner-approved manual cleanup
+
+If the sweep holds a finished job for a missing witness, verify that the card is closed, the pull request merged,
+the worktree HEAD equals the merged pull request's head, the tree is clean, the remote branch is gone and the job
+terminal is `finished`. If any check is unproven, leave the job in place. Otherwise ask the owner to approve the
+exact worktree, branch and job tab to retire. Wait for that approval before any manual cleanup.

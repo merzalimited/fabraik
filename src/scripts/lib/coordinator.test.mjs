@@ -2150,25 +2150,35 @@ test('ANTI-REGRESSION: a job whose session cannot be resumed is reported with it
 });
 
 // One wake over `listing` and the `hc get` records `records` by address; its exit code, output and the calls of both fakes.
-async function woke({ listing, records = {}, jobQuestion = false }) {
+/** @param {{ listing: object, records?: object, jobQuestion?: boolean, witness?: {card: number, fault: 'lock'}, failSend?: boolean }} options */
+async function woke({ listing, records = {}, jobQuestion = false, witness, failSend = false }) {
   const app = [];
   const hcCalls = [];
   const lines = [];
-  const code = await wakeCoordinator({ root: ROOT, ...{ jobQuestion }, herdrApp: herdrAppFor(listing, app), hc: hcFor(records, hcCalls), print: (line) => lines.push(line) });
+  const answer = hcFor(records, hcCalls);
+  const hc = async (args) => {
+    const reply = await answer(args);
+    return failSend && args[0] === 'send' ? { code: 1, stdout: '', stderr: 'private delivery error' } : reply;
+  };
+  const code = await wakeCoordinator({ root: ROOT, ...{ jobQuestion, witness }, herdrApp: herdrAppFor(listing, app), hc, print: (line) => lines.push(line) });
   return { code, hcCalls, sends: hcCalls.filter(([kind]) => kind === 'send'), said: lines.join('\n') };
 }
 
-test('1126 a published job question wakes only its local Coordinator', async () => {
-  const active = (state) => ({ ...liveRecord({
-    foreground: 'codex', argv: ['/usr/bin/env', 'codex', '--no-daemon'], foregroundPid: 100, status: { state },
-  }), cwd: ROOT });
+function localAndForeignCoordinators() {
   // t8 was the original coordinator. A working replacement t9 is still the sole local recipient.
   const local = coordinatorListing(listed('t8', 't9'));
   const another = { ...withCoordinator(space('spother', 'other', [], null, '/srv/projects/other'), ['t20']),
     tabs: [{ id: 'tbother', name: 'Coordinator', terminals: listed('t20') }] };
   const remote = { id: 'spremote', name: 'remote', machine: 'laptop', folder: ROOT,
     tabs: [{ id: 'tbremote', name: 'Coordinator', terminals: listed('t30') }] };
-  const listing = { spaces: [...local.spaces, another, remote] };
+  return { spaces: [...local.spaces, another, remote] };
+}
+
+test('1126 a published job question wakes only its local Coordinator', async () => {
+  const active = (state) => ({ ...liveRecord({
+    foreground: 'codex', argv: ['/usr/bin/env', 'codex', '--no-daemon'], foregroundPid: 100, status: { state },
+  }), cwd: ROOT });
+  const listing = localAndForeignCoordinators();
   const notify = (replacement, original = liveRecord({ state: 'finished' })) => woke({
     listing, jobQuestion: true, records: { t8: original, t9: replacement, t20: active('working'), t30: active('working') },
   });
@@ -2178,6 +2188,27 @@ test('1126 a published job question wakes only its local Coordinator', async () 
   for (const result of [await notify(active('blocked')), await notify(active('working'), active('working'))]) {
     assert.deepEqual(result.sends, [], 'blocked or ambiguous targets get no input: ' + result.said);
   }
+});
+
+test('ANTI-REGRESSION: 674 a witness notice reaches only a receptive local Coordinator', async () => {
+  const listing = localAndForeignCoordinators();
+  const active = liveRecord({ status: { state: 'working' } });
+  const notify = (replacement, original = liveRecord({ state: 'finished' }), failSend = false) => woke({
+    listing, records: { t8: original, t9: replacement, t20: active, t30: active },
+    witness: { card: 7, fault: 'lock' }, failSend,
+  });
+  const notice = [['send', 't9', 'Fabraik job #7: checkout witness not recorded: another cleanup holds the lock.']];
+  const sent = await notify(active);
+  assert.equal(sent.code, 0, sent.said);
+  assert.deepEqual(sent.sends, notice, 'only the fixed witness diagnostic belongs at the local Coordinator');
+  for (const result of [await notify(liveRecord({ status: { state: 'blocked' } })), await notify(active, active)]) {
+    assert.equal(result.code, 4, result.said);
+    assert.deepEqual(result.sends, [], result.said);
+  }
+  const failed = await notify(active, undefined, true);
+  assert.equal(failed.code, 1, failed.said);
+  assert.deepEqual(failed.sends, notice, 'delivery failure must not retry a possibly delivered notice');
+  assert.doesNotMatch(failed.said, /private delivery error/);
 });
 
 test('coordinator wake types the fixed line into an idle Claude coordinator without force', async () => {

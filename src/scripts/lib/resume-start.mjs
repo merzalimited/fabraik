@@ -205,40 +205,57 @@ function checkRepoWorktreeHooks(git, target) {
 
 // What records the card's checkout witness for the coordinated Herdr job that has just created `worktree`, or undefined where
 // none is recorded. It takes the checkout's identities now, before startup verifies the checkout, so the witness names only
-// what was verified. A failure here is thrown by the returned function, for recordRegistrationWitness to report.
-function prepareRegistrationWitness({ root, launchRoot, worktree, runtime }, env, platform) {
+// what was verified. The notice identifies the verified startup target, never the native record that failed proof.
+/** @param {{ root: string, launchRoot: string, worktree: string, runtime: string, card: number, project?: string }} job */
+function prepareRegistrationWitness({ root, launchRoot, worktree, runtime, card, project }, env, platform) {
   const marks = workerMarks(env);
   if (env.FABRAIK_COORDINATED_JOB !== '1' || (platform !== 'linux' && !(platform === 'darwin' && marks !== undefined))) return undefined;
+  let notice;
+  let witnessCause;
   try {
     if (!treeSettings(launchRoot).herdr) return undefined;
+    if (runtime === 'claude' && marks === undefined) notice = { root: launchRoot, card, project };
     // Loaded only here, because the module is absent where Herdr is off.
-    const { recordRegistrationCheckoutWitness, recordWorkerCheckout, registrationIdentities } = createRequire(import.meta.url)('./herdr-cleanup.mjs');
-    const expected = registrationIdentities({ root, worktree });
+    const cleanup = createRequire(import.meta.url)('./herdr-cleanup.mjs');
+    witnessCause = cleanup.witnessCause;
+    const expected = cleanup.registrationIdentities({ root, worktree });
     if (marks !== undefined) {
       if (!marks || runtime !== 'claude' || root === launchRoot) throw new Error('invalid worker marks');
-      return () => recordWorkerCheckout({ root, home: launchRoot, worktree, expected, env, marks });
+      return { notice, witnessCause, record: () => cleanup.recordWorkerCheckout({ root, home: launchRoot, worktree, expected, env, marks }) };
     }
-    return () => recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected });
+    return { notice, witnessCause, record: () => cleanup.recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected }) };
   } catch (error) {
-    return async () => { throw error; };
+    return { notice, witnessCause, record: async () => { throw error; } };
   }
 }
 
 // Runs what prepareRegistrationWitness returned, once startup has verified the checkout, so a startup that fails later
 // still leaves a witness. No failure here changes startup's result.
-/** @param {(() => Promise<void>) | undefined} record @param {Pick<Console, 'error'>} output */
-async function recordRegistrationWitness(record, output, worker = false) {
+/** @param {ReturnType<typeof prepareRegistrationWitness>} prepared @param {Pick<Console, 'error'>} output */
+async function recordRegistrationWitness(prepared, output, worker = false) {
+  if (!prepared) return;
+  const { record, notice, witnessCause } = prepared;
   try {
-    await record?.();
+    await record();
   } catch (error) {
     // Fixed text only: the error can quote a record's content.
-    const fault = /** @type {{ witnessFault?: 'lock' | 'existing' } | null | undefined} */ (error)?.witnessFault;
-    const cause = fault === 'lock' ? 'another cleanup holds the lock'
-      : fault === 'existing' ? 'an existing witness is unreadable or conflicts'
-        : 'the checkout or its record could not be verified or written';
+    const fault = /** @type {{ witnessFault?: string } | null | undefined} */ (error)?.witnessFault ?? 'publication';
+    const cause = (notice || fault === 'lock' || fault === 'existing' ? witnessCause?.(fault) : undefined)
+      ?? 'the checkout or its record could not be verified or written';
     const next = worker ? 'worker retirement needs the original matching startup witness, otherwise clean up manually'
       : fault === 'existing' ? 'cleanup waits until the original witness is readable and matches' : 'the worktree HEAD check can record it';
     output.error(`resume-start: checkout witness not recorded: ${cause}; ${next}.`);
+    if (notice) {
+      try {
+        const { wakeCoordinator, herdrCommand } = await import('./coordinator.mjs');
+        const { root, card, project } = notice;
+        if (await wakeCoordinator({ root, witness: { card, project, fault }, print: () => {},
+          herdrApp: herdrCommand('herdr-app', 5000), hc: herdrCommand('hc', 5000) }) === 0) return;
+      } catch {
+        // Sending may already have succeeded. Never retry or relay the tool error.
+      }
+      output.error('resume-start: checkout witness notice: delivery to the Coordinator could not be confirmed.');
+    }
   }
 }
 
@@ -285,7 +302,7 @@ async function runRepoStartup({ issue, runtime, commit }, output, { cwd = proces
     const jobGit = gitAt(target);
     const identity = { target, commonDir, branch, commit, platform };
     step = 'worktree identity';
-    const recordWitness = prepareRegistrationWitness({ root, launchRoot: root, worktree: target, runtime }, env, platform);
+    const recordWitness = prepareRegistrationWitness({ root, launchRoot: root, worktree: target, runtime, card: issue }, env, platform);
     verifyJobWorktree(jobGit, identity);
     await recordRegistrationWitness(recordWitness, output);
     // npm prepare can set core.hooksPath, so check it before installing as well as after.
@@ -422,7 +439,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     const held = homeConfigPreflight(jobGit, { strict: true });
     if (held) throw new Error(held);
     step = 'worktree identity';
-    const recordWitness = prepareRegistrationWitness({ root: clone, launchRoot: home, worktree: target, runtime }, env, platform);
+    const recordWitness = prepareRegistrationWitness({ root: clone, launchRoot: home, worktree: target, runtime, card: issue, project }, env, platform);
     verifyJobWorktree(jobGit, { target, commonDir, branch, commit, platform });
     await recordRegistrationWitness(recordWitness, output, workerMarks(env) !== undefined);
     step = 'fetched worktree tree';

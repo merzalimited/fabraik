@@ -299,11 +299,11 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "53596fca89db93d001def311295683fda5c7fc98ff0b56b50c689c044ff0bfbc"
+      "sha256": "f60fd0780dcb2e96a238c0f485c3b08210a81dc99bee77e5950bf94fd5297129"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
-      "sha256": "54d980795695a01225f556b5ba486f086c87805a3e543e9c41f2ce0a8f738021"
+      "sha256": "6ed8b42fca3eebacd2eaa7673529567b8f14c1cad13cf4ecb059c418302da2ce"
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
@@ -327,7 +327,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "c0158a9247bf463e7c88c1c9a0c1959533ee7b3178ce4779f5e72e39443fd456"
+      "sha256": "e19df29a83a51af0cfdc4c43cb9b23871099854e3dae70d099e2d9690b6f522a"
     },
     {
       "path": ".agents/skills/resume/references/merge-on-evidence.md",
@@ -703,7 +703,7 @@
     },
     {
       "path": ".claude/hooks/block-unsafe-git.mjs",
-      "sha256": "237a61cab3aa335e27540e801cff7609f9043c7beec8157cb741ae189ce9da50"
+      "sha256": "ccad77ed21247c6012587525c2a21fb590e5d7013f1d779a038e6d9d08ab1b0e"
     },
     {
       "path": ".claude/hooks/check-builder-handoff.mjs",
@@ -987,11 +987,11 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "53596fca89db93d001def311295683fda5c7fc98ff0b56b50c689c044ff0bfbc"
+      "sha256": "f60fd0780dcb2e96a238c0f485c3b08210a81dc99bee77e5950bf94fd5297129"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
-      "sha256": "54d980795695a01225f556b5ba486f086c87805a3e543e9c41f2ce0a8f738021"
+      "sha256": "6ed8b42fca3eebacd2eaa7673529567b8f14c1cad13cf4ecb059c418302da2ce"
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
@@ -1015,7 +1015,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-stopped-job.md",
-      "sha256": "c0158a9247bf463e7c88c1c9a0c1959533ee7b3178ce4779f5e72e39443fd456"
+      "sha256": "e19df29a83a51af0cfdc4c43cb9b23871099854e3dae70d099e2d9690b6f522a"
     },
     {
       "path": ".claude/skills/resume/references/merge-on-evidence.md",
@@ -1689,7 +1689,7 @@
     },
     {
       "path": "scripts/lib/coordinator-sweep-home.test.mjs",
-      "sha256": "9f4944bf5983c561fdf3339298d167831d743796c6d223f1310264c3f7dd5841"
+      "sha256": "712c58cbfc7ae3f87e5812572990c5d34fe77b65beb3802e00a673df50509f65"
     },
     {
       "path": "scripts/lib/coordinator-sweep-native.test.mjs",
@@ -1705,11 +1705,11 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "1bcf904770b552be989a203c46d73f045b334799558f42eee40f9b16c4adf28a"
+      "sha256": "03f50c9dd348ad2ddc1fc4281845f11b23f9a087dad6958c94eb9863c6a60f2e"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
-      "sha256": "9ede69ba9faaeb68eabca1d1562db070ab5a9150de2629a1942c09b67d39e51c"
+      "sha256": "3f3d68c4dd4ca1e44d7b036316b2dd9a39c7b75586a8e8a1c28da561c485fb26"
     },
     {
       "path": "scripts/lib/delivery-lane-contract.test.mjs",
@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "fe2a740f3bbd17fe71aa08c0587e136a059dc41ca33a2a30c3aa8724f3b6e5ff"
+      "sha256": "439938f8b25509fa82ba59b47f65def993b44cf507846b59ba70d3cd1095eadf"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
@@ -1933,7 +1933,7 @@
     },
     {
       "path": "scripts/lib/resume-start.mjs",
-      "sha256": "74dd20376490371dd82d239921caa0d244fe2eef16b76a4fb95c7c95d4f72bc3"
+      "sha256": "245aef0bc7da78e2522e557fd6f638c7a011a1ded5ee0fdfe5989253f9719985"
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
@@ -2053,7 +2053,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "cf88e64f41330f79e32b4ca026c8a40301942ff548196a7b89d9bd266e4d22cd"
+      "sha256": "62953d17de7c2bee6f1a3319f21e56c1820cb53be82745f68cb2b6c76b6af047"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

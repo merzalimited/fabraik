@@ -18,7 +18,7 @@ import { CODEX_SHARED_CONTRACTS, repairWorkflowSnapshot, verifyJobPin, workflowS
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const SETTINGS = treeSettings(ROOT);
 // An install without the Herdr add-on lacks these two files, and each test that uses them is skipped there.
-const [{ lockLeadFile }, { CAPTURED_KEPT, CAPTURED_RECORDS, capturedShape }] =
+const [{ lockLeadFile }, { CAPTURED_KEPT, CAPTURED_RECORDS, capturedShape, jobFixture, READY_BOARD, runFlag, runLabels, space }] =
   /** @type {[typeof import('./cap-lock.mjs'), typeof import('./coordinator-fixtures.mjs')]} */ (SETTINGS.herdr
     ? await Promise.all([import('./cap-lock.mjs'), import('./coordinator-fixtures.mjs')]) : [{}, {}]);
 // The canonical repository authors every shared file under src/, where no install writes and an adopter keeps its
@@ -997,19 +997,27 @@ function settingsReads(head, origin = FIXTURE_ORIGIN, repository = { id: 'R_1', 
   ];
 }
 
-function standInHerdrRead(dir, bin, program, replies) {
+function standInHerdrRead(dir, bin, program, replies, send = false) {
   const log = join(dir, `${program}-calls.log`);
   const responses = Object.fromEntries(replies.map(([args, reply]) => [JSON.stringify(args), reply]));
   writeFileSync(join(bin, program), `#!/usr/bin/env node
 const args = JSON.stringify(process.argv.slice(2));
 const responses = ${JSON.stringify(responses)};
 process.getBuiltinModule('node:fs').appendFileSync(${JSON.stringify(log)}, args + '\\n');
+if (${Boolean(send)} && process.argv[2] === 'send') {
+  if (process.env.FIXTURE_SEND_FAIL) {
+    console.error('private delivery error');
+    process.exit(1);
+  }
+  process.exit(0);
+}
 if (!Object.hasOwn(responses, args)) process.exit(1);
 console.log(JSON.stringify(responses[args]));
 `, { mode: 0o755 });
   return () => {
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trimEnd().split('\n') : [];
-    assert.deepEqual(calls.filter((args) => !Object.hasOwn(responses, args)), [], `${program} must only make known observation calls`);
+    assert.deepEqual(calls.filter((args) => !Object.hasOwn(responses, args) && !(send && JSON.parse(args)[0] === 'send')), [],
+      `${program} must only make known calls`);
     return calls.map((args) => JSON.parse(args));
   };
 }
@@ -1035,8 +1043,9 @@ function observedDirectory(path) {
 // `automatedStartup` creates the job worktree with the real startup, run as a child of this process, which is the job
 // record's process, under the job's marks; `deferStartup` leaves that run, and `checkoutRecord`, to the test, and
 // `failing` makes its npm install, or under a Home its restore, fail.
-/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, pinned?: boolean, rootFolder?: string, deferStartup?: boolean, failing?: boolean }} [options] */
-function witnessHookFixture(t, runtime, { automatedStartup = false, deferStartup = false, failing = false, boundRepository, homeLaunch = false, pinned = homeLaunch, rootFolder = 'repo' } = {}) {
+/** @typedef {{ automatedStartup?: boolean, boundRepository?: string, homeLaunch?: boolean, pinned?: boolean, rootFolder?: string, deferStartup?: boolean, failing?: boolean }} WitnessOptions */
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {WitnessOptions} options */
+function witnessRepository(t, runtime, { automatedStartup, failing, boundRepository, homeLaunch, rootFolder = 'repo' }) {
   const { dir, git } = guardFixture(t, runtime, 'main', rootFolder);
   const root = realpathSync.native(join(dir, rootFolder));
   // Install the hook's optional dependency graph, including the witness module once it ships.
@@ -1095,6 +1104,14 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, deferStartup
     git('-C', clone, 'config', 'filter.fixture.smudge', 'false');
     git('-C', clone, 'config', 'filter.fixture.required', 'true');
   }
+  return { dir, git, root, clone, published };
+}
+
+/** @param {import('node:test').TestContext} t @param {'claude' | 'codex'} runtime @param {WitnessOptions} [options]
+ * @param {{ repository: ReturnType<typeof witnessRepository>, run: string[], address: string }} [launch] */
+function witnessHookFixture(t, runtime, options = {}, launch) {
+  const { automatedStartup, deferStartup, boundRepository, homeLaunch, pinned = homeLaunch } = options;
+  const { dir, git, root, clone, published } = launch?.repository ?? witnessRepository(t, runtime, options);
   // The checkout whose Git registers the job worktree: the product clone under a Home launch.
   const integration = homeLaunch ? clone : root;
 
@@ -1117,13 +1134,16 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, deferStartup
   const commit = git('rev-parse', 'refs/remotes/origin/main');
   if (!automatedStartup) git('-C', integration, 'worktree', 'add', '-q', '-b', 'job/7', worktree);
 
-  const sessionId = '123e4567-e89b-42d3-a456-426614174000';
+  const argv = launch?.run.slice(launch.run.indexOf('--') + 1);
+  const launchedLabels = launch && Object.fromEntries(runLabels(launch.run).map((pair) => pair.split('=')));
+  const sessionId = launchedLabels?.['fabraik.session'] ?? '123e4567-e89b-42d3-a456-426614174000';
   const foreignId = '123e4567-e89b-42d3-a456-426614174001';
   // A job bound to `boundRepository` carries its id after its card, in its launch environment and its retained argv alike.
-  const runMarks = { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7',
+  const runMarks = argv ? Object.fromEntries(argv.slice(1, argv.indexOf('claude')).map((pair) => pair.split('=')))
+    : { PRE_APPROVED_RUN_SESSION: RUN_START, PRE_APPROVED_RUN_CARD: '7',
     ...(boundRepository === undefined ? {} : { PRE_APPROVED_RUN_REPO: boundRepository }), FABRAIK_COORDINATED_JOB: '1' };
   const pin = join(workflowStore(root), commit);
-  if (!codex || pinned) {
+  if ((!codex || pinned) && !launch) {
     const log = t.mock.method(console, 'log', () => {});
     try {
       repairWorkflowSnapshot({ cwd: root, commit });
@@ -1136,7 +1156,7 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, deferStartup
   // The launched Codex runs an absolute launch file, unchanged since Herdr created its terminal.
   const binary = join(bin, program);
   writeFileSync(binary, '', { mode: 0o755 });
-  const foregroundArgv = codex
+  const foregroundArgv = argv ? argv.slice(argv.indexOf('claude')) : codex
     ? [binary, '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture job']
     : ['claude', '--permission-mode', 'auto', '--session-id', sessionId, '--', 'fixture job'];
   // A job's process under an automated startup is this one, so the startup is its real child.
@@ -1151,10 +1171,10 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, deferStartup
     : { 'fabraik.session': sessionId, 'fabraik.workflow': commit, 'fabraik.model': 'sonnet', 'fabraik.effort': 'high' },
     homeLaunch ? { 'fabraik.repository': boundRepository } : {});
   const terminal = {
-    address: 't14g', state: 'live', keep: true, cwd: root,
-    created_ms: codex ? Math.floor(statSync(binary).ctimeMs) : 1795090122648, parent: 't9y', pid: jobPid,
-    argv: launchArgv(runMarks),
-    labels, status: { app: codex ? 'codex' : 'claude-code', state: 'working' },
+    address: launch?.address ?? 't14g', state: 'live', keep: true, cwd: launch ? runFlag(launch.run, '--cwd') : root,
+    created_ms: codex ? Math.floor(statSync(binary).ctimeMs) : 1795090122648, parent: launch ? runFlag(launch.run, '--parent') : 't9y', pid: jobPid,
+    argv: argv ?? launchArgv(runMarks),
+    labels: launchedLabels ?? labels, status: { app: codex ? 'codex' : 'claude-code', state: 'working' },
     foreground: { name: program, pid: jobPid, argv: foregroundArgv, cwd: sessionCwd },
   };
   // The job record a startup reads, before its worktree exists: a captured record's keys, so Codex has no `foreground`
@@ -1163,9 +1183,9 @@ function witnessHookFixture(t, runtime, { automatedStartup = false, deferStartup
   assert.ok(source, `a captured ${runtime} job record`);
   const captured = source.detail;
   const startupRecord = /** @type {Partial<typeof terminal> & { labels: typeof labels }} */ ({ ...capturedShape(captured, {
-    ...captured, address: terminal.address, argv: terminal.argv, created_ms: terminal.created_ms, cwd: root, parent: terminal.parent,
+    ...captured, address: terminal.address, argv: terminal.argv, created_ms: terminal.created_ms, cwd: terminal.cwd, parent: terminal.parent,
     pid: jobPid, state: 'live', status: terminal.status, ...(!codex && { foreground: { ...terminal.foreground, cwd: root } }),
-  }, CAPTURED_KEPT), labels });
+  }, CAPTURED_KEPT), labels: terminal.labels });
   const coordinatorArgv = codex
     ? ['codex', '--no-daemon', '--enable', 'default_mode_request_user_input', '--', 'fixture Coordinator']
     : ['claude', '--permission-mode', 'auto', '--', 'fixture Coordinator'];
@@ -1227,6 +1247,18 @@ child.spawnSync = (file, args, options) => spawn(file, args?.[0] === '-C' && arg
 ` : '';
   writeFileSync(preload, `import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+import { DatabaseSync } from 'node:sqlite';
+if (process.env.FIXTURE_BUSY_LOCK) {
+  const exec = DatabaseSync.prototype.exec;
+  DatabaseSync.prototype.exec = function (sql) {
+    if (sql === 'BEGIN EXCLUSIVE' && this.location() === process.env.FIXTURE_BUSY_LOCK) {
+      DatabaseSync.prototype.exec = exec;
+      fs.writeFileSync(${JSON.stringify(join(dir, 'busy'))}, 'SQLITE_BUSY');
+      throw Object.assign(new Error('database is locked'), { errcode: 5 });
+    }
+    return exec.call(this, sql);
+  };
+}
 ${redirectFetch}const proc = '/proc/' + (process.env.FIXTURE_JOB_PID ?? ${jobPid});
 const observed = ${JSON.stringify(observed)};
 const observedPath = (path) => {
@@ -1258,7 +1290,7 @@ syncBuiltinESMExports();
   const command = homeLaunch && !codex ? `git -C ${worktree} rev-parse HEAD` : 'git rev-parse HEAD';
   // The process links a hook reads and the Herdr stand-ins it calls; the defaults are an ordinary call's.
   const arrange = ({ actualForeground = terminal.foreground.cwd, thread = sessionId, jobRecord = /** @type {object | null} */ (terminal),
-    leadArgv = coordinator.argv, jobTab = 'tbjob7', listed = terminal.address, jobName = 'job 7' } = {}) => {
+    leadArgv = coordinator.argv, jobTab = 'tbjob7', listed = terminal.address, jobName = 'job 7', send = false } = {}) => {
     for (const [target, path] of [[actualForeground, processCwd], [transcript(thread), openTranscript]]) {
       rmSync(path, { force: true });
       symlinkSync(target, path);
@@ -1267,12 +1299,12 @@ syncBuiltinESMExports();
       [['get', terminal.address, '--json'], jobRecord],
       [['get', coordinator.address, '--json'], { ...coordinator, argv: leadArgv }],
       [['get', 't8y', '--json'], { ...coordinator, address: 't8y', state: 'finished', foreground: null }],
-    ]);
+    ], send);
     const appCalls = standInHerdrRead(dir, bin, 'herdr-app', [[['ls'], roster(jobTab, listed, jobName)]]);
     return { hc, appCalls };
   };
   const hook = ({
-    judge = false, jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
+    judge = false, failureCause = '', jobTab = 'tbjob7', workdir = worktree, cwd = codex || homeLaunch ? root : workdir, actualForeground = terminal.foreground.cwd,
     thread = sessionId, parent = terminal.parent, createdMs = terminal.created_ms, leadArgv = coordinator.argv,
     toolInput = /** @type {{ command?: string, workdir?: string | null }} */ (codex ? { command, workdir } : { command }),
     jobRecord = /** @type {object | null} */ ({ ...terminal, parent, created_ms: createdMs }),
@@ -1292,7 +1324,13 @@ syncBuiltinESMExports();
     assert.equal(run.error, undefined);
     if (!judge) {
       assert.equal(run.status, 0, `${runtime} must permit the ordinary Bash read: ${run.stderr}`);
-      assert.equal(run.stdout, '', 'the hook adds no special permission for the safe read');
+      if (failureCause) {
+        assert.ok(run.stdout, `missing checkout failure context: ${run.stderr}`);
+        assert.deepEqual(JSON.parse(run.stdout), { hookSpecificOutput: { hookEventName: 'PreToolUse',
+          additionalContext: `Checkout witness unavailable: ${failureCause}. If this job resumed after a restart, relay this cause to the Coordinator once.`,
+        } });
+        assert.equal(run.stderr, `block-unsafe-git: checkout witness unavailable: ${failureCause}\n`);
+      } else assert.equal(run.stdout, '', 'the hook adds no special permission for the safe read');
     }
     const nativeReads = hc().slice(before);
     const seat = extraEnv.FABRAIK_SEAT_ROLE !== undefined;
@@ -1331,8 +1369,9 @@ syncBuiltinESMExports();
   };
   // The real startup run as the job's own command. `intercept` acts on the stand-ins it is about to call.
   const startup = ({ intercept = () => {}, thread = sessionId, jobRecord = startupRecord, marks = runMarks, jobTab = 'tbjob7',
-    listed = terminal.address, jobName = 'job 7', servedPid = jobPid } = {}) => {
-    const { hc, appCalls } = arrange({ actualForeground: root, thread, jobRecord, jobTab, listed, jobName });
+    listed = terminal.address, jobName = 'job 7', servedPid = jobPid, send = false, extraEnv = {} } = {}) => {
+    const { hc, appCalls } = arrange({ actualForeground: root, thread, jobRecord, jobTab, listed, jobName, send });
+    const before = hc().length;
     intercept();
     const args = homeLaunch ? ['--home-job', 'fixture', '7', runtime] : ['--repo-job', '7', runtime, commit];
     const run = spawnSync(process.execPath, ['--import', preload, join(root, 'scripts/resume-start.mjs'), ...args], {
@@ -1340,13 +1379,12 @@ syncBuiltinESMExports();
       env: {
         ...env, npm_config_offline: 'true', npm_config_cache: join(home, 'npm-cache'),
         npm_config_userconfig: join(home, 'npmrc'), npm_config_globalconfig: join(home, 'npmrc-global'),
-        ...marks, HC_TERMINAL_ID: terminal.address, ...(codex && { CODEX_THREAD_ID: thread }), FIXTURE_JOB_PID: String(servedPid),
+        ...marks, HC_TERMINAL_ID: terminal.address, ...(codex && { CODEX_THREAD_ID: thread }), FIXTURE_JOB_PID: String(servedPid), ...extraEnv,
       },
     });
     assert.equal(run.error, undefined);
-    hc();
     appCalls();
-    return run;
+    return { ...run, sends: hc().slice(before).filter(([kind]) => kind === 'send') };
   };
   // The witness record of the job's checkout as it stands, from Git paths and directory identities the test reads itself.
   const checkoutRecord = () => {
@@ -1356,7 +1394,7 @@ syncBuiltinESMExports();
     assert.notEqual(admin, common);
     return {
       version: 1, root: integration, origin: 'o/fixture', card: 7, terminalAddress: terminal.address, terminalCreatedMs: terminal.created_ms,
-      parentAddress: terminal.parent, launchFolder: root, runStart: RUN_START, runtime, sessionId,
+      parentAddress: terminal.parent, launchFolder: root, runStart: runMarks.PRE_APPROVED_RUN_SESSION, runtime, sessionId,
       worktree: observedDirectory(worktree), gitAdmin: observedDirectory(admin),
     };
   };
@@ -1406,7 +1444,7 @@ test('ANTI-REGRESSION: guarded Bash witnesses the exact Herdr checkout generatio
       const bytes = `${JSON.stringify(record)}\n`;
       const negative = runtime === 'codex'
         ? [{ workdir: record.root }, { thread: foreignId }, { parent: 't8y' }]
-        : [{ actualForeground: record.root }];
+        : [{ actualForeground: record.root, failureCause: 'the Claude job process could not be verified' }];
       for (const callback of negative) {
         hook(callback);
         assert.deepEqual(namedWitnesses(), [], `${runtime} witnessed uncorroborated input: ${JSON.stringify(callback)}`);
@@ -1505,7 +1543,7 @@ test("ANTI-REGRESSION: a Claude job under Herdr's shell-wrapped Coordinator reco
     [B, '-ilc', W, B, '/usr/bin/env', marker, ...tail],
     [B, '-ic', W, B, '/usr/bin/env', 'claude', marker, '--permission-mode', 'auto', '--', 'fixture Coordinator'],
   ]) {
-    const { stderr } = hook({ leadArgv });
+    const { stderr } = hook({ leadArgv, failureCause: 'the native Claude job parent could not be verified' });
     assert.deepEqual(namedWitnesses(), [], `a wrapped parent was witnessed: ${JSON.stringify(leadArgv)}`);
     assert.match(stderr, /the native Claude job parent could not be verified/);
   }
@@ -1608,6 +1646,67 @@ process.exitCode = status ?? 1;
   return () => readFileSync(log, 'utf8').trimEnd().split('\n').map((line) => JSON.parse(line));
 }
 
+// One real offline startup with the coordinator's launch and one hook. The first exclusive lock attempt is busy,
+// so only a registration that waits for the lock can publish the private record before the HEAD check.
+test('ANTI-REGRESSION: 674 Claude registration survives transient cleanup contention', {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, async (t) => {
+  const options = { automatedStartup: true, deferStartup: true };
+  const repository = witnessRepository(t, 'claude', options);
+  const { root, dir } = repository;
+  const job = jobFixture({ root, spaces: [space('sp1', basename(root), [], null, root)], pages: READY_BOARD() });
+  job.coordinatorAddresses = ['t1'];
+  job.details.t1 = { ...job.details.t0, address: 't1' };
+  assert.equal(await job.start(7, { parent: 't1' }), 0, job.lines.join('\n'));
+  assert.equal(job.runs().length, 1);
+  const run = job.runs()[0];
+  assert.equal(runFlag(run, '--cwd'), root);
+  const launch = { repository, run, address: JSON.parse(job.launch.stdout).address };
+  const { startup, checkoutRecord, folder, hook, terminal, witness, worktree } = witnessHookFixture(t, 'claude', options, launch);
+  const jobTab = terminal.labels['herdr.tab'];
+  const started = startup({ jobTab, extraEnv: { FIXTURE_BUSY_LOCK: join(folder, 'cleanup.lock') } });
+  assert.equal(started.status, 0, started.stderr);
+  assert.ok(started.stdout.split('\n').includes(`job startup ready: ${worktree}`), started.stdout);
+  assert.ok(existsSync(join(dir, 'busy')), `startup never reached the contended lock: ${started.stderr}`);
+  const bytes = `${JSON.stringify(checkoutRecord())}\n`;
+  const entry = assertPrivateWitness(witness, bytes, `registration missed the witness after transient contention: ${started.stderr}`);
+  assert.deepEqual(witnessLines(started), []);
+  assert.equal(hook({ jobTab }).stderr, '');
+  assert.equal(assertPrivateWitness(witness, bytes, 'the HEAD check keeps the witness').ino, entry.ino);
+});
+
+// The root job alone gets PreToolUse context, which is neither a permission decision nor an automatic notice.
+test('ANTI-REGRESSION: 674 Claude checkout HEAD failures inform only the root job', {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, (t) => {
+  const { hook, record, folder, witness, namedWitnesses } = witnessHookFixture(t, 'claude');
+  const sentinel = `${JSON.stringify({ ...record, origin: 'private/conflict' })}\n`;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(witness, sentinel, { mode: 0o600 });
+  const before = lstatSync(witness, { bigint: true });
+  const root = hook({ workdir: record.root, actualForeground: record.root });
+  const child = hook({ payload: { agent_id: 'child' } });
+  hook({ failureCause: 'an existing witness is unreadable or conflicts' });
+  assert.deepEqual([root.stderr, child.stderr], ['', '']);
+  assert.deepEqual(namedWitnesses(), [basename(witness)]);
+  assert.equal(assertPrivateWitness(witness, sentinel, 'the conflicting witness stays').ino, before.ino);
+
+  // During a rebase Git still registers the managed worktree, but without its job branch.
+  const home = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture' });
+  home.git('-C', home.worktree, 'switch', '-q', '--detach', 'HEAD');
+  const sibling = join(dirname(home.worktree), 'job-8');
+  home.git('-C', home.integration, 'worktree', 'add', '-q', '--detach', sibling, 'HEAD');
+  assert.equal(home.hook({ toolInput: { command: `git -C ${sibling} rev-parse HEAD` } }).stderr, '');
+  assert.equal(home.hook({ payload: { agent_id: 'child' } }).stderr, '');
+
+  const standalone = witnessHookFixture(t, 'claude', { automatedStartup: true, deferStartup: true });
+  standalone.git('worktree', 'add', '-q', '--detach', standalone.worktree, 'HEAD');
+  for (const fixture of [home, standalone]) {
+    fixture.hook({ failureCause: 'the registered job checkout could not be verified' });
+    assert.deepEqual(fixture.namedWitnesses(), []);
+  }
+});
+
 // new behaviour. Oracle: literal native values, the fixture's own Git paths and directory stats, and exact private bytes.
 // Recurring cost: three disposable Git fixtures, each with one offline startup and one installed hook start.
 test('ANTI-REGRESSION: 514 startup records the checkout witness at registration, before a failed restore or package installation, and the HEAD check accepts it unchanged', {
@@ -1655,15 +1754,26 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
       const bound = codex ? readFileSync(binding, 'utf8') : undefined;
       const rebind = (fields) => JSON.stringify({ ...JSON.parse(/** @type {string} */ (bound)), ...fields });
       // `prepare` sets up the one fault and returns what startup is given instead of the fixture's own.
-      const refused = (name, prepare, { line = WITNESS_UNVERIFIED, kept = /** @type {string[]} */ ([]) } = {}) => child.test(name, async () => {
+      const refused = (name, prepare, { line = WITNESS_UNVERIFIED, cause = '', kept = /** @type {string[]} */ ([]), failedSend = false } = {}) => child.test(name, async () => {
         let fault;
         try {
           fault = await prepare();
-          const run = fixture.startup(fault.startup);
+          const run = fixture.startup({ ...fault.startup, send: !codex, extraEnv: failedSend ? { FIXTURE_SEND_FAIL: '1' } : {} });
           assertStartupFailedAfterWorktree(run, worktree, true);
           // First, so a missing line is never read as a fault that did not happen.
           fault.check?.(run);
-          assert.deepEqual({ lines: witnessLines(run), witnesses: namedWitnesses() }, { lines: [line], witnesses: kept });
+          assert.deepEqual(namedWitnesses(), kept);
+          if (codex) {
+            assert.deepEqual(witnessLines(run), [line]);
+            return;
+          }
+          assert.ok(cause);
+          const expected = [line === WITNESS_UNVERIFIED ? `${WITNESS_NOT_RECORDED}${cause}; the worktree HEAD check can record it.` : line];
+          if (failedSend) expected.push('resume-start: checkout witness notice: delivery to the Coordinator could not be confirmed.');
+          assert.equal(run.stdout, '');
+          assert.deepEqual(run.stderr.trimEnd().split('\n').slice(0, -2), expected, `expected only the registration cause and any delivery failure: ${run.stderr}`);
+          assert.deepEqual(run.sends, [['send', 't9y', `Fabraik job fixture #7: checkout witness not recorded: ${cause}.`]],
+            'only the local Coordinator gets one fixed notice for the startup card');
         } finally {
           fault?.restore?.();
           if (existsSync(worktree)) git('-C', integration, 'worktree', 'remove', '--force', worktree);
@@ -1680,7 +1790,7 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
         const jobRecord = { ...startupRecord, pid: OTHER_PID,
           ...(!codex && { foreground: { ...startupRecord.foreground, pid: OTHER_PID } }) };
         return { startup: { jobRecord, servedPid: OTHER_PID } };
-      });
+      }, { cause: 'startup is not a descendant of the job process' });
       if (codex) {
         await refused('a foreground that names another process', () => ({ startup: { jobRecord: { ...startupRecord,
           foreground: { ...terminal.foreground, pid: OTHER_PID } } } }));
@@ -1699,13 +1809,13 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
         closeSync(openSync(lock, 'wx', 0o600));
         processFiles(terminal.pid, [threadLock, lock]);
         return { startup: { thread: foreignId }, restore: () => rmSync(lock) };
-      });
+      }, { cause: 'the Claude launch does not match its session and marks' });
       await refused('another card', () => {
         const marks = { ...runMarks, PRE_APPROVED_RUN_CARD: '8' };
         if (codex) writeFileSync(binding, rebind({ card: 8 }));
         const jobRecord = { ...startupRecord, argv: launchArgv(marks), labels: { ...startupRecord.labels, 'fabraik.card': '8' } };
         return { startup: { marks, jobRecord, jobName: 'job 8' } };
-      });
+      }, { cause: 'the registered job checkout could not be verified' });
       if (codex) {
         await refused('a wrong Codex binding', () => {
           writeFileSync(binding, rebind({ repositoryId: 'R_2' }));
@@ -1716,7 +1826,8 @@ test('ANTI-REGRESSION: 514 startup records no witness for an unproved job or a r
           return {};
         });
       }
-      await refused('a wrong placement', () => ({ startup: { jobTab: 'tbmoved' } }));
+      await refused('a wrong placement', () => ({ startup: { jobTab: 'tbmoved' } }),
+        { cause: 'the native Claude job and parent placement could not be verified' });
       const replaceCheckout = `const path = ${JSON.stringify(worktree)};
 fs.renameSync(path, path + '.replaced');
 fs.mkdirSync(path);
@@ -1744,7 +1855,7 @@ fs.copyFileSync(path + '.replaced/.git', path + '/.git');`;
             assert.equal(before.at(-1), `-C ${worktree} rev-parse --verify HEAD^{commit}`, 'the replacement follows its last read');
           },
         };
-      });
+      }, { cause: 'the checkout or Git administration directory changed' });
       await refused('a checkout replaced at the same path and commit during the first native read', () => {
         let reads;
         return {
@@ -1754,7 +1865,7 @@ fs.copyFileSync(path + '.replaced/.git', path + '/.git');`;
             assertReplacedAtSameCommit();
           },
         };
-      });
+      }, { cause: 'the checkout or Git administration directory changed' });
       await refused('a native record replaced after the first proof', () => {
         // A later generation of the terminal that would itself prove, a Codex one with its own binding.
         const created = terminal.created_ms + 1;
@@ -1767,7 +1878,7 @@ process.exit(0);`;
           startup: { intercept: () => { reads = interceptJobReads(bin, terminal.address, 'read > 1', act); } },
           check: () => assert.ok(reads() > 1, 'the job was read again after the first proof'),
         };
-      });
+      }, { cause: 'the job changed during registration' });
       if (codex) {
         // Each proof lists the spaces once, after its own process check: a proof that finds no writer lock never lists
         // them. So a lock dropped at the second listing is lost after the second proof's check.
@@ -1796,7 +1907,7 @@ process.stdout.write(process.getBuiltinModule('node:child_process').execFileSync
         await refused('a held cleanup lock', async () => {
           const lock = await holdLock(folder);
           return { restore: () => lock.release() };
-        }, { line: WITNESS_LOCKED });
+        }, { line: WITNESS_LOCKED, cause: 'another cleanup holds the lock', failedSend: true });
       }
       await refused('a malformed existing record', () => {
         const sentinel = 'marker-514';
@@ -1806,7 +1917,7 @@ process.stdout.write(process.getBuiltinModule('node:child_process').execFileSync
           assert.equal(readFileSync(witness, 'utf8'), sentinel);
           assert.ok(!`${run.stdout}${run.stderr}`.includes(sentinel), run.stderr);
         } };
-      }, { line: WITNESS_CONFLICT, kept: [basename(witness)] });
+      }, { line: WITNESS_CONFLICT, cause: 'an existing witness is unreadable or conflicts', kept: [basename(witness)] });
     });
   }
 
