@@ -1320,7 +1320,7 @@ test("ANTI-REGRESSION: Chief answers an ordinary checkpoint whose question holds
     'an escape in the question': { questions: [planned('One.\nTwo?\u001b[2J')], why: TEXT },
     'a bidirectional override in the question': { questions: [planned('One.\n\u202eTwo?')], why: TEXT },
     'a line feed in a header': { questions: [{ ...planned(`One.\nTwo? ${covers}`), header: 'B plan\n' }], why: TEXT },
-    'a line feed in a label': { questions: [chiefQuestion('B plan', ['Option\nA', 'Option B'])], why: TEXT },
+    'a line feed in a label': { questions: [{ ...PLAN, options: [{ ...PLAN.options[0], label: 'Option\nA' }, PLAN.options[1]] }], why: TEXT },
     'a line feed in a description': { questions: [{ ...PLAN, options: [{ label: 'Option A', description: 'One.\nTwo.' }, PLAN.options[1]] }], why: TEXT },
     'a credential split across two lines': { questions: [planned('One.\nAuthorization: Bearer\nsynthetic0123456789')], why: TEXT },
     'an approval line as the last line': { questions: [chiefQuestion('B plan', ['Park the card', 'Option B'], `One.\n${covers}`)], why: APPROVAL_OR_VERSION, forwarded: true },
