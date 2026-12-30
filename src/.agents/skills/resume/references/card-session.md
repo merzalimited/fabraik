@@ -27,7 +27,7 @@ Before posting or rewriting a `Needs owner:` or `Returned:` comment, or writing 
    finding's entries among them, each a title and one line, under `Suggested cards` in its final message, after any
    decision card and before its `Run result:` line.
 7. **Stops and parks.** A question this skill would put to the owner mid-job parks the job and the run goes on: a
-   decision, plan approval, the owner ask of "4. Plan", a split proposal, the cross-family question. To park: commit what exists as step 1 of
+   decision, plan approval, the owner ask of "4. Plan" or a split proposal. To park: commit what exists as step 1 of
    `handoff` says; write where the job stands in its worklog; post a comment whose first line is
    `Needs owner: <the question, in plain language, standing alone> Job: job/<card> on <machine>.`, the machine being
    what `hostname` prints; move the card to `Backlog`; leave the worktree and branch. Nothing is pushed and no draft

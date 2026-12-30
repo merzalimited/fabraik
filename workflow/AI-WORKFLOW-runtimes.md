@@ -152,8 +152,10 @@ keys and how a later release update changes them.
 Cross-family review is where the layers meet. A review by the other model family sends that family's provider the code,
 the diff, the plan and the card. The settings file records the owner's yes to it as `"crossFamilyReview": true`.
 So it travels with the repository on `main`. A person who clones the repository onto another machine finds it there,
-and so does a fresh session, with no home setting carried across. Naming both runtimes does not record it. A session
-that finds no yes asks the owner before it sends anything to the other family.
+and so does a fresh session, with no home setting carried across. Naming both runtimes does not record it. Without that
+key, a session sends nothing to the other family and does not ask. Where a review would have gone to the other family,
+the family that wrote the change does it, and the pull request says so. The owner can still ask for the other family in
+a job's chat, for that job only.
 
 That yes authorizes sharing material with the other provider and nothing more. It answers no permission prompt.
 Claude Code's shared allow list includes `Bash(git worktree add .claude/worktrees/*)`. So a matching job start gets
@@ -325,7 +327,7 @@ cloud session control and the release of a cloud claim.
 - [The `resume` skill](../src/.agents/skills/resume/SKILL.md#before-intake) under "Before intake": how a session checks
   that its hooks run, and what the owner does when they do not.
 - [The `resume` skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) under "6. Verify and review": how a
-  session reads the recorded cross-family yes, and what it asks where none is recorded.
+  session reads the recorded cross-family yes, and what it does where none is recorded.
 - [The cloud build reference](../src/.agents/skills/resume/references/cloud-build.md): which cards a cloud session builds
   and how. It also says what a local session does at each end, and how a cloud claim is released.
 - [The run reference](../src/.agents/skills/resume/references/runs.md): native app runs and the notification capability
@@ -346,9 +348,6 @@ cloud session control and the release of a cloud claim.
 - **A file of a runtime the repository does not run is in the tree.** The contract test refuses it by path.
   [The `shared-files` skill](../src/.agents/skills/shared-files/SKILL.md#repository-settings-and-requirements) says how to
   remove it or run that runtime instead.
-- **A session asks about cross-family review after the owner said yes.** The yes counts only as
-  `"crossFamilyReview": true` in `.agents/factory-settings.json` on `main`. A yes in an earlier conversation, a home
-  setting or a file naming both runtimes records nothing. So the session asks once per job until the key reaches `main`.
 - **A prompt appears although the owner authorized cross-family review.** That yes answers no permission prompt. Claude
   Code's shared rules approve matching job starts and the checked cleanup helper, within the limits of the command-text
   guard. Other commands follow the runtime mode and a person's own settings. Codex and the operating system each ask

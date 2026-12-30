@@ -13,10 +13,10 @@ Where a Codex-built job's Claude Code `plan-reviewer` dispatch is evidenced out 
 and the [Antigravity Claude fallback](#antigravity-claude-fallback) is eligible, run it first. Run this family's own
 `plan-reviewer` natively by `cross-review` section 4 if authorization is declined, or if the other family's provider
 has an evidenced outage and that fallback is ineligible or did not complete. The pull request body records
-“&lt;seat&gt; reviewed the plan; &lt;reason&gt;; the cross-family plan review was therefore not met”, with the refusal or
-unavailable provider and its evidence as the reason. That record is the whole exception: an undeclared substitution
-is a skip. A review that failed or was capped for any other reason is diagnosed and run again, never substituted or
-claimed clean.
+“&lt;seat&gt; reviewed the plan; &lt;reason&gt;; the cross-family plan review was therefore not met”. The reason is that
+cross-family review was not authorized, or the unavailable provider and its evidence. That record is the whole
+exception: an undeclared substitution is a skip. A review that failed or was capped for any other reason is diagnosed
+and run again, never substituted or claimed clean.
 
 In a repository whose settings file names one runtime, run its own `plan-reviewer` natively and record
 “&lt;seat&gt; reviewed the plan; &lt;reason&gt;; the cross-family plan review does not apply”, naming the single runtime as the
@@ -45,7 +45,8 @@ whole of the route: a single-family review the body does not declare is a skip. 
 supplemental pass.
 
 When cross-family authorization is declined, run one configured primary `reviewer` on this family's own seat and no
-supplemental pass. Record that cross-family review was not authorized and the cross-family gate therefore not met.
+supplemental pass. Directly after the review line, outside the collapsed findings block, record as plain body text that
+cross-family review was not authorized and the cross-family gate therefore not met. It holds `check`.
 
 Where the `code` tier in "6. Verify and review" gives a change of release notes alone one primary pass, run the other
 family's primary `reviewer`, dispatched as `cross-review` section 1 says for that family's seats, and no supplemental

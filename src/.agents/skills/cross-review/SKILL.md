@@ -16,7 +16,7 @@ on the other family's `plan-reviewer` seat before any build, with declared excep
 ## 1. Dispatch the required seats as configured
 
 Dispatch the other family only where the `resume` skill, under "6. Verify and review", finds cross-family review
-authorized or the owner has said yes for this job. On the normal authorized dual-runtime code/sign-off route, dispatch
+authorized for the final review. On the normal authorized dual-runtime code/sign-off route, dispatch
 the other family's `reviewer` and `reviewer-supplemental`, each in a fresh context. Read each seat file and pass its
 settings unchanged, except a model the owner's instruction names for the seat, as the `shared-files` skill says
 under "Model defaults". The supplemental seat reads

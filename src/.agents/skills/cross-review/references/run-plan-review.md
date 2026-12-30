@@ -3,7 +3,7 @@
 This file is part of the `cross-review` skill: a section number in it names a section of [its SKILL.md](../SKILL.md).
 
 Dispatch the other family only where the `resume` skill, under "6. Verify and review", finds cross-family review
-authorized or the owner has said yes for this job.
+authorized for the plan review.
 
 The `resume` skill's Plan step sends a plan-first card's fixed plan to the other family's `plan-reviewer`
 seat: a Claude-written plan goes to Codex and a Codex-written plan goes to Claude. Read each seat's settings
