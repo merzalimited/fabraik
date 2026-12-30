@@ -5627,7 +5627,9 @@ async function loadAgentsModule(source, host) {
     delete globalThis.fabraikAgentsFixtureHost;
   }
 }
-async function installedAgentsSource(t) {
+let agentsInstall;
+// One install serves every caller: the source is a string and no test writes to the bindings.
+const installedAgentsSource = (t) => agentsInstall ??= (async () => {
   const m = herdrMachine(t);
   herdrShipped(m.home);
   const result = await herdrInstall(m, TAG, [m.a]);
@@ -5635,6 +5637,18 @@ async function installedAgentsSource(t) {
   const bindings = agentsBindings(JSON.parse(readFileSync(join(m.home, 'layouts', 'fabraik.json'), 'utf8')));
   assert.equal(bindings.length, 1);
   return { bindings, source: readFileSync(join(m.home, 'mods', bindings[0].content.mod, 'main.js'), 'utf8') };
+})();
+async function agentsPanel(source, { agents, terminals }) {
+  const mod = await loadAgentsModule(source, {
+    agents, terminals, focused: () => ({ agent: 't20', pane: 'p20' }),
+    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
+    props: () => ({}),
+    layout: () => ({ id: 'root', children: [{ id: 'sidebar', size: { px: 268 } }] }),
+  });
+  const panel = new mod.default();
+  const cx = { spawn() {}, focus_handle: () => ({ focus() {}, is_focused: () => false, release() {} }) };
+  panel.init({}, cx);
+  return () => panel.render(cx);
 }
 
 test('ANTI-REGRESSION: the Agents pull request action opens only its exact GitHub URL', async (t) => {
@@ -5767,22 +5781,10 @@ test('the Agents list draws agents started under an agent and leaves out their b
   const terminals = [
     coordinator, row('t21', 't20', 'live', false), jobAgent, row('t23', 't22', 'live', false), row('t24', 't20', 'exited', true, 'idle'),
   ];
-  const mod = await loadAgentsModule(source, {
+  const render = await agentsPanel(source, {
     agents: () => [coordinator, jobAgent], terminals: () => terminals,
-    panes: () => [], spaces: () => [], focused: () => ({ agent: 't20', pane: 'p20' }),
-    nextCommand: () => new Promise(() => {}), notify() {}, run() {},
-    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
-    props: () => ({}), shared: () => undefined, setShared() {}, setAgentOrder() {}, window: () => ({}),
-    openOverlay() {}, closeOverlay() {},
-    layout: () => ({ id: 'root', children: [{ id: 'sidebar', size: { px: 268 } }] }),
   });
-  const panel = new mod.default();
-  const cx = {
-    open_url() {}, stop_propagation() {}, notify() {}, bind_keys() {}, spawn() {},
-    focus_handle: () => ({ focus() {}, is_focused: () => false, release() {} }),
-  };
-  panel.init({}, cx);
-  const ids = agentsFixtureElements(panel.render(cx)).map((node) => node.elementId).filter((id) => /^(?:ag|sub)-t\d+$/.test(id));
+  const ids = agentsFixtureElements(render()).map((node) => node.elementId).filter((id) => /^(?:ag|sub)-t\d+$/.test(id));
   assert.deepEqual(ids, ['ag-t20', 'sub-t22']);
 });
 
@@ -5794,24 +5796,12 @@ test('ANTI-REGRESSION: a nested job row shows how long its job has run and never
   const coordinator = { address: 't20', pane: 'p20', parent: null, state: 'live', name: 't20', status: 'idle', program };
   const job = { address: 't22', pane: 'p22', parent: 't20', state: 'live', name: 'Job 22', status: 'working', program };
   let terminal = job;
-  const mod = await loadAgentsModule(source, {
+  const render = await agentsPanel(source, {
     agents: () => [coordinator, terminal], terminals: () => [coordinator, terminal],
-    panes: () => [], spaces: () => [], focused: () => ({ agent: 't20', pane: 'p20' }),
-    nextCommand: () => new Promise(() => {}), notify() {}, run() {},
-    theme: () => new Proxy({}, { get: (_target, name) => String(name) }),
-    props: () => ({}), shared: () => undefined, setShared() {}, setAgentOrder() {}, window: () => ({}),
-    openOverlay() {}, closeOverlay() {},
-    layout: () => ({ id: 'root', children: [{ id: 'sidebar', size: { px: 268 } }] }),
   });
-  const panel = new mod.default();
-  const cx = {
-    open_url() {}, stop_propagation() {}, notify() {}, bind_keys() {}, spawn() {},
-    focus_handle: () => ({ focus() {}, is_focused: () => false, release() {} }),
-  };
-  panel.init({}, cx);
   const wordsFor = (labels) => {
     terminal = labels ? { ...job, labels } : job;
-    const row = agentsFixtureElements(panel.render(cx)).find((node) => node.elementId === 'sub-t22');
+    const row = agentsFixtureElements(render()).find((node) => node.elementId === 'sub-t22');
     assert.ok(row, 'sub-t22 renders');
     return agentsFixtureWords(row);
   };
