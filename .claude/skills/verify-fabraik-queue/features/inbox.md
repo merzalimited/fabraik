@@ -24,7 +24,10 @@ header holds the icon buttons that open the other views, Refresh and Close.
 - `inbox.unrecordable`: an approving tile of a Needs you card the queue cannot record, drawn off with its cause.
 - `inbox.marker`: a Show me first marker question's Needs you card: while the Inbox reads for its decision card, where
   it finds none or fails, once it shows the card, and where the job asked about the saved version or another.
-- `inbox.pull-link`: the open pull requests of a Needs you card's board card, each a link under its meta line.
+- `inbox.pull-link`: the pull requests a Needs you card's approval questions name and its board card's open ones, each a
+  link under its meta line.
+- `inbox.receipt`: an approval question's closed "Verification receipt", last in a Needs you card's footer, and the facts
+  it opens to.
 - `inbox.handled`: the Handled today line. Answer a card, see it leave Needs you and be counted on the line, open the
   line to its row with its receipt and the time it was asked, and press its Undo where one is offered.
 - `inbox.running`: the Running section. A job's row shows its space and card number, its card's title, a bar of four steps,
@@ -121,9 +124,17 @@ Preconditions: the private window from [SKILL.md](../SKILL.md) is launched and i
     decision card and screenshot may appear under its question. Check the same refusal with just the screenshot hash
     changed in the ask. Replace `version` with `versionUnread` and a cause. The well shows "The job could not read the
     version it asked about" and that cause in place of the decision card and screenshot.
-- Pull request links (`inbox.pull-link`), where a waiting card's board card has open pull requests: a row under its meta
-  line holds "PR #<n>", or "PR #<n>, draft", for each, the same links its Decisions card shows, or "No pull request link:
-  <cause>" where the read gives no address. Do not press one in a stand-in scene, since it opens the owner's browser.
+- Pull request links (`inbox.pull-link`), where a waiting card's board card has open pull requests or its approval question
+  names one: a row under its meta line holds "PR #<n>", or "PR #<n>, draft", for each, the same links its Decisions card
+  shows, and "No pull request link: <cause>" where a listed one has no address and no link of its number. Do not press
+  one in a stand-in scene, since it opens the owner's browser.
+- Verification receipt (`inbox.receipt`), on the stand-in scene of [decisions.md](decisions.md)'s deferral step with its
+  ask in Needs you: the card's title is the question's words, with no "Approval covers" line, "PR #<n>" stands under the
+  meta line and the closed "Verification receipt" is the last part of the footer, under the answer box. Capture as
+  `<slice>-inbox-receipt-closed`. Press the receipt: "Card", "Pull request", "Commit" and "Review", or "Settings policy",
+  each read whole and equal to the saved question's last line. Capture as `<slice>-inbox-receipt`. Press it again: the
+  facts go and no write is logged. A receipt that starts open, a value cut short or unlike the saved line, or a press
+  that writes fails the proof.
 - Handled, where a session waits: press an answer, then take a fresh `shot`. The card has left Needs you, the hero no
   longer counts it, and the closed Handled today line counts it. Press the line: its Handled row shows the receipt and
   "Asked" with a time, with no Undo, since a sent answer cannot be taken back. Press the line again and the row goes.

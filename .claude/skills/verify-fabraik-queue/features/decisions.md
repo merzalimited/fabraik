@@ -26,7 +26,10 @@ Proof Viewer. The rail's switch turns it to the cards handled today.
 - `decisions.release`: a Show me first card's release of the version drawn, its refusal and a release that did not finish.
 - `decisions.request-changes`: the note sent to the job as its marker question's answer, with the marker left on.
 - `decisions.put-aside`: a Show me first card hidden whole, with its return at a new version or question.
-- `decisions.pull-link`: the selected card's open pull requests, each a link in its meta row.
+- `decisions.pull-link`: the pull requests the selected card's approval questions name and its open ones, each a link in
+  its meta row.
+- `decisions.receipt`: an approval question's closed "Verification receipt", last in the reading column, and the facts it
+  opens to.
 - `decisions.proof`: the Proof Viewer's four tabs, "Screenshots (<n>)", "Before & after", "Test log" and "Diff".
 - `decisions.lightbox`: the dialog a press on any screenshot opens, here, in the Inbox, a side sheet or a merge report.
 - `decisions.narrow`: the rail and the two columns in a narrow window.
@@ -114,26 +117,36 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   - Save `$P/home/data/fabraik-asks/<terminal>/<32 hex>/ask.json` with `format` 1, its `id`, `terminal`, the sleeping
     script's `pid`, `card`, `worktree`, `repository`, `kind` `question`, `toolName` `AskUserQuestion`, `askedAt` and one question that
     follows the deferral form in [the Herdr job reference](../../../../src/.agents/skills/resume/references/herdr-job.md).
-  - Read the findings, the sentence on where to answer and the whole "Approval covers" line, uncut, and capture as
-    `<slice>-decisions-question`. Press the approving choice: the card stays, its choices stay live, and the refusal
+  - Read the findings, the sentence on where to answer, the "PR #<n>" link and the closed "Verification receipt", with
+    no "Approval covers" line, and capture as `<slice>-decisions-question`. Open the receipt and read each value whole, as
+    under Verification receipt below, then close it. Press the approving choice: the card stays, its choices stay live, and the refusal
     reads "<choice> failed: the queue refused it". Capture as
     `<slice>-decisions-refusal`.
   - Press it again: the card leaves the waiting cards, its receipt under "Handled today" reads "Sent; waiting for the job to
     take it", and the folder holds an
     `answer.json` written `by` `panel`. Both logged writes carry exactly the card, pull request, commit and review the
-    line shows.
-  - An `answer.json` after the refused press, a logged value that differs from the line, or a line cut short fails the
+    receipt shows.
+  - An `answer.json` after the refused press, a logged value that differs from the receipt, or a value cut short fails the
     proof. The same press on a settings question is not driven here.
   - The same scene with a testing-gaps question (`decisions.testing-gaps`): its question follows the testing-gaps form
     in [the owner-answer reference](../../../../src/.agents/skills/resume/references/owner-answer.md) (the header `Testing gaps`, the options
     `Merge and accept these testing gaps` and `Park the card`, one `Failed:` and one `Untested:` line copied whole, and
     the last line "Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>."), and its
-    stand-in fails the first `approve-deferral` and lets the next succeed. Read both disclosed lines and the whole
-    "Approval covers" line, uncut, and capture as `<slice>-decisions-gaps-question`. The first press shows the refusal
+    stand-in fails the first `approve-deferral` and lets the next succeed. Read both disclosed lines, the "PR #<n>" link
+    and the closed receipt, with no "Approval covers" line, and capture as `<slice>-decisions-gaps-question`. Open the
+    receipt, read each value whole and close it. A value cut short fails the proof. The first press shows the refusal
     and the folder holds no `answer.json`; capture as `<slice>-decisions-gaps-refusal`. The second press records and
     its receipt under "Handled today" reads "Sent; waiting for the job to take it"; capture as `<slice>-decisions-gaps-sent`. Both
-    logged writes carry `--kind=testing-gaps` and `--shown` equal to the question text, with exactly the card, pull
-    request, commit and review the line shows, and the folder then holds an `answer.json` written `by` `panel`.
+    logged writes carry `--kind=testing-gaps` and `--shown` equal to the saved question text, its "Approval covers" line
+    included, with exactly the card, pull request, commit and review the receipt shows, and the folder then holds an `answer.json` written `by` `panel`.
+- Verification receipt (`decisions.receipt`), on the deferral stand-in scene above, with the ask waiting:
+  - Closed, "Verification receipt" is the last part of the reading column, its chevron pointing right, and no commit or
+    review shows on the card. The meta row holds "PR #<n>" for the question's pull request. Do not press the link.
+  - Press the receipt. The chevron points down and the pairs read "Card", "Pull request", "Commit" and "Review", or
+    "Settings policy" for a settings question, each value whole and equal to the saved question's last line. Capture as
+    `<slice>-decisions-receipt`. Press it again: the facts go and no write is logged.
+  - A receipt that starts open, a value cut short or unlike the saved line, a wrong name over a value or a press that
+    writes fails the proof.
 - Release warning (`decisions.release-warning`), on the deferral stand-in scene above with its stand-in reader reporting
   a release newer than the installed panel's in the same format: read the `Problem:` line in Decisions and Floor. It
   names both releases and says to rerun the Herdr add-on's setup, and the repository's items still show. Capture as
@@ -144,7 +157,9 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   `<slice>-decisions-unknown-option`. A press that sends, or a logged write, fails the proof.
 - Unrecordable approval (`decisions.unrecordable`), on the deferral stand-in scene above with two asks saved in place of
   one: the first holds `repositoryUnread` in place of `repository`, and the second's one question ends with a line break
-  after its approval line. Both cards show in the rail, each with its approving choice. For each card, the frozen
+  after its approval line. Both cards show in the rail, each with its approving choice. The first draws its words, the
+  "PR #<n>" link and the closed receipt. The second draws its question whole, the "Approval covers" line included, with
+  no receipt. For each card, the frozen
   observation: the approving choice, `<label> for card <n>`, is drawn off in `dim`, is neither solid nor the preferred
   tile, and no other choice is solid or preferred in its place; the muted line `This approval cannot be recorded:
   <cause>` is the first line in its footer. The cause is "the job's repository could not be read, so the approval has
@@ -211,10 +226,12 @@ Preconditions: the Inbox shows after Close on the Board, as in [board.md](board.
   waits, the write log is unchanged, and "Handled today" holds "Put aside for now" with Undo. Press Refresh: the card stays
   hidden. Remove the ask folder and refresh: it still does. Change the merge's `head` and refresh: the card waits again.
   Capture the receipt as `<slice>-decisions-put-aside`.
-- Pull request links (`decisions.pull-link`), where the read gives a card open pull requests and their address: each reads
-  "PR #<n>", or "PR #<n>, draft", in the meta row, with the tooltip "Open pull request <n> in the browser". Do not press
-  one in a stand-in scene, since it opens the owner's browser. With no address the row reads "No pull request link:
-  <cause>" and holds no link.
+- Pull request links (`decisions.pull-link`), where the read gives a card open pull requests and their address, or a
+  card's approval question names one: each reads "PR #<n>", or "PR #<n>, draft", in the meta row, with the tooltip "Open
+  pull request <n> in the browser". An approval's link comes first and each address shows once. Do not press one in a
+  stand-in scene, since it opens the owner's browser. Where the read gives no address, a listed pull request with no link
+  of its number leaves "No pull request link: <cause>" in the row. An approval's link shows with or without the read's
+  address.
 - Proof Viewer (`decisions.proof`), on the Show me first scene with the stand-in reader extended first: 951's merge has at
   least three screenshots of unequal size, a `lookAt` note for the first alone, one pair, a `head` and an `identity`, and the
   reader's `proof` prints receipts and a diff, one of them cut short. Each step below is a press and a fresh `shot`:

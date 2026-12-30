@@ -11,7 +11,8 @@ import * as queueModule from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { shortAlias } from './board-toolkit-copy.mjs';
 import { QUEUE, temporaryFolder, releasedHome, collectorDocument, ENROLLED, homeRoute, recordingReader, called, isDisabled, labelOf, strings,
   nodesOf, queueCall, ran, named, selectCard, itemScene, selectedScene, menuAskId, waitingMenu, herdrAgent, inboxScene, COLOUR, askFolder, GONE_PID,
-  blockedAt, writeAsk, DELIVERED, TAB, menuItem, codexAnswerCommand, DEFER_LABEL, SETTINGS_LABEL, approvalGit, repositoryWithJobs } from './herdr-queue-fixtures.mjs';
+  blockedAt, writeAsk, DELIVERED, TAB, menuItem, codexAnswerCommand, DEFER_LABEL, SETTINGS_LABEL, approvalGit, repositoryWithJobs, decisionsScene, panelCache,
+  queueItem, boardOf, boardCard, DELIVER_VERSION, buttonsIn, nameOf, flowOf, assertInOrder, reload } from './herdr-queue-fixtures.mjs';
 
 // The queue's exports, looked up when a test calls one, so a test of one the queue does not export fails on its own assertion.
 const queueExports = /** @type {Record<string, (options: object) => unknown>} */ (/** @type {unknown} */ (queueModule));
@@ -822,9 +823,11 @@ const isSolidButton = (button) => called(button, 'bg').some(([role]) => role ===
 const isPreferredTile = (tile) => called(tile, 'border_color').at(-1)?.[0] === 'ansi5';
 const answerMenus = (host) => ran(host).filter(({ args }) => args[1] === 'answer-menu');
 // The item drawn in Decisions with its card selected and in the Inbox, each with how that view shows a preferred choice.
-async function approvalViews(item) {
-  const decisions = await selectedScene([item], item.key);
-  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }) });
+// `boards` are the saved queue's boards, none unless a test gives them.
+async function approvalViews(item, boards = []) {
+  const decisions = await decisionsScene({ ...panelCache([item]), boards });
+  await selectCard(decisions, item.key);
+  const inbox = await inboxScene({ agents: [herdrAgent('t1', 'blocked', 1)], printed: () => ({ items: [item], problems: [] }), cache: { ...panelCache([]), boards } });
   return [{ view: 'Decisions', host: decisions, preferred: isSolidButton }, { view: 'the Inbox', host: inbox, preferred: isPreferredTile }];
 }
 
@@ -929,6 +932,167 @@ test('ANTI-REGRESSION: the panel sends an approval pick with the line it drew', 
     expected[name] = off ? [] : [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...(line === undefined ? [] : [`--covers=${lastLineOf(line)}`]))];
   }
   assert.deepEqual(actual, expected);
+});
+
+// existing behaviour (card #741, claim C3): a line that is not exactly an approval line stays in front of the owner, who approves it.
+test('ANTI-REGRESSION: a question whose last line is not exactly an approval line is drawn whole', async () => {
+  const line = deferralLine();
+  const asked = (last) => approvalQuestion('deferral', last);
+  const rows = /** @type {[string, ReturnType<typeof approvalQuestion>][]} */ ([
+    ['an address on another host', asked(deferralLine('https://example.com/example-owner/palette/pull/12'))],
+    ['an owner with a character outside the name set', asked(deferralLine('https://github.com/example?owner/palette/pull/12'))],
+    ['a commit of 39 characters', asked(line.replace(APPROVED_COMMIT, APPROVED_COMMIT.slice(1)))],
+    ['a commit in upper case', asked(line.replace(APPROVED_COMMIT, APPROVED_COMMIT.toUpperCase()))],
+    ['a review of 63 characters', asked(deferralLine(APPROVAL_PULL, APPROVED_REVIEW.slice(1)))],
+    ['no final full stop', asked(line.slice(0, -1))],
+    ['words after the line on the same line', asked(`${line} Merge it now.`)],
+    ['a line break after the approval line', asked(`${line}\n`)],
+    ['another line of words after the approval line', asked(`${line}\nMerge it now.`)],
+    ['an approval line ending in a carriage return', asked(`${line}\r`)],
+    ['nothing but the approval line', { ...asked(line), question: line }],
+    ['a pull request number past the safe integer range', asked(deferralLine('https://github.com/example-owner/palette/pull/9007199254740993'))],
+    ['an owner that is a double dot segment', asked(deferralLine('https://github.com/../palette/pull/12'))],
+    ['a repository that is a double dot segment', asked(deferralLine('https://github.com/example-owner/../pull/12'))],
+    ['an owner that is a single dot segment', asked(deferralLine('https://github.com/./palette/pull/12'))],
+    ['a repository that is a single dot segment', asked(deferralLine('https://github.com/example-owner/./pull/12'))],
+    ['words of spaces alone above the line', { ...asked(line), question: `   \n${line}` }],
+  ]);
+  for (const [why, question] of rows) {
+    for (const { view, host } of await approvalViews(waitingMenu(1, { questions: [question], approvals: { [DEFER_LABEL]: null } }))) {
+      const tree = host.render();
+      assert.ok(strings(tree).includes(question.question), `${why}, ${view}: the whole question is drawn`);
+      assert.deepEqual(nodesOf(tree, 'button').map(labelOf).filter((label) => label?.startsWith('Verification receipt')), [], `${why}, ${view}: no receipt`);
+    }
+  }
+});
+
+// existing behaviour (card #741, claim C4): the queue binds a pick to the raw question, however the panel draws it.
+test('ANTI-REGRESSION: an approval picked in Decisions or the Inbox sends its question whole, its last line as covers and a testing-gaps question as shown', async () => {
+  const deferral = approvalQuestion('deferral', deferralLine());
+  const gaps = gapsQuestion();
+  const settings = approvalQuestion('settings', settingsLine());
+  const rows = /** @type {[string, string, { question: string }, string[]][]} */ ([
+    ['a deferral', DEFER_LABEL, deferral, [`--covers=${deferralLine()}`]],
+    ['testing gaps', GAPS_LABEL, gaps, [`--covers=${deferralLine()}`, `--shown=${gaps.question}`]],
+    ['a settings change', SETTINGS_LABEL, settings, [`--covers=${settingsLine()}`]],
+  ]);
+  for (const [why, label, question, operands] of rows) {
+    const item = waitingMenu(1, { questions: [question], approvals: { [label]: null } });
+    for (const { view, host } of await approvalViews(item)) {
+      await host.click(named(host.render(), `${label} for card 5`));
+      const record = { format: 1, askId: item.askId, by: 'panel', answers: { [question.question]: { choices: [label] } } };
+      assert.deepEqual(answerMenus(host), [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...operands)], `${why}, ${view}`);
+    }
+  }
+});
+
+// Card #741, claims C1 and C2. The expected words, link, facts and names are written by hand from the card's acceptance criteria,
+// the Visual direction and the owner-answer reference's line forms, never read off the panel.
+const wordsAbove = (question) => question.question.split('\n').slice(0, -1).join('\n');
+const RECEIPT = 'Verification receipt';
+const receiptsIn = (tree) => buttonsIn(tree).filter((button) => nameOf(button) === RECEIPT);
+
+// new behaviour (card #741, claim C1)
+test('an approval question draws its words and a pull request link in Decisions and the Inbox, never its raw approval line', async () => {
+  const deferral = approvalQuestion('deferral', deferralLine());
+  const gaps = gapsQuestion();
+  const settings = approvalQuestion('settings', settingsLine());
+  // The words each row draws, no raw line or value of it, and one link to the pull request that runs no command.
+  const assertReadable = async (host, words, why, link = { name: 'PR #12', url: 'https://github.com/example-owner/palette/pull/12' }) => {
+    const tree = host.render();
+    const drawn = strings(tree);
+    for (const text of words) assert.ok(drawn.includes(text), `${why}: the words are drawn without the approval line: ${drawn.join(' | ')}`);
+    for (const hidden of ['Approval covers', APPROVAL_PULL, APPROVED_COMMIT, APPROVED_REVIEW, APPROVED_POLICY]) {
+      assert.deepEqual(drawn.filter((text) => text.includes(hidden)), [], `${why}: ${hidden} is not drawn`);
+    }
+    const links = buttonsIn(tree).filter((button) => nameOf(button).startsWith('PR #'));
+    assert.deepEqual(links.map(nameOf), [link.name], `${why}: one link`);
+    const before = ran(host).length;
+    await host.click(links[0]);
+    assert.deepEqual(host.opened, [link.url], `${why}: the address opened`);
+    assert.deepEqual(ran(host).slice(before), [], `${why}: the link runs no command`);
+  };
+  const listed = [boardOf('a', [boardCard(5, 'a5', 'In review', 1, { pulls: [{ number: 12, draft: false }] })],
+    { pullsFrom: 'example-owner/palette', pullsAt: 'https://github.com/example-owner/palette' })];
+  const recased = [boardOf('a', [boardCard(5, 'a5', 'In review', 1, { pulls: [{ number: 12, draft: true }] })],
+    { pullsFrom: 'Example-Owner/Palette', pullsAt: 'https://github.com/Example-Owner/Palette' })];
+  const unread = [boardOf('a', [], { unreadable: 'the board could not be read' })];
+  const menu = (question, label, fields) => waitingMenu(1, { questions: [question], approvals: { [label]: null }, ...fields });
+  const rows = /** @type {[string, ReturnType<typeof waitingMenu>, string[], object[]?, { name: string, url: string }?][]} */ ([
+    ['a deferral', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)]],
+    ['testing gaps', menu(gaps, GAPS_LABEL), [wordsAbove(gaps)]],
+    ['a settings change', menu(settings, SETTINGS_LABEL), [wordsAbove(settings)]],
+    ['a pull request the board already lists', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)], listed],
+    ["a Coordinator's question", menu(deferral, DEFER_LABEL, { role: 'coordinator', card: undefined }), [wordsAbove(deferral)]],
+    ['a board that is unread', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)], unread],
+    ['a draft pull request the board lists in other capitals', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)], recased,
+      { name: 'PR #12, draft', url: 'https://github.com/Example-Owner/Palette/pull/12' }],
+    ['two questions, one an approval', waitingMenu(1, { questions: [deferral, COLOUR], approvals: { [DEFER_LABEL]: 'the approval is asked with 2 questions; it must be asked alone' } }),
+      [wordsAbove(deferral), COLOUR.question]],
+  ]);
+  for (const [why, item, words, boards, link] of rows) {
+    for (const { view, host } of await approvalViews(item, boards)) await assertReadable(host, words, `${why}, ${view}`, link);
+  }
+
+  // A released question, a job's marker question over its saved merge, draws its words in the reading column alone.
+  const marked = { ...deferral, options: ['I removed the marker', PARK].map((label) => ({ label, description: `Choose ${label}` })) };
+  const marker = waitingMenu(1, { version: DELIVER_VERSION, questions: [marked] });
+  const merge = queueItem('merge', 5, { ...DELIVER_VERSION, column: 'In review' });
+  const released = await decisionsScene({ ...panelCache([merge, marker]),
+    boards: [boardOf('a', [boardCard(5, 'a5', 'In review', 1)], { moves: true, places: true, releases: true })] });
+  await selectCard(released, marker.key);
+  assert.equal(buttonsIn(released.render()).filter((button) => nameOf(button) === 'Approve & release Show me first').length, 1, 'the question is drawn released');
+  await assertReadable(released, [wordsAbove(marked)], 'a released question in Decisions');
+});
+
+// new behaviour (card #741, claim C2)
+test("ANTI-REGRESSION: an approval's verification receipt starts closed and opens to the card, pull request, commit and review or settings policy its line names", async () => {
+  const rows = /** @type {[string, ReturnType<typeof approvalQuestion>, string, string, string][]} */ ([
+    ['a deferral', approvalQuestion('deferral', deferralLine()), DEFER_LABEL, 'Review', APPROVED_REVIEW],
+    ['testing gaps', gapsQuestion(), GAPS_LABEL, 'Review', APPROVED_REVIEW],
+    ['a settings change', approvalQuestion('settings', settingsLine()), SETTINGS_LABEL, 'Settings policy', APPROVED_POLICY],
+  ]);
+  for (const [why, question, label, digestName, digest] of rows) {
+    const facts = ['Card', '857', 'Pull request', APPROVAL_PULL, 'Commit', APPROVED_COMMIT, digestName, digest];
+    for (const { view, host } of await approvalViews(waitingMenu(1, { questions: [question], approvals: { [label]: null } }))) {
+      const receipt = () => {
+        const found = receiptsIn(host.render());
+        assert.equal(found.length, 1, `${why}, ${view}: one ${RECEIPT} button`);
+        return found[0];
+      };
+      const assertClosed = (when) => {
+        assert.equal(labelOf(receipt()), 'Verification receipt for card 5, closed', `${why}, ${view}, ${when}: the name`);
+        const drawn = strings(host.render());
+        assert.deepEqual(drawn.filter((text) => text === '857' || text === 'Commit'
+          || [APPROVAL_PULL, APPROVED_COMMIT, digest].some((value) => text.includes(value))), [], `${why}, ${view}, ${when}: no value is drawn`);
+      };
+      assertClosed('at first');
+      // The receipt is the last reading block in Decisions, above the answers, and the last part of the card in the Inbox.
+      const [words, answer] = [wordsAbove(question), 'Other answer for card 5'];
+      assertInOrder(flowOf(host.render()), view === 'Decisions' ? [words, RECEIPT, answer] : [words, answer, RECEIPT], `${why}, ${view}: the receipt's place`);
+      const before = ran(host).length;
+      await host.click(receipt());
+      assert.equal(labelOf(receipt()), 'Verification receipt for card 5, open', `${why}, ${view}: the name once open`);
+      const drawn = strings(host.render());
+      const from = drawn.indexOf('Card');
+      assert.deepEqual(drawn.slice(from, from + facts.length), facts, `${why}, ${view}: the facts in order, each whole: ${drawn.join(' | ')}`);
+      await host.click(receipt());
+      assertClosed('pressed again');
+      assert.deepEqual(ran(host).slice(before), [], `${why}, ${view}: neither press runs a command`);
+    }
+  }
+
+  // A changed question starts closed, though the one it replaced was open.
+  // Two successive local asks on one terminal and card, which carry no version.
+  const asked = (n, question) => waitingMenu(1, { key: `menu:t1/${menuAskId(n)}`, askId: menuAskId(n), questions: [question], approvals: { [DEFER_LABEL]: null } });
+  const earlier = asked(1, approvalQuestion('deferral', deferralLine()));
+  const host = await selectedScene([earlier], earlier.key);
+  await host.click(receiptsIn(host.render())[0]);
+  assert.equal(labelOf(receiptsIn(host.render())[0]), 'Verification receipt for card 5, open', 'the earlier question was open');
+  await reload(host, [asked(2, approvalQuestion('deferral', deferralLine(APPROVAL_PULL, CHANGED_REVIEW)))]);
+  assert.deepEqual(receiptsIn(host.render()).map(labelOf), ['Verification receipt for card 5, closed'], 'the changed question starts closed');
+  await host.click(receiptsIn(host.render())[0]);
+  assert.ok(strings(host.render()).includes(CHANGED_REVIEW), 'the second ask is the one drawn');
 });
 
 // new behaviour (card #393, claim K): the comparison is by folder, so a registered checkout is found through its 8.3 alias and a

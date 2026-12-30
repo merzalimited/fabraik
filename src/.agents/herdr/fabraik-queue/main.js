@@ -526,6 +526,25 @@ const isSimple = (item) => menuForm(item).length === 1 && !menuForm(item)[0].mul
 const menuDraftKey = (item, index) => `${versioned(item)}#${isHeldMenu(item) ? item.questions[index]?.id : index}`;
 const menuTitle = (item) => (item.kind === "question" ? item.questions[0].header : item.kind === "permission" ? item.toolName : "Plan");
 const menuLine = (item) => (item.kind === "question" ? item.questions[0].question : item.kind === "permission" ? `Wants to run ${item.toolName}` : "Plan ready");
+// The last line of an approval question, a strict subset of `queue.mjs`'s `APPROVAL_LINE`, which the panel cannot import:
+// only a line that matches whole is read into its facts, so a drift between the two draws the line as written.
+const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/github\.com\/(?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
+// The question `text` read as an approval: its words above that line and the line's facts. Undefined where the last line
+// is no such line, its pull request number is past a safe integer or no words stand above it.
+function approvalOf(text) {
+  if (!isText(text)) return undefined;
+  const lines = text.split("\n");
+  const line = String(lines.pop()).match(APPROVAL_LINE);
+  const words = lines.join("\n").replace(/[\r\n]+$/, "");
+  if (line === null || words.trim() === "") return undefined;
+  const [, card, url, number, commit, kind, digest] = line;
+  if (!Number.isSafeInteger(Number(number))) return undefined;
+  return { words, card, url, number: Number(number), commit, kind, digest };
+}
+const approvalsOf = (item) => (item.category === "menu" && item.kind === "question"
+  ? item.questions.map((q) => approvalOf(q.question)).filter((approval) => approval !== undefined) : []);
+// A question as the panel draws it. A pick and every record key keep the question whole.
+const wordsOf = (question) => approvalOf(question)?.words ?? question;
 const titleOf = (item) => (item.category === "menu" ? menuTitle(item) : item.title);
 // An Inbox ask's pill label, its theme role and the anchors leading its card; an undelivered handoff, whatever its kind,
 // and a session with no ask are Blocked.
@@ -813,6 +832,16 @@ const offersUndo = (mark) => mark.local || Boolean(mark.record);
 
 // A button pressed by `onClick`, or, where it is null, a button beneath the open sheet, which takes no press and no Tab.
 const pressedBy = (button, onClick) => (onClick === null ? button.tab_stop(false) : button.on_click(onClick));
+
+// A full-width line that opens what follows it and closes it, its chevron saying which.
+function disclosure(t, id, text, name, open, outline, onClick) {
+  return pressedBy(Button.new(id).w_full().min_h(24).px(10).py(7).flex().items_center().justify_between().gap(6)
+    .rounded(6).border_1().border_color(outline).bg(t.surface).text_size(12).text_color(t.muted)
+    .focus((s) => s.border_color(t.foreground)).accessibility_label(`${name}, ${open ? "open" : "closed"}`), onClick)
+    .when(onClick !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+    .child(div().min_w(0).child(text))
+    .child(svg(open ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted));
+}
 
 function controlButton(t, id, label, onClick, disabled = false, outline = t.border) {
   return pressedBy(Button.new(id).h(24).min_w(24).px(8).flex().items_center().justify_center().rounded(6).border_1()
@@ -2225,6 +2254,9 @@ export default class Queue extends View {
     this.railSought = null;
     // Whether the Inbox's Handled today line is open on its rows.
     this.handledOpen = false;
+    // The versioned keys of the items whose verification receipt is open.
+    /** @type {Set<string>} */
+    this.receiptsOpen = new Set();
     // Whether the Board's Coordinator controls are open, which lasts only for this opening; they start open where Close in
     // Settings returns here, and their Project settings then takes the keyboard.
     this.controlsOpen = this.view === "board" && props()?.controls === true;
@@ -4401,7 +4433,7 @@ export default class Queue extends View {
   }
 
   questionLines(t, q) {
-    return [div().child(q.question), ...q.options.filter((option) => option.description).map((option) => mutedLine(t, `${option.label}: ${option.description}`))];
+    return [div().child(wordsOf(q.question)), ...q.options.filter((option) => option.description).map((option) => mutedLine(t, `${option.label}: ${option.description}`))];
   }
 
   itemDetail(item, t, fromSheet = false) {
@@ -4704,30 +4736,57 @@ export default class Queue extends View {
       safe: isText(board.pullsAt) && board.pullsAt.startsWith("https://github.com/") };
   }
 
-  // The links to a card's open pull requests, then why one is not offered or the list may be short.
+  // The links to the pull requests an item's approvals name and to its card's open ones, each address once whatever
+  // its capitals, then why a listed one is not offered or the list may be short.
   pullLinks(t, item) {
-    const read = this.pullsOf(item);
-    if (read === null) return [];
-    const { board, pulls, safe } = read;
-    const link = ({ number, draft }) => {
-      const open = this.itemAction(false, (_event, cx) => cx.open_url(`${board.pullsAt}/pull/${number}`));
-      return pressedBy(Button.new(`fabraik-queue-pull:${item.key}:${number}`).h(24).min_w(24).px(8).flex().items_center().justify_center()
+    const { board, pulls = [], safe = false } = this.pullsOf(item) ?? {};
+    const listed = safe ? pulls.map(({ number, draft }) => ({ number, draft, url: `${board.pullsAt}/pull/${number}` })) : [];
+    const approved = new Map(approvalsOf(item).map(({ number, url }) => [url.toLowerCase(), { number, url, draft: false }]));
+    for (const { url } of listed) approved.delete(url.toLowerCase());
+    const links = [...approved.values(), ...listed];
+    const link = ({ number, draft, url }) => {
+      const open = this.itemAction(false, (_event, cx) => cx.open_url(url));
+      return pressedBy(Button.new(`fabraik-queue-pull:${item.key}:${url}`).h(24).min_w(24).px(8).flex().items_center().justify_center()
         .rounded(5).border_1().border_color(t.muted).focus((s) => s.border_color(t.foreground)).text_size(12).text_color(ink(t, t.accent)), open)
         .when(open !== null, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
         .tooltip(`Open pull request ${number} in the browser`).child(`PR #${number}${draft ? ", draft" : ""}`);
     };
     const cause = (text) => mutedLine(t, text).min_w(0).text_size(11);
     return [
-      ...(safe ? pulls.map(link) : []),
-      ...(!safe && pulls.length > 0 ? [cause(`No pull request link: ${board.pullsAtUnread ?? "the saved queue holds no address for it"}`)] : []),
-      ...(board.pullsUnread === undefined ? [] : [cause(`Pull requests not read: ${board.pullsUnread}`)]),
+      ...links.map(link),
+      ...(pulls.some(({ number }) => !links.some((drawn) => drawn.number === number))
+        ? [cause(`No pull request link: ${board.pullsAtUnread ?? "the saved queue holds no address for it"}`)] : []),
+      ...(board?.pullsUnread === undefined ? [] : [cause(`Pull requests not read: ${board.pullsUnread}`)]),
     ];
   }
 
-  // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and title
-  // over its text, which scrolls above the pinned footer of its answers, and the Proof Viewer. A
-  // question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is one problem line in
-  // place of both, so it fails neither the rail nor the view.
+  // The disclosure holding what an item's approval lines name, and, open, those facts, each value whole. Nothing for an
+  // item with no approval. It starts closed, again for a changed question.
+  approvalReceipt(t, item) {
+    const approvals = approvalsOf(item);
+    if (approvals.length === 0) return [];
+    const key = versioned(item);
+    const open = this.receiptsOpen.has(key);
+    const toggle = this.itemAction(false, (_event, cx) => {
+      if (!this.receiptsOpen.delete(key)) this.receiptsOpen.add(key);
+      cx.notify();
+    });
+    const text = "Verification receipt";
+    const button = disclosure(t, `fabraik-queue-receipt:${item.key}`, text, `${text} for ${cardRef(item)}`, open,
+      this.view === "panel" ? t.border : t.muted, toggle);
+    if (!open) return [button];
+    const facts = approvals.flatMap(({ card, url, commit, kind, digest }) => [["Card", card], ["Pull request", url], ["Commit", commit],
+      [kind === "review" ? "Review" : "Settings policy", digest]]);
+    const fact = ([name, value]) => v_flex().w_full().min_w(0)
+      .child(div().text_size(11).text_color(t.muted).child(name))
+      .child(div().w_full().min_w(0).font_family(monoFace()).text_size(11.5).text_color(t.foreground).child(value));
+    return [button, v_flex().w_full().px(10).gap(6).children(facts.map(fact))];
+  }
+
+  // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and
+  // title over its text and any verification receipt, which scroll above the pinned footer of its answers, and the
+  // Proof Viewer. A question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is
+  // one problem line in place of both, so it fails neither the rail nor the view.
   fullCard(item, t) {
     try {
       const { boards } = this.state.cache;
@@ -4739,9 +4798,10 @@ export default class Queue extends View {
       // A single marker or approval question's merge says nothing of the question, so its words follow the merge's blocks.
       // Where no merge is drawn the detail above gives them.
       const asked = !(isMarkerQuestion(item) || (proved && item.category === "menu" && !isDeliver(item))) || !isSimple(item) ? []
-        : this.releasedBy(item) === undefined ? this.questionLines(t, item.questions[0]) : [div().child(item.questions[0].question)];
+        : this.releasedBy(item) === undefined ? this.questionLines(t, item.questions[0]) : [div().child(wordsOf(item.questions[0].question))];
       const project = item.category === "menu" && !isCoordinatorMenu(item) && isText(item.repository) ? `${folderName(item.repository)} ` : "";
       const column = (share, narrowest) => v_flex().flex_grow(share).flex_basis(0).min_w(narrowest).min_h(0).overflow_hidden().bg(t.canvas);
+      const receipt = this.approvalReceipt(t, item);
       // The first part of the text and of the footer makes up, with the gap after it, the area's top padding.
       const reading = [
         ["top", div().h(2)],
@@ -4755,6 +4815,7 @@ export default class Queue extends View {
           .child(div().flex_1().min_w(0).text_size(17).font_semibold().line_height(1.3).child(this.cardTitle(item)))],
         ...(proved ? mergeBlocks(t, merge) : detail.length > 0 ? [["detail", readingBlock(t, null, detail)]] : []),
         ...(asked.length > 0 ? [["question", readingBlock(t, null, asked)]] : []),
+        ...(receipt.length > 0 ? [["receipt", v_flex().w_full().flex_none().gap(6).children(receipt)]] : []),
       ];
       const version = this.drawnVersion(item);
       const text = this.scrollArea(v_flex().id(`fabraik-queue-reading:${item.key}`).flex_1().min_h(0).overflow_y_scrollbar().px(18).pb(16).gap(14), "reading", reading);
@@ -7060,10 +7121,11 @@ export default class Queue extends View {
       .reduce((latest, item) => (latest === undefined || item.askedAt > latest.askedAt ? item : latest), undefined);
   }
 
-  // What a Needs you card draws of its ask: its title; its card's pull request links; its body, the detail well and a single question's option tiles; and
-  // its footer, the answer row, any problem line, then the answer box under its label, or, for several questions, each
-  // question's group before the one Send answers. The footer is empty where the ask has no answer. An ask that cannot be
-  // drawn is one problem line in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
+  // What a Needs you card draws of its ask: its title; its pull request links; its body, the detail well and a single
+  // question's option tiles; and its footer, the answer row, any problem line, then the answer box under its label, or,
+  // for several questions, each question's group before the one Send answers, and last any verification receipt. The
+  // footer is empty where the ask has neither an answer nor a receipt. An ask that cannot be drawn is one problem line
+  // in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
   askParts(t, ask) {
     try {
       const kind = askKind(ask);
@@ -7078,7 +7140,7 @@ export default class Queue extends View {
         title: this.askTitle(ask),
         links: this.pullLinks(t, ask),
         body: [...this.askWell(t, ask), ...tiles],
-        footer: rowFirst ? [...row, ...problem, ...said] : [...said, ...problem, ...row],
+        footer: [...(rowFirst ? [...row, ...problem, ...said] : [...said, ...problem, ...row]), ...this.approvalReceipt(t, ask)],
       };
     } catch (error) {
       const cause = oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error);
@@ -7087,10 +7149,10 @@ export default class Queue extends View {
   }
 
   // A Needs you card's title: a deliver or marker ask's merge title, where the card shows that merge, a single
-  // question's own text, and none for any other ask.
+  // question's words, and none for any other ask.
   askTitle(ask) {
     if (showsMerge(ask)) return this.savedMerge(ask)?.title;
-    return ask.kind === "question" && isSimple(ask) ? ask.questions[0].question : undefined;
+    return ask.kind === "question" && isSimple(ask) ? wordsOf(ask.questions[0].question) : undefined;
   }
 
   // A Needs you card's detail well: a deliver or marker ask's decision card, that it is being read, or why none is shown;
@@ -7186,13 +7248,8 @@ export default class Queue extends View {
     const undoable = asks.filter((ask) => offersUndo(this.answerReceipt(ask))).length;
     const text = [`Handled today (${today})`, ...(asks.length > today ? [`${asks.length - today} from earlier`] : []),
       ...(undoable > 0 ? [`${undoable} undoable`] : [])].join(", ");
-    return pressedBy(Button.new("fabraik-queue-handled").w_full().min_h(24).px(10).py(7).flex().items_center().justify_between().gap(6)
-      .rounded(6).border_1().border_color(t.border).bg(t.surface).text_size(12).text_color(t.muted)
-      .focus((s) => s.border_color(t.foreground)).accessibility_label(`${text}, ${this.handledOpen ? "open" : "closed"}`),
-    (_event, cx) => { this.handledOpen = !this.handledOpen; cx.notify(); })
-      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .child(div().min_w(0).child(text))
-      .child(svg(this.handledOpen ? CHEVRON_DOWN : CHEVRON_RIGHT).size(14).flex_none().text_color(t.muted));
+    return disclosure(t, "fabraik-queue-handled", text, text, this.handledOpen, t.border,
+      (_event, cx) => { this.handledOpen = !this.handledOpen; cx.notify(); });
   }
 
   // The saved queue's one board whose repository or folder is `folder`, undefined where none or several are.

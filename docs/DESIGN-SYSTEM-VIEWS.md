@@ -71,10 +71,11 @@ with a 4 radius and its own 1 `border` outline on `canvas`. The icon and keycap 
 under the pointer, where the control's fill is `hover`; on focus its outline turns `foreground`. Monospace, Herdr's
 terminal font, sets only digits, clock times, card references and the close control's "Esc" keycap at 10: the view
 buttons' count pills and the header's read time at 11, the three counts at 12, [receipts and
-diffs](DESIGN-SYSTEM-HERDR.md#monospace-evidence) at 11.5, a side sheet's read time and reference, a sheet receipt's
-command and outcome, a job's elapsed time, a Decisions rail row's reference and the digits of its wait time, a section
-heading's count, the reading column's reference and wait time, a commit in a Show me first card's footer and the digits
-of the Merged today bar's read time, each at 11, and that bar's references and row times at 11.5. On Settings, it sets a
+diffs](DESIGN-SYSTEM-HERDR.md#monospace-evidence) at 11.5, a verification receipt's values at 11.5, a side sheet's read
+time and reference, a sheet receipt's command and outcome, a job's elapsed time, a Decisions rail row's reference and
+the digits of its wait time, a section heading's count, the reading column's reference and wait time, a commit in a Show
+me first card's footer and the digits of
+the Merged today bar's read time, each at 11, and that bar's references and row times at 11.5. On Settings, it sets a
 count and the cap and turns boxes, as that view's section names. On the Board, monospace also sets a column's count chip
 at 10.5, a card's and a Needs you entry's reference, a merged entry's time and a Ready card's rank digit at 11, and a
 blocker link's number at 11.5.
@@ -96,7 +97,7 @@ too where the saved queue recorded it. The header adds no motion.
 | `surface` | View background; the rail's, the response footer's, the Merged today bar's and the close control's background; an outlined Show me first control's fill at rest; the count pill's ground; the Proof Viewer's tab bar, its tabs at rest and the bar over its screenshot |
 | `canvas` | The ground of the reading and proof columns and of the empty block; the note box's, the close control's keycap's and a parked row's background; the outline at rest of the card's text, the Test log and the Diff |
 | `foreground` | Text, including every problem line, which its label leads, a delivery failure's text, the current half of the rail's switch, the current proof tab, a chip's label on Herdr's own colours, a selected rail row's kind chip label, the current view button, the numbers of the three counts and, on Herdr's own colours, a selected rail row's reference and wait time, since `muted` on `selected` can fall under 4.5:1 there; the label of a Show me first card's Put aside; the outline of a focused control, link or rail row, of the card's text, the Test log or the Diff with the keyboard, and of the project select's highlighted row, a check in the project select |
-| `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, a proof tab at rest, a proof line saying what is not recorded, being read or cut short, the names over a pair, a thumbnail's caption, an unchanged line of a diff, the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons, of the view buttons and of the close control; the outline of an outlined answer control, a Show me first card's included, of Undo, of Clear, of a pull request link, of a proof tab, of a screenshot, of Enlarge and of the proof's Try again; an answer box's outline at rest; the reading column's reference, wait time, block labels and lines saying what is not recorded or not linked; a Show me first card's footer lines; the Merged today bar's references, row times, read time and "+<n>", its name where no merge is listed, and the outline of its name, chips and rows |
+| `muted` | Secondary text: an unselected rail row's reference and wait time and, in a known palette, a selected one's, a rail section's and a repository's name, the other half of the rail's switch, a receipt's title, an agent's name where Herdr gives no icon, "Agent unknown", a tinted agent icon, a proof tab at rest, a proof line saying what is not recorded, being read or cut short, the names over a pair, a thumbnail's caption, an unchanged line of a diff, the empty block's note, a handled item's chip, the close control's icon and keycap at rest, a view button's icon and name at rest and the words of the three counts; the outline of the rail's switch, of the project select and its list, of a parked row, of a delivery failure's buttons, of the view buttons and of the close control; the outline of an outlined answer control, a Show me first card's included, of Undo, of Clear, of a pull request link, of a verification receipt, of a proof tab, of a screenshot, of Enlarge and of the proof's Try again; an answer box's outline at rest; the reading column's reference, wait time, block labels and lines saying what is not recorded or not linked; a Show me first card's footer lines; the Merged today bar's references, row times, read time and "+<n>", its name where no merge is listed, and the outline of its name, chips and rows |
 | `dim` | A disabled control, Send and the Board button included, the Merged today bar's name apart; the read time, and the middle dots between the three counts |
 | `raised` | Background of a reading block, a rail row at rest, the rail's switch, the project select, the empty block and a Merged today chip |
 | `popover` | Background of the project select's list |
@@ -237,15 +238,19 @@ row's title 1.35.
     note "Shown as written, without formatting or links." One whose read says why it gives no change keeps its
     formatting. For any other item, its detail in one block with no label. A deliver or marker question whose card
     [its version hides](DESIGN-SYSTEM-HERDR.md#states) has that state's line in such a block, in the merge's place;
-  - for a marker or approval question, its own words in a last block.
+  - for a marker or approval question, its own words in a block after those;
+  - last, for an approval question, [its verification receipt](DESIGN-SYSTEM-HERDR.md#queue-panel).
 - A reading block is a `raised` box in a `border` outline, its label in `muted` over its text. The recommendation's has no
   outline: it is on the `accent` tint behind a 3 wide `accent` rule at its left. A block with nothing recorded says "Reason
   not recorded" or "Recommendation not recorded" in `muted`.
 - A pull request link is a button in a `muted` outline with its label in the text shade of `accent`: "PR #<n>", or "PR
-  #<n>, draft". Its tooltip is "Open pull request <n> in the browser", which a press does. There is one for each open
-  pull request of the card, only at the address the queue built for the project's own repository. With no such address a
-  `muted` line says "No pull request link: <cause>" in their place, and where the list was not read whole one says "Pull
-  requests not read: <cause>" after them. An Inbox card has the same links under its meta line.
+  #<n>, draft". Its tooltip is "Open pull request <n> in the browser", which a press does. First comes one for each pull
+  request the item's approval questions name, at the address in the question's approval line, drawn also where the board
+  is unread or the question is a Coordinator's. Then comes one for each open pull request of the card, only at the address
+  the queue built for the project's own repository. Each address is drawn once, and one the card's list holds keeps its
+  place and label there. Where a listed pull request has no address and no link has its number, a `muted` line says "No
+  pull request link: <cause>". Where the list was not read whole, one says "Pull requests not read: <cause>" after them.
+  An Inbox card has the same links under its meta line.
 - The proof column holds [the Proof Viewer](#proof-viewer), for every card.
 - The response footer is pinned under the reading column on `surface` with a `border` upper edge, and never scrolls away.
 - The footer of a Show me first card, an In review merge or its job's marker question asked alone, holds in order:
@@ -296,7 +301,7 @@ row's title 1.35.
 - A problem line starts with its label: "Problem:" for the queue's own problems, and the panel's labels for a failed
   Refresh or Clear press. Each sits above the rail and the pane.
 - Tab moves through the header, the switch, the project select, the delivery failures, the rail's cards, the card's text, its
-  pull request links, the footer's buttons, the note box, the proof tabs, the Test log or the Diff where one shows, the current
+  pull request links, its verification receipt, the footer's buttons, the note box, the proof tabs, the Test log or the Diff where one shows, the current
   tab's controls and the Merged today bar, in that order, and wraps.
 - The card's text, the Test log and the Diff are Tab stops that scroll from the keyboard, regions named "Card text", "Test
   log" and "Diff" for a screen reader. Each stands in a 1 outline, `canvas` at rest and `foreground` with the keyboard.
@@ -308,9 +313,10 @@ row's title 1.35.
   same card shows, as when the window widens, blank space can stay below it until the next key or card.
 - What the keyboard reaches is brought into view, since Herdr's scroll does not follow it. Tab and Shift-Tab scroll the
   rail, the reading column, the footer, the proof tab or the open merged rows to the part that holds the focused control, and
-  `j` and `k` scroll the rail to the card they select. Each rail label, card and receipt, each reading block, each footer
-  line, each part of a proof tab and each merged row is a direct child of its area, which is all Herdr can scroll to. Another
-  card starts at the top of its text, footer and proof, a new version of the card or of the merge whose proof it draws at the
+  `j` and `k` scroll the rail to the card they select. Each rail label, card and receipt, each reading block, the
+  verification receipt, each footer line, each part of a proof tab and each merged row is a direct child of its area,
+  which is all Herdr can scroll to. Another card
+  starts at the top of its text, footer and proof, a new version of the card or of the merge whose proof it draws at the
   top of its text and proof, and another tab at the top of its proof; a read or a redraw of the same version and tab keeps
   the place.
 - The view takes the keyboard as a press starts that disables or removes its own control: an answer, a retro choice, a release,
