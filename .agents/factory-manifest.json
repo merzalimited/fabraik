@@ -295,7 +295,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-home.md",
-      "sha256": "57816d2875184666eb2ce78bff639172381afb5470e5cf403e33d3b10fddfb17"
+      "sha256": "39bf3bb5c76091f3450778a72ebcf1219b55debb441199b707e6d880787b78fd"
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
@@ -407,7 +407,7 @@
     },
     {
       "path": ".agents/skills/resume/references/start-overlap.md",
-      "sha256": "2e6080d03586aa2e14d4f82e00b4ed58428dc23d0f623b954e54678af7397da0"
+      "sha256": "e1bd3f67a11d714c08b304850029c80fe057ff884097c20ad52978e075c5bd5d"
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
@@ -983,7 +983,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-home.md",
-      "sha256": "57816d2875184666eb2ce78bff639172381afb5470e5cf403e33d3b10fddfb17"
+      "sha256": "39bf3bb5c76091f3450778a72ebcf1219b55debb441199b707e6d880787b78fd"
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
@@ -1095,7 +1095,7 @@
     },
     {
       "path": ".claude/skills/resume/references/start-overlap.md",
-      "sha256": "2e6080d03586aa2e14d4f82e00b4ed58428dc23d0f623b954e54678af7397da0"
+      "sha256": "e1bd3f67a11d714c08b304850029c80fe057ff884097c20ad52978e075c5bd5d"
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",

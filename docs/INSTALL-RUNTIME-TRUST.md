@@ -129,6 +129,9 @@ notes to it. The access belongs to the machine, not the job: it stays after the 
 given it too. It ends when that Coordinator's terminal is gone from Herdr. Place projects only on a machine you trust
 that far.
 
+With automatic reconciliation on, placing a project on a worker is enough for that first job to start, without a
+further question to you.
+
 ## Optional: approve the tester's breaks in auto mode
 
 You can add an optional exception to your own Claude Code settings so auto mode can approve the `tester` seat's

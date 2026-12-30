@@ -486,8 +486,10 @@ A ready result does not prove:
 
 You can tell the home which machine each coordinated project belongs to, and how many jobs each machine may run at
 once. The home starts a placed project's jobs on its worker. They run Claude Code only, the worker runs macOS or Linux,
-and the coordinating machine cannot be Windows. Automatic rounds start none of them, and no job there is resumed for
-you.
+and the coordinating machine cannot be Windows. With automatic reconciliation on, the home also starts
+the first eligible `Ready` card of a placed project on its worker, when the worker is ready, has a free place and runs
+no other job of that project. Further cards wait for the Coordinator's overlap check. If the worker is offline or not
+ready, only the projects placed on it wait, and their `job notes` tab says why. No job there is resumed for you.
 
 The settings live in `~/.config/fabraik/lead.json` on the coordinating machine, or under `$XDG_CONFIG_HOME` where you
 set it. Edit the file yourself or ask an agent to. This example gives this machine five places, gives a worker two and
@@ -527,8 +529,9 @@ While `workers` names any machine, a listed project's card also does not start h
 on a worker, or cannot give the complete list.
 
 **Running places.** Each machine counts only its own jobs. On a worker, a running job takes a place whichever project
-it belongs to. A finished, stopped or blocked job takes none. A Codex job there that is waiting on a question still
-takes one.
+it belongs to. A finished, stopped or blocked job takes none. A start whose outcome is unknown takes one until it is
+settled, beside the place of its job if that did appear. A Codex job there that is waiting on a question still takes
+one.
 
 **Updates.** A job record on a worker, running or finished, holds the update of the project it belongs to. Where the
 home coordinates that project, it also holds every update of the home, until someone removes the record. These records
