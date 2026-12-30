@@ -22,7 +22,7 @@ import { prepareWorkerJob } from './worker-preparation.mjs';
 import { OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
   NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
-  changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, WAKE_PARENT, wakeCoordinatorTab, writable } from './coordinator-fixtures.mjs';
+  changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, WAKE_PARENT, wakeCoordinatorTab, writable, forwardWatcherRecord, reconciliationFile, wakeHash } from './coordinator-fixtures.mjs';
 
 // The repository ID GitHub gives the enrollment candidate's origin.
 const CANDIDATE_ID = 'R_kgDOCandidate';
@@ -1362,7 +1362,8 @@ test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is 
 // options being writeProgramPreload's. Its one `gh` answers `--version` alone, for the worker and the Coordinator.
 // With `placed` the Home also holds a clone of enrolled and a board with card 5 Ready, `gh` answers the tracker reads, and `hc` and
 // `herdr-app` keep the spaces and jobs a start opens on the connected worker, their ids there starting `worker/`; `start` then starts
-// card 5 once, on the worker `prepare` would use. Retirement also runs the worker's copy of hc on its own bare addresses.
+// card 5 once, on the worker `prepare` would use, and `reconcile` runs one automatic round of the project beside the live note forwarder
+// `hc` lists, its clone fetching from a bare copy. Retirement also runs the worker's copy of hc on its own bare addresses.
 /** @param {import('node:test').TestContext} t @param {{ placed?: boolean }} [options] */
 function workerFixture(t, { placed = false } = {}) {
   const { root, calls, run, fake, git, realGit, trackerAnswer } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true,
@@ -1426,6 +1427,10 @@ function workerFixture(t, { placed = false } = {}) {
   fake('gh', `if (args.join(' ') === '--version') process.stdout.write('gh version 2.108.0 (2026-12-16)\\n');
 else ${placed ? `{
 const fs = require('node:fs');
+if (args[0] === 'pr' && args[1] === 'list' && args[args.indexOf('--state') + 1] === 'open' && !args.includes('--draft')) {
+  process.stdout.write('[]');
+  process.exit(0);
+}
 if (fs.existsSync(${JSON.stringify(delivery)}) && process.env.HOME !== ${JSON.stringify(scratch)}) {
   const { repository, issue, pulls } = JSON.parse(fs.readFileSync(${JSON.stringify(delivery)}, 'utf8'));
   const query = args.find((word) => word.startsWith('query='));
@@ -1473,6 +1478,8 @@ const pairs = pairsOf(args.slice(0, args.includes('--') ? args.indexOf('--') : u
 const matching = (wanted) => jobs.filter(({ labels }) => wanted.every(([key, value]) => labels[key] === value)).map(row);
 const row = ({ address, cwd, name, parent, state }) => ({ address, agent: 'claude', cwd, name, parent, state, turn: 0 });
 const coordinator = { ...${WIRE_COORDINATOR_GET['get:t0:--json']}, address: '${WAKE_PARENT}', cwd: ${JSON.stringify(root)}, created_ms: 1795089982000 };
+const forwarder = ${JSON.stringify({ ...forwardWatcherRecord('t8', WAKE_PARENT, root, 'spenrolled', ['forward-watch', '--project', 'enrolled', '--coordinator', WAKE_PARENT, '--space', 'spenrolled']),
+    name: `watch-${wakeHash('spenrolled').slice(0, 26)}` })};
 const own = (job) => ({ ...job, address: job.address.slice(job.address.indexOf('/') + 1) });
 if (process.env.HOME !== ${JSON.stringify(scratch)}) {
   if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [], terminals: matching(pairs).map(own) });
@@ -1489,7 +1496,9 @@ if (process.env.HOME !== ${JSON.stringify(scratch)}) {
 }
 if (args[0] === 'ls') answer({ hidden_finished: 0, machines: [{ name: 'worker', state: fs.existsSync(${JSON.stringify(offline)}) ? 'disconnected' : 'connected' }],
   terminals: [...(pairs.length ? [] : [row(coordinator)]), ...matching(pairs)] });
+if (args[0] === 'read' && args[1] === forwarder.address) answer('forward-ready\\n');
 if (args[0] === 'get') {
+  if ([forwarder.name, forwarder.address].includes(args[1])) answer(forwarder);
   const job = jobs.find(({ address }) => address === args[1]);
   if (args[1] !== coordinator.address && !job) process.exit(1);
   answer(job ?? coordinator);
@@ -1546,7 +1555,33 @@ process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.s
     const { status, stdout, stderr } = run(['start', '--project', 'enrolled', '5', '--login', 'octocat'], { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome });
     return { status, said: `${stdout}${stderr}`, made: calls() };
   };
-  return { root, git, marks, commit, cloneMain, workerCopy, prepare, start, stateHome,
+  /** @param {ReturnType<typeof workerCopy>} world */
+  const reconcile = (world) => {
+    setWorker(world);
+    const temporary = join(scratch, 'reconcile-tmp');
+    if (!existsSync(temporary)) {
+      mkdirSync(temporary);
+      // The clone's origin must read as GitHub's, so only a fetch is sent to the bare copy.
+      const bare = join(scratch, 'enrolled.git');
+      git(scratch, 'clone', '--quiet', '--bare', projectFolder(root, 'enrolled', true), bare);
+      fake('git', `const forward = args.includes('fetch') ? ['-c', ${JSON.stringify(`url.${bare}.insteadOf=${ENROLLED_ORIGIN}`)}, ...args] : args;
+const done = require('node:child_process').spawnSync(${JSON.stringify(realGit)}, forward, { input: require('node:fs').readFileSync(0), maxBuffer: 64 * 1024 * 1024 });
+process.stdout.write(done.stdout);
+process.stderr.write(done.stderr);
+process.exitCode = done.status ?? 1;`);
+      // An empty tab job 5 is a leftover the round's sweep would hold on.
+      const listing = JSON.parse(readFileSync(spaces, 'utf8'));
+      listing.spaces[1].tabs = [];
+      writeFileSync(spaces, JSON.stringify(listing));
+    }
+    const before = calls().length;
+    // The round refuses a heartbeat 30 seconds old, so each run gets a new one.
+    reconciliationFile(root, stateHome, { address: WAKE_PARENT, space: 'sphome' }).write();
+    const { status, stdout, stderr } = run(['reconcile', '--project', 'enrolled', '--login', 'octocat'],
+      { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome, TMPDIR: temporary }, root, undefined, 30_000);
+    return { status, said: `${stdout}${stderr}`, made: calls().slice(before) };
+  };
+  return { root, git, marks, commit, cloneMain, workerCopy, prepare, start, reconcile, stateHome,
     calls, run, realGit, setWorker, spaces, jobsFile, delivery, offline, setup };
 }
 
@@ -2078,7 +2113,7 @@ test('577 coordinator home: the start command prepares and launches a placed job
     }, {
       status: 0, said: "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.\n",
       preparations: 1,
-      ownLists: ['exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik.role=job --label fabraik.repository=R_enrolled --label fabraik.card=5'],
+      ownLists: ['exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik.role=job'],
       launches: [['run', '--on', 'worker']], store: [commit], ran: [], live: ['filter', 'monitor'], journals: [], withoutHost: [],
       reads: { owner: true, board: true, comments: true }, drafts: [`github.com/${ENROLLED_OWNER}/enrolled`],
     });
@@ -2092,6 +2127,35 @@ test('577 coordinator home: the start command prepares and launches a placed job
     assert.deepEqual({ status, said, preparations: callsOf(made, 'hc', 'exec').filter(isPreparation).length, launches: callsOf(made, 'hc', 'run'),
       opened: callsOf(made, 'herdr-app', 'do') },
     { status: 1, said: 'Card 5 not started: worker worker could not prepare the job: home-changed.\n', preparations: 1, launches: [], opened: [] });
+  });
+});
+
+// new behaviour, wire proof: card #784, criterion 1. Oracle: the criterion's one first job, and #676's refusal code. The real command and its
+// verifier process run one round of the project from the Home, against the fakes of the start above. Recurring cost: one Home, and two rounds.
+test('ANTI-REGRESSION: 784 the reconcile command prepares and launches a placed card from the Home', { skip: NO_EXTENSIONLESS_FAKES }, async (t) => {
+  const { workerCopy, reconcile, stateHome } = workerFixture(t, { placed: true });
+  const outcome = ({ status, said, made }, line) => {
+    const hcCalls = made.filter(({ tool }) => tool === 'hc').map(({ args }) => args);
+    return { status, said: said.includes(line),
+      // A preparation's command ends with its project, card and Home commit.
+      preparations: hcCalls.filter((args) => args[0] === 'exec' && args.includes('node')).map((args) => args.slice(-3, -1)),
+      launches: hcCalls.filter(([verb]) => verb === 'run').map((args) => args.slice(0, 3)),
+      journals: readdirSync(join(stateHome, 'fabraik-lead')).filter((name) => name.startsWith('launch-')) };
+  };
+
+  // It goes first, since the accepted round leaves a job and a space behind.
+  await t.test('refused: a tracked file of the worker Home is edited', () => {
+    const world = workerCopy();
+    writeFileSync(join(world.home, 'notes.md'), 'edited\n');
+    const round = reconcile(world);
+    assert.deepEqual(outcome(round, 'Card 5 not started: worker worker could not prepare the job: home-changed.'),
+      { status: 4, said: true, preparations: [['enrolled', '5']], launches: [], journals: [] }, round.said);
+  });
+
+  await t.test('accepted: one preparation and one launch on the worker', () => {
+    const round = reconcile(workerCopy());
+    assert.deepEqual(outcome(round, "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91"),
+      { status: 0, said: true, preparations: [['enrolled', '5']], launches: [['run', '--on', 'worker']], journals: [] }, round.said);
   });
 });
 

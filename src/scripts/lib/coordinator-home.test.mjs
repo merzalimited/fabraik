@@ -21,7 +21,7 @@ import { OFF_LINUX, settingsText, gitFor, ROOT, space, withCoordinator, SESSION,
   deliveryWorld, ENROLLED_OWNER, codexProcessProof, flagsOf, issue, CODEX_CAPABILITIES, CODEX_JOB_PROMPT, CODEX_PINNED_GUIDANCE, jobFixture, READY_BOARD, worktreeOf, addKept,
   launchesReplacement, resumeOptions, advanceMain, retainedArgv, workflowLabels, addRetained, trackerWrites, assertStartReadsOnly, codexExecutable,
   CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs, nativeArgv, codex, commitCodexContracts, pinnedProject, codexJobFixture, codexClaimFixture, forwardWatcherRecord, enrolledRepository,
-  enrolledHome, homeJobFixture, mergedPulls, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE, RESET_SECONDS } from './coordinator-fixtures.mjs';
+  enrolledHome, homeJobFixture, mergedPulls, runFlag, runLabels, changingCalls, repoLookups, oweContractDrain, homeRootBehind, addWorkerJob, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, FRESH_STARTS_PAUSE, RESET_SECONDS, automaticRound, trackerFor } from './coordinator-fixtures.mjs';
 
 // A runner for the clone `root` that reads its refs and trees from the real repository and answers every other call, the origin
 // `origin` included, as the fake git of `job` does.
@@ -1302,7 +1302,7 @@ function placedWorld(t, settings) {
   return { enrolled, home, commit: pinGit(home, 'rev-parse', 'HEAD'), stateFolder: join(home, '.git', 'launch-state') };
 }
 
-const launchJournal = ({ stateFolder }, card = 5) => join(stateFolder, `launch-${createHash('sha256').update('R_enrolled').digest('hex')}-${card}.json`);
+const launchJournal = ({ stateFolder }, card = 5, repositoryId = 'R_enrolled') => join(stateFolder, `launch-${createHash('sha256').update(repositoryId).digest('hex')}-${card}.json`);
 
 function writeJournal(world, text) {
   writeFileSync(launchJournal(world), text, { mode: 0o600 });
@@ -1333,10 +1333,10 @@ const preparedLine = (card, commit, reply = {}) => JSON.stringify({ machine: 'wo
 const execReply = ({ code = 0, stdout = '', stderr = '', timedOut = false } = {}) => JSON.stringify({ code, ms: 120, signal: null, stderr: Buffer.from(stderr).toString('base64'),
   stdout: Buffer.from(stdout).toString('base64'), timed_out: timedOut, truncated: false });
 
-// The read of card `card`'s job list that the worker itself gives, and whether an event is one.
-const ownListRead = (card) => `exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik.role=job --label fabraik.repository=R_enrolled --label fabraik.card=${card}`;
+// Whether an event is the read of the job list that the worker itself gives, of every job or of one card's.
+const OWN_LIST_READ = /^exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik\.role=job(?: --label fabraik\.repository=R_enrolled --label fabraik\.card=[0-9]+)?$/;
 /** @param {PlacedEvent} event */
-const readsOwnList = ({ tool, args }) => tool === 'hc' && args.join(' ') === ownListRead(String(args.at(-1)).slice('fabraik.card='.length));
+const readsOwnList = ({ tool, args }) => tool === 'hc' && OWN_LIST_READ.test(args.join(' '));
 // Its reply, listing the rows `terminals`, whose addresses are bare there, and hiding `hidden` finished ones; `fields` replaces what execReply is given.
 /** @param {object[]} terminals @param {{ hidden?: number } & Parameters<typeof execReply>[0]} [options] */
 const ownListReply = (terminals, { hidden = 0, ...fields } = {}) => ({ code: 0, stderr: '', stdout: execReply({ stdout: JSON.stringify({ hidden_finished: hidden, machines: [], terminals }), ...fields }) });
@@ -1352,11 +1352,12 @@ const journalLeft = (world) => `The journal ${launchJournal(world)} could not be
 // One start of card `card`, and what it did in order, `events`: each call by its tool with the limit it was given, the cap lock taken and freed,
 // each lead file read, folder flush and pause. `lead` gives the lead file, told whether the lock is held. `answers` replaces what a worker command
 // answers, `prepared` the lines preparation prints, `gh` a tracker reply and `makeHc` the bounded `hc`, given the clock its pauses advance.
-// The worker's own job list holds the fixture's records of that worker; `ownList` replaces that reply, told whether `hc run` was called.
+// The worker's own job list holds the fixture's records of that worker; `ownList` replaces that reply, told whether `hc run` was called and
+// the words of the command that reads the list. `begin` makes the start from its options, job.start unless given; a round given there keeps its own `hc`.
 // `unbounded` holds the calls made through startJob's own runners, and `atRun` the journal file as `hc run` was called.
-/** @typedef {{ card?: number, lead?: (locked: boolean) => ReturnType<typeof placedLead>, atLock?: () => void, answers?: Record<string, { code?: number, stdout?: string, stderr?: string }>, prepared?: string[], gh?: (args: string[]) => string | undefined, makeHc?: (ms: number, clock: { now: number }, events: PlacedEvent[]) => Hc, ownList?: (reply: ReturnType<typeof ownListReply>, launched: boolean) => ReturnType<typeof ownListReply>, options?: object }} PlacedOptions */
+/** @typedef {{ card?: number, lead?: (locked: boolean) => ReturnType<typeof placedLead>, atLock?: () => void, answers?: Record<string, { code?: number, stdout?: string, stderr?: string }>, prepared?: string[], gh?: (args: string[]) => string | undefined, makeHc?: (ms: number, clock: { now: number }, events: PlacedEvent[]) => Hc, ownList?: (reply: ReturnType<typeof ownListReply>, launched: boolean, words: string[]) => ReturnType<typeof ownListReply>, begin?: (options: object) => Promise<number>, options?: object }} PlacedOptions */
 /** @param {PlacedWorld} world @param {HomeJob} job @param {PlacedOptions} [options] */
-async function startPlaced(world, job, { card = 5, lead = () => placedLead(), atLock, answers = {}, prepared = [preparedLine(card, world.commit)], gh = () => undefined, makeHc = () => job.hc, ownList = (reply) => reply, options = {} } = {}) {
+async function startPlaced(world, job, { card = 5, lead = () => placedLead(), atLock, answers = {}, prepared = [preparedLine(card, world.commit)], gh = () => undefined, makeHc = () => job.hc, ownList = (reply) => reply, begin, options = {} } = {}) {
   /** @type {PlacedEvent[]} */
   const events = [];
   /** @type {string[][]} */
@@ -1370,8 +1371,8 @@ async function startPlaced(world, job, { card = 5, lead = () => placedLead(), at
     unbounded.push(args);
     return run(args);
   };
-  const code = await job.start(card, { coordinatorRoot: world.home, repository: `${ENROLLED_OWNER}/enrolled`, stateFolder: world.stateFolder,
-    hc: own(job.hc), herdrApp: own(job.herdrApp), readBoard: () => ({ owner: ENROLLED_OWNER, ownerType: 'user', project: 7, repository: 'enrolled' }),
+  const code = await (begin ?? ((given) => job.start(card, given)))({ coordinatorRoot: world.home, repository: `${ENROLLED_OWNER}/enrolled`, stateFolder: world.stateFolder,
+    ...(!begin && { hc: own(job.hc) }), herdrApp: own(job.herdrApp), readBoard: () => ({ owner: ENROLLED_OWNER, ownerType: 'user', project: 7, repository: 'enrolled' }),
     fleet: () => {
       events.push({ tool: 'fleet', args: [] });
       return lead(locked);
@@ -1386,7 +1387,7 @@ async function startPlaced(world, job, { card = 5, lead = () => placedLead(), at
         if (!readsOwnList(event)) return command(args);
         const { terminals } = JSON.parse((await job.hc(args.slice(args.indexOf('hc') + 1))).stdout);
         const own = terminals.filter(({ address }) => address.startsWith('worker/')).map((row) => ({ ...row, address: row.address.slice('worker/'.length) }));
-        return ownList(ownListReply(own), job.runs().length > 0);
+        return ownList(ownListReply(own), job.runs().length > 0, args);
       };
     } },
     worker: {
@@ -1399,8 +1400,8 @@ async function startPlaced(world, job, { card = 5, lead = () => placedLead(), at
         const words = args.slice(args.indexOf('--') + 1).join(' ');
         return { status: 0, stderr: '', stdout: execReply({ ...WORKER_ANSWERS, ...answers }[words] ?? { code: 127 }) };
       },
-      prepare: (print) => {
-        events.push({ tool: 'prepare', args: [] });
+      prepare: (print, given) => {
+        events.push({ tool: 'prepare', args: [String(given)] });
         prepared.forEach((line) => print(line));
         return prepared.every((line) => JSON.parse(line).ready) ? 0 : 1;
       },
@@ -2297,8 +2298,6 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
 
   /** @type {Record<string, RefusedRow & { prepares?: number }>} */
   const outside = {
-    'an automatic start': { said: refusal('project enrolled is placed on worker worker, and automatic reconciliation starts no job on a worker; run start for it.'),
-      options: { automatic: { recheck: async () => {}, reserve: async () => {}, confirm: async () => {} } } },
     'a Windows Coordinator': { said: refusal('a job on a worker cannot be started from Windows.'), options: { platform: 'win32' } },
     'Codex by its flag': { said: CLAUDE_ONLY, options: { runtimeOverride: 'codex' } },
     'Codex by its model': { said: CLAUDE_ONLY, options: { jobChoice: { model: 'gpt-5.5-codex', effort: 'high', runtime: 'codex' } } },
@@ -2812,4 +2811,277 @@ test('ANTI-REGRESSION: 577 coordinator home: a standing journal adopts one prove
         { code: 1, journal: true, lines: [unresolved(INCOMPLETE)] }, { code: 1, journal: true, lines: [unresolved(GONE)] }, { code: 0, journal: false, lines: [ADOPTED] }],
       launches: 1, others: [], tracker: [], created: ['space.new'] });
   });
+});
+
+// One automatic round of the project `job` starts, through `round` (see automaticRound) and startPlaced's worker: what startPlaced gives, each
+// job it launched on a worker in placedLaunch's parts, and what the reconciliation record then holds, each report as its card and reason.
+/** @param {PlacedWorld} world @param {HomeJob} job @param {ReturnType<typeof automaticRound>} round @param {PlacedOptions} [options] */
+async function placedRound(world, job, round, options = {}) {
+  const started = await startPlaced(world, job, { ...options, begin: round.run });
+  const { reports, reservations, pending } = round.file.read();
+  return { ...started, launches: started.events.filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').map(({ args }) => launchedAs(args)),
+    reports: reports.map(({ ref, reason }) => [ref, reason]), reservations, pending };
+}
+// The cards of the launches `launches`, each as its label.
+const launchedCards = (launches) => launches.flatMap((launch) => (launch?.labels ?? []).filter((label) => label.startsWith('fabraik.card=')));
+// `reports` with each reason that holds `cause` cut to it, so that a failure shows any other reason whole.
+const citing = (reports, cause) => reports.map(([ref, reason]) => [ref, reason.includes(cause) ? cause : reason]);
+const boardOf = (...cards) => [enrolledBoardPage(cards.map((card) => (typeof card === 'number' ? enrolledIssue(card) : card)))];
+const DISCONNECTED = 'worker worker is unknown: Herdr does not show it connected';
+
+// Writes the whole journal of a launch of card `card` of the repository `repositoryId` on `worker` under that card's own file name, or `text`
+// there. `labels` replaces labels of the journal alone.
+/** @param {PlacedWorld} world @param {{ repositoryId?: string, card?: number, worker?: string, labels?: object, text?: string }} [launch] */
+function standLaunch(world, { repositoryId = 'R_other', card = 21, worker = 'worker', labels = {}, text } = {}) {
+  const launch = placedLaunch(world, { card });
+  const path = launchJournal(world, card, repositoryId);
+  const whole = JSON.stringify({ version: 1, project: 'other', worker, workerHome: WORKER_HOME, name: `other-job-${card}`,
+    labels: { ...launch.labels, 'fabraik.repository': repositoryId, ...labels }, argv: launch.argv, startedAt: RUN_AT });
+  writeFileSync(path, text ?? whole, { mode: 0o600 });
+  return path;
+}
+
+// new behaviour: card #784, criteria 1 and 2. Oracle: placedLaunch, the launch card #577 fixed for a manual start, and the criteria's one first
+// job for each project and each machine's own cap. In process. Recurring cost: one Home and clone, and four rounds over real Git, no network.
+test("ANTI-REGRESSION: 784 an automatic round starts a placed project's first Ready card on its worker", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const { words, labels, argv } = placedLaunch(world);
+  const launch = { words, labels: labelWords(labels), argv };
+  const prepared = (events) => events.filter(({ tool }) => tool === 'prepare').map(({ args }) => args);
+
+  await t.test('one Ready card: prepared and launched once, with nothing left behind', async () => {
+    const job = placedJob(world, { pages: boardOf(5) });
+    const { code, launches, events, reservations, lines } = await placedRound(world, job, automaticRound(t, job, world.home));
+    assert.deepEqual({ code, launches, prepared: prepared(events), reservations, journal: readJournal(world) },
+      { code: 0, launches: [launch], prepared: [['5']], reservations: [], journal: undefined }, lines.join('\n'));
+  });
+  await t.test('two Ready cards: the first launches, and the second waits for judgment in this round and the next', async () => {
+    const job = placedJob(world);
+    const round = automaticRound(t, job, world.home);
+    const first = await placedRound(world, job, round);
+    const { candidates, jobs } = first.pending ?? { candidates: [], jobs: [] };
+    assert.deepEqual({ code: first.code, launches: first.launches, candidates: candidates.map(({ number }) => number), jobs: jobs.map(({ card, address }) => ({ card, address })) },
+      { code: 4, launches: [launch], candidates: [6], jobs: [{ card: 5, address: 'worker/t91' }] }, first.lines.join('\n'));
+    const next = await placedRound(world, job, round);
+    assert.deepEqual({ code: next.code, launches: next.launches, offered: next.reports.some(([ref]) => ref === '#6') }, { code: 4, launches: [], offered: true }, next.lines.join('\n'));
+  });
+  await t.test('this machine full and the worker free: the card launches', async () => {
+    const job = placedJob(world, { pages: boardOf(5) });
+    job.addJob('t11', 11, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_other' });
+    const { code, launches, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { lead: () => ({ ...placedLead(), cap: 1 }) });
+    assert.deepEqual({ code, launches }, { code: 0, launches: [launch] }, lines.join('\n'));
+  });
+});
+
+// new behaviour: card #784, criteria 1, 3 and 4. Oracle: the criteria's one first job, owner holds and placement in force at the launch, and
+// herdr-home.md's line for an unknown worker. The control shows the fixture launches; each other row changes one fact as the worker's tab
+// opens, after every earlier check, but the sibling, which is listed from the lock until then. In process. Recurring cost: one Home and
+// clone, and seven rounds over real Git, no network.
+test('ANTI-REGRESSION: 784 an automatic worker start rechecks its round under the cap lock', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const repository = { id: 'R_enrolled', nameWithOwner: `${ENROLLED_OWNER}/enrolled` };
+  const waiting = enrolledIssue(6, 'Backlog');
+  const CHANGED = 'Card 5 not started: sibling inventory, owner hold or board order changed';
+  const SIBLING = 'Card 5 not started: <cause>';
+  const REFUSED = { code: 4, cards: [], opened: true, journal: undefined };
+  /** @typedef {{ job: HomeJob, track: (options: Parameters<typeof trackerFor>[0]) => void, move: (workerHome: string) => void }} Seam */
+  /** @type {Record<string, { atLock?: (job: HomeJob) => void, atOpen?: (seam: Seam) => void, expected: object }>} */
+  const rows = {
+    'control: nothing changes': { expected: { code: 0, cards: ['fabraik.card=5'], opened: true, journal: undefined, reports: [] } },
+    'another card moves to In progress': { atOpen: ({ track }) => track({ pages: boardOf(5, enrolledIssue(6, 'In progress')) }), expected: { ...REFUSED, reports: [['#5', CHANGED]] } },
+    'the card takes a Needs owner: comment': { atOpen: ({ track }) => track({ pages: boardOf(5, waiting), details: { 5: ['Needs owner: which one?'] } }), expected: { ...REFUSED, reports: [['#5', CHANGED]] } },
+    'another card becomes the first': { atOpen: ({ track }) => track({ pages: boardOf(7, 5, waiting) }), expected: { ...REFUSED, reports: [['#5', CHANGED]] } },
+    "only the worker's Home path changes": { atOpen: ({ move }) => move('/home/other/home'),
+      expected: { ...REFUSED, reports: [['#5', 'Card 5 not started: the placement of project enrolled changed while the start waited; start the card again.']] } },
+    'a sibling job is listed on the worker from the lock until the tab opens': { atLock: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled', 'live'),
+      atOpen: ({ job }) => {
+        job.terminals = job.terminals.filter(({ address }) => address !== 'worker/t21');
+        delete job.details['worker/t21'];
+      }, expected: { ...REFUSED, opened: false, reports: [['#5', SIBLING]] } },
+    'the worker disconnects': { atOpen: ({ job }) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; }, expected: { ...REFUSED, reports: [['#5', `Card 5 not started: ${DISCONNECTED}`]] } },
+  };
+  for (const [row, { atLock, atOpen, expected }] of Object.entries(rows)) {
+    await t.test(row, async () => {
+      const job = placedJob(world, { pages: boardOf(5, waiting) });
+      const round = automaticRound(t, job, world.home);
+      let { options: tracker } = job.tracker;
+      let workerHome = WORKER_HOME;
+      const rawGh = (args) => tracker.rawGh(args);
+      const { herdrApp } = job;
+      job.herdrApp = async (args) => {
+        const reply = await herdrApp(args);
+        if (args[1] === 'space.new') {
+          atOpen?.({ job, track: (options) => { tracker = trackerFor({ repository, ...options }).options; }, move: (path) => { workerHome = path; } });
+        }
+        return reply;
+      };
+      const { code, launches, reports, events, lines } = await placedRound(world, job, round, { gh: rawGh, options: { rawGh }, lead: () => placedLead({ workerHome }),
+        atLock: () => atLock?.(job) });
+      // No document fixes the words that refuse a live sibling job.
+      const shown = atLock ? reports.map(([ref, reason]) => [ref, reason.replace(/(?<=^Card 5 not started: ).+$/, '<cause>')]) : reports;
+      assert.deepEqual({ code, cards: launchedCards(launches), opened: events.some(({ tool, args }) => tool === 'herdr-app' && args[1] === 'space.new'), journal: readJournal(world), reports: shown },
+        expected, lines.join('\n'));
+    });
+  }
+});
+
+// new behaviour: card #784, criterion 4. Oracle: herdr-home.md's lines for a full worker and an incomplete list, each count taken from the row's own
+// jobs and journals. Wire proof: the journals are files in a real state folder. Recurring cost: one Home and clone, eight starts and one round
+// over real Git, no network.
+test('ANTI-REGRESSION: 784 an unresolved launch takes a worker place for manual and automatic starts', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const full = (places, cards) => `Card 5 not started: ${places} running places on worker worker are taken (cards ${cards}).`;
+  const ONE = full('1 of 1', '21 (launch unresolved)');
+  const LAUNCHED = "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.";
+  const sibling = (job) => addWorkerJob(job, 'worker/t21', 'R_sibling', 'live');
+  const unlisted = { address: 't21', agent: 'claude', cwd: WORKER_HOME, name: 'other-job-21', parent: 't0', state: 'live', turn: 0 };
+  /** @type {Record<string, { cap?: number, stand?: () => void, arrange?: (job: HomeJob) => void, said: string, automatic?: true } & Pick<PlacedOptions, 'atLock' | 'ownList'>>} */
+  const rows = {
+    "another repository's launch, a manual start": { stand: () => standLaunch(world), said: ONE },
+    "another repository's launch, an automatic start": { stand: () => standLaunch(world), said: ONE, automatic: true },
+    'that launch written as the lock is taken': { atLock: () => { standLaunch(world); }, said: ONE },
+    'an unreadable journal': { stand: () => standLaunch(world, { text: '{' }), said: ONE },
+    "a job of another repository that only the worker's own list holds": { said: 'Card 5 not started: the job list for the card is incomplete; start the card again.',
+      ownList: (reply, _launched, words) => (words.some((word) => word.startsWith('fabraik.card=')) ? reply : ownListReply([unlisted])) },
+    'a counted job and the journal of its own launch': { cap: 2, arrange: sibling, stand: () => standLaunch(world, { repositoryId: 'R_sibling' }), said: full('2 of 2', '21, 21 (launch unresolved)') },
+    'control: a counted job and a launch on another worker': { cap: 2, arrange: sibling, stand: () => standLaunch(world, { worker: 'spare' }), said: LAUNCHED },
+    "a launch on another worker under another repository's file name": { stand: () => standLaunch(world, { repositoryId: 'R_sibling', worker: 'spare', labels: { 'fabraik.repository': 'R_other' } }), said: ONE },
+    'a launch on another worker whose card label is a list': { stand: () => standLaunch(world, { repositoryId: 'R_sibling', worker: 'spare', labels: { 'fabraik.card': ['21'] } }), said: ONE },
+  };
+  for (const [row, { cap = 1, stand, arrange, said, automatic, atLock, ownList }] of Object.entries(rows)) {
+    await t.test(row, async () => {
+      const job = placedJob(world, { pages: boardOf(5) });
+      arrange?.(job);
+      stand?.();
+      const options = { lead: () => placedLead({ cap }), atLock, ownList };
+      const { code, lines } = automatic ? await placedRound(world, job, automaticRound(t, job, world.home), options) : await startPlaced(world, job, options);
+      const launches = said === LAUNCHED ? 1 : 0;
+      assert.deepEqual({ code, said: lines.includes(said), launches: job.runs().length, journal: readJournal(world) },
+        { code: launches ? 0 : automatic ? 4 : 1, said: true, launches, journal: undefined }, lines.join('\n'));
+    });
+  }
+});
+
+// new behaviour: card #784, criterion 1. Oracle: the criterion's one first job, which an earlier launch with an unknown outcome may already be, and
+// the reconciliation's own gap line for such a launch. Wire proof: the journals are files in a real state folder. Recurring cost: one Home
+// and clone, and six rounds over real Git, no network.
+test("ANTI-REGRESSION: 784 an uncertain worker launch holds the project's other cards", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const UNCERTAIN = '#5: launch outcome uncertain';
+  const stand = (text) => standLaunch(world, { repositoryId: 'R_enrolled', card: 5, text });
+
+  await t.test('the launch reply is lost and no job shows: held, its journal kept', async () => {
+    const job = placedJob(world, { pages: boardOf(5) });
+    job.remoteRun = { starts: false, reply: () => { throw new Error('hc run timed out after 30000 ms'); } };
+    const { code, launches, lines } = await placedRound(world, job, automaticRound(t, job, world.home));
+    assert.deepEqual({ code, cards: launchedCards(launches), kept: readJournal(world) !== undefined }, { code: 4, cards: ['fabraik.card=5'], kept: true }, lines.join('\n'));
+  });
+  for (const [row, text] of Object.entries({ 'its journal': undefined, 'an unreadable journal': '{' })) {
+    await t.test(`${row} holds the card that is then first on the board`, async () => {
+      const job = placedJob(world, { pages: boardOf(6, 5) });
+      stand(text);
+      const { code, launches, reports, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { card: 6 });
+      assert.deepEqual({ code, cards: launchedCards(launches), held: citing(reports, UNCERTAIN).filter(([ref]) => ref === '#6'), kept: readJournal(world) !== undefined },
+        { code: 4, cards: [], held: [['#6', UNCERTAIN]], kept: true }, lines.join('\n'));
+    });
+  }
+  /** @type {Record<string, { state: () => string, starts?: true }>} */
+  const offBoard = {
+    'closed: the next card starts': { state: () => 'CLOSED', starts: true },
+    'still open: the next card waits': { state: () => 'OPEN' },
+    'unreadable: the next card waits': { state: () => { throw new Error('HTTP 502: Bad Gateway'); } },
+  };
+  for (const [row, { state, starts = false }] of Object.entries(offBoard)) {
+    await t.test(`its card is off the board and ${row}`, async () => {
+      const job = placedJob(world, { pages: boardOf(6) });
+      stand();
+      const rawGh = (args) => (args.join(' ') === `issue view 5 --repo ${ENROLLED_OWNER}/enrolled --json state` ? JSON.stringify({ state: state() }) : job.tracker.options.rawGh(args));
+      const { code, launches, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { card: 6, options: { rawGh } });
+      assert.deepEqual({ complete: code === 0, cards: launchedCards(launches), kept: readJournal(world) !== undefined },
+        { complete: starts, cards: starts ? ['fabraik.card=6'] : [], kept: true }, lines.join('\n'));
+    });
+  }
+});
+
+// new behaviour: card #784, criterion 3. Oracle: the criterion's hold of the placed project alone with its cause on record, herdr-home.md's refusal
+// lines and the hold line of card #609. Wire proof: the rows that read the saved reconciliation record, and the two over a real checkout and
+// followMain. The others run in process and read the printed report lines. Recurring cost: one Home and clone, and eight rounds over real Git,
+// no network.
+test('ANTI-REGRESSION: 784 an unready worker holds only the projects placed on it and records why', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const { enrolled } = world;
+  const held = (cause) => [['#5', cause], ['#6', cause]];
+  const offline = (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; };
+
+  await t.test('the worker is offline: each Ready card records why', async () => {
+    const job = placedJob(world);
+    offline(job);
+    const { code, launches, reports, lines } = await placedRound(world, job, automaticRound(t, job, world.home));
+    assert.deepEqual({ code, launches, reports: citing(reports, DISCONNECTED) }, { code: 4, launches: [], reports: held(DISCONNECTED) }, lines.join('\n'));
+  });
+
+  /** @type {Record<string, { said: string, arrange?: (job: HomeJob) => void } & PlacedOptions>} */
+  const refusals = {
+    'the preparation is refused': { prepared: [preparedLine(5, world.commit, { ready: false, code: 'home-changed' })], said: 'worker worker could not prepare the job: home-changed.' },
+    'the worker is signed in to another GitHub account': { answers: { [WORKER_LOGIN_READ]: { stdout: 'someone-else\n' } },
+      said: 'worker worker is not ready for project enrolled: it is signed in to another GitHub account than --login names.' },
+    'the worker is full': { lead: () => placedLead({ cap: 1 }), arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_other', 'live'),
+      said: '1 of 1 running places on worker worker are taken (cards 21).' },
+  };
+  for (const [row, { said, arrange, ...options }] of Object.entries(refusals)) {
+    await t.test(`${row}: the card's report line says so`, async () => {
+      const job = placedJob(world);
+      arrange?.(job);
+      const { code, launches, lines } = await placedRound(world, job, automaticRound(t, job, world.home), options);
+      assert.deepEqual({ code, launches, reported: lines.includes(`${ENROLLED_OWNER}/enrolled #5: Card 5 not started: ${said}`) }, { code: 4, launches: [], reported: true }, lines.join('\n'));
+    });
+  }
+
+  await t.test("a project on this machine starts while another project's job on a worker cannot be read", async () => {
+    const job = placedJob(world, { pages: boardOf(5) });
+    job.machines = CONNECTED;
+    addWorkerJob(job, 'spare/t31', 'R_other', 'live');
+    job.replies['spare/t31'] = { code: 1, stdout: '', stderr: 'no answer from spare' };
+    const round = automaticRound(t, job, world.home);
+    const { code, lines } = await placedRound(world, job, round, { lead: () => placedLead({ placement: 'local' }) });
+    assert.deepEqual({ code, launched: round.launched() }, { code: 0, launched: ['fabraik.card=5'] }, lines.join('\n'));
+  });
+
+  await t.test("this project's own job listing fails: a fixed cause, never the listing's error text", async () => {
+    const cause = "worker jobs unknown: this project's job records on its worker could not be read";
+    const job = placedJob(world);
+    addWorkerJob(job, 'worker/t21', 'R_other', 'live');
+    const { hc } = job;
+    job.hc = async (args) => (args[0] === 'ls' && args.includes('fabraik.repository=R_enrolled') && !args.some((word) => word.startsWith('fabraik.card='))
+      ? { code: 1, stdout: '', stderr: 'login failed for sk-SECRET' } : hc(args));
+    const round = automaticRound(t, job, world.home);
+    const { code, launches, reports, lines } = await placedRound(world, job, round);
+    assert.deepEqual({ code, launches, reports: citing(reports, cause), leaked: `${lines.join('\n')}${readFileSync(round.file.path, 'utf8')}`.includes('sk-SECRET') },
+      { code: 4, launches: [], reports: held(cause), leaked: false }, lines.join('\n'));
+  });
+
+  // The clone's fetched main is ahead of its checkout from here on.
+  const localOid = pinGit(enrolled, 'rev-parse', 'refs/heads/main');
+  advanceMain(enrolled, 'M2');
+  pinGit(enrolled, 'reset', '--hard', localOid);
+  /** @type {Record<string, { arrange: (job: HomeJob) => void, said: string, reports: string[][] }>} */
+  const stale = {
+    'the worker is offline while main is behind: main stays, and each Ready card records why': { arrange: offline, said: `Root update held: ${DISCONNECTED}.`, reports: held(DISCONNECTED) },
+    "control: the project's own retained worker job holds a main that is behind, with no report": { arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled'),
+      said: 'Root update held: a job of project enrolled is live or retained in terminal worker/t21 on worker worker.', reports: [] },
+  };
+  for (const [row, { arrange, said, reports: expected }] of Object.entries(stale)) {
+    await t.test(row, async () => {
+      const job = placedJob(world);
+      arrange(job);
+      const { code, launches, reports, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { options: { followMain } });
+      assert.deepEqual({ code, launches, said: lines.includes(said), main: pinGit(enrolled, 'rev-parse', 'refs/heads/main'), reports: citing(reports, DISCONNECTED) },
+        { code: 4, launches: [], said: true, main: localOid, reports: expected }, lines.join('\n'));
+    });
+  }
 });
