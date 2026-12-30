@@ -201,14 +201,14 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   role, as the mapping below gives. A body of 12 by 10 holds, in order, the head row, the title, the meta line, the pull request links and
   the detail well. The head row holds the kind's pill, then on a worker's card the machine chip, then the anchors, then a ghost "Open" named "Open <program> in
   <space>, <tab>" at the right. The pill is the chip with a 6 wide dot in the role before its label, which is in the role's text shade. The anchors are in monospace 11: the recipient in `muted` and the wait time in `dim`, or a permission's tool name in `muted` and the wait time in `dim`. The title is 14 semibold: a deliver ask's or a marker question's merge title where the card shows that merge, or a
-  single question's own text, and none for any other ask. The meta line is "<space>, <tab>" in `muted`, the
-  recipient replacing it for a Coordinator question, then the program's icon in `muted` with its name as label and tooltip, or ", <program>" where Herdr gives no icon. Under it a wrapping row, 6 between its parts, holds the card's open pull requests as [the Decisions view's pull request links](DESIGN-SYSTEM-VIEWS.md#decisions-view), or why there is none to press; a card with nothing to say there has no such row. The well sits on `background` in a `border`
+  single question's words, and none for any other ask. The meta line is "<space>, <tab>" in `muted`, the
+  recipient replacing it for a Coordinator question, then the program's icon in `muted` with its name as label and tooltip, or ", <program>" where Herdr gives no icon. Under it a wrapping row, 6 between its parts, holds [the Decisions view's pull request links](DESIGN-SYSTEM-VIEWS.md#decisions-view), for the pull requests its approvals name and the card's open ones, and why a listed one is not offered; a card with nothing to say there has no such row. The well sits on `background` in a `border`
   outline: a deliver ask's or a marker question's decision card and screenshots, or in their place, while the card is
   read, a 13 spinner in `working` beside the muted line "Reading the decision card", or a muted or problem line saying why
   none is shown, as [the states](#states) give them; a permission's input in monospace with a "$ " in the text shade of `working` before a Bash command,
   or a plan as Markdown; a question has none, since its text is the title. Under the body a footer band on `popover`
-  under a `border` top edge holds the ask's answers as the patterns below draw them, and a card with no answers has
-  no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,
+  under a `border` top edge holds the ask's answers as the patterns below draw them, then any verification receipt. A
+  card with neither has no footer. For a single-question menu or an undelivered handoff the footer's row comes first, then any problem line,
   then its other lines: the answer box under its label, or a handoff's "Not delivered" line; for a menu of several
   questions the question groups come first, then any problem line, then the row ending in "Send answers". Open selects
   the session's space, tab and pane. A session that has asked no menu is a compact card on `surface` in the Blocked
@@ -218,8 +218,9 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   worker's configured name, cut short, with the full name as its tooltip and `On <machine>` as its accessible name. The
   head row wraps in a narrow panel.
 - A worker's question whose session Herdr does not list has no "Open" and no meta line. A worker's last known question
-  keeps its bar, pill and text, undimmed so its contrast holds, has no controls, and holds one muted line in its footer:
-  "Last known question. It cannot be answered here until <machine> is read again."
+  keeps its bar, pill and text, undimmed so its contrast holds, has no answer controls, and holds one muted line in its
+  footer, before any verification receipt: "Last known question. It cannot be answered here until <machine> is read
+  again."
 - A stopped job is a compact card too, its pill Stopped or Parked: the project's folder name and card number at 12.5
   semibold, the card's title at 12 where the saved queue holds it, the summary at 12, then the outlined Open job tab and
   Open Coordinator, each off with its reason in a line under them. Open job tab also reaches an open pane on this computer
@@ -248,18 +249,31 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   in the Inbox are ghost controls, except a compact card's Open, which is outlined as its pattern above draws it, and the header's close control, outlined in `border` on `surface`. The outlined controls in the Inbox's footer and in Settings keep their `border` outline.
   Those on the Floor, the Board, in Decisions and in a side sheet rest in `muted`, since `border` cannot reach 3:1 against their surface. The views' header controls are
   ghost controls, the view buttons and the close control outlined in `muted`, as [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) says.
+- An approval question's last line names the card, the pull request, the commit and the review or settings policy. The
+  panel draws the question's words without that line, wherever it draws the question, and the answer sends the question
+  whole. A question whose last line is not exactly such a line, or with no words above it, is drawn whole with no
+  receipt.
+- The verification receipt is the disclosure reading `Verification receipt`, named "Verification receipt for
+  <reference>". Its outline at rest is `border` in the Inbox and `muted` in Decisions. It is the last part of the
+  Inbox card's footer band and of the Decisions reading column. A changed question starts it closed.
+- The open receipt lies under its button, 10 in at the sides, with one pair per fact and 6 between pairs: the name in
+  `muted` 11 over the value in `foreground` monospace 11.5, whole and wrapping, never cut short. The pairs are `Card`,
+  `Pull request` (the full address), `Commit` (40 characters), then `Review` or `Settings policy` (64 characters).
 - A single question that is not a deliver, permission or plan ask draws each choice as an option tile in the card's
   body: a full-width, left-aligned button on `surface` in a `border` outline, its label in `foreground` and its description in `muted`. The preferred choice, the one the card would approve, takes an `ansi5` outline on a faint `ansi5` fill, and keeps its `muted` description. A tile is named "<choice> for
   <reference>" and sends at once. Hover is `hover`, focus is a `foreground` outline and a disabled or running tile is
-  `dim`. The card's footer then holds only the visible label and the answer box, and, for an approving tile the queue
-  cannot record, the muted line naming why first. That tile is drawn off and is not the preferred tile.
-- The asks the owner has answered collapse into the Handled today line, one full-width button on `surface` in a
-  `border` outline with `muted` text. It reads "Handled today (<n>)", counting the answered asks that were asked today,
+  `dim`. The card's footer then holds only the visible label and the answer box, then any verification receipt, and, for
+  an approving tile the queue cannot record, the muted line naming why first. That tile is drawn off and is not the
+  preferred tile.
+- The panel has one disclosure pattern, a full-width button on `surface` in a `border` outline with `muted` text and a
+  chevron that points right while closed and down while open. Hover is `hover` with `foreground` text, and focus is a
+  `foreground` outline. It is named with its text, then ", open" or ", closed". It starts closed, and a press opens or
+  closes it. The Handled today line and the verification receipt use it.
+- The asks the owner has answered collapse into the Handled today line, that disclosure. It reads
+  "Handled today (<n>)", counting the answered asks that were asked today,
   then ", <k> from earlier" for those asked earlier or at a time that cannot be read, then ", <u> undoable" for those
-  whose row offers Undo; a part that would count zero is left out. Its chevron points right while closed and down while
-  open, and it is named with its text followed by ", open" or ", closed". Hover is `hover` with `foreground` text, and
-  focus is a `foreground` outline. It starts closed, and a press opens or closes it.
-- Open, it draws each answered ask as a flat row on `canvas` over a `border` bottom edge,
+  whose row offers Undo; a part that would count zero is left out.
+- Open, the Handled today line draws each answered ask as a flat row on `canvas` over a `border` bottom edge,
   not a card. Closed, it draws only the rows whose last press was refused, so the cause stays in view. A row's first line is a 14 check in `done`, the reference in monospace 11, the title in `muted` cut short,
   and at the right a ghost "Undo" where the answer can be taken back. Under it, indented to the reference, are the
   receipt, the `dim` time the ask was asked ("Asked 14:02", with the date for another day, or "ask time unreadable" where
@@ -361,7 +375,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   decision card is shown here for card <n>", which goes on ": its project could not be read: <cause>" where the job's
   project was not read; for a permission prompt the tool and its command or path in one muted line, and, where the panel
   does not show the call whole, the muted line "The panel does not show this call whole, so it cannot allow it: deny it
-  here, or answer in the job's tab"; for a plan the plan as Markdown; for a question its text with each option's
+  here, or answer in the job's tab"; for a plan the plan as Markdown; for a question its words with each option's
   description in a muted line.
   - A menu of one single-select question has each choice as a button in the footer's row. The first option is solid
     for a Codex or cardless Coordinator question. A Claude Code job menu gives precedence to "Yes, deliver", "Allow once",
@@ -432,7 +446,7 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
   nothing. The one other timer runs while a [Lightbox](#lightbox) is open, in the view beneath it.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. The one exception is the `dim` middle dot
   between the three counts of the views' top bar. Monospace sets only the Inbox's anchors, its header's "Esc" keycap,
-  its permission well, [receipts and diffs](#monospace-evidence), its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts
+  its permission well, [receipts and diffs](#monospace-evidence), a verification receipt's values, its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts
   [the shared header](DESIGN-SYSTEM-VIEWS.md#the-shared-header) names.
 
 #### Screenshots

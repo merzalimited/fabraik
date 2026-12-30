@@ -162,6 +162,11 @@ For an approval question (deferring findings, accepting disclosed testing gaps o
 2), the panel checks whether the approval can be recorded before offering the approving button. Where it cannot be
 recorded, that choice stays disabled in Inbox and Decisions and the footer shows `This approval cannot be recorded: <cause>`.
 
+The card shows the question's words and a `PR #<n>` link, not the question's "Approval covers" line. At the bottom of the
+card, `Verification receipt` starts closed. Open it to read the card, the full pull request address, the commit and the
+review or settings policy the answer covers. Your answer still sends the job's question unchanged. Where the panel cannot
+read that line exactly, it draws the line as written and shows no receipt.
+
 Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the buttons Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
 merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
