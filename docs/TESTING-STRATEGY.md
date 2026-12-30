@@ -117,8 +117,12 @@ by reading source. A rule about the source itself reads it through a real parser
 hand-written pattern. A test over a document or an agent instruction pins mechanical facts only: a hash,
 identical copies, an exact set, an exact command or setting, a path that exists, or a value another file must
 match. It never pins wording or step order, which prove that a sentence exists and not that anyone follows it.
-The one exception is a privacy or security disclosure sentence: its exact wording is the promise made to the
-user, so its named anti-regression test keeps pinning it.
+The one exception is a trust-boundary disclosure: a sentence saying what is published or shared, what installing,
+trusting or running the workflow, or a cloud session, can reach or do or leaves unverified, how a secret is kept, or
+which account setting cannot be undone. Its exact wording is the promise made to the user, so its named anti-regression
+test keeps pinning it. A consent, confirmation or disclosure prompt at each use of a configured tool or subscription is
+no such promise, and no test pins its wording. A confirmation that guards a distinct trust boundary, such as the owner's
+word that every cloud session has stopped before its claim is released, is one, and its wording stays pinned.
 
 ### Captured runtime records
 

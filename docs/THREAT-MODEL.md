@@ -77,6 +77,7 @@ approved, with their exact limits, are in [the loosenings ledger](../.agents/GUA
   tracker write behind that check. It need not repeat slow remote checks inside a lock only to narrow the moment in
   which such a manual change could land. The owner approved this on
   [#707](https://github.com/merzalimited/fabraik/issues/707).
+- **Withholding project content from the owner's own configured model providers.** Fabraik does not protect project content from the providers of the runtimes, models, and services `.agents/factory-settings.json` or the owner's request name, and does not ask before using them. **Does not cover:** credentials; unnamed unconfigured external providers; publishing content to other people; trusting what a model returns; or bypassing any `AGENTS.md` owner gate.
 
 ## Accepted risks
 

@@ -1,7 +1,8 @@
 # Fabraik coding standards
 
 This document owns three questions: how first-party code is written when it is written, where a first-party skill's text
-is placed, and what a new refusal must justify. These standards apply prospectively, to code and skill text being
+is placed, and what a new or widened refusal or owner prompt must justify. These standards apply prospectively,
+to code and skill text being
 written or next touched, and never authorise a repository-wide rename, decomposition, documentation, or comment
 campaign. They supplement, and never reopen, the installed-copy, guard, test, review, and publication contracts.
 
@@ -22,12 +23,16 @@ campaign. They supplement, and never reopen, the installed-copy, guard, test, re
 - **Threat boundary and destructive automation.** Every plan declares its `Threat boundary` and adds no new
   destructive automation outside its own card, as the rules of those names in `resume`'s plan review reference,
   `.agents/skills/resume/references/plan-review.md`, say.
-- **A restriction names its harm.** A new or widened refusal, whether a hook, a deny-list entry, a check or a "never" or
-  "only when the owner says" sentence in a skill or charter, names in one clause the specific harm it prevents. It is
-  added only where that harm is hard to undo, is one the owner gates keep for the owner, or has actually happened. It
-  refuses the narrowest thing that causes the harm, never a whole command family. A refusal in code has a test proving
-  both the refusal and that the nearest authorised action still works; a refusal in a sentence is checked in review
-  against one case it refuses and the nearest case it allows. Anything else is left open: the agent acts and reports.
+- **A restriction names its harm.** A restriction is one of two kinds. A refusal is a hook, a deny-list entry, a check
+  or a "never" or "only when the owner says" sentence in a skill or charter. An owner prompt is a question the
+  **Owner questions** rule in `resume`'s plan review reference covers, such as a confirmation, consent or disclosure
+  prompt. A new or widened restriction of either kind names in one clause the specific harm it prevents, and stops or
+  asks about only the narrowest thing that causes the harm, never a whole command family. A refusal is added or widened
+  only where that harm is hard to undo, is one the owner gates keep for the owner, or has actually happened. An owner
+  prompt is added or widened only as far as **Owner questions** allows, and needs none of those three conditions. Either
+  kind in code has a test proving both that it stops or asks about that thing and that the nearest authorised action
+  still works without it; either kind in a sentence is checked in review against one case it covers and the nearest case
+  it leaves alone. Anything else is left open: the agent acts and reports.
 - **Code explains what; comments preserve why.** Names, structure, test titles, and assertions carry ordinary
   behaviour; comments keep only the shortest load-bearing reason for a non-obvious invariant, unit, sentinel,
   intentional exception, side effect, external quirk, test-validity trap, or trade-off. Never preserve
