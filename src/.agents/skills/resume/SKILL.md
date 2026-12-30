@@ -273,7 +273,10 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
   first edit, read [references/repair-stop.md](references/repair-stop.md) whole and open its pass ledger.
 - Every plan follows `docs/CODING-STANDARDS.md`, the session's own short plan for a card without an architect
   included, and the [threat boundary and destructive automation rules](references/plan-review.md#threat-boundary-and-destructive-automation),
-  read whole first. Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
+  read whole first. It names, for each hard guarantee or uncertain distinction, the trustworthy input that decides it, an
+  accept and refuse pair, the ambiguity fallback and a disproof test, as the
+  [provable boundaries rule](references/plan-review.md#provable-boundaries) says, read whole too.
+  Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
 - Where the project has a user interface, a plan with a user-facing change, the session's own short plan included, reads
   `docs/DESIGN-SYSTEM.md` first: it owns the tokens and component patterns the plan builds to.
 - **Visual direction.** For a mockup-led card or any change to how the interface looks, read
