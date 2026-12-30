@@ -91,7 +91,10 @@ Lenses:
    with its source; a surface in the `plan-first` or `sign-off` row of the Surfaces table in `AGENTS.md` is untouched or
    independently validated. A new or widened refusal, whether a hook, a deny-list entry, a check or a sentence in a
    skill or charter, that names no harm it prevents, or refuses more than that harm needs, is a `constraint` finding
-   weighed like a missing guard; its fix narrows or deletes the refusal. Where the project has a user interface, an
+   weighed like a missing guard; its fix narrows or deletes the refusal. So is a new or widened owner
+   question that goes beyond what the **Owner questions** rule in `.agents/skills/resume/references/plan-review.md`
+   allows; its fix narrows the question to what that rule allows, or deletes it.
+   Where the project has a user interface, an
    interface change is judged against `docs/DESIGN-SYSTEM.md`: a raw value where a token exists, or a value or component
    pattern written at the site instead of added there, is a `constraint` finding. A change to how the interface looks is
    also read with `.agents/skills/frontend-design/SKILL.md` and checked against the plan's visual direction, which the

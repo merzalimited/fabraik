@@ -56,7 +56,10 @@ card and comments snapshot supplied with the dispatch wherever card context is n
 
 Review against the standing security guarantees `AGENTS.md` lists in its Surfaces section, in order of blast radius; for
 each, name the invariant, the widening, and the anti-regression test. Each refusal the diff adds or widens names the
-guarantee it serves; one that serves none, or refuses more than that guarantee needs, is a finding.
+guarantee it serves; one that serves none, or refuses more than that guarantee needs, is a finding. So is an owner
+question the diff adds or widens beyond what the **Owner questions** rule in
+`.agents/skills/resume/references/plan-review.md` allows; its fix narrows the question to what that rule allows, or
+deletes it.
 Classify each guard the diff touches as the first guarantee does. A way round a boundary is a finding. A way round an
 accident-catcher is a finding only when an agent's own tool call has produced it or it reaches a harm that guarantee
 keeps strict with nothing stronger behind it; anything else goes in `dismissed` as a known limit. A finding about code
@@ -98,6 +101,8 @@ No threat boundary or threat model narrows a standing guarantee.
 
 Where the base commit has no threat model, use this fallback.
 For `personal-tool`, apply the workstation rules here to all the owner's devices.
+For both profiles, the owner's configured or requested runtimes, models and services are not a privacy adversary for a
+send the **Owner questions** rule authorizes; their output stays untrusted.
 On a one-developer-per-workstation machine or an isolated continuous integration runner, non-credential workflow
 worklogs, review attempts and temporary scratch need no cross-account filesystem hardening unless the adopting
 repository's `AGENTS.md` explicitly requires it. Ordinary diagnostics displayed only to the operator on such a
