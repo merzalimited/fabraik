@@ -226,7 +226,7 @@ judgement read it on fetched `main`, as
 [resume](../resume/references/merge-on-evidence.md) says. A consumer's settings file may hold `"crossFamilyReview": true` where both runtimes run, which the settings check then admits, any
 other value and a file naming one runtime still refused: no update, check or hook acts on the value, so it changes no
 byte an update writes, no seat and no runtime; `fabraik init` writes it only on a yes to its cross-family disclosure,
-and a session reads it on `main` as the owner's standing authorization for the reviews the tiers call cross-family. It may also hold `claudeReviewFallback`, `{ "runtime": "antigravity", "model": <ID> }` with an Antigravity Claude ID the settings check lists, read on fetched `main` only: no update byte, seat or runtime changes. It may hold `autoReviewFallback`, `true` or `false`, read on this repository's fetched `main` only, and never by a Home job, as [the stand-in reference](../resume/references/owner-approved-fallback.md) says: it changes no byte an update writes, no seat and no runtime, and is set only once the installed release knows the key. It may hold `jobHistory`, `true` or `false`, which the settings check admits: it turns on content-free per-job history records kept outside the checkout, and changes no byte an update writes, no seat and no runtime.
+and a session reads it on `main` as the owner's standing authorization for the reviews the tiers call cross-family. It is the only setting that authorizes them; **Cross-family authorization** in [the review reference](../resume/references/review-and-push.md#6-verify-and-review) says what a job does without it. It may also hold `claudeReviewFallback`, `{ "runtime": "antigravity", "model": <ID> }` with an Antigravity Claude ID the settings check lists, read on fetched `main` only: no update byte, seat or runtime changes. It may hold `autoReviewFallback`, `true` or `false`, read on this repository's fetched `main` only, and never by a Home job, as [the stand-in reference](../resume/references/owner-approved-fallback.md) says: it changes no byte an update writes, no seat and no runtime, and is set only once the installed release knows the key. It may hold `jobHistory`, `true` or `false`, which the settings check admits: it turns on content-free per-job history records kept outside the checkout, and changes no byte an update writes, no seat and no runtime.
 
 **How a repository chooses its security profile.** The `security-reviewer` charter reads `securityProfile` at the
 reviewed project's original base commit. An absent file or key means `"customer-product"`, with full multi-tenant
@@ -256,8 +256,8 @@ copies the release's updated stock gate helper in its own reviewed change, and a
 the case in its own reviewed change. A repository whose `main` has no push gate has no settings route: the save
 refuses and names the pull request route, and a follow-up card covers those repositories.
 
-**What a repository needs.** The supported profiles are Claude Code alone, Codex alone, or both with cross-family
-review. It needs a private repository whose default branch is `main`, a workflow that reports the `test` check,
+**What a repository needs.** The supported profiles are Claude Code alone, Codex alone, or both, with or without
+`crossFamilyReview`. It needs a private repository whose default branch is `main`, a workflow that reports the `test` check,
 the two branch rulesets [Branch rulesets](#branch-rulesets) gives, the board,
 dependencies installed at the repository root for the hooks, and each runtime having trusted the repository's
 hooks, since a hook file a runtime has not trusted does not run. For a first install without a lockfile,

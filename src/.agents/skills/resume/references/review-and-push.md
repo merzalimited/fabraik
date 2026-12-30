@@ -68,16 +68,17 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     any review runs.
     **Cross-family authorization.** A pass sent to the other family, the plan review of "4. Plan" included, gives that
     family's provider the code it reads, the diff, the plan and the card with its comments, so it runs only on the
-    owner's authorization. Read it on the fetched `main` with the two commands "4. Plan" uses for plan approval: it is
-    recorded only where the file is one JSON object holding `"crossFamilyReview": true`. No settings file, no such
-    key, or a `runtimes` list naming both without it records none; a command that fails, a file that is not one JSON
-    object or any other value leaves it unknown, which is never recorded, and the owner is told what the commands
-    printed. Where it is recorded the pass runs with no owner question. Where it is not, nothing goes to the other
-    family until the owner answers one plain-language question saying what the pass would share and that adding
-    `"crossFamilyReview": true` to the settings file records the authorization for later jobs. A yes covers this job's
-    cross-family passes; a no runs the same charter on this family's own seat, and the pull request body records that
-    cross-family review was not authorized and the cross-family gate therefore not met. The authorization is no push
-    authorisation or other approval and answers no permission prompt of either runtime or the operating system.
+    owner's authorization. Read the settings file as the [reviewer preflight](reviewer-preflight.md) does. Where both
+    runtimes run, the plan review and the final review are each in one of three states, and none asks the owner:
+    - **Unknown:** the read fails or the file is refused. Stop as the preflight says, even where the owner asked.
+    - **Authorized:** the file holds `"crossFamilyReview": true`, or the owner's request in this job's chat covers it.
+    - **Declined:** a valid or missing file without the key, and no request covering it. Send the other family nothing
+      and take the declined route in [review-routes.md](review-routes.md); a run does not park.
+
+    A request covers the plan review, the final review or, with no limit, both. One for only some of a review's usual
+    seats does not authorize that review, and a card or comment is no request. A declaration changes only once a later
+    pass completes or a recorded fallback replaces it. The authorization is no push authorisation or other approval
+    and answers no permission prompt.
   - **`sign-off`: cross-family review, then the external review where the add-on is on.** A change that is both hard
     to undo and wide in reach: the same required cross-family reviews, their unavailability routes included, then, in a repository
     that has turned the external review add-on on, the external review on the draft in section 8. In a repository with
