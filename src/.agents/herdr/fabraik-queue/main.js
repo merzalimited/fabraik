@@ -528,16 +528,17 @@ const menuTitle = (item) => (item.kind === "question" ? item.questions[0].header
 const menuLine = (item) => (item.kind === "question" ? item.questions[0].question : item.kind === "permission" ? `Wants to run ${item.toolName}` : "Plan ready");
 // The last line of an approval question, a strict subset of `queue.mjs`'s `APPROVAL_LINE`, which the panel cannot import:
 // only a line that matches whole is read into its facts, so a drift between the two draws the line as written.
-const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
+const APPROVAL_LINE = /^Approval covers card ([1-9]\d*), (https:\/\/github\.com\/(?!\.\.?\/)[A-Za-z0-9._-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+\/pull\/([1-9]\d*)), commit ([0-9a-f]{40}) and (review|settings policy) ([0-9a-f]{64})\.$/;
 // The question `text` read as an approval: its words above that line and the line's facts. Undefined where the last line
-// is no such line or no words stand above it.
+// is no such line, its pull request number is past a safe integer or no words stand above it.
 function approvalOf(text) {
   if (!isText(text)) return undefined;
   const lines = text.split("\n");
   const line = String(lines.pop()).match(APPROVAL_LINE);
   const words = lines.join("\n").replace(/[\r\n]+$/, "");
-  if (line === null || words === "") return undefined;
+  if (line === null || words.trim() === "") return undefined;
   const [, card, url, number, commit, kind, digest] = line;
+  if (!Number.isSafeInteger(Number(number))) return undefined;
   return { words, card, url, number: Number(number), commit, kind, digest };
 }
 const approvalsOf = (item) => (item.category === "menu" && item.kind === "question"
@@ -4735,13 +4736,13 @@ export default class Queue extends View {
       safe: isText(board.pullsAt) && board.pullsAt.startsWith("https://github.com/") };
   }
 
-  // The links to the pull requests an item's approvals name and to its card's open ones, each address once, then why a
-  // listed one is not offered or the list may be short.
+  // The links to the pull requests an item's approvals name and to its card's open ones, each address once whatever
+  // its capitals, then why a listed one is not offered or the list may be short.
   pullLinks(t, item) {
     const { board, pulls = [], safe = false } = this.pullsOf(item) ?? {};
     const listed = safe ? pulls.map(({ number, draft }) => ({ number, draft, url: `${board.pullsAt}/pull/${number}` })) : [];
-    const approved = new Map(approvalsOf(item).map(({ number, url }) => [url, { number, url, draft: false }]));
-    for (const { url } of listed) approved.delete(url);
+    const approved = new Map(approvalsOf(item).map(({ number, url }) => [url.toLowerCase(), { number, url, draft: false }]));
+    for (const { url } of listed) approved.delete(url.toLowerCase());
     const links = [...approved.values(), ...listed];
     const link = ({ number, draft, url }) => {
       const open = this.itemAction(false, (_event, cx) => cx.open_url(url));
@@ -4782,10 +4783,10 @@ export default class Queue extends View {
     return [button, v_flex().w_full().px(10).gap(6).children(facts.map(fact))];
   }
 
-  // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and title
-  // over its text and any verification receipt, which scroll above the pinned footer of its answers, and the Proof
-  // Viewer. A question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is one problem line in
-  // place of both, so it fails neither the rail nor the view.
+  // The selected item drawn whole, in two columns: the reading column, its chip, reference, pull requests, wait and
+  // title over its text and any verification receipt, which scroll above the pinned footer of its answers, and the
+  // Proof Viewer. A question that stands for a merge draws that merge's text and proof. A card that cannot be drawn is
+  // one problem line in place of both, so it fails neither the rail nor the view.
   fullCard(item, t) {
     try {
       const { boards } = this.state.cache;
@@ -7120,11 +7121,11 @@ export default class Queue extends View {
       .reduce((latest, item) => (latest === undefined || item.askedAt > latest.askedAt ? item : latest), undefined);
   }
 
-  // What a Needs you card draws of its ask: its title; its pull request links; its body, the detail well and a single question's option tiles; and
-  // its footer, the answer row, any problem line, then the answer box under its label, or, for several questions, each
-  // question's group before the one Send answers, and last any verification receipt. The footer is empty where the ask
-  // has neither an answer nor a receipt. An ask that cannot be
-  // drawn is one problem line in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
+  // What a Needs you card draws of its ask: its title; its pull request links; its body, the detail well and a single
+  // question's option tiles; and its footer, the answer row, any problem line, then the answer box under its label, or,
+  // for several questions, each question's group before the one Send answers, and last any verification receipt. The
+  // footer is empty where the ask has neither an answer nor a receipt. An ask that cannot be drawn is one problem line
+  // in its body, on a Blocked bar. `kind` is the card's bar, chip and anchors.
   askParts(t, ask) {
     try {
       const kind = askKind(ask);
