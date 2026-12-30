@@ -65,7 +65,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     family's primary seat cannot be reached, only the supplemental pass is unavailable, or the repository's settings
     file names one runtime, read [references/review-routes.md](review-routes.md) whole before continuing.
     In a cloud build, read "Reviews in a cloud build" in [references/cloud-build.md](cloud-build.md) before
-    any review runs.
+    any review runs. Both of these reads bind the `sign-off` tier too.
     **Cross-family authorization.** A pass sent to the other family, the plan review of "4. Plan" included, gives that
     family's provider the code it reads, the diff, the plan and the card with its comments, so it runs only on the
     owner's authorization. Read the settings file as the [reviewer preflight](reviewer-preflight.md) does. Where both
@@ -84,11 +84,7 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     to undo and wide in reach: the same required cross-family reviews, their unavailability routes included, then, in a repository
     that has turned the external review add-on on, the external review on the draft in section 8. In a repository with
     the add-on off those reviews are the whole of this tier: nothing further is requested or waited for, and the six-field
-    review line is the record of it. Where the other family is unavailable or the repository runs one runtime, read
-    [references/review-routes.md](review-routes.md) whole before this tier's first pass runs on this family's
-    seat.
-    In a cloud build, read "Reviews in a cloud build" in [references/cloud-build.md](cloud-build.md) before
-    this tier's first pass runs.
+    review line is the record of it.
 - **The external review add-on (optional).** An additional independent review of a `sign-off` tier change by an outside
   review service, requested on the draft pull request. It is off unless the repository's settings file holds
   `"greptile": true`. Read the setting on the fetched `main`, never from the files of the job, so a job cannot switch
@@ -128,8 +124,11 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 - **Finding bar.** A candidate is true only where evidence shows the change causes a concrete wrong action, a wrong
   result or a broken written rule; a false one goes in `dismissed` with its reason. A true one is a finding where the
   floor or the materiality bar makes it one, or it is dead or unreachable code or an orphaned import the change adds or leaves behind, and is otherwise advisory.
-  - **Floor**, whatever the likelihood: reachable security harm, such as an authentication, authorization, privacy or
-    secret custody break; a broken standing security guarantee in `AGENTS.md`, which a guard loosening the owner has not
+  - **Floor**, whatever the likelihood: reachable security harm, such as an authentication, authorization, secret
+    custody or privacy break, where privacy means exposure to an untrusted actor or an unconfigured external
+    destination, or past the sending route's limits, never a send within them to the owner's own configured or
+    requested runtimes and subscriptions;
+    a broken standing security guarantee in `AGENTS.md`, which a guard loosening the owner has not
     approved is; an unapproved new, wider or newly linked threat model entry; missing required security evidence; harm that is hard to undo; money, billing or payments; data loss;
     silent corruption; an honesty invariant (a wrong or uncomputed number shown as real); or a broken acceptance
     criterion. Security harm is reachable where ordinary use, an agent's own plain tool call, or an actor the plan's
@@ -142,6 +141,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     trivial-reach edge case is advisory. In documentation and release notes, unlike an instruction document, real harm
     is a wrong command or flag, lost settings or data, a broken upgrade path, guard or security step, or a false safety
     or compatibility promise.
+  - No finding's fix adds or widens an owner question that **Owner questions** in [plan-review.md](plan-review.md)
+    does not allow.
   - A summary that only explains and links the manual owning its rule is no finding for omitting an edge-case
     precondition that manual holds, unless it contradicts it or promises false safety or compatibility; an instruction
     telling its reader what to do is no such summary. Support for a record shape the changed code never writes is work

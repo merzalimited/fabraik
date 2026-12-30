@@ -355,7 +355,7 @@
     },
     {
       "path": ".agents/skills/resume/references/plan-review.md",
-      "sha256": "5eedcde819dd5c0eabbc9028fffb28e96935ebb43370ba671afbaf34a683b539"
+      "sha256": "45f14aa82b4f99f18cad8289bd1aa4e327008a65bd53554919a76b2a0796436b"
     },
     {
       "path": ".agents/skills/resume/references/pre-approved-deliver.md",
@@ -387,7 +387,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-and-push.md",
-      "sha256": "cef7ad422e3c4a4c888599041f5fe333badefed5aab5e0c7fff5d85a3f08b2d9"
+      "sha256": "4cc203fd6622827e6467110fe4397f244c81345da1aa737aa5456fc7d61eea80"
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
@@ -1043,7 +1043,7 @@
     },
     {
       "path": ".claude/skills/resume/references/plan-review.md",
-      "sha256": "5eedcde819dd5c0eabbc9028fffb28e96935ebb43370ba671afbaf34a683b539"
+      "sha256": "45f14aa82b4f99f18cad8289bd1aa4e327008a65bd53554919a76b2a0796436b"
     },
     {
       "path": ".claude/skills/resume/references/pre-approved-deliver.md",
@@ -1075,7 +1075,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-and-push.md",
-      "sha256": "cef7ad422e3c4a4c888599041f5fe333badefed5aab5e0c7fff5d85a3f08b2d9"
+      "sha256": "4cc203fd6622827e6467110fe4397f244c81345da1aa737aa5456fc7d61eea80"
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
@@ -1287,7 +1287,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "8c2cce5054baa65a085a902980cfce499b31f04eb36dcb675a53a30560d57d3c"
+      "sha256": "8c44fb291602ee3e512f3b4bbf761190fc62d1ae1b80215aa1d9517c6433a117"
     },
     {
       "path": "CLAUDE.md",
