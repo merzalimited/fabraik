@@ -931,6 +931,52 @@ test('ANTI-REGRESSION: the panel sends an approval pick with the line it drew', 
   assert.deepEqual(actual, expected);
 });
 
+// existing behaviour (card #741, claim C3): a line that is not exactly an approval line stays in front of the owner, who approves it.
+test('ANTI-REGRESSION: a question whose last line is not exactly an approval line is drawn whole', async () => {
+  const line = deferralLine();
+  const asked = (last) => approvalQuestion('deferral', last);
+  const rows = /** @type {[string, ReturnType<typeof approvalQuestion>][]} */ ([
+    ['an address on another host', asked(deferralLine('https://example.com/example-owner/palette/pull/12'))],
+    ['an owner with a character outside the name set', asked(deferralLine('https://github.com/example?owner/palette/pull/12'))],
+    ['a commit of 39 characters', asked(line.replace(APPROVED_COMMIT, APPROVED_COMMIT.slice(1)))],
+    ['a commit in upper case', asked(line.replace(APPROVED_COMMIT, APPROVED_COMMIT.toUpperCase()))],
+    ['a review of 63 characters', asked(deferralLine(APPROVAL_PULL, APPROVED_REVIEW.slice(1)))],
+    ['no final full stop', asked(line.slice(0, -1))],
+    ['words after the line on the same line', asked(`${line} Merge it now.`)],
+    ['a line break after the approval line', asked(`${line}\n`)],
+    ['another line of words after the approval line', asked(`${line}\nMerge it now.`)],
+    ['an approval line ending in a carriage return', asked(`${line}\r`)],
+    ['nothing but the approval line', { ...asked(line), question: line }],
+  ]);
+  for (const [why, question] of rows) {
+    for (const { view, host } of await approvalViews(waitingMenu(1, { questions: [question], approvals: { [DEFER_LABEL]: null } }))) {
+      const tree = host.render();
+      assert.ok(strings(tree).includes(question.question), `${why}, ${view}: the whole question is drawn`);
+      assert.deepEqual(nodesOf(tree, 'button').map(labelOf).filter((label) => label?.startsWith('Verification receipt')), [], `${why}, ${view}: no receipt`);
+    }
+  }
+});
+
+// existing behaviour (card #741, claim C4): the queue binds a pick to the raw question, however the panel draws it.
+test('ANTI-REGRESSION: an approval picked in Decisions or the Inbox sends its question whole, its last line as covers and a testing-gaps question as shown', async () => {
+  const deferral = approvalQuestion('deferral', deferralLine());
+  const gaps = gapsQuestion();
+  const settings = approvalQuestion('settings', settingsLine());
+  const rows = /** @type {[string, string, { question: string }, string[]][]} */ ([
+    ['a deferral', DEFER_LABEL, deferral, [`--covers=${deferralLine()}`]],
+    ['testing gaps', GAPS_LABEL, gaps, [`--covers=${deferralLine()}`, `--shown=${gaps.question}`]],
+    ['a settings change', SETTINGS_LABEL, settings, [`--covers=${settingsLine()}`]],
+  ]);
+  for (const [why, label, question, operands] of rows) {
+    const item = waitingMenu(1, { questions: [question], approvals: { [label]: null } });
+    for (const { view, host } of await approvalViews(item)) {
+      await host.click(named(host.render(), `${label} for card 5`));
+      const record = { format: 1, askId: item.askId, by: 'panel', answers: { [question.question]: { choices: [label] } } };
+      assert.deepEqual(answerMenus(host), [queueCall('answer-menu', item.terminal, item.askId, '--answer', JSON.stringify(record), ...operands)], `${why}, ${view}`);
+    }
+  }
+});
+
 // new behaviour (card #393, claim K): the comparison is by folder, so a registered checkout is found through its 8.3 alias and a
 // foreign one is refused.
 test('short name: an approval finds its registered checkout through its 8.3 alias and refuses a foreign checkout', {
