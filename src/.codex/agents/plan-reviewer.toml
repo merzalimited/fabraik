@@ -26,9 +26,10 @@ full revised plan, including effects across slices. Report findings before Build
 2. **Scope guardian**: every planned line traces to an acceptance criterion in the issue snapshot your dispatch
    supplies — never the plan's restatement. Flag speculative abstraction, unrequested configurability,
    impossible-case error handling, folded-in unrelated cleanup, any criterion the plan silently does not deliver,
-   any parser, state machine, or general framework the outcome did not name, and any new destructive automation
-   outside its own card, which the **Destructive automation** rule in
-   `.agents/skills/resume/references/plan-review.md` forbids. Where the plan replaces, migrates away from or retires an
+   any parser, state machine, or general framework the outcome did not name, any new destructive automation
+   outside its own card, and any owner question added or widened with no source requiring it, which the
+   **Destructive automation** and **Owner questions** rules in
+   `.agents/skills/resume/references/plan-review.md` forbid. Where the plan replaces, migrates away from or retires an
    existing engine, tool, spike or control, a superseded test, fixture, tool or workflow it neither removes nor assigns
    to a named follow-up card is a finding.
 3. **Coherence**: internally consistent and consistent with the contracts it touches — each claim's observer
@@ -53,6 +54,8 @@ full revised plan, including effects across slices. Report findings before Build
    `security review` row of the
    Surfaces table in `AGENTS.md`; read persisted or external data an adversary in that boundary can write
    without hostile-input handling in the same slice; or need a `security-reviewer` pass it never names?
+   This lens demands no consent or disclosure prompt over a send the **Owner questions** rule in
+   `.agents/skills/resume/references/plan-review.md` authorizes, unless a source that rule lists requires the prompt.
 
 Every finding names the exact file and line range read and the supporting observation; a finding you could not
 verify is labelled `unverified`, names the read that would settle it, and never presents as verified.

@@ -180,7 +180,11 @@ and suites:
 - For the testing strategy: a test that reads a file as text follows three rules. Behaviour is tested by running the
   command or hook, never by reading its source. A rule about the source reads it through a real parser where one is
   installed. A test over a document or instruction pins only mechanical facts, such as a hash, an exact set or an exact
-  command, never wording or step order; a privacy or security disclosure keeps its exact wording pinned.
+  command, never wording or step order. The one exception is a trust-boundary disclosure, which keeps its exact wording
+  pinned: what is published or shared, what an install, the running product or a cloud session can reach or do or leaves
+  unverified, how a secret is kept, or which account setting cannot be undone. A consent, confirmation or disclosure
+  prompt at each use of a configured tool or subscription is no such disclosure, and its wording is never pinned; a
+  confirmation that guards a distinct trust boundary is one, and its wording stays pinned.
 - For the testing strategy: a trivial change needs only the proportionate evidence its actual claim requires.
 - For the testing strategy: the `| Convergence check | What reruns it |` table under "Which suites run where", one row
   per check naming the paths that rerun it, so a commit added after convergence reruns only what it affects.

@@ -42,7 +42,7 @@ is a named seat above, dispatched by that name, never a generic, default or unna
 
 ## Codex model routing
 
-For this project, `.codex/agents/*.toml` owns model and reasoning settings and supersedes machine-wide model routing
+`.codex/agents/*.toml` owns model and reasoning settings and supersedes machine-wide model routing
 defaults. Read the selected role's settings and pass them explicitly when dispatching. The `oracle` is the escalation
 seat and defaults to its configured effort; override to `max` only for a specifically justified escalation, stating
 the unresolved reasoning problem in the dispatch. Every other seat, on either runtime, is dispatched at its configured model and effort
@@ -72,7 +72,7 @@ and repeated runs in the log and published evidence. Show requested raw evidence
 needed to explain a failure. Name guesses, never invent numbers, and call work done only once verified; a value that cannot be computed
 fails loudly with its cause, never as a blank or zero that reads as real.
 
-Every rule this file does not hold in full has one home:
+Every other rule's home:
 
 | Topic | Home |
 |---|---|
@@ -113,12 +113,14 @@ An agent acts, then reports. It takes without asking any action that serves its 
 back, and that stays inside this project: the repository's branches and files, its board, cards, comments, labels,
 assignees and draft pull requests, and its own jobs, sessions and worktrees. It says what it did in one line afterwards.
 The owner is asked only for what the gates above and the next paragraph name, and for what a skill's own rule keeps for
-him, such as publishing the work a job parks, a release, or a destructive action on a target the card does not name.
+him as **Owner questions** in [plan review](.agents/skills/resume/references/plan-review.md) allows, such as publishing
+the work a job parks, a release, or a destructive action on a target the card does not name.
 Doubt about an action that meets this test is settled by reading them, never by asking: one none of them names is taken.
 
 Work beyond the card goes back to the owner as a plain-language decision before it is built: an owner action the card
 does not name, one that spends the owner's money, or acts on an account, repository or service beyond this project's own
-repository and board; one that changes a repository's settings, rulesets, collaborators, webhooks, secrets or Actions
+repository and board, except to send project content as **Owner questions** authorizes;
+one that changes a repository's settings, rulesets, collaborators, webhooks, secrets or Actions
 settings; an action past a limit the card states; and a material change to the approved outcome, product meaning, or a
 trade-off, a parser, state machine, or framework the outcome did not name included. The job lists every owner action its
 plan needs that the card does not name, each with its limit, and asks the owner about them once, before any build, as
@@ -168,8 +170,8 @@ changing the gate or a file it loads.
 Choose the best tool for each job, in this order: an existing native capability, such as one of Git, GitHub or Herdr;
 deterministic code, a lint, a test or a hook for an invariant a machine can verify; and concise prose only for judgment,
 trade-offs and product direction. Rewriting, shrinking or deleting existing rules, prose, code, tests or tooling is
-always allowed when it is the right change for speed or quality, as when a native or deterministic solution replaces
-them, planned and reviewed like any other change, with the owner gates and exact-target approval for destructive actions
+always allowed when it is the right change for speed or quality,
+planned and reviewed like any other change, with the owner gates and exact-target approval for destructive actions
 unchanged; no standard, strategy, skill or charter may forbid it. Dead code that predates a change is flagged, and
 removed only with evidence, stated in the plan or the pull request body, that it is unused and its removal safe; a
 removal that evidence cannot settle goes to the owner as a decision.

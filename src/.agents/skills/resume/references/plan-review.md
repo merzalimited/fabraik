@@ -102,7 +102,10 @@ the rule below that output that may hold a credential stays withheld.
 - **Threat boundary.** Every plan, the session's own short plan included, declares under the heading
   `Threat boundary` the actors it trusts, the adversaries it guards against and the authority each slice holds;
   commonly the owner's signed-in account and machine are trusted, and an untrusted product repository, accidental
-  misconfiguration and an agent's own plain tool calls are the adversaries. Input validation and security findings are
+  misconfiguration and an agent's own plain tool calls are the adversaries. The runtimes, models and services the
+  **Owner questions** rule below names are authorized to receive project content within the limits it sets, and their
+  output stays untrusted.
+  Input validation and security findings are
   judged within it, and no boundary narrows a standing security guarantee in `AGENTS.md`. Ordinary diagnostics
   displayed only to the operator on the trusted machine, such as local file paths, local configuration values and raw
   tool error output known to hold no credential, are outside the secret-leak boundary and need no redaction. Output
@@ -114,3 +117,18 @@ the rule below that output that may hold a credential stays withheld.
   removal delegates to a native non-force primitive and keeps and reports any target it is unsure of, as closeout's
   plain `git worktree remove <exact-path>` of a verified helper does. A remedy that would need it names instead the
   smallest safe design that meets the card.
+- **Owner questions.** A change adds or widens a consent, disclosure, confirmation or other owner question, or a
+  confirmation step in the product, only as far as the card's own words, an owner gate in `AGENTS.md`, a standing
+  security guarantee or a repository document at the job's base commit requires; asking in more cases than before
+  widens it. One that nothing requires stops work the owner already approved. An owner's yes to a question that bundled
+  such a prompt with other choices is not the card asking for it. A seat that believes a question is missing, where none
+  of the four sources above requires it, suggests a follow-up `Backlog` card, and plans, builds and requires nothing for
+  it.
+  The owner's request and `.agents/factory-settings.json`, read as each setting's own rule says and never from the job's
+  own edit, already authorize sending project content to the runtimes, models and services they name, but only within
+  the payload and other limits of the route that sends it: a local session sends a cloud session its start message and
+  what the owner gives, never an unsolicited diff. A send within those limits acts on no service beyond this project
+  and is no privacy break. What a setting leaves off stays off: without `crossFamilyReview`, **Cross-family
+  authorization** in [review-and-push.md](review-and-push.md#6-verify-and-review) still decides. This authorization
+  covers no credential and no public or shared publication, and loosens no guard, owner gate or standing security
+  guarantee.
