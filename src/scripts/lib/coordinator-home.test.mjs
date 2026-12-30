@@ -2847,8 +2847,9 @@ function standLaunch(world, { repositoryId = 'R_other', card = 21, worker = 'wor
   writeFileSync(launchJournal(world, card, repositoryId), text ?? whole, { mode: 0o600 });
 }
 
-// new behaviour: card #784, criteria 1 and 2. Oracle: placedLaunch, the launch card #577 fixed for a manual start, and the criteria's one first
-// job for each project and each machine's own cap. In process. Recurring cost: one Home and clone, and four rounds over real Git, no network.
+// new behaviour: card #784, criteria 1 and 2, and criterion 3's time limit on each job listing. Oracle: placedLaunch, the launch card #577 fixed
+// for a manual start, the criteria's one first job for each project and each machine's own cap, and overLimit's bounds. In process.
+// Recurring cost: one Home and clone, and four rounds over real Git, no network.
 test("ANTI-REGRESSION: 784 an automatic round starts a placed project's first Ready card on its worker", async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const world = placedWorld(t);
@@ -2861,6 +2862,11 @@ test("ANTI-REGRESSION: 784 an automatic round starts a placed project's first Re
     const { code, launches, events, reservations, lines } = await placedRound(world, job, automaticRound(t, job, world.home));
     assert.deepEqual({ code, launches, prepared: prepared(events), reservations, journal: readJournal(world) },
       { code: 0, launches: [launch], prepared: [['5']], reservations: [], journal: undefined }, lines.join('\n'));
+    // A listing made through the runner without a limit is recorded only in `job.calls`.
+    const listings = job.calls.filter((args) => args.join(' ') === WORKER_LISTING).length;
+    const limited = events.filter(({ tool, args }) => tool === 'hc' && args.join(' ') === WORKER_LISTING);
+    assert.ok(listings > 0, 'the round lists the jobs');
+    assert.deepEqual({ limited: limited.length, over: overLimit(limited) }, { limited: listings, over: [] });
   });
   await t.test('two Ready cards: the first launches, and the second waits for judgment in this round and the next', async () => {
     const job = placedJob(world);
