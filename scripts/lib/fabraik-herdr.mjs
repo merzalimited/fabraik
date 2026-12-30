@@ -1,9 +1,9 @@
 // Installs the Herdr queue panel from one verified release into the Herdr home and records it, beside an Inbox tab bar,
-// a spaces list drawing each repository's logo, and an Agents list showing each job's delivery state. It derives
-// these mods and a layout from the machine's own Herdr files, then switches to that layout. A panel or derived
-// path already in place is replaced, whole, only when the record proves this command installed it; anything else is
-// refused, and nothing is written before the release is verified and the derivation succeeds. An owned panel's
-// repository list can also be rewritten alone.
+// a spaces list drawing each repository's logo, and an Agents list showing each job's delivery state and how long a
+// nested job has run. It derives these mods and a layout from the machine's own Herdr files, then switches to that
+// layout. A panel or derived path already in place is replaced, whole, only when the record proves this command
+// installed it; anything else is refused, and nothing is written before the release is verified and the derivation
+// succeeds. An owned panel's repository list can also be rewritten alone.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';

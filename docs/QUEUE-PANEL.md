@@ -98,6 +98,10 @@ time the question was asked (not when you answered it) and, where the answer can
 answer or Undo was refused stays in view while the line is closed. A blocked session's answered ask also leaves Herdr's next and previous agent order;
 a working session whose question you answered stays under Running, and so in that order. Undo on a dismissed handoff that was never delivered returns it to Needs you.
 
+In Herdr's Agents list, a job shown under its Coordinator gives how long it has run since it started, such as "42m" or
+"3h 12m", between its name and its delivery control. The Queue's Running list, Floor and Board give the same time. Where
+the start was not recorded or cannot be read, no time is shown.
+
 For a coordinated delivery, the job's Agents row shows **Open** in green or confirmed **Merged** in purple. Activate
 either label to open that pull request on GitHub. A waiting or stopped delivery shows the reason on the row or in
 the compact rail's tooltip. Activate the reason to see it in a Herdr notification. From the terminal pane, use Herdr's

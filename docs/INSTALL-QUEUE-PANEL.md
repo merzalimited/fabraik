@@ -46,9 +46,10 @@ proves the installed repository’s release and matches its complete receipt bef
   0.1.20 the expanded list uses the logo in the stock mark's place, and the collapsed rail uses Herdr's own marks.
   A repository supplies one square `herdr-logo.svg` or `herdr-logo.png` of at most 1 MiB in its `.agents` folder. The
   installer copies that logo into the mod folder and the panel reads the copy.
-- **The Agents list**, `{{HERDR_HOME}}/mods/fabraik-agents/`, adds delivery links and question marks to the existing job
-  rows. Under each agent it shows only the agents it started, leaving out plain background commands such as a watch
-  or a timer. On earlier layouts the folder holds `main.js` and `mod.json`.
+- **The Agents list**, `{{HERDR_HOME}}/mods/fabraik-agents/`, adds delivery links, question marks and, on a job shown
+  under its Coordinator, its elapsed time to the existing job rows. Under each agent it shows only the agents it
+  started, leaving out plain background commands such as a watch or a timer. On earlier layouts the folder holds
+  `main.js` and `mod.json`.
 - **The Inbox tab bar and layout** live at `{{HERDR_HOME}}/mods/fabraik-tabs/` and `{{HERDR_HOME}}/layouts/fabraik.json`.
   The layout binds each derived mod to its stock slot.
 - **Staging** under `{{HERDR_HOME}}/fabraik-queue/` holds temporary files and folders until installation completes.
