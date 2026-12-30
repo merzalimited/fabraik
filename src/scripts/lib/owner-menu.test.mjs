@@ -2359,7 +2359,7 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
   }
 });
 
-const CODEX_EXTRA_PASS = { id: 'extra-pass', header: 'B extra pass', question: 'Run one more repair pass?',
+const CODEX_EXTRA_PASS = { id: 'extra-pass', header: 'B extra pass', question: 'One finding is still open.\n\nRun one more repair pass?',
   options: [{ label: 'Run one more pass', description: 'One more repair round' }, { label: 'Park the card', description: 'Stop and park it' }] };
 
 // new behaviour

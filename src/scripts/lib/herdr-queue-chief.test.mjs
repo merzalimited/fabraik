@@ -1297,6 +1297,67 @@ test("a checkpoint question that only mentions Approval covers is Chief's to ans
   }, 'only a question ending on an approval line stays the owner\'s');
 });
 
+// Expectations from card #811's acceptance criteria. A line that ends on an approval line keeps
+// the ask the owner's, as L64 says.
+// new behaviour
+test("ANTI-REGRESSION: Chief answers an ordinary checkpoint whose question holds line feeds, and any other control character, a line feed outside the question, a credential, or a line that ends on an approval line keeps it the owner's at forwarding, relay and hook", async (t) => {
+  const TEXT = 'refused: Chief answers only a Class-B checkpoint, and its text holds a credential or a control character';
+  const APPROVAL_OR_VERSION = 'refused: Chief answers only a Class-B checkpoint, and it carries an approval line or a version';
+  const covers = `Approval covers card 857, https://github.com/owner/repository/pull/9, commit ${'a'.repeat(40)} and review ${'b'.repeat(64)}.`;
+  // The second line opens like an approval line and is prose, the nearest text the approval-line refusal lets through.
+  const paragraphs = (q) => ({ ...q, question: `${q.header}\nApproval covers nothing beyond this card.\n\nWhich way does the job go?` });
+  const planned = (question) => ({ ...PLAN, question });
+  // Each case: its tabs, and why it is refused where it is. `forwarded` marks the cases also run at forwarding, which starts
+  // one command each; the relay and the hook run every case, picking each tab's first choice. Where the last line is
+  // an approval line, the relay refuses every pick but a decline before it reads the class, so that case offers `Park the card` first.
+  /** @type {Record<string, { questions: ReturnType<typeof chiefQuestion>[], why?: string, forwarded?: boolean }>} */
+  const cases = {
+    'a B extra pass question of several paragraphs': { questions: [paragraphs(EXTRA_PASS)], forwarded: true },
+    'a B simplify question of several paragraphs': { questions: [paragraphs(SIMPLIFY)] },
+    'two listed tabs of several paragraphs': { questions: [paragraphs(PLAN), paragraphs(chiefQuestion('B test list', ['Keep both', 'Drop one']))] },
+    'a carriage return in the question': { questions: [planned('One.\r\nTwo?')], why: TEXT },
+    'a NUL in the question': { questions: [planned('One.\nTwo\u0000?')], why: TEXT },
+    'an escape in the question': { questions: [planned('One.\nTwo?\u001b[2J')], why: TEXT },
+    'a bidirectional override in the question': { questions: [planned('One.\n\u202eTwo?')], why: TEXT },
+    'a line feed in a header': { questions: [{ ...planned(`One.\nTwo? ${covers}`), header: 'B plan\n' }], why: TEXT },
+    'a line feed in a label': { questions: [chiefQuestion('B plan', ['Option\nA', 'Option B'])], why: TEXT },
+    'a line feed in a description': { questions: [{ ...PLAN, options: [{ label: 'Option A', description: 'One.\nTwo.' }, PLAN.options[1]] }], why: TEXT },
+    'a credential split across two lines': { questions: [planned('One.\nAuthorization: Bearer\nsynthetic0123456789')], why: TEXT },
+    'an approval line as the last line': { questions: [chiefQuestion('B plan', ['Park the card', 'Option B'], `One.\n${covers}`)], why: APPROVAL_OR_VERSION, forwarded: true },
+    'an approval line ending the last line': { questions: [planned(`One.\nTwo? ${covers}`)], why: APPROVAL_OR_VERSION },
+    'an approval line before another line': { questions: [planned(`One.\n${covers}\nTwo?`)], why: APPROVAL_OR_VERSION },
+  };
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  /** @type {Record<string, string>} */
+  const expected = {};
+  for (const [name, { questions, why }] of Object.entries(cases)) {
+    const picks = questions.map((q) => /** @type {[typeof q, string]} */ ([q, q.options[0].label]));
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions });
+    outcomes[`relay: ${name}`] = relayedOrRefused(at, chiefRecord(at.id, chooseEach(picks)));
+    expected[`relay: ${name}`] = why ?? 'relayed';
+    outcomes[`hook: ${name}`] = takenOrRefused(await hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions } },
+      (ask) => ({ record: chiefRecord(ask.id, chooseEach(picks)) })), chiefAllowEach(picks));
+    expected[`hook: ${name}`] = why ?? 'taken';
+  }
+
+  if (process.platform === 'linux') {
+    const { home } = releasedHome(t, [A]);
+    const { run } = codexAnswerCommand(t, home);
+    assert.equal(run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString()).status, 0, 'the window opens');
+    for (const [index, [name, { questions, why, forwarded }]] of Object.entries(cases).entries()) {
+      if (!forwarded) continue;
+      const terminalName = `t${10 + index}`;
+      const id = writeAsk(home, terminalName, 1, { fields: { questions } });
+      outcomes[`forwarding: ${name}`] = forwardedOrRefused(run('delegate', 'check', terminalName), id);
+      expected[`forwarding: ${name}`] = why ?? 'forwarded';
+    }
+  } else {
+    t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  }
+  assert.deepEqual(outcomes, expected, 'only a line feed in the question text is let through');
+});
+
 // new behaviour
 test('the delegation audit refuses a line whose event is not a string or whose decision text holds a control character', (t) => {
   const keep = chiefQuestion('B test list', ['Keep\nboth', 'Drop the slow one']);
@@ -1952,6 +2013,7 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   // The relay runs as a child of this test's process, which the stand-in hc names as Chief's foreground process.
   const fromChief = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8', env: { ...env, HC_TERMINAL_ID: 't3' } });
   const store = join(home, 'data', 'fabraik-asks', 't1');
+  const question = { ...EXTRA_PASS, question: 'One finding is still open.\n\nRun one more repair pass?' };
   let looks = 0;
   let relayed;
   const options = {
@@ -1966,13 +2028,13 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
       }
       const waiting = fromChief('waiting-menu', 't1');
       assert.equal(waiting.status, 0, waiting.stderr);
-      const { askId } = JSON.parse(waiting.stdout);
-      relayed = fromChief('answer-menu', 't1', askId, '--answer', JSON.stringify(chiefRecord(askId, choose(EXTRA_PASS, 'Run one more pass'), window)));
+      const { askId, questions: [shown] } = JSON.parse(waiting.stdout);
+      relayed = fromChief('answer-menu', 't1', askId, '--answer', JSON.stringify(chiefRecord(askId, choose(shown, 'Run one more pass'), window)));
     },
   };
-  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, options);
+  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [question] } }, options);
   assert.equal(relayed?.status, 0, relayed?.stderr);
-  assert.deepEqual(result, chiefAllow(EXTRA_PASS, 'Run one more pass'));
+  assert.deepEqual(result, chiefAllow(question, 'Run one more pass'));
 });
 
 // new behaviour
