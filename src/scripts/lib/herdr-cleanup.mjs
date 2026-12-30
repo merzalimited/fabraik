@@ -992,7 +992,17 @@ export async function recordClaudeCheckoutWitness({ root, launchRoot, worktree, 
     await recordCheckoutWitness(job, observation);
   } catch (error) {
     // A failed native proof alone cannot tell us whether the read even named this job's checkout.
-    if (checkedJobCheckout(root, marks.boundCard, witnessGit(root)).worktree !== worktree) return;
+    const git = witnessGit(root);
+    try {
+      if (checkedJobCheckout(root, marks.boundCard, git).worktree !== worktree) return;
+    } catch {
+      // A rebase can detach the job branch. Its registered path can identify a diagnostic, never prove a witness.
+      if (!/^[1-9]\d*$/.test(marks.boundCard)) return;
+      const folder = `job-${marks.boundCard}`;
+      const expected = launchRoot === root ? join(root, '.claude', 'worktrees', folder) : join(launchRoot, 'worktrees', basename(root), folder);
+      if (worktree !== expected || !readWorktreeRecords(git).some(({ path, branch }) => path === worktree && branch === undefined)) return;
+      return witnessCause('checkout');
+    }
     return witnessCause(/** @type {{ witnessFault?: string }} */ (error).witnessFault ?? 'publication');
   }
 }

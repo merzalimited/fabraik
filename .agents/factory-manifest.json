@@ -1773,7 +1773,7 @@
     },
     {
       "path": "scripts/lib/herdr-cleanup.mjs",
-      "sha256": "460eb1ef0837bb3a1613ed5d77f594e933090943dcb3df56d47d53fc43efc966"
+      "sha256": "439938f8b25509fa82ba59b47f65def993b44cf507846b59ba70d3cd1095eadf"
     },
     {
       "path": "scripts/lib/herdr-roster.mjs",
