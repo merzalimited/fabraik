@@ -6462,7 +6462,9 @@ test('Herdr 0.1.20 derives and renders the Fabraik sheet', async (t) => {
   terminal = { ...nested, labels: { ...nested.labels, 'fabraik.runstart': 'yesterday' } };
   const unreadable = agents.render(cx);
   assert.deepEqual(runningIn(unreadable), [], 'an unreadable start names no running time');
-  assert.ok(agentsFixtureWords(byId(unreadable, 'helper-t17-t20')).includes('t20'), 'the row keeps its name');
+  const nestedWords = agentsFixtureWords(byId(expanded, 'helper-t17-t20'));
+  assert.ok(nestedWords.includes('t20') && nestedWords.includes('3h 12m'), 'the row draws its name and time');
+  assert.deepEqual(agentsFixtureWords(byId(unreadable, 'helper-t17-t20')), nestedWords.filter((word) => word !== '3h 12m'), 'an unreadable start draws no words in place of the time');
   terminal = nested;
   sidebar.size.px = 44;
   assert.equal(questionMarker(agents.render(cx), 'agent-t20'), true, 'the question marks the same agent on the rail');
