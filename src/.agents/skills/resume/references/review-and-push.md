@@ -71,7 +71,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
     owner's authorization. Read the settings file as the [reviewer preflight](reviewer-preflight.md) does. Where both
     runtimes run, the plan review and the final review are each in one of three states, and none asks the owner:
     - **Unknown:** the read fails or the file is refused. Stop as the preflight says, even where the owner asked.
-    - **Authorized:** the file holds `"crossFamilyReview": true`, or the owner's request in this job's chat covers it.
+    - **Authorized:** the file holds `"crossFamilyReview": true`, or the owner's request for the other family in this
+      job's chat covers it.
     - **Declined:** a valid or missing file without the key, and no request covering it. Send the other family nothing
       and take the declined route in [review-routes.md](review-routes.md); a run does not park.
 
