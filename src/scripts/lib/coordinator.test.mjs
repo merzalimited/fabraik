@@ -3140,8 +3140,10 @@ test('cap lock: a live holder in another process keeps the lock and a dead one f
   assert.equal(await capLock(state, () => 'worked'), 'worked', 'a killed holder frees the lock');
 });
 
-// new behaviour: card #784. Oracle: the wait the caller gave, in seconds. Wire proof: a holder in another process keeps the real lock file.
-test('cap lock: a start that gives up names the wait it was given', async (t) => {
+// the wait budget runs on the monotonic clock: a wall clock that stands still must not keep a waiter waiting
+// new behaviour: card #784, a capLock that gives up names the wait it was given, in seconds, and never runs its work. Oracle: the wait the
+// caller gave. Wire proof: a holder in another process keeps the real lock file.
+test('cap lock: the wait budget ignores a wall clock that stands still', { timeout: 5000 }, async (t) => {
   const state = lockFolder(t);
   const path = join(state, 'cap.lock');
   const holder = await lockHolder(path);
@@ -3150,16 +3152,6 @@ test('cap lock: a start that gives up names the wait it was given', async (t) =>
   try {
     await assert.rejects(waitingLock(state, () => { ran = true; }, 200), { message: `${path} stayed locked for 0.2 s` });
     assert.equal(ran, false, 'the work never runs without the lock');
-  } finally {
-    await holder.stop();
-  }
-});
-
-// the wait budget runs on the monotonic clock: a wall clock that stands still must not keep a waiter waiting
-test('cap lock: the wait budget ignores a wall clock that stands still', { timeout: 5000 }, async (t) => {
-  const path = join(lockFolder(t), 'cap.lock');
-  const holder = await lockHolder(path);
-  try {
     t.mock.timers.enable({ apis: ['Date'] });
     assert.equal(await lockLeadFile(path, { waitMs: 200 }), undefined, 'the waiter gave up on a stopped wall clock');
   } finally {

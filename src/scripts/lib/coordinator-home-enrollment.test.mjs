@@ -2132,23 +2132,27 @@ test('577 coordinator home: the start command prepares and launches a placed job
 });
 
 // A child process that holds the cap lock in the folder `state` until 6 seconds after the call log `log`, past its first `from` bytes, shows a
-// worker's preparation. `stop` ends it at any time.
+// worker's preparation. `launched` gives what it saw just before freeing the lock: 'true' where that part of the log already held an `hc run`.
+// `stop` ends it at any time.
 async function lockUntilPrepared(state, log, from) {
   const code = `import { readFileSync } from 'node:fs';
     import { setTimeout as delay } from 'node:timers/promises';
     import { capLock } from ${JSON.stringify(CAP_LOCK_URL)};
-    const prepared = () => readFileSync(${JSON.stringify(log)}).subarray(${from}).toString('utf8').split('\\n').slice(0, -1).map((line) => JSON.parse(line))
-      .some(({ tool, args }) => tool === 'hc' && args[0] === 'exec' && args.includes('node'));
+    const made = () => readFileSync(${JSON.stringify(log)}).subarray(${from}).toString('utf8').split('\\n').slice(0, -1).map((line) => JSON.parse(line));
+    const prepared = () => made().some(({ tool, args }) => tool === 'hc' && args[0] === 'exec' && args.includes('node'));
     await capLock(${JSON.stringify(state)}, async () => {
       console.log('held');
       while (!prepared()) await delay(50);
       await delay(6000);
+      console.log(String(made().some(({ tool, args }) => tool === 'hc' && args[0] === 'run')));
     });`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
   const closed = once(child, 'close');
   const first = await Promise.race([once(child.stdout, 'data').then(([chunk]) => String(chunk).trim()), closed.then(() => 'ended before holding the lock')]);
   assert.equal(first, 'held');
-  return { stop: async () => { child.kill('SIGKILL'); await closed; } };
+  // Listened for now, since the caller's synchronous round leaves no turn to start listening in.
+  const launched = Promise.race([once(child.stdout, 'data').then(([chunk]) => String(chunk).trim()), closed.then(() => 'ended without a report')]);
+  return { launched, stop: async () => { child.kill('SIGKILL'); await closed; } };
 }
 
 // new behaviour, wire proof: card #784, criterion 1. Oracle: the criterion's one first job, and #676's refusal code. The real command and its
@@ -2182,6 +2186,7 @@ test('ANTI-REGRESSION: 784 the reconcile command prepares and launches a placed 
       const round = reconcile(world);
       assert.deepEqual(outcome(round, "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91"),
         { status: 0, said: true, preparations: [['enrolled', '5']], launches: [['run', '--on', 'worker']], journals: [] }, round.said);
+      assert.equal(await holder.launched, 'false', 'no launch while the other start held the lock');
     } finally {
       await holder.stop();
     }
