@@ -950,6 +950,12 @@ test('ANTI-REGRESSION: a question whose last line is not exactly an approval lin
     ['another line of words after the approval line', asked(`${line}\nMerge it now.`)],
     ['an approval line ending in a carriage return', asked(`${line}\r`)],
     ['nothing but the approval line', { ...asked(line), question: line }],
+    ['a pull request number past the safe integer range', asked(deferralLine('https://github.com/example-owner/palette/pull/9007199254740993'))],
+    ['an owner that is a double dot segment', asked(deferralLine('https://github.com/../palette/pull/12'))],
+    ['a repository that is a double dot segment', asked(deferralLine('https://github.com/example-owner/../pull/12'))],
+    ['an owner that is a single dot segment', asked(deferralLine('https://github.com/./palette/pull/12'))],
+    ['a repository that is a single dot segment', asked(deferralLine('https://github.com/example-owner/./pull/12'))],
+    ['words of spaces alone above the line', { ...asked(line), question: `   \n${line}` }],
   ]);
   for (const [why, question] of rows) {
     for (const { view, host } of await approvalViews(waitingMenu(1, { questions: [question], approvals: { [DEFER_LABEL]: null } }))) {
@@ -992,7 +998,7 @@ test('an approval question draws its words and a pull request link in Decisions 
   const gaps = gapsQuestion();
   const settings = approvalQuestion('settings', settingsLine());
   // The words each row draws, no raw line or value of it, and one link to the pull request that runs no command.
-  const assertReadable = async (host, words, why) => {
+  const assertReadable = async (host, words, why, link = { name: 'PR #12', url: 'https://github.com/example-owner/palette/pull/12' }) => {
     const tree = host.render();
     const drawn = strings(tree);
     for (const text of words) assert.ok(drawn.includes(text), `${why}: the words are drawn without the approval line: ${drawn.join(' | ')}`);
@@ -1000,28 +1006,32 @@ test('an approval question draws its words and a pull request link in Decisions 
       assert.deepEqual(drawn.filter((text) => text.includes(hidden)), [], `${why}: ${hidden} is not drawn`);
     }
     const links = buttonsIn(tree).filter((button) => nameOf(button).startsWith('PR #'));
-    assert.deepEqual(links.map(nameOf), ['PR #12'], `${why}: one link`);
+    assert.deepEqual(links.map(nameOf), [link.name], `${why}: one link`);
     const before = ran(host).length;
     await host.click(links[0]);
-    assert.deepEqual(host.opened, ['https://github.com/example-owner/palette/pull/12'], `${why}: the address opened`);
+    assert.deepEqual(host.opened, [link.url], `${why}: the address opened`);
     assert.deepEqual(ran(host).slice(before), [], `${why}: the link runs no command`);
   };
   const listed = [boardOf('a', [boardCard(5, 'a5', 'In review', 1, { pulls: [{ number: 12, draft: false }] })],
     { pullsFrom: 'example-owner/palette', pullsAt: 'https://github.com/example-owner/palette' })];
+  const recased = [boardOf('a', [boardCard(5, 'a5', 'In review', 1, { pulls: [{ number: 12, draft: true }] })],
+    { pullsFrom: 'Example-Owner/Palette', pullsAt: 'https://github.com/Example-Owner/Palette' })];
   const unread = [boardOf('a', [], { unreadable: 'the board could not be read' })];
   const menu = (question, label, fields) => waitingMenu(1, { questions: [question], approvals: { [label]: null }, ...fields });
-  const rows = /** @type {[string, ReturnType<typeof waitingMenu>, string[], object[]?][]} */ ([
+  const rows = /** @type {[string, ReturnType<typeof waitingMenu>, string[], object[]?, { name: string, url: string }?][]} */ ([
     ['a deferral', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)]],
     ['testing gaps', menu(gaps, GAPS_LABEL), [wordsAbove(gaps)]],
     ['a settings change', menu(settings, SETTINGS_LABEL), [wordsAbove(settings)]],
     ['a pull request the board already lists', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)], listed],
     ["a Coordinator's question", menu(deferral, DEFER_LABEL, { role: 'coordinator', card: undefined }), [wordsAbove(deferral)]],
     ['a board that is unread', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)], unread],
+    ['a draft pull request the board lists in other capitals', menu(deferral, DEFER_LABEL), [wordsAbove(deferral)], recased,
+      { name: 'PR #12, draft', url: 'https://github.com/Example-Owner/Palette/pull/12' }],
     ['two questions, one an approval', waitingMenu(1, { questions: [deferral, COLOUR], approvals: { [DEFER_LABEL]: 'the approval is asked with 2 questions; it must be asked alone' } }),
       [wordsAbove(deferral), COLOUR.question]],
   ]);
-  for (const [why, item, words, boards] of rows) {
-    for (const { view, host } of await approvalViews(item, boards)) await assertReadable(host, words, `${why}, ${view}`);
+  for (const [why, item, words, boards, link] of rows) {
+    for (const { view, host } of await approvalViews(item, boards)) await assertReadable(host, words, `${why}, ${view}`, link);
   }
 
   // A released question, a job's marker question over its saved merge, draws its words in the reading column alone.
@@ -1073,13 +1083,16 @@ test("ANTI-REGRESSION: an approval's verification receipt starts closed and open
   }
 
   // A changed question starts closed, though the one it replaced was open.
-  const asked = (version, question) => waitingMenu(1, { version, questions: [question], approvals: { [DEFER_LABEL]: null } });
-  const earlier = asked('a'.repeat(64), approvalQuestion('deferral', deferralLine()));
+  // Two successive local asks on one terminal and card, which carry no version.
+  const asked = (n, question) => waitingMenu(1, { key: `menu:t1/${menuAskId(n)}`, askId: menuAskId(n), questions: [question], approvals: { [DEFER_LABEL]: null } });
+  const earlier = asked(1, approvalQuestion('deferral', deferralLine()));
   const host = await selectedScene([earlier], earlier.key);
   await host.click(receiptsIn(host.render())[0]);
   assert.equal(labelOf(receiptsIn(host.render())[0]), 'Verification receipt for card 5, open', 'the earlier question was open');
-  await reload(host, [asked('b'.repeat(64), approvalQuestion('deferral', deferralLine(APPROVAL_PULL, CHANGED_REVIEW)))]);
+  await reload(host, [asked(2, approvalQuestion('deferral', deferralLine(APPROVAL_PULL, CHANGED_REVIEW)))]);
   assert.deepEqual(receiptsIn(host.render()).map(labelOf), ['Verification receipt for card 5, closed'], 'the changed question starts closed');
+  await host.click(receiptsIn(host.render())[0]);
+  assert.ok(strings(host.render()).includes(CHANGED_REVIEW), 'the second ask is the one drawn');
 });
 
 // new behaviour (card #393, claim K): the comparison is by folder, so a registered checkout is found through its 8.3 alias and a
