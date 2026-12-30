@@ -15,7 +15,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "cf283dfd5089e50c8de5d41d343d5c1f65346448dac5f390a11d192e3ad7c800"
+      "sha256": "4ef6b5b0b9eb0b15233e7783ba087b7b951ce69cbeec7b8be6ca5f160f275049"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -251,7 +251,7 @@
     },
     {
       "path": ".agents/skills/resume/references/chief-delegation.md",
-      "sha256": "595b0e29f8ecc92069733eafc1a9a2ff8e68d6a9ccaee6096cd92a9d810a534b"
+      "sha256": "8b035d435f91b03c62c68a889329a1b849a81ba019f27abca0f41dd1efa4d92b"
     },
     {
       "path": ".agents/skills/resume/references/claim-reads.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/chief-delegation.md",
-      "sha256": "595b0e29f8ecc92069733eafc1a9a2ff8e68d6a9ccaee6096cd92a9d810a534b"
+      "sha256": "8b035d435f91b03c62c68a889329a1b849a81ba019f27abca0f41dd1efa4d92b"
     },
     {
       "path": ".claude/skills/resume/references/claim-reads.md",
@@ -1881,7 +1881,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
-      "sha256": "72682b3ee0aeef3b90bc9cddd63a248616c40636478548301e9947501265e561"
+      "sha256": "565852757cbde61d4e17a07b02bdb92d1a4a514f0ce311e2082c4dd653ae0924"
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
