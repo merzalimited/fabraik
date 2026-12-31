@@ -2313,7 +2313,7 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
     'a window id that does not match': { answer: { window: 'd5'.repeat(16) } },
     'the window off before the look': { window: { state: 'off', closedAt: START - 1000 } },
     'the clock at the window end': { late: true },
-    'an earlier extra pass for the job': { earlier: true, reason: "the job's one extra pass is spent" },
+    'two earlier extra passes for the job': { earlier: true, reason: "the job's 2 Chief extra-pass answers are spent: park the card or ask the owner" },
   };
   for (const [name, { answer = {}, window = {}, late = false, earlier = false, reason }] of Object.entries(asides)) {
     const aside = menuFixture(t);
@@ -2322,8 +2322,10 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
       () => {
         if (late) aside.state.clock = START + 1_800_000;
         if (earlier) {
-          const earlierAsk = { ...aside.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
-          appendFileSync(chiefAuditFile(aside), chiefLine(aside, earlierAsk, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'an earlier answer'));
+          for (const id of ['e'.repeat(32), 'f'.repeat(32)]) {
+            const earlierAsk = { ...aside.json(ask.id, 'ask.json'), id };
+            appendFileSync(chiefAuditFile(aside), chiefLine(aside, earlierAsk, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'an earlier answer'));
+          }
         }
         chiefAnswer(aside, ask.id, EXTRA_PASS, 'Run one more pass', answer);
       },
@@ -2333,11 +2335,13 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
     if (reason) assert.equal(aside.json(waited.id, 'rejected.json').reason, reason, name);
   }
 
-  // An earlier extra pass whose audit line was withdrawn does not spend the job's one extra pass.
+  // Of two earlier extra passes, one whose audit line was withdrawn spends none of the job's two.
   const withdrawn = menuFixture(t);
   openChiefWindow(withdrawn);
   const retaken = await waitOn(withdrawn, permissionRequest(withdrawn.worktree, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
     () => {
+      const standing = { ...withdrawn.json(ask.id, 'ask.json'), id: 'f'.repeat(32) };
+      appendFileSync(chiefAuditFile(withdrawn), chiefLine(withdrawn, standing, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'a standing answer'));
       const earlier = { ...withdrawn.json(ask.id, 'ask.json'), id: 'e'.repeat(32) };
       appendFileSync(chiefAuditFile(withdrawn), chiefLine(withdrawn, earlier, chiefDecisions([[EXTRA_PASS, 'Run one more pass']]), 'an earlier answer'));
       appendFileSync(chiefAuditFile(withdrawn), `${JSON.stringify({ format: 1, event: 'withdrawn', window: CHIEF_WINDOW, askId: earlier.id, at: START })}\n`);
@@ -2347,13 +2351,13 @@ test("ANTI-REGRESSION: a job's hook takes a Chief answer only with an open windo
   assert.deepEqual(retaken.result, chiefAllowed(EXTRA_PASS, 'Run one more pass'), `a withdrawn earlier extra pass; set aside: ${setAsideWhy(withdrawn, retaken.id)}`);
   assert.ok(existsSync(withdrawn.file(retaken.id, 'taken.json')), 'the extra pass is taken');
 
-  // Two jobs of card 857 at one Home root, in different projects, each take their own extra pass.
+  // Two jobs of card 857 at one Home root, in different projects, each have their own extra passes: one takes two first.
   const pair = menuFixture(t);
   const job = homeJobFixture(t, { other: true });
   openChiefWindow(pair);
   pair.state.root = job.home;
   const git = (args) => job.realGit(job.home, ...args);
-  for (const [repository, project] of [['R_enrolled', 'enrolled'], ['R_other', 'other']]) {
+  for (const [repository, project] of [['R_enrolled', 'enrolled'], ['R_enrolled', 'enrolled'], ['R_other', 'other']]) {
     const asked = await waitOn(pair, permissionRequest(job.home, 'AskUserQuestion', { questions: [EXTRA_PASS] }), (ask) => [
       () => chiefAnswer(pair, ask.id, EXTRA_PASS, 'Run one more pass'), tabEnds(pair, ask),
     ], (input, seams) => ownerMenu(input, { ...seams, git, env: { ...seams.env, PRE_APPROVED_RUN_REPO: repository } }));

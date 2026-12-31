@@ -143,7 +143,7 @@ const QUEUE_BUSY = 'the queue is busy: another refresh or Clear held its write l
 const CALLER_NOT_CHIEF = "only the delegation window's Chief terminal answers as chief";
 const CHIEF_PROCESS_GONE = 'the Chief process that opened the window is no longer running in its terminal';
 const CHIEF_TERMINAL_CHANGED = "Chief's terminal is not the one the window was opened with";
-const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+const EXTRA_PASS_SPENT = "the job's 2 Chief extra-pass answers are spent: park the card or ask the owner";
 // The queue's exports, looked up when a test calls one, so a test of one the queue does not export fails on its own assertion.
 const queueExports = /** @type {Record<string, (options: object) => unknown>} */ (/** @type {unknown} */ (queueModule));
 
@@ -151,7 +151,7 @@ const chiefQuestion = (header, labels, question = `${header}: which way does the
   question, header, multiSelect: false, options: labels.map((label) => ({ label, description: `The job goes with ${label}` })),
 });
 const EXTRA_PASS = chiefQuestion('B extra pass', ['Run one more pass', 'Park the card']);
-// The trim template, and the trade-off Chief no longer answers; the digest reads legacy audit lines of both.
+// A `B simplify` menu, and the trade-off Chief no longer answers; the digest reads legacy audit lines of both headers.
 const SIMPLIFY = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card']);
 const TRADE_OFF = chiefQuestion('B trade-off', ['Option A', 'Option B']);
 // An ordinary checkpoint of a listed kind.
@@ -648,7 +648,7 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
 // new behaviour
 test('a Chief answer without a rationale, or whose decision record with option descriptions would pass the audit line limit, is refused and the ask stays with the owner', async (t) => {
   const pass = choose(EXTRA_PASS, 'Run one more pass');
-  // The `B extra pass` template whose two option descriptions together pass the 2 KiB audit line limit.
+  // A `B extra pass` menu whose two option descriptions together pass the 2 KiB audit line limit.
   const long = 'The job keeps its current plan and its focused tests. '.repeat(22);
   const wordy = { ...EXTRA_PASS, options: EXTRA_PASS.options.map(({ label }) => ({ label, description: long })) };
   assert.ok(2 * long.length > 2048 && long.length < 2048, 'each description is under 2 KiB and the two together are over it');
@@ -738,24 +738,27 @@ test('the delegation audit reads legacy checkpoint lines for the digest and the 
     ], rationale: '"The approved plan already settles this choice."', delivery: 'taken, delivery unconfirmed', change: NO_ORIGIN }),
   ) });
 
-  // A legacy `B extra pass` line for the job spends its one extra pass at the relay and the hook; a legacy ordinary line does not.
+  // Each legacy `B extra pass` line spends one of the job's two answers at the relay and the hook; a legacy ordinary line does not.
   const legacy = (checkpoint, label, job = { repository: A, worktree: '/jobs/job-857', card: '857' }) => ({ event: 'answered', window: CHIEF_WINDOW,
     at: Date.now(), askId: 'e'.repeat(32), terminal: 't2', ...job, checkpoint, label, answer: '0'.repeat(64) });
   const spent = chiefAsk(chiefHome(t), 't1', 1);
   appendChiefAudit(spent.state, legacy('B extra pass', 'Run one more pass'));
+  appendChiefAudit(spent.state, { ...legacy('B extra pass', 'Run one more pass'), askId: 'f'.repeat(32) });
   refusesUnwritten(spent, EXTRA_PASS_SPENT, () => relay({ home: spent.home, askId: spent.id, record: chiefRecord(spent.id, choose(EXTRA_PASS, 'Run one more pass')) }),
-    'a legacy extra pass line');
+    'two legacy extra pass lines');
   const ordinary = chiefAsk(chiefHome(t), 't1', 1);
   appendChiefAudit(ordinary.state, legacy('B simplify', 'Remove as proposed'));
   relaysChief(ordinary, choose(EXTRA_PASS, 'Run one more pass'));
 
   const hook = chiefHookHome(t);
   const held = await hookOnChief(hook, { tool_name: 'AskUserQuestion', tool_input: { questions: [EXTRA_PASS] } }, (ask) => {
-    appendChiefAudit(hook.state, { ...legacy('B extra pass', 'Run one more pass', { repository: ask.repository, worktree: ask.worktree, card: ask.card }), at: ask.askedAt });
+    for (const askId of ['e'.repeat(32), 'f'.repeat(32)]) {
+      appendChiefAudit(hook.state, { ...legacy('B extra pass', 'Run one more pass', { repository: ask.repository, worktree: ask.worktree, card: ask.card }), askId, at: ask.askedAt });
+    }
     return { record: chiefRecord(ask.id, choose(EXTRA_PASS, 'Run one more pass')) };
   });
   assert.deepEqual({ result: held.result, taken: held.taken, setAside: held.setAside }, { result: undefined, taken: false, setAside: EXTRA_PASS_SPENT },
-    "the hook reads the legacy extra pass line and sets the job's second extra pass aside");
+    "the hook reads the legacy extra pass lines and sets the job's third extra pass aside");
 });
 
 // new behaviour
@@ -795,7 +798,7 @@ test("ANTI-REGRESSION: answer-menu takes a Chief answer only from inside the ope
 });
 
 // new behaviour
-test('ANTI-REGRESSION: a Chief answer is audited before it is published and buys at most one extra pass per job', (t) => {
+test('ANTI-REGRESSION: a Chief answer is audited before it is published and a job gets at most two extra-round answers', (t) => {
   const W1 = join('/', 'jobs', 'one', 'job-5');
   const W2 = join('/', 'jobs', 'two', 'job-5');
   const job = { card: '5', worktree: W1 };
@@ -807,8 +810,9 @@ test('ANTI-REGRESSION: a Chief answer is audited before it is published and buys
   assert.match(line.askId, /^[0-9a-f]{32}$/);
   assert.equal(line.answer, sha256(readFileSync(join(first.folder, 'answer.json'))), 'the audit holds the hash of answer.json');
 
-  const second = chiefAsk(home, 't2', 2, job);
-  refusesUnwritten(second, EXTRA_PASS_SPENT, () => relay({ home: home.home, terminal: 't2', askId: second.id, record: chiefRecord(second.id, choose(EXTRA_PASS, 'Run one more pass')) }));
+  relaysChief(chiefAsk(home, 't2', 2, job), choose(EXTRA_PASS, 'Run one more pass'));
+  const third = chiefAsk(home, 't3', 3, job);
+  refusesUnwritten(third, EXTRA_PASS_SPENT, () => relay({ home: home.home, terminal: 't3', askId: third.id, record: chiefRecord(third.id, choose(EXTRA_PASS, 'Run one more pass')) }));
   appendChiefAudit(home.state, { event: 'withdrawn', window: CHIEF_WINDOW, askId: first.id, at: Date.now() });
   relaysChief(chiefAsk(home, 't4', 4, job), choose(EXTRA_PASS, 'Run one more pass'));
   relaysChief(chiefAsk(home, 't5', 5, { ...job, worktree: W2 }), choose(EXTRA_PASS, 'Run one more pass'));
@@ -1435,6 +1439,86 @@ test('823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for i
     expected[`hook: ${name}`] = why;
   }
   assert.deepEqual(outcomes, expected, 'the relay and the hook keep each menu the owner\'s, naming why');
+});
+
+// Expectations from card #823's acceptance criteria 2 and 4 as the owner's scope answers amend them, and its plan's
+// judgment 3: two unwithdrawn `B extra pass` answers for a job's repository, worktree and card over all windows.
+// new behaviour
+test('823 ANTI-REGRESSION: Chief gives a job at most two extra-round answers in all windows, and a third is refused at forwarding, relay and hook', async (t) => {
+  const OTHER_WINDOW = 'e7'.repeat(16);
+  const GRANT = 'Check the repair once more';
+  const extra = chiefQuestion('B extra pass', [GRANT, 'Park the card']);
+  const decided = (q, label) => chiefDecisions({ toolName: 'AskUserQuestion', questions: [q] }, choose(q, label));
+  const otherProject = (ask) => ({ worktree: join(ask.repository, 'worktrees', 'other', `job-${ask.card}`) });
+  // Each case: the question asked, Chief's pick, what each earlier answer changes from a granted extra round of the same job
+  // in the open window, whether the first of them was withdrawn, and whether they leave the job's answers spent. `forwarded`
+  // marks the cases also run at forwarding, which starts one command each; the relay and the hook run every case.
+  /** @type {Record<string, { question?: ReturnType<typeof chiefQuestion>, label?: string, earlier?: (ask: { id: string, repository: string, card: string }) => object[], withdrawn?: boolean, spent?: boolean, forwarded?: boolean }>} */
+  const cases = {
+    'no earlier answer': {},
+    'one earlier answer': { earlier: () => [{}], forwarded: true },
+    'two, one of them withdrawn': { earlier: () => [{}, {}], withdrawn: true },
+    'two of another card': { earlier: () => [{ card: '999' }, { card: '999' }] },
+    "two of another enrolled project's worktree": { earlier: (ask) => [otherProject(ask), otherProject(ask)] },
+    'a B simplify after two': { question: SIMPLIFY, label: 'Remove as proposed', earlier: () => [{}, {}] },
+    'a B plan after two': { question: PLAN, label: 'Option A', earlier: () => [{}, {}] },
+    'two earlier answers': { earlier: () => [{}, {}], spent: true, forwarded: true },
+    'two that parked the card': {
+      earlier: () => [{ decisions: decided(extra, 'Park the card') }, { decisions: decided(extra, 'Park the card') }], spent: true },
+    'one legacy and one current': {
+      earlier: () => [{ decisions: undefined, rationale: undefined, checkpoint: 'B extra pass', label: 'Run one more pass' }, {}], spent: true },
+    'one to the same ask in another window, plus one other': { earlier: (ask) => [{ askId: ask.id, window: OTHER_WINDOW }, {}], spent: true },
+  };
+  // Appends to the audit in `state` the earlier answers of case `n` for the job of `ask`, in the open `window`.
+  const seed = (state, ask, n, window, /** @type {(typeof cases)[string]} */ { earlier, withdrawn }) => {
+    for (const [i, changes] of (earlier?.(ask) ?? []).entries()) {
+      const askId = (0x80 + 2 * n + i).toString(16).repeat(16);
+      appendChiefAudit(state, { event: 'answered', window, at: ask.askedAt, askId, terminal: 't2', repository: ask.repository, worktree: ask.worktree,
+        card: ask.card, decisions: decided(extra, GRANT), rationale: CHIEF_RATIONALE, answer: '0'.repeat(64), ...changes });
+      if (withdrawn && i === 0) appendChiefAudit(state, { event: 'withdrawn', window, askId, at: ask.askedAt });
+    }
+  };
+  /** @type {Record<string, unknown>} */
+  const outcomes = {};
+  /** @type {Record<string, unknown>} */
+  const expected = {};
+  const expect = (key, taken, spent) => { expected[key] = spent ? `refused: ${EXTRA_PASS_SPENT}` : taken; };
+
+  for (const [n, [name, entry]] of Object.entries(cases).entries()) {
+    const { question = extra, label = GRANT, spent } = entry;
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions: [question] });
+    seed(at.state, JSON.parse(readFileSync(join(at.folder, 'ask.json'), 'utf8')), n, CHIEF_WINDOW, entry);
+    outcomes[`relay: ${name}`] = relayedOrRefused(at, chiefRecord(at.id, choose(question, label)));
+    expect(`relay: ${name}`, 'relayed', spent);
+
+    const hook = chiefHookHome(t);
+    outcomes[`hook: ${name}`] = takenOrRefused(await hookOnChief(hook, { tool_name: 'AskUserQuestion', tool_input: { questions: [question] } }, (ask) => {
+      seed(hook.state, ask, n, CHIEF_WINDOW, entry);
+      return { record: chiefRecord(ask.id, choose(question, label)) };
+    }), chiefAllow(question, label));
+    expect(`hook: ${name}`, 'taken', spent);
+  }
+
+  if (process.platform === 'linux') {
+    // One opened home serves both cases, each on its own card and terminal.
+    const { home, state } = releasedHome(t, [A]);
+    const { run } = codexAnswerCommand(t, home);
+    const opened = run('delegate', 'on', 't3', new Date(Date.now() + 8 * HOUR_MS).toISOString());
+    assert.equal(opened.status, 0, opened.stderr);
+    const { window } = JSON.parse(opened.stdout);
+    for (const [n, [name, entry]] of Object.entries(cases).entries()) {
+      const { question = extra, spent, forwarded } = entry;
+      if (!forwarded) continue;
+      const at = chiefAsk({ home, state }, `t${10 + n}`, n + 1, { questions: [question], card: String(900 + n) });
+      seed(state, JSON.parse(readFileSync(join(at.folder, 'ask.json'), 'utf8')), n, window, entry);
+      outcomes[`forwarding: ${name}`] = forwardedOrRefused(run('delegate', 'check', at.terminal), at.id);
+      expect(`forwarding: ${name}`, 'forwarded', spent);
+    }
+  } else {
+    t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
+  }
+
+  assert.deepEqual(outcomes, expected, 'Chief gives a job two extra-round answers');
 });
 
 // new behaviour
@@ -2949,16 +3033,19 @@ test("review repair: S1 a Claude job's extra pass asked from a subfolder of its 
       setAside: existsSync(rejected) ? JSON.parse(readFileSync(rejected, 'utf8')).reason : undefined };
   };
 
+  appendChiefAudit(hook.state, { event: 'answered', window: CHIEF_WINDOW, at: Date.now(), askId: 'e'.repeat(32), terminal: 't2', repository: A, worktree,
+    card: '857', checkpoint: 'B extra pass', label: 'Run one more pass', answer: '0'.repeat(64) });
+
   const first = await askFrom(worktree);
   assert.equal(first.ask.worktree, worktree, 'the ask from the checkout names the checkout');
   assert.deepEqual({ refused: first.refused, result: first.result }, { refused: undefined, result: chiefAllow(EXTRA_PASS, 'Run one more pass') },
-    `the job's first extra pass is relayed and taken; set aside: ${first.setAside}`);
+    `the job's second extra pass is relayed and taken; set aside: ${first.setAside}`);
 
   const second = await askFrom(join(worktree, 'src'));
   assert.equal(second.ask.worktree, worktree, "the ask from a subfolder names the checkout's top level, not the subfolder");
-  assert.equal(second.refused, `t1/${second.ask.id}: ${EXTRA_PASS_SPENT}`, 'the relay refuses the second extra pass');
+  assert.equal(second.refused, `t1/${second.ask.id}: ${EXTRA_PASS_SPENT}`, 'the relay refuses the third extra pass');
   assert.deepEqual({ result: second.result, taken: second.taken, setAside: second.setAside }, { result: undefined, taken: false, setAside: EXTRA_PASS_SPENT },
-    'the hook sets the second extra pass aside and the ask waits');
+    'the hook sets the third extra pass aside and the ask waits');
 });
 
 // new behaviour
