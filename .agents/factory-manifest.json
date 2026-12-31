@@ -1669,7 +1669,7 @@
     },
     {
       "path": "scripts/lib/coordinator-home.test.mjs",
-      "sha256": "583002cf075800ecfde9f6c10144882eb426a86f618e2984550fa0718c4f2a69"
+      "sha256": "0ce80c39a3a685c2a50237d0278af160bf75159273454402c946e71369882345"
     },
     {
       "path": "scripts/lib/coordinator-runtime.test.mjs",
@@ -2053,7 +2053,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "483d61f62f960e8db654a76d09d7485f827561ae41b7b78517b9d690762442c7"
+      "sha256": "9198a69c3adb8f615d500df579eddfc59617c29bf0d6ac7a56f4e7937dfed775"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

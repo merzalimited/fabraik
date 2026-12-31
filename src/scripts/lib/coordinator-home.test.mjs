@@ -2969,7 +2969,7 @@ test('ANTI-REGRESSION: 784 an automatic worker start rechecks its round under th
   const unlimited = {};
   /** @type {Record<string, PlacedEvent[]>} */
   const over = {};
-  // The Herdr calls of each launching row between the recheck's last read, the home's Coordinator record, and the launch.
+  // The Herdr calls and waits of each launching row between the recheck's last read, the home's Coordinator record, and the launch.
   /** @type {Record<string, string[]>} */
   const late = {};
   for (const [row, { cap = 5, arrange, atLock, atOpen, atBoard, anyCause, said, expected }] of Object.entries(rows)) {
@@ -3011,10 +3011,11 @@ test('ANTI-REGRESSION: 784 an automatic worker start rechecks its round under th
       const to = events.findIndex(({ tool, args }) => tool === 'hc' && args[0] === 'run');
       over[row] = from < 0 ? [] : overLimit(events.slice(from, to < 0 ? events.findIndex(({ tool }) => tool === 'unlock') : to + 1));
       const before = events.slice(0, Math.max(to, 0));
-      const last = before.findLastIndex(({ tool, args }) => tool === 'hc' && args[0] === 'get' && args[1] === job.coordinatorAddresses[0]);
+      // The first such read after the tab opens, so that a second read of the record is named too.
+      const recheck = before.findIndex(({ tool, args }, index) => index > from && tool === 'hc' && args[0] === 'get' && args[1] === job.coordinatorAddresses[0]);
       // A launch with no such read is named, so that it cannot pass with nothing to show.
-      late[row] = to < 0 ? [] : last < 0 ? ["no read of the home's Coordinator record"]
-        : before.slice(last + 1).filter(({ tool }) => ['hc', 'herdr-app', 'exec'].includes(tool)).map(({ tool, args }) => `${tool} ${args.join(' ')}`);
+      late[row] = to < 0 ? [] : recheck < 0 ? ["no read of the home's Coordinator record"]
+        : before.slice(recheck + 1).filter(({ tool }) => ['hc', 'herdr-app', 'exec', 'pause'].includes(tool)).map(({ tool, args }) => `${tool} ${args.join(' ')}`);
       // No document fixes the words that refuse a live sibling job, or one that may be a sibling.
       const shown = anyCause ? reports.map(([ref, reason]) => [ref, reason.replace(/(?<=^Card 5 not started: ).+$/, '<cause>')]) : reports;
       assert.deepEqual({ code, cards: launchedCards(launches), opened, journal: readJournal(world),

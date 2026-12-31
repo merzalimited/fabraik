@@ -3405,8 +3405,9 @@ test('ANTI-REGRESSION: 784 the start-overlap status read on a worker never enter
 
   const guide = readFileSync(resolve(ROOT, RESUME_REFERENCES, 'start-overlap.md'), 'utf8');
   const named = namedSpan(guide, 'start-overlap.md');
-  const option = guide.replace(/\s+/g, ' ').match(/step 2 there also takes `(--ignore-submodules=\w+)`/)?.[1];
-  assert.ok(option, "start-overlap.md must name the option a worker's status read also takes");
+  const options = [...guide.matchAll(/`([^`]+)`/g)].map(([, span]) => span).filter((span) => /^--ignore-submodules=\w+$/.test(span));
+  assert.equal(options.length, 1, "start-overlap.md must name, in a code span of its own, exactly one option a worker's status read also takes");
+  const [option] = options;
   rmSync(marker);
   touch();
   const workerStatus = `${commands.liveStatus} ${option}`;
