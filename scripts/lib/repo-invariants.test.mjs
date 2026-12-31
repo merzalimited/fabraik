@@ -635,8 +635,8 @@ test("ANTI-REGRESSION: the morning ledger's instructions disclose that its conte
 
 // new behaviour
 // Code counts answers only, so a reader must be told which limits rest on written rules and judgement.
-// Mutation: drop or reword the disclosure, move it out of the section, strike it through, or wrap it in an HTML comment
-// or a `<details>` block, and this goes red.
+// Mutation: drop or reword the disclosure, move it out of the section, strike it through, or wrap it or its whole section in
+// an HTML comment or a `<details>` block, and this goes red.
 test('823 ANTI-REGRESSION: the Chief delegation reference discloses that code counts answers, not rounds, and does not hold a filing to Backlog', () => {
   const tree = fromMarkdown(readFileSync('src/.agents/skills/resume/references/chief-delegation.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
   // Keep these walkers local to the three disclosure tests that ignore withdrawn text.
@@ -646,8 +646,8 @@ test('823 ANTI-REGRESSION: the Chief delegation reference discloses that code co
   assert.notEqual(start, -1, 'the reference must keep the section "Who can answer"');
   const next = tree.children.findIndex((node, index) => index > start && node.type === 'heading' && node.depth === 2);
   const section = tree.children.slice(start + 1, next === -1 ? tree.children.length : next);
-  // Raw HTML can fold or hide the disclosure.
-  assert.ok(!section.some(holdsHtml), '"Who can answer" must stay free of HTML');
+  // Raw HTML can fold or hide the disclosure, from outside its section too.
+  assert.ok(!holdsHtml(tree), 'the reference must stay free of HTML');
   assert.ok(
     section.some((node) => node.type === 'paragraph' && inline(node).replace(/\s+/g, ' ')
       .includes("Code also counts Chief's answers, not the rounds a job runs, and does not hold a filing to Backlog. Written rules, Chief's judgement and later reviews are the only checks on these limits. If they miss one, the job goes ahead.")),
