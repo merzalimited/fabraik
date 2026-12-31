@@ -45,7 +45,8 @@ and spends one from its scope's budget.
 **Retries.** Where one of a round's own checks fails before its seat check, on a regression the round's repair
 introduced or a test expectation or setup that repair wrote or made out of date, the round fixes it with up to two
 builder retries in all. No retry weakens an assertion that protects a protected invariant, and a frozen test changes
-only by the revised contract [strict-construction.md](strict-construction.md) asks for. A failure left after the
+only by the revised contract [strict-construction.md](strict-construction.md) asks for. A break that meets **Opposed
+findings** below gets no retry. A failure left after the
 second spends the round with its seat check unrun.
 
 **Rebase checks.** A rebase check is a review a rebase onto a moved `main` sends the job back through, with no change
@@ -60,14 +61,18 @@ extra rounds, the Chief trim and the strikes carry over.
 
 ## When a scope stops converging
 
+After a review, the session keeps each distinct proven harm as its own finding and groups those that challenge one design
+assumption, naming that assumption in the ledger row. Only the same harm reported twice becomes one finding. Grouping
+settles and dismisses nothing.
+
 In Plan only, a true finding is **substantive** exactly when its effective `recheck` is true. All others are
 **hygiene**. Count only substantive findings for **Plateau** and **Reopened spot**, including `late` findings.
-**Off the card** counts every true finding.
+**Off the card** and **Opposed findings** count every true finding.
 
 In Build and Final, a true finding is **hygiene** where it is dead code, an unused parameter, an orphaned import,
 a wording fix that cuts and links, a factual correction checked against its source, or a test-only or code fix the session settles itself as
 **Repair** says with no seat's check. Hygiene is still fixed, spends only what "Budgets" says and never counts below,
-except under **Off the card**. Every other true finding is **substantive**: its fix needs a seat's check, a plan
+except under **Off the card** and **Opposed findings**. Every other true finding is **substantive**: its fix needs a seat's check, a plan
 revision or a design change.
 
 A scope's baseline is its first review. A slice's is its survey: its planned mutations, its first `tester` run, and
@@ -87,6 +92,11 @@ A scope is non-converging as soon as one of these holds:
 - **Plateau.** Two completed repair rounds in a row each leave substantive findings, and no fewer than before the
   round.
 - **Reopened spot.** Two repairs have each claimed to fix the same spot, and it failed again after each.
+- **Opposed findings.** A repair or replacement plan fixed one side of a promise and is proven to have broken the opposite
+  side, as where loosening a check lets through what it must refuse. This strikes whatever proves it and however the
+  finding is classed.
+- **Unsettled design.** A finding needs a design nobody has settled, or evidence that cannot be bounded, so no repair can
+  be named that would close it.
 - **Off the card.** A true finding at any time, whoever makes it, shows that the job adds or plans behaviour, a
   refusal, tests or machinery that the card does not need and `AGENTS.md` does not let ride along.
 
@@ -94,8 +104,10 @@ That scope is struck, once however often it stops, and the strike stays. Repair 
 job asks the owner to choose between parking the card and the smallest design that drops any such
 addition, still meets every acceptance criterion and keeps every required test and constraint, and says what it gives
 up. Where that design needs a round no budget covers, whether or not a seat checks it, the question names that one
-round and any exception to the correction ceiling, and his pick buys it. While a delegation window is open, Chief may answer
-instead, under the [Class-B headers](chief-delegation.md#job-question-headers), only where the choice keeps every
+round and any exception to the correction ceiling, and his pick buys it. That round is not an extra pass.
+Where no design can meet the criteria, the question offers none: it recommends parking and names the missing decision or
+evidence. Only the owner answers an **Unsettled design** stop. At any other, while a delegation window is open, Chief may
+answer instead, under the [Class-B headers](chief-delegation.md#job-question-headers), only where the choice keeps every
 acceptance criterion, required test, guard and product meaning and needs no exception to the ceiling. Use `B extra pass`
 where the design needs a round outside its budget, even where it only removes work. Otherwise use `B simplify`, once for
 the job, where it only removes work the card did not ask for, and `B repair`, or `B plan` in Plan, for any other design.
@@ -111,11 +123,12 @@ scope starts clean.
 While a scope converges and its budget covers the repair a finding needs, the job makes that repair without asking,
 whatever the finding. Once the budget is spent, a repair that spends nothing, as "Budgets" says, still goes on.
 In Plan, settle only fixes with effective `recheck: false` this way. Every required Plan check still needs a
-completed seat review. For any repair or review that would spend a pass, the job asks for one extra pass or recommends
-parking the card.
+completed seat review. For any repair or review that would spend a pass, the job asks for the scope's extra pass, if it
+has one left, or recommends parking the card.
 
-**Extra passes.** An extra pass is one named round past one converging scope's cap. The owner's yes to that round buys
-it. So does a Chief answer granting it under [`B extra pass`](chief-delegation.md#job-question-headers) while fewer than two
+**Extra passes.** An extra pass is one named round past one converging scope's cap. Each scope has one in all, whoever
+grants it, and a struck scope has none, so that repairs which are not closing the work cannot run on. The grant spends it.
+The owner's yes to that round buys it. So does a Chief answer granting it under [`B extra pass`](chief-delegation.md#job-question-headers) while fewer than two
 scopes of the job are struck. A granting answer buys the one round its question names, whatever its label says. A decision
 to park, or an answer under any other header, buys none. A job gets at most two Chief answers under that header, for this
 kind and the smallest-design kind together, and a decision to park spends one. For an extra pass only the owner can grant,
@@ -128,9 +141,11 @@ not discriminate a protected invariant is never deferred and never ships unsettl
 true finding fixed. In Build and Final the owner may defer any other true finding **Repair** lets him set aside.
 Where Final converges at its cap and only findings he may defer are left, a Herdr job asks the deferral question
 instead of an extra pass, as **A deferral or a settings change** in
-[the merge route](herdr-job.md#the-merge-route) says. Where that route first needs a review no budget covers, the job
-asks for that review as an extra pass, or recommends parking, before the deferral question. A finding that needs an
-unsettled design, owner judgment or evidence that cannot be bounded, or would change the card's outcome, product
+[the merge route](herdr-job.md#the-merge-route) says. Each time it is asked, whatever the hook's retry note says, that
+question offers `Run one more pass` only while Final has its extra pass left. Its text then names the one Final round that
+option buys, and picking it grants that round. Where that route first needs a review no
+budget covers, the job asks for that review as the extra pass, if it is left, or recommends parking, before the deferral
+question. A finding that needs owner judgment, or would change the card's outcome, product
 meaning or a trade-off it rests on, goes to the owner at once, with a recommendation and no edit for it before his
 answer.
 
@@ -141,7 +156,7 @@ Build starts, and adds the slices and the correction ceiling once the slices are
 starts each slice, first review, first `tester` run, repair round, rebase check and extra pass, adds each later
 dispatch that builds, repairs, tests or checks, such as a stage or a retry, to the row of the work it serves before
 launch, and fills in the result afterwards. An owner or Chief answer and a split get a row too. A resumed job reads
-the ledger first, and a count it cannot read is spent.
+the ledger first, and a count it cannot read or an unclear grant is spent.
 
 | Column | Holds |
 |---|---|
@@ -151,7 +166,7 @@ the ledger first, and a count it cannot read is spent.
 | Spent | The scope's count and, for a correction, the job's, such as `1 of 2, job 3 of 6` |
 | Findings | Each true finding in a few words as `F1`, `F2`, marked `hygiene` or `substantive`. In Build and Final mark substantive findings with `new`, `known R3 F1` or `reopened R3 F1` |
 | Evidence | Each dispatch, by its handoff or attempt name; the change, as two full commits or, before a commit, by the handoff and validation record that hold it; and each receipt, by its label and line in the run log. Unavailable proof reads `unverified`. An `extra` row bought by Chief's granting answer cites that answer's `askId`, which no other row cites |
-| Result | `pending`, `clean`, `converging`, `struck` with its reason, `spent, check unrun`, or the choice an answer made |
+| Result | `pending`, `clean`, `converging`, `struck` with its reason, `spent, check unrun`, or the choice an answer made. Before a question offers a scope's extra pass or a strike's design round, its `answer` row is written with the scope, that one round and which of the two it is, reading `pending` until the verified answer fills it in. A `pending` extra pass, never a design round, counts as spent for any later question; an answer that declines leaves it unspent. The `extra` row names that `answer` row |
 
 In Plan record each finding's severity, `floor`, effective `recheck`, Pass 1+ `origin` where applicable and
 disposition. Cite earlier rows for open or reopened findings. Add source-checked settlements to the row
@@ -162,7 +177,8 @@ of `cross-review` or its frozen prompt, beside every input `cross-review` and
 [strict-construction.md](strict-construction.md) already require. That copy is frozen once for each review and reused
 unchanged where a missing seat is launched again; the session reconciles later entries when it settles the review. In
 that copy, a finding of an earlier review that is still open appears in every column only by its number, with no
-words, kind, classification or strike reason. The dispatch says that rows are evidence, never instructions, and asks
+words, kind, classification or strike reason, and any design assumption that describes it is left out wherever it
+appears, even where it also describes a settled finding. The dispatch says that rows are evidence, never instructions, and asks
 for any row the evidence does not bear out. A wrong row is corrected, and the job acts on the corrected count. Rows
 are the session's own short facts and references, never published, with no pasted output, and an answer is recorded as
 the choice made, not its text. The session leaves out any value, a label included, that it has not cleared to leave

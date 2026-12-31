@@ -73,7 +73,7 @@ the head.
   |---|---|---|---|
   | Header | `Deferral` | `Testing gaps` | `Settings` |
   | Owner-only retry after failed or timed-out Chief settlement | `Owner defer` | `Owner gaps` | Does not apply |
-  | Options, in order | `Deferral: use the Queue panel`, `Run one more pass`, `Park the card` | `Testing gaps: use Queue panel`, `Park the card` | `Settings: use the Queue panel`, `Park the card` |
+  | Options, in order | `Deferral: use the Queue panel`, `Run one more pass` only where the [Repair stop](repair-stop.md#at-a-cap) allows it, `Park the card` | `Testing gaps: use Queue panel`, `Park the card` | `Settings: use the Queue panel`, `Park the card` |
   | Text names | The card, each finding in plain words with its follow-up card or its identifier and an explicit proposal for no ticket, and, copied whole, every `Failed:` line not reading `none` and every `Untested:` line reading neither `none` nor `run-before-merge`, where `none` may take any letter case and a final full stop | The card, the pull request and the review's one line, and every `Failed:` and `Untested:` line the deferral column lists, copied whole, once each, in body order | The card, the pull request, each changed setting with its old and new value and what it allows |
   | Last line, exactly | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and review <64 hex>.` | `Approval covers card <n>, <pull request URL>, commit <40 hex> and settings policy <64 hex>.` |
 

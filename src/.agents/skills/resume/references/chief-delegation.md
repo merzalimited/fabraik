@@ -17,8 +17,8 @@ Delegation works only on Linux.
   `owner-directed` direction; deferrals and testing gaps outside the two exceptions below.
   A Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving extra review or repair rounds, with at most two
-  answers under `B extra pass` for a job; choosing the smallest design, a harmless dismissal or parking at a Repair stop or
-  in plan review; one trim under `B simplify` of work the card did not ask for; filing split or follow-up cards into
+  answers under `B extra pass` for a job; choosing the smallest design, a harmless dismissal or parking in plan review or at a
+  Repair stop that [repair-stop.md](repair-stop.md) lets go to Chief; one trim under `B simplify` of work the card did not ask for; filing split or follow-up cards into
   `Backlog` only; and resolving internal engineering checkpoints strictly within the card's approved outcome, scope and
   reversibility, such as a plan, a repair, a test list, a documentation alignment or a scope choice. It also includes the
   two review approvals below.

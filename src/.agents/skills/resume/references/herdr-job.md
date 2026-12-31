@@ -247,8 +247,8 @@ fallback or owner skip anywhere. Otherwise clear the gaps or the owner merges by
 5. If still held after the answer or a restart, read `gh api repos/{owner}/{repo}/commits/<head>/status` for the
    head shown, substituting the project's `<repository>` under a Home. Never poll. If `fabraik/owner-deferral` or
    `fabraik/owner-settings` is absent, say so and ask again, naming the Queue panel and Coordinator. After failed,
-   mismatched or timed-out Chief settlement, if approval is still needed, use the owner-only header `Owner defer`
-   for deferrals or `Owner gaps` for gaps. Keep every other question field unchanged. Run step 2 before asking. If disclosures, findings or text from `## Review` down
+   mismatched or timed-out Chief settlement, if unapproved, use owner-only header `Owner defer` or `Owner gaps`.
+   Recompute the options and text about them under the **Repair stop**; keep the rest. Run step 2 first. If disclosures, findings or text from `## Review` down
    changed, prepare a fresh question for the current body on the same head unless it moved. Repair other causes as usual.
 6. On another option, do that, and close any follow-up card that no longer applies.
 

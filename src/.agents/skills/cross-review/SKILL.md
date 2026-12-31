@@ -204,8 +204,8 @@ request body's collapsed Review findings block.
 
 After the barrier and validation, reread the **Finding bar**, **Repair** and **Repair stop** bullets of `resume`'s
 [review reference](../resume/references/review-and-push.md) before judging or repairing any finding; they are the one
-home of the finding bar and the repair rules. Then record each completed seat's verdict and findings, deduplicate
-overlapping findings, and settle each finding as those bullets say. A finding whose remedy rewrites the writer's design
+home of the finding bar and the repair rules. Then record each completed seat's verdict and findings, group the
+findings, and settle each one as those bullets say. A finding whose remedy rewrites the writer's design
 is a scope question for the owner, not a fix. The pull request template owns review counts; `resume`'s [review routes](../resume/references/review-routes.md) own declarations.
 
 **Focused follow-up.** After both full reviews validate on the same frozen inputs, ask at most one of those

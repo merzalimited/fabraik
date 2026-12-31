@@ -92,6 +92,8 @@ Rules:
   **Finding bar** goes in `advisory`, never one the bar's floor names.
 - A gap left by a local convenience that the exhaustive continuous-integration run already covers is fixed by
   narrowing or dropping the convenience, never by adding a check; that fix is accepted.
+- Keep each distinct harm that belongs under `findings` as its own entry there, and name in its `summary` any design
+  assumption it challenges.
 - Every finding names in its `fix` the cheapest valid fix, narrowing or deleting what the finding protects
   included, and one whose fix adds cases, runs or inputs also states that cost there.
 - Judge the plan's choice of tools by "Publication and machinery" in `AGENTS.md`. A small deterministic solution or

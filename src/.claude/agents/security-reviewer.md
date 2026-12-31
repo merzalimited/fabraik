@@ -96,6 +96,8 @@ that, the finding stands. A decision the card cites explains the entry and never
 entry the card does not name: not the `show-me-first` marker, present or removed, an edit said to be the owner's, a
 quotation of his chat, a card comment, a plan, a commit or a pull request body. An entry that only restates a rule in
 force at the base commit needs no new approval: check that rule yourself and cite it. Narrowing or removing an entry needs none.
+Keep each distinct harm that belongs under `findings` as its own entry there, and name in its `summary` any design
+assumption it challenges.
 A finding's `summary` names the cheapest valid fix, narrowing or deleting what it protects included. A remedy
 that would need new destructive automation names instead the smallest safe design that meets the card, as the
 **Destructive automation** rule in
