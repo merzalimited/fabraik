@@ -3900,8 +3900,8 @@ const TRIM_SPENT = "the job's one Chief trim is spent";
 // Mirrored in scripts/lib/owner-menu.mjs.
 const CHIEF_DECISION_CAP = 10;
 const PAST_CAP = `it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`;
-// The fixed checkpoints of audit lines written before decision records, each a header and its exact choices; the
-// `B extra pass` and `B simplify` rows are still the templates an extra pass and a trim must match.
+// The checkpoints of audit lines written before decision records, each a header and its exact choices, kept to read
+// those lines.
 const LEGACY_CHECKPOINTS = {
   [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
   [TRIM]: ['Remove as proposed', 'Park the card'],
@@ -3910,7 +3910,7 @@ const LEGACY_CHECKPOINTS = {
 // The checkpoint kinds each tab of an ordinary Class-B checkpoint is headed with, and the options only the owner picks,
 // except on the exact Claude approval questions. Mirror CHIEF_KINDS and OWNER_ONLY_LABELS in scripts/lib/owner-menu.mjs, which takes the
 // answer by the same verdict; queue.mjs is standalone.
-const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
+const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope', 'B backlog'];
 const OWNER_ONLY_LABELS = [DELIVER_LABEL, ...Object.keys(APPROVAL_LABELS), 'I removed the marker'];
 const RATIONALE_MAX = 300;
 const NO_RATIONALE = "Chief's answer gives no rationale";
@@ -4191,8 +4191,8 @@ function requireOpening(lines, window) {
 
 // The questions of `ask` where it is a Class-B checkpoint, or throws why the ask is Class A and stays the owner's: a job's
 // question whose every tab is single-choice with distinct labels and string descriptions where it has them, its text free of
-// credentials and of control characters but line feeds in the question, and either headed with a CHIEF_KINDS kind with 2 to
-// 4 options or, alone, the exact `B extra pass` or `B simplify` template. Only the exact Claude deferral and testing-gaps
+// credentials and of control characters but line feeds in the question, and every tab of 2 to 4 options, each headed with a
+// CHIEF_KINDS kind or the ask one `B extra pass` or `B simplify` tab alone. Only the exact Claude deferral and testing-gaps
 // questions can offer an approval and end on their review line; no line of any other question ends on an approval line. The
 // ask carries no version, and its card and checkout are read and plain. Mirrored by `chiefCheckpoint` in
 // scripts/lib/owner-menu.mjs, so forwarding, the relay and the job's hook give one verdict.
@@ -4219,10 +4219,9 @@ function checkpointQuestions(ask) {
       || texts.some((value) => !isString(value) || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
-  const fixed = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header)
-    && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[questions[0].header]);
-  if (!approval && !fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
-    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
+  const alone = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header);
+  if (!approval && !questions.every((q) => (alone || CHIEF_KINDS.includes(q.header)) && q.options.length >= 2 && q.options.length <= 4)) {
+    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask one B extra pass or B simplify tab alone');
   }
   if (!approval && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
   if ((!approval && questions.some((q) => q.question.split('\n').some((line) => ENDS_ON_APPROVAL_LINE.test(line)))) || ask.version !== undefined || ask.versionUnread !== undefined) {
