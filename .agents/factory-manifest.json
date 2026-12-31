@@ -251,7 +251,7 @@
     },
     {
       "path": ".agents/skills/resume/references/chief-delegation.md",
-      "sha256": "fafae063281ec08f1a3b22aa618b935157d2b4f794b3940ab087cf4b51382716"
+      "sha256": "348364afe37089033fdb0ce9fe9de80f992a7a4283e29bdc17eb570526db3789"
     },
     {
       "path": ".agents/skills/resume/references/claim-reads.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/references/chief-delegation.md",
-      "sha256": "fafae063281ec08f1a3b22aa618b935157d2b4f794b3940ab087cf4b51382716"
+      "sha256": "348364afe37089033fdb0ce9fe9de80f992a7a4283e29bdc17eb570526db3789"
     },
     {
       "path": ".claude/skills/resume/references/claim-reads.md",

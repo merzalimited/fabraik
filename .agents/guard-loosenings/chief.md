@@ -183,7 +183,9 @@ park included, as do an uncertain delivery, an answer the hook set aside, a lega
 ask; a withdrawn one does not. Forwarding, relay and hook refuse a third, which stays with the owner. By written rule only
 an answer that grants the round buys it, one named round whatever its label says; a decision to park, or an answer under
 any other header, buys none, and the pass ledger cites the granting answer's ask ID. These answers stay outside L64's ten
-decisions. `B backlog` answers count toward them, and L78's one trim stays.
+decisions. `B backlog` answers count toward them. L78's one trim stays for `B simplify`. A trim that
+needs a round outside its budget goes under `B extra pass` and is limited only by these two answers, so a job can get up
+to three trims in all.
 
 `B backlog` covers filing split or follow-up cards with Status `Backlog`, by written rule, and starts no new Repair stop
 scopes.

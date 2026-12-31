@@ -18,9 +18,10 @@ Delegation works only on Linux.
   A Class-A question stays untouched in the Queue until the owner confirms it directly.
 - **Class B** is delegable to Chief only while a window is open: approving extra review or repair rounds, with at most two
   answers under `B extra pass` for a job; choosing the smallest design, a harmless dismissal or parking at a Repair stop or
-  in plan review; one trim of work the card did not ask for; filing split or follow-up cards into `Backlog` only; and
-  resolving internal engineering checkpoints strictly within the card's approved outcome, scope and reversibility, such as
-  a plan, a repair, a test list, a documentation alignment or a scope choice. It also includes the two review approvals below.
+  in plan review; one trim under `B simplify` of work the card did not ask for; filing split or follow-up cards into
+  `Backlog` only; and resolving internal engineering checkpoints strictly within the card's approved outcome, scope and
+  reversibility, such as a plan, a repair, a test list, a documentation alignment or a scope choice. It also includes the
+  two review approvals below.
 
 Any ambiguous, unclassified or unreadable question is Class A.
 
@@ -88,8 +89,8 @@ and later reviews are the only checks on these limits. If they miss one, the job
   card or ask the owner`. It is not counted in the cap below.
 - **`B simplify`** is for one trim at a Repair stop that needs no round outside its budget, only where
   [repair-stop.md](repair-stop.md) lets the strike go to Chief. A trim that needs such a round uses `B extra pass`
-  instead, under the same limits, and is still the job's one trim. The question names what is removed. The job never asks
-  Chief for a trim under any other header. Chief refuses one that
+  instead. It spends one of that header's two answers and does not count as this one trim. The question names what is
+  removed. The job never asks Chief for a trim under any other header. Chief refuses one that
   is not a pure removal keeping every acceptance criterion, required test, guard and product meaning. A sign-off card's
   trim is eligible; removing or loosening a guard is Class A. It buys no extra pass and resets no strike. Any other choice
   at that stop uses `B repair`, `B plan` or `B extra pass`, or `Owner` where [repair-stop.md](repair-stop.md) keeps it for him.
