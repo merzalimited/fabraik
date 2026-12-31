@@ -3403,14 +3403,27 @@ test('ANTI-REGRESSION: 784 the start-overlap status read on a worker never enter
   read(commands.liveStatus);
   assert.ok(existsSync(marker), "control: the status read without the option must run the submodule's filter");
 
-  const named = namedSpan(readFileSync(resolve(ROOT, RESUME_REFERENCES, 'start-overlap.md'), 'utf8'), 'start-overlap.md');
+  const guide = readFileSync(resolve(ROOT, RESUME_REFERENCES, 'start-overlap.md'), 'utf8');
+  const named = namedSpan(guide, 'start-overlap.md');
+  const option = guide.replace(/\s+/g, ' ').match(/step 2 there also takes `(--ignore-submodules=\w+)`/)?.[1];
+  assert.ok(option, "start-overlap.md must name the option a worker's status read also takes");
   rmSync(marker);
   touch();
-  read(`${commands.liveStatus} ${named('--ignore-submodules=all')}`);
+  const workerStatus = `${commands.liveStatus} ${option}`;
+  read(workerStatus);
   assert.ok(!existsSync(marker), "the worker's status read ran the submodule's filter");
 
-  const index = read(commands.runningFlags.replace('ls-files -v', named('ls-files -v --stage')));
-  assert.match(index, /^H 160000 [0-9a-f]+ 0\tsub$/m);
+  const indexRead = commands.runningFlags.replace('ls-files -v', named('ls-files -v --stage'));
+  assert.match(read(indexRead), /^H 160000 [0-9a-f]+ 0\tsub$/m);
+
+  // A staged removal leaves no index entry, so only the status can show it. The submodule's folder and filter stay.
+  fixture.commit(running, 'add the submodule');
+  fixture.git(running, 'rm', '-q', '--cached', 'sub');
+  rmSync(marker, { force: true });
+  touch();
+  assert.doesNotMatch(read(indexRead), /\tsub$/m);
+  assert.match(read(workerStatus), /^1 D\. \S+ 160000 .* sub$/m, "the worker's status read must show the staged removal of a submodule");
+  assert.ok(!existsSync(marker), "the worker's status read of a staged removal ran the submodule's filter");
 });
 
 // `git worktree remove` deletes ignored files without refusing, so each status read that precedes one must list them.
