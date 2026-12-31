@@ -2192,6 +2192,10 @@ async function checkJobHeaders(t, runtime, denial) {
   const rewordedTrim = chiefQuestion('B simplify', ['Keep both', 'Park the card']);
   const reversedTrim = { ...trim, options: trim.options.toReversed() };
   const longTrim = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both', 'Leave it for the owner']);
+  const repair = chiefQuestion('B repair', ['Build the smaller design', 'Park the card']);
+  const standIn = chiefQuestion('Owner', ['Use the stand-in', 'Hold the card'], 'May a stand-in review card 857 in place of the reviewer that refused?');
+  const mixed = [chiefQuestion('Owner', ['Check it once more', 'Park the card'], 'Does card 857 get one more repair round?'),
+    chiefQuestion('Owner', ['Keep the criterion', 'Drop the criterion'], 'Does card 857 still need its second acceptance criterion?')];
   const invalid = {
     'Card 136': [{ ...COLOUR, header: 'Card 136' }],
     Scope: [scope],
@@ -2229,10 +2233,13 @@ async function checkJobHeaders(t, runtime, denial) {
     };
   };
 
-  for (const question of [JOB_COLOUR, plan, EXTRA_PASS, trim, approval, backlog, longPass, rewordedTrim, reversedTrim, longTrim]) {
-    const accepted = await submit([question]);
-    assert.deepEqual(accepted.published, [[question.header]], question.header);
-    assert.ok(accepted.waited && (codex ? accepted.wakes > 0 : accepted.rang), question.header);
+  const singles = [JOB_COLOUR, plan, EXTRA_PASS, trim, approval, backlog, longPass, rewordedTrim, reversedTrim, longTrim, repair, standIn]
+    .map((question) => [question]);
+  for (const menu of [...singles, mixed]) {
+    const headers = menu.map(({ header }) => header);
+    const accepted = await submit(menu);
+    assert.deepEqual(accepted.published, [headers], headers.join(', '));
+    assert.ok(accepted.waited && (codex ? accepted.wakes > 0 : accepted.rang), headers.join(', '));
   }
 
   // Read every outcome before asserting so the red records every prohibited publication.

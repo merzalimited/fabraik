@@ -174,11 +174,13 @@ const chiefDecisions = (ask, record) => (ask.questions ?? []).map((q) => ({ head
 const chiefAuditText = (state) => (existsSync(chiefAuditFile(state)) ? readFileSync(chiefAuditFile(state), 'utf8') : 'no audit');
 const chiefAudit = (state) => readFileSync(chiefAuditFile(state), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
 
-// The morning ledger `delegate digest` prints, laid out from card #489's output contract. These take each field's text already
-// written and never quote or withhold it, so every expected text is the test's own.
+// The morning ledger `delegate digest` prints, laid out from card #489's output contract, with card #824's project and follow-up.
+// These take each field's text already written and never quote or withhold it, so every expected text is the test's own.
 const ledger = (header, ...entries) => `${[header, ...entries].join('\n\n')}\n`;
-const ledgerEntry = ({ k, card = '857', at, repository = A, tabs, rationale, delivery, change }) => [
+const ledgerEntry = ({ k, card = '857', at, project = 'a', repository = A, tabs, rationale, delivery, change,
+  followUp = /** @type {string | undefined} */ (undefined) }) => [
   `${k}. card #${card}, answered at ${at}`,
+  `   project: ${project}`,
   `   repository: ${repository}`,
   ...tabs.flatMap(({ checkpoint, options, choice }) => [
     `   checkpoint: ${checkpoint}`,
@@ -188,6 +190,7 @@ const ledgerEntry = ({ k, card = '857', at, repository = A, tabs, rationale, del
   `   rationale: ${rationale}`,
   `   answer delivery: ${delivery}`,
   ...change.map((line) => `   ${line}`),
+  ...(followUp === undefined ? [] : [`   follow-up: ${followUp}`]),
 ].join('\n');
 // The `change` field of a repository folder whose origin names no GitHub repository, and of one that names `name`.
 const NO_ORIGIN = ["change: unavailable: the repository folder's origin is not a github.com repository that could be read"];
@@ -1395,6 +1398,9 @@ test('823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for i
   const TEXT = `${CLASS_B}its text holds a credential or a control character`;
   const covers = `Approval covers card 857, https://github.com/owner/repository/pull/9, commit ${'a'.repeat(40)} and review ${'b'.repeat(64)}.`;
   const ownerQuestion = chiefQuestion('Owner', ['Option A', 'Option B']);
+  const standIn = chiefQuestion('Owner', ['Use the stand-in', 'Hold the card'], 'May a stand-in review card 857 in place of the reviewer that refused?');
+  const mixed = [chiefQuestion('Owner', ['Check it once more', 'Park the card'], 'Does card 857 get one more repair round?'),
+    chiefQuestion('Owner', ['Keep the criterion', 'Drop the criterion'], 'Does card 857 still need its second acceptance criterion?')];
   const filing = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
   // Each case: every tab with Chief's pick, the refusal, and `hooked: false` for a menu no hook publishes, as the #735
   // header tests prove.
@@ -1417,6 +1423,8 @@ test('823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for i
       { picks: [[chiefQuestion('B backlog', [`File ${SYNTHETIC_CREDENTIAL}`, 'Park without filing']), 'Park without filing']], why: TEXT },
     'an escape in a B simplify label':
       { picks: [[chiefQuestion('B simplify', ['Drop the extra\u001b[2J helper', 'Park the card']), 'Park the card']], why: TEXT },
+    'a reviewer stand-in question under Owner': { picks: [[standIn, 'Use the stand-in']], why: SHAPE },
+    'a mixed menu under Owner on every tab': { picks: [[mixed[0], 'Check it once more'], [mixed[1], 'Keep the criterion']], why: SHAPE },
   };
   /** @type {Record<string, string>} */
   const outcomes = {};
@@ -1809,6 +1817,16 @@ function ledgerAnswer(state, n, fields) {
       chiefRecord(askIdOf(n), choose(PLAN, 'Option A'), LEDGER_WINDOW)), rationale: CHIEF_RATIONALE, answer: sha256(String(n)), ...fields });
 }
 
+// A Home, the product checkout of its `shop` project, and what the ledger says where the records prove no checkout.
+const H = join('/', 'homes', 'h');
+const S = join(H, 'projects', 'shop');
+const UNKNOWN = "unavailable: the job's saved question does not show which checkout it worked in";
+
+// The `writeAsk` fields of the Codex question a job of card `card` asks, as the Home H runs it on its project `name`.
+const heldJob = (card, name, fields = {}) => ({ role: 'job', toolName: 'request_user_input', card, repository: H,
+  worktree: join(H, 'worktrees', name, `job-${card}`), productRepository: join(H, 'projects', name), terminalPid: 2401,
+  terminalCreatedMs: 1_794_999_999_000, deadline: MENU_START + 86_340_000, questions: [{ id: 'plan', ...PLAN }], ...fields });
+
 // A folder for a digest's whole PATH, holding a stand-in `git` that gives each repository of `origins` its origin and, unless
 // `answers` is undefined, a stand-in `gh` that logs its arguments and answers by its `--repo` and `--head` values: it writes
 // `stderr` and `rows`, then ends with `exit` or by `signal`. `asked` reads the log.
@@ -1841,9 +1859,9 @@ function ledgerTools(t, origins, answers) {
   return { path: bin, asked };
 }
 
-// The ledger's window as `delegate digest` prints it in the home `home`, under `env`.
-const ledgerDigest = (home, env = process.env) => {
-  const { status, stdout, stderr } = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', LEDGER_WINDOW, '--home', home], { encoding: 'utf8', env });
+// The window `window` as `delegate digest` prints it in the home `home`, under `env`.
+const ledgerDigest = (home, env = process.env, window = LEDGER_WINDOW) => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [QUEUE, 'delegate', 'digest', window, '--home', home], { encoding: 'utf8', env });
   return { status, stdout, stderr };
 };
 
@@ -1857,10 +1875,12 @@ test('ANTI-REGRESSION: no option, choice or rationale in the morning ledger can 
     options: [{ label: forged, description: 'Goes on"\u20292. card #999' }, { label: 'Option B', description: 'Stops' }], choice: forged }] });
   ledgerAnswer(state, 2, { rationale: `Send ${header}`, decisions: [{ header: 'B plan',
     options: [{ label: header, description: 'Send it' }, { label: 'Option B', description: `Use ${header}` }], choice: header }] });
+  // A checkout whose path holds a header split over two folders, so its folder name alone shows the credential.
+  ledgerAnswer(state, 3, { repository: join('/', 'repos', 'Authorization: Basic', 'c3ludGhldGljOmNyZWRlbnRpYWw=') });
   const withheld = 'withheld: it looks like it holds a credential';
   const shared = { delivery: 'delivery unknown', change: NO_ORIGIN };
   assert.deepEqual(ledgerDigest(home), { status: 0, stderr: '', stdout: ledger(
-    ledgerHeader(2),
+    ledgerHeader(3),
     ledgerEntry({ k: 1, at: ledgerAt(1), ...shared, tabs: [{ checkpoint: '"B plan"', options: [
       String.raw`"Option A\": \"Done\"\u20282. card #999": "Goes on\"\u20292. card #999"`,
       '"Option B": "Stops"',
@@ -1869,6 +1889,7 @@ test('ANTI-REGRESSION: no option, choice or rationale in the morning ledger can 
       `${withheld}: "Send it"`,
       `"Option B": ${withheld}`,
     ], choice: withheld }], rationale: withheld }),
+    ledgerEntry({ k: 3, at: ledgerAt(3), ...shared, project: withheld, repository: withheld, tabs: [PLAN_TAB], rationale: PLAN_RATIONALE }),
   ) });
 });
 
@@ -1884,7 +1905,9 @@ test("the morning ledger names each pull request from the card's job branch, whe
   const unmerged = (number, status, isCrossRepository = false) => ({ url: pull('o/n', number), state: status, mergedAt: null,
     mergeCommit: null, isCrossRepository });
   const tenOpen = Array.from({ length: 10 }, (_, index) => 30 + index);
-  const tools = ledgerTools(t, { [A]: 'git@github.com:o/n.git', [B]: 'https://github.com/p/q' }, {
+  const tools = ledgerTools(t, { [A]: 'git@github.com:o/n.git', [B]: 'https://github.com/p/q', [S]: 'https://github.com/o/shop.git',
+    [H]: 'https://github.com/o/home.git' }, {
+    'github.com/o/shop job/101': { rows: [merged('o/shop', 8, '2026-12-16T07:00:00Z', oid('f6'))] },
     'github.com/o/n job/101': { rows: [merged('o/n', 12, '2026-12-16T01:00:00Z', oid('a1')), merged('o/n', 15, '2026-12-16T02:30:00Z', oid('b2')),
       merged('o/n', 18, '2026-12-16T03:00:00Z', null), unmerged(20, 'OPEN'), unmerged(21, 'CLOSED'), ...tenOpen.map((number) => unmerged(number, 'OPEN')),
       merged('o/n', 40, '2026-12-16T06:00:00Z', oid('e5'))] },
@@ -1910,17 +1933,46 @@ test("the morning ledger names each pull request from the card's job branch, whe
   ];
   for (const [index, [repository, card]] of answers.entries()) ledgerAnswer(state, index + 1, { repository, card });
 
+  // Answers 6 to 12 audit a job worktree laid out as a Home's, or a repository that may be a Home, each with the question
+  // saved for it, where one is; only a Codex question naming its product repository says which checkout a Home job worked in.
+  const inHome = join(H, 'worktrees', 'shop', 'job-101');
+  const inA = join(A, 'worktrees', 'shop', 'job-108');
+  const shopChange = changeFrom('o/shop', `pull request https://github.com/o/shop/pull/8 merged at 2026-12-16T07:00:00Z, commit ${oid('f6')}`);
+  const proven = { project: 'shop', repository: S, change: shopChange };
+  const unknown = { project: UNKNOWN, repository: UNKNOWN, change: [`change: ${UNKNOWN}`] };
+  const backlog = { header: 'B backlog', options: [{ label: 'File the card', description: 'Files it' },
+    { label: 'Close out without it', description: 'Files nothing' }], choice: 'File the card' };
+  const backlogTab = { checkpoint: '"B backlog"', options: ['"File the card": "Files it"', '"Close out without it": "Files nothing"'],
+    choice: '"File the card"' };
+  const homeJobs = [
+    { n: 6, audited: { repository: H, worktree: inHome, card: '101' }, saved: heldJob('101', 'shop'), shown: proven },
+    { n: 7, audited: { repository: S, worktree: inHome, card: '101' }, shown: proven },
+    { n: 8, audited: { repository: A, worktree: inA, card: '108' }, saved: { worktree: inA, card: '108', questions: [PLAN] }, shown: unknown },
+    { n: 9, audited: { repository: H, worktree: inHome, card: '101', decisions: [backlog] }, shown: { ...unknown, tabs: [backlogTab],
+      followUp: 'any card filed on this answer is not recorded here, and its board cannot be named because the project is unavailable' } },
+    { n: 10, audited: { repository: H, worktree: inHome, card: '101' }, saved: heldJob('101', 'shop', { productRepository: undefined }), shown: unknown },
+    { n: 11, audited: { repository: H, worktree: inHome, card: '101' }, saved: heldJob('101', 'other'), shown: unknown },
+    { n: 12, audited: { repository: H, worktree: inHome, card: '101' },
+      saved: { ...PERMISSION, repository: H, worktree: inHome, card: '101', productRepository: S }, shown: unknown },
+  ];
+  for (const { n, audited, saved } of homeJobs) {
+    ledgerAnswer(state, n, audited);
+    if (saved) writeAsk(home, 't1', n, { fields: saved });
+  }
+
   assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: tools.path }), { status: 0, stderr: '', stdout: ledger(
-    ledgerHeader(5),
+    ledgerHeader(12),
     ...answers.map(([repository, card, change], index) => ledgerEntry({ k: index + 1, card, at: ledgerAt(index + 1), repository,
-      tabs: [PLAN_TAB], rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
+      project: repository === B ? 'b' : 'a', tabs: [PLAN_TAB], rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
+    ...homeJobs.map(({ n, audited, saved, shown }) => ledgerEntry({ k: n, card: audited.card, at: ledgerAt(n), tabs: [PLAN_TAB],
+      rationale: PLAN_RATIONALE, delivery: saved ? 'not delivered' : 'delivery unknown', ...shown })),
   ) });
-  // Each distinct repository and card is asked once, in any order.
+  // Each distinct checkout and card is asked once, in any order.
   const asked = (name, card) => ['pr', 'list', '--repo', `github.com/${name}`, '--head', `job/${card}`, '--state', 'all', '--limit', '100',
     '--json', 'url,state,mergedAt,mergeCommit,isCrossRepository'];
   assert.deepEqual(tools.asked().map((args) => JSON.stringify(args)).sort(),
     [asked('o/n', '101'), asked('o/n', '104'), asked('o/n', '107'),
-      asked('p/q', '101')].map((args) => JSON.stringify(args)).sort());
+      asked('p/q', '101'), asked('o/shop', '101')].map((args) => JSON.stringify(args)).sort());
 });
 
 // new behaviour
@@ -1951,7 +2003,7 @@ test('ANTI-REGRESSION: the morning ledger still prints every answer and names th
   const printed = (...causes) => ({ status: 0, stderr: '', stdout: ledger(
     ledgerHeader(6),
     ...[...causes.map((cause) => changeFrom('o/n', `unavailable: ${cause}`)), NO_ORIGIN].map((change, index) => ledgerEntry({ k: index + 1,
-      card: String(201 + index), at: ledgerAt(index + 1), repository: index === 5 ? B : A, tabs: [index === 1 ? undescribed : PLAN_TAB],
+      card: String(201 + index), at: ledgerAt(index + 1), project: index === 5 ? 'b' : 'a', repository: index === 5 ? B : A, tabs: [index === 1 ? undescribed : PLAN_TAB],
       rationale: PLAN_RATIONALE, delivery: 'delivery unknown', change })),
   ) });
 
@@ -1960,6 +2012,61 @@ test('ANTI-REGRESSION: the morning ledger still prints every answer and names th
   const noGh = ledgerTools(t, origins);
   const missing = 'gh is not installed or not on the PATH';
   assert.deepEqual(ledgerDigest(home, { ...process.env, PATH: noGh.path }), printed(missing, missing, missing, missing, missing));
+});
+
+// new behaviour
+test('824 ANTI-REGRESSION: every decision Chief answers in a window reaches the morning ledger with its project, card, choice, rationale and follow-up', {
+  skip: process.platform === 'win32' && 'the stand-in git and gh are shebang scripts',
+}, (t) => {
+  const at = chiefHome(t);
+  const repair = chiefQuestion('B repair', ['Fix the parser first', 'Fix the reader first']);
+  const plan = chiefQuestion('B plan', ['Keep the plan', 'Split the slice']);
+  const testList = chiefQuestion('B test list', ['Keep both tests', 'Merge the two tests']);
+  const backlog = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
+  const why = { repair: 'Every ask goes through the reader.', plan: 'The plan already covers this case.',
+    split: 'One test proves both, and the split has two outcomes.' };
+  const put = (folder, name, record) => writeFileSync(join(folder, name), `${JSON.stringify(record)}\n`);
+
+  // A Home's Codex job: published as the relay does, since the in-process relay reads a Codex job's live terminal through `hc`.
+  const codexId = writeAsk(at.home, 't11', 1, { fields: heldJob('901', 'shop', { questions: [{ id: 'repair', ...repair }] }) });
+  const codexFolder = askFolder(at.home, 't11', codexId);
+  publishChief(at.state, codexFolder, JSON.parse(readFileSync(join(codexFolder, 'ask.json'), 'utf8')),
+    { record: chiefRecord(codexId, { answers: { repair: { choices: ['Fix the reader first'] } }, rationale: why.repair }) });
+  put(codexFolder, 'taken.json', TAKEN);
+  put(codexFolder, 'end.json', { reason: 'sent-to-codex', via: 'chief' });
+  const relayed = (terminalName, n, card, picks, rationale) => {
+    const ask = chiefAsk(at, terminalName, n, { worktree: `/jobs/job-${card}`, card, questions: picks.map(([q]) => q) });
+    assert.equal(relayedOrRefused(ask, chiefRecord(ask.id, { ...chooseEach(picks), rationale })), 'relayed', `card ${card}`);
+    return ask;
+  };
+  put(relayed('t12', 2, '902', [[plan, 'Keep the plan']], why.plan).folder, 'taken.json', TAKEN);
+  relayed('t13', 3, '903', [[testList, 'Merge the two tests'], [backlog, 'File both split cards in Backlog']], why.split);
+
+  const oid = 'a1'.repeat(20);
+  const pull = (name, number, state, mergedAt = /** @type {string | null} */ (null), commit = /** @type {string | null} */ (null)) => ({ url: `https://github.com/${name}/pull/${number}`, state, mergedAt,
+    mergeCommit: commit === null ? null : { oid: commit }, isCrossRepository: false });
+  const tools = ledgerTools(t, { [A]: 'https://github.com/o/n.git', [S]: 'https://github.com/o/shop.git' }, {
+    'github.com/o/shop job/901': { rows: [pull('o/shop', 1, 'OPEN')] },
+    'github.com/o/n job/902': { rows: [pull('o/n', 2, 'MERGED', '2026-12-16T01:00:00Z', oid)] },
+    'github.com/o/n job/903': { rows: [] },
+  });
+
+  const [opening, ...answered] = chiefAudit(at.state);
+  const iso = (ms) => new Date(ms).toISOString();
+  // A tab as the ledger writes it, each option described as `chiefQuestion` describes it.
+  const tab = (q, choice) => ({ checkpoint: `"${q.header}"`, options: q.options.map(({ label }) => `"${label}": "The job goes with ${label}"`),
+    choice: `"${choice}"` });
+  const entry = (k, card, fields) => ledgerEntry({ k, card, at: iso(answered[k - 1]?.at ?? 0), ...fields });
+  assert.deepEqual(ledgerDigest(at.home, { ...process.env, PATH: tools.path }, CHIEF_WINDOW), { status: 0, stderr: '', stdout: ledger(
+    `Chief delegation window ${CHIEF_WINDOW} from ${iso(opening.openedAt)} to ${iso(opening.until)}: 3 recorded answer attempts`,
+    entry(1, '901', { project: 'shop', repository: S, tabs: [tab(repair, 'Fix the reader first')], rationale: `"${why.repair}"`,
+      delivery: 'delivered', change: changeFrom('o/shop', 'pull request https://github.com/o/shop/pull/1 open, not merged') }),
+    entry(2, '902', { tabs: [tab(plan, 'Keep the plan')], rationale: `"${why.plan}"`, delivery: 'taken, delivery unconfirmed',
+      change: changeFrom('o/n', `pull request https://github.com/o/n/pull/2 merged at 2026-12-16T01:00:00Z, commit ${oid}`) }),
+    entry(3, '903', { tabs: [tab(testList, 'Merge the two tests'), tab(backlog, 'File both split cards in Backlog')], rationale: `"${why.split}"`,
+      delivery: 'not delivered', change: changeFrom('o/n', 'none found: no pull request from branch job/903'),
+      followUp: "any card filed on this answer is not recorded here, so look on the project's board" }),
+  ) });
 });
 
 // new behaviour
@@ -2171,29 +2278,47 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   const { window } = JSON.parse(opened.stdout);
   // The relay runs as a child of this test's process, which the stand-in hc names as Chief's foreground process.
   const fromChief = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8', env: { ...env, HC_TERMINAL_ID: 't3' } });
-  const store = join(home, 'data', 'fabraik-asks', 't1');
-  const question = { ...EXTRA_PASS, question: 'One finding is still open.\n\nRun one more repair pass?' };
-  let looks = 0;
-  let relayed;
-  const options = {
-    root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
-    git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
-    sleep: async () => {
-      looks += 1;
-      assert.ok(looks <= 2, 'the hook looked a third time');
-      if (looks === 2) {
-        writeFileSync(join(store, readdirSync(store)[0], 'end.json'), `${JSON.stringify(TAB)}\n`);
-        return;
-      }
-      const waiting = fromChief('waiting-menu', 't1');
-      assert.equal(waiting.status, 0, waiting.stderr);
-      const { askId, questions: [shown] } = JSON.parse(waiting.stdout);
-      relayed = fromChief('answer-menu', 't1', askId, '--answer', JSON.stringify(chiefRecord(askId, choose(shown, 'Run one more pass'), window)));
-    },
-  };
-  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [question] } }, options);
-  assert.equal(relayed?.status, 0, relayed?.stderr);
-  assert.deepEqual(result, chiefAllow(question, 'Run one more pass'));
+  /** @type {[ReturnType<typeof chiefQuestion>, string][][]} */
+  const menus = [
+    [[{ ...EXTRA_PASS, question: 'One finding is still open.\n\nRun one more repair pass?' }, 'Run one more pass']],
+    [[chiefQuestion('B repair', ['Build the smaller design', 'Park the card']), 'Build the smaller design'],
+      [chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing'], 'Does card 857 split in two?'), 'File both split cards in Backlog'],
+      [chiefQuestion('B backlog', ['File the card', 'Close out without it'], 'Does card 857 file its follow-up card in Backlog?'), 'Close out without it']],
+  ];
+  for (const [index, picks] of menus.entries()) {
+    const terminalName = `t${index + 1}`;
+    const store = join(home, 'data', 'fabraik-asks', terminalName);
+    const questions = picks.map(([q]) => q);
+    let looks = 0;
+    let relayed;
+    const options = {
+      root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: terminalName, HERDR_APP_HOME: home },
+      git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
+      sleep: async () => {
+        looks += 1;
+        assert.ok(looks <= 2, 'the hook looked a third time');
+        if (looks === 2) {
+          writeFileSync(join(store, readdirSync(store)[0], 'end.json'), `${JSON.stringify(TAB)}\n`);
+          return;
+        }
+        let askId;
+        if (index === 0) {
+          const waiting = fromChief('waiting-menu', terminalName);
+          assert.equal(waiting.status, 0, waiting.stderr);
+          ({ askId } = JSON.parse(waiting.stdout));
+        } else {
+          askId = readdirSync(store)[0];
+          const forwarded = run('delegate', 'check', terminalName);
+          assert.deepEqual({ status: forwarded.status, stderr: forwarded.stderr, stdout: forwarded.stdout },
+            { status: 0, stderr: '', stdout: `${JSON.stringify({ window, chief: 't3', terminal: terminalName, askId, card: '857', checkpoint: 'B repair, B backlog, B backlog' })}\n` });
+        }
+        relayed = fromChief('answer-menu', terminalName, askId, '--answer', JSON.stringify(chiefRecord(askId, chooseEach(picks), window)));
+      },
+    };
+    const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions } }, options);
+    assert.equal(relayed?.status, 0, relayed?.stderr);
+    assert.deepEqual(result, chiefAllowEach(picks), questions.map(({ header }) => header).join(', '));
+  }
 });
 
 // new behaviour

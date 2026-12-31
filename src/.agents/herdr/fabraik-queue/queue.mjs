@@ -48,9 +48,9 @@
 //                                                its job's decisions stay within the window's cap
 //   node queue.mjs delegate digest [<window>] --home <dir>
 //                                                print the morning ledger of the newest Chief delegation window, or `<window>`:
-//                                                each Chief answer it audited, what the runtime's own receipt proves of its
-//                                                delivery and the pull requests GitHub holds for its card's job branch; it
-//                                                still prints where GitHub cannot be read
+//                                                each Chief answer it audited and its project, what the runtime's own receipt
+//                                                proves of its delivery and the pull requests GitHub holds for its card's job
+//                                                branch; it still prints where GitHub cannot be read
 //   node queue.mjs worker-menus <terminal>...    print this computer's asks of the named job terminals for another computer's
 //                                                Inbox, as JSON `{ items, unread }`, `unread` naming each terminal whose asks
 //                                                were not all read
@@ -4479,8 +4479,8 @@ function delegateCheck({ home, terminal }) {
 // What the runtime's own receipt proves about the Chief answer `line` audited: `delivered` only where the folder's answer
 // still hashes to the audited one and `end.json` holds exactly the keys and values of the receipt of the ask's runtime,
 // `taken, delivery unconfirmed` where it was taken without that receipt, `withdrawn` for an attempt whose link failed,
-// `not delivered` for an answer never taken, and `delivery unknown` where the ask's folder cannot be read as the Inbox
-// reads it.
+// `not delivered` where the folder does not show the audited answer taken, and `delivery unknown` where the ask's folder
+// cannot be read as the Inbox reads it.
 function chiefDelivery(home, line, withdrawn) {
   if (withdrawn) return 'withdrawn';
   const folder = menuFolder(home, line.terminal, line.askId);
@@ -4513,9 +4513,11 @@ const CHANGE_STATES = {
 };
 // A credential form CREDENTIALS does not know, so an audit line may hold it.
 const AUTHORIZATION_HEADER = /\bauthorization["']?\s*:/i;
+const WITHHELD = 'withheld: it looks like it holds a credential';
+const CHECKOUT_UNKNOWN = "unavailable: the job's saved question does not show which checkout it worked in";
 
 // An audited text as one JSON string, its two line separators escaped too, as the audit refuses every other control.
-const ledgerText = (text) => (AUTHORIZATION_HEADER.test(text) ? 'withheld: it looks like it holds a credential'
+const ledgerText = (text) => (AUTHORIZATION_HEADER.test(text) ? WITHHELD
   : JSON.stringify(text).replace(/[\u2028\u2029]/g, (separator) => `\\u${separator.charCodeAt(0).toString(16)}`));
 
 // Whether `pull` holds every field the ledger reads from it, a merged one its time and its commit or null.
@@ -4567,10 +4569,25 @@ const ledgerDecision = ({ header, options, choice }) => [
   `choice picked: ${ledgerText(choice)}`,
 ];
 
+// The product checkout of the job whose answer `line` audited, or undefined where the records do not prove it. The audited
+// repository of a Codex job a Home runs is the Home, and its worktree always has the layout below, so in that layout only a
+// saved Codex question that names its product repository proves the project.
+function jobCheckout(home, { repository, worktree, card, terminal, askId }) {
+  if (worktree !== join(repository, 'worktrees', basename(dirname(worktree)), `job-${card}`)) return repository;
+  try {
+    const ask = readMenuAsk(terminal, askId, menuFolder(home, terminal, askId));
+    return isHeldMenu(ask) && ask.worktree === worktree ? ask.productRepository : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // The morning ledger of the Chief delegation window `window`, or the newest one in the audit: its header counting the
-// recorded answer attempts, then one numbered entry per attempt in audit order, holding each tab's checkpoint, options and
-// choice, the rationale, the answer's delivery and the card's pull requests, asked once for each repository and card. The
-// audit is read whole first, so an invalid line prints nothing; an unreadable GitHub still prints every entry.
+// recorded answer attempts, then one numbered entry per attempt in audit order, holding the project and its checkout, each
+// tab's checkpoint, options and choice, the rationale, the answer's delivery and the card's pull requests, asked once for
+// each checkout and card. Where the checkout is unproved, the project, repository and change read unavailable. A `B backlog`
+// answer adds a follow-up line pointing to the project's board, or saying it cannot be named. The audit is read whole
+// first, so an invalid line prints nothing; an unreadable GitHub still prints every entry.
 async function delegateDigest({ home, window }) {
   const paths = delegationPaths(home);
   const lines = readAudit(paths.audit);
@@ -4585,21 +4602,36 @@ async function delegateDigest({ home, window }) {
   const header = `Chief delegation window ${opened.window} from ${isoTime(opened.openedAt)} to ${isoTime(opened.until)}`
     + `${closedAt === undefined ? '' : `, closed at ${isoTime(closedAt)}`}: ${count}`;
   const reads = new Map();
-  const changes = await Promise.all(answers.map((line) => {
-    const key = JSON.stringify([line.repository, line.card]);
-    if (!reads.has(key)) reads.set(key, cardChange(home, line));
+  const checkouts = answers.map((line) => jobCheckout(home, line));
+  const changes = await Promise.all(answers.map(({ card }, index) => {
+    const checkout = checkouts[index];
+    if (checkout === undefined) return [`change: ${CHECKOUT_UNKNOWN}`];
+    const key = JSON.stringify([checkout, card]);
+    if (!reads.has(key)) reads.set(key, cardChange(home, { repository: checkout, card }));
     return reads.get(key);
   }));
   return [header, ...answers.map((line, index) => {
     const withdrawn = own.some((other) => other.event === 'withdrawn' && other.askId === line.askId);
+    const checkout = checkouts[index];
+    let project = CHECKOUT_UNKNOWN;
+    let repository = CHECKOUT_UNKNOWN;
+    if (checkout !== undefined) {
+      const withheld = AUTHORIZATION_HEADER.test(checkout);
+      project = withheld ? WITHHELD : basename(checkout);
+      repository = withheld ? WITHHELD : checkout;
+    }
     return [
       `${index + 1}. card #${line.card}, answered at ${isoTime(line.at)}`,
       ...[
-        `repository: ${line.repository}`,
+        `project: ${project}`,
+        `repository: ${repository}`,
         ...line.decisions.flatMap(ledgerDecision),
         `rationale: ${line.rationale === undefined ? 'unavailable: this answer was recorded before the audit kept rationales' : ledgerText(line.rationale)}`,
         `answer delivery: ${chiefDelivery(home, line, withdrawn)}`,
         ...changes[index],
+        ...(line.decisions.some(({ header }) => header === 'B backlog')
+          ? [`follow-up: any card filed on this answer is not recorded here, ${checkout === undefined
+            ? 'and its board cannot be named because the project is unavailable' : "so look on the project's board"}`] : []),
       ].map((field) => `   ${field}`),
     ].join('\n');
   })].join('\n\n');

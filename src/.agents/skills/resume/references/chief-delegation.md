@@ -31,8 +31,12 @@ For a coordinated Claude Code or Codex job, choose the exact header for each tab
 The Coordinator's own questions are exempt and always stay with the owner.
 
 - For an ordinary Class-B checkpoint use `B plan`, `B repair`, `B scope`, `B test list`, `B doc align` or `B backlog`.
-- For an extra round or a trim use one single-select tab alone, headed `B extra pass` or `B simplify`, with 2 to 4 distinct options in any wording. Use `B extra pass` for every menu that offers one more review or repair round.
-- For a human-only question use `Owner`. Keep [approval and marker questions](owner-answer.md#a-herdr-job) unchanged.
+- For an extra round or a trim use one single-select tab alone, headed `B extra pass` or `B simplify`, with 2 to 4
+  distinct options in any wording. Use `B extra pass` for every menu that offers one more review or repair round, but
+  only where the whole menu is Class B.
+- For a human-only question use `Owner`. A question about a reviewer stand-in is one. If any part of an ordinary menu
+  needs a human-only decision, head every tab `Owner`, whatever else the menu offers. Keep
+  [approval and marker questions](owner-answer.md#a-herdr-job) unchanged.
 
 The hook restores approval choices before checking headers. It exempts only the tab that ends with an exact
 `Approval covers` line or offers `Yes, deliver`, `Merge and defer these findings`, `Merge and accept these testing gaps`,
@@ -97,7 +101,10 @@ and later reviews are the only checks on these limits. If they miss one, the job
 - **A dismissal** under `B repair` or `B plan` settles only that a finding is false or advisory under the Finding bar. A true
   finding is still fixed or takes the deferral route.
 - **`B backlog`** files split cards for a card being parked, or follow-up cards, with Status `Backlog` and no other. It starts
-  no new Repair stop scopes and resets no cap. A card that came from a split is split again only by the owner.
+  no new Repair stop scopes and resets no cap. A card that came from a split is split again only by the owner. Head a
+  split proposal `B backlog` only where its choices are to file the split cards in `Backlog` and park this card, or to
+  park it without filing. One that offers to go on building part of this card, or that splits a card that came from a
+  split, uses `Owner`.
 
 **Turning delegation on and off.** Only the owner's own message turns it on, and the Coordinator runs the command with
 `--home "${HERDR_APP_HOME:-$HOME/.config/herdr-app}"`. That is `<dir>` below: the Herdr app config directory, never a
@@ -136,11 +143,20 @@ and forwards the ask. An ask still waiting when another window opens is a new pa
 **The digest.** `delegate digest` prints the newest window and `delegate digest <window>` the named one, as the owner's
 morning ledger of Chief's answers. Its header is `Chief delegation window <id> from <iso> to <iso>[, closed at <iso>]:
 <n> recorded answer attempt(s)`, with `attempt` plural unless `<n>` is 1, or `…: no recorded answer attempts`. Each
-attempt then has a numbered entry, `<k>. card #<N>, answered at <iso>`, with labelled lines for `repository`,
-`checkpoint`, `options shown`, `choice picked`, `rationale`, `answer delivery` and `change`; an ask of several tabs
-repeats `checkpoint` to `choice picked` for each. Text a job or Chief wrote is one JSON string, so it never reads as
-another line, or `withheld: <why>` where it holds an `Authorization` header. A field that cannot be shown reads
-`unavailable: <why>`, as `options shown` and `rationale` do for an answer recorded before the audit kept them.
+attempt then has a numbered entry, `<k>. card #<N>, answered at <iso>`, with labelled lines for `project`,
+`repository`, `checkpoint`, `options shown`, `choice picked`, `rationale`, `answer delivery` and `change`, and
+`follow-up` where a tab is headed `B backlog`; an ask of several tabs repeats `checkpoint` to `choice picked` for
+each. Text a job or Chief wrote is one JSON string, so it never reads as another line, or `withheld: <why>` where it
+holds an `Authorization` header, as `project` and `repository` do where the folder's path holds one. A field that
+cannot be shown reads `unavailable: <why>`, as `options shown` and `rationale` do for an answer recorded before the
+audit kept them.
+
+`repository` is the job's own product checkout and `project` its folder name. Where the job's worktree sits at
+`worktrees/<name>/job-<card>` under the audited folder, as a Home's Codex jobs do, they come only from a saved Codex
+question that names its product repository. Without one, `project`, `repository` and `change` read
+`unavailable: <why>` and no pull request is looked up. `follow-up` says that any card filed on the answer is not
+recorded in the ledger, so look on the project's board, or that the board cannot be named where the project is
+unavailable.
 
 `change` names each pull request from the repository's own branch `job/<N>`, never a fork's: `merged at <iso>, commit
 <sha>`, `open, not merged` or `closed without merging`. It is read as the command runs, from the GitHub repository the
@@ -153,7 +169,7 @@ the answer, never the merge, and is one of:
   for a Codex ask;
 - `taken, delivery unconfirmed`: the job's hook took it, with no such receipt;
 - `withdrawn`: the relay audited it and then failed to publish it;
-- `not delivered`: no job took it;
+- `not delivered`: the ask's folder does not show the audited answer taken;
 - `delivery unknown`: the ask's folder cannot be read.
 
 An invalid audit line fails the command with exit 1 and prints nothing. At the earliest-deadline alarm for `until` the

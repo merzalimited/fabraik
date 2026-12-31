@@ -82,11 +82,13 @@ Moving a card later does not revoke approval. Neither kind of Chief approval fol
 2. Confirm it. Ask the Coordinator for `delegate status`. It prints `"on":true`, the window and its end, or says why it is
    off. A window that expires or is turned off is off. If the Coordinator cannot read it, it stops forwarding and tells you why.
 3. Read the ledger. Once the window has expired or closed, the Coordinator gives you one command to run in
-   your own terminal. It prints an entry for each Chief answer: the project folder and card, the checkpoint, its options,
-   the choice and Chief's reason, whether the job received the answer, and the pull request from the card's job branch
-   with whether it has merged. The Coordinator never posts the ledger in chat, because its free text could hold a
-   credential no check knows. Before you revert a change, open it and check that it holds the decision. Anything the
-   ledger cannot show says why, and it still prints when GitHub cannot be reached.
+   your own terminal. It prints an entry for each Chief answer: the project, its folder and the card, the
+   checkpoint, its options, the choice and Chief's reason, whether the job received the answer, and the pull
+   requests from the card's job branch with whether each has merged. An answer about filing `Backlog` cards also
+   reminds you to look on the project's board. Where the project cannot be proved, the ledger says `unavailable`
+   and why. The Coordinator never posts the ledger in chat, because its free text could hold a credential no check
+   knows. Before you revert a change, open it and check that it holds the decision. Anything the ledger cannot show
+   says why, and it still prints when GitHub cannot be reached.
 4. Turn it off any time by telling the Coordinator, which closes the window at once or tells you why it could not.
 
 Chief answers from its own tab, because the queue checks that the answer comes from the Chief process that opened the

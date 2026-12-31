@@ -16,23 +16,23 @@ in the Fabraik Queue **Inbox**, where the owner picks an option or types an answ
 answer in flight and the native prompt visible, the owner can answer in the original tab. To relay or type into
 a job, follow [the Coordinator's answer procedure](herdr-lead.md#coordinator).
 
-In a Claude Code or Codex job, give each ordinary tab the matching Class-B `B ...` header or `Owner` for a
-human-only decision. Follow the [header rule](chief-delegation.md#job-question-headers) and keep
+In a Claude Code or Codex job, give each tab of an ordinary menu its Class-B `B ...` header, or all `Owner` if
+any part is human-only. Follow the [header rule](chief-delegation.md#job-question-headers) and keep
 approval and marker questions unchanged. Before asking a Class-B checkpoint or acting on an answer marked as
 Chief's, read [Chief delegation](chief-delegation.md) whole.
 
-A job also uses that tool for a command or local action the owner must take and any follow-up after parking or closeout,
+A job also uses that tool for a command or local action the owner must take and any follow-up after parking or merging,
 never in closing chat text, which skips the Inbox. Exact labels:
 
 | Stop | Options |
 |---|---|
 | A command or local action the owner must take | `Done, continue`, `I cannot do this` |
-| A follow-up card to file after parking or closeout, headed `B backlog` if it goes to this board's `Backlog`, else `Owner` | `File the card`, `Close out without it` |
+| A follow-up card to file after parking or merging, headed `B backlog` if it goes to this board's `Backlog`, else `Owner` | `File the card`, `Close out without it` |
 
 Give the whole command in the question, runnable from any terminal, with absolute paths and any needed folder change. Use the
 tab-only `!` form, saying so, only where no ordinary shell command does the work. Put no credential in it.
-After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up before its
-[closing reply](#after-the-merge).
+After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up once the
+merge is confirmed, before closeout step 2.
 
 Each owner decision has one menu, the job's own. In Herdr that menu replaces the message route **Coordinated
 sessions** under "5. Build" gives an owner question. A job never sends a decision to the Coordinator as a message,
