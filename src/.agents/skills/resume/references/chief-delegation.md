@@ -86,8 +86,10 @@ and later reviews are the only checks on these limits. If they miss one, the job
   one does not. A job here is its repository, worktree and card, so the same checkout reached through another path spelling,
   such as a symlink, counts as another job. A third is refused with `the job's 2 Chief extra-pass answers are spent: park the
   card or ask the owner`. It is not counted in the cap below.
-- **`B simplify`** is for one trim at a Repair stop, only where [repair-stop.md](repair-stop.md) lets the strike go to
-  Chief. The question names what is removed. The job never asks Chief for a trim under another header. Chief refuses one that
+- **`B simplify`** is for one trim at a Repair stop that needs no round outside its budget, only where
+  [repair-stop.md](repair-stop.md) lets the strike go to Chief. A trim that needs such a round uses `B extra pass`
+  instead, under the same limits, and is still the job's one trim. The question names what is removed. The job never asks
+  Chief for a trim under any other header. Chief refuses one that
   is not a pure removal keeping every acceptance criterion, required test, guard and product meaning. A sign-off card's
   trim is eligible; removing or loosening a guard is Class A. It buys no extra pass and resets no strike. Any other choice
   at that stop uses `B repair`, `B plan` or `B extra pass`, or `Owner` where [repair-stop.md](repair-stop.md) keeps it for him.

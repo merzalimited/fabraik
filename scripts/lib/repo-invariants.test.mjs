@@ -634,6 +634,17 @@ test("ANTI-REGRESSION: the morning ledger's instructions disclose that its conte
 });
 
 // new behaviour
+// Code counts answers only, so a reader must be told which limits rest on written rules and judgement.
+// Mutation: drop or reword the disclosure in the reference and this goes red.
+test('823 ANTI-REGRESSION: the Chief delegation reference discloses that code counts answers, not rounds, and does not hold a filing to Backlog', () => {
+  const reference = readFileSync('src/.agents/skills/resume/references/chief-delegation.md', 'utf8').replace(/\s+/g, ' ');
+  assert.ok(
+    reference.includes("Code also counts Chief's answers, not the rounds a job runs, and does not hold a filing to `Backlog`. Written rules, Chief's judgement and later reviews are the only checks on these limits. If they miss one, the job goes ahead."),
+    'the Chief delegation reference must keep disclosing what code does not check about rounds and filings',
+  );
+});
+
+// new behaviour
 // The owner accepted two cases of an unverified workflow copy, and this entry is where both are disclosed.
 // Mutation: delete or reword any of the sentences, move them out of L82, or wrap the paragraph in an HTML comment or a
 // `<details>` block, and this goes red.

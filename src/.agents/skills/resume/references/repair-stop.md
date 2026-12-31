@@ -96,9 +96,10 @@ addition, still meets every acceptance criterion and keeps every required test a
 up. Where that design needs a round no budget covers, whether or not a seat checks it, the question names that one
 round and any exception to the correction ceiling, and his pick buys it. While a delegation window is open, Chief may answer
 instead, under the [Class-B headers](chief-delegation.md#job-question-headers), only where the choice keeps every
-acceptance criterion, required test, guard and product meaning and needs no exception to the ceiling. Use `B simplify`,
-once for the job, where the design only removes work the card did not ask for; `B repair`, or `B plan` in Plan, where it
-needs no round outside its budget; and `B extra pass` where it needs one such round. None resets a strike.
+acceptance criterion, required test, guard and product meaning and needs no exception to the ceiling. Use `B extra pass`
+where the design needs a round outside its budget, even where it only removes work. Otherwise use `B simplify`, once for
+the job, where it only removes work the card did not ask for, and `B repair`, or `B plan` in Plan, for any other design.
+None resets a strike.
 For an owner-only decision here, a coordinated Claude Code or Codex job uses `Owner`.
 The job builds the pick, which ends the stop.
 A finding the design removes is settled by removal, once any check **Repair** requires has run. The scope keeps its

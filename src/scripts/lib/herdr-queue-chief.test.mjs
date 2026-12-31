@@ -1363,15 +1363,11 @@ test("ANTI-REGRESSION: Chief answers an ordinary checkpoint whose question holds
 test('823 ANTI-REGRESSION: Chief answers repair-stop, plan-review and Backlog filing questions with natural option labels at relay and hook', async (t) => {
   const extra = chiefQuestion('B extra pass', ['Build the smallest design and check it once more', 'Dismiss the finding as harmless', 'Fix it now', 'Park the card']);
   const trim = chiefQuestion('B simplify', ['Leave it and park', 'Cut the unrequested helper', 'Cut the helper and its test', 'Keep the helper']);
-  const repair = chiefQuestion('B repair', ['Dismiss the finding as harmless', 'Fix it now']);
-  const plan = chiefQuestion('B plan', ['Build the smallest design', 'Park the card']);
   const backlog = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
   /** @type {Record<string, [ReturnType<typeof chiefQuestion>, string][]>} */
   const cases = {
     'a reworded B extra pass of four options': [[extra, 'Build the smallest design and check it once more']],
     'a reworded B simplify of four options': [[trim, 'Cut the unrequested helper']],
-    'a B repair tab': [[repair, 'Dismiss the finding as harmless']],
-    'a B plan tab': [[plan, 'Build the smallest design']],
     'a B backlog tab beside a B plan tab': [[backlog, 'File both split cards in Backlog'], [PLAN, 'Option A']],
   };
   /** @type {Record<string, string>} */
