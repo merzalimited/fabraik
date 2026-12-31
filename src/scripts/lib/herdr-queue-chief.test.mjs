@@ -521,8 +521,8 @@ test("ANTI-REGRESSION: the relay and the job's hook take Chief's answer to an or
 test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permission or plan ask, a Coordinator ask, an owner approval, the marker answer, a delivery option on a Claude or Codex held menu, a mixed menu, a free-text answer, an unread checkout, a credential or control character and a purchase choice offering an owner-only option stay waiting for the owner at forwarding, relay and hook", async (t) => {
   const CLASS_A = 'Chief answers only a Class-B checkpoint, and ';
   // Each Class-A ask: the fields the relay reads, the call the hook holds and the answer Chief gives. `forwarded: false` marks
-  // an ask the forwarding step leaves out: one refused only for its answer, which forwarding never sees, or a `B simplify`
-  // variant or the trade-off menu. `hooked: false` marks stored asks a hook cannot publish, including the invalid
+  // an ask the forwarding step leaves out: one refused only for its answer, which forwarding never sees, or the
+  // trade-off menu. `hooked: false` marks stored asks a hook cannot publish, including the invalid
   // headers covered by the #735 refusal tests. `anyRefusal` allows a relay refusal for a reason other than its class.
   const questionCall = (questions) => ({ fields: { questions }, call: { tool_name: 'AskUserQuestion', tool_input: { questions } } });
   const single = (q, body = /** @type {object} */ (choose(q, q.options[0].label))) => ({ ...questionCall([q]), body });
@@ -541,11 +541,6 @@ test("ANTI-REGRESSION: a declared kind never makes a question Chief's: a permiss
     'an Approve purchase checkpoint': { ...single(chiefQuestion('Purchase', ['Approve purchase', 'Park the card'])), hooked: false },
     'an untagged Budget question': { ...single(chiefQuestion('Budget', passLabels)), hooked: false },
     'the header B extra-pass': { ...single(chiefQuestion('B extra-pass', passLabels)), hooked: false },
-    'the label Run two more passes': { ...single(chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])), hooked: false },
-    'B simplify with an altered first choice': { ...single(chiefQuestion('B simplify', ['Keep both', 'Park the card'])), hooked: false },
-    'B simplify with its choices reversed': { ...single(chiefQuestion('B simplify', ['Park the card', 'Remove as proposed'])), forwarded: false, hooked: false },
-    'B simplify with a plain third choice':
-      { ...single(chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])), forwarded: false, hooked: false },
     'the exact B simplify template beside a B plan tab': { ...tabs([[SIMPLIFY, 'Remove as proposed'], [PLAN, 'Option A']]), hooked: false },
     'the exact B trade-off menu': { ...single(TRADE_OFF), forwarded: false, hooked: false },
     'the marker answer under B plan': single(chiefQuestion('B plan', ['I removed the marker', 'Park the card'])),
@@ -1356,6 +1351,90 @@ test("ANTI-REGRESSION: Chief answers an ordinary checkpoint whose question holds
     t.diagnostic('Chief delegation proves its process through Linux /proc, so the forwarding step is not run here');
   }
   assert.deepEqual(outcomes, expected, 'only a line feed in the question text is let through');
+});
+
+// Expectations from card #823's acceptance criteria 1, 3 and 4 as the owner's scope answers amend them: the header, not
+// the label, makes a repair-stop, plan-review or Backlog filing question Chief's.
+// new behaviour
+test('823 ANTI-REGRESSION: Chief answers repair-stop, plan-review and Backlog filing questions with natural option labels at relay and hook', async (t) => {
+  const extra = chiefQuestion('B extra pass', ['Build the smallest design and check it once more', 'Dismiss the finding as harmless', 'Fix it now', 'Park the card']);
+  const trim = chiefQuestion('B simplify', ['Leave it and park', 'Cut the unrequested helper', 'Cut the helper and its test', 'Keep the helper']);
+  const repair = chiefQuestion('B repair', ['Dismiss the finding as harmless', 'Fix it now']);
+  const plan = chiefQuestion('B plan', ['Build the smallest design', 'Park the card']);
+  const backlog = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
+  /** @type {Record<string, [ReturnType<typeof chiefQuestion>, string][]>} */
+  const cases = {
+    'a reworded B extra pass of four options': [[extra, 'Build the smallest design and check it once more']],
+    'a reworded B simplify of four options': [[trim, 'Cut the unrequested helper']],
+    'a B repair tab': [[repair, 'Dismiss the finding as harmless']],
+    'a B plan tab': [[plan, 'Build the smallest design']],
+    'a B backlog tab beside a B plan tab': [[backlog, 'File both split cards in Backlog'], [PLAN, 'Option A']],
+  };
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  for (const [name, picks] of Object.entries(cases)) {
+    const questions = picks.map(([q]) => q);
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions });
+    outcomes[`relay: ${name}`] = relayedOrRefused(at, chiefRecord(at.id, chooseEach(picks)));
+    // A hook that refuses to publish the menu fails inside hookOnChief; its message is that case's outcome.
+    outcomes[`hook: ${name}`] = await hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions } },
+      (ask) => ({ record: chiefRecord(ask.id, chooseEach(picks)) }))
+      .then((held) => takenOrRefused(held, chiefAllowEach(picks)), (error) => error.message);
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.keys(cases).flatMap((name) => [[`relay: ${name}`, 'relayed'], [`hook: ${name}`, 'taken']])),
+    'Chief answers each menu by its header, whatever its labels say');
+});
+
+// Expectations from card #823's acceptance criterion 3 and its refusal list.
+// new behaviour
+test('823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for its count, a second tab, an owner-only choice, an approval line, a credential or a control character at relay and hook', async (t) => {
+  const CLASS_B = 'refused: Chief answers only a Class-B checkpoint, and ';
+  const SHAPE = `${CLASS_B}a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask one B extra pass or B simplify tab alone`;
+  const OWNER = `${CLASS_B}a tab offers a choice only the owner makes`;
+  const APPROVAL = `${CLASS_B}it carries an approval line or a version`;
+  const TEXT = `${CLASS_B}its text holds a credential or a control character`;
+  const covers = `Approval covers card 857, https://github.com/owner/repository/pull/9, commit ${'a'.repeat(40)} and review ${'b'.repeat(64)}.`;
+  const ownerQuestion = chiefQuestion('Owner', ['Option A', 'Option B']);
+  const filing = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
+  // Each case: every tab with Chief's pick, the refusal, and `hooked: false` for a menu no hook publishes, as the #735
+  // header tests prove.
+  /** @type {Record<string, { picks: [ReturnType<typeof chiefQuestion>, string][], why: string, hooked?: boolean }>} */
+  const cases = {
+    'a B extra pass of one option': { picks: [[chiefQuestion('B extra pass', ['Run it once more']), 'Run it once more']], why: SHAPE, hooked: false },
+    'a B extra pass of five options': { picks: [[chiefQuestion('B extra pass', ['A1', 'A2', 'A3', 'A4', 'A5']), 'A1']], why: SHAPE, hooked: false },
+    'a B extra pass beside a B plan tab': {
+      picks: [[chiefQuestion('B extra pass', ['Run it once more', 'Park the card']), 'Run it once more'], [PLAN, 'Option A']], why: SHAPE, hooked: false },
+    'a B backlog tab beside an Owner tab': { picks: [[filing, 'File both split cards in Backlog'], [ownerQuestion, 'Option A']], why: SHAPE },
+    'the marker answer under B backlog': { picks: [[chiefQuestion('B backlog', ['I removed the marker', 'Park the card']), 'Park the card']], why: OWNER },
+    'a settings approval under B backlog':
+      { picks: [[chiefQuestion('B backlog', ['Approve this settings change', 'Park without filing']), 'Park without filing']], why: OWNER },
+    'a delivery option under a reworded B extra pass':
+      { picks: [[chiefQuestion('B extra pass', ['Check it once more', 'Yes, deliver']), 'Check it once more']], why: OWNER },
+    'an approval line last under B extra pass': {
+      picks: [[chiefQuestion('B extra pass', ['Park the card', 'Check it once more'], `B extra pass: which way does the job go? ${covers}`), 'Park the card']],
+      why: APPROVAL },
+    'a credential in a B backlog label':
+      { picks: [[chiefQuestion('B backlog', [`File ${SYNTHETIC_CREDENTIAL}`, 'Park without filing']), 'Park without filing']], why: TEXT },
+    'an escape in a B simplify label':
+      { picks: [[chiefQuestion('B simplify', ['Drop the extra\u001b[2J helper', 'Park the card']), 'Park the card']], why: TEXT },
+  };
+  /** @type {Record<string, string>} */
+  const outcomes = {};
+  /** @type {Record<string, string>} */
+  const expected = {};
+  for (const [name, { picks, why, hooked = true }] of Object.entries(cases)) {
+    const questions = picks.map(([q]) => q);
+    const at = chiefAsk(chiefHome(t), 't1', 1, { questions });
+    outcomes[`relay: ${name}`] = relayedOrRefused(at, chiefRecord(at.id, chooseEach(picks)));
+    expected[`relay: ${name}`] = why;
+    if (!hooked) continue;
+    // A hook that refuses to publish the menu fails inside hookOnChief; its message is that case's outcome.
+    outcomes[`hook: ${name}`] = await hookOnChief(chiefHookHome(t), { tool_name: 'AskUserQuestion', tool_input: { questions } },
+      (ask) => ({ record: chiefRecord(ask.id, chooseEach(picks)) }))
+      .then((held) => takenOrRefused(held, chiefAllowEach(picks)), (error) => error.message);
+    expected[`hook: ${name}`] = why;
+  }
+  assert.deepEqual(outcomes, expected, 'the relay and the hook keep each menu the owner\'s, naming why');
 });
 
 // new behaviour

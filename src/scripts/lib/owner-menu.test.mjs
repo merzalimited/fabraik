@@ -2177,7 +2177,7 @@ const tabEnds = (fx, ask) => () => writeFileSync(fx.file(ask.id, 'end.json'), `$
 
 // new behaviour: #735. Both native calls must refuse before publication, including the stored Class-A
 // cases in herdr-queue-chief.test.mjs which a job can no longer submit.
-const HEADER_HINT = 'Use B plan, B repair, B scope, B test list or B doc align, an exact B extra pass or B simplify alone, or Owner for human-only questions.';
+const HEADER_HINT = 'Use B plan, B repair, B scope, B test list, B doc align or B backlog, B extra pass or B simplify alone, or Owner for human-only questions.';
 
 async function checkJobHeaders(t, runtime, denial) {
   const codex = runtime === 'Codex';
@@ -2186,6 +2186,12 @@ async function checkJobHeaders(t, runtime, denial) {
   const scope = { ...COLOUR, header: 'Scope' };
   const approval = chiefQuestion('Review', ['Park the card', 'Run one more pass'], `Accept this review?\n${APPROVAL_LINE} review ${'b'.repeat(64)}.`);
   const passLabels = EXTRA_PASS.options.map(({ label }) => label);
+  const backlog = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
+  const longPass = chiefQuestion('B extra pass',
+    ['Check the repair once more', 'Build the smallest design', 'Dismiss the finding as harmless', 'Park the card']);
+  const rewordedTrim = chiefQuestion('B simplify', ['Keep both', 'Park the card']);
+  const reversedTrim = { ...trim, options: trim.options.toReversed() };
+  const longTrim = chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both', 'Leave it for the owner']);
   const invalid = {
     'Card 136': [{ ...COLOUR, header: 'Card 136' }],
     Scope: [scope],
@@ -2196,11 +2202,9 @@ async function checkJobHeaders(t, runtime, denial) {
     'unknown after B plan': [plan, chiefQuestion('Budget', ['Option A', 'Option B'], 'Budget: which plan do we buy?')],
     'B trade-off': [chiefQuestion('B trade-off', ['Option A', 'Option B'])],
     'B extra-pass': [chiefQuestion('B extra-pass', passLabels)],
-    'altered extra pass': [chiefQuestion('B extra pass', ['Run two more passes', 'Park the card'])],
+    'one-choice extra pass': [chiefQuestion('B extra pass', ['Run one more pass'])],
+    'five-choice extra pass': [chiefQuestion('B extra pass', ['A1', 'A2', 'A3', 'A4', 'A5'])],
     'extra pass beside plan': [EXTRA_PASS, plan],
-    'altered trim': [chiefQuestion('B simplify', ['Keep both', 'Park the card'])],
-    'reversed trim': [{ ...trim, options: trim.options.toReversed() }],
-    'extended trim': [chiefQuestion('B simplify', ['Remove as proposed', 'Park the card', 'Keep both'])],
     'trim beside plan': [trim, plan],
     ...(!codex && { 'multi-select fixed template': [{ ...EXTRA_PASS, multiSelect: true }] }),
   };
@@ -2225,7 +2229,7 @@ async function checkJobHeaders(t, runtime, denial) {
     };
   };
 
-  for (const question of [JOB_COLOUR, plan, EXTRA_PASS, trim, approval]) {
+  for (const question of [JOB_COLOUR, plan, EXTRA_PASS, trim, approval, backlog, longPass, rewordedTrim, reversedTrim, longTrim]) {
     const accepted = await submit([question]);
     assert.deepEqual(accepted.published, [[question.header]], question.header);
     assert.ok(accepted.waited && (codex ? accepted.wakes > 0 : accepted.rang), question.header);
