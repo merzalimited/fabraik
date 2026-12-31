@@ -81,6 +81,7 @@ item 4a says.
   - `an earlier launch on worker <w> is unresolved: <what was found>. Nothing was started. The journal is <path>.`
   - an unknown outcome, printed as a whole line: `Card <N>'s start on worker <w> has an unknown outcome: <what was found>. A job may be running. The journal <path> holds the card.`
   - `the placement of project <p> changed while the start waited; start the card again.`
+  - `the running limit of worker <w> or a worker's Home changed while the start waited; start the card again.`
 
   Where a line says to start the card again, do so once. On a line about the card's record, comment or journal, skip
   that card and tell the owner what it says. On a line about the project, skip that project. On a line about the worker,

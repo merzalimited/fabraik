@@ -5361,9 +5361,9 @@ async function confirmLaunch(journal, { workerReads: { hc, clock }, pause, refus
 // just read, then opens the job's tab, writes the launch journal and runs `hc run --on` once. The cap counts the worker's running jobs
 // and each standing launch journal of any project that names this worker or cannot be believed, since its job may be running. An
 // `automatic` start also refuses beside a live job that is or may be the project's and, before the journal, rechecks its round and
-// the placement and then, last, counts the places again and holds them against the cap then in force. Only a proven live job, or a
-// refusal by Herdr that left no record in either list, clears the journal; the command's own reply never proves a start. A journal
-// that cannot be deleted is named in a line after the outcome. Every Herdr call is limited.
+// the placement and then, last, refuses where the worker's cap or any worker's Home is no longer what the count read. Only a proven
+// live job, or a refusal by Herdr that left no record in either list, clears the journal; the command's own reply never proves a
+// start. A journal that cannot be deleted is named in a line after the outcome. Every Herdr call is limited.
 async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder, journalPath, lockedLead, automatic, settings, root, coordinatorRoot, repository, card, login, runtimeOverride, jobChoice,
   parent, newSessionId, now, workerReads, worker, flushFolder, capLock, git, homeGit, print, deliveryState, platform, proveCodexProcess, readBoard, cardKinds }) {
   const refuse = (cause) => {
@@ -5439,35 +5439,25 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     lockedLead();
     if (journalStands({ path: journalPath, card, print })) return 1;
     if (selectWorkflowVersion({ cwd: coordinatorRoot }) !== commit) return refuse('the home moved to another version while the start waited; start the card again.');
-    // Counts the worker's places, then reads the lead file, so the cap and Homes are never older than the count. It returns the jobs
-    // it read, or undefined after refusing an unknown or full worker.
-    const jobsWithRoom = async () => {
-      const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
-      if (unknown !== undefined) {
-        refuse(`worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
-        return undefined;
-      }
-      const lead = lockedLead();
-      const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
-      for (const { path, card: launched } of standingLaunches(stateFolder)) {
-        const journal = readLaunchJournal(path);
-        if (!journal) continue;
-        // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
-        // nothing, and the lead file enrols that worker with the journal's own Home.
-        const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
-          && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
-          && lead.homes.get(journal.worker) === journal.workerHome;
-        if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
-      }
-      const limit = lead.workers.get(machine);
-      if (limit !== 'off' && taken.length >= limit) {
-        refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
-        return undefined;
-      }
-      return jobs;
-    };
-    const jobs = await jobsWithRoom();
-    if (!jobs) return 1;
+    // Counts the worker's places, then reads the lead file, so the cap and Homes are never older than the count.
+    const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
+    if (unknown !== undefined) return refuse(`worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
+    const lead = lockedLead();
+    const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
+    for (const { path, card: launched } of standingLaunches(stateFolder)) {
+      const journal = readLaunchJournal(path);
+      if (!journal) continue;
+      // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
+      // nothing, and the lead file enrols that worker with the journal's own Home.
+      const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
+        && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
+        && lead.homes.get(journal.worker) === journal.workerHome;
+      if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
+    }
+    const limit = lead.workers.get(machine);
+    if (limit !== 'off' && taken.length >= limit) {
+      return refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
+    }
     const { records } = await cardRecords(workerReads.hc(WORKER_READ_MS), { repositoryId, card, worker: machine });
     const incomplete = 'the job list for the card is incomplete; start the card again.';
     if (!records) return refuse(incomplete);
@@ -5532,8 +5522,12 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     const journal = { version: 1, project: entry.name, worker: machine, workerHome, name, labels, argv, startedAt: runStart };
     if (automatic) {
       await automatic.recheck({ hc, herdrApp });
-      // Last, because a place or the cap may change during the recheck, which counts no place.
-      if (!await jobsWithRoom()) return 1;
+      // The places are not counted again: another read of the worker could miss a job and would outlast the recheck's proof of the
+      // registration. So the cap and Homes the count used must still hold.
+      const after = lockedLead();
+      if (after.workers.get(machine) !== lead.workers.get(machine) || !isDeepStrictEqual(after.homes, lead.homes)) {
+        return refuse(`the running limit of worker ${machine} or a worker's Home changed while the start waited; start the card again.`);
+      }
     }
     try {
       writeLaunchJournal(journalPath, journal, flushFolder);
