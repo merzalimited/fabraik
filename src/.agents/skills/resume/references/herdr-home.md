@@ -63,8 +63,14 @@ item 4a says.
   `start --project` and `follow-main --project` refuse a placement naming a project the home's list does not hold.
   `start --project <name> <N> --login <login>` starts a placed project's card on its worker, at address `<worker>/tN`.
   It needs `workers.<name>.home`, runs Claude Code only and starts only fresh jobs: it resumes nothing there. Automatic
-  rounds start no job on a worker, so run `start` yourself for a placed project's card. Every running job on a worker takes one of its places, whichever project it belongs to. The
-  line after `Card <N> not started: ` says why, and the coordinator reports it:
+  rounds start the first eligible `Ready` card of a placed project there when no other job of that project is underway.
+  With one underway, read the judgment batch, run the [parallel check](start-overlap.md) and run `start` yourself for
+  each card that passes, up to the worker's cap. Every running job on a worker takes one of its places, whichever
+  project it belongs to. A launch whose outcome is unknown takes one too, shown as `<N> (launch unresolved)`. If its job
+  did appear, the two take two places until a `start` of that card settles the launch, which works even at a full cap. A
+  journal that cannot be read, whose labels do not match its file name, or whose worker `lead.json` does not list with the
+  journal's own Home, takes a place on every worker. The line after `Card <N> not started: ` says why, and the
+  coordinator reports it:
   - `worker <w> is unknown: <cause>; starts for projects placed on it wait.`
   - `<k> of <L> running places on worker <w> are taken (cards ...).`
   - `worker <w> has no home in lead.json; set workers.<w>.home.`
@@ -75,16 +81,19 @@ item 4a says.
   - `an earlier launch on worker <w> is unresolved: <what was found>. Nothing was started. The journal is <path>.`
   - an unknown outcome, printed as a whole line: `Card <N>'s start on worker <w> has an unknown outcome: <what was found>. A job may be running. The journal <path> holds the card.`
   - `the placement of project <p> changed while the start waited; start the card again.`
+  - `the running limit of worker <w> or a worker's Home changed while the start waited; start the card again.`
 
   Where a line says to start the card again, do so once. On a line about the card's record, comment or journal, skip
   that card and tell the owner what it says. On a line about the project, skip that project. On a line about the worker,
   skip starts on that worker. Continue in unaffected projects and on other machines.
 
   **An unknown launch.** A line that names a journal means an earlier launch may have left a job running. The journal
-  holds the card on every machine, whatever its placement. Run `start` once more when the worker is connected and the
-  project is placed on it: it reports the job where it can prove it. If its line calls an earlier launch unresolved,
-  tell the owner that whole line. The journal stays until the owner has emptied that worker of every terminal.
-  Start no jobs while the owner does that. Never delete it yourself.
+  holds the card on every machine, whatever its placement. It also stops automatic starts of that project until its card
+  is closed or back in `Backlog`, and it takes one of the worker's places for as long as it stands. No automatic round
+  settles it. Run `start` once more when the worker is connected and the project is placed on it: it reports the job
+  where it can prove it. If its line calls an earlier launch unresolved, tell the owner that whole line. The journal
+  stays until the owner has emptied that worker of every terminal. Start no jobs while the owner does that. Never delete
+  it yourself.
 
   **A worker's job** that is dead, stopped or unclear waits for the owner. Report its address and what it shows. Never
   kill, remove, relabel, restart or continue it. Its card is the owner's to free, as

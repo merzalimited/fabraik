@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, cpSync, existsSync, linkSync, lstatSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, posix, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -3375,6 +3375,56 @@ test('ANTI-REGRESSION: the start-overlap commands show uncommitted, mode and hid
     [`100644 100644 100644 ${MANIFEST_FILE}`, ...modes, '? src/c.md'],
   );
   assert.deepEqual(flags, ['h src/a.md', 'S src/b.md']);
+});
+
+// new behaviour: card #784. Oracle: start-overlap.md's own rule that no read on a worker runs a configured filter. A submodule's filter is one,
+// and may arrive after the index read that looks for submodules. The control proves the fixture runs it. Recurring cost: one worktree of the
+// fixture with its own submodule repository, and about ten Git subprocesses.
+test('ANTI-REGRESSION: 784 the start-overlap status read on a worker never enters a submodule', () => {
+  const commands = overlapCommands();
+  const fixture = overlapFixture();
+  const running = fixture.worktree('job/running-submodule', fixture.base);
+  const submodule = join(running, 'sub');
+  mkdirSync(submodule);
+  fixture.git(submodule, 'init', '-q');
+  fixture.write(submodule, '.gitattributes', 'f filter=mark\n');
+  fixture.write(submodule, 'f', 'one\n');
+  fixture.commit(submodule, 'submodule baseline');
+  fixture.git(running, 'add', 'sub');
+  // The filter runs in the submodule's own folder.
+  fixture.git(submodule, 'config', 'filter.mark.clean', 'touch .git/filter-ran; cat');
+  fixture.write(submodule, 'f', 'two\n');
+  const marker = join(submodule, '.git', 'filter-ran');
+  // A time the index does not hold, so that status must read the file through the filter.
+  const touch = () => utimesSync(join(submodule, 'f'), new Date(0), new Date(0));
+  const read = (command) => runOverlapCommand(fixture, command, { 'running-worktree': running }, fixture.repo);
+
+  touch();
+  read(commands.liveStatus);
+  assert.ok(existsSync(marker), "control: the status read without the option must run the submodule's filter");
+
+  const guide = readFileSync(resolve(ROOT, RESUME_REFERENCES, 'start-overlap.md'), 'utf8');
+  const named = namedSpan(guide, 'start-overlap.md');
+  const options = [...guide.matchAll(/`([^`]+)`/g)].map(([, span]) => span).filter((span) => /^--ignore-submodules=\w+$/.test(span));
+  assert.equal(options.length, 1, "start-overlap.md must name, in a code span of its own, exactly one option a worker's status read also takes");
+  const [option] = options;
+  rmSync(marker);
+  touch();
+  const workerStatus = `${commands.liveStatus} ${option}`;
+  read(workerStatus);
+  assert.ok(!existsSync(marker), "the worker's status read ran the submodule's filter");
+
+  const indexRead = commands.runningFlags.replace('ls-files -v', named('ls-files -v --stage'));
+  assert.match(read(indexRead), /^H 160000 [0-9a-f]+ 0\tsub$/m);
+
+  // A staged removal leaves no index entry, so only the status can show it. The submodule's folder and filter stay.
+  fixture.commit(running, 'add the submodule');
+  fixture.git(running, 'rm', '-q', '--cached', 'sub');
+  rmSync(marker, { force: true });
+  touch();
+  assert.doesNotMatch(read(indexRead), /\tsub$/m);
+  assert.match(read(workerStatus), /^1 D\. \S+ 160000 .* sub$/m, "the worker's status read must show the staged removal of a submodule");
+  assert.ok(!existsSync(marker), "the worker's status read of a staged removal ran the submodule's filter");
 });
 
 // `git worktree remove` deletes ignored files without refusing, so each status read that precedes one must list them.

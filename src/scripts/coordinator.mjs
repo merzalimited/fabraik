@@ -133,6 +133,8 @@ const USAGE = 'usage: node scripts/coordinator.mjs open --login <GitHub login> [
 const LOGIN = /^[A-Za-z0-9-]{1,39}$/;
 const CARD = /^[1-9]\d*$/;
 const SPACE = /^[A-Za-z0-9_-]+$/;
+// One start can hold the cap lock through a slow worker's replies, and another project's start waits for it rather than being refused.
+const START_LOCK_WAIT_MS = 90_000;
 // The subcommands a home runs for an enrolled project, which take `--project <name>` straight after the subcommand.
 const PROJECT_COMMANDS = ['start', 'cards', 'unfinished', 'forward', 'forward-watch', 'follow-main', 'sweep', 'reconcile'];
 const CODEX_HOOK_CONFIG = '.codex/hooks.json';
@@ -619,21 +621,21 @@ async function main(args) {
     };
     const shared = { root, coordinatorRoot, repository: project?.repository, herdrApp, hc: herdrCommand('hc'), parent: process.env.HC_TERMINAL_ID, hostname: hostname(), transcript, newSessionId: randomUUID,
       now: Date.now, fleet: () => readLead(leadFilePath(), listedNames), workerReads,
-      capLock: lockMachineCap, git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
-    if (options.command === 'reconcile') {
-      return await reconcileCoordinator({ ...shared, login: options.login, rawGh: githubGh, workerExec: (args) => runCommand('hc', args),
-        project: project && { name: options.project, repositoryId: project.repositoryId },
-        enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
-    }
-    const { card, login, runtimeOverride } = options;
+      capLock: (work) => lockMachineCap(work, process.env, START_LOCK_WAIT_MS), git, homeGit: gitAt(coordinatorRoot), checkCodexHooks, readCodexBinding: observeCodexBinding, readCodexClaimHistory, proveCodexProcess: proveCodexRecord, ...tracker };
     const worker = { herdrApp: (ms) => herdrCommand('herdr-app', ms), exec: (words) => runCommand('hc', words), pause: delay, gh: githubGh,
-      prepare: (report) => {
-        // As for the prepare-worker command, whose Git reads these are. This process has left the Home's folder.
+      prepare: (report, card) => {
+        // As for the prepare-worker command, whose Git reads these are. They name the Home's folder, which this process may have left.
         process.env.GIT_NO_LAZY_FETCH = '1';
         const reviewedGit = defaultRunner(gitExecutable(), 'git.exe', { cwd: coordinatorRoot, env: { ...gitEnvironment(5_000), GIT_NO_REPLACE_OBJECTS: '1' } });
         return prepareWorker({ project: /** @type {string} */ (options.project), card, home: coordinatorRoot, print: report, platform: process.platform, hc: (words) => runCommand('hc', words),
           readFleet: () => readFleet(leadFilePath()), readHome: (workerHome) => readReviewedHome({ git: reviewedGit, home: coordinatorRoot, workerHome }), git: reviewedGit });
       } };
+    if (options.command === 'reconcile') {
+      return await reconcileCoordinator({ ...shared, worker, login: options.login, rawGh: githubGh, workerExec: (args) => runCommand('hc', args),
+        project: project && { name: options.project, repositoryId: project.repositoryId },
+        enrolledProjects: () => project ? [] : coordinatedHomeProjects(coordinatorRoot).map(({ name, root: clone }) => ({ name, root: clone, git: gitAt(clone) })) });
+    }
+    const { card, login, runtimeOverride } = options;
     return await startJob({ ...shared, worker, card, login, runtimeOverride, jobChoice });
   } catch (error) {
     const command = options.command === 'bind-job' ? 'Codex bind read-back' : 'Coordinator command';

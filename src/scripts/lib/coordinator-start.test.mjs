@@ -4,7 +4,6 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, win32 } from 'node:path';
@@ -14,7 +13,6 @@ import { KIND_TYPES } from './board.mjs';
 import { issueItemReply, leanBoardPage, leanNode, membership } from './board-fixtures.mjs';
 import { GITHUB_TEST_CONFIG, copyToolkit } from './board-toolkit-copy.mjs';
 import * as commands from './coordinator.mjs';
-import { gitEnvironment } from './factory-sync.mjs';
 import { listCards } from './coordinator.mjs';
 import { classifyCard } from './closeout-cleanup.mjs';
 import { repairWorkflowSnapshot, verifyWorkflowSnapshot } from './workflow-pin.mjs';
@@ -23,8 +21,8 @@ import { OFF_LINUX, OID, settingsText, gitFor, ROOT, space, RESET_SECONDS, SESSI
   jobFixture, READY_BOARD, jobRunArgs, fabraikRepository, jobRefCard, mergedPulls, worktreeOf, addKept, launchesReplacement, unresumable, resumeFixture, resumeOptions,
   workflowLabels, coordinatorListing, listed, trackerWrites, assertStartReadsOnly, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codexJobRunArgs,
   nativeArgv, codex, pinnedProject, advanceMain, pinnedRoot, codexJobFixture, codexClaimFixture, WINDOWS_ROOT, WINDOWS_NODE, WINDOWS_RUNNING,
-  reconciliationFile, setReconciliationParent, lockFolder, runLabels, runFlag, wakeHash, enrolledBoardPage, enrolledIssue, oweContractDrain, addWorkerJob,
-  ENROLLED_OWNER, enrolledRepository, enrolledHome, homeJobFixture } from './coordinator-fixtures.mjs';
+  automaticRound, MERGE_REPO, runLabels, wakeHash, enrolledBoardPage, enrolledIssue, oweContractDrain, addWorkerJob,
+  enrolledRepository, enrolledHome, homeJobFixture } from './coordinator-fixtures.mjs';
 
 test('ANTI-REGRESSION: the coordinator opens in the project space at the settings model and effort with no tool denied', async () => {
   const root = '/srv/projects/fabraik';
@@ -885,9 +883,8 @@ test('a coordinator start continues a stopped live job in its own terminal only 
   assert.equal(readsSince, 1);
 });
 
-// The repository, commits and merged pull requests of the #514 cases, whose counted jobs are a home's, of its enrolled clone
+// The commits and merged pull requests of the #514 cases, in MERGE_REPO, whose counted jobs are a home's, of its enrolled clone
 // enrolled, and started at 2026-11-19T10:00:00Z.
-const MERGE_REPO = `${ENROLLED_OWNER}/enrolled`;
 const [HEAD_11, HEAD_12, OTHER_HEAD] = ['1'.repeat(40), '2'.repeat(40), '3'.repeat(40)];
 const pullOf = (card, head, extra = {}) => ({ repo: MERGE_REPO, number: 100 + card, card, head, mergedAt: '2026-11-19T11:00:00Z', ...extra });
 const atJob = (root, card, head, branch = `refs/heads/job/${card}`) => ({ path: `${root}/.claude/worktrees/job-${card}`, branch, head });
@@ -2731,50 +2728,6 @@ test('675 unfinished makes no worker read for a project that is not placed', asy
   const placed = await run((job) => placedOptions(job, 'macbook'));
   assert.equal(listings(placed), 1, `a project placed on a worker: ${JSON.stringify(placed)}`);
 });
-
-// A round enters after the target-code sweep. Keep the real checkout, activation, inventory and start decisions.
-function automaticRound(t, job, home = job.startOptions.root) {
-  const { root, now } = job.startOptions;
-  const enrolled = home !== root;
-  const file = reconciliationFile(home, lockFolder(t), { heartbeat: now(), space: enrolled ? 'sphome' : 'spproject1' });
-  file.write();
-  setReconciliationParent(job, file.monitor);
-  /** @type {string[][]} */
-  const updates = [];
-  /** @type {string[][]} */
-  const writes = [];
-  const git = (args) => {
-    if (args[0] === 'fetch' || args[0] === 'remote' || (['show', 'ls-tree'].includes(args[0]) && args.at(-1).endsWith('.agents/factory-settings.json'))) {
-      return job.startOptions.git(args);
-    }
-    if (args.includes('merge')) writes.push(args);
-    return execFileSync('git', args, { cwd: root, env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' }, encoding: 'utf8', stdio: 'pipe' });
-  };
-  const followMain = async ({ localOid, fetchedOid }) => {
-    updates.push([localOid, fetchedOid]);
-    pinGit(root, 'merge', '--ff-only', fetchedOid);
-    return 0;
-  };
-  const hc = async (args) => {
-    const reply = await job.hc(args);
-    if (args[0] === 'run' && reply.code === 0) {
-      // hc get can confirm the launch before the child appears in hc ls or on the board.
-      const { address } = JSON.parse(reply.stdout);
-      job.details[address] = { ...liveRecord({ foregroundPid: 100 }), address, parent: 't9', cwd: home,
-        argv: nativeArgv(args), name: runFlag(args, '--name'), created_ms: now(), keep: true,
-        labels: Object.fromEntries(runLabels(args).map((label) => label.split('='))) };
-    }
-    return reply;
-  };
-  const coordinator = /** @type {typeof commands & { reconcileRound: (options: object) => Promise<number> }} */ (commands);
-  const run = (options = {}) => coordinator.reconcileRound({ ...job.startOptions, coordinatorRoot: home, git, hc,
-    ...(enrolled && { repository: MERGE_REPO, project: { name: 'enrolled', repositoryId: 'R_enrolled' },
-      readBoard: () => ({ owner: ENROLLED_OWNER, ownerType: BOARD_OWNER_TYPE, project: 7, repository: 'enrolled' }) }),
-    env: file.env, monitor: file.monitor, wallNow: now, localOid: pinGit(root, 'rev-parse', 'main'),
-    fetchedOid: pinGit(root, 'rev-parse', 'origin/main'), followMain, ...options });
-  return { file, run, updates, writes, launched: () => job.runs().map((args) => runLabels(args).find((label) => label.startsWith('fabraik.card='))),
-    report: () => job.lines.join('\n') };
-}
 
 const automaticProject = (root) => space('spproject1', 'enrolled', [], null, root);
 const automaticBoard = (...nodes) => [enrolledBoardPage(nodes, BOARD_OWNER_TYPE)];

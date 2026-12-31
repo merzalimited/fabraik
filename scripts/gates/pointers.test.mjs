@@ -69,4 +69,6 @@ test('ANTI-REGRESSION: the guide to trusting a worker states what its RunGrant g
     + 'Any program on the worker that can reach Herdr can send text to that terminal, read it, wait on it and post notes to it. '
     + 'The access belongs to the machine, not the job: it stays after the job ends, and an unknown launch may have given it too. '
     + "It ends when that Coordinator's terminal is gone from Herdr. Place projects only on a machine you trust that far.");
+  assert.equal(paragraphs.find((paragraph) => paragraph.startsWith('With automatic reconciliation on')),
+    'With automatic reconciliation on, placing a project on a worker is enough for that first job to start, without a further question to you.');
 });

@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { main as mergeWatch } from '../merge-watch.mjs';
 import * as boardConfig from './board-config.mjs';
-import { BOARD_OWNER, BOARD_REPOSITORY } from './board-config.mjs';
+import { BOARD_OWNER, BOARD_OWNER_TYPE, BOARD_REPOSITORY } from './board-config.mjs';
 import { boardReadExec, boardRequestKind, issuesPage, leanBoardPage, leanNode, onePageAtATime } from './board-fixtures.mjs';
 import * as coordinator from './coordinator.mjs';
 import { followMain, launchCoordinator, listUnfinished, openCoordinator, startForwarder, startJob } from './coordinator.mjs';
@@ -669,6 +669,8 @@ export async function nodeProcessFixture(t, { root }, scriptArg, ...args) {
 export const WIRE_COORDINATOR_GET = { 'get:t0:--json': JSON.stringify({ ...liveRecord({ foregroundPid: 100 }), address: 't0' }) };
 
 export const ENROLLED_OWNER = 'enrolled-owner';
+// The GitHub repository of the enrolled clone `enrolled`.
+export const MERGE_REPO = `${ENROLLED_OWNER}/enrolled`;
 
 // The card labels a fixture Home's list records for an enrolled project, one per kind. The coordinator reads them from the
 // entry where the clone's fetched main declares no card kinds file.
@@ -2863,6 +2865,50 @@ export function homeJobFixture({ root, home, project, others = [], pages = READY
   // and inside `.git` it never shows as a changed file.
   job.startOptions.stateFolder = join(home, '.git', 'launch-state');
   return job;
+}
+
+// A round enters after the target-code sweep. Keep the real checkout, activation, inventory and start decisions.
+export function automaticRound(t, job, home = job.startOptions.root) {
+  const { root, now } = job.startOptions;
+  const enrolled = home !== root;
+  const file = reconciliationFile(home, lockFolder(t), { heartbeat: now(), space: enrolled ? 'sphome' : 'spproject1' });
+  file.write();
+  setReconciliationParent(job, file.monitor);
+  /** @type {string[][]} */
+  const updates = [];
+  /** @type {string[][]} */
+  const writes = [];
+  const git = (args) => {
+    if (args[0] === 'fetch' || args[0] === 'remote' || (['show', 'ls-tree'].includes(args[0]) && args.at(-1).endsWith('.agents/factory-settings.json'))) {
+      return job.startOptions.git(args);
+    }
+    if (args.includes('merge')) writes.push(args);
+    return execFileSync('git', args, { cwd: root, env: { ...gitEnvironment(), GIT_NO_REPLACE_OBJECTS: '1' }, encoding: 'utf8', stdio: 'pipe' });
+  };
+  const followMain = async ({ localOid, fetchedOid }) => {
+    updates.push([localOid, fetchedOid]);
+    pinGit(root, 'merge', '--ff-only', fetchedOid);
+    return 0;
+  };
+  const hc = async (args) => {
+    const reply = await job.hc(args);
+    if (args[0] === 'run' && reply.code === 0) {
+      // hc get can confirm the launch before the child appears in hc ls or on the board.
+      const { address } = JSON.parse(reply.stdout);
+      job.details[address] = { ...liveRecord({ foregroundPid: 100 }), address, parent: 't9', cwd: home,
+        argv: nativeArgv(args), name: runFlag(args, '--name'), created_ms: now(), keep: true,
+        labels: Object.fromEntries(runLabels(args).map((label) => label.split('='))) };
+    }
+    return reply;
+  };
+  const { reconcileRound } = /** @type {{ reconcileRound: (options: object) => Promise<number> }} */ (coordinator);
+  const run = (options = {}) => reconcileRound({ ...job.startOptions, coordinatorRoot: home, git, hc,
+    ...(enrolled && { repository: MERGE_REPO, project: { name: 'enrolled', repositoryId: 'R_enrolled' },
+      readBoard: () => ({ owner: ENROLLED_OWNER, ownerType: BOARD_OWNER_TYPE, project: 7, repository: 'enrolled' }) }),
+    env: file.env, monitor: file.monitor, wallNow: now, localOid: pinGit(root, 'rev-parse', 'main'),
+    fetchedOid: pinGit(root, 'rev-parse', 'origin/main'), followMain, ...options });
+  return { file, run, updates, writes, launched: () => job.runs().map((args) => runLabels(args).find((label) => label.startsWith('fabraik.card='))),
+    report: () => job.lines.join('\n') };
 }
 
 export const runFlag = (run, flag) => run[run.indexOf(flag) + 1];
