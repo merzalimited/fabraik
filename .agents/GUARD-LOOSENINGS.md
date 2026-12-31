@@ -110,3 +110,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L83](guard-loosenings/git-delivery.md#l83) | `git-delivery` | A placed job publishes with its inherited github.com host | #763 | coordinator-home.test.mjs |
 | [L84](guard-loosenings/chief.md#l84) | `chief` | Chief accepts explicitly marked Claude Code deferrals without a ticket | #762 | job-evidence.test.mjs, herdr-queue-chief.test.mjs, owner-queue.test.mjs, merge-evidence.test.mjs |
 | [L85](guard-loosenings/chief.md#l85) | `chief` | Line feeds in the question text of a Class-B ask | #811 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
+| [L86](guard-loosenings/chief.md#l86) | `chief` | Chief answers by header class, with two extra-pass answers and Backlog filing | #823 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |

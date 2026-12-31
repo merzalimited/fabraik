@@ -43,8 +43,9 @@
 //   node queue.mjs delegate check <terminal> --home <dir>
 //                                                print the open window and the Class-B ask waiting in `<terminal>` for the
 //                                                Coordinator to forward to Chief, once the window's Chief is proved and
-//                                                where, under the write lock, the audit holds the window's opening and its
-//                                                job's decisions stay within the window's cap
+//                                                where, under the write lock, the audit holds the window's opening, its job
+//                                                has an extra-pass answer and a trim left for one the ask would spend, and
+//                                                its job's decisions stay within the window's cap
 //   node queue.mjs delegate digest [<window>] --home <dir>
 //                                                print the morning ledger of the newest Chief delegation window, or `<window>`:
 //                                                each Chief answer it audited, what the runtime's own receipt proves of its
@@ -237,7 +238,7 @@
 // `answer-menu` relays a Chief answer, `"by": "chief"` with the open window's id and Chief's rationale, only to a Class-B
 // checkpoint (`checkpointQuestions`) and only from inside the window's own Chief process. Under the write lock it rechecks
 // the window and Chief, refuses while the audit holds no `opened` line for the window, refuses a second attempt on an ask
-// in the window, a job's second extra pass or second `B simplify` trim and an ask that would take its job past
+// in the window, a job's third extra pass or second `B simplify` trim and an ask that would take its job past
 // CHIEF_DECISION_CAP ordinary decisions in the window, refuses an answer line over 2 KiB or an ask it cannot confirm as
 // still waiting, rechecks the window's end, appends the `answered` line holding every
 // tab's decision, the rationale and the SHA-256 of the exact answer bytes, and only then
@@ -3893,15 +3894,18 @@ const CALLER_NOT_CHIEF = "only the delegation window's Chief terminal answers as
 const CHIEF_PROCESS_GONE = 'the Chief process that opened the window is no longer running in its terminal';
 const CHIEF_TERMINAL_CHANGED = "Chief's terminal is not the one the window was opened with";
 const EXTRA_PASS = 'B extra pass';
-const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+// The extra-pass answers Chief may give one job, its repository, worktree and card, in all windows together. Mirrored in
+// scripts/lib/owner-menu.mjs.
+const CHIEF_EXTRA_PASS_CAP = 2;
+const EXTRA_PASS_SPENT = `the job's ${CHIEF_EXTRA_PASS_CAP} Chief extra-pass answers are spent: park the card or ask the owner`;
 const TRIM = 'B simplify';
 const TRIM_SPENT = "the job's one Chief trim is spent";
 // The ordinary decisions Chief may make for one job, its main checkout and card, in one window; an extra pass is not one.
 // Mirrored in scripts/lib/owner-menu.mjs.
 const CHIEF_DECISION_CAP = 10;
 const PAST_CAP = `it would take its job past ${CHIEF_DECISION_CAP} Chief decisions in this window`;
-// The fixed checkpoints of audit lines written before decision records, each a header and its exact choices; the
-// `B extra pass` and `B simplify` rows are still the templates an extra pass and a trim must match.
+// The checkpoints of audit lines written before decision records, each a header and its exact choices, kept to read
+// those lines.
 const LEGACY_CHECKPOINTS = {
   [EXTRA_PASS]: ['Run one more pass', 'Park the card'],
   [TRIM]: ['Remove as proposed', 'Park the card'],
@@ -3910,7 +3914,7 @@ const LEGACY_CHECKPOINTS = {
 // The checkpoint kinds each tab of an ordinary Class-B checkpoint is headed with, and the options only the owner picks,
 // except on the exact Claude approval questions. Mirror CHIEF_KINDS and OWNER_ONLY_LABELS in scripts/lib/owner-menu.mjs, which takes the
 // answer by the same verdict; queue.mjs is standalone.
-const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope'];
+const CHIEF_KINDS = ['B plan', 'B repair', 'B test list', 'B doc align', 'B scope', 'B backlog'];
 const OWNER_ONLY_LABELS = [DELIVER_LABEL, ...Object.keys(APPROVAL_LABELS), 'I removed the marker'];
 const RATIONALE_MAX = 300;
 const NO_RATIONALE = "Chief's answer gives no rationale";
@@ -4191,8 +4195,8 @@ function requireOpening(lines, window) {
 
 // The questions of `ask` where it is a Class-B checkpoint, or throws why the ask is Class A and stays the owner's: a job's
 // question whose every tab is single-choice with distinct labels and string descriptions where it has them, its text free of
-// credentials and of control characters but line feeds in the question, and either headed with a CHIEF_KINDS kind with 2 to
-// 4 options or, alone, the exact `B extra pass` or `B simplify` template. Only the exact Claude deferral and testing-gaps
+// credentials and of control characters but line feeds in the question, and every tab of 2 to 4 options, each headed with a
+// CHIEF_KINDS kind or the ask one `B extra pass` or `B simplify` tab alone. Only the exact Claude deferral and testing-gaps
 // questions can offer an approval and end on their review line; no line of any other question ends on an approval line. The
 // ask carries no version, and its card and checkout are read and plain. Mirrored by `chiefCheckpoint` in
 // scripts/lib/owner-menu.mjs, so forwarding, the relay and the job's hook give one verdict.
@@ -4219,10 +4223,9 @@ function checkpointQuestions(ask) {
       || texts.some((value) => !isString(value) || redact(value) !== value || CONTROL_CHARACTER.test(value))) {
     throw classA('its text holds a credential or a control character');
   }
-  const fixed = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header)
-    && isDeepStrictEqual(labels(questions[0]), LEGACY_CHECKPOINTS[questions[0].header]);
-  if (!approval && !fixed && !questions.every((q) => CHIEF_KINDS.includes(q.header) && q.options.length >= 2 && q.options.length <= 4)) {
-    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask a fixed template alone');
+  const alone = questions.length === 1 && [EXTRA_PASS, TRIM].includes(questions[0].header);
+  if (!approval && !questions.every((q) => (alone || CHIEF_KINDS.includes(q.header)) && q.options.length >= 2 && q.options.length <= 4)) {
+    throw classA('a tab is no listed checkpoint kind of 2 to 4 choices, nor the ask one B extra pass or B simplify tab alone');
   }
   if (!approval && questions.some((q) => labels(q).some((label) => OWNER_ONLY_LABELS.includes(label)))) throw classA('a tab offers a choice only the owner makes');
   if ((!approval && questions.some((q) => q.question.split('\n').some((line) => ENDS_ON_APPROVAL_LINE.test(line)))) || ask.version !== undefined || ask.versionUnread !== undefined) {
@@ -4295,11 +4298,12 @@ function proveChiefCaller(chief, caller, readTerminal, processOf) {
 // Whether the `answered` line `line` of `lines`, as readAudit reads them, was withdrawn.
 const withdrawnIn = (lines, line) => lines.some((other) => other.event === 'withdrawn' && other.window === line.window && other.askId === line.askId);
 
-// Whether `lines`, as readAudit reads them, hold another ask's extra pass for `ask`'s job, keyed by its repository, worktree
-// and card, that was not withdrawn.
+// Whether `lines`, as readAudit reads them, hold CHIEF_EXTRA_PASS_CAP extra passes for `ask`'s job, keyed by its
+// repository, worktree and card, that were not withdrawn. No ask or window is left out: this ask's own earlier answer
+// counts too.
 function extraPassSpent(lines, ask) {
-  return lines.some((line) => line.event === 'answered' && spendsExtraPass(line.decisions) && line.askId !== ask.id
-    && line.repository === ask.repository && line.worktree === ask.worktree && line.card === ask.card && !withdrawnIn(lines, line));
+  return lines.filter((line) => line.event === 'answered' && spendsExtraPass(line.decisions) && line.repository === ask.repository
+    && line.worktree === ask.worktree && line.card === ask.card && !withdrawnIn(lines, line)).length >= CHIEF_EXTRA_PASS_CAP;
 }
 
 // Whether `lines`, as readAudit reads them, hold a trim for `ask`'s job that was not withdrawn. The job is its repository and
@@ -4345,8 +4349,8 @@ async function settleChiefApproval({ home, folder, ask, record, approval, shown,
 // Relays Chief's answer `record` to the waiting `ask` in `folder`: outside the lock its class, rationale, window and caller
 // are checked, then under the write lock the window and caller again, that the audit holds the window's `opened` line,
 // that the ask has no `answered` line in the window, withdrawn or not, so a failed attempt leaves it the owner's, the
-// extra-pass, trim and decision caps, that its `answered` line is within AUDIT_LINE_MAX, that the ask still waits and then
-// the window's end again; the line is appended and only then `answer.json` linked. A failed link appends `withdrawn`.
+// caps of CHIEF_EXTRA_PASS_CAP extra passes, one trim and CHIEF_DECISION_CAP decisions, that its `answered` line is within
+// AUDIT_LINE_MAX, that the ask still waits and then the window's end again; the line is appended and only then `answer.json` linked. A failed link appends `withdrawn`.
 // The seams `beforeLock`, `beforeAppend` and `beforeLink` run at those steps.
 function relayChief({ home, folder, ask, record, verdict, caller, readTerminal, processOf, now, seams }) {
   const { beforeLock = () => {}, beforeAppend = () => {}, beforeLink = () => {} } = seams;
@@ -4446,10 +4450,11 @@ export function delegateOff({ home }) {
 
 // What the Coordinator forwards to Chief: the open window and the Class-B ask waiting in `terminal`, printed only where the
 // window's Chief terminal is still the live one, its process still the recorded one and below that terminal's own, and,
-// under the write lock, the audit holds the window's `opened` line, a `B simplify` trim is its job's first and the ask's
-// ordinary decisions stay within its job's cap in the window, as the audit reads, the window read again once the lock is
-// held; it throws why not, so a Class-A ask, a closed window, a replaced Chief, a window the audit never opened, a job
-// whose trim is spent or that is at its cap, or a lock held past its wait forwards nothing.
+// under the write lock, the audit holds the window's `opened` line, a `B extra pass` is one of its job's first
+// CHIEF_EXTRA_PASS_CAP, a `B simplify` trim is its job's first and the ask's ordinary decisions stay within its job's cap
+// in the window, as the audit reads, the window read again once the lock is held; it throws why not, so a Class-A ask, a
+// closed window, a replaced Chief, a window the audit never opened, a job whose extra passes or trim are spent or that is
+// at its cap, or a lock held past its wait forwards nothing.
 function delegateCheck({ home, terminal }) {
   const paths = delegationPaths(home);
   if (process.platform !== 'linux') throw new Error(NEEDS_LINUX);
@@ -4463,6 +4468,7 @@ function delegateCheck({ home, terminal }) {
     openWindow(readDelegation(paths.delegation), { window }, Date.now);
     const lines = readAudit(paths.audit);
     requireOpening(lines, window);
+    if (spendsExtraPass(questions) && extraPassSpent(lines, ask)) throw new Error(EXTRA_PASS_SPENT);
     if (spendsTrim(questions) && trimSpent(lines, ask)) throw new Error(TRIM_SPENT);
     requireWithinCap(lines, window, ask, ordinaryDecisions(questions));
   });

@@ -634,12 +634,34 @@ test("ANTI-REGRESSION: the morning ledger's instructions disclose that its conte
 });
 
 // new behaviour
+// Code counts answers only, so a reader must be told which limits rest on written rules and judgement.
+// Mutation: drop or reword the disclosure, move it out of the section, strike it through, or wrap it or its whole section in
+// an HTML comment or a `<details>` block, and this goes red.
+test('823 ANTI-REGRESSION: the Chief delegation reference discloses that code counts answers, not rounds, and does not hold a filing to Backlog', () => {
+  const tree = fromMarkdown(readFileSync('src/.agents/skills/resume/references/chief-delegation.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
+  // Keep these walkers local to the three disclosure tests that ignore withdrawn text.
+  const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
+  const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
+  const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === 'Who can answer');
+  assert.notEqual(start, -1, 'the reference must keep the section "Who can answer"');
+  const next = tree.children.findIndex((node, index) => index > start && node.type === 'heading' && node.depth === 2);
+  const section = tree.children.slice(start + 1, next === -1 ? tree.children.length : next);
+  // Raw HTML can fold or hide the disclosure, from outside its section too.
+  assert.ok(!holdsHtml(tree), 'the reference must stay free of HTML');
+  assert.ok(
+    section.some((node) => node.type === 'paragraph' && inline(node).replace(/\s+/g, ' ')
+      .includes("Code also counts Chief's answers, not the rounds a job runs, and does not hold a filing to Backlog. Written rules, Chief's judgement and later reviews are the only checks on these limits. If they miss one, the job goes ahead.")),
+    'the Chief delegation reference must keep disclosing what code does not check about rounds and filings',
+  );
+});
+
+// new behaviour
 // The owner accepted two cases of an unverified workflow copy, and this entry is where both are disclosed.
 // Mutation: delete or reword any of the sentences, move them out of L82, or wrap the paragraph in an HTML comment or a
 // `<details>` block, and this goes red.
 test('ANTI-REGRESSION: L82 discloses that no workflow copy is verified before a worker question is read or answered', () => {
   const tree = fromMarkdown(readFileSync('.agents/guard-loosenings/settings-approvals.md', 'utf8'), { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
-  // Keep these walkers local to the two disclosure tests that ignore withdrawn text.
+  // Keep these walkers local to the three disclosure tests that ignore withdrawn text.
   const inline = (node) => (node.type === 'delete' ? '' : node.type === 'text' || node.type === 'inlineCode' ? node.value : (node.children ?? []).map(inline).join(''));
   const holdsHtml = (node) => node.type === 'html' || (node.children ?? []).some(holdsHtml);
   const start = tree.children.findIndex((node) => node.type === 'heading' && node.depth === 2 && inline(node) === 'L82');
