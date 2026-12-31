@@ -134,9 +134,9 @@ test("ANTI-REGRESSION: Chief delegation is off until the owner opens a window bo
 // --- Chief delegation: the Chief answer path ---
 //
 // Expectations from card #368's plan, slice 2, its decisions 1 to 7 and its threat boundary, and from card #464's acceptance
-// criteria, its owner decisions and its plan's Eligibility and Record lists: the listed checkpoint kinds and the `B extra pass`
-// template, the Chief answer record and its rationale, the audit lines with their decision record and the frozen messages.
-// `B trade-off` remains only as a legacy audit label. In process, the relay reads Chief's terminal and processes
+// criteria, its owner decisions and its plan's Eligibility and Record lists: the listed checkpoint kinds and the lone
+// `B extra pass` and `B simplify` tabs, the Chief answer record and its rationale, the audit lines with their decision
+// record and the frozen messages. `B trade-off` remains only as a legacy audit label. In process, the relay reads Chief's terminal and processes
 // through its `readTerminal` and `readProcess` seams and the hook runs on a fake clock; the CLI cases read Linux /proc.
 
 const QUEUE_BUSY = 'the queue is busy: another refresh or Clear held its write lock for 2 s';

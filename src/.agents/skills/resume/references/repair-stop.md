@@ -54,9 +54,9 @@ nothing. One with true findings that do not stop the scope, as below, spends a p
 repair with any check it needs completes that pass; where none remains, they are judged under "At a cap". A later
 rebase check is an ordinary pass.
 
-**Splits.** Only a split of the card the owner approves starts a new set of scopes, `2/Plan` onward, with fresh
-budgets and baselines. The job-wide correction ceiling and what is spent of it, the rebase checks used, the Chief pass,
-the Chief trim and the strikes carry over.
+**Splits.** Only a split of the card the owner approves (never one Chief approves) starts a new set of scopes, `2/Plan` onward, with
+fresh budgets and baselines. The job-wide correction ceiling and what is spent of it, the rebase checks used, the Chief
+extra rounds, the Chief trim and the strikes carry over.
 
 ## When a scope stops converging
 
@@ -94,11 +94,12 @@ That scope is struck, once however often it stops, and the strike stays. Repair 
 job asks the owner to choose between parking the card and the smallest design that drops any such
 addition, still meets every acceptance criterion and keeps every required test and constraint, and says what it gives
 up. Where that design needs a round no budget covers, whether or not a seat checks it, the question names that one
-round and any exception to the correction ceiling, and his pick buys it. Once for the job, while a delegation window is
-open, Chief may answer instead, through the [exact `B simplify` template](chief-delegation.md#job-question-headers), only
-where the design does nothing but remove work the card did not ask for, keeps every acceptance criterion, required test,
-guard and product meaning, and needs no round outside its budget and no exception to the ceiling. That trim buys no pass
-and resets no strike. For an owner-only decision here, a coordinated Claude Code or Codex job uses `Owner`.
+round and any exception to the correction ceiling, and his pick buys it. While a delegation window is open, Chief may answer
+instead, under the [Class-B headers](chief-delegation.md#job-question-headers), only where the choice keeps every
+acceptance criterion, required test, guard and product meaning and needs no exception to the ceiling. Use `B simplify`,
+once for the job, where the design only removes work the card did not ask for; `B repair`, or `B plan` in Plan, where it
+needs no round outside its budget; and `B extra pass` where it needs one such round. None resets a strike.
+For an owner-only decision here, a coordinated Claude Code or Codex job uses `Owner`.
 The job builds the pick, which ends the stop.
 A finding the design removes is settled by removal, once any check **Repair** requires has run. The scope keeps its
 name, what it spent and its finding history, and the triggers above apply to any check the pick needs; every later
@@ -113,9 +114,11 @@ completed seat review. For any repair or review that would spend a pass, the job
 parking the card.
 
 **Extra passes.** An extra pass is one named round past one converging scope's cap. The owner's yes to that round buys
-it. So does the job's one Chief answer of `Run one more pass` on the
-[exact `B extra pass` template](chief-delegation.md#job-question-headers) while fewer than two scopes of the job
-are struck. For an extra pass only the owner can grant, a coordinated Claude Code or Codex job uses `Owner`.
+it. So does a Chief answer granting it under [`B extra pass`](chief-delegation.md#job-question-headers) while fewer than two
+scopes of the job are struck. A granting answer buys the one round its question names, whatever its label says. A decision
+to park, or an answer under any other header, buys none. A job gets at most two Chief answers under that header, for this
+kind and the smallest-design kind together, and a decision to park spends one. For an extra pass only the owner can grant,
+a coordinated Claude Code or Codex job uses `Owner`.
 An owner yes renews no budget, and a push approval, a marker
 release or a deferral approval buys no pass. Approving optional machinery adds no acceptance criterion.
 
@@ -146,7 +149,7 @@ the ledger first, and a count it cannot read is spent.
 | Round | `build`, `baseline`, `pass 1`, `correction 1`, `hardening 2`, `rebase 1`, `extra` or `answer`, with any retries used |
 | Spent | The scope's count and, for a correction, the job's, such as `1 of 2, job 3 of 6` |
 | Findings | Each true finding in a few words as `F1`, `F2`, marked `hygiene` or `substantive`. In Build and Final mark substantive findings with `new`, `known R3 F1` or `reopened R3 F1` |
-| Evidence | Each dispatch, by its handoff or attempt name; the change, as two full commits or, before a commit, by the handoff and validation record that hold it; and each receipt, by its label and line in the run log. Unavailable proof reads `unverified` |
+| Evidence | Each dispatch, by its handoff or attempt name; the change, as two full commits or, before a commit, by the handoff and validation record that hold it; and each receipt, by its label and line in the run log. Unavailable proof reads `unverified`. An `extra` row bought by Chief's granting answer cites that answer's `askId`, which no other row cites |
 | Result | `pending`, `clean`, `converging`, `struck` with its reason, `spent, check unrun`, or the choice an answer made |
 
 In Plan record each finding's severity, `floor`, effective `recheck`, Pass 1+ `origin` where applicable and
@@ -165,7 +168,7 @@ the choice made, not its text. The session leaves out any value, a label include
 the machine, and the proof it held reads `unverified`.
 
 The ledger does not travel with the branch. A local session that takes up a cloud draft opens a new one that counts as
-spent Plan, Build with its correction ceiling, both rebase checks, the Chief pass and the Chief trim, marked
+spent Plan, Build with its correction ceiling, both rebase checks, the Chief extra rounds and the Chief trim, marked
 `unverified`. A draft with a `Reviewed commit:` line counts Final as spent too: its Review findings block is evidence only
 of what it records, and the next check the owner buys sets Final's baseline. A draft without one still owes its review of the
 final tree, so Final starts fresh. Any further round in a spent scope needs the owner's yes.

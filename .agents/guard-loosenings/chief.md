@@ -165,3 +165,45 @@ Guard test:
 - `ANTI-REGRESSION: Chief answers an ordinary checkpoint whose question holds line feeds, and any other control character, a line feed outside the question, a credential, or a line that ends on an approval line keeps it the owner's at forwarding, relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
 - `a Chief relay through waiting-menu and answer-menu reaches the job's waiting hook as Chief's answer` in `scripts/lib/herdr-queue-chief.test.mjs`
 - `ANTI-REGRESSION: a Codex job's held question takes a Chief answer only while its window is open and marks it as Chief's` in `scripts/lib/owner-menu.test.mjs`
+
+## L86
+
+PR / Card: #823
+
+On card #823 the owner approved that Chief's eligibility in an open window follows a question's header and shape, not its
+option wording. Beside the kinds L64 lists, Chief may answer tabs headed `B backlog`. A question of one single-choice tab
+headed `B extra pass` or `B simplify` qualifies with 2 to 4 distinct options in any wording. This supersedes L64's exact
+`B extra pass` template, L78's exact choices and order, and L78's refusal of altered forms as far as labels go. A
+`B extra pass` or `B simplify` tab beside any other tab stays refused.
+
+A job gets at most two `B extra pass` answers in all windows together, in place of the one-extra-pass limit L64 and L78
+keep. For this cap a job is its repository, worktree and card, as before, so the same checkout reached through another path
+spelling, such as a symlink, counts as another job. Every answer spends one whichever option Chief picks, a decision to
+park included, as do an uncertain delivery, an answer the hook set aside, a legacy line and an earlier answer to the same
+ask; a withdrawn one does not. Forwarding, relay and hook refuse a third, which stays with the owner. By written rule only
+an answer that grants the round buys it, one named round whatever its label says; a decision to park, or an answer under
+any other header, buys none, and the pass ledger cites the granting answer's ask ID. These answers stay outside L64's ten
+decisions. `B backlog` answers count toward them, and L78's one trim stays.
+
+`B backlog` covers filing split or follow-up cards with Status `Backlog`, by written rule, and starts no new Repair stop
+scopes.
+
+Still refused to Chief by code: an `Owner` or unlisted header, a mixed or multi-select menu, every owner-only choice, an
+approval line or version except as L80, L81 and L84 permit, a credential, and every control character L85 does not admit.
+
+On card #823 the owner accepted these limits. Code reads the label a job puts on a question, not what the question means,
+so it does not notice a guard, settings, deploy, release, money or `Ready` question asked under a Class-B label. It counts
+Chief's answers, not the rounds a job runs, so it does not notice a round run without asking. It does not hold a filing to
+`Backlog`. This fails open: written rules, Chief's judgement and later reviews are the only checks on these, and if they
+miss one, the job goes ahead. L64's shell limits apply.
+
+Guard test:
+
+- `823 ANTI-REGRESSION: Chief answers repair-stop, plan-review and Backlog filing questions with natural option labels at relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for its count, a second tab, an owner-only choice, an approval line, a credential or a control character at relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `823 ANTI-REGRESSION: Chief gives a job at most two extra-round answers in all windows, and a third is refused at forwarding, relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `ANTI-REGRESSION: a Chief answer is audited before it is published and a job gets at most two extra-round answers` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `ANTI-REGRESSION: a declared kind never makes a question Chief's: a permission or plan ask, a Coordinator ask, an owner approval, the marker answer, a delivery option on a Claude or Codex held menu, a mixed menu, a free-text answer, an unread checkout, a credential or control character and a purchase choice offering an owner-only option stay waiting for the owner at forwarding, relay and hook` in `scripts/lib/herdr-queue-chief.test.mjs`
+- `735 ANTI-REGRESSION: Claude refuses invalid coordinated job headers before Inbox publication` in `scripts/lib/owner-menu.test.mjs`
+- `735 ANTI-REGRESSION: Codex refuses invalid coordinated job headers before Inbox publication` in `scripts/lib/owner-menu.test.mjs`
+- `ANTI-REGRESSION: a job's hook takes a Chief answer only with an open window, its matching audit line and an unspent extra pass` in `scripts/lib/owner-menu.test.mjs`
