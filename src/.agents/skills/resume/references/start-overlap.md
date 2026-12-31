@@ -87,8 +87,9 @@ started this round, with no entry for that path or branch in a fresh read, has n
 
 No read there may run a filter or file monitor configured on the worker. Give every Git read there
 `-c core.fsmonitor=false` right after `git`. A submodule can have filters of its own, which the query below does not
-list and `git status` would run. So before step 2, make step 3's read with `--stage` added (`ls-files -v --stage`);
-an entry with mode `160000` leaves scope uncertain, and step 2 is not run. Also before step 2, read
+list. So step 2 there also takes `--ignore-submodules=all`, and its status never enters a submodule. Step 3's read
+there is `ls-files -v --stage`, made after step 2. Step 3's rule applies to its output, and an entry with mode `160000`
+leaves scope uncertain. Before step 2, read
 `git -c core.fsmonitor=false -C <running-worktree> config --name-only --get-regexp '^filter\..*\.(clean|process)$'`
 there. The quotes are for your own shell, and the worker gets the pattern as one word. For this read alone, `code` 1 with
 empty `stdout` means there are none. In step 2, add `-c <name>=` beside `-c core.fsmonitor=false` for each printed name,

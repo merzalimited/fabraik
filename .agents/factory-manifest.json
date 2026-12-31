@@ -407,7 +407,7 @@
     },
     {
       "path": ".agents/skills/resume/references/start-overlap.md",
-      "sha256": "b0a6fcfe0365d4ca3d34bb173134145bdbd737f3430b7a0603070989921b9e66"
+      "sha256": "2e2e39515ee27b15db55b18c35fdd462e85215809037f57a6adc70084eda5f5f"
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
@@ -1095,7 +1095,7 @@
     },
     {
       "path": ".claude/skills/resume/references/start-overlap.md",
-      "sha256": "b0a6fcfe0365d4ca3d34bb173134145bdbd737f3430b7a0603070989921b9e66"
+      "sha256": "2e2e39515ee27b15db55b18c35fdd462e85215809037f57a6adc70084eda5f5f"
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",
@@ -1705,7 +1705,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "624c752085d971f662b6803c02f9fe28e4a371977f507ba2f5cd9d4f10cab87f"
+      "sha256": "4c077588427fd85eed3d0f89e54d272744ba293cc0fcb75e148206e3dd144766"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",

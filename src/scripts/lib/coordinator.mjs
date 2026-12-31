@@ -5360,10 +5360,10 @@ async function confirmLaunch(journal, { workerReads: { hc, clock }, pause, refus
 // have changed since, that the combined job list holds no record of the card and that the worker's own list names no job but those
 // just read, then opens the job's tab, writes the launch journal and runs `hc run --on` once. The cap counts the worker's running jobs
 // and each standing launch journal of any project that names this worker or cannot be believed, since its job may be running. An
-// `automatic` start also refuses beside a live job that is or may be the project's and, last before the journal, rechecks its
-// round, the placement and that the worker is not full under the cap then in force. Only a proven live job, or a refusal by Herdr
-// that left no record in either list, clears the journal; the command's own reply never proves a start. A journal that cannot be
-// deleted is named in a line after the outcome. Every Herdr call is limited.
+// `automatic` start also refuses beside a live job that is or may be the project's and, before the journal, rechecks its round and
+// the placement and then, last, counts the places again and holds them against the cap then in force. Only a proven live job, or a
+// refusal by Herdr that left no record in either list, clears the journal; the command's own reply never proves a start. A journal
+// that cannot be deleted is named in a line after the outcome. Every Herdr call is limited.
 async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder, journalPath, lockedLead, automatic, settings, root, coordinatorRoot, repository, card, login, runtimeOverride, jobChoice,
   parent, newSessionId, now, workerReads, worker, flushFolder, capLock, git, homeGit, print, deliveryState, platform, proveCodexProcess, readBoard, cardKinds }) {
   const refuse = (cause) => {
@@ -5436,26 +5436,38 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
   if (!sameGitHubName(workerLogin, login)) return notReady('it is signed in to another GitHub account than --login names');
 
   return await capLock(async () => {
-    const lead = lockedLead();
+    lockedLead();
     if (journalStands({ path: journalPath, card, print })) return 1;
     if (selectWorkflowVersion({ cwd: coordinatorRoot }) !== commit) return refuse('the home moved to another version while the start waited; start the card again.');
-    const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
-    if (unknown !== undefined) return refuse(`worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
-    const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
-    for (const { path, card: launched } of standingLaunches(stateFolder)) {
-      const journal = readLaunchJournal(path);
-      if (!journal) continue;
-      // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
-      // nothing, and the lead file enrols that worker with the journal's own Home.
-      const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
-        && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
-        && lead.homes.get(journal.worker) === journal.workerHome;
-      if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
-    }
-    // The refusal of a worker whose places fill cap `limit`, else undefined.
-    const full = (limit) => (limit === 'off' || taken.length < limit ? undefined
-      : refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`));
-    if (full(lead.workers.get(machine))) return 1;
+    // Counts the worker's places, then reads the lead file, so the cap and Homes are never older than the count. It returns the jobs
+    // it read, or undefined after refusing an unknown or full worker.
+    const jobsWithRoom = async () => {
+      const { jobs, unknown } = /** @type {WorkerState} */ ((await workerJobs([machine], workerReads)).get(machine));
+      if (unknown !== undefined) {
+        refuse(`worker ${machine} is unknown: ${unknown}; starts for projects placed on it wait.`);
+        return undefined;
+      }
+      const lead = lockedLead();
+      const taken = jobs.filter((job) => job.takesPlace).map(({ name }) => name);
+      for (const { path, card: launched } of standingLaunches(stateFolder)) {
+        const journal = readLaunchJournal(path);
+        if (!journal) continue;
+        // Its worker counts only where its labels give its own file name, compared as they are, since a label of another type proves
+        // nothing, and the lead file enrols that worker with the journal's own Home.
+        const believed = !journal.unreadable && journal.labels['fabraik.card'] === launched && nonempty(journal.labels['fabraik.repository'])
+          && launchJournalPath(stateFolder, journal.labels['fabraik.repository'], launched) === path
+          && lead.homes.get(journal.worker) === journal.workerHome;
+        if (!believed || journal.worker === machine) taken.push(`${launched} (launch unresolved)`);
+      }
+      const limit = lead.workers.get(machine);
+      if (limit !== 'off' && taken.length >= limit) {
+        refuse(`${taken.length} of ${limit} running places on worker ${machine} are taken (cards ${cutList(taken.join(', '), 100)}).`);
+        return undefined;
+      }
+      return jobs;
+    };
+    const jobs = await jobsWithRoom();
+    if (!jobs) return 1;
     const { records } = await cardRecords(workerReads.hc(WORKER_READ_MS), { repositoryId, card, worker: machine });
     const incomplete = 'the job list for the card is incomplete; start the card again.';
     if (!records) return refuse(incomplete);
@@ -5520,8 +5532,8 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     const journal = { version: 1, project: entry.name, worker: machine, workerHome, name, labels, argv, startedAt: runStart };
     if (automatic) {
       await automatic.recheck({ hc, herdrApp });
-      // Last, because the recheck compares the worker but not its Home path or its cap.
-      if (full(lockedLead().workers.get(machine))) return 1;
+      // Last, because a place or the cap may change during the recheck, which counts no place.
+      if (!await jobsWithRoom()) return 1;
     }
     try {
       writeLaunchJournal(journalPath, journal, flushFolder);
