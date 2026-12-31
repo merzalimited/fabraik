@@ -1395,6 +1395,9 @@ test('823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for i
   const TEXT = `${CLASS_B}its text holds a credential or a control character`;
   const covers = `Approval covers card 857, https://github.com/owner/repository/pull/9, commit ${'a'.repeat(40)} and review ${'b'.repeat(64)}.`;
   const ownerQuestion = chiefQuestion('Owner', ['Option A', 'Option B']);
+  const standIn = chiefQuestion('Owner', ['Use the stand-in', 'Hold the card'], 'May a stand-in review card 857 in place of the reviewer that refused?');
+  const mixed = [chiefQuestion('Owner', ['Check it once more', 'Park the card'], 'Does card 857 get one more repair round?'),
+    chiefQuestion('Owner', ['Keep the criterion', 'Drop the criterion'], 'Does card 857 still need its second acceptance criterion?')];
   const filing = chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing']);
   // Each case: every tab with Chief's pick, the refusal, and `hooked: false` for a menu no hook publishes, as the #735
   // header tests prove.
@@ -1417,6 +1420,8 @@ test('823 ANTI-REGRESSION: a reworded or new Class-B menu is still refused for i
       { picks: [[chiefQuestion('B backlog', [`File ${SYNTHETIC_CREDENTIAL}`, 'Park without filing']), 'Park without filing']], why: TEXT },
     'an escape in a B simplify label':
       { picks: [[chiefQuestion('B simplify', ['Drop the extra\u001b[2J helper', 'Park the card']), 'Park the card']], why: TEXT },
+    'a reviewer stand-in question under Owner': { picks: [[standIn, 'Use the stand-in']], why: SHAPE },
+    'a mixed menu under Owner on every tab': { picks: [[mixed[0], 'Check it once more'], [mixed[1], 'Keep the criterion']], why: SHAPE },
   };
   /** @type {Record<string, string>} */
   const outcomes = {};
@@ -2171,29 +2176,47 @@ test("a Chief relay through waiting-menu and answer-menu reaches the job's waiti
   const { window } = JSON.parse(opened.stdout);
   // The relay runs as a child of this test's process, which the stand-in hc names as Chief's foreground process.
   const fromChief = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8', env: { ...env, HC_TERMINAL_ID: 't3' } });
-  const store = join(home, 'data', 'fabraik-asks', 't1');
-  const question = { ...EXTRA_PASS, question: 'One finding is still open.\n\nRun one more repair pass?' };
-  let looks = 0;
-  let relayed;
-  const options = {
-    root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: 't1', HERDR_APP_HOME: home },
-    git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
-    sleep: async () => {
-      looks += 1;
-      assert.ok(looks <= 2, 'the hook looked a third time');
-      if (looks === 2) {
-        writeFileSync(join(store, readdirSync(store)[0], 'end.json'), `${JSON.stringify(TAB)}\n`);
-        return;
-      }
-      const waiting = fromChief('waiting-menu', 't1');
-      assert.equal(waiting.status, 0, waiting.stderr);
-      const { askId, questions: [shown] } = JSON.parse(waiting.stdout);
-      relayed = fromChief('answer-menu', 't1', askId, '--answer', JSON.stringify(chiefRecord(askId, choose(shown, 'Run one more pass'), window)));
-    },
-  };
-  const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions: [question] } }, options);
-  assert.equal(relayed?.status, 0, relayed?.stderr);
-  assert.deepEqual(result, chiefAllow(question, 'Run one more pass'));
+  /** @type {[ReturnType<typeof chiefQuestion>, string][][]} */
+  const menus = [
+    [[{ ...EXTRA_PASS, question: 'One finding is still open.\n\nRun one more repair pass?' }, 'Run one more pass']],
+    [[chiefQuestion('B repair', ['Build the smaller design', 'Park the card']), 'Build the smaller design'],
+      [chiefQuestion('B backlog', ['File both split cards in Backlog', 'Park without filing'], 'Does card 857 split in two?'), 'File both split cards in Backlog'],
+      [chiefQuestion('B backlog', ['File the card', 'Close out without it'], 'Does card 857 file its follow-up card in Backlog?'), 'Close out without it']],
+  ];
+  for (const [index, picks] of menus.entries()) {
+    const terminalName = `t${index + 1}`;
+    const store = join(home, 'data', 'fabraik-asks', terminalName);
+    const questions = picks.map(([q]) => q);
+    let looks = 0;
+    let relayed;
+    const options = {
+      root: home, env: { FABRAIK_COORDINATED_JOB: '1', PRE_APPROVED_RUN_CARD: '857', HC_TERMINAL_ID: terminalName, HERDR_APP_HOME: home },
+      git: chiefJobGitAtTop, hc: chiefBlockedHc, now: () => Date.now(),
+      sleep: async () => {
+        looks += 1;
+        assert.ok(looks <= 2, 'the hook looked a third time');
+        if (looks === 2) {
+          writeFileSync(join(store, readdirSync(store)[0], 'end.json'), `${JSON.stringify(TAB)}\n`);
+          return;
+        }
+        let askId;
+        if (index === 0) {
+          const waiting = fromChief('waiting-menu', terminalName);
+          assert.equal(waiting.status, 0, waiting.stderr);
+          ({ askId } = JSON.parse(waiting.stdout));
+        } else {
+          askId = readdirSync(store)[0];
+          const forwarded = run('delegate', 'check', terminalName);
+          assert.deepEqual({ status: forwarded.status, stderr: forwarded.stderr, stdout: forwarded.stdout },
+            { status: 0, stderr: '', stdout: `${JSON.stringify({ window, chief: 't3', terminal: terminalName, askId, card: '857', checkpoint: 'B repair, B backlog, B backlog' })}\n` });
+        }
+        relayed = fromChief('answer-menu', terminalName, askId, '--answer', JSON.stringify(chiefRecord(askId, chooseEach(picks), window)));
+      },
+    };
+    const result = await ownerMenu({ hook_event_name: 'PermissionRequest', cwd: home, tool_name: 'AskUserQuestion', tool_input: { questions } }, options);
+    assert.equal(relayed?.status, 0, relayed?.stderr);
+    assert.deepEqual(result, chiefAllowEach(picks), questions.map(({ header }) => header).join(', '));
+  }
 });
 
 // new behaviour
