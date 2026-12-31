@@ -40,9 +40,9 @@
 // A Chief answer, `"by": "chief"` with its delegation window's id and rationale, is taken only for a Class-B checkpoint
 // (chiefCheckpoint) and only under the queue's write lock, while the window is open and the audit, every line of it keeping
 // the queue's audit schema, holds the window's `opened` line and the answer's one `answered` line, equal whole to the line
-// this hook computes from the ask and answer with the SHA-256 of its exact bytes, within 2 KiB, the job has not spent its
-// one extra pass or, for a `B simplify`, its one trim, and its ordinary decisions in the window stay within
-// CHIEF_DECISION_CAP. Any other Chief answer is set aside.
+// this hook computes from the ask and answer with the SHA-256 of its exact bytes, within 2 KiB, the job has not already had,
+// for a `B extra pass`, its CHIEF_EXTRA_PASS_CAP extra-pass answers or, for a `B simplify`, its one trim, and its ordinary
+// decisions in the window stay within CHIEF_DECISION_CAP. Any other Chief answer is set aside.
 //
 // A job another computer launched here, which its launch marks with a workflow commit in FABRAIK_ADMITTED_HOME_COMMIT, rings
 // the Herdr document `fabraik.inbox` after an ask is written, an answer is set aside or an end is written, so that computer's
@@ -115,7 +115,9 @@ const HELD_PREFIXES = {
 };
 const CHIEF_PREFIX = 'Chief, under Class-B delegation: ';
 const EXTRA_PASS = 'B extra pass';
-const EXTRA_PASS_SPENT = "the job's one extra pass is spent";
+// CHIEF_EXTRA_PASS_CAP in .agents/herdr/fabraik-queue/queue.mjs.
+const CHIEF_EXTRA_PASS_CAP = 2;
+const EXTRA_PASS_SPENT = `the job's ${CHIEF_EXTRA_PASS_CAP} Chief extra-pass answers are spent: park the card or ask the owner`;
 const TRIM = 'B simplify';
 const TRIM_SPENT = "the job's one Chief trim is spent";
 // The checkpoints of audit lines written before decision records, each a header and its exact choices, kept to read
@@ -1088,10 +1090,11 @@ function checkedChiefAnswer({ queue, ask, bytes, record, now }) {
   }
   // The stored line is matched whole, at the time it records.
   if (!isDeepStrictEqual(line, { ...own, at: line.at })) throw new Error("Chief's answer does not match its audit line");
-  // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs.
-  if (spendsExtraPass(own.decisions) && lines.some((other) => other.event === 'answered' && spendsExtraPass(other.decisions)
-      && other.askId !== ask.id && other.repository === ask.repository && other.worktree === ask.worktree && other.card === ask.card
-      && !withdrawn(other))) throw new Error(EXTRA_PASS_SPENT);
+  // The extra-pass cap, mirroring `extraPassSpent` in .agents/herdr/fabraik-queue/queue.mjs: only the line this take
+  // matched is left out, so an earlier answer to this same ask counts.
+  if (spendsExtraPass(own.decisions) && lines.filter((other) => other !== line && other.event === 'answered' && spendsExtraPass(other.decisions)
+      && other.repository === ask.repository && other.worktree === ask.worktree && other.card === ask.card
+      && !withdrawn(other)).length >= CHIEF_EXTRA_PASS_CAP) throw new Error(EXTRA_PASS_SPENT);
   // The trim cap, mirroring `trimSpent` in .agents/herdr/fabraik-queue/queue.mjs: only the line this take matched is left
   // out, so an earlier answer to this same ask counts.
   if (spendsTrim(own.decisions) && lines.some((other) => other !== line && other.event === 'answered' && spendsTrim(other.decisions)
