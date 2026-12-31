@@ -310,7 +310,8 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
 - A plan names its scope: the files each slice changes and the claim each slice proves, never a line estimate.
   Size is the owner's judgment before work-pick, through the `to-tickets` size signals; after work-pick no seat
   splits, stops or replans work for its estimated or actual size. An architect's finding that the card holds more
-  than one independently demonstrable outcome goes to the owner as a split proposal before any build, and the
+  than one independently demonstrable outcome goes to the owner, or as its
+  [header](references/chief-delegation.md#job-question-headers) routes it, as a split proposal before any build, and the
   session never narrows such a plan inline or merges slices to fit. A card that came out of a split is never split
   again on a session's own judgment; only the owner starts another split.
 - Before implementation, fix each claim's observer, independent expectations and construction mode under

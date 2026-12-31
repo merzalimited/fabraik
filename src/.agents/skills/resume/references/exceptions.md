@@ -79,8 +79,8 @@ any inline judgment.
   to the open points, with any usable partial result in `Discovery:`. If it caps again, report the missing
   deliverable and hold so the build cannot proceed without the architect's visual judgment. For other cards,
   either dispatch one fresh `architect` narrowed to the open points, with any partial plan in `Discovery:`, or
-  finish the plan inline. If the fresh dispatch caps too, finish the plan inline. A split proposal goes to the
-  owner as "4. Plan" says. A cap alone is no reason to dispatch `oracle`.
+  finish the plan inline. If the fresh dispatch caps too, finish the plan inline. A split proposal goes where "4.
+  Plan" says. A cap alone is no reason to dispatch `oracle`.
 - **Capped oracle or security reviewer.** Either dispatch one fresh seat of the same name narrowed to the
   open points, with any partial result supplied, or finish the result inline. If the fresh dispatch caps
   too, finish the result inline. Declare an inline security review in the pull request body's Review section.

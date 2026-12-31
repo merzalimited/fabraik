@@ -16,7 +16,9 @@ either from chat alone.
    [the pull request template's specification](../../../.github/pull_request_template.md), in the base or add-on
    form the `main` the job delivered onto set, as
    [`resume`'s review reference](../resume/references/review-and-push.md) says under the external review add-on:
-   a missing or unmet line is a workflow failure named in the report, never filled in from memory.
+   a missing or unmet line is a workflow failure named in the report, never filled in from memory. On either route,
+   once the merge is confirmed, a Herdr job with a follow-up card to propose asks before step 2, as
+   [Owner questions](../resume/references/herdr-job.md#owner-questions) says.
 2. **Issues.** `Closes #` in the body closed them at merge; confirm with `gh issue view <n> --json state`. An
    issue the pull request resolved but did not name is reported to the owner, never closed unasked: only the
    issues the approved body names are within this run's authorisation.

@@ -31,11 +31,11 @@ finding is not one.
        refuses nothing, and the owner's per-job question applies to any refusal.
    - **The owner's per-job question** applies otherwise: a Home job, every other or ambiguous refusal, any hook change,
      the `sign-off` tier, and a setting that is off or absent. Unless the owner already approved this stand-in in the
-     job's chat, ask through the job's native question, as an ordinary question and never a Class-B checkpoint. Name the
-     card, the refusal and its evidence, the stand-in, whether a supplemental pass runs, and that after a yes the work
-     continues on its normal merge route. Only the owner's own yes approves it. That yes covers every later pass of
-     this job with the same cause and stand-in; another cause or stand-in asks again. It approves no merge, deferral or
-     other hold.
+     job's chat, ask through the job's native question, as an ordinary question, headed `Owner` in a coordinated job,
+     and never a Class-B checkpoint. Name the card, the refusal and its evidence, the stand-in, whether a supplemental
+     pass runs, and that after a yes the work continues on its normal merge route. Only the owner's own yes approves
+     it. That yes covers every later pass of this job with the same cause and stand-in; another cause or stand-in asks
+     again. It approves no merge, deferral or other hold.
 
    `plan-reviewer`, `security-reviewer` and the outage fallbacks keep their own routes; an evidenced quota, login or
    service outage never asks.
