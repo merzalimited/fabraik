@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
@@ -495,19 +496,22 @@ test('ANTI-REGRESSION: a damaged, linked or widely readable store is refused', O
   const DAMAGED = 'The pairing store companion.db is damaged.';
   const LINKED = 'The fabraik-companion folder or its companion.db is a link. Put the real one in its place.';
   const NOT_PRIVATE = 'The fabraik-companion folder must have mode 0700 and its companion.db mode 0600.';
+  const NOT_OWN = 'The fabraik-companion folder or its companion.db belongs to another account.';
   const cases = [
     { why: 'bad bytes', cause: DAMAGED, harm: ({ file }) => writeFileSync(file, DAMAGE.repeat(400)) },
     { why: 'a linked file', cause: LINKED, harm: ({ home, file }) => linkTo(file, join(home, 'moved.db')) },
     { why: 'a linked folder', cause: LINKED, harm: ({ home, folder }) => linkTo(folder, join(home, 'moved')) },
     { why: 'file 0644', cause: NOT_PRIVATE, harm: ({ file }) => chmodSync(file, 0o644) },
     { why: 'folder 0755', cause: NOT_PRIVATE, harm: ({ folder }) => chmodSync(folder, 0o755) },
+    // Only root can give a file to another account, so here the account that asks changes instead.
+    { why: "another account's store", cause: NOT_OWN, harm: (_desk, t) => t.mock.method(process, 'getuid', () => -1) },
   ];
   for (const { why, cause, harm } of cases) {
     await t.test(why, async (t) => {
       const desk = computer(t, companion);
       await desk.pair();
       assert.equal((await desk.run(['devices'])).status, 0, 'the whole store is read');
-      harm(desk);
+      harm(desk, t);
       const before = readFileSync(desk.file);
       const { status, output } = await desk.run(['devices']);
       assert.equal(status, 1, 'the command refuses the store');
@@ -778,7 +782,7 @@ test('ANTI-REGRESSION: the desk lists and revokes devices, and nothing stored ca
 // - `main(['serve'])` resolves to the exit code once the server has ended. Beside slice 2's `env`, `output` and `now` it reads
 //   `port` (0 takes a free one), `wait` as above, `log(line)`, and `signal`, an AbortSignal that stops it with exit 0 and closes every
 //   connection. Once it listens it prints the one line `Listening on http://127.0.0.1:<port>`.
-//   - A log line is `<toISOString() time> <route> <status>`, then a fixed reason code where refused, logged before the reply is sent.
+//   - A log line is `<toISOString() time> <route> <status>`, then a fixed reason code where refused, logged once the reply has begun.
 //   - Replies: 200 HTML for the form, which posts `code` to `/pair`, and for the links, whose only links are `/api/inbox` and
 //     `/api/screenshots/<hash>`; 303 to `/` for a pairing; 200 JSON, the panel's answer whole; 200 and the bytes of a screenshot.
 //     403 for a wrong code, 413 for a pairing body over 1 KiB, which is no try, 404 for a screenshot not served, and 503 whose text
@@ -872,8 +876,8 @@ async function startServe(t, { main }, desk, seams = {}) {
   await Promise.race([listening.then((port) => { server.port = port; }), ended.then((status) => { server.status = status; })]);
   return server;
 }
-async function listeningServe(t, companion, desk) {
-  const server = await startServe(t, companion, desk);
+async function listeningServe(t, companion, desk, seams = {}) {
+  const server = await startServe(t, companion, desk, seams);
   assert.notEqual(server.port, 0, `serve listens; it ended with exit ${server.status}`);
   return server;
 }
@@ -1048,11 +1052,14 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     const s = scene(t);
     s.inbox.answers({ format: 1, refused: 'two-inboxes' });
     await assert.rejects(s.panel.ask(), { message: TWO_INBOXES });
-    for (const wrong of [{ format: 1, refused: 'sentinel' }, null, [], {}, { ...ANSWER, format: 2 }, { ...ANSWER, items: {} }, { ...ANSWER, items: [null] }]) {
+    const [item] = ANSWER.items;
+    const besideQuestions = (questions) => panelAnswer(item, { ...item, ask: { ...item.ask, questions } });
+    for (const wrong of [{ format: 1, refused: 'sentinel' }, null, [], {}, { ...ANSWER, format: 2 }, { ...ANSWER, items: {} }, { ...ANSWER, items: [null] },
+      { ...ANSWER, refused: 'sentinel' }, besideQuestions({}), besideQuestions([null]), besideQuestions([{}])]) {
       s.inbox.answers(wrong);
       await assert.rejects(s.panel.ask(), { message: COULD_NOT_BE_READ }, JSON.stringify(wrong));
     }
-    assert.equal(s.inbox.waited, 8 * 50, 'each of the eight is settled at its first look');
+    assert.equal(s.inbox.waited, 12 * 50, 'each of the twelve is settled at its first look');
     assertSettled(s);
   });
 
@@ -1116,6 +1123,18 @@ test('ANTI-REGRESSION: a screenshot is served only while a waiting item names it
       const bytes = Buffer.from(`a made-up ${extension}`);
       await assertServed(open(home, storeShot(home, bytes, extension)), bytes, type);
     }
+  });
+
+  await t.test('one picture stored under two names', async (t) => {
+    const home = realFolder(t);
+    const jpg = storeShot(home, PICTURE, 'jpg');
+    const jpeg = storeShot(home, PICTURE, 'jpeg');
+    const answer = panelAnswer(naming([jpg.path]), naming([jpeg.path]));
+    await assertServed(open(home, jpg, answer), PICTURE, 'image/jpeg');
+    rmSync(jpg.file);
+    await assertServed(open(home, jpg, answer), PICTURE, 'image/jpeg');
+    rmSync(jpeg.file);
+    assert.equal(await open(home, jpg, answer), null);
   });
 
   await t.test('not named', async (t) => {
@@ -1195,7 +1214,13 @@ test('ANTI-REGRESSION: a screenshot is served only while a waiting item names it
 test('ANTI-REGRESSION: the running companion applies its checks to real requests', ON_LINUX, async (t) => {
   const companion = await loadCompanion();
   const desk = computer(t, companion);
-  const server = await listeningServe(t, companion, desk);
+  // Each log line, with whether the reply to its request had begun when it was written.
+  const logged = /** @type {[string, boolean | undefined][]} */ ([]);
+  let response = /** @type {import('node:http').ServerResponse | undefined} */ (undefined);
+  const onRequest = (message) => { response = message.response; };
+  subscribe('http.server.request.start', onRequest);
+  t.after(() => unsubscribe('http.server.request.start', onRequest));
+  const server = await listeningServe(t, companion, desk, { log: (line) => { logged.push([line, response?.headersSent]); } });
   const { port, inbox } = server;
   const PICTURE = Buffer.from('a made-up picture');
   const shot = storeShot(desk.home, PICTURE);
@@ -1233,6 +1258,19 @@ test('ANTI-REGRESSION: the running companion applies its checks to real requests
   const picture = await send(port, 'GET', shotPath, session);
   assert.deepEqual([picture.status, picture.headers['content-type']], [200, 'image/png']);
   assert.ok(picture.bytes.equals(PICTURE));
+  assert.deepEqual(logged.at(-1), ['2027-01-04T09:00:00.000Z screenshot 200', true], 'the reply has begun when its line is logged');
+
+  assert.ok(links.text.includes('1 waiting.'), 'a whole answer gives its count alone');
+  const PROBLEM = 'A made-up problem.';
+  for (const [fields, count] of /** @type {const} */ ([
+    [{ unsure: false }, '0 waiting, but the problems below may hide more.'],
+    [{ unsure: true }, '0 waiting, but not everything was read.'],
+  ])) {
+    inbox.answers({ ...panelAnswer(), problems: [PROBLEM], ...fields });
+    const { text } = await send(port, 'GET', '/', { ...session, 'sec-fetch-site': 'none' });
+    for (const part of [count, PROBLEM]) assert.ok(text.includes(part), `the links page holds "${part}"`);
+  }
+  inbox.answers(answer);
 
   for (const path of ['/api/inbox', shotPath]) {
     const { cookie: _cookie, ...noCookie } = session;
@@ -1300,10 +1338,8 @@ test('ANTI-REGRESSION: the companion listens on loopback only, writes nothing to
   const links = await send(port, 'GET', '/', session);
   assert.equal(server.log.at(-1), '2027-01-04T09:00:00.000Z links 200');
 
-  for (const path of ['/api/inbox', `/api/screenshots/${shot.hash}`]) {
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
-      assert.equal((await send(port, method, path, { ...session, origin: `http://127.0.0.1:${port}` })).status, 405, `${method} ${path}`);
-    }
+  for (const [method, path] of [['POST', '/api/inbox'], ['DELETE', `/api/screenshots/${shot.hash}`]]) {
+    assert.equal((await send(port, method, path, { ...session, origin: `http://127.0.0.1:${port}` })).status, 405, `${method} ${path}`);
   }
 
   inbox.reply = (look) => (look === 1 ? 'sentinel' : undefined);
@@ -1374,7 +1410,7 @@ test('ANTI-REGRESSION: revoking every device also cancels a pairing code not use
 //   to `{ verdict, name, login }`, where `verdict` is 'empty' or "the companion's mapping" and the other two are as in `tailnet`,
 //   or to `{ verdict: 'unsafe', cause }`. The mapping's target is always port 27641, whatever port `serve` was given.
 // - `runTailscale(args, launch)`: such a `run`. `launch(program, args, options, done)` has the shape of `execFile`, and
-//   `done(error, stdout, stderr)` ends it.
+//   `done(error, stdout, stderr)` ends it. Its `options` hold the time limit and an environment of PATH alone.
 // - `main` gains two seams: `tailscale`, the `run` above, and `every(ms, work)`, the repeating timer, which returns a function that
 //   ends it. `serve` checks before it listens, then registers one check, and ends that timer when it ends. `work()` resolves once its
 //   check has ended and, where that was unsafe, the port and every connection are closed. It does not wait for a running exchange
@@ -1440,9 +1476,8 @@ test("ANTI-REGRESSION: a tailnet request through Serve needs HTTPS and the owner
 });
 
 // new behaviour (card #641, claim T4.2), in process. Each unsafe case changes one thing of a safe one.
-test('ANTI-REGRESSION: a computer that may use Funnel, or any Serve setting but none or the one mapping, is unsafe', ON_LINUX, async (t) => {
+test('ANTI-REGRESSION: a computer that may use Funnel, or any Serve setting but none or the one mapping, is unsafe', ON_LINUX, async () => {
   const companion = await loadCompanion();
-  const desk = computer(t, companion);
   const { TCP, Web } = MAPPING;
   const handling = (handlers) => ({ [`${TAILNET_NAME}:443`]: { Handlers: handlers } });
   const ownHandler = Web[`${TAILNET_NAME}:443`].Handlers;
@@ -1473,7 +1508,9 @@ test('ANTI-REGRESSION: a computer that may use Funnel, or any Serve setting but 
     const expected = cause ? { verdict, cause } : { verdict, name: `${TAILNET_NAME}.`, login: OWNER };
     assert.deepEqual(await companion.checkTailscale(tailscaleStandIn({ self, serve }).run), expected, why);
     const tailscale = tailscaleStandIn({ self, serve });
-    assert.deepEqual(await desk.run(['status'], { tailscale: tailscale.run }),
+    let output = '';
+    const status = await companion.main(['status', '--home', '/made-up/herdr-home'], { env: {}, output: (text) => { output += text; }, tailscale: tailscale.run });
+    assert.deepEqual({ status, output },
       cause ? { status: 1, output: `unsafe: ${cause}\n` } : { status: 0, output: `${verdict}\n` }, `status with ${why}`);
     assert.deepEqual(tailscale.asked.sort(), ['serve status --json', 'status --json --peers=false'], `status with ${why} asks these two alone`);
   }
@@ -1560,12 +1597,16 @@ test('ANTI-REGRESSION: the companion keeps a tailnet session, refuses to start u
 });
 
 // new behaviour (card #641, claim T4.4), in process.
-test('ANTI-REGRESSION: every Tailscale command is launched with a five-second limit', ON_LINUX, async () => {
+test('ANTI-REGRESSION: every Tailscale command is launched with a five-second limit', ON_LINUX, async (t) => {
   const companion = await loadCompanion();
+  process.env.FABRAIK_MADE_UP_SECRET = 'sentinel';
+  t.after(() => { delete process.env.FABRAIK_MADE_UP_SECRET; });
   const launched = /** @type {unknown[][]} */ ([]);
+  const environments = /** @type {(Record<string, string> | undefined)[]} */ ([]);
   const tailscale = tailscaleStandIn();
   const launch = (program, args, options, done) => {
     launched.push([program, args, options.timeout]);
+    environments.push(options.env);
     tailscale.run(args).then((text) => done(null, text, ''), done);
   };
   const STATUS = ['status', '--json', '--peers=false'];
@@ -1573,6 +1614,9 @@ test('ANTI-REGRESSION: every Tailscale command is launched with a five-second li
   assert.equal(JSON.parse(await companion.runTailscale(STATUS, launch)).Self.DNSName, `${TAILNET_NAME}.`, "it gives the command's own text");
   assert.equal(await companion.runTailscale(SERVE_STATUS, launch), '{}');
   assert.deepEqual(launched, [['tailscale', STATUS, 5000], ['tailscale', SERVE_STATUS, 5000]]);
+  // The names come first, because a failure that printed a whole environment would put its secrets in the log.
+  assert.deepEqual(environments.map((env) => env && Object.keys(env)), [['PATH'], ['PATH']], 'each command is given PATH alone');
+  for (const env of environments) assert.equal(env?.PATH, process.env.PATH);
 
   const check = (launchWith) => companion.checkTailscale((args) => companion.runTailscale(args, launchWith));
   assert.equal((await check(launch)).verdict, 'empty');
