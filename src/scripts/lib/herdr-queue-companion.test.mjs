@@ -492,15 +492,17 @@ test('ANTI-REGRESSION: a damaged, linked or widely readable store is refused', O
     renameSync(path, moved);
     symlinkSync(moved, path);
   };
+  const DAMAGED = 'The pairing store companion.db is damaged.';
+  const LINKED = 'The fabraik-companion folder or its companion.db is a link. Put the real one in its place.';
+  const NOT_PRIVATE = 'The fabraik-companion folder must have mode 0700 and its companion.db mode 0600.';
   const cases = [
-    { why: 'bad bytes', kind: 'damage', harm: ({ file }) => writeFileSync(file, DAMAGE.repeat(400)) },
-    { why: 'a linked file', kind: 'link', harm: ({ home, file }) => linkTo(file, join(home, 'moved.db')) },
-    { why: 'a linked folder', kind: 'link', harm: ({ home, folder }) => linkTo(folder, join(home, 'moved')) },
-    { why: 'file 0644', kind: 'mode', harm: ({ file }) => chmodSync(file, 0o644) },
-    { why: 'folder 0755', kind: 'mode', harm: ({ folder }) => chmodSync(folder, 0o755) },
+    { why: 'bad bytes', cause: DAMAGED, harm: ({ file }) => writeFileSync(file, DAMAGE.repeat(400)) },
+    { why: 'a linked file', cause: LINKED, harm: ({ home, file }) => linkTo(file, join(home, 'moved.db')) },
+    { why: 'a linked folder', cause: LINKED, harm: ({ home, folder }) => linkTo(folder, join(home, 'moved')) },
+    { why: 'file 0644', cause: NOT_PRIVATE, harm: ({ file }) => chmodSync(file, 0o644) },
+    { why: 'folder 0755', cause: NOT_PRIVATE, harm: ({ folder }) => chmodSync(folder, 0o755) },
   ];
-  const causes = new Map();
-  for (const { why, kind, harm } of cases) {
+  for (const { why, cause, harm } of cases) {
     await t.test(why, async (t) => {
       const desk = computer(t, companion);
       await desk.pair();
@@ -509,13 +511,11 @@ test('ANTI-REGRESSION: a damaged, linked or widely readable store is refused', O
       const before = readFileSync(desk.file);
       const { status, output } = await desk.run(['devices']);
       assert.equal(status, 1, 'the command refuses the store');
-      assert.ok(!output.includes(DAMAGE.trim()), 'the cause holds none of the file');
-      assert.throws(desk.open, ({ message }) => message !== '' && output.includes(message), 'the store gives the cause the command prints');
+      assert.equal(output, `companion: ${cause}\n`, 'the command prints this cause alone');
+      assert.throws(desk.open, { message: cause }, 'the store gives the same cause');
       assert.ok(readFileSync(desk.file).equals(before), 'the refused store is left as it was');
-      causes.set(kind, output);
     });
   }
-  assert.equal(new Set(causes.values()).size, 3, 'damage, a link and a wide mode each have their own cause');
 });
 
 // new behaviour (card #641, claim T2.2). Each refusal stands beside the nearest exchange that is accepted.
