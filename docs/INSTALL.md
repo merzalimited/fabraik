@@ -13,16 +13,19 @@ section that hold it.
 | [Ship your first Fabraik card](GETTING-STARTED.md) | Tutorial | Install Fabraik in a new repository and ship its first card |
 | [Install the workflow](INSTALL-WORKFLOW.md) | How-to | Install the workflow into a new GitHub repository on a branch |
 | [Install a home repository](INSTALL-WORKFLOW.md#install-a-home-repository) | How-to | Install the one private repository you run Fabraik from |
-| [Add a Home Chief advisor](INSTALL-HOME-CHIEF.md) | How-to | Add an optional advisor tab to a home, with a starter charter |
+| [Place projects on worker machines](INSTALL-WORKFLOW.md#place-projects-on-worker-machines) | How-to | Run coordinated Claude Code jobs on a second Linux or macOS machine and let the Home start and clean up `Ready` cards there |
+| [Add a Home Chief advisor](INSTALL-HOME-CHIEF.md) | How-to | Add an optional advisor tab to a home, with a starter charter and bounded overnight delegation |
 | [Set runtime permissions and trust](INSTALL-RUNTIME-TRUST.md) | How-to | Start each runtime with its supported permissions and trust the project |
+| [Trust a worker machine](INSTALL-RUNTIME-TRUST.md#trust-a-worker) | How-to | Confirm Claude Code and Codex trust on a worker before running jobs or cross-family reviews there |
 | [Complete the project documents](INSTALL-SETUP.md) | How-to | Fill the starter documents through guided setup |
 | [Record kind as an issue type](INSTALL-ISSUE-TYPES.md) | How-to | Move each card's kind from a label to a GitHub issue type |
 | [Check an install](INSTALL-CHECK.md) | How-to | See which starter pages, shared files, releases and manual size need attention |
 | [Update to a named release](INSTALL-UPDATE.md) | How-to | Update an installed copy to a named release, including changing a setting chosen at install |
+| [Check and update a Home](INSTALL-INIT-REFERENCE.md#set-up-a-home) | Reference | Set up, check and update a lock-based Home, inspect lock modes and build offline workflow bundles |
 | [Install the queue panel](INSTALL-QUEUE-PANEL.md) | How-to | Install the Herdr add-on's queue panel on a machine, from a named release |
 | [Open or publish your docs site](INSTALL-DOCS-SITE.md) | How-to | Open the docs site on your computer, or publish it on a host you choose, with Cloudflare Pages as a worked example |
 | [Init command reference](INSTALL-INIT-REFERENCE.md) | Reference | The `init` command's options, questions, files, refusals and exit codes |
-| [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) | Reference | Every settings key with its default and purpose, and when finished work waits for the owner |
+| [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) | Reference | Every settings key (including `crossFamilyReview`, `securityProfile` and `waitForOwner`), defaults and settings pull requests |
 | [Release protocol reference](INSTALL-RELEASE-REFERENCE.md) | Reference | The release format `check` and `update` accept, and what release numbers mean |
 | [Install evidence and limits](INSTALL-EVIDENCE.md) | Explanation | What the installation tests establish, and the limits that remain |
 | [The documentation route](INSTALL-DOC-ROUTE.md) | Explanation | How documentation reaches `main` directly, and its permission limits |
@@ -133,7 +136,10 @@ this section.
 
 ### Update to a named release
 
-[Update to a named release](INSTALL-UPDATE.md) holds this section.
+[Update to a named release](INSTALL-UPDATE.md) holds this section, including
+[Drain the delivery lane](INSTALL-UPDATE.md#drain-the-delivery-lane),
+[Herdr machines and the queue panel](INSTALL-UPDATE.md#herdr-machines-and-the-queue-panel) and
+[Retire the documentation sweep](INSTALL-UPDATE.md#retire-the-documentation-sweep).
 [Eject to zero-copy](INSTALL-UPDATE.md#eject-to-zero-copy) previews, runs and rolls back the removal of an installed
 repository's Fabraik files.
 
@@ -160,7 +166,12 @@ section.
 
 ### Move markdown cards to a GitHub board
 
-GitHub Projects is the only supported tracker. Move a markdown install's cards before updating to a release without the markdown tracker, with the `move-cards` command of the release the repository is installed at; that release's `docs/INSTALL-MOVE-CARDS.md` holds the steps. Its last version is `docs/INSTALL-MOVE-CARDS.md` (git history) at the tag `archive/multi-tracker-2026-12`. Before updating, an installation on any retired tracker also removes the row its starter added to `docs/README.md` for that tracker's card guide, and any other link to that guide, because the update deletes the guide.
+GitHub Projects is the only supported tracker. If you are upgrading a legacy markdown board, move its cards before
+updating using `move-cards` from your installed release and `docs/INSTALL-MOVE-CARDS.md` (git history) at tag
+`archive/multi-tracker-2026-12`.
+
+Before updating, remove any `docs/README.md` row or link pointing to a retired tracker's card guide because the update
+deletes that guide.
 
 #### Where to run it
 

@@ -15,36 +15,37 @@ the route its job runs on and on the `waitForOwner` key in the settings file.
 | | Merge on its evidence | A Herdr coordinator's job | Wait for the owner |
 |---|---|---|---|
 | Setting | `waitForOwner` set to `when-needed` or `on-screen` | Any `waitForOwner` value, which this route ignores | `waitForOwner` set to `always`, or left out |
-| What starts each card | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names. On a GitHub board, a pre-approved run can take startable `Ready` cards one after another | The coordinator, which takes startable `Ready` cards in board order | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names |
+| What starts each card | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names. A pre-approved run can take startable `Ready` cards one after another | The coordinator, which takes startable `Ready` cards in board order | The owner starts a session, which takes the top startable card in `Ready` or the card the owner names |
 | What waits for the owner | A card marked `show-me-first`; under `on-screen`, any change visible on screen; a card another wait reason holds | `show-me-first`, settings changes past Tier 2 and any deferrals or testing gaps outside [Chief's Claude Code exceptions](../src/.agents/skills/resume/references/chief-delegation.md#claude-code-review-approvals). The job fixes missing or failed required checks and missing screenshots | Every card |
-| How a held card ships | The owner reads its decision card and screenshot, and says yes | The owner removes the marker or approves the request in the Queue panel or through the coordinator. Chief may approve eligible gaps or structured deferrals | The owner reads its decision card and screenshot, and says yes |
-| When the owner reads the decision card | Before the merge for a held card, after it for the rest | Before the merge for a marked card, after it for the rest | Before the merge |
+| How a held card ships | The owner reads its decision card and screenshot, and says yes | The owner removes the marker or approves the request in the Queue panel or through the coordinator. In an open delegation window, Chief may approve eligible testing gaps, deferrals (including marked deferrals without a ticket) and routine repair, plan or `Backlog` questions | The owner reads its decision card and screenshot, and says yes |
+| When the owner reads the decision card | Before the merge for a held card, after it for the rest | Before the merge for any held card (`show-me-first`, settings past Tier 2, deferrals or testing gaps), after it for the rest | Before the merge |
 
-With [Herdr monitoring active](AI-WORKFLOW-job.md#runs-a-herdr-coordinator-starts), verified cleanup, safe
-`main` updates and the first eligible start in an idle repository need no AI Coordinator turn. A waiting job
-or a launch already reserved counts as work underway. The Coordinator gets changed and planned files, open
-pull request paths, omitted cards and gaps to judge whether another job can safely start.
+With [Herdr monitoring active](AI-WORKFLOW-job.md#runs-a-herdr-coordinator-starts), verified cleanup, safe `main`
+updates and starting the first eligible card in an idle repository need no AI Coordinator turn. A waiting job or an
+active launch reservation counts as work underway, so extra cards wait for the Coordinator's overlap check.
 
-An outstanding `Needs owner:` comment holds its card. Owner messages, escalations, parked cards and
-uncertain outcomes still call for judgment. When monitoring is unavailable the Coordinator checks manually.
+When you place a project on a Linux or macOS worker machine, automatic reconciliation starts its first eligible `Ready`
+card there in Claude Code and retires verified merged jobs automatically. Outstanding `Needs owner:` comments, owner
+messages, escalations and parked cards still go to the Coordinator.
 
-Outside a Herdr coordinator's job, a missing setting means waiting for the owner. On any route, the owner can mark a card `show-me-first` to see
-it, with its screenshot where it changes the screen, before it merges. A repository can also turn on plan approval, so
-the owner approves each completed plan before the agents build it. Each step leaves a record the owner can read without
-reading code.
+Outside a Herdr coordinator's job, a missing setting means waiting for the owner. On any route, you can mark a card
+`show-me-first` to inspect it (with its screenshot when it changes the screen) before it merges, or turn on plan
+approval so agents wait for your yes before building.
 
-Agents do the rest of the work, and three kinds of control check it, as
-[Enforcement and instruction](AI-WORKFLOW-enforcement.md) sets out. On GitHub, branch rulesets refuse a merge before the
-required checks pass, though an identity with the administrator bypass can skip them. Runtime hooks check the shell
-commands agents run, helper handoffs and each turn's end, but only once the runtime has loaded and trusted them. Git
-hooks check commits and pushes, but only where git hooks are switched on. Everything else is a workflow instruction the
-agents follow. Before work [merges on its evidence](../src/.agents/skills/resume/references/merge-on-evidence.md), a board
-command checks the saved write-up's Failed, Untested and review lines. That shows the record is complete, not that each review took place.
+Agents do the rest of the work under three kinds of machine control, as
+[Enforcement and instruction](AI-WORKFLOW-enforcement.md) explains:
+
+- **GitHub branch rulesets** refuse a merge until required checks pass (though an admin bypass can skip them).
+- **Runtime hooks** check shell commands, helper handoffs and turn endings once the runtime trusts them.
+- **Git hooks** check commits and pushes wherever git hooks are enabled.
+
+Everything else is a workflow instruction the agents follow. Before work
+[merges on its evidence](../src/.agents/skills/resume/references/merge-on-evidence.md), a board command checks that the
+saved write-up's `Failed`, `Untested` and review lines are complete.
 
 What the agents build is ordinary source code in a git repository, with its own architecture, tests, history and review.
-Any developer with access can read, run and extend it. Every decision reaches the owner in plain language, so steering
-the work never depends on reading a diff. Plain language changes who can steer the work, not how the agents build it. A
-developer owner can still read every diff, and the same plans, standards, tests and reviews apply to every owner.
+Every decision reaches the owner in plain language so steering never requires reading diffs, while developers can still
+inspect every line of code.
 
 This guide explains the workflow and owns no rule. [`AGENTS.md`](../AGENTS.md) is the index every agent loads: it
 holds the rules every session needs and names the home of every other rule. The skills under `.agents/skills/` own
@@ -96,56 +97,45 @@ flowchart TB
     O6 -.-> A4
 ```
 
-The diagram sets the owner's steps beside the agents' steps for one piece of work, from an idea to a merged change.
-Solid arrows show the path of work that waits for the owner's yes. Where the settings allow it and no wait reason holds,
-work merges on its evidence instead. It follows the dotted arrow from the pull request body straight to delivery, and
-the owner sees the decision card after the merge. The dotted pair from planning applies only where the repository turns
-plan approval on. The dotted arrows into that decision apply only in two cases. From planning, the plan needs an owner
-action the card does not name, asked once before the build. From building, the approved outcome or a trade-off changes
-during the build.
+Solid arrows show work that waits for your yes before merging. Dotted arrows show where work either merges on evidence
+without stopping or pauses mid-job for plan approval, an unnamed owner action or a changed trade-off.
 
-In order, the path runs like this. The owner brings an idea. The agents interview the owner, write the spec and propose
-cards, and the owner agrees the breakdown. The owner can queue cards in Ready, and a session takes the top startable
-card there unasked. The owner can also name a card or pick from the agents' table; a startable GitHub card is claimed
-directly. That pick is work-pick, the first decision. The agents plan, build in bounded slices, verify, review and write
-the pull request body. The owner reads a short decision card taken from that body, with a screenshot when the change is
-visible. The owner may ask to see the whole body. Where the work waits, the owner reads the card before delivery, and
-the owner's yes is push authorisation, the second decision. That yes holds in the session it reaches, for the
-version shown. Where the work merges on its evidence, the agents deliver first and the owner reads the card after the
-merge. The owner's yes does not accept a material limit the card leaves out. The agents then deliver and close out
-without asking again.
+In order, one piece of work moves through four stages:
 
-Between the two decisions, a question goes back to the owner in three cases only. Where the repository turns plan
-approval on, the agents present the completed plan and build nothing until the owner says yes. A plan may need an owner
-action the card does not name, such as spending the owner's money or acting on the owner's account. The agents then list
-every such action with its limit and ask once, before they build. When the approved outcome or a trade-off changes
-during the build, the agents ask before they build it. A change the repository's own gate admits whole goes straight to
-`main` on the same yes, with no pull request.
+1. **Scope and queue.** You bring an idea; agents interview you, draft the spec and propose sliced cards. Once you
+   approve the breakdown, you queue cards in `Ready` or pick one directly (`work-pick`).
+2. **Plan and build.** Agents plan, build in bounded slices, verify, review and write the pull request body in a
+   dedicated git worktree.
+3. **Authorize if held.** You read a plain-English decision card (with screenshots for visual changes). Held work waits
+   for your yes (`push authorisation`); unheld work merges on evidence and shows you the card afterwards.
+4. **Deliver and close out.** Agents open the pull request (or use the direct documentation gate when eligible), merge
+   via the local delivery lane or GitHub's native squash merge queue (`deliveryLane: false`), move the card to `Done`
+   and clean up the worktree.
 
-[`AGENTS.md`](../AGENTS.md#owner-gates) owns what each decision approves, what turns plan approval on and what still
-needs its own approval, under "Owner gates". Underneath this path,
-every job runs in its own worktree and every check logs its exit code. A short list of machine guards holds what a
-sentence could not.
+Between pick and delivery, a job interrupts you only in three cases: plan approval (when turned on), an unnamed owner
+action (such as spending money or touching an external account), or a change to the approved outcome or trade-off.
+
+[`AGENTS.md`](../AGENTS.md#owner-gates) owns what each decision approves, under "Owner gates". Every job runs in its
+own worktree and logs every check's exit code.
 
 ### What is shared and what stays local
 
-The workflow reaches a repository as the shared files its manifest, `.agents/factory-manifest.json`, lists. Everything
-else belongs to the repository itself. Its product, its profile in `.agents/REPOSITORY.md` and the Surfaces table at the
-end of `AGENTS.md` sit outside the shared files. So do its settings file, board values, package commands, continuous
-integration and optional gates. [Two runtimes, one contract](AI-WORKFLOW-runtimes.md) explains which layer owns what.
-[`AGENTS.md`](../AGENTS.md#shared-workflow-adoption) owns how the shared files reach a repository, under "Shared
-workflow adoption".
+The workflow reaches a repository as the shared files listed in `.agents/factory-manifest.json`. Everything else belongs
+to your product: `.agents/REPOSITORY.md`, the Surfaces table in `AGENTS.md`, settings, board values, CI and optional
+gates. See [Two runtimes, one contract](AI-WORKFLOW-runtimes.md) and
+[`AGENTS.md`](../AGENTS.md#shared-workflow-adoption).
 
-A person runs Fabraik from one private home repository, which holds the workflow and lists the projects its sessions
-work in. A project keeps its own copied install until it moves. [Install a home
-repository](../docs/INSTALL-WORKFLOW.md#install-a-home-repository) says how a home is set up.
+You can run multiple projects from one private Home repository that holds the workflow and lists each project. See
+[Install a home repository](../docs/INSTALL-WORKFLOW.md#install-a-home-repository).
 
-A job for a listed project runs from the home. The home's board scripts claim and move the project's card on the
-project's own board, so the home's card of the same number is never touched. The job's work happens in a worktree of
-the project's clone, and the
-session, which stays at the home root, makes, readies and merges the pull request and cleans up as [the home job
-reference](../src/.agents/skills/resume/references/home-job.md) says. The project needs no install of its
-own, and only the Herdr coordinator needs the project marked as coordinated.
+Each Home job claims and moves cards on the project's own GitHub board and edits in a worktree of that project's clone,
+while the session stays at the Home root. See
+[the home job reference](../src/.agents/skills/resume/references/home-job.md).
+
+You can also place coordinated projects on Linux or macOS worker machines (Git 2.45+ and Node 26.15.1+) for Claude Code
+jobs, with Codex trusted on the worker for cross-family reviews. See
+[Place projects on worker machines](../docs/INSTALL-WORKFLOW.md#place-projects-on-worker-machines) and
+[Trust a worker machine](../docs/INSTALL-RUNTIME-TRUST.md#trust-a-worker).
 
 A Codex primary reviewer can run in a visible Herdr child terminal so the job can verify which terminal completed
 and which review it returned. Follow the [cross-review procedure](../src/.agents/skills/cross-review/SKILL.md#run-the-pair).
@@ -162,9 +152,10 @@ are always in the same place.
 | Why the workflow has this shape, from requirements to maintenance | [Why it is shaped this way](#why-it-is-shaped-this-way) |
 | How an approved card becomes a merged commit | [The life of one change](AI-WORKFLOW-job.md) |
 | How a Herdr coordinator takes cards and delivers its jobs | [Runs a Herdr coordinator starts](AI-WORKFLOW-job.md#runs-a-herdr-coordinator-starts) |
-| How the documentation stays true between jobs | [From requirements to maintenance](#from-requirements-to-maintenance) |
+| How the weekly retro proposes workflow improvements | [From requirements to maintenance](#from-requirements-to-maintenance) |
+| How repair budgets stop work that goes in circles | [The repair stop](../src/.agents/skills/resume/references/repair-stop.md) |
 | Who does what, and how one agent hands work to another | [The seats](AI-WORKFLOW-seats.md) |
-| How the agents file, track and move planned work, on GitHub or another board | [The board](AI-WORKFLOW-board.md) |
+| How the agents file, track and move planned work on GitHub Projects | [The board](AI-WORKFLOW-board.md) |
 | What a machine refuses, and what rests on an instruction alone | [Enforcement and instruction](AI-WORKFLOW-enforcement.md) |
 | What counts as proof that a change works, and what a passing check cannot show | [The evidence bar](AI-WORKFLOW-evidence.md) |
 | How Claude Code and Codex share one workflow, which layer owns each file, and what changes on Windows or in a cloud session | [Two runtimes, one contract](AI-WORKFLOW-runtimes.md) |
@@ -187,76 +178,58 @@ verified. The workflow answers that failure in three ways.
   owns. A one-line change to a shared resolver is riskier than a long isolated document. [The `resume`
   skill](../src/.agents/skills/resume/SKILL.md#4-plan) owns how the agents size a card before work-pick, and the one split
   it allows afterwards, under "4. Plan".
-- **Route capability by the judgment that remains.** After planning, the agents weigh the design choices still open and
-  how much is unknown. They also weigh how bad a plausible defect would be, and how well tests can catch a weak build. A
-  bounded builder takes work with no judgment left. The agents settle remaining judgment in the plan or split the
-  slice, and the session never absorbs it by editing directly. Cost breaks ties only between equally reliable routes.
-  By default only the few seats [`AGENTS.md`](../AGENTS.md#runtime-notes) names under "Runtime notes" reach the
-  costliest models. The owner's instruction or seat settings file can put one on any seat.
-  Seats that locate code or make mechanical edits run on cheaper models, as [The seats](AI-WORKFLOW-seats.md) shows.
-  The workflow intends that saving but does not measure it: no workflow document records the cost it saves, or equal
-  quality at lower cost.
+- **Route capability by the judgment that remains.** After planning, agents settle open design choices in the plan or
+  split the slice so a bounded builder executes with no judgment left. Cost breaks ties only between equally reliable
+  routes; mechanical discovery and edits run on cheaper seats, while only the few seats named in
+  [`AGENTS.md`](../AGENTS.md#runtime-notes) default to the costliest models.
 - **Treat evidence honestly.** A green check proves only what that check covers. A review with no comments is not a
   completed review. The agents report missing evidence as unavailable, never as a pass or a zero.
 
 ### From requirements to maintenance
 
-The workflow covers the life of the code, not one change alone. Each stage leaves a record the next stage reads: the
-spec, the cards and their acceptance criteria, the plan, the commits and the recorded evidence.
+The workflow covers the life of the code, not one change alone. Each stage leaves a durable record for the next: the
+spec, cards and acceptance criteria, plan, commits and recorded evidence.
 
-- **Requirements.** When an idea needs its requirements found, the owner can start [the `grill-me`
-  skill](../src/.agents/skills/grill-me/SKILL.md). It interviews the owner in rounds, each question with a recommended
-  answer, until both sides confirm a shared understanding. [The `to-spec` skill](../src/.agents/skills/to-spec/SKILL.md)
-  then writes the spec from that conversation. [The `to-tickets` skill](../src/.agents/skills/to-tickets/SKILL.md) cuts the
-  spec into thin vertical slices, each demonstrable on its own and sized to one bounded build. The owner approves that
-  breakdown before the agents file any card. A single bug or idea can instead become one card through the same
-  approval. The owner judges outcomes, never code: `to-tickets` owns what the agents ask the owner and what they decide,
-  under ["Specification entry"](../src/.agents/skills/to-tickets/SKILL.md#specification-entry). [The issue tracker
-  page](../docs/ISSUE-TRACKER.md) says where the spec and its cards live.
-- **Delivery.** The owner picks a card at work-pick. The agents plan it, build it in bounded slices, verify it, review
-  the final tree and repair what the review finds. They deliver it once push authorisation holds: the owner's yes, or its evidence where nothing makes it wait. [The life of one
-  change](AI-WORKFLOW-job.md) follows it stage by stage.
-- **Maintenance.** The agents plan and review each feature against the same standing documents as the last, as [How
-  focused work stays coherent](#how-focused-work-stays-coherent) explains. When the owner chooses, [the
-  `improve-codebase-architecture` skill](../src/.agents/skills/improve-codebase-architecture/SKILL.md) looks for structure
-  that makes the code hard to test or to navigate. It explains each candidate and recommends one, and the owner chooses
-  which to explore. Nothing schedules it. [The `diagnosing-bugs` skill](../src/.agents/skills/diagnosing-bugs/SKILL.md)
-  recommends it when a bug has no good place for a test, or its cause is architectural.
-- **Documentation.** The
-  weekly retro, where it runs, files proposal cards and changes nothing else, as [The
-  board](AI-WORKFLOW-board.md#proposals-from-the-weekly-retro) explains.
+- **Requirements.** Use [`grill-me`](../src/.agents/skills/grill-me/SKILL.md) to settle requirements,
+  [`to-spec`](../src/.agents/skills/to-spec/SKILL.md) to write the spec, and
+  [`to-tickets`](../src/.agents/skills/to-tickets/SKILL.md) to slice it into demonstrable cards you approve before
+  filing. You judge product outcomes, never code; see [the issue tracker page](../docs/ISSUE-TRACKER.md).
+- **Delivery.** After work-pick, agents plan, build in bounded slices, verify and review the final tree. Repairs run
+  within fixed per-scope budgets and stop early when work stops converging, such as when a fix breaks the opposite side
+  of a promise (Opposed findings); only converging work can receive one approved extra pass. See
+  [The life of one change](AI-WORKFLOW-job.md).
+- **Maintenance.** Each new feature follows the same standing documents as the last. When you want a structural cleanup,
+  run [`improve-codebase-architecture`](../src/.agents/skills/improve-codebase-architecture/SKILL.md);
+  [`diagnosing-bugs`](../src/.agents/skills/diagnosing-bugs/SKILL.md) recommends it when a bug has an architectural
+  cause.
+- **Retrospective and docs.** Code changes update their own affected documentation in the same job under the three-tier
+  [documentation standard](../src/docs/DOCUMENTATION-STANDARD.md). Where configured, the weekly retro files proposal
+  cards and changes nothing else, as [The board](AI-WORKFLOW-board.md#proposals-from-the-weekly-retro) explains.
 
 ### How focused work stays coherent
 
-Each working context holds one task, so it carries what that task needs rather than the whole job. Three mechanisms
-hold the narrow pieces together, each with a cost, and narrow contexts still lose some detail.
+Each working context holds one task, so it carries what that task needs rather than the whole job. Four mechanisms
+keep narrow slices aligned:
 
-- **Durable records carry continuity.** A seat has a narrow charter, and a builder receives one slice. Discovery wider
-  than a couple of files goes to the `explorer` seat, so its conclusion reaches the session and its file listings do
-  not. [`AGENTS.md`](../AGENTS.md#runtime-notes) sets this out under "Runtime notes". What a later context needs lives
-  outside any one context: the card, the spec, the plan, the code with its git history, and the evidence.
-- **Narrow contexts still lose detail.** A handoff carries only what its writer put in it. The handoff hook checks that
-  each labelled line is filled, not that it is right. A builder that meets a decision the plan left open stops and
-  asks, as [The seats](AI-WORKFLOW-seats.md) describes. A context compaction can drop detail too, so
-  [`AGENTS.md`](../AGENTS.md#compact-instructions) names what a summary keeps. Its
-  ["Owner gates"](../AGENTS.md#owner-gates) section makes the session ask an approval again once its question is out
-  of view. Whether a slice fits one context is a judgment the plan makes, not a measured limit. The cost is more
-  handoffs, each a place where information can be lost.
-- **Standing documents carry consistency.** Plans, builds and reviews follow [the coding standards](../docs/CODING-STANDARDS.md)
-  and [the testing strategy](../docs/TESTING-STRATEGY.md). Where the project has a user interface, they also follow [the design
-  system](../docs/DESIGN-SYSTEM.md). So naming, structure, evidence and interface patterns carry from one feature to the next,
-  and no session has to remember earlier work. The documents enter at planning, because a
-  builder cannot change a plan once it arrives. [`AGENTS.md`](../AGENTS.md#coding-standards-and-the-executed-test-bar)
-  says which seats read them. They cost upkeep, and they help only as far as plans and reviews apply them.
-- **Independent review challenges what a writer cannot see.** A writer rarely finds the plausible mistakes in its own
-  work. A model of the same family tends to make the same ones. A plan-first card's plan gets a read-only review before any
-  build. On the normal authorized dual-runtime route, the other family's primary and supplemental reviewers independently read the final tree.
-  Each derives the claims from the card and final diff before reading the selected evidence, as
-  [the testing strategy](../docs/TESTING-STRATEGY.md#construction-modes) says. A lost detail or shared assumption can surface that way. Where [the external review
-  add-on](#the-external-review-add-on) is on, a `sign-off` change gets one more review. When the other family cannot
-  review, the same charter runs on the writer's own family, and the pull request body says so. [The `resume`
-  skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) owns when that happens, under "6. Verify and review".
-  Review lowers the chance that a mistake ships but does not remove it, and every pass costs model usage and time.
+- **Durable records carry continuity.** Wide discovery runs on `explorer` so raw file listings stay out of the main
+  context. Everything a later session needs lives outside memory: the card, spec, plan, git history and receipts.
+- **Narrow contexts guard against lost detail.** A builder stops and asks whenever a plan leaves a choice open.
+  [`AGENTS.md`](../AGENTS.md#compact-instructions) names what context compaction preserves, and
+  ["Owner gates"](../AGENTS.md#owner-gates) requires re-asking any approval whose question left view.
+- **Standing documents carry consistency.** Plans, builds and reviews follow
+  [the coding standards](../docs/CODING-STANDARDS.md), [the testing strategy](../docs/TESTING-STRATEGY.md) and (for UI
+  repos) [the design system](../docs/DESIGN-SYSTEM.md), so patterns carry forward without relying on memory.
+- **Independent review challenges blind spots.** Set `"crossFamilyReview": true` in `.agents/factory-settings.json` to
+  authorize reviews by the other model family, which derive claims before reading evidence as
+  [the testing strategy](../docs/TESTING-STRATEGY.md#construction-modes) specifies. Without it, the writing family
+  reviews its own work without prompting, and finished work waits for you at `check` unless you ask for the other
+  family in chat.
+
+  For single-owner tools, `"securityProfile": "personal-tool"` keeps real secret and guard checks while skipping
+  hypothetical multi-tenant threats. Requested councils start immediately on your current service unless
+  `crossFamilyReview` is on or you name specific runtimes. See
+  [the settings reference](../docs/INSTALL-SETTINGS-REFERENCE.md) and
+  [`resume` section 6](../src/.agents/skills/resume/SKILL.md#6-verify-and-review).
 
 These are design intent, recorded with their reasons and costs. They do not guarantee correct or secure code, lossless
 context or lower cost. No workflow document records a measurement of context retention, model cost or review yield
@@ -312,22 +285,12 @@ owns that rule, under "7. Push authorisation".
 
 ### The external review add-on
 
-The external review is an optional add-on, off unless the repository's settings file holds `"greptile": true`. It adds
-an independent review of a `sign-off` tier change by Greptile, an outside review service. The session requests
-it on the draft pull request after the required cross-family reviews. A repository with the add-on off carries none of the
-add-on's files, and requests and waits for no external review. Its `sign-off` tier ends with the required cross-family reviews,
-and its review line holds the six base fields.
+The external review is an optional add-on, off unless `.agents/factory-settings.json` holds `"greptile": true`. When
+enabled, a `sign-off` change gets one extra review by Greptile on its draft pull request after the required reviews.
 
-The owner chooses the add-on at install, after connecting the repository to Greptile in Greptile's own dashboard. No
-install does that connection. A release update run with the changed setting uncommitted writes or removes the add-on's
-files later. The owner connects or disconnects the repository in that dashboard by hand, as [the `shared-files`
-skill](../src/.agents/skills/shared-files/SKILL.md) says.
-
-Where the add-on is on, the install writes two things. The `greptile` skill owns how a review is requested and
-settled, when an exhausted allowance skips the request, and when an attempt counts as `UNAVAILABLE`. The reviewer's
-configuration keeps Greptile to the reviews a session requests. [The `resume`
-skill](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) owns when the review runs and how a session reads the
-setting, under "6. Verify and review".
+Connect the repository in Greptile's own dashboard before turning the add-on on. See
+[the settings reference](../docs/INSTALL-SETTINGS-REFERENCE.md) for `greptile` and `externalReviewUnavailable`, and
+[`resume` section 6](../src/.agents/skills/resume/SKILL.md#6-verify-and-review) for when it runs.
 
 ## Where to go next
 

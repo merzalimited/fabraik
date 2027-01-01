@@ -140,18 +140,17 @@ For a release the public site's [Releases menu](HTML-RENDERING.md#release-addres
    | Question | Your answer |
    |---|---|
    | Which do you have? Claude (Claude Code), Codex and Gemini (through Antigravity) | The ones you use from `claude`, `codex` and `gemini`, separated by commas. Enter takes the ones init found on your PATH where they include Claude or Codex |
-   | Authorize cross-family review? Init asks it only with both Claude and Codex | After you read what the question says is shared, `yes` or `no` |
-   | Use Herdr? | Unless you run this repository's work in Herdr, `no`. A yes adds a question for the coordinator's runtime, where Enter takes the default |
+   | Authorize cross-family review? Init asks it only with both Claude and Codex | Type `yes` (or press Enter) to let the other model family review your changes. Type `no` to keep reviews in the same family without prompts; you can still request the other family in any job's chat |
+   | Use Herdr? | Type `no` unless you run this repository's work in Herdr (pressing Enter chooses `yes`). A yes adds a question for the coordinator's runtime, where Enter takes the default |
    | When should finished work wait for your yes? | Enter for `on-screen` |
    | Approve each plan before anything is built? | Enter for `no` |
-   | Where should cards live | `github` |
    | GitHub login that owns the board | Your personal GitHub login |
    | Is it a personal account or an organisation? | `personal` |
    | The name of this repository on GitHub | The `{{PROJECT}}` part of `{{OWNER}}/{{PROJECT}}` |
    | Number of the existing GitHub Project, or `create` | `create`, then `yes` to confirm the board |
-   | Turn on the docs website? | `no`, which leaves the website out of this first install |
+   | Turn on the docs website? | Type `no` to leave the website out of this first install (pressing Enter chooses `yes`) |
    | Turn on the Greptile external review add-on? | `no` |
-   | Install the default documentation gate? | `yes` |
+   | Install the default documentation gate? | `yes` (or `no` if you do not want direct pushes to `main`). Warning: the direct route uses a local git hook and needs GitHub branch-ruleset bypass permission for your account |
    | Does the project have a user interface? | Your real answer; `yes` adds a question about a web interface |
    | Coding standards, testing strategy and design system | `starter` for each |
    | Which packs apply? | Enter takes the packs init found from your files, or type `none`. A pack adds a short rules page read only for that kind of work |
@@ -260,7 +259,11 @@ Init's numbered steps finish the install, in the order it printed them.
 
 #### If `test` fails or is cancelled
 
-Do not merge while `test` is failing. Run `gh pr checks`: the `test` line ends with a link. The number after `/runs/` in that link is the run number, `{{RUN}}` in these commands. Where `quality` failed, read why, fix it and push again, which starts a new run. Where `quality` shows cancelled, rerun the whole run and wait for `test` again.
+Do not merge while `test` fails. Run `gh pr checks` and copy the run number after `/runs/` on the `test` line as
+`{{RUN}}`.
+
+- If `quality` failed, read the failure log, fix the cause and push again to start a new run.
+- If `quality` was cancelled, rerun the workflow and wait for `test` to pass.
 
 ```sh title="Terminal"
 gh run view {{RUN}} --log-failed
@@ -352,19 +355,21 @@ When the rerun finishes and `test` passes, continue with the branch rulesets in 
 
 ## Phase 5: Ship the setup card
 
-The setup card confirms the safety floor: the test command, the product hard constraints, the three gating rows of
-`AGENTS.md` (`sign-off`, `security review` and `hard to undo`), one evidence rule and the observer for your first
-product change. The other starter documents wait for follow-up cards, so nothing but the floor stands between you and
-your first product change. In Codex, start each skill name with `$` in place of `/`, such as `$to-tickets`.
+The setup card confirms your repository's safety floor: the test command, product hard constraints, the three safety
+rows in `AGENTS.md` (`sign-off`, `security review` and `hard to undo`), one evidence rule and a check (called an
+observer: its entry point, expected result and command) for your first product change.
+
+Other starter pages wait for follow-up cards so nothing else delays your first product card. In Codex, start each skill
+name with `$` instead of `/`, such as `$to-tickets`.
 
 Start the card in a fresh session.
 
 ### File and pick the setup card
 
 1. Type `/to-tickets`, followed by what the card is for: confirming the safety floor and verifying it with `check`.
-   The session proposes one card with its title, blockers, required capabilities and outcome. It creates nothing
-   until you approve. Your tracker page's Workstream convention is still a starter line, so the session asks you to
-   settle it.
+   The session proposes one card with its title, blockers, required capabilities and outcome, and creates nothing until
+   you approve. Your tracker page's Workstream convention (how cards are grouped by area) is still a starter line, so
+   the session asks you to settle it.
 
 2. Approve the proposal, or ask for changes first. The session files the issue, places it on the board in
    `Backlog` and verifies both.
@@ -379,22 +384,24 @@ Start the card in a fresh session.
    `fabraik-{{TAG}}` folder. The session lists the pages that stay blank, asks you to name your first product change
    and shows the floor as one proposal.
 
-2. Confirm the floor, or ask for changes. The proposal includes the three gating rows together, with `sign-off` as it
-   stands, and you confirm everything once. A changed proposal comes back for confirmation again. A builder applies
-   the floor in one commit, only once you have confirmed every item. The session then proposes your follow-up cards in
-   `Backlog`, each blocked by the setup card: your first product card, one card for each starter page that stays
-   blank, and for a screen, one card for the verification skill and feature map. It also offers the same blocker for
-   each product card you already have. Setup runs `check` on the job worktree before delivery.
+2. Confirm the floor, or ask for changes. The proposal includes all three safety rows together (`sign-off`,
+   `security review` and `hard to undo`), and you confirm everything once. If you ask for edits, the updated proposal
+   comes back for confirmation before a builder commits the floor.
+
+   Next, the session proposes follow-up cards in `Backlog`, each blocked by the setup card: your first product card,
+   one card per remaining blank starter page, and for a screen, one verification-skill card. It also offers that blocker
+   for existing product cards, then runs `check` on the job worktree before delivery.
 
 3. Answer yes to the decision card. The review may first ask you to confirm corrected wordings again, once or more.
-   After its review, the session shows the card: what changes, the checks, the risk and one question. That yes covers the push through the merge. The session then delivers the change, waits
-   for the merge and runs closeout without asking again.
+   After its review, the session shows the card: what changes, the checks, the risk and one question. That yes covers
+   the push through the merge, and closeout runs automatically after the merge.
 
-4. Read the setup report before you pick anything. GitHub frees a blocked card once its blocker closes as
-   completed, whether or not the change merged. So at closeout the session fetches `main`, reads `AGENTS.md` there and
-   reports whether the starter line of "Hard constraints", the `security review` row and the `hard to undo` row still
-   hold a `Starter:` clause. If the setup card closed without merging, the
-   floor is absent and the blocked cards must stay unpicked.
+4. Warning: GitHub unblocks dependent cards whenever a blocker closes as completed, even if its pull request never
+   merged.
+
+   Read the setup report before you pick anything. At closeout, the session fetches `main` and checks `AGENTS.md` for
+   leftover placeholder `Starter:` text in "Hard constraints", `security review` and `hard to undo`. If the setup card
+   closed without merging, leave the blocked product cards unpicked.
 
 5. Check the merged install from a second terminal in `my-project`.
 
@@ -426,6 +433,7 @@ Go on to these pages:
 - [Check an install](INSTALL-CHECK.md) explains each category of the report and each exit code.
 - [Update to a named release](INSTALL-UPDATE.md) moves your install to a later release.
 - [Init command reference](INSTALL-INIT-REFERENCE.md) lists every question, file and exit code of `init`.
-- [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) lists every settings key with its default and what it does.
-- [Install the workflow](INSTALL-WORKFLOW.md) covers preparing your tools and board.
+- [Settings file reference](INSTALL-SETTINGS-REFERENCE.md) lists every settings key (including `crossFamilyReview` and `"securityProfile": "personal-tool"` for single-owner tools) with its default and purpose.
+- [The queue panel](QUEUE-PANEL.md) and [Add a Home Chief advisor](INSTALL-HOME-CHIEF.md) cover running multiple projects from a Herdr Home.
+- [Install the workflow](INSTALL-WORKFLOW.md) covers preparing your tools, board and worker machines.
 - [The software factory](../workflow/AI-WORKFLOW.md) explains how a job runs from pick to closeout.
