@@ -5175,7 +5175,7 @@ const workerOwnList = (hc, machine) => async ([list, ...words]) => {
   const flags = ['--all', '--json'];
   const { code, stdout } = await hc(workerCommand(machine, ['hc', list, ...flags, ...words.filter((word) => !flags.includes(word))], { timeout: WORKER_READ_MS / 1000 }));
   const reply = JSON.parse(workerOutput({ status: code, stdout }, 'hc').stdout);
-  const terminals = reply.terminals.filter(({ address }) => [undefined, '', machine].includes(remoteMachine(address)));
+  const terminals = reply.terminals.filter(({ address }) => typeof address !== 'string' || [undefined, '', machine].includes(remoteMachine(address)));
   return { code: 0, stdout: JSON.stringify({ ...reply, terminals }), stderr: '' };
 };
 
