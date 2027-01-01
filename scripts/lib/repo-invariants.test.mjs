@@ -566,6 +566,28 @@ test('ANTI-REGRESSION: the cloud build discloses that its session acts on GitHub
   );
 });
 
+// Running the Queue companion exposes the owner's Inbox, so its guide must keep saying what that puts at risk.
+// Mutation: remove any one of the four sentences from the companion's guide and this goes red.
+test('ANTI-REGRESSION: the Queue companion guide discloses its one-account limit, the public certificate name and the raw forward and Funnel gaps', () => {
+  const guide = readFileSync('src/.agents/skills/herdr-setup/references/companion.md', 'utf8').replace(/\s+/g, ' ');
+  assert.ok(
+    guide.includes('Run the companion only on a computer with one login account: it does not defend against other accounts on the same computer, and one of them could receive the session of a paired browser or phone.'),
+    'the companion guide must keep disclosing that it does not defend against other accounts on the same computer',
+  );
+  assert.ok(
+    guide.includes('The first time a computer serves HTTPS through Tailscale, its full Tailscale name, which is the computer name plus the network name, goes into a public, permanent certificate log.'),
+    'the companion guide must keep disclosing that the full Tailscale name goes into a public, permanent certificate log',
+  );
+  assert.ok(
+    guide.includes("If someone on this computer mistakenly points a raw Tailscale forward at the companion's port, the Tailscale login check does not hold until a later check finds the forward and stops the companion: another person on your Tailscale network could cancel a pairing code you just made or use up the pairing tries, but still needs a valid pairing code or a paired session to read anything."),
+    'the companion guide must keep disclosing what a mistaken raw Tailscale forward leaves open until a later check',
+  );
+  assert.ok(
+    guide.includes("The companion refuses to start when its first check finds that Tailscale allows this computer to use Funnel, and stops when a later check finds it, but an undocumented Tailscale command can save a Funnel setting without that permission, and it is not known whether Tailscale's servers would then carry the traffic: if a raw Funnel reaches the companion's port between two checks, anyone on the internet could cancel a pairing code you just made or use up the pairing tries until a later check stops the companion, but still needs a valid pairing code or a paired session to read anything."),
+    'the companion guide must keep disclosing what a raw Funnel between two checks would open to the internet',
+  );
+});
+
 // A published docs build reaches any reader, so the reference and the site manual must say which workflow metadata it sends the browser.
 // Mutation: delete or reword the disclosure paragraph in the authored reference or the site manual and this goes red.
 test('ANTI-REGRESSION: the docs site reference discloses which workflow metadata a published build sends the browser', () => {
