@@ -5167,13 +5167,16 @@ async function cardRecords(hc, { repositoryId, card, worker }) {
   }
 }
 
-// An `hc` for cardRecords whose `hc ls` runs on `machine` itself, so the reply is that worker's own list, whose addresses are bare.
+// An `hc` for cardRecords whose `hc ls` runs on `machine` itself, so the reply is that worker's own list. Its own addresses are bare;
+// it also lists its peers' terminals under the peer's name, which belong to no job of this worker and are dropped.
 // `hc` must be limited as for cardRecords. The two flags go before the labels.
 /** @param {HerdrCommand} hc @param {string} machine @returns {HerdrCommand} */
 const workerOwnList = (hc, machine) => async ([list, ...words]) => {
   const flags = ['--all', '--json'];
   const { code, stdout } = await hc(workerCommand(machine, ['hc', list, ...flags, ...words.filter((word) => !flags.includes(word))], { timeout: WORKER_READ_MS / 1000 }));
-  return { code: 0, stdout: workerOutput({ status: code, stdout }, 'hc').stdout, stderr: '' };
+  const reply = JSON.parse(workerOutput({ status: code, stdout }, 'hc').stdout);
+  const terminals = reply.terminals.filter(({ address }) => [undefined, '', machine].includes(remoteMachine(address)));
+  return { code: 0, stdout: JSON.stringify({ ...reply, terminals }), stderr: '' };
 };
 
 // What the job records `records` show a card already has, or undefined where there is none.
