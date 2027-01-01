@@ -2446,6 +2446,8 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
       ownList: () => ownListReply([PEER_RECORD, { ...OWN_RECORD, address: 'worker/t9' }]) },
     "the worker's own list holds, beside a peer's record, one with a blank address": { said: INCOMPLETE,
       ownList: () => ownListReply([PEER_RECORD, { ...OWN_RECORD, address: '' }]) },
+    "the worker's own list holds, beside a peer's record, one whose address is not text": { said: INCOMPLETE,
+      ownList: () => ownListReply([PEER_RECORD, { ...OWN_RECORD, address: ['/'] }]) },
     "the worker's own list ends with another exit code": { said: INCOMPLETE, ownList: () => ownListReply([], { code: 1, stderr: 'token sk-SECRET' }) },
     "the run that reads the worker's own list fails although it printed an empty list": { said: INCOMPLETE, ownList: () => ({ ...ownListReply([]), code: 1, stderr: 'token sk-SECRET' }) },
     "the worker's own list times out there": { said: INCOMPLETE, ownList: () => ownListReply([], { timedOut: true }) },
