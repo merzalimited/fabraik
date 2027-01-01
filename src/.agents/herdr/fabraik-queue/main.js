@@ -16,7 +16,9 @@
 // behind a running one, with the herdr-core terminal list it reads as each refresh begins; ages are
 // clock times, which stay true with no timer. The inbox, the Floor and the Board each redraw on a minute timer while the
 // window shows, for how long each job has run, which reads nothing. While a worker or the list of workers is not read, or after a failed wait, the inbox tries again
-// after a minute, and with no worker it has no such timer; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
+// after a minute, and with no worker it has no such timer. Each second, shown or hidden, the inbox also looks for a request of the Queue companion in
+// `fabraik-companion/request.json` and answers each once, in `answer-<value>.json` beside it, with the waiting items it draws, which starts no
+// read of the queue; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, or `queue.mjs remote-answer` for a worker's, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
 // a view draws is a button that opens its merge's sheet, which shows at once the report `queue.mjs report`
@@ -72,13 +74,20 @@ import { View, div, image, svg } from "gpui-kit";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
 import { v_flex, h_flex, ScrollHandle, TextView, Button, Toggle, Select, Popup, InputState, Input, Progress, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 // @ts-expect-error Herdr supplies this module at panel load and ships no type declarations
-import { exec, appHome, readTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings, window as appWindow } from "herdr";
+import { exec, appHome, checking, readTextFile, writeTextFile, terminals, knownAgents, agents, panes, spaces, machines, setAgentOrder, run, watchFolder, theme, themes, props, shared, setShared, openOverlay, closeOverlay, settings, window as appWindow } from "herdr";
 
 // Herdr's longest exec: queue.mjs gives each repository's reader up to 120 s, all at once, and ends a `remote-wait` itself
 // after 540 s.
 const EXEC_OPTIONS = { timeout: 600000 };
 // How long the inbox leaves a worker it could not read whole, an unread list of workers or a failed wait before it tries again.
 const REMOTE_RETRY_MS = 60000;
+// How often the inbox looks for a request of the Queue companion, and the one shape of value it answers: the value names a file.
+const REQUEST_MS = 1000;
+const REQUEST_VALUE = /^[0-9a-f]{32}$/;
+const PROOF_UNCONFIRMED = "Herdr has not confirmed that this question still waits.";
+const PROOF_UNREAD = "The saved proof for this question could not be read.";
+// Each live copy of the inbox, which share this module. Two can hold different marks and answers, so the companion is given neither's list.
+const liveInboxes = new Set();
 // GPUI gives an image whose width is a share, such as w_full, its picture's own pixel height, leaving bands above and
 // below a wide screenshot; a width in pixels gives it the height its proportions give. A taller one in the Inbox, the side
 // sheet or a merge report is held to this.
@@ -674,6 +683,25 @@ function inboxAgents() {
 }
 const workingHeldAgent = (agent) => HELD_APPS.includes(agent.app) && agent.status === "working";
 
+// Herdr's terminal list, which names the Running jobs, or null and why it was not read.
+function terminalRead() {
+  try {
+    return { list: terminals(), cause: null };
+  } catch (error) {
+    return { list: null, cause: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
+  }
+}
+
+// The value a companion's request file asks with, or null where its `text` holds none.
+function requestValue(text) {
+  try {
+    const value = JSON.parse(text)?.value;
+    return isText(value) && REQUEST_VALUE.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // An ask may be published before its session reports working. A replaced session can reuse its address. A stopped job's
 // label, status, life state or project may change while no session does.
 function menuReadKey({ blocked, running }, reports) {
@@ -795,6 +823,11 @@ function problemLine(t, text) {
 
 function mutedLine(t, text) {
   return div().text_color(t.muted).child(text);
+}
+
+// A problem line that wraps within its list's width.
+function noticeLine(t, text) {
+  return problemLine(t, text).w_full().min_w(0);
 }
 
 // Both sheets read left to right across two equal columns, then on to the next row.
@@ -2473,17 +2506,28 @@ export default class Queue extends View {
     // The minute redraw of the inbox, the Floor and the Board, null in the other views.
     /** @type {{ cancel(): void } | null} */
     this.minute = null;
+    // The inbox's look for the companion's requests, null in the other views and in Herdr's check, and the value it last answered.
+    /** @type {{ cancel(): void } | null} */
+    this.requests = null;
+    /** @type {string | null} */
+    this.answeredRequest = null;
     if (this.view === "panel") {
       this.watchAsks(cx);
       this.watchCache(cx);
     }
     if (["panel", "floor", "board"].includes(this.view)) this.minute = cx.timer.every(60000, (cx) => { if (appWindow()?.visible) cx.notify(); });
+    if (this.view === "panel" && !checking()) {
+      liveInboxes.add(this);
+      this.requests = cx.timer.every(REQUEST_MS, () => this.answerRequest());
+    }
   }
 
   async close() {
     this.closed = true;
     for (const watch of this.watches) watch.cancel();
     this.minute?.cancel();
+    this.requests?.cancel();
+    liveInboxes.delete(this);
     this.shotReturn?.watch.cancel();
     this.search?.release();
     if (this.view === "lightbox") setShared(shotClosedKey(this.overlay), true);
@@ -2875,12 +2919,16 @@ export default class Queue extends View {
     }
   }
 
-  // The lines naming a store, or a record in one, that the panel cannot read, each wrapping within its list's width.
-  storeNotices(t, ...stores) {
+  // The texts naming a store, or a record in one, that the panel cannot read.
+  storeProblems(...stores) {
     return stores.flatMap((store) => {
       const { bad, cause } = this.stored(store);
       return [...(cause === null ? [] : [`${store.all}: ${cause}`]), ...bad.map((key) => `${store.one}: ${key}`)];
-    }).map((text) => problemLine(t, text).w_full().min_w(0));
+    });
+  }
+
+  storeNotices(t, ...stores) {
+    return this.storeProblems(...stores).map((text) => noticeLine(t, text));
   }
 
   // A draft whose key left the items is dropped; an answerable question that came back at another version starts a
@@ -7353,16 +7401,11 @@ export default class Queue extends View {
     return { card: job.card, title: card?.title, ...this.jobProgress(agent.address, job, card?.column) };
   }
 
-  // The job of each Running session, null for one that is no job, and why the terminal list, which names them, was not read.
-  runningJobs(running) {
-    let list;
-    try {
-      list = terminals();
-      this.dropGoneSteps(list);
-    } catch (error) {
-      return { jobs: running.map(() => null), cause: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
-    }
-    return { jobs: running.map((agent) => this.runningJob(agent, list.find((terminal) => terminal?.address === agent.address))), cause: null };
+  // The job of each Running session, null for one that is no job or where the terminal list, which names them, was not read.
+  runningJobs(running, { list }) {
+    if (list === null) return running.map(() => null);
+    this.dropGoneSteps(list);
+    return running.map((agent) => this.runningJob(agent, list.find((terminal) => terminal?.address === agent.address)));
   }
 
   // A Running row, which offers nothing but Open: the spinner, where the session runs and its program; for a job, its space
@@ -7388,21 +7431,38 @@ export default class Queue extends View {
         .when(known, (line) => line.child(monoSpan(job.duration).flex_none().text_color(t.dim).accessibility_label(`Running for ${job.duration}`)))));
   }
 
+  // Whether a session the waiting menus depend on, and whether Herdr's machine list, changed since the latest reads.
+  inboxMoves(inbox, reports) {
+    return {
+      sessions: this.menusReadKey !== null && menuReadKey(inbox, reports) !== this.menusReadKey,
+      machines: this.machinesKey !== null && JSON.stringify(machines()) !== this.machinesKey,
+    };
+  }
+
+  // What the inbox draws, once the reads that a changed session or machine calls for have started.
+  inboxItems(cx) {
+    const inbox = inboxAgents();
+    const reports = menuTerminalReports();
+    const moves = this.inboxMoves(inbox, reports);
+    if (moves.sessions) this.readAsks(cx, inbox, reports);
+    if (moves.sessions || moves.machines) this.readRemote(cx);
+    this.machinesKey = JSON.stringify(machines());
+    return this.inboxList();
+  }
+
   // What the header and the list draw: the sessions that need the owner, with the stopped jobs and the open retros, those whose
   // ask is handled and those running; Herdr's agent navigation follows the sessions without the retros. `waiting` counts the
   // first three, a session a stopped job also names once, and `unsure` says that a session, the stopped jobs, the saved queue
   // or a project in it was not read, so more may wait. The stopped jobs are unread while a read of the waiting menus is
   // pending, too; `remotesUnread` says so of the workers' asks. A worker's ask whose session Herdr does not list is an entry
-  // with no `agent`; `listed` holds the address of every session it does.
-  inboxItems(cx) {
+  // with no `agent`; `listed` holds the address of every session it does. `moved` says that a session or machine changed since
+  // the latest reads, and `settled` that the latest read of the waiting menus ended whole and no session has changed since.
+  // It only computes, so the companion's answer can take it without starting a read.
+  inboxList() {
     const inbox = inboxAgents();
     const reports = menuTerminalReports();
     const local = Array.isArray(reports) ? reports : [];
-    const sessionsMoved = this.menusReadKey !== null && menuReadKey(inbox, reports) !== this.menusReadKey;
-    if (sessionsMoved) this.readAsks(cx, inbox, reports);
-    const machinesKey = JSON.stringify(machines());
-    if (sessionsMoved || (this.machinesKey !== null && machinesKey !== this.machinesKey)) this.readRemote(cx);
-    this.machinesKey = machinesKey;
+    const moves = this.inboxMoves(inbox, reports);
     const needs = [];
     const handled = [];
     const stopped = this.menus?.stopped.items ?? [];
@@ -7440,6 +7500,8 @@ export default class Queue extends View {
     const unreadProjects = this.state.kind === "read" && problemTexts(this.state.cache).length > 0;
     return {
       needs, stopped, retros, handled, running, unreadable: inbox.unreadable, unreadProjects, stoppedUnread, remotesUnread, listed,
+      jobTerminals: terminalRead(), moved: moves.sessions || moves.machines,
+      settled: !this.menusReading && this.menus !== null && this.menusFailure === null && this.watchFailure === null && !moves.sessions,
       waiting: needs.filter(({ agent }) => agent === undefined || !namedByStopped(agent)).length + stopped.length + retros.length,
       unsure: inbox.unreadable > 0 || stoppedUnread || remotesUnread || unreadProjects || this.state.kind !== "read",
     };
@@ -7465,32 +7527,86 @@ export default class Queue extends View {
         .child(closeControl(t, "fabraik-queue-panel-close", "Close Side Panel", "Close (Esc)", () => this.hidePanel(), true)));
   }
 
-  // The lines of a worker's answers not taken, then one for each worker not read whole, lead the list.
+  // The lines above the inbox's cards, each as the line that draws it and its text: those of a worker's answers not taken,
+  // then one for each worker not read whole, lead them.
+  inboxProblems({ running, unreadable, jobTerminals }) {
+    const unreadWorker = (name) => {
+      const read = this.remotes.get(name);
+      if (read === undefined || isWholeRead(read)) return [];
+      return [[problemLine, read.reached ? `Some questions on ${name} could not be read. Check its tabs.` : `${name} cannot be reached, so its questions were not read.`]];
+    };
+    return [
+      ...[...this.remoteResults.values()].map(({ line }) => [problemLine, line]),
+      ...this.workers.flatMap(unreadWorker),
+      ...(this.menusFailure ? [[problemLine, `Waiting menus unread: ${this.menusFailure}`]] : []),
+      ...(this.watchFailure ? [[problemLine, `Waiting menus unread: ${this.watchFailure}`]] : []),
+      ...(this.menus?.problems ?? []).map((text) => [problemLine, text]),
+      ...(this.menus?.stopped.problems ?? []).map((text) => [problemLine, text]),
+      ...this.storeProblems(HANDLED).map((text) => [noticeLine, text]),
+      ...(this.state.kind === "unreadable" ? [[problemLine, `Queue cache unreadable: ${this.state.error}`]] : []),
+      ...(Object.hasOwn(QUEUE_PENDING, this.state.kind) ? [[mutedLine, QUEUE_PENDING[this.state.kind]]] : []),
+      ...(unreadable > 0 ? [[problemLine, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`]] : []),
+      ...(jobTerminals.cause !== null && running.length > 0 ? [[problemLine, `Job steps not read: ${jobTerminals.cause}`]] : []),
+    ];
+  }
+
+  // Answers the companion's request, once for each value it asks with. A request that is absent or malformed asks nothing.
+  async answerRequest() {
+    const folder = `${this.home}/fabraik-companion`;
+    const value = requestValue(await readTextFile(`${folder}/request.json`).catch(() => null));
+    if (this.closed || value === null || value === this.answeredRequest) return;
+    this.answeredRequest = value;
+    // Refused where another copy has answered this value first, or the folder takes no file; the companion says it got no answer.
+    await writeTextFile(`${folder}/answer-${value}.json`, JSON.stringify(this.companionAnswer()), null).catch(() => {});
+  }
+
+  // The waiting items the inbox draws, in drawn order, with the lines above them; refused while another copy is live.
+  companionAnswer() {
+    if (liveInboxes.size > 1) return { format: 1, refused: "two-inboxes" };
+    const inbox = this.inboxList();
+    const none = { agent: null, ask: null, item: null, merge: null, shots: [], shotsUnread: null };
+    return {
+      format: 1, waiting: inbox.waiting, unsure: inbox.unsure || inbox.moved,
+      problems: [
+        ...this.inboxProblems(inbox).map(([, text]) => text),
+        ...(inbox.unreadProjects ? ["Some projects were not read."] : []),
+        ...(inbox.moved ? ["Sessions changed and their questions were not read yet."] : []),
+      ],
+      items: [
+        ...inbox.needs.map(({ agent, ask }) => ({
+          ...none, kind: "session", ask: ask ?? null, ...(ask !== undefined && this.companionProof(ask, inbox.settled)),
+          ...(agent !== undefined && { agent: { address: agent.address, space_name: agent.space_name, tab_name: agent.tab_name, status: agent.status, app: agent.app } }),
+        })),
+        ...inbox.stopped.map((item) => ({ ...none, kind: "stopped", item })),
+        ...inbox.retros.map((item) => ({ ...none, kind: "retro", item })),
+      ],
+    };
+  }
+
+  // The merge drawn under `ask` and its stored screenshots, or why none is named. The inbox goes on drawing a question that may
+  // have ended, so a screenshot is named only where the latest read, `settled`, found this one waiting and its deadline is ahead.
+  companionProof(ask, settled) {
+    const merge = showsMerge(ask) ? this.savedMerge(ask) : undefined;
+    if (merge === undefined) return {};
+    if (ask.answerable !== true || !settled || (isHeldMenu(ask) && !(Date.now() < ask.deadline))) return { merge, shotsUnread: PROOF_UNCONFIRMED };
+    try {
+      return { merge, shots: merge.missing ? [] : shotsOf(merge).map(({ path }) => path).filter(isStoredShot) };
+    } catch {
+      return { merge, shotsUnread: PROOF_UNREAD };
+    }
+  }
+
   // A session, the stopped jobs, a worker or a saved queue the panel has not read, a pending read of the waiting menus or of a worker included, may
   // still need the owner, so the empty state is not drawn then, and it claims only the sessions while a project was not read.
-  inboxLines(t, { needs, stopped, retros, handled, running, unreadable, unreadProjects, stoppedUnread, remotesUnread, listed, waiting }) {
+  inboxLines(t, inbox) {
+    const { needs, stopped, retros, handled, running, unreadable, unreadProjects, stoppedUnread, remotesUnread, listed, waiting, jobTerminals } = inbox;
     setAgentOrder([...new Set([...needs.flatMap(({ agent }) => (agent === undefined ? [] : [agent.address])),
       ...stopped.map((item) => item.terminal).filter((address) => listed.has(address)), ...running.map((agent) => agent.address)])]);
     const empty = unreadProjects ? `No session needs you. ${running.length} running. Some projects were not read.`
       : `Nobody needs you. ${running.length} running.`;
-    const { jobs, cause } = this.runningJobs(running);
-    const unreadLine = (name) => {
-      const read = this.remotes.get(name);
-      if (read === undefined || isWholeRead(read)) return [];
-      return [problemLine(t, read.reached ? `Some questions on ${name} could not be read. Check its tabs.` : `${name} cannot be reached, so its questions were not read.`)];
-    };
+    const jobs = this.runningJobs(running, jobTerminals);
     return [
-      ...[...this.remoteResults.values()].map(({ line }) => problemLine(t, line)),
-      ...this.workers.flatMap(unreadLine),
-      ...(this.menusFailure ? [problemLine(t, `Waiting menus unread: ${this.menusFailure}`)] : []),
-      ...(this.watchFailure ? [problemLine(t, `Waiting menus unread: ${this.watchFailure}`)] : []),
-      ...(this.menus?.problems ?? []).map((text) => problemLine(t, text)),
-      ...(this.menus?.stopped.problems ?? []).map((text) => problemLine(t, text)),
-      ...this.storeNotices(t, HANDLED),
-      ...(this.state.kind === "unreadable" ? [problemLine(t, `Queue cache unreadable: ${this.state.error}`)] : []),
-      ...(Object.hasOwn(QUEUE_PENDING, this.state.kind) ? [mutedLine(t, QUEUE_PENDING[this.state.kind])] : []),
-      ...(unreadable > 0 ? [problemLine(t, `Herdr reported ${plural(unreadable, "session")} this panel cannot read`)] : []),
-      ...(cause !== null && running.length > 0 ? [problemLine(t, `Job steps not read: ${cause}`)] : []),
+      ...this.inboxProblems(inbox).map(([line, text]) => line(t, text)),
       ...(waiting === 0 && (unreadable > 0 || stoppedUnread || remotesUnread || this.state.kind !== "read") ? [] : [v_flex().gap(12)
         .children(waiting === 0 ? [mutedLine(t, empty)]
           : [...needs.map(({ agent, ask }) => this.needsCard(t, agent, ask)), ...stopped.map((item) => this.stoppedCard(t, item)),

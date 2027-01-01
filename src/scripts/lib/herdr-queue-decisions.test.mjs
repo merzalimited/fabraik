@@ -368,7 +368,7 @@ async function redrawsEachMinute(host, name) {
   assert.equal(timer.cancelled, true, `closing ${name} cancels the timer`);
 }
 
-test('the Inbox, the Floor and the Board each start one timer, which redraws each minute while the window shows, reads nothing and ends with the view, and Decisions starts none', async () => {
+test("the Inbox, the Floor and the Board each start one minute timer, which redraws while the window shows, reads nothing and ends with the view, the Inbox starts one more, which looks for the companion's requests, and Decisions starts none", async () => {
   for (const view of LIFECYCLE_VIEWS) {
     const host = await loadPanel(OK, view.props, { lifecycle: true });
     host.setCache(panelCache([queueItem('merge', 5)]));
@@ -381,7 +381,7 @@ test('the Inbox, the Floor and the Board each start one timer, which redraws eac
   const panel = await loadPanel(OK, {}, { lifecycle: true });
   panel.setCache(panelCache([queueItem('merge', 5)]));
   await panel.started();
-  assert.deepEqual(timersOf(panel), [[60000, false]], 'the panel starts one timer, of a minute');
+  assert.deepEqual(timersOf(panel), [[60000, false], [1000, false]], "the panel starts two timers: its minute redraw, then its look for the companion's requests");
   assert.deepEqual([ran(panel), panel.runs], [[queueCall('menus', '[]')], []], 'the panel runs only its read of the waiting menus as it starts');
   await redrawsEachMinute(panel, 'the panel');
 });
@@ -1070,7 +1070,7 @@ test('a blocked session is a Needs you card on the next render, with its waiting
   assert.deepEqual(itemButtons(tree, ask.key), [], 'no card once the session works');
   tree = host.render();
   assert.ok(strings(tree).includes('Nobody needs you. 2 running.'), `the empty state counts the running sessions: ${strings(tree).join(' | ')}`);
-  assert.deepEqual(host.timers.map(({ ms }) => ms), [60000], "the inbox's one timer is its minute redraw");
+  assert.deepEqual(host.timers.map(({ ms }) => ms), [60000, 1000], "the inbox's timers are its minute redraw and its look for the companion's requests");
   assert.ok(commandsRun(host).every((command) => command === 'menus'), `the inbox runs only menus: ${commandsRun(host).join(' ')}`);
 });
 
@@ -1551,7 +1551,7 @@ test('each batch of changes under the ask folder reads the waiting menus once, a
   assert.deepEqual(commandsRun(host), ['menus', 'menus', 'menus'], 'the next batch, one more read');
   await host.panel.close();
   assert.ok(host.watches.filter((watch) => !watch.settled).length === 0 && host.watches.some((watch) => watch.cancelled), 'close cancels every open watch');
-  assert.deepEqual(host.timers.map(({ ms, cancelled }) => [ms, cancelled]), [[60000, true]], 'no timer but the minute redraw, cancelled too: none stands in for a watch');
+  assert.deepEqual(host.timers.map(({ ms, cancelled }) => [ms, cancelled]), [[60000, true], [1000, true]], "no timer but the minute redraw and the look for the companion's requests, cancelled too: none stands in for a watch");
 });
 
 test('an ask written while its session works is answerable once the session turns blocked, which reads the menus again', async () => {

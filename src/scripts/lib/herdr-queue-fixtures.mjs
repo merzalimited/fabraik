@@ -443,7 +443,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
       host.files[path] = text;
       return null;
     },
-    checking: () => host.checkingValue,
+    checking: () => host?.checkingValue ?? false,
   });
   const pending = [];
   const cx = {
