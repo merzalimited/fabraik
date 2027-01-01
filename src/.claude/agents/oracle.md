@@ -32,7 +32,7 @@ the unplanned reason:
 3. **Stalled diagnosis** — a bug the diagnosing-bugs loop failed on twice. Deliver a ranked hypothesis list with
    the observation that would confirm or kill each. For a third-party bug, search the vendor's EXACT error string
    against official docs first — often a documented limitation with no code fix; check dates.
-4. **Design tiebreak and technical arbitration** — an owner-directed or sign-off surface tiebreak, any mandatory
+4. **Design tiebreak and technical arbitration:** an owner-directed or sign-off surface tiebreak, any mandatory
    pre-build plan-review dispute that remains open after Round 1 (under `plan-review.md`'s Design Gate), or the single
    shared Build/Final strike or spent-cap technical ruling for any card (under `repair-stop.md`). Pick the smallest
    compliant design or repair that keeps every acceptance criterion, required test, and guard, or direct the job to park

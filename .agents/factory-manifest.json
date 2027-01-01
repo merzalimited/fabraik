@@ -675,7 +675,7 @@
     },
     {
       "path": ".claude/agents/oracle.md",
-      "sha256": "ff80f2a78b7b1728d5c1db13d1efcc6f185dc17d7e81862e4bb6e766af5a076a"
+      "sha256": "86c009f0a02b1238dbe181034b205846cfb92bbb9e375673c9825a6f4a51a364"
     },
     {
       "path": ".claude/agents/plan-reviewer.md",
@@ -1191,7 +1191,7 @@
     },
     {
       "path": ".codex/agents/oracle.toml",
-      "sha256": "6b53b2ea913b0b0f1620cc13ea0ccd85187f386b041b7641d05554e00a3960ce"
+      "sha256": "92a43dcf4149b9d3e8eb7766514ce194937a5e1a50bcf6e10e3e6ffcdad7df6b"
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
