@@ -301,7 +301,8 @@ function panelStep({ root, repository, enrollment, home, machine }) {
 }
 
 // The folder whose panel membership, coordinator and startup the check reads for the root checkout `repository`: the
-// Home the panel lists that enrolls it, else itself; with `enrollment`, why that Home's list could not be read.
+// Home the panel lists that enrolls it, else itself, a repository that Home refuses included; with `enrollment`, why that
+// Home's list could not be read.
 function operationalRoot(repository, home) {
   const { panel, record } = panelPaths(home);
   let owned;
@@ -312,7 +313,8 @@ function operationalRoot(repository, home) {
     return { root: repository };
   }
   try {
-    return { root: (owned && enrollingHome(repository, owned.repositories)?.home) ?? repository };
+    const enrolled = owned && enrollingHome(repository, owned.repositories);
+    return { root: enrolled?.use === 'usable' ? enrolled.home : repository };
   } catch (error) {
     return { root: repository, enrollment: messageOf(error) };
   }
@@ -758,7 +760,8 @@ function preflight({ root, env, machine }) {
     } catch (error) {
       throw refusal(messageOf(error), 'correct the project list of the Home that enrolls this repository, then rerun herdr-setup');
     }
-    if (enrolled) throw refusal(`${root} is enrolled in Home ${enrolled.home}; machine setup runs there`, `run ${setupCommand(machine, enrolled.home)}`);
+    // A Home that lists this repository without enrolling it does not own its machine setup, so setup goes on here.
+    if (enrolled.use === 'usable') throw refusal(`${root} is enrolled in Home ${enrolled.home}; machine setup runs there`, `run ${setupCommand(machine, enrolled.home)}`);
     const drift = releaseDrift({ repository: root, home: null, panelRelease: owned.release, machine, command: 'herdr-setup' });
     const listed = owned.repositories.includes(root);
     if (drift?.refresh) {

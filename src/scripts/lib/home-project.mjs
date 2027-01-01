@@ -1,5 +1,6 @@
 // home-project.mjs — one listed project of a home, resolved from the home's own project list.
 //
+// homeProjectUse is the one lookup that answers whether a home's project may be used: usable, refused or unlisted.
 // Board reads, board moves and coordinator actions resolve a project's unique entry in `.agents/home-projects.json`
 // and verify its clone's origin. Coordinator actions also require `"coordinated": true`. The enrollment report
 // checks those prerequisites independently. registeredWorktree refuses a job checkout Git does not register for the clone.
@@ -9,7 +10,7 @@ import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { gitEnvironment, githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
-import { parseWorktreeList, sameFolder } from './job-cards.mjs';
+import { FULL_COMMIT, JOB_BRANCH_REF, parseWorktreeList, sameFolder } from './job-cards.mjs';
 import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { cardKindsProblem, parseCardKinds } from './tracker.mjs';
@@ -55,6 +56,8 @@ function realPath(path) {
   }
 }
 
+const projectListPath = (home) => join(home, '.agents', 'home-projects.json');
+
 // The list as the verify-green hook recognises a home: a regular file under a real `.agents` folder.
 function readList(home, listPath, refuse, parse = projectsFromListBytes) {
   const agents = dirname(listPath);
@@ -72,6 +75,7 @@ function readList(home, listPath, refuse, parse = projectsFromListBytes) {
 }
 
 /** @typedef {{ labels: Record<string, string>, types?: Record<string, string> }} CardKinds */
+/** @typedef {HomeProjectEntry & { repositoryId: string }} LaunchableEntry */
 /** @typedef {{ name: string, path: string, repository: string, repositoryId?: string, cardKinds?: CardKinds, board: { owner: string, project: number }, coordinated?: boolean }} HomeProjectEntry */
 
 /**
@@ -175,142 +179,331 @@ function placementRefusal(entry, home, runtimes) {
   return undefined;
 }
 
+const notCoordinated = (entry) => `project "${entry.name}" is not marked "coordinated": true`;
+const recordsNoId = (entry) => `project "${entry.name}" records no repositoryId; record the one check-enrollment --project ${entry.name} prints`;
+
 /**
  * `entry` where the home at `home`, whose fetched main installs `runtimes`, may launch its jobs: coordinated, bound to the
  * repository ID it records, with its clone at the home's projects/<name> and, where the home runs Claude Code, a portable
  * name. Otherwise this throws the cause.
  * @param {HomeProjectEntry} entry @param {string} home @param {readonly string[]} runtimes
- * @returns {HomeProjectEntry & { repositoryId: string }}
+ * @returns {LaunchableEntry}
  */
 export function launchableEntry(entry, home, runtimes) {
-  if (entry.coordinated !== true) throw new Error(`project "${entry.name}" is not marked "coordinated": true`);
+  if (entry.coordinated !== true) throw new Error(notCoordinated(entry));
   const { repositoryId } = entry;
-  if (repositoryId === undefined) {
-    throw new Error(`project "${entry.name}" records no repositoryId; record the one check-enrollment --project ${entry.name} prints`);
-  }
+  if (repositoryId === undefined) throw new Error(recordsNoId(entry));
   const refusal = placementRefusal(entry, home, runtimes);
   if (refusal) throw new Error(refusal);
   return { ...entry, repositoryId };
 }
 
+/** @typedef {{ home: string, entry: LaunchableEntry, worktree: string, worklog: string }} HomeJob */
+
+/** @typedef {{ use: 'refused', home: string, cause: string, legacy?: true }} RefusedUse */
+/** @typedef {{ use: 'unlisted', home: string, cause: string }} UnlistedUse */
+/** @typedef {{ use: 'usable', home: string, entry: LaunchableEntry, repositoryId: string }} LaunchableUse */
+/** @typedef {{ use: 'usable', home: string, job: HomeJob }} JobUse */
+/** @typedef {{ use: 'usable', home: string, entry: HomeProjectEntry, boardRepository: string }} NamedUse */
+/** @typedef {{ use: 'usable', home: string, entry: HomeProjectEntry }} CoordinatedUse */
+/** @typedef {{ use: 'usable', home: string, basis: 'layout', repository: string }} LayoutUse */
+
+/** @typedef {{ clone: string, runtimes: readonly string[] }} CloneFind */
+/** @typedef {{ position: string, runtimesOf?: (home: string) => readonly string[] }} PositionFind */
+/** @typedef {{ job: string, env?: NodeJS.ProcessEnv }} JobFind */
+/** @typedef {{ name: string, enrolledOnly?: boolean, listHome?: string, git?: (args: string[]) => string,
+ *   startupOrigin?: (folder: string, cloneRoots: string[]) => string, clone?: string }} NameFind */
+/** @typedef {{ folder: string }} FolderFind */
+/** @typedef {{ repositoryId: string | undefined }} RepositoryIdFind */
+/** @typedef {{ bound: string | undefined, runtimes: readonly string[] }} BoundFind */
+/** @typedef {{ checkout: { project: string, path: string, top: string, commonDir: string, head: string, branch: string, repository: string | null } }} CheckoutFind */
+
 /**
- * The entry of the home at `home` whose clone is `root`, where launchableEntry admits it under `runtimes`; otherwise this throws.
- * @param {string} home @param {string} root @param {readonly string[]} runtimes
+ * Whether the project `find` names may be used from the home at `home`: `usable` with what was found, `refused` where the
+ * list holds it and a check fails, or `unlisted`, each of the last two with its `cause`. `legacy` marks the refusal of an
+ * old entry with no repositoryId, which callers treat as an ordinary checkout. A list that cannot be read throws. `find` is one of:
+ * - `clone`: the entry whose clone is that folder, launchable under `runtimes`. A missing list throws.
+ * - `position`: the entry of a clone at the home's projects/<name>, launchable under the runtimes `runtimesOf(home)` reads.
+ * - `job`: the job worktree at the home's worktrees/<name>/<job>, its Git reads under `env`.
+ * - `name`: the entry of that name in the list of `listHome`, its clone's origin and board owner checked, coordinated unless
+ *   `enrolledOnly` is false and, with `clone`, its clone that folder. A missing list throws.
+ * - `folder` and `repositoryId`: the entry with that clone or ID, judged on coordination alone.
+ * - `bound`: the one launchable entry that records that ID. Any other count is refused, an ID no entry records included.
+ * - `checkout`: a job checkout judged on the Git answers given, never on the list, as `basis: 'layout'` says.
+ * @overload @param {{ home: string, find: CloneFind | PositionFind }} question @returns {LaunchableUse | RefusedUse | UnlistedUse}
  */
-export function launchableEntryAt(home, root, runtimes) {
-  const listPath = join(home, '.agents', 'home-projects.json');
-  const refuse = (cause) => new Error(`${listPath}: ${cause}`);
-  const entry = readList(home, listPath, refuse).find((candidate) => samePath(candidate.path, root));
-  if (entry === undefined) throw refuse(`no project's clone is ${root}`);
+/** @overload @param {{ home: string, find: JobFind }} question @returns {JobUse | RefusedUse | UnlistedUse} */
+/** @overload @param {{ home: string, find: NameFind }} question @returns {NamedUse | RefusedUse | UnlistedUse} */
+/** @overload @param {{ home: string, find: FolderFind | RepositoryIdFind }} question @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
+/** @overload @param {{ home: string, find: BoundFind }} question @returns {LaunchableUse | RefusedUse} */
+/** @overload @param {{ home: string, find: CheckoutFind }} question @returns {LayoutUse | RefusedUse} */
+/** @param {{ home: string, find: CloneFind | PositionFind | JobFind | NameFind | FolderFind | RepositoryIdFind | BoundFind | CheckoutFind }} question */
+export function homeProjectUse({ home, find }) {
+  // Before `clone`, which a name question may carry too.
+  if ('name' in find) return nameUse(home, find);
+  if ('clone' in find) return cloneUse(home, find);
+  if ('position' in find) return positionUse(home, find);
+  if ('job' in find) return jobUse(home, find);
+  if ('folder' in find) return folderUse(home, find);
+  if ('repositoryId' in find) return repositoryIdUse(home, find);
+  if ('bound' in find) return boundUse(home, find);
+  return checkoutUse(home, find);
+}
+
+/** @param {HomeProjectEntry} entry @param {string} home @param {readonly string[]} runtimes @returns {LaunchableUse | RefusedUse} */
+function launchableUse(entry, home, runtimes) {
   try {
-    return launchableEntry(entry, home, runtimes);
+    const launchable = launchableEntry(entry, home, runtimes);
+    return { use: 'usable', home, entry: launchable, repositoryId: launchable.repositoryId };
   } catch (error) {
-    throw refuse(/** @type {Error} */ (error).message);
+    return { use: 'refused', home, cause: `${projectListPath(home)}: ${/** @type {Error} */ (error).message}` };
   }
 }
 
-/**
- * Whether `dir` is an enrolled project's clone by its position: <home>/projects/<name>, where the home at <home> lists
- * <name> as an entry launchableEntry admits under the runtimes `runtimesOf(home)` reads from the home's fetched main.
- * Every entry whose clone is `dir` or whose name is `dir`'s folder name counts, so an entry named after the folder that
- * records another path fails the launch check, and a legacy entry listed first hides none that records a repositoryId.
- * False where the home keeps no list or lists no such entry that records a repositoryId. Otherwise a list or settings
- * read that fails throws its cause, and where no such entry passes the launch check, the first one's failure throws.
- * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
- */
-export function enrolledClone(dir, runtimesOf = (home) => readJobPolicy({ cwd: home, home }).runtimes) {
-  if (basename(dirname(dir)) !== 'projects') return false;
-  const home = dirname(dirname(dir));
-  const entries = (listedProjects(home) ?? []).filter((candidate) => (samePath(candidate.path, dir) || candidate.name === basename(dir))
-    && candidate.repositoryId !== undefined);
-  if (!entries.length) return false;
-  const refuse = (error) => new Error(`${join(home, '.agents', 'home-projects.json')}: ${/** @type {Error} */ (error).message}`);
+/** @param {string} home @param {CloneFind} find @returns {LaunchableUse | RefusedUse | UnlistedUse} */
+function cloneUse(home, { clone, runtimes }) {
+  const listPath = projectListPath(home);
+  const entry = readList(home, listPath, (cause) => new Error(`${listPath}: ${cause}`)).find((candidate) => samePath(candidate.path, clone));
+  if (entry === undefined) return { use: 'unlisted', home, cause: `${listPath}: no project's clone is ${clone}` };
+  return launchableUse(entry, home, runtimes);
+}
+
+// Every entry whose clone is `position` or whose name is its folder name counts, so an entry named after the folder that
+// records another path fails the launch check, and a legacy entry listed first hides none that records a repositoryId.
+// A later entry that passes the launch check wins over an earlier one's failure.
+/** @param {string} home @param {PositionFind} find @returns {LaunchableUse | RefusedUse | UnlistedUse} */
+function positionUse(home, { position, runtimesOf = (at) => readJobPolicy({ cwd: at, home: at }).runtimes }) {
+  if (basename(dirname(position)) !== 'projects' || !samePath(cloneHome(position), home)) {
+    return { use: 'unlisted', home, cause: `${position} is not in the projects folder of ${home}` };
+  }
+  const listPath = projectListPath(home);
+  const matching = (listedProjects(home) ?? []).filter((candidate) => samePath(candidate.path, position) || candidate.name === basename(position));
+  if (!matching.length) return { use: 'unlisted', home, cause: `${listPath}: no project's clone is ${position}` };
+  const recorded = matching.filter((candidate) => candidate.repositoryId !== undefined);
+  if (!recorded.length) return { use: 'refused', home, legacy: true, cause: `${listPath}: ${recordsNoId(matching[0])}` };
   let runtimes;
   try {
     runtimes = runtimesOf(home);
   } catch (error) {
-    throw refuse(error);
+    throw new Error(`${listPath}: ${/** @type {Error} */ (error).message}`);
   }
-  let first;
-  for (const entry of entries) {
-    try {
-      launchableEntry(entry, home, runtimes);
-      return true;
-    } catch (error) {
-      first ??= refuse(error);
-    }
-  }
-  throw first;
+  const answers = recorded.map((entry) => launchableUse(entry, home, runtimes));
+  return answers.find(({ use }) => use === 'usable') ?? answers[0];
 }
 
-/** @typedef {{ home: string, entry: HomeProjectEntry & { repositoryId: string }, worktree: string, worklog: string }} HomeJob */
-
-// The home job at `path` as `{ job }`, `{ refusal }` naming the check a worktree at the position of a project the home
-// lists as coordinated or with a repositoryId fails, so an entry that keeps its repositoryId but is no longer coordinated
-// is refused, or null where `path` is at no such position, the home keeping no list or listing no project of that name
-// that is coordinated or records a repositoryId; a list or settings file that cannot be read throws.
-/** @param {string} path @param {string} [home] @param {NodeJS.ProcessEnv} [env] the environment Git runs under @returns {{ job: HomeJob } | { refusal: string } | null} */
-function homeJobAt(path, home, env) {
+// An entry that keeps its repositoryId but is no longer coordinated is refused, never legacy.
+/** @param {string} home @param {JobFind} find @returns {JobUse | RefusedUse | UnlistedUse} */
+function jobUse(home, { job: path, env }) {
   const projectFolder = dirname(realPath(path));
   const worktrees = dirname(projectFolder);
-  const owner = home ?? dirname(worktrees);
-  if (basename(worktrees) !== 'worktrees' || !samePath(dirname(worktrees), owner)) return null;
+  if (basename(worktrees) !== 'worktrees' || !samePath(dirname(worktrees), home)) {
+    return { use: 'unlisted', home, cause: `${path} is not a job folder in the worktrees folder of ${home}` };
+  }
   const name = basename(projectFolder);
-  const projects = listedProjects(owner);
-  if (projects === null) return null;
-  const refusal = (cause) => ({ refusal: `${join(owner, '.agents', 'home-projects.json')}: ${cause}` });
-  const named = projects.filter((candidate) => candidate.name === name);
+  const listPath = projectListPath(home);
+  const named = (listedProjects(home) ?? []).filter((candidate) => candidate.name === name);
+  if (!named.length) return { use: 'unlisted', home, cause: `${listPath}: no project is named "${name}"` };
   const listed = named.find((candidate) => candidate.coordinated === true) ?? named.find((candidate) => candidate.repositoryId !== undefined);
-  if (listed === undefined) return null;
-  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: owner, env }) });
+  if (listed === undefined) return { use: 'refused', home, legacy: true, cause: `${listPath}: ${notCoordinated(named[0])}` };
+  const { runtimes } = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home, env }) });
   let entry;
   let worktree;
   try {
-    entry = launchableEntry(listed, owner, runtimes);
+    entry = launchableEntry(listed, home, runtimes);
     worktree = registeredWorktree(entry.path, path, env);
   } catch (error) {
-    return refusal(/** @type {Error} */ (error).message);
+    return { use: 'refused', home, cause: `${listPath}: ${/** @type {Error} */ (error).message}` };
   }
-  return { job: { home: owner, entry, worktree, worklog: join(owner, '.claude', 'worklog', name) } };
+  return { use: 'usable', home, job: { home, entry, worktree, worklog: join(home, '.claude', 'worklog', name) } };
+}
+
+/** @param {string} home @param {NameFind} find @returns {NamedUse | RefusedUse | UnlistedUse} */
+function nameUse(home, { name, enrolledOnly = true, listHome = home, git, startupOrigin, clone }) {
+  const listPath = projectListPath(listHome);
+  const refusals = new Set();
+  const refuse = (cause) => {
+    const error = new Error(`${listPath}: ${cause}`);
+    refusals.add(error);
+    return error;
+  };
+  const projects = readList(home, listPath, refuse);
+  const entry = projects.find((candidate) => candidate.name === name);
+  if (entry === undefined) return { use: 'unlisted', home, cause: `${listPath}: no project is named "${name}"` };
+  let repositoryName;
+  try {
+    if (enrolledOnly && entry.coordinated !== true) throw refuse(notCoordinated(entry));
+    assertCloneOrigin(entry, { projects, git, startupOrigin, refuse });
+    repositoryName = boardRepository(entry, refuse);
+  } catch (error) {
+    // Only an error `refuse` made is a refusal: one the startup callback throws reaches its caller as the same object.
+    if (!refusals.has(error)) throw error;
+    return { use: 'refused', home, cause: /** @type {Error} */ (error).message };
+  }
+  const cause = clone === undefined ? undefined : cloneRefusal(entry, clone);
+  return cause === undefined ? { use: 'usable', home, entry, boardRepository: repositoryName } : { use: 'refused', home, cause };
+}
+
+// Why `clone` is not the clone of `entry` whose fetch and push reach the listed repository, or undefined. The effective
+// origin, as enrollment reads it with git's URL rewrites applied, must name that repository too, so a rewrite cannot send
+// a command's fetch or push to another one. It is read in the environment a command's git runs in, since configuration
+// only the caller's environment carries could otherwise name the right repository here and not there.
+/** @param {HomeProjectEntry} entry @param {string} clone */
+function cloneRefusal(entry, clone) {
+  let same;
+  try {
+    same = sameFolder(longRealpath(clone), longRealpath(entry.path), process.platform);
+  } catch {
+    same = false;
+  }
+  if (!same) return `--clone ${clone} is not project "${entry.name}"'s clone ${entry.path}`;
+  const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: entry.path, env: gitEnvironment() });
+  let slug;
+  try {
+    slug = deliveryOriginSlug(readOrigin({ git }));
+  } catch {
+    slug = undefined;
+  }
+  if (slug?.toLowerCase() === entry.repository.toLowerCase()) return undefined;
+  return `git sends project "${entry.name}"'s clone origin somewhere other than ${entry.repository}`;
+}
+
+// `entry` judged on coordination alone. The cause names no path, so enrollingHome's callers may report it.
+/** @param {string} home @param {HomeProjectEntry} entry @returns {CoordinatedUse | RefusedUse} */
+function coordinationUse(home, entry) {
+  return entry.coordinated === true ? { use: 'usable', home, entry } : { use: 'refused', home, cause: notCoordinated(entry) };
+}
+
+/** @param {string} home @param {FolderFind} find @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
+function folderUse(home, { folder }) {
+  const held = (listedProjects(home) ?? []).filter((candidate) => samePath(candidate.path, folder));
+  const entry = held.find((candidate) => candidate.coordinated === true) ?? held[0];
+  return entry === undefined ? { use: 'unlisted', home, cause: `no project's clone is ${folder}` } : coordinationUse(home, entry);
+}
+
+/** @param {string} home @param {RepositoryIdFind} find @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
+function repositoryIdUse(home, { repositoryId }) {
+  const entry = listedProjects(home)?.find((candidate) => candidate.repositoryId !== undefined && candidate.repositoryId === repositoryId);
+  return entry === undefined ? { use: 'unlisted', home, cause: `no project records the repository ID ${repositoryId}` } : coordinationUse(home, entry);
+}
+
+// Each coordinated entry is judged on its own reread of the list, and one whose reread fails counts for nothing.
+/** @param {string} home @param {BoundFind} find @returns {LaunchableUse | RefusedUse} */
+function boundUse(home, { bound, runtimes }) {
+  const matches = (homeProjectUses(home) ?? []).flatMap(({ use, entry }) => {
+    if (use !== 'usable') return [];
+    try {
+      const answer = cloneUse(home, { clone: entry.path, runtimes });
+      return answer.use === 'usable' && answer.repositoryId === bound ? [answer] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (matches.length === 1) return matches[0];
+  return { use: 'refused', home, cause: `${matches.length} enrolled projects of ${home} record the repository ID ${bound}` };
+}
+
+/** @param {string} home @param {CheckoutFind} find @returns {LayoutUse | RefusedUse} */
+function checkoutUse(home, { checkout: { project, path, top, commonDir, head, branch, repository } }) {
+  const linkedToClone = longRealpath(top) === longRealpath(path)
+    && longRealpath(commonDir) === longRealpath(join(home, 'projects', project, '.git'));
+  if (linkedToClone && JOB_BRANCH_REF.test(branch) && FULL_COMMIT.test(head) && repository !== null) {
+    return { use: 'usable', home, basis: 'layout', repository };
+  }
+  return { use: 'refused', home, cause: `${path} is not a job worktree of ${home}'s clone projects/${project}, on a job branch at a full commit with a github.com origin` };
+}
+
+/**
+ * Every project the home at `home` lists, in list order, each usable or refused on coordination alone; null where it keeps
+ * no list. A list that cannot be read throws.
+ * @param {string} home
+ * @returns {((CoordinatedUse | RefusedUse) & { entry: HomeProjectEntry })[] | null}
+ */
+export function homeProjectUses(home) {
+  return listedProjects(home)?.map((entry) => ({ ...coordinationUse(home, entry), entry })) ?? null;
+}
+
+// The home the position of a job worktree at `path` names: three folders above its real path.
+export const jobHome = (path) => dirname(dirname(dirname(realPath(path))));
+
+// The home the position of a clone at `clone` names: two folders above it as written.
+export const cloneHome = (clone) => dirname(dirname(clone));
+
+/**
+ * The policy of a caller that also serves ordinary checkouts: a usable answer is returned and a refusal throws its cause,
+ * so a caller never falls back to treating a refused project as an ordinary checkout; legacy and unlisted are null, which is one.
+ * @template {{ use: 'usable' }} Usable
+ * @param {Usable | RefusedUse | UnlistedUse} answer
+ * @returns {Usable | null}
+ */
+export function admittedOrOrdinary(answer) {
+  if (answer.use === 'usable') return answer;
+  if (answer.use === 'refused' && !answer.legacy) throw new Error(answer.cause);
+  return null;
+}
+
+/**
+ * The worklog folder of the job checkout `worktree` under admittedOrOrdinary: the home's `.claude/worklog/<name>` for a job
+ * of the home at `home`, and the checkout's own `.claude/worklog` for an ordinary checkout.
+ * @param {{ home: string, worktree: string, env?: NodeJS.ProcessEnv }} options env is the environment Git runs under
+ */
+export function jobWorklog({ home, worktree, env }) {
+  const admitted = admittedOrOrdinary(homeProjectUse({ home, find: { job: worktree, env } }));
+  return admitted?.job.worklog ?? join(worktree, '.claude', 'worklog');
+}
+
+/**
+ * The entry of the home at `home` whose clone is `root`, where launchableEntry admits it under `runtimes`; otherwise this throws.
+ * Kept for the coordinator callers #822 moves to homeProjectUse.
+ * @param {string} home @param {string} root @param {readonly string[]} runtimes
+ */
+export function launchableEntryAt(home, root, runtimes) {
+  const answer = homeProjectUse({ home, find: { clone: root, runtimes } });
+  if (answer.use !== 'usable') throw new Error(answer.cause);
+  return answer.entry;
+}
+
+/**
+ * Whether `dir` is an enrolled project's clone by its position, as homeProjectUse's `position` answers for the home two
+ * folders above it under admittedOrOrdinary: false where it is legacy or unlisted, and a refusal throws.
+ * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
+ */
+export function enrolledClone(dir, runtimesOf) {
+  return admittedOrOrdinary(homeProjectUse({ home: cloneHome(dir), find: { position: dir, runtimesOf } })) !== null;
 }
 
 /**
  * The home job at `path`: a worktree at `<home>/worktrees/<name>/<job>` that git registers for the clone of the coordinated
  * entry `<name>` of the home at `home`, three folders above it unless given, which launchableEntry admits under the home's
  * fetched main. Null where `path` is no such worktree; a list or settings file that cannot be read throws.
+ * Kept for the coordinator and Queue callers #822 moves to homeProjectUse.
  * @param {string} path @param {string} [home] @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  * @returns {HomeJob | null}
  */
-export function homeJobOf(path, home, env) {
-  const found = homeJobAt(path, home, env);
-  return found && 'job' in found ? found.job : null;
+export function homeJobOf(path, home = jobHome(path), env) {
+  const answer = homeProjectUse({ home, find: { job: path, env } });
+  return answer.use === 'usable' ? answer.job : null;
 }
 
 /**
- * The home job at `path` as homeJobOf finds it, null where `path` is not at `<home>/worktrees/<name>/<job>`, that home
- * keeps no project list or it lists no project `<name>` that is coordinated or records a repositoryId. A worktree at
- * such a project's position which the home does not admit, an uncoordinated entry with a repositoryId included, throws
- * the failed check, so a caller never falls back to treating it as an ordinary checkout.
+ * The home job at `path` under admittedOrOrdinary, its home three folders above it: null for an ordinary checkout, and a
+ * job the home refuses throws. Kept for the Queue callers #822 moves to homeProjectUse.
  * @param {string} path @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  * @returns {HomeJob | null}
  */
 export function admittedHomeJob(path, env) {
-  const found = homeJobAt(path, undefined, env);
-  if (found && 'refusal' in found) throw new Error(found.refusal);
-  return found?.job ?? null;
+  return admittedOrOrdinary(homeProjectUse({ home: jobHome(path), find: { job: path, env } }))?.job ?? null;
 }
 
 /**
- * The worklog folder of the job checkout `worktree`: its home's `.claude/worklog/<name>` for a home job, as
- * admittedHomeJob finds it, and the checkout's own `.claude/worklog` otherwise. A home job the home refuses throws.
+ * jobWorklog for the home three folders above `worktree`. Kept for the Queue callers #822 moves to jobWorklog.
  * @param {string} worktree @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  */
-export const jobWorklogDir = (worktree, env) => admittedHomeJob(worktree, env)?.worklog ?? join(worktree, '.claude', 'worklog');
+export const jobWorklogDir = (worktree, env) => jobWorklog({ home: jobHome(worktree), worktree, env });
 
 /**
  * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
  * as admittedHomeJob finds it, and `cwd`'s own otherwise; a home job the home refuses throws. With `herdr`, a header
- * whose Herdr add-on is off throws, as readFetchedSettings says.
+ * whose Herdr add-on is off throws, as readFetchedSettings says. The default `home` is kept for the Queue callers #822 moves.
  * @param {{ cwd: string, home?: string, herdr?: boolean, env?: NodeJS.ProcessEnv }} options env is the environment Git runs under
  */
 export function readJobPolicy({ cwd, env, home = admittedHomeJob(cwd, env)?.home, herdr = false }) {
@@ -324,19 +517,20 @@ export function readJobPolicy({ cwd, env, home = admittedHomeJob(cwd, env)?.home
  * @returns {HomeProjectEntry[] | null}
  */
 export function listedProjects(home) {
-  const listPath = join(home, '.agents', 'home-projects.json');
+  const listPath = projectListPath(home);
   if (lstatSync(listPath, { throwIfNoEntry: false }) === undefined) return null;
   return readList(home, listPath, (cause) => new Error(`${listPath}: ${cause}`));
 }
 
 /**
  * Every project of the home at `home` marked coordinated, `[]` where the home keeps no list. A list that exists must be
- * valid, so one that cannot be read throws rather than reading as no projects.
+ * valid, so one that cannot be read throws rather than reading as no projects. Kept for the coordinator and Queue callers
+ * #822 moves to homeProjectUses, and for readSettingsState.
  * @param {string} home
  * @returns {{ name: string, root: string }[]}
  */
 export function coordinatedHomeProjects(home) {
-  return (listedProjects(home) ?? []).filter((entry) => entry.coordinated === true).map((entry) => ({ name: entry.name, root: entry.path }));
+  return (homeProjectUses(home) ?? []).filter(({ use }) => use === 'usable').map(({ entry }) => ({ name: entry.name, root: entry.path }));
 }
 
 /**
@@ -410,16 +604,19 @@ export function homeProject({ home, name, git, gh = ghExec }) {
  * @returns {{ root: string, repository: string, repositoryId?: string, key: string, readBoard: (gh: (args: string[]) => string) => BoardIdentity,
  *   cardKinds: (configured: CardKinds, identity?: BoardIdentity) => { kinds: CardKinds, unread?: undefined } | { unread: string, kinds?: undefined } }}
  */
-export function localHomeProject({ home, listHome = home, name, git, enrolledOnly = true, startupOrigin }) {
-  const listPath = join(listHome, '.agents', 'home-projects.json');
-  const refuse = (cause) => new Error(`${listPath}: ${cause}`);
-  const projects = readList(home, listPath, refuse);
+export function localHomeProject({ home, listHome, name, git, enrolledOnly, startupOrigin }) {
+  return namedProject(home, { name, enrolledOnly, listHome, git, startupOrigin });
+}
 
-  const entry = projects.find((candidate) => candidate.name === name);
-  if (entry === undefined) throw refuse(`no project is named "${name}"`);
-  if (enrolledOnly && entry.coordinated !== true) throw refuse(`project "${name}" is not marked "coordinated": true`);
-  assertCloneOrigin(entry, { projects, git, startupOrigin, refuse });
-  const repositoryName = boardRepository(entry, refuse);
+// The project homeProjectUse answers usable for the name question `find`, with the board and card-kind reads
+// localHomeProject describes; a refused or unlisted one throws its cause.
+/** @param {string} home @param {NameFind} find @returns {ReturnType<typeof localHomeProject>} */
+function namedProject(home, find) {
+  const answer = homeProjectUse({ home, find });
+  if (answer.use !== 'usable') throw new Error(answer.cause);
+  const { entry, boardRepository: repositoryName } = answer;
+  const listPath = projectListPath(find.listHome ?? home);
+  const refuse = (cause) => new Error(`${listPath}: ${cause}`);
   // Read once, since a command asks for the kinds before and after its board read.
   /** @type {ReturnType<typeof declaredCardKinds> | undefined} */
   let declared;
@@ -433,33 +630,12 @@ export function localHomeProject({ home, listHome = home, name, git, enrolledOnl
   };
 }
 
-// The enrolled project `name` of the Home at `home`, by default the one the working directory is in: listed, coordinated
-// and its clone's origin the listed repository, as localHomeProject checks with no GitHub read, and its clone the folder
-// `clone` names. The clone's effective origin, as enrollment reads it with git's URL rewrites applied, must name the listed
-// repository too, so a rewrite cannot send a command's fetch or push to another one. It is read in the environment a
-// command's git runs in, since configuration only the caller's environment carries could otherwise name the right
-// repository here and not there.
+// The enrolled project `name` of the home at `home`, as localHomeProject checks it with no GitHub read, its clone the
+// folder `clone` names and that clone's effective origin the listed repository. The default `home`, the one the working
+// directory is in, is kept for the Queue caller #822 moves.
 /** @param {{ project: string, clone: string, home?: string }} options */
 export function enrolledProject({ project: name, clone, home = workingHome() }) {
-  const listed = localHomeProject({ home, name });
-  let same;
-  try {
-    same = sameFolder(longRealpath(clone), longRealpath(listed.root), process.platform);
-  } catch {
-    same = false;
-  }
-  if (!same) throw new Error(`--clone ${clone} is not project "${name}"'s clone ${listed.root}`);
-  const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: listed.root, env: gitEnvironment() });
-  let slug;
-  try {
-    slug = deliveryOriginSlug(readOrigin({ git }));
-  } catch {
-    slug = undefined;
-  }
-  if (slug?.toLowerCase() !== listed.repository.toLowerCase()) {
-    throw new Error(`git sends project "${name}"'s clone origin somewhere other than ${listed.repository}`);
-  }
-  return listed;
+  return namedProject(home, { name, clone });
 }
 
 /** @param {HomeProjectEntry} entry @param {CardKinds} configured @param {BoardIdentity | undefined} identity
@@ -653,7 +829,7 @@ function readBoardIdentity(entry, repository, gh, refuse, enrollment = false) {
 // Read one candidate even before it is coordinated. Compare the key separately so a collision leaves the other checks usable.
 /** @param {{ home: string, name: string, git: (args: string[]) => string }} options */
 export function readEnrollmentProject({ home, name, git }) {
-  const listPath = join(home, '.agents', 'home-projects.json');
+  const listPath = projectListPath(home);
   const refuse = (cause) => new Error(cause);
   let projects;
   try {
@@ -709,27 +885,37 @@ function underProjects(folder, home) {
 }
 
 /**
- * The one of the `homes` whose project list marks `folder` as an enrolled (coordinated) project, with that entry, or null
- * where none does. Two homes listing the clone throw, and so does a home whose list cannot be read where `folder` is under
- * that home's projects/; any other folder ignores that home. The messages name no path, so a caller may report them.
+ * What the `homes` say of the clone at `folder`, each asked homeProjectUse's `folder` question: usable with the one home
+ * that enrolls it and its entry, else the first home's refusal, else unlisted. Two homes enrolling the clone throw, and so
+ * does a home whose list cannot be read where `folder` is under that home's projects/; any other folder ignores that home.
+ * With `repository`, an entry of the one enrolling home that names another is refused as a `mismatch`, which no other
+ * refusal carries. The messages name no path, so a caller may report them.
  * @param {string} folder
  * @param {readonly string[]} homes
- * @returns {{ home: string, entry: HomeProjectEntry } | null}
+ * @param {{ repository?: string }} [options]
+ * @returns {CoordinatedUse | (RefusedUse & { mismatch?: true, entry?: HomeProjectEntry }) | { use: 'unlisted' }}
  */
-export function enrollingHome(folder, homes) {
+export function enrollingHome(folder, homes, { repository } = {}) {
+  /** @type {CoordinatedUse[]} */
   const claims = [];
+  /** @type {RefusedUse[]} */
+  const refusals = [];
   const distinct = homes.filter((home, index) => homes.findIndex((other) => samePath(home, other)) === index);
   for (const home of distinct) {
-    let projects;
     try {
-      projects = listedProjects(home);
+      const answer = homeProjectUse({ home, find: { folder } });
+      if (answer.use === 'usable') claims.push(answer);
+      else if (answer.use === 'refused') refusals.push(answer);
     } catch {
       if (underProjects(folder, home)) throw new Error('the project list of the Home that holds that project cannot be read');
-      continue;
     }
-    const entry = projects?.find((candidate) => candidate.coordinated === true && samePath(candidate.path, folder));
-    if (entry) claims.push({ home, entry });
   }
   if (claims.length > 1) throw new Error('two Homes list that project as enrolled');
-  return claims[0] ?? null;
+  const [claim] = claims;
+  if (claim === undefined) return refusals[0] ?? { use: 'unlisted' };
+  const { home, entry } = claim;
+  if (repository !== undefined && entry.repository.toLowerCase() !== repository.toLowerCase()) {
+    return { use: 'refused', mismatch: true, home, entry, cause: `its Home enrolls that folder as ${entry.repository}, not ${repository}, so run check-enrollment` };
+  }
+  return claim;
 }

@@ -1781,7 +1781,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "7b77ebd4d95fcb323d579da2ce1004f914daba9feacf0ef8c01a3f8542a5f197"
+      "sha256": "d6a40605110df104f25fa3c4942cc8a14548727046802babbeaffbe2ffbaa7d9"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1865,7 +1865,7 @@
     },
     {
       "path": "scripts/lib/local-retro.mjs",
-      "sha256": "b47ba2ddb9a15055ae3effde9339bede5d45c3ee97e6d259372c131f40dbc7cd"
+      "sha256": "f215d3ae5b863644281ce7010909353d6833ba1c355a35bffb20463810c0c58c"
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
