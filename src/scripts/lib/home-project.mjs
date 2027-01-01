@@ -891,8 +891,8 @@ function underProjects(folder, home) {
 export function enrollingHome(folder, homes, { repository } = {}) {
   /** @type {CoordinatedUse[]} */
   const claims = [];
-  /** @type {ListedUses} */
-  const refused = [];
+  /** @type {ListedUses[]} */
+  const answers = [];
   const distinct = homes.filter((home, index) => homes.findIndex((other) => samePath(home, other)) === index);
   for (const home of distinct) {
     let uses;
@@ -904,12 +904,12 @@ export function enrollingHome(folder, homes, { repository } = {}) {
     }
     const held = uses.find((answer) => answer.use === 'usable' && samePath(answer.entry.path, folder));
     if (held?.use === 'usable') claims.push(held);
-    refused.push(...uses.filter((answer) => answer.use === 'refused'));
+    answers.push(uses);
   }
   if (claims.length > 1) throw new Error('two Homes list that project as enrolled');
   const [claim] = claims;
   if (claim === undefined) {
-    const held = refused.find(({ entry }) => samePath(entry.path, folder));
+    const held = answers.flat().find((answer) => answer.use === 'refused' && samePath(answer.entry.path, folder));
     return held === undefined ? { use: 'unlisted' } : coordinationUse(held.home, held.entry);
   }
   const { home, entry } = claim;
