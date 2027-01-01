@@ -32,7 +32,7 @@ section that hold it.
 
 ## Install
 
-### Install Fabraik in a new repository
+### Install v0.1.0 in a new repository
 
 [Install the workflow](INSTALL-WORKFLOW.md) holds this section. For a first walkthrough, see
 [Ship your first Fabraik card](GETTING-STARTED.md).

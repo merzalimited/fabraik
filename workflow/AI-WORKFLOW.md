@@ -220,8 +220,10 @@ keep narrow slices aligned:
   [the coding standards](../docs/CODING-STANDARDS.md), [the testing strategy](../docs/TESTING-STRATEGY.md) and (for UI
   repos) [the design system](../docs/DESIGN-SYSTEM.md), so patterns carry forward without relying on memory.
 - **Independent review challenges blind spots.** Set `"crossFamilyReview": true` in `.agents/factory-settings.json` to
-  authorize reviews by the other model family. Without it, the writing family reviews its own work without prompting,
-  and finished work waits for you at `check` unless you ask for the other family in chat.
+  authorize reviews by the other model family, which derive claims before reading evidence as
+  [the testing strategy](../docs/TESTING-STRATEGY.md#construction-modes) specifies. Without it, the writing family
+  reviews its own work without prompting, and finished work waits for you at `check` unless you ask for the other
+  family in chat.
 
   For single-owner tools, `"securityProfile": "personal-tool"` keeps real secret and guard checks while skipping
   hypothetical multi-tenant threats. Requested councils start immediately on your current service unless
