@@ -787,6 +787,7 @@ test('ANTI-REGRESSION: the desk lists and revokes devices, and nothing stored ca
 const DID_NOT_ANSWER = "Herdr's Inbox did not answer. Open Herdr and show the Inbox.";
 const COULD_NOT_BE_READ = "Herdr's Inbox gave an answer that could not be read. Try again.";
 const TWO_INBOXES = 'Two Inboxes are open in Herdr. Close one.';
+const EXCHANGE_FAILED = "The files that carry the Inbox's answer could not be read or changed.";
 const STORE_BUSY = 'The pairing store is busy. Try again.';
 const COMPANION = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/companion.mjs', import.meta.url));
 const MAX_SHOT = 8 * 1024 * 1024;
@@ -1081,6 +1082,19 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     await s.panel.close();
     assertSettled(s, [earlier]);
     assert.equal(readFileSync(join(s.folder, earlier), 'utf8'), text);
+  });
+
+  await t.test('a file that cannot be read or removed', async (t) => {
+    const s = scene(t);
+    s.inbox.reply = (look) => {
+      if (look === 1) mkdirSync(s.inbox.fileOf(s.inbox.values.at(-1)));
+      return undefined;
+    };
+    await assert.rejects(s.panel.ask(), { message: EXCHANGE_FAILED });
+    rmSync(s.inbox.fileOf(s.inbox.values.at(-1)), { recursive: true });
+    s.inbox.answers(ANSWER);
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    assertSettled(s);
   });
 });
 
