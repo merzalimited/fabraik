@@ -1329,6 +1329,12 @@ const placedLead = ({ cap = /** @type {number | 'off'} */ (5), workerHome = /** 
 // The line a sound preparation prints; `reply` replaces fields.
 const preparedLine = (card, commit, reply = {}) => JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card, ready: true, commit, homeMain: commit, cloneMain: 'c'.repeat(40), ...reply });
 
+// The line a start prints once card 5 is launched on the worker.
+const LAUNCHED = "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.";
+
+// Herdr's refusal of a launch as a real `hc run` gave one: exit 1, nothing on standard output and this on standard error.
+const launchRefused = (kind) => ({ code: 1, stdout: '', stderr: `${JSON.stringify({ error: { hint: 'pick another name, or kill the one holding it', kind, message: 'a live terminal is already named "enrolled-job-5"' } })}\n` });
+
 // What `hc exec --json` prints for a command that ended with `code` and printed `stdout` and `stderr`.
 const execReply = ({ code = 0, stdout = '', stderr = '', timedOut = false } = {}) => JSON.stringify({ code, ms: 120, signal: null, stderr: Buffer.from(stderr).toString('base64'),
   stdout: Buffer.from(stdout).toString('base64'), timed_out: timedOut, truncated: false });
@@ -2491,12 +2497,11 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
       { code: 1, lines: [NOT_READY], opened: 1, launches: 0, journal: undefined });
   });
 
-  const started = "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.";
   await t.test('the journal: whole, private and holding the launch when the job is launched', async () => {
     const { lines, atRun } = await startPlaced(shared, placedJob(shared));
     const { labels, argv } = placedLaunch(shared);
     const { startedAt, ...journal } = JSON.parse(atRun?.text ?? '{}');
-    assert.deepEqual({ lines, mode: atRun?.mode, journal, startedAt: new Date(startedAt).getTime() }, { lines: [started], mode: '600',
+    assert.deepEqual({ lines, mode: atRun?.mode, journal, startedAt: new Date(startedAt).getTime() }, { lines: [LAUNCHED], mode: '600',
       journal: { version: 1, project: 'enrolled', worker: 'worker', workerHome: WORKER_HOME, name: 'enrolled-job-5', labels, argv }, startedAt: Date.parse(RUN_AT) });
   });
   const NOT_WRITTEN = refusal('the launch journal could not be written; nothing was started.');
@@ -2518,15 +2523,13 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     const { lines, events } = await startPlaced(nested, job);
     const launch = events.findIndex(({ tool, args }) => tool === 'hc' && args[0] === 'run');
     assert.deepEqual({ lines, flushed: events.slice(0, launch).filter(({ tool }) => tool === 'flush').map(({ args }) => args[0]), flushes: countOf(events, 'flush') },
-      { lines: [started], flushed: [join(account, 'state'), account], flushes: 2 });
+      { lines: [LAUNCHED], flushed: [join(account, 'state'), account], flushes: 2 });
   });
   await t.test('the journal: a failed folder flush launches nothing', async () => {
     const { code, lines, events } = await startPlaced(shared, placedJob(shared), { options: { flushFolder: () => { throw new Error('EIO'); } } });
     assert.deepEqual({ code, lines, launches: launchesOf(events), written: readdirSync(shared.stateFolder) }, { code: 1, lines: [NOT_WRITTEN], launches: 0, written: [] });
   });
 
-  // Herdr's refusal of a launch as a real `hc run` gave one: exit 1, nothing on standard output and this on standard error.
-  const refused = (kind) => ({ code: 1, stdout: '', stderr: `${JSON.stringify({ error: { hint: 'pick another name, or kill the one holding it', kind, message: 'a live terminal is already named "enrolled-job-5"' } })}\n` });
   // One start whose `hc run` gives `reply`, and whether its journal still holds what it held as the launch was made.
   /** @param {(job: HomeJob) => HomeJob['remoteRun']} outcome */
   const launchedWith = async (outcome) => {
@@ -2539,13 +2542,13 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   const unknownOutcome = (found) => `Card 5's start on worker worker has an unknown outcome: ${found}. A job may be running. The journal ${launchJournal(shared)} holds the card.`;
   for (const kind of ['invalid_params', 'invalid_template', 'config', 'name_taken', 'not_found', 'machine_unknown', 'unknown_method', 'needs_update']) {
     await t.test(`the outcome: ${kind} with no record clears the journal`, async () => {
-      assert.deepEqual(await launchedWith(() => ({ starts: false, reply: () => refused(kind) })),
+      assert.deepEqual(await launchedWith(() => ({ starts: false, reply: () => launchRefused(kind) })),
         { code: 1, lines: [refusal(`Herdr refused the launch on worker worker (${kind}); nothing was started.`)], launches: 1, kept: false, left: false });
     });
   }
   await t.test('the outcome: an incomplete first list after a refusal does not end the wait', async () => {
     const job = placedJob(shared);
-    job.remoteRun = { starts: false, reply: () => refused('name_taken') };
+    job.remoteRun = { starts: false, reply: () => launchRefused('name_taken') };
     let listed = 0;
     const { code, lines } = await startPlaced(shared, job, { makeHc: () => async (args) => {
       const reply = await job.hc(args);
@@ -2559,7 +2562,7 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   // One start whose launch Herdr refuses and that leaves no record in the combined list, the worker's own list answered by `ownList`.
   const refusedWith = async (ownList) => {
     const job = placedJob(shared);
-    job.remoteRun = { starts: false, reply: () => refused('name_taken') };
+    job.remoteRun = { starts: false, reply: () => launchRefused('name_taken') };
     const { code, lines, events } = await startPlaced(shared, job, { ownList });
     return { code, lines, launches: job.runs().length, left: readJournal(shared) !== undefined, ownReads: events.filter(readsOwnList).length,
       waited: events.filter(({ tool }) => tool === 'pause').reduce((total, { ms }) => total + Number(ms), 0) };
@@ -2578,8 +2581,8 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
       { code: 1, lines: [refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.')], launches: 1, left: false, ownReads: 3, waited: 500 });
   });
   for (const [row, { starts, reply, code, said }] of Object.entries({
-    'a proven launch': { starts: true, reply: (given) => given, code: 0, said: started },
-    'a refused launch': { starts: false, reply: () => refused('name_taken'), code: 1, said: refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.') },
+    'a proven launch': { starts: true, reply: (given) => given, code: 0, said: LAUNCHED },
+    'a refused launch': { starts: false, reply: () => launchRefused('name_taken'), code: 1, said: refusal('Herdr refused the launch on worker worker (name_taken); nothing was started.') },
   })) {
     await t.test(`the outcome: ${row} whose journal cannot be deleted`, { skip: ROOT_DELETES }, async (sub) => {
       const observed = await launchedWith(() => ({ starts, reply: (given) => {
@@ -2593,11 +2596,11 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   const kept = {
     'name_taken with a record of the card': { found: 'worker/t9, which does not match this launch', outcome: (job) => ({ starts: false, reply: () => {
       cardRecord(job, 'worker/t9');
-      return refused('name_taken');
+      return launchRefused('name_taken');
     } }) },
-    'a refusal on standard output': { outcome: () => ({ starts: false, reply: () => ({ code: 1, stdout: refused('name_taken').stderr, stderr: '' }) }) },
-    spawn_failed: { outcome: () => ({ starts: false, reply: () => refused('spawn_failed') }) },
-    unavailable: { outcome: () => ({ starts: false, reply: () => refused('unavailable') }) },
+    'a refusal on standard output': { outcome: () => ({ starts: false, reply: () => ({ code: 1, stdout: launchRefused('name_taken').stderr, stderr: '' }) }) },
+    spawn_failed: { outcome: () => ({ starts: false, reply: () => launchRefused('spawn_failed') }) },
+    unavailable: { outcome: () => ({ starts: false, reply: () => launchRefused('unavailable') }) },
     "a throw that quotes the worker's secret": { outcome: () => ({ starts: false, reply: () => { throw new Error('hc run failed: token sk-SECRET'); } }) },
     'standard error that is not JSON': { outcome: () => ({ starts: false, reply: () => ({ code: 1, stdout: '', stderr: 'name_taken' }) }) },
     'exit 0 with no record': { outcome: () => ({ starts: false, reply: (reply) => reply }) },
@@ -2609,13 +2612,13 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   }
   await t.test('the outcome: a job that started before the call threw is proven and clears the journal', async () => {
     assert.deepEqual(await launchedWith(() => ({ starts: true, reply: () => { throw new Error('hc run timed out after 30000 ms'); } })),
-      { code: 0, lines: [started], launches: 1, kept: false, left: false });
+      { code: 0, lines: [LAUNCHED], launches: 1, kept: false, left: false });
   });
 
   await t.test('the limits: every Herdr call is bounded, and each list of the card by 2 seconds', async () => {
     const { lines, events } = await startPlaced(shared, placedJob(shared));
     const calls = lockedEvents(events);
-    assert.deepEqual({ lines, lists: calls.filter(listsCard).length, over: overLimit(calls) }, { lines: [started], lists: 2, over: [] });
+    assert.deepEqual({ lines, lists: calls.filter(listsCard).length, over: overLimit(calls) }, { lines: [LAUNCHED], lists: 2, over: [] });
   });
 
   await t.test("the worker's own list: read once, after the combined list and before the tab and the launch", async () => {
@@ -2659,7 +2662,7 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   });
   await t.test("the deadline: after a refused launch, a read of the worker's own list gets no more than the time left", async () => {
     const job = placedJob(shared);
-    job.remoteRun = { starts: false, reply: () => refused('name_taken') };
+    job.remoteRun = { starts: false, reply: () => launchRefused('name_taken') };
     let now = { now: 0 };
     /** @type {number | undefined} */
     let launchedAt;
@@ -3048,7 +3051,6 @@ test('ANTI-REGRESSION: 784 an unresolved launch takes a worker place for manual 
   const world = placedWorld(t);
   const full = (places, cards) => `Card 5 not started: ${places} running places on worker worker are taken (cards ${cards}).`;
   const ONE = full('1 of 1', '21 (launch unresolved)');
-  const LAUNCHED = "Card 5's job session enrolled-job-5 is running in tab job 5 on worker worker at worker/t91, requesting model sonnet at effort high.";
   const sibling = (job) => addWorkerJob(job, 'worker/t21', 'R_sibling', 'live');
   const unlisted = { address: 't21', agent: 'claude', cwd: WORKER_HOME, name: 'other-job-21', parent: 't0', state: 'live', turn: 0 };
   /** @type {Record<string, { cap?: number, stand?: () => void, arrange?: (job: HomeJob) => void, said: string, automatic?: true } & Pick<PlacedOptions, 'atLock' | 'ownList'>>} */
@@ -3213,4 +3215,43 @@ test('ANTI-REGRESSION: 784 an unready worker holds only the projects placed on i
         { code: status, launches: [], said: true, main: localOid, reports: expected }, lines.join('\n'));
     });
   }
+});
+
+// new behaviour: card #839, criteria 1 and 3. Oracle: the criteria's start of a card no machine holds a job of, whatever the worker's list says of
+// its peers' terminals, and the launched and refused lines of cards #577 and #784. Wire proof: the journal is a file in a real state folder.
+// Recurring cost: one Home and clone, two starts and one round over real Git, no network.
+test("ANTI-REGRESSION: 839 coordinator home: a worker's own list ignores the terminals of its peer machines", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  // Adds this machine's live job of another repository to `job`, and gives the worker's own list with it under the peer name `host`, beside a
+  // second peer's record that is neither live nor finished.
+  /** @param {HomeJob} job */
+  const peered = (job) => {
+    job.addJob('t11', 11, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_other' });
+    const local = job.terminals.at(-1);
+    const peers = [{ ...local, address: 'host/t11' }, { ...local, address: 'spare/t33', state: 'lost' }];
+    return (reply) => ownListReply([...JSON.parse(Buffer.from(JSON.parse(reply.stdout).stdout, 'base64').toString()).terminals, ...peers]);
+  };
+
+  await t.test('a manual start launches the card', async () => {
+    const job = placedJob(world);
+    const { code, lines } = await startPlaced(world, job, { ownList: peered(job) });
+    assert.deepEqual({ code, lines, launches: job.runs().length }, { code: 0, lines: [LAUNCHED], launches: 1 });
+  });
+
+  await t.test('an automatic round launches the Ready card', async () => {
+    const job = placedJob(world, { pages: boardOf(5) });
+    const ownList = peered(job);
+    const { code, lines } = await placedRound(world, job, automaticRound(t, job, world.home), { ownList });
+    assert.deepEqual({ code, launches: job.runs().length, journal: readJournal(world) }, { code: 0, launches: 1, journal: undefined }, lines.join('\n'));
+  });
+
+  await t.test('a refused launch that left no job on the worker clears its journal', async () => {
+    const job = placedJob(world);
+    job.remoteRun = { starts: false, reply: () => launchRefused('name_taken') };
+    const withPeers = peered(job);
+    const { code, lines } = await startPlaced(world, job, { ownList: (reply, launched) => (launched ? withPeers(reply) : reply) });
+    assert.deepEqual({ code, lines, launches: job.runs().length, left: readJournal(world) !== undefined },
+      { code: 1, lines: ['Card 5 not started: Herdr refused the launch on worker worker (name_taken); nothing was started.'], launches: 1, left: false });
+  });
 });
