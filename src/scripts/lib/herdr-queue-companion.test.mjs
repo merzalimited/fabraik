@@ -1202,6 +1202,17 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     assert.equal(readFileSync(join(s.folder, pieceName(earlier, 2)), 'utf8'), PIECES[1]);
   });
 
+  await t.test("a timed-out request's pieces are never used for the next one", async (t) => {
+    const s = scene(t);
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    const [late] = s.inbox.values;
+    const older = JSON.stringify(ANSWER);
+    writePieces(s.folder, late, [older.slice(0, 40), older.slice(40, 80), older.slice(80)].map((piece) => JSON.stringify(piece)));
+    answersInPieces(s, PIECES);
+    assert.deepEqual(await s.panel.ask(), LONG, 'the answer comes from its own pieces');
+    assertSettled(s);
+  });
+
   await t.test('pieces written after the timeout are removed, those written later still too', async (t) => {
     const s = scene(t);
     await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
