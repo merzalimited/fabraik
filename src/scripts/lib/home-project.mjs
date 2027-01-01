@@ -164,9 +164,7 @@ function checkUnique(projects, refuse, realPathOf) {
   }
 }
 
-// Whether two paths name one folder, each resolved where it exists. The same text is not resolved: positionUse may be
-// handed one text twice, and resolving each could answer two folders where it is replaced meanwhile.
-const samePath = (path, other) => path === other || sameFolder(realPath(path), realPath(other), process.platform);
+const samePath = (path, other) => sameFolder(realPath(path), realPath(other), process.platform);
 
 // Why `entry` cannot launch from the home at `home`, whose fetched main installs `runtimes`, or undefined: its clone must be
 // the home's projects/<name>, and where the home runs Claude Code its name must be portable, since a job folder path carries it.
@@ -274,7 +272,10 @@ function cloneUse(home, { clone, runtimes }) {
 // A later entry that passes the launch check wins over an earlier one's failure.
 /** @param {string} home @param {PositionFind} find @returns {LaunchableUse | RefusedUse | UnlistedUse} */
 function positionUse(home, { position, runtimesOf = (at) => readJobPolicy({ cwd: at, home: at }).runtimes }) {
-  if (basename(dirname(position)) !== 'projects' || !samePath(cloneHome(position), home)) {
+  // A home asked about as the position itself names it leaves nothing to compare, and resolving that one text twice could
+  // answer two folders where it is replaced meanwhile.
+  const own = cloneHome(position);
+  if (basename(dirname(position)) !== 'projects' || (own !== home && !samePath(own, home))) {
     return { use: 'unlisted', home, cause: `${position} is not in the projects folder of ${home}` };
   }
   const listPath = projectListPath(home);

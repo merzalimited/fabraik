@@ -1781,7 +1781,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "ef5fcaaf53b992402387b5a85041eb1e99b7b9b61fcc3c6c2d9e64a561e367ae"
+      "sha256": "95c355c8cd9a432b5216491f8dac0b9cae017f19ef8e827e24c2c31681beed94"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
