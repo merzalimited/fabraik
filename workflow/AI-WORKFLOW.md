@@ -7,6 +7,10 @@ description: This page is the front page of the workflow guide. It shows how AI 
 This workflow lets AI agents build and maintain software in a git repository while the owner makes the decisions that
 matter. Use this page to see the whole workflow at once, and to find the page that answers your question.
 
+![Fabraik Governed Software Factory Architecture showing six layers: Idea to Sliced Backlog, Multi-Project Home and Control Tower, Isolated Job Execution and Named Seats, Independent Review Evidence and Repair Stop, Human Governance Hard Guards and Chief Delegation, and Delivery Closeout and Release Lifecycle](../docs/media/fabraik-architecture.png)
+
+*The six-layer factory map: requirements slice into isolated worktree jobs, independent models review against executed proof, three hard control layers protect human decisions, and closeout merges and cleans up automatically.*
+
 The owner decides what to build and whether a finished change may ship. How a finished change reaches `main` depends on
 the route its job runs on and on the `waitForOwner` key in the settings file.
 [Merging on evidence](../src/.agents/skills/resume/references/merge-on-evidence.md) owns that key and every wait reason, and
