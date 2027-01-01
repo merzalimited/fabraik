@@ -1,15 +1,18 @@
-// companion.mjs — the Queue companion: a read-only server of Herdr's Inbox to paired browsers, its pairing store and its desk
-// commands. Node built-ins only: the file is copied to the Herdr home, outside any repository. Linux only, because the private
-// folder relies on Linux file modes.
+// companion.mjs — the Queue companion: a read-only server of Herdr's Inbox to paired browsers, its pairing store, its desk
+// commands and its checks of Tailscale. Node built-ins only: the file is copied to the Herdr home, outside any repository. Linux
+// only, because the private folder relies on Linux file modes.
 //
 //   node companion.mjs serve [--home <dir>]            serve the waiting items and their screenshots on http://127.0.0.1:27641
-//                                                      until SIGTERM or SIGINT; refused inside a job
+//                                                      until SIGTERM or SIGINT, or until a check of Tailscale, made at the
+//                                                      start and every 30 seconds, is unsafe; refused inside a job
 //   node companion.mjs pair <name> [--home <dir>]      print a new pairing code, which replaces any earlier one; refused inside
 //                                                      a job and where the output is not a terminal
 //   node companion.mjs devices [--home <dir>]          print each paired device on one line, oldest first: id, name, channel,
 //                                                      time paired and time last used, with a tab between fields
 //   node companion.mjs revoke <id|all> [--home <dir>]  end one device's session, or every device's and any pairing code
 //                                                      not used yet
+//   node companion.mjs status [--home <dir>]           print what Tailscale exposes of this computer: `empty`, `the companion's
+//                                                      mapping`, or `unsafe: <cause>` with exit 1; needs no running server
 //
 // Without `--home`, the Herdr home is `HERDR_APP_HOME` or `~/.config/herdr-app`. Exit 0: done. 1: refused, with the cause. 2: any
 // other argument shape, refused before any read or write.
@@ -18,6 +21,7 @@
 // there holds only SHA-256 hashes of the pairing code and the session tokens, so a copy of it opens nothing. For each web request
 // the server asks the running panel through `request.json`, and the panel answers in `answer-<value>.json`.
 
+import { execFile } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { chmodSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
@@ -27,15 +31,16 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 
-const USAGE = 'usage: companion.mjs <serve | pair <name> | devices | revoke <id|all>> [--home <dir>]\n'
+const USAGE = 'usage: companion.mjs <serve | pair <name> | devices | revoke <id|all> | status> [--home <dir>]\n'
   + '<name> is 1 to 40 letters, digits, spaces, dots, underscores or hyphens.';
 
 const PORT = 27641;
 
 // Every cause the companion gives is one of these, and its name here is the reason code of a log line. The text of an error from
-// SQLite, the file system, the panel or a parser is never copied into one, because it can hold private records or a credential.
+// SQLite, the file system, the panel, Tailscale or a parser is never copied into one, because it can hold private records or a
+// credential.
 const CAUSES = {
   notLinux: 'The Queue companion runs on Linux only.',
   inJob: 'This cannot run inside a job or a Herdr terminal. Use a terminal outside Herdr.',
@@ -50,7 +55,7 @@ const CAUSES = {
   failed: 'The pairing store could not be opened or changed.',
   noDevice: 'No paired device has that id.',
   portUnavailable: `The companion could not listen on port ${PORT} of 127.0.0.1. Another program, or another companion, may hold it.`,
-  forwarded: 'The companion answers only a browser on this computer, not a forwarded request.',
+  forwarded: 'The companion answers a forwarded request only from its owner, over HTTPS through Tailscale Serve.',
   wrongHost: "This is not the companion's own address.",
   noRoute: 'The companion has no such page.',
   wrongMethod: 'The companion does not take that method here.',
@@ -63,6 +68,11 @@ const CAUSES = {
   panelUnreadable: "Herdr's Inbox gave an answer that could not be read. Try again.",
   twoInboxes: 'Two Inboxes are open in Herdr. Close one.',
   exchangeFailed: "The files that carry the Inbox's answer could not be read or changed.",
+  mayFunnel: 'Tailscale allows this computer to use Funnel. Remove the funnel permission for it in your Tailscale access rules, then start the companion again.',
+  otherSetting: "Tailscale Serve or Funnel has a setting on this computer other than the companion's own. The companion cannot run beside it.",
+  tailscaleSilent: 'Tailscale did not answer. Check that it is running on this computer.',
+  tailscaleUnreadable: 'Tailscale gave an answer that could not be read.',
+  noOwner: 'Tailscale gives no owner login or no name for this computer. A tagged computer cannot run the companion.',
   unexpected: 'The companion could not answer this request.',
 };
 
@@ -242,27 +252,44 @@ export function openStore(home, now) {
   };
 }
 
-const CHANNEL = 'desk';
-const COOKIE = 'fabraik-companion';
+// A browser keeps a `__Host-` cookie only with `Secure`, which the plain HTTP of the desk cannot have.
+const COOKIES = { desk: { name: 'fabraik-companion', secure: '' }, tailnet: { name: '__Host-fabraik-companion', secure: 'Secure; ' } };
 const ROUTES = new Map([['/', 'links'], ['/pair', 'pair'], ['/api/inbox', 'inbox']]);
 const SHOT_ADDRESS = /^\/api\/screenshots\/([0-9a-f]{64})$/;
 
-// The session token of a Cookie header, or undefined where it holds none or more than one.
-function tokenIn(cookies = '') {
-  const own = cookies.split(';').map((cookie) => cookie.trim()).filter((cookie) => cookie.startsWith(`${COOKIE}=`));
-  return own.length === 1 ? own[0].slice(COOKIE.length + 1) : undefined;
+// The session token of `channel` in a Cookie header, or undefined where it holds none or more than one.
+function tokenIn(channel, cookies = '') {
+  const start = `${COOKIES[channel].name}=`;
+  const own = cookies.split(';').map((cookie) => cookie.trim()).filter((cookie) => cookie.startsWith(start));
+  return own.length === 1 ? own[0].slice(start.length) : undefined;
 }
 
+function cookieFor(channel, token) {
+  const { name, secure } = COOKIES[channel];
+  return `${name}=${token}; ${secure}HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / SECOND}`;
+}
+
+// The name a browser uses for this computer: Tailscale's own ends with a dot.
+const hostOf = (name) => name.replace(/\.$/, '');
+
 // The whole policy on which requests are accepted: `{ route, channel }`, with the session's `token` and the screenshot's `hash`
-// where the route has one, or `{ status, cause }` for a refusal. `use` renews the session, so it is called last.
+// where the route has one, or `{ status, cause }` for a refusal. `use` renews the session, so it is called last. A forwarded
+// request is one on the tailnet: Tailscale Serve sets its marks itself, after removing any the sender wrote.
 /**
  * @param {{ method?: string, url?: string, headers: import('node:http').IncomingHttpHeaders }} request
- * @param {{ port: number, use: (token: string, channel: 'desk' | 'tailnet') => boolean }} known
- * @returns {{ route: string, channel: 'desk', token?: string, hash?: string, status?: undefined } | { status: number, cause: string, route?: undefined, token?: undefined }}
+ * @param {{ port: number, use: (token: string, channel: 'desk' | 'tailnet') => boolean, tailnet?: { name: string, login: string } }} known
+ * @returns {{ route: string, channel: 'desk' | 'tailnet', token?: string, hash?: string, status?: undefined }
+ *   | { status: number, cause: string, route?: undefined, channel?: undefined, token?: undefined }}
  */
-export function decide({ method, url = '', headers }, { port, use }) {
-  if (Object.keys(headers).some((name) => name.startsWith('x-forwarded-') || name.startsWith('tailscale-'))) return { status: 403, cause: CAUSES.forwarded };
-  if (headers.host !== `127.0.0.1:${port}`) return { status: 403, cause: CAUSES.wrongHost };
+export function decide({ method, url = '', headers }, { port, use, tailnet }) {
+  const isForwarded = Object.keys(headers).some((name) => name.startsWith('x-forwarded-') || name.startsWith('tailscale-'));
+  if (isForwarded && !tailnet) return { status: 403, cause: CAUSES.forwarded };
+  const channel = isForwarded ? 'tailnet' : 'desk';
+  const host = isForwarded ? hostOf(tailnet?.name) : `127.0.0.1:${port}`;
+  if (headers.host !== host) return { status: 403, cause: CAUSES.wrongHost };
+  const isOwners = headers['x-forwarded-proto'] === 'https' && headers['tailscale-funnel-request'] === undefined
+    && headers['tailscale-user-login'] === tailnet?.login;
+  if (isForwarded && !isOwners) return { status: 403, cause: CAUSES.forwarded };
 
   const hash = SHOT_ADDRESS.exec(url)?.[1];
   const route = hash ? 'screenshot' : ROUTES.get(url);
@@ -270,15 +297,15 @@ export function decide({ method, url = '', headers }, { port, use }) {
   if (method !== (route === 'pair' ? 'POST' : 'GET')) return { status: 405, cause: CAUSES.wrongMethod };
 
   const { origin, 'sec-fetch-site': site } = headers;
-  const isOwnOrigin = origin === `http://127.0.0.1:${port}` || (origin === undefined && route !== 'pair');
+  const isOwnOrigin = origin === `${isForwarded ? 'https' : 'http'}://${host}` || (origin === undefined && route !== 'pair');
   if (!isOwnOrigin || (route !== 'links' && site !== 'same-origin')) return { status: 403, cause: CAUSES.otherOrigin };
-  if (route === 'pair') return { route, channel: CHANNEL };
+  if (route === 'pair') return { route, channel };
 
   // The owner typing the address sends `none`; a link on another site gets the form.
   const mayRead = route !== 'links' || site === 'same-origin' || site === 'none';
-  const token = tokenIn(headers.cookie);
-  if (mayRead && token !== undefined && use(token, CHANNEL)) return { route, channel: CHANNEL, token, ...(hash && { hash }) };
-  return route === 'links' ? { route: 'form', channel: CHANNEL } : { status: 401, cause: CAUSES.noSession };
+  const token = tokenIn(channel, headers.cookie);
+  if (mayRead && token !== undefined && use(token, channel)) return { route, channel, token, ...(hash && { hash }) };
+  return route === 'links' ? { route: 'form', channel } : { status: 401, cause: CAUSES.noSession };
 }
 
 // The panel's answer, of which the companion itself reads these fields and the browser gets the whole.
@@ -293,6 +320,59 @@ const isTexts = (value) => Array.isArray(value) && value.every((text) => typeof 
 const isPanelAnswer = (answer) => isRecord(answer) && answer.format === 1 && Number.isInteger(answer.waiting) && typeof answer.unsure === 'boolean'
   && isTexts(answer.problems) && Array.isArray(answer.items)
   && answer.items.every((item) => isRecord(item) && isTexts(item.shots) && (item.ask === null || isRecord(item.ask)));
+
+// Runs one `tailscale` command and gives the text it prints.
+/**
+ * @param {string[]} args
+ * @param {(program: string, args: string[], options: { timeout: number }, done: (error: Error | null, stdout: string, stderr: string) => void) => unknown} [launch]
+ * @returns {Promise<string>}
+ */
+export function runTailscale(args, launch = execFile) {
+  return new Promise((resolve, reject) => {
+    launch('tailscale', args, { timeout: 5 * SECOND }, (error, stdout) => {
+      if (error) reject(error);
+      else resolve(stdout);
+    });
+  });
+}
+
+const isFilled = (value) => typeof value === 'string' && value !== '';
+const unsafe = (cause) => ({ verdict: /** @type {const} */ ('unsafe'), cause });
+
+// What Tailscale exposes of this computer, asked afresh, with its name and its owner's login where that is safe. Never rejects.
+// Safe is one of two exact shapes, so any setting not known here is unsafe without being interpreted.
+/**
+ * @param {(args: string[]) => Promise<string>} run
+ * @returns {Promise<{ verdict: 'empty' | "the companion's mapping", name: string, login: string, cause?: undefined } | { verdict: 'unsafe', cause: string }>}
+ */
+export async function checkTailscale(run) {
+  let texts;
+  try {
+    texts = await Promise.all([run(['status', '--json', '--peers=false']), run(['serve', 'status', '--json'])]);
+  } catch {
+    return unsafe(CAUSES.tailscaleSilent);
+  }
+  let status;
+  let serve;
+  try {
+    [status, serve] = texts.map((text) => JSON.parse(text));
+  } catch {
+    return unsafe(CAUSES.tailscaleUnreadable);
+  }
+
+  const self = status?.Self;
+  // Tailscale leaves the list out also while it has no network information, so its absence does not show that Funnel is off.
+  if (!isRecord(self?.CapMap) || Object.keys(self.CapMap).length === 0) return unsafe(CAUSES.tailscaleUnreadable);
+  // These keys normally carry null, so the presence of this one decides.
+  if (Object.hasOwn(self.CapMap, 'funnel')) return unsafe(CAUSES.mayFunnel);
+  const name = self.DNSName;
+  const login = status.User?.[self.UserID]?.LoginName;
+  if (self.Tags || !isFilled(name) || !isFilled(login)) return unsafe(CAUSES.noOwner);
+
+  if (serve === null || isDeepStrictEqual(serve, {})) return { verdict: 'empty', name, login };
+  const mapping = { TCP: { 443: { HTTPS: true } }, Web: { [`${hostOf(name)}:443`]: { Handlers: { '/': { Proxy: `http://127.0.0.1:${PORT}` } } } } };
+  return isDeepStrictEqual(serve, mapping) ? { verdict: "the companion's mapping", name, login } : unsafe(CAUSES.otherSetting);
+}
 
 const LOOK_MS = 50;
 const ANSWER_MS = 3 * SECOND;
@@ -485,8 +565,11 @@ async function readPairing(request) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-// Serves until `signal` aborts, then ends every connection and removes late answers.
-async function serve(home, store, { now, output, port, wait, log, signal }) {
+const CHECK_MS = 30 * SECOND;
+
+// Serves until `signal` aborts or a later check of Tailscale is unsafe, then ends every connection and removes late answers.
+// `tailnet` is this computer's name and its owner's login from the check made before the start.
+async function serve(home, store, { now, output, port, wait, log, signal, tailscale, every, tailnet }) {
   const panel = askPanel(join(home, 'fabraik-companion'), { wait });
   // Node would answer a missing Host itself, without REPLY_HEADERS; `decide` refuses it.
   const server = createServer({ requireHostHeader: false });
@@ -495,7 +578,7 @@ async function serve(home, store, { now, output, port, wait, log, signal }) {
   } catch {
     throw new Refusal(CAUSES.portUnavailable);
   }
-  const known = { port: /** @type {import('node:net').AddressInfo} */ (server.address()).port, use: store.use };
+  const known = { port: /** @type {import('node:net').AddressInfo} */ (server.address()).port, use: store.use, tailnet };
 
   // Each accepted route's reply. A returned `cause` is a refusal; a thrown one is the panel or the store failing.
   const replies = {
@@ -527,19 +610,39 @@ async function serve(home, store, { now, output, port, wait, log, signal }) {
     const { status, cause, type = 'text/plain; charset=utf-8', body = cause, headers, token = decision?.token } = reply;
     log([new Date(now()).toISOString(), decision?.route ?? 'none', status, ...(cause ? [reasonOf(cause)] : [])].join(' '));
     response.writeHead(status, { ...REPLY_HEADERS, 'content-type': type, ...headers,
-      ...(token && { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / SECOND}` }) });
+      ...(token && { 'set-cookie': cookieFor(decision.channel, token) }) });
     response.end(body);
   };
   server.on('request', respond);
   // Node's own replies to these two would lack REPLY_HEADERS: an Expect it does not know is ignored, and what is not HTTP gets none.
   server.on('checkExpectation', respond);
   server.on('clientError', (_error, socket) => { socket.destroy(); });
+
+  // Only the first call decides how the server ended; a check that finishes later finds it closed and changes nothing.
+  /** @type {PromiseWithResolvers<string | undefined>} */
+  const { promise: ended, resolve: end } = Promise.withResolvers();
+  /** @type {(cause?: string) => void} */
+  const stop = (cause) => {
+    server.close();
+    server.closeAllConnections();
+    end(cause);
+  };
+  const endChecks = every(CHECK_MS, async () => {
+    const checked = await checkTailscale(tailscale);
+    if (checked.verdict === 'unsafe') stop(checked.cause);
+    else known.tailnet = checked;
+  });
   output(`Listening on http://127.0.0.1:${known.port}\n`);
 
-  if (!signal.aborted) await once(signal, 'abort');
-  server.close();
-  server.closeAllConnections();
-  await panel.close();
+  if (signal.aborted) stop();
+  else signal.addEventListener('abort', () => stop(), { once: true });
+  const cause = await ended;
+  endChecks();
+  const closed = panel.close();
+  if (cause === undefined) return closed;
+  // The cause that stopped the server is the one to give, even where late answers could not be removed.
+  await closed.catch(() => {});
+  throw new Refusal(cause);
 }
 
 // A cause's name in CAUSES, as `panel-unreadable`.
@@ -556,6 +659,7 @@ const OPERANDS = {
   pair: ([name, ...extra]) => DEVICE_NAME.test(name ?? '') && extra.length === 0,
   devices: (operands) => operands.length === 0,
   revoke: ([id, ...extra]) => Boolean(id) && extra.length === 0,
+  status: (operands) => operands.length === 0,
 };
 
 // Each desk command's work on the open store, returning what it prints.
@@ -590,16 +694,24 @@ function realHome(home) {
   }
 }
 
+// Runs `work` every `ms` until the function it returns is called.
+function repeat(ms, work) {
+  const timer = setInterval(work, ms);
+  return () => clearInterval(timer);
+}
+
 // Resolves to the exit code, for `serve` once the server has ended. `output` takes all the command prints, causes included, and
 // `log` each line of the server's log.
 /**
  * @param {string[]} [args]
  * @param {{ env?: Record<string, string | undefined>, output?: (text: string) => void, isTerminal?: boolean, now?: () => number, port?: number,
- *   wait?: (ms: number) => Promise<unknown>, log?: (line: string) => void, signal?: AbortSignal }} [seams]
+ *   wait?: (ms: number) => Promise<unknown>, log?: (line: string) => void, signal?: AbortSignal,
+ *   tailscale?: (args: string[]) => Promise<string>, every?: (ms: number, work: () => Promise<void>) => () => void }} [seams]
  */
 export async function main(args = process.argv.slice(2), seams = {}) {
   const { env = process.env, output = (text) => { process.stdout.write(text); }, isTerminal = process.stdout.isTTY === true, now = Date.now,
-    port = PORT, wait = (ms) => setTimeout(ms), log = (line) => output(`${line}\n`), signal = new AbortController().signal } = seams;
+    port = PORT, wait = (ms) => setTimeout(ms), log = (line) => output(`${line}\n`), signal = new AbortController().signal,
+    tailscale = runTailscale, every = repeat } = seams;
   const asked = readArguments(args, env);
   if (!asked) {
     output(`${USAGE}\n`);
@@ -610,10 +722,17 @@ export async function main(args = process.argv.slice(2), seams = {}) {
     if (process.platform !== 'linux') throw new Refusal(CAUSES.notLinux);
     if ((command === 'serve' || command === 'pair') && isInJob(env)) throw new Refusal(CAUSES.inJob);
     if (command === 'pair' && !isTerminal) throw new Refusal(CAUSES.notTerminal);
+    if (command === 'status') {
+      const { verdict, cause } = await checkTailscale(tailscale);
+      output(`${verdict}${cause === undefined ? '' : `: ${cause}`}\n`);
+      return cause === undefined ? 0 : 1;
+    }
+    const checked = command === 'serve' ? await checkTailscale(tailscale) : undefined;
+    if (checked?.verdict === 'unsafe') throw new Refusal(checked.cause);
     const folder = realHome(home);
     const store = openStore(folder, now);
     try {
-      if (command === 'serve') await serve(folder, store, { now, output, port, wait, log, signal });
+      if (command === 'serve') await serve(folder, store, { now, output, port, wait, log, signal, tailscale, every, tailnet: checked });
       else output(`${COMMANDS[command](store, operand)}\n`);
     } finally {
       store.close();

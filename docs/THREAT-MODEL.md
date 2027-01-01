@@ -31,6 +31,14 @@ it links.
   - **Still untrusted:** product repositories, cards, comments, job messages and job output, on whichever machine they
     are. They never grant authority or owner approval; only the [owner gates](../AGENTS.md#owner-gates) say what counts
     as his approval. Trusting a runtime's program does not trust what an agent does in it.
+- **Tailscale on the owner's machine**, approved on [#641](https://github.com/merzalimited/fabraik/issues/641) for the
+  Queue companion alone: its status commands, for this machine's name, the owner's login and, as they stand at each
+  check, what is exposed and whether this machine may use Funnel; and the login and HTTPS marks its Serve feature puts
+  on a request, except during the mistakes [R6](#r6-a-queue-companion-port-exposed-between-two-checks) describes. The
+  companion still asks for a paired session, so a login alone opens nothing. **Does not cover:** Funnel or any other
+  public exposure; approving or answering anything; any other use of a Tailscale login. The companion is for a computer
+  with one login account and does not defend against other accounts on it. Reconsider this entry before sharing that
+  computer.
 
 ## What Fabraik defends against
 
@@ -187,6 +195,42 @@ on a worker.
 - a shared or multi-user machine is enrolled as a worker;
 - a second dispatching machine is introduced;
 - Herdr changes what `RunGrant` allows or how long it lasts.
+
+### R6: a Queue companion port exposed between two checks
+
+The Queue companion asks Tailscale what this computer exposes, and whether it may use Funnel, when it starts and every
+30 seconds after that. It stops if it may use Funnel, or if anything but the companion's own private address is exposed.
+Two mistakes can still open its port between two checks, and the login check then does not hold until a later check
+stops the companion:
+
+- someone on the owner's computer points a raw Tailscale forward at the port, which opens it to other people on the
+  owner's Tailscale network;
+- someone on the owner's computer points a raw Funnel at the port, which is meant to open it to anyone on the internet.
+  Tailscale's normal Funnel command needs a permission; the companion refuses to start when its first check finds that
+  permission, and stops when a later check finds it. An undocumented Tailscale command saves a Funnel setting without
+  that permission. It is not known whether Tailscale's servers would then carry the traffic, so this one mistake may be
+  enough.
+
+Whoever connects could then cancel a pairing code the owner just made, or use up the pairing tries allowed each minute.
+Reading anything still needs a valid pairing code or a paired session. The owner accepted this on
+[#641](https://github.com/merzalimited/fabraik/issues/641).
+
+**Does not cover:**
+
+- Funnel or any other public exposure, apart from that one case;
+- a companion that starts or keeps running after a check has found either mistake, or has found that this computer may
+  use Funnel;
+- reading anything without a valid pairing code or a paired session;
+- any other server or port;
+- an exposed credential.
+
+**Reconsider if:**
+
+- another person joins the owner's Tailscale network;
+- Funnel is turned on for the owner's Tailscale network, for any computer;
+- the computer gets a second login account;
+- the companion can approve, answer or change anything;
+- Tailscale can mark a raw forward or a raw Funnel so that the companion can refuse it.
 
 ## Changing this page
 

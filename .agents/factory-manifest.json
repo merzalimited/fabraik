@@ -3,7 +3,7 @@
   "entries": [
     {
       "path": ".agents/herdr/fabraik-queue/companion.mjs",
-      "sha256": "f188f4bd66b66fdc72f45be295433bab5d4146138ad8d95e3fe1ac1914806a71"
+      "sha256": "c5723c8525ca19edbff216baf877c33e715c23a98fedee4436407d938aa51c87"
     },
     {
       "path": ".agents/herdr/fabraik-queue/inbox.svg",
