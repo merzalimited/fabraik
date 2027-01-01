@@ -212,7 +212,6 @@ export function launchableEntry(entry, home, runtimes) {
 /** @typedef {{ job: string, at?: string, env?: NodeJS.ProcessEnv }} JobFind `at` is the real path of `job`, where already read */
 /** @typedef {{ name: string, enrolledOnly?: boolean, listHome?: string, git?: (args: string[]) => string,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string, clone?: string }} NameFind */
-/** @typedef {{ folder: string }} FolderFind */
 /** @typedef {{ repositoryId: string | undefined }} RepositoryIdFind */
 /** @typedef {{ bound: string | undefined, runtimes: readonly string[] }} BoundFind */
 /** @typedef {{ checkout: { project: string, path: string, top: string, commonDir: string, head: string, branch: string, repository: string | null } }} CheckoutFind */
@@ -226,24 +225,23 @@ export function launchableEntry(entry, home, runtimes) {
  * - `job`: the job worktree at the home's worktrees/<name>/<job>, its Git reads under `env`.
  * - `name`: the entry of that name in the list of `listHome`, its clone's origin and board owner checked, coordinated unless
  *   `enrolledOnly` is false and, with `clone`, its clone that folder. A missing list throws.
- * - `folder` and `repositoryId`: the entry with that clone or ID, judged on coordination alone.
+ * - `repositoryId`: the entry with that ID, judged on coordination alone.
  * - `bound`: the one launchable entry that records that ID. Any other count is refused, an ID no entry records included.
  * - `checkout`: a job checkout judged on the Git answers given, never on the list, as `basis: 'layout'` says.
  * @overload @param {{ home: string, find: CloneFind | PositionFind }} question @returns {LaunchableUse | RefusedUse | UnlistedUse}
  */
 /** @overload @param {{ home: string, find: JobFind }} question @returns {JobUse | RefusedUse | UnlistedUse} */
 /** @overload @param {{ home: string, find: NameFind }} question @returns {NamedUse | RefusedUse | UnlistedUse} */
-/** @overload @param {{ home: string, find: FolderFind | RepositoryIdFind }} question @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
+/** @overload @param {{ home: string, find: RepositoryIdFind }} question @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
 /** @overload @param {{ home: string, find: BoundFind }} question @returns {LaunchableUse | RefusedUse} */
 /** @overload @param {{ home: string, find: CheckoutFind }} question @returns {LayoutUse | RefusedUse} */
-/** @param {{ home: string, find: CloneFind | PositionFind | JobFind | NameFind | FolderFind | RepositoryIdFind | BoundFind | CheckoutFind }} question */
+/** @param {{ home: string, find: CloneFind | PositionFind | JobFind | NameFind | RepositoryIdFind | BoundFind | CheckoutFind }} question */
 export function homeProjectUse({ home, find }) {
   // Before `clone`, which a name question may carry too.
   if ('name' in find) return nameUse(home, find);
   if ('clone' in find) return cloneUse(home, find);
   if ('position' in find) return positionUse(home, find);
   if ('job' in find) return jobUse(home, find);
-  if ('folder' in find) return folderUse(home, find);
   if ('repositoryId' in find) return repositoryIdUse(home, find);
   if ('bound' in find) return boundUse(home, find);
   return checkoutUse(home, find);
@@ -373,13 +371,6 @@ function cloneRefusal(entry, clone) {
 /** @param {string} home @param {HomeProjectEntry} entry @returns {CoordinatedUse | RefusedUse} */
 function coordinationUse(home, entry) {
   return entry.coordinated === true ? { use: 'usable', home, entry } : { use: 'refused', home, cause: notCoordinated(entry) };
-}
-
-/** @param {string} home @param {FolderFind} find @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
-function folderUse(home, { folder }) {
-  const held = (listedProjects(home) ?? []).filter((candidate) => samePath(candidate.path, folder));
-  const entry = held.find((candidate) => candidate.coordinated === true) ?? held[0];
-  return entry === undefined ? { use: 'unlisted', home, cause: `no project's clone is ${folder}` } : coordinationUse(home, entry);
 }
 
 /** @param {string} home @param {RepositoryIdFind} find @returns {CoordinatedUse | RefusedUse | UnlistedUse} */
@@ -885,9 +876,11 @@ function underProjects(folder, home) {
 }
 
 /**
- * What the `homes` say of the clone at `folder`, each asked homeProjectUse's `folder` question: usable with the one home
- * that enrolls it and its entry, else the first home's refusal, else unlisted. Two homes enrolling the clone throw, and so
- * does a home whose list cannot be read where `folder` is under that home's projects/; any other folder ignores that home.
+ * What the `homes` say of the clone at `folder`, by each one's homeProjectUses answers: usable with the one home that
+ * enrolls it and its entry, else the refusal of the first entry, in home and list order, that has that clone, else
+ * unlisted. Every home's enrolled entries are compared before any refused one, as the callers need where a clone is
+ * replaced meanwhile. Two homes enrolling the clone throw, and so does a home whose list cannot be read where `folder`
+ * is under that home's projects/; any other folder ignores that home.
  * With `repository`, an entry of the one enrolling home that names another is refused as a `mismatch`, which no other
  * refusal carries. The messages name no path, so a caller may report them.
  * @param {string} folder
@@ -898,21 +891,27 @@ function underProjects(folder, home) {
 export function enrollingHome(folder, homes, { repository } = {}) {
   /** @type {CoordinatedUse[]} */
   const claims = [];
-  /** @type {RefusedUse[]} */
-  const refusals = [];
+  /** @type {ListedUses} */
+  const refused = [];
   const distinct = homes.filter((home, index) => homes.findIndex((other) => samePath(home, other)) === index);
   for (const home of distinct) {
+    let uses;
     try {
-      const answer = homeProjectUse({ home, find: { folder } });
-      if (answer.use === 'usable') claims.push(answer);
-      else if (answer.use === 'refused') refusals.push(answer);
+      uses = homeProjectUses(home) ?? [];
     } catch {
       if (underProjects(folder, home)) throw new Error('the project list of the Home that holds that project cannot be read');
+      continue;
     }
+    const held = uses.find((answer) => answer.use === 'usable' && samePath(answer.entry.path, folder));
+    if (held?.use === 'usable') claims.push(held);
+    refused.push(...uses.filter((answer) => answer.use === 'refused'));
   }
   if (claims.length > 1) throw new Error('two Homes list that project as enrolled');
   const [claim] = claims;
-  if (claim === undefined) return refusals[0] ?? { use: 'unlisted' };
+  if (claim === undefined) {
+    const held = refused.find(({ entry }) => samePath(entry.path, folder));
+    return held === undefined ? { use: 'unlisted' } : coordinationUse(held.home, held.entry);
+  }
   const { home, entry } = claim;
   if (repository !== undefined && entry.repository.toLowerCase() !== repository.toLowerCase()) {
     return { use: 'refused', mismatch: true, home, entry, cause: `its Home enrolls that folder as ${entry.repository}, not ${repository}, so run check-enrollment` };
