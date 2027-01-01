@@ -317,19 +317,23 @@ export function decide({ method, url = '', headers }, { port, use, tailnet }) {
 
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isTexts = (value) => Array.isArray(value) && value.every((text) => typeof text === 'string');
-const isPanelAnswer = (answer) => isRecord(answer) && answer.format === 1 && Number.isInteger(answer.waiting) && typeof answer.unsure === 'boolean'
-  && isTexts(answer.problems) && Array.isArray(answer.items)
-  && answer.items.every((item) => isRecord(item) && isTexts(item.shots) && (item.ask === null || isRecord(item.ask)));
+const isQuestions = (value) => Array.isArray(value) && value.every((entry) => isRecord(entry) && typeof entry.question === 'string');
+// A permission or a plan has no questions.
+const isAsk = (ask) => isRecord(ask) && (ask.questions === undefined || isQuestions(ask.questions));
+const isPanelAnswer = (answer) => isRecord(answer) && answer.format === 1 && answer.refused === undefined && Number.isInteger(answer.waiting)
+  && typeof answer.unsure === 'boolean' && isTexts(answer.problems) && Array.isArray(answer.items)
+  && answer.items.every((item) => isRecord(item) && isTexts(item.shots) && (item.ask === null || isAsk(item.ask)));
 
 // Runs one `tailscale` command and gives the text it prints.
 /**
  * @param {string[]} args
- * @param {(program: string, args: string[], options: { timeout: number }, done: (error: Error | null, stdout: string, stderr: string) => void) => unknown} [launch]
+ * @param {(program: string, args: string[], options: { timeout: number, env: NodeJS.ProcessEnv }, done: (error: Error | null, stdout: string, stderr: string) => void) => unknown} [launch]
  * @returns {Promise<string>}
  */
 export function runTailscale(args, launch = execFile) {
   return new Promise((resolve, reject) => {
-    launch('tailscale', args, { timeout: 5 * SECOND }, (error, stdout) => {
+    // PATH alone, because Node's own diagnostics can print a child's whole environment, credentials included.
+    launch('tailscale', args, { timeout: 5 * SECOND, env: { PATH: process.env.PATH } }, (error, stdout) => {
       if (error) reject(error);
       else resolve(stdout);
     });
@@ -471,23 +475,24 @@ const SHOT_PATH = /^fabraik-queue\/shots\/([0-9a-f]{64})\.(png|jpe?g|gif|webp)$/
 const SHOT_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const SHOT_BYTES = 8 * 1024 * 1024;
 
-// The bytes and type of the screenshot `hash`, or null where no item of `answer` names it, its file is not the one stored under
-// that name, or no question that names it still waits.
+// The bytes and type of the screenshot `hash`, or null where no item of `answer` names a file that holds it and still waits. One
+// picture can be stored under several names, as `.jpg` and `.jpeg`, so each is tried.
 /**
  * @param {string} home @param {string} hash @param {Pick<PanelAnswer, 'items'>} answer
  * @param {() => number} now @param {(handle: import('node:fs/promises').FileHandle) => Promise<Buffer>} [read]
  */
 export async function openShot(home, hash, answer, now, read = (handle) => handle.readFile()) {
-  const pathIn = (item) => item.shots.find((path) => SHOT_PATH.exec(path)?.[1] === hash);
-  const naming = answer.items.filter(pathIn);
-  if (naming.length === 0) return null;
-  const path = pathIn(naming[0]);
-  const bytes = await readShot(join(home, path), read);
-  if (!bytes || hashOf(bytes).toString('hex') !== hash) return null;
-  // Last, with nothing awaited between this check and the reply, because a held question's deadline can pass during the read.
-  const time = now();
-  if (!naming.some(({ ask }) => ask?.deadline === undefined || time < ask.deadline)) return null;
-  return { bytes, type: SHOT_TYPES[path.slice(path.lastIndexOf('.') + 1)] };
+  const paths = new Set(answer.items.flatMap(({ shots }) => shots.filter((path) => SHOT_PATH.exec(path)?.[1] === hash)));
+  for (const path of paths) {
+    const bytes = await readShot(join(home, path), read);
+    if (!bytes || hashOf(bytes).toString('hex') !== hash) continue;
+    // Last, so that the reply begins in the turn of this check, because a held question's deadline can pass during the read.
+    const time = now();
+    if (answer.items.some(({ ask, shots }) => shots.includes(path) && (ask?.deadline === undefined || time < ask.deadline))) {
+      return { bytes, type: SHOT_TYPES[path.slice(path.lastIndexOf('.') + 1)] };
+    }
+  }
+  return null;
 }
 
 // The bytes of a screenshot's file, or null where it is missing, reached through a link, not a regular file or too large.
@@ -541,8 +546,9 @@ function wordsOf({ ask, item }) {
 function linksPage({ waiting, unsure, problems, items }) {
   const shotLinks = (shots) => shots.flatMap((path) => SHOT_PATH.exec(path)?.[1] ?? [])
     .map((hash, at) => ` <a href="/api/screenshots/${hash}">Screenshot ${at + 1}</a>`).join('');
+  const limit = unsure ? ', but not everything was read' : problems.length > 0 ? ', but the problems below may hide more' : '';
   return page('Queue Inbox', [
-    `<p>${waiting} waiting${unsure ? ', but not everything was read' : ''}. <a href="/api/inbox">All details</a></p>`,
+    `<p>${waiting} waiting${limit}. <a href="/api/inbox">All details</a></p>`,
     ...problems.map((problem) => `<p>${escaped(problem)}</p>`),
     ...(items.length === 0 ? [] : [
       '<ul>',
@@ -606,12 +612,14 @@ async function serve(home, store, { now, output, port, wait, log, signal, tailsc
     } catch (error) {
       reply = error instanceof Refusal ? { status: 503, cause: error.message } : { status: 500, cause: CAUSES.unexpected };
     }
-    // A request refused before it has a route is logged as `none`. An accepted use renewed the session, so its cookie is renewed too.
+    // An accepted use renewed the session, so its cookie is renewed too.
     const { status, cause, type = 'text/plain; charset=utf-8', body = cause, headers, token = decision?.token } = reply;
-    log([new Date(now()).toISOString(), decision?.route ?? 'none', status, ...(cause ? [reasonOf(cause)] : [])].join(' '));
     response.writeHead(status, { ...REPLY_HEADERS, 'content-type': type, ...headers,
       ...(token && { 'set-cookie': cookieFor(decision.channel, token) }) });
     response.end(body);
+    // After the reply, so that writing the line cannot delay it past a question's deadline. A request refused before it has a route
+    // is logged as `none`.
+    log([new Date(now()).toISOString(), decision?.route ?? 'none', status, ...(cause ? [reasonOf(cause)] : [])].join(' '));
   };
   server.on('request', respond);
   // Node's own replies to these two would lack REPLY_HEADERS: an Expect it does not know is ignored, and what is not HTTP gets none.
