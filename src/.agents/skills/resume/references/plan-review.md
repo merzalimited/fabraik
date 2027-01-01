@@ -48,10 +48,15 @@ Each finding carries two JSON booleans. Set `floor` true exactly where the Findi
 `recheck` true if any of these holds, false otherwise.
 
 - The finding is `blocking` or `floor` is true.
-- Its fix changes a slice boundary, seam, state location, or the observer or expected result for a protected invariant.
-- Its fix changes a guard outcome, the threat boundary, a threat model entry or link, or a surface in the
-  `security review` row of the Surfaces table.
-- It follows a plan change the owner requested under [Plan approval](plan-approval.md).
+- Its fix changes the architecture, a slice boundary, a seam or a state location.
+- Its fix adds missing coverage of an acceptance criterion, or replaces an unsound strategy for verifying a criterion
+  or a protected invariant. A strategy is unsound where its expected result contradicts what it verifies, or where only
+  a different observer or oracle, not a local correction, would fail when that criterion or invariant is broken.
+- Its fix removes a violation of the plan's declared `Threat boundary`, or changes a guard outcome.
+
+A correction to test setup or assertion detail that meets none of these is `recheck: false`. Examples are a test
+filename, mock wiring, a cost tier, wording, or a sharper local observer where the acceptance criterion and the strategy
+that verifies it or the protected invariant stay sound.
 
 On Pass 1+ include `origin` on every finding. Classify by cause wherever the defect appears. An unresolved prior
 finding is `open`. Otherwise damage the revision introduced is `repair`, even in another slice. Any other newly
@@ -60,9 +65,11 @@ noticed defect that already existed is `late`, even beside an edit. Omit `origin
 ## Settling the plan
 
 For Plan alone this rubric replaces the seat-check test in **Repair**. The session verifies each finding against
-the evidence and applies the triggers above to the actual fix. Raise `recheck` to true whenever required, never
-lower it. Use that effective value for settlement and the [Repair stop](repair-stop.md). On a card requiring plan
-review, an owner-requested revision itself always needs review, even without a finding.
+the evidence and applies the triggers above to the actual fix. Raise `recheck` to true whenever a trigger holds or is
+in doubt. Lower it only where the reviewer graded the finding neither `blocking` nor `floor` and the verified fix meets
+no trigger, and record why in the pass ledger. Never change the reviewer's `severity` or `floor` to lower it. Use that
+effective value for settlement and the [Repair stop](repair-stop.md). On a card requiring plan review, an
+owner-requested revision itself always needs review, even without a finding.
 
 Fix every true finding in the plan before Build. For `recheck: false`, check the fix directly against the cited
 source and settle it without spending a pass. For `recheck: true`, keep it open until the reviewer confirms the

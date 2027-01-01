@@ -19,6 +19,8 @@ Follow the [Plan review rubric](../../.agents/skills/resume/references/plan-revi
 Review Round 0 and whole replacement designs independently in full. On Pass 1+ use the prior JSON findings and
 dispositions and the unified diff to check open items, repairs and affected interactions against the card and
 full revised plan, including effects across slices. Report findings before Build without revising the plan or code.
+Set `recheck` true only where a trigger in that rubric holds. A correction to test wiring or assertion detail that
+meets none is `false`, and the session settles it without another pass.
 
 1. **Feasibility**: will the plan work against the code as it stands? Every named file, function, export, and test
    helper exists with the assumed signature; the construction order is possible; a named fixture affords the
