@@ -64,6 +64,11 @@ An unrecorded or modified derived folder, including an empty folder, makes the i
 The panel itself keeps its cache `queue.json`, its Clear marks `dismissed.json` and its screenshot copies `shots/`
 beside the record. Herdr writes `gpui-kit.d.ts` and `jsconfig.json` into the panel's folder once it shows the panel.
 
+The panel's files include `companion.mjs`, [the Queue companion](../src/.agents/skills/herdr-setup/references/companion.md),
+which the install does not start. The companion keeps what it writes in `{{HERDR_HOME}}/fabraik-companion/`. While the
+Inbox is loaded, set up or not, it looks there once a second for the companion's request and writes an answer only when
+it finds a new one.
+
 The Decisions view has controls for the park, answer, keep, drop and pick actions. They put a merge aside, send an
 answer, and accept or reject a suggested card. They also make a weekly retro's proposal a card or close the retro. Each
 runs `queue.mjs act`, which runs the repository's `scripts/owner-queue.mjs` with no shell: `relay` for a merge answer,

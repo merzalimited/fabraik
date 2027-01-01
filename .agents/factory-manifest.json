@@ -179,7 +179,7 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
+      "sha256": "caa6baae0fd32bee054e12c4e577600f4ba4cb41ba1e6b1b131b65f3e1f938cd"
     },
     {
       "path": ".agents/skills/herdr-setup/references/companion.md",
@@ -871,7 +871,7 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
+      "sha256": "caa6baae0fd32bee054e12c4e577600f4ba4cb41ba1e6b1b131b65f3e1f938cd"
     },
     {
       "path": ".claude/skills/herdr-setup/references/companion.md",
