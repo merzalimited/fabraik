@@ -729,35 +729,36 @@ test("ANTI-REGRESSION: home project use: a clone's position is usable where a la
   }), expected);
 });
 
+// What `ask` answers where `folder` is replaced by `replacement` once it has been resolved `real` times. The module reads
+// `realpathSync.native` at each call, so it sees the change.
+const whileReplaced = (t, /** @type {string} */ folder, /** @type {string} */ replacement, /** @type {() => unknown} */ ask, real = 1) => {
+  const native = fileSystem.realpathSync.native;
+  let resolutions = 0;
+  const resolving = t.mock.method(fileSystem.realpathSync, 'native',
+    (/** @type {string} */ path) => native(path === folder && resolutions++ >= real ? replacement : path));
+  try {
+    return ask();
+  } finally {
+    resolving.mock.restore();
+  }
+};
+const uncoordinatedHome = (/** @type {string} */ name) => {
+  const root = join(base, name);
+  home({ projects: [entry({ path: join(root, 'projects', 'enrolled'), repositoryId: 'R_enrolled', coordinated: false })] }, { root });
+  return root;
+};
+const jobHomeAt = (/** @type {string} */ name) => {
+  const root = uncoordinatedHome(name);
+  git(['init', '-q', root]);
+  commit(root);
+  git(['-C', root, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  const folder = join(root, 'worktrees', 'enrolled', 'job-7');
+  mkdirSync(folder, { recursive: true });
+  return { root, folder };
+};
+
 // existing behaviour: the oracle is the job's base, which resolved each position once.
 test('ANTI-REGRESSION: home project use: a folder replaced while it is looked up is answered from the one position first read', (t) => {
-  // What `ask` answers where `folder` is replaced by `replacement` once it has been resolved. The module reads
-  // `realpathSync.native` at each call, so it sees the change.
-  const whileReplaced = (/** @type {string} */ folder, /** @type {string} */ replacement, /** @type {() => unknown} */ ask) => {
-    const native = fileSystem.realpathSync.native;
-    let resolutions = 0;
-    const resolving = t.mock.method(fileSystem.realpathSync, 'native',
-      (/** @type {string} */ path) => native(path === folder && resolutions++ > 0 ? replacement : path));
-    try {
-      return ask();
-    } finally {
-      resolving.mock.restore();
-    }
-  };
-  const uncoordinatedHome = (/** @type {string} */ name) => {
-    const root = join(base, name);
-    home({ projects: [entry({ path: join(root, 'projects', 'enrolled'), repositoryId: 'R_enrolled', coordinated: false })] }, { root });
-    return root;
-  };
-  const jobHomeAt = (/** @type {string} */ name) => {
-    const root = uncoordinatedHome(name);
-    git(['init', '-q', root]);
-    commit(root);
-    git(['-C', root, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
-    const folder = join(root, 'worktrees', 'enrolled', 'job-7');
-    mkdirSync(folder, { recursive: true });
-    return { root, folder };
-  };
   const first = jobHomeAt('replaced-first');
   const second = jobHomeAt('replaced-second');
   const root = uncoordinatedHome('replaced-position');
@@ -765,13 +766,57 @@ test('ANTI-REGRESSION: home project use: a folder replaced while it is looked up
 
   const cause = (/** @type {string} */ asked) => `${listOf(asked)}: project "enrolled" is not marked "coordinated": true`;
   assert.deepEqual(answersOf({
-    'a job': () => whileReplaced(first.folder, second.folder,
+    'a job': () => whileReplaced(t, first.folder, second.folder,
       () => homeProjectModule.admittedHomeJob(first.folder)),
-    "a clone's position": () => whileReplaced(root, idleFolder,
+    "a clone's position": () => whileReplaced(t, root, idleFolder,
       () => use(root, { position: cloneFolder, runtimesOf: claudeOnly })),
   }), {
     'a job': { threw: cause(first.root) },
     "a clone's position": { use: 'refused', home: root, cause: cause(root) },
+  });
+});
+
+// existing behaviour: the oracle is the job's base, which resolved both sides of each comparison.
+test("ANTI-REGRESSION: home project use: a folder replaced while it is looked up keeps each check's own fresh read", (t) => {
+  assertLookupExported();
+  const coordinatedAt = (/** @type {string} */ name) => {
+    const root = join(base, name);
+    const enrolled = entry({ path: clone('enrolled', 'enrolled-owner/enrolled-repo', root), repositoryId: 'R_enrolled' });
+    home({ projects: [enrolled] }, { root });
+    return { root, enrolled };
+  };
+  const compared = coordinatedAt('fresh-compared');
+  const placed = coordinatedAt('fresh-placed');
+  const uncoordinated = jobHomeAt('fresh-home');
+  const registered = coordinatedAt('fresh-registered');
+  git(['init', '-q', registered.root]);
+  commit(registered.root);
+  git(['-C', registered.root, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+  commit(registered.enrolled.path);
+  const worktree = join(registered.root, 'worktrees', 'enrolled', 'job-7');
+  git(['-C', registered.enrolled.path, 'worktree', 'add', '-q', '--detach', worktree]);
+  const alias = join(base, 'fresh-registered-alias');
+  symlinkSync(worktree, alias, 'junction');
+
+  assert.deepEqual(answersOf({
+    // The clone's first two resolutions are the list's uniqueness check and the comparison's first side.
+    'a clone, while it is compared': () => whileReplaced(t, compared.enrolled.path, idleFolder,
+      () => use(compared.root, { clone: compared.enrolled.path, runtimes: ['claude'] }), 2),
+    'a clone, while its place is checked': () => whileReplaced(t, placed.enrolled.path, idleFolder,
+      () => homeProjectModule.launchableEntry(placed.enrolled, placed.root, ['claude'])),
+    "a job's Home, while it is compared": () => whileReplaced(t, uncoordinated.root, idleFolder,
+      () => homeProjectModule.admittedHomeJob(uncoordinated.folder)),
+    // Asked through a link, so the real path already captured, which stays registered, differs from the path judged.
+    'a job, while its registration is checked': () => whileReplaced(t, alias, idleFolder,
+      () => homeProjectModule.admittedHomeJob(alias)),
+  }), {
+    'a clone, while it is compared': { use: 'unlisted', home: compared.root,
+      cause: `${listOf(compared.root)}: no project's clone is ${compared.enrolled.path}` },
+    'a clone, while its place is checked': {
+      threw: `project "enrolled"'s clone ${placed.enrolled.path} is not the home's ${placed.enrolled.path}` },
+    "a job's Home, while it is compared": null,
+    'a job, while its registration is checked': {
+      threw: `${listOf(registered.root)}: --worktree ${alias} is not a registered worktree of the listed project's clone ${registered.enrolled.path}` },
   });
 });
 

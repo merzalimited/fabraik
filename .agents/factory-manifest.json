@@ -1785,7 +1785,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "8626467c01f66e46c887eacc267685610e50aa0f756a5915420e5c5c2591403b"
+      "sha256": "05b31874ac95d3b127e8eafd045cc054d28796d97927f32031094a64b018ad0f"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
