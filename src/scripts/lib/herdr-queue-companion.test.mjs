@@ -1191,6 +1191,17 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     }
   });
 
+  await t.test("an earlier request's piece never fills a gap", async (t) => {
+    const s = scene(t);
+    const earlier = 'f'.repeat(32);
+    writePieces(s.folder, earlier, [PIECES[1]], 2);
+    answersInPieces(s, [PIECES[0], undefined, PIECES[2]]);
+    await assert.rejects(s.panel.ask(), { message: COULD_NOT_BE_READ });
+    assert.equal(s.inbox.waited, 50, 'refused at the first look');
+    assertSettled(s, [pieceName(earlier, 2)]);
+    assert.equal(readFileSync(join(s.folder, pieceName(earlier, 2)), 'utf8'), PIECES[1]);
+  });
+
   await t.test('pieces written after the timeout are removed, those written later still too', async (t) => {
     const s = scene(t);
     await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
