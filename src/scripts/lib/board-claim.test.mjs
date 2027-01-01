@@ -1534,9 +1534,11 @@ test('new behaviour: observeClaims takes the newest of the claim time and the wo
 
 // new behaviour: a Home keeps every job's worklog of one project in one folder, so a card's activity counts only its own
 // files there.
+// existing behaviour: once the Home no longer marks its entry coordinated, the job is read from its own worktree's worklog,
+// never the Home's folder. Oracle: the card #821 plan's caller table.
 test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leaves a card's quiet time unchanged", async () => {
-  // A Home whose fetched main lists the coordinated clone at projects/enrolled, and card 829's job worktree of the clone at
-  // the Home's worktrees/enrolled/job-829.
+  // A Home whose fetched main coordinates the clone at projects/enrolled, and card 829's job worktree of the clone at the
+  // Home's worktrees/enrolled/job-829; `worklog` is the Home's folder for that project.
   const home = join(mkdtempSync(join(observeScratch, 'home-')), 'home');
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
   git(['init', '-q', '-b', 'main', home]);
@@ -1546,7 +1548,8 @@ test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leave
   git(['init', '-q', '-b', 'main', clone]);
   git([...identity, '-C', clone, 'commit', '-q', '--allow-empty', '-m', 'clone']);
   mkdirSync(join(home, '.agents'));
-  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+  const list = join(home, '.agents', 'home-projects.json');
+  writeFileSync(list, JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
     repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
   const tree = join(home, 'worktrees', 'enrolled', `job-${OBSERVED_CARD}`);
   mkdirSync(join(home, 'worktrees', 'enrolled'), { recursive: true });
@@ -1565,6 +1568,14 @@ test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leave
   worklogFile(planned, 'job-829-plan.md', '# Plan\n', '2026-11-25T10:40:00.000Z');
   worklogFile(planned, 'job-830-plan.md', '# Plan\n', '2026-11-25T12:30:00.000Z');
   assert.deepEqual(await planned.run(), checked({ running: null }, '2026-11-25T10:40:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
+
+  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [entry] }));
+  worklogFile({ worklog }, 'job_829.md', `${receiptLine('2026-11-25T11:58:00.000Z', 'home step', 'exit 0', '2026-11-25T11:59:00.000Z')}\n`, '2026-11-25T12:00:00.000Z');
+  const own = observing({ worktree: true, tree, worklog: join(tree, '.claude', 'worklog') });
+  worklogFile(own, 'job_829.md', `${receiptLine('2026-11-25T10:14:00.000Z', 's3 green', 'exit 0', '2026-11-25T10:14:30.000Z')}\n`, '2026-11-25T10:15:00.000Z');
+  assert.deepEqual(await own.run(), checked({ running: null }, '2026-11-25T10:15:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'),
+    "a refused Home job's activity is read from its own worklog");
 });
 
 test('new behaviour: observeClaims skips a worklog entry that vanishes between listing and stat and still counts the newer file after it', async () => {

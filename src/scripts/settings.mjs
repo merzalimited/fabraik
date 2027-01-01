@@ -54,7 +54,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gitEnvironment } from './lib/factory-sync.mjs';
 import { runGh } from './lib/gh-exec.mjs';
-import { enrolledProject } from './lib/home-project.mjs';
+import { enrolledProject, workingHome } from './lib/home-project.mjs';
 import { approveSettings, COMMIT_TEXT, defaultRunner, originRepository, PULL_URL } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { fetchHomeCommit } from './lib/resume-start.mjs';
@@ -284,7 +284,7 @@ export async function main(args, {
   print = console.log,
   printError = console.error,
   printProgress = console.error,
-  enrolled = enrolledProject,
+  enrolled = (named) => enrolledProject({ ...named, home: workingHome() }),
   loadCapLock = () => import('./lib/cap-lock.mjs'),
   fetchTimeoutMs = FETCH_TIMEOUT_MS,
 } = {}) {

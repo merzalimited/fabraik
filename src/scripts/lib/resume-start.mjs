@@ -18,7 +18,7 @@ import { INTAKE_EXIT } from './board.mjs';
 import { homeConfigPreflight, homeGitLine, homeGitPath, jobSeams, sweepJobs } from './closeout-cleanup.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { ghStart, workerMarks } from './gh-exec.mjs';
-import { enrolledClone, localHomeProject, portableProjectName } from './home-project.mjs';
+import { admittedOrOrdinary, cloneHome, homeProjectUse, localHomeProject, portableProjectName } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { treeSettings } from './runtimes.mjs';
@@ -408,8 +408,11 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     }
 
     const branch = `job/${issue}`;
+    // Asked of the home the clone's position names, since a listed clone may lie outside this one. A clone that home
+    // refuses throws, which stops startup at its present step.
+    const enrolled = () => admittedOrOrdinary(homeProjectUse({ home: cloneHome(clone), find: { position: clone } })) !== null;
     // A coordinated Codex job for an enrolled project is launched at the home, so it works where a Claude job does.
-    const atHome = runtime === 'claude' || (env.FABRAIK_COORDINATED_JOB === '1' && enrolledClone(clone));
+    const atHome = runtime === 'claude' || (env.FABRAIK_COORDINATED_JOB === '1' && enrolled());
     const rootFolder = atHome ? home : clone;
     const destination = atHome ? ['worktrees', project, `job-${issue}`] : ['.claude', 'worktrees', `job-${issue}`];
     step = 'worktree destination';
@@ -419,7 +422,7 @@ async function runHomeStartup({ project, issue, runtime, preflightOnly }, output
     const commit = fetchHomeCommit(cloneGit);
     step = 'worktree destination';
     checkWorktreeDestination(rootFolder, destination, platform);
-    if (enrolledClone(clone)) {
+    if (enrolled()) {
       step = 'job environment';
       const tracked = cloneGit('ls-tree', '-r', '--full-tree', '--name-only', '-z', commit);
       requireGitSuccess(tracked);

@@ -6254,12 +6254,19 @@ test("sweep: a home sweep cleans one project's finished job 5 and keeps the sibl
 
 test('ANTI-REGRESSION: sweep: a home clone whose preflight reads find a file monitor or hook is held, no other git command runs in it, and the next project is still swept', { skip: SKIP_POSIX }, async (t) => { // new behaviour
   const s = emptyScenario(t);
-  const [alpha, beta] = homeClones(s, ['alpha', 'beta']);
+  const [alpha, beta, gamma] = homeClones(s, ['alpha', 'beta', 'gamma']);
+  // The Home keeps gamma's repositoryId but no longer marks it coordinated.
+  const list = join(s.mainDir, '.agents', 'home-projects.json');
+  const { projects } = JSON.parse(readFileSync(list, 'utf8'));
+  const { coordinated: _coordinated, ...refused } = projects[2];
+  writeFileSync(list, JSON.stringify({ projects: [...projects.slice(0, 2), { ...refused, repositoryId: 'R_gamma' }] }));
   alpha.preflight = { 'core.fsmonitor': reply(0, `file:${join(alpha.root, '.git', 'config')}\0true\0`) };
   beta.tips = { 32: AFTER };
   beta.jobs = { 32: { prs: [] } };
   const result = await s.cleanup(['--sweep']);
   const report = JSON.stringify(result);
+  assert.deepEqual(s.calls.filter(([command, ...args]) => command === 'git' && args.includes(gamma.root)), [], report);
+  assert.deepEqual([...result.out, ...result.err].filter((line) => line.includes('gamma')), [], report);
   // Each git command run in a clone, without its `-C <clone>`.
   const inClone = (clone) => s.calls
     .filter(([command, ...args]) => command === 'git' && args.includes('-C') && args[args.indexOf('-C') + 1] === clone.root)

@@ -35,7 +35,7 @@ import { parseArgs } from 'node:util';
 import { escapeReceiptField, worklogFileName } from '../run-log.mjs';
 import { nodeRunner, parseReceiptAnyScope, singleTestRun, unreadCause } from './run-receipt.mjs';
 import { longRealpath, MANIFEST_PATH, parseManifest } from './factory-sync.mjs';
-import { admittedHomeJob, homeJobOf, jobWorklogDir, readJobPolicy } from './home-project.mjs';
+import { admittedOrOrdinary, homeProjectUse, jobQuestion, jobWorklog, readJobPolicy } from './home-project.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import {
   boundedBytes,
@@ -1263,7 +1263,7 @@ function inspectReviews({ root, home, branch, head, tier, requestedAttempts, nee
   }
   const expectedCwd = longRealpath(root);
   const expectedProcessCwd = home === null ? undefined : longRealpath(home);
-  const crossReviewRoot = join(jobWorklogDir(expectedCwd, gitEnv), `${branch}-cross-review`);
+  const crossReviewRoot = join(jobWorklog(jobQuestion(expectedCwd, gitEnv)), `${branch}-cross-review`);
 
   /** @type {string[]} */
   let candidateNames = [];
@@ -1460,7 +1460,8 @@ function listAttempts(root) {
  * @param {string} root @param {string} branch @param {NodeJS.ProcessEnv} gitEnv
  */
 function launchedReviewHeads(root, branch, gitEnv) {
-  const crossReviewRoot = join(jobWorklogDir(longRealpath(root), gitEnv), `${branch}-cross-review`);
+  const checkout = longRealpath(root);
+  const crossReviewRoot = join(jobWorklog(jobQuestion(checkout, gitEnv)), `${branch}-cross-review`);
   if (!existsSync(crossReviewRoot)) return [];
   const heads = new Set();
   for (const attempt of listAttempts(crossReviewRoot)) {
@@ -1516,7 +1517,7 @@ export function lightModel(seatDir, seat) { // exported for its test, which call
 function lightShadowLine({ root, home, branch, gitEnv }) {
   const expectedCwd = longRealpath(root);
   const expectedProcessCwd = home === null ? undefined : longRealpath(home);
-  const worklog = jobWorklogDir(expectedCwd, gitEnv);
+  const worklog = jobWorklog(jobQuestion(expectedCwd, gitEnv));
   const shadowRoot = join(worklog, `${branch}-light-shadow`);
   if (!existsSync(shadowRoot)) return shadowLine({ state: 'not run' });
   const unavailable = (cause) => shadowLine({ state: 'unavailable', cause });
@@ -1552,7 +1553,7 @@ function lightShadowLine({ root, home, branch, gitEnv }) {
  * @param {string} root @param {string} branch @param {string | null} named @param {string} cwd @param {NodeJS.ProcessEnv} gitEnv
  */
 function loadWorklog(root, branch, named, cwd, gitEnv) {
-  const worklogPath = named ? resolve(cwd, named) : join(jobWorklogDir(root, gitEnv), worklogFileName(branch));
+  const worklogPath = named ? resolve(cwd, named) : join(jobWorklog(jobQuestion(root, gitEnv)), worklogFileName(branch));
   let worklogText = '';
   let worklogAbsent = false;
   try {
@@ -1810,7 +1811,7 @@ function laneOf(root, env) {
   if (!isCommitId(head)) throw new InputError('unreadable git repository state (HEAD)');
   let job;
   try {
-    job = admittedHomeJob(root, env);
+    job = admittedOrOrdinary(homeProjectUse(jobQuestion(root, env)))?.job ?? null;
   } catch (error) {
     throw new InputError(messageOf(error));
   }
@@ -2377,8 +2378,9 @@ export function main(args = process.argv.slice(2), { cwd = process.cwd(), env = 
       // Read review authorization and add-on settings from fetched origin/main, a home job's from its home's, so a job
       // cannot relax its own bar.
       try {
-        const home = homeJobOf(root, undefined, gitEnv)?.home;
-        const fetched = home !== undefined ? readJobPolicy({ cwd: root, home, env: gitEnv }) : readFetchedSettings({
+        const answer = homeProjectUse(jobQuestion(root, gitEnv));
+        // A refusal deliberately reads the checkout's own settings, as an ordinary checkout does: laneOf has already thrown for it.
+        const fetched = answer.use === 'usable' ? readJobPolicy({ cwd: root, home: answer.home, env: gitEnv }) : readFetchedSettings({
           git: (gitArgs) => {
             const out = gitRun(cwd, gitEnv, gitArgs);
             if (out === null) throw new Error(`git ${gitArgs[0] ?? ''} failed`);

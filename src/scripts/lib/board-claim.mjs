@@ -31,9 +31,11 @@ import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './boar
 import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
 import { ghExec, readGitHubLogin, workerMarks } from './gh-exec.mjs';
-import { homeJobOf, workingHomeProject } from './home-project.mjs';
+import { homeProject, homeProjectUse, jobQuestion, workingHome } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
+import { defaultRunner } from './merge-evidence.mjs';
+import { gitExecutable } from './posix-shell.mjs';
 import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { trackerOf } from './tracker.mjs';
 import { reviewedHomeProblem, secureHomeGit } from './worker-home.mjs';
@@ -398,7 +400,8 @@ export function main(args = process.argv.slice(2), deps = {}) {
   let target = { board: CONFIGURED_BOARD, repo: `${boardConfig.BOARD_OWNER}/${boardConfig.BOARD_REPOSITORY}`, label: 'configured board' };
   if (call.project !== undefined) {
     try {
-      const { board, repository, root } = workingHomeProject(call.project, exec);
+      const git = defaultRunner(gitExecutable(), 'git.exe', {});
+      const { board, repository, root } = homeProject({ home: workingHome(git), name: call.project, git, gh: exec });
       target = { board, repo: repository, label: `board of project "${call.project}"`, root };
     } catch (err) {
       return refuse(/** @type {Error} */ (err).message);
@@ -611,7 +614,9 @@ function worklogActivity(card, worktree, claimedAt, reads, runLog) {
   if (worktree === undefined) return { activeAt: claimedAt, lastStep: 'no job worktree here' };
   let homeJob;
   try {
-    homeJob = homeJobOf(worktree);
+    const answer = homeProjectUse(jobQuestion(worktree));
+    // A job its home refuses is deliberately read from its worktree's own worklog, as an ordinary checkout is.
+    if (answer.use === 'usable') homeJob = answer.job;
   } catch (error) {
     return { cause: `worklog unreadable: ${errorCode(error)}` };
   }

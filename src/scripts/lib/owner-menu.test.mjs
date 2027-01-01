@@ -911,12 +911,18 @@ test('ANTI-REGRESSION: a coordinated ask still fails closed outside the Home, fr
   };
   const actual = {};
   const expected = {};
-  for (const [row, { root, cwd, crlf = false, repo = 'R_enrolled', card = CARD, refusal }] of Object.entries(rows)) {
+  const ask = async (row, { root, cwd, crlf = false, repo = 'R_enrolled', card = CARD, refusal }) => {
     const record = await jobAsk(fx, { root, cwd, git: gitAt(realGit, cwd, crlf), env: { PRE_APPROVED_RUN_REPO: repo, PRE_APPROVED_RUN_CARD: card } },
       JOB_ASKS['a deferral question']);
     actual[row] = { repository: record.repository, refused: refusal.test(record.repositoryUnread ?? '') || (record.repositoryUnread ?? 'nothing unread') };
     expected[row] = { repository: undefined, refused: true };
-  }
+  };
+  for (const [row, asked] of Object.entries(rows)) await ask(row, asked);
+  // Last, as it rewrites the first Home's list: its enrolled project is no longer marked coordinated.
+  const list = join(home, '.agents', 'home-projects.json');
+  const [{ coordinated: _coordinated, ...enrolled }, second] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [enrolled, second] }));
+  await ask("a refused project's ID at the Home's main checkout", { root: home, cwd: home, refusal: /coordinates no project with repository R_enrolled/ });
   assert.deepEqual(actual, expected);
 });
 

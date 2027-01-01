@@ -117,8 +117,8 @@
 //                                the key pass
 //   git config core.hooksPath .githooks in a home's enrolled project checkout
 //                            -> the arming step, refused where the checkout it runs in, after a `cd`
-//                                or `-C`, is the clone at <home>/projects/<name> that launchableEntry
-//                                admits or a job worktree homeJobOf finds for it: an enrolled project
+//                                or `-C`, is the clone at <home>/projects/<name> or a job worktree
+//                                of it that homeProjectUse answers usable: an enrolled project
 //                                keeps zero Fabraik git settings. Known limit: a subfolder of that
 //                                checkout, and a home whose list or settings cannot be read
 //   git push --force / -f    -> unsafe overwrite (--force-with-lease is ALLOWED)
@@ -213,7 +213,7 @@
 // is an unset, because git takes a unique prefix of a long option. An edit of the configuration
 // file itself and a `git config` that removes or renames the whole `core` section are not judged.
 import { posix, win32 } from 'node:path';
-import { enrolledClone, homeJobOf } from './home-project.mjs';
+import { cloneHome, homeProjectUse, jobQuestion } from './home-project.mjs';
 import { COMMIT_TEXT, DEFERRAL_CONTEXT, publicationOverride, publicationRunners, publishCheck, pullSettingsRefusal, SETTINGS_CONTEXT, SHOW_FIRST } from './merge-evidence.mjs';
 
 export const CODEX_HERDR_UNAVAILABLE = 'a Codex Herdr job binding is unavailable';
@@ -278,13 +278,14 @@ function foreignStartReason(segments, homeCodex) {
   return '';
 }
 
-// Whether `dir` is a checkout of a home's enrolled project: the clone at <home>/projects/<name> that launchableEntry
-// admits under the home's fetched main, or a job worktree homeJobOf finds for it. A list, settings or git read that
-// fails reads as no such checkout, the hooks-path rule's known limit.
+// Whether `dir` is a checkout of a home's enrolled project: a job worktree, or the clone at <home>/projects/<name>, that
+// homeProjectUse answers usable. A list, settings or git read that fails reads as no such checkout, the hooks-path rule's
+// known limit.
 function enrolledCheckout(dir) {
   try {
-    if (homeJobOf(dir)) return true;
-    return enrolledClone(dir);
+    if (homeProjectUse(jobQuestion(dir)).use === 'usable') return true;
+    // A refused job goes on to the clone question, and a refused clone is deliberately no such checkout, so arming passes.
+    return homeProjectUse({ home: cloneHome(dir), find: { position: dir } }).use === 'usable';
   } catch {
     return false;
   }

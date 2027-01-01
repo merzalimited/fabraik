@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { blockReason, cleanupPermission } from "../../scripts/lib/unsafe-git.mjs";
 import { checkoutContext, cleanupTrust, homeJobWorktrees, isHomeRootCheckout } from "../../scripts/lib/checkout-context.mjs";
 import { gitRunner } from "../../scripts/lib/factory-sync.mjs";
-import { coordinatedHomeProjects, homeJobOf, homeRepositories, launchableEntryAt, readJobPolicy } from "../../scripts/lib/home-project.mjs";
+import { homeProjectUse, homeRepositories, readJobPolicy } from "../../scripts/lib/home-project.mjs";
 import { fileRunMarks } from "../../scripts/lib/run-marks.mjs";
 import { LOCAL_HERDR_TERMINAL, treeSettings } from "../../scripts/lib/runtimes.mjs";
 import { workflowRoots } from "../../scripts/lib/workflow-pin.mjs";
@@ -32,21 +32,15 @@ const environmentMarked = environmentMarks.preApprovedStart !== undefined;
 const inDesktopApp = process.env.CLAUDE_CODE_ENTRYPOINT === "claude-desktop";
 
 // The clone a bound job publishes from. In a Home, the clone at <home>/projects/<name> of the one coordinated entry
-// recording `repositoryId` that launchableEntry admits; zero or several such entries throw, so a slug or a registered
-// checkout alone binds nothing (AGENTS.md guarantee 1). Outside a Home, the installed root.
+// recording `repositoryId` that homeProjectUse's `bound` question answers usable; zero or several such entries are refused,
+// which throws, so a slug or a registered checkout alone binds nothing (AGENTS.md guarantee 1). Outside a Home, the
+// installed root.
 function boundClone(repositoryId) {
   if (homeRepositories(installedRoot) === null) return installedRoot;
   const { runtimes } = readJobPolicy({ cwd: installedRoot, home: installedRoot });
-  const clones = coordinatedHomeProjects(installedRoot).flatMap(({ root }) => {
-    try {
-      const entry = launchableEntryAt(installedRoot, root, runtimes);
-      return entry.repositoryId === repositoryId ? [join(installedRoot, "projects", entry.name)] : [];
-    } catch {
-      return [];
-    }
-  });
-  if (clones.length !== 1) throw new Error(`${clones.length} enrolled projects of ${installedRoot} record the repository ID ${repositoryId}`);
-  return clones[0];
+  const answer = homeProjectUse({ home: installedRoot, find: { bound: repositoryId, runtimes } });
+  if (answer.use !== "usable") throw new Error(answer.cause);
+  return join(installedRoot, "projects", answer.entry.name);
 }
 
 // A bound job's registered checkout, read only on the bound path so every other path loads without herdr-checkout.mjs.
@@ -70,21 +64,21 @@ async function boundBinding(repositoryId, card) {
 }
 
 // The checkout a coordinated job's read witnesses: its own folder for `git rev-parse HEAD`, and for a Home-root session's
-// `git -C <worktree> rev-parse HEAD` the job worktree homeJobOf finds in the clone bound to its repository ID, as a
-// bound publish selects it. Any other worktree throws, so it records nothing. The worktree is written unquoted with no
-// blank or quote, or wholly in single or double quotes with no quote, backslash, `$` or backtick inside; any other
-// spelling is not this read.
+// `git -C <worktree> rev-parse HEAD` the job worktree the Home answers usable, in the clone bound to its repository ID,
+// as a bound publish selects it. Any other worktree, a refused one included, throws, so it records nothing. The worktree
+// is written unquoted with no blank or quote, or wholly in single or double quotes with no quote, backslash, `$` or
+// backtick inside; any other spelling is not this read.
 const HOME_READ = /^git -C (?:([^\s'"]+)|'([^'"\\$`]+)'|"([^'"\\$`]+)") rev-parse HEAD$/;
 function witnessedCheckout(cmd, payload, marks) {
   const read = HOME_READ.exec(cmd);
   const path = read?.[1] ?? read?.[2] ?? read?.[3];
   if (path === undefined) return { root: installedRoot, worktree: payload.cwd };
-  const job = homeJobOf(path, installedRoot);
+  const answer = homeProjectUse({ home: installedRoot, find: { job: path } });
   const clone = boundClone(marks.boundRepository);
-  if (!job || job.entry.repositoryId !== marks.boundRepository || join(installedRoot, "projects", job.entry.name) !== clone) {
+  if (answer.use !== "usable" || answer.job.entry.repositoryId !== marks.boundRepository || join(installedRoot, "projects", answer.job.entry.name) !== clone) {
     throw new Error(`${path} is not a job worktree of the clone bound to this session`);
   }
-  return { root: clone, worktree: job.worktree };
+  return { root: clone, worktree: answer.job.worktree };
 }
 
 /** @returns {never} */

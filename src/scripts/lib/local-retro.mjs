@@ -359,23 +359,22 @@ function interleaved(lists) {
 
 // What a card for `repository` may carry, or why none can be offered. A folder some Home lists as an enrolled project takes
 // its card kinds as declaredCardKinds reads them, declared types only on a board `exec` says an organization owns, and its
-// routing from that Home's board settings, never the product's, and gets no card where that entry names a repository other
-// than the folder's origin `repository`; every other folder is read from its own board settings in `folder`.
+// routing from that Home's board settings, never the product's, and gets no card where enrollingHome finds that entry names
+// a repository other than the folder's origin `repository`; every other folder, one a Home lists but does not enroll
+// included, is read from its own board settings in `folder`.
 async function targetOf(repository, folder, { exec, loadConfig, homeRoot, folders }) {
   /** @type {ReturnType<typeof enrollingHome>} */
-  let found = null;
+  let found = { use: 'unlisted' };
   if (repository.toLowerCase() !== OWN.toLowerCase()) {
     try {
-      found = enrollingHome(folder, [...(homeRoot === undefined ? [] : [homeRoot]), ...folders]);
+      found = enrollingHome(folder, [...(homeRoot === undefined ? [] : [homeRoot]), ...folders], { repository });
     } catch (error) {
       return { fault: /** @type {Error} */ (error).message };
     }
   }
+  if (found.use === 'refused' && found.mismatch) return { fault: found.cause };
   try {
-    if (found !== null) {
-      if (found.entry.repository.toLowerCase() !== repository.toLowerCase()) {
-        return { fault: `its Home enrolls that folder as ${found.entry.repository}, not ${repository}, so run check-enrollment` };
-      }
+    if (found.use === 'usable') {
       const declared = declaredCardKinds(found.entry);
       if (declared.unread !== undefined) return { fault: `that project's card kinds cannot be used (${declared.unread}), so run check-enrollment` };
       const { types, labels } = declared.kinds;

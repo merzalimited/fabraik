@@ -58,7 +58,7 @@
 // unread.
 //
 // The log lives at .claude/worklog/<branch>.md (gitignored, machine-local), and a home job's, which home-project.mjs's
-// admittedHomeJob finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
+// homeProjectUse finds, at its home's .claude/worklog/<project>/<branch>.md; a worktree at a home job's position that
 // its home does not admit is refused with exit 2, its log written nowhere. Each line records
 // the time, the label, the exact argument vector, the exit code the command actually returned, and
 // the git state it ran against, so the evidence section of a pull request can quote lines a script
@@ -126,7 +126,7 @@ import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRealpath } from './lib/factory-sync.mjs';
-import { admittedHomeJob } from './lib/home-project.mjs';
+import { admittedOrOrdinary, homeProjectUse, jobQuestion } from './lib/home-project.mjs';
 import { endTree, processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
 import { MAX_REPORT_BYTES, OUTCOME_COUNTS, nodeRunner, outcomeSummaryProblem, parseReceipt, singleTestRun, unreadRunner } from './lib/run-receipt.mjs';
 
@@ -208,7 +208,7 @@ function isRegularFile(path) {
 function worklogLocation(run, cwd) {
   const branch = git(run, ['branch', '--show-current'])?.trim() || 'detached';
   const root = git(run, ['rev-parse', '--show-toplevel'])?.trim();
-  const homeJob = root ? admittedHomeJob(root) : null;
+  const homeJob = root ? admittedOrOrdinary(homeProjectUse(jobQuestion(root)))?.job ?? null : null;
   return { logFile: join(homeJob?.worklog ?? join(root || cwd, '.claude', 'worklog'), worklogFileName(branch)), root, homeJob };
 }
 

@@ -34,7 +34,9 @@ import { configuredTracker } from './lib/board.mjs';
 import { isReady, moveCards, moveLanes, parseBatchArgs, placeCardAfter, wakeCoordinator } from './lib/board-move.mjs';
 import { PARKED_LANE } from './lib/board-config.mjs';
 import { ghExec } from './lib/gh-exec.mjs';
-import { workingHomeProject } from './lib/home-project.mjs';
+import { homeProject, workingHome } from './lib/home-project.mjs';
+import { defaultRunner } from './lib/merge-evidence.mjs';
+import { gitExecutable } from './lib/posix-shell.mjs';
 import { cardRef } from './lib/tracker.mjs';
 
 export const BOARD_MOVE_USAGE =
@@ -134,7 +136,8 @@ export function main(args = process.argv.slice(2), dependencies = {}) {
   let board;
   if (project !== null) {
     try {
-      ({ board } = workingHomeProject(project, executor));
+      const git = defaultRunner(gitExecutable(), 'git.exe', {});
+      ({ board } = homeProject({ home: workingHome(git), name: project, git, gh: executor }));
     } catch (err) {
       output.error(`board-move: ${/** @type {Error} */ (err).message}`);
       return 1;

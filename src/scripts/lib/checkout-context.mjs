@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { githubRepositoryOf, gitEnvironment, gitRunner, longRealpath, MANIFEST_PATH } from './factory-sync.mjs';
-import { listedProjects } from './home-project.mjs';
+import { homeProjectUse, listedProjects } from './home-project.mjs';
 import { sameFolder } from './job-cards.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { kindOf, LOCAL_HERDR_TERMINAL, SETTINGS_PATH } from './runtimes.mjs';
@@ -147,9 +147,6 @@ export function checkoutContext(cwd, operatingRoot) {
   return { checkout: { cwd, isRootCheckout, isUnmanaged, platform: process.platform } };
 }
 
-const JOB_BRANCH = /^refs\/heads\/job\/[1-9]\d*$/;
-const FULL_COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
 // The names below `folder` that are real directories; a link or any other kind is skipped, never followed, and an
 // unreadable or missing folder holds none.
 function realFolders(folder) {
@@ -171,8 +168,8 @@ const isRealFolder = (path) => {
 // The home job worktrees under `root`, as { path, head, branch, repository }: each candidate at
 // worktrees/<project>/<job> or projects/<project>/.claude/worktrees/<job> that is its own worktree top, a linked
 // worktree sharing the git common directory of the clone at projects/<project>, on a job/<n> branch at a full commit,
-// with a github.com origin.
-// Local git only, in an environment no inherited GIT_DIR can redirect; any failed read skips its candidate, so a
+// with a github.com origin, which homeProjectUse's `checkout` question judges on the layout alone, never the list.
+// Local git only, in an environment no inherited GIT_DIR can redirect; a refusal or a failed read skips its candidate, so a
 // repository without the layout finds none. The guard binds the home ready and merge forms to these.
 export function homeJobWorktrees(root) {
   const candidates = [];
@@ -204,9 +201,8 @@ export function homeJobWorktrees(root) {
       const [top, commonDir, head] = read(path, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-common-dir', 'HEAD']).split(/\r?\n/);
       const branch = read(path, ['symbolic-ref', '--quiet', 'HEAD']);
       const repository = githubRepositoryOf(read(path, ['remote', 'get-url', 'origin']));
-      const linkedToClone = longRealpath(top) === longRealpath(path)
-        && longRealpath(commonDir) === longRealpath(join(root, 'projects', project, '.git'));
-      return linkedToClone && JOB_BRANCH.test(branch) && FULL_COMMIT.test(head) && repository !== null ? [{ path, head, branch, repository }] : [];
+      const answer = homeProjectUse({ home: root, find: { checkout: { project, path, top, commonDir, head, branch, repository } } });
+      return answer.use === 'usable' ? [{ path, head, branch, repository: answer.repository }] : [];
     } catch {
       return [];
     }

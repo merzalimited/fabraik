@@ -1159,13 +1159,16 @@ test('workflow pin: verifies from a subfolder of the checkout', { skip: OFF_LINU
 
 // new behaviour: a Home job's worktree belongs to its enrolled clone, but the Home owns the job's workflow, so its pin is
 // the canonical path in the Home's store and a pin in the clone's own store is refused.
+// existing behaviour: once the Home no longer marks its entry coordinated, the worktree is the clone's own job and the
+// Home's pin is refused against the clone's store. Oracle: the card #821 plan's caller table and the clone's common directory.
 test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Home's store and refuses a pin in the clone's store", { skip: OFF_LINUX }, (t) => {
+  // A Home whose fetched main is its contracts commit, coordinating the clone at its projects/enrolled, card 5's job
+  // worktree of the clone and a pin repaired in each repository's own store.
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-pin-home-')));
   t.after(() => {
     writable(base);
     rmSync(base, { recursive: true, force: true });
   });
-  // A Home whose fetched main is its contracts commit, listing the coordinated clone at its projects/enrolled.
   const home = join(base, 'home');
   git(base, 'init', '-b', 'main', home);
   const homeCommit = contracts(home);
@@ -1176,7 +1179,8 @@ test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Ho
   const cloneCommit = contracts(clone);
   assert.notEqual(cloneCommit, homeCommit);
   mkdirSync(join(home, '.agents'));
-  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
+  const list = join(home, '.agents', 'home-projects.json');
+  writeFileSync(list, JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
     repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
   // Card 5's job worktree of the clone, at the Home's worktrees/enrolled/job-5.
   const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
@@ -1188,10 +1192,14 @@ test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Ho
   const clonePin = join(git(clone, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow', cloneCommit);
   pin.repairWorkflowSnapshot({ cwd: home, commit: homeCommit });
   pin.repairWorkflowSnapshot({ cwd: clone, commit: cloneCommit });
-
   const fromHome = { env: { FABRAIK_WORKFLOW_ROOT: homePin }, cwd: worktree };
   assert.doesNotThrow(() => pin.verifyJobPin({ ...fromHome, drift: false }));
   assert.deepEqual(pin.verifyJobPin({ ...fromHome, drift: true }), { commit: homeCommit, root: homePin });
   // The refusal names the clone's pin and the canonical path it is checked against, in the Home's store.
   refusesPin({ env: { FABRAIK_WORKFLOW_ROOT: clonePin }, cwd: worktree, drift: false }, clonePin, join(homeStore, cloneCommit));
+
+  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [entry] }));
+  assert.doesNotThrow(() => refusesPin({ ...fromHome, drift: false }, homePin, join(dirname(clonePin), homeCommit)),
+    "a refused Home job is checked against its clone's store");
 });

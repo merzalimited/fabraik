@@ -26,7 +26,7 @@ import { MANIFEST_PATH, gitEnvironment, longRealpath, parseManifest, readManifes
 import { ownedRecord, panelPaths, removeOwnedMod, runHerdr, writePanelRepositories, writeStaged } from './fabraik-herdr.mjs';
 import { MAX_COMPARED_TAG, compareReleaseTags, quote, receiptProblem, requireReleaseRepository, validateReceipt } from './fabraik-release.mjs';
 import { isGitHubLogin } from '../../src/scripts/lib/gh-exec.mjs';
-import { coordinatedHomeProjects, enrollingHome, homeRepositories, projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
+import { enrollingHome, homeProjectUses, homeRepositories, projectsFromListBytes } from '../../src/scripts/lib/home-project.mjs';
 import { onPath } from './init-paths.mjs';
 import { sameDirectory } from './init.mjs';
 import { readCoordinator } from '../../src/scripts/lib/merge-evidence.mjs';
@@ -301,7 +301,8 @@ function panelStep({ root, repository, enrollment, home, machine }) {
 }
 
 // The folder whose panel membership, coordinator and startup the check reads for the root checkout `repository`: the
-// Home the panel lists that enrolls it, else itself; with `enrollment`, why that Home's list could not be read.
+// Home the panel lists that enrolls it, else itself, a repository that Home refuses included; with `enrollment`, why that
+// Home's list could not be read.
 function operationalRoot(repository, home) {
   const { panel, record } = panelPaths(home);
   let owned;
@@ -312,7 +313,8 @@ function operationalRoot(repository, home) {
     return { root: repository };
   }
   try {
-    return { root: (owned && enrollingHome(repository, owned.repositories)?.home) ?? repository };
+    const enrolled = owned && enrollingHome(repository, owned.repositories);
+    return { root: enrolled?.use === 'usable' ? enrolled.home : repository };
   } catch (error) {
     return { root: repository, enrollment: messageOf(error) };
   }
@@ -555,6 +557,10 @@ function stringValue(text, name) {
   return found;
 }
 
+// The projects a Home's `answers` find usable; a refused project's own unit or Run value is left alone.
+/** @param {NonNullable<ReturnType<typeof homeProjectUses>>} answers */
+const usableProjects = (answers) => answers.filter(({ use }) => use === 'usable').map(({ entry }) => ({ name: entry.name, root: entry.path }));
+
 // The names of the Run values still present for the coordinated projects of the Home at `home` whose folder exists on
 // this machine, the Home's own value left out.
 function coordinatedRunValues(projects, home, machine, env) {
@@ -572,7 +578,7 @@ function restartStep({ root, machine, env }) {
   /** @type {{ name: string, root: string }[] | null} */
   let projects = null;
   try {
-    if (homeRepositories(root) !== null) projects = coordinatedHomeProjects(root);
+    if (homeRepositories(root) !== null) projects = usableProjects(homeProjectUses(root) ?? []);
   } catch (error) {
     return unavailable('restart', messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-check');
   }
@@ -622,7 +628,7 @@ async function startupStep({ root, env, machine, manager, managerFailure }) {
   let projects;
   try {
     if (homeRepositories(root) === null) return null;
-    projects = coordinatedHomeProjects(root);
+    projects = usableProjects(homeProjectUses(root) ?? []);
   } catch (error) {
     return unavailable('startup', messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-check');
   }
@@ -758,7 +764,8 @@ function preflight({ root, env, machine }) {
     } catch (error) {
       throw refusal(messageOf(error), 'correct the project list of the Home that enrolls this repository, then rerun herdr-setup');
     }
-    if (enrolled) throw refusal(`${root} is enrolled in Home ${enrolled.home}; machine setup runs there`, `run ${setupCommand(machine, enrolled.home)}`);
+    // A Home that lists this repository without enrolling it does not own its machine setup, so setup goes on here.
+    if (enrolled.use === 'usable') throw refusal(`${root} is enrolled in Home ${enrolled.home}; machine setup runs there`, `run ${setupCommand(machine, enrolled.home)}`);
     const drift = releaseDrift({ repository: root, home: null, panelRelease: owned.release, machine, command: 'herdr-setup' });
     const listed = owned.repositories.includes(root);
     if (drift?.refresh) {
@@ -788,7 +795,7 @@ function preflight({ root, env, machine }) {
 // The coordinated projects of the Home at `root`, null outside a Home; throws a refusal where the list is invalid.
 function homeProjects(root) {
   try {
-    return homeRepositories(root) === null ? null : coordinatedHomeProjects(root);
+    return homeRepositories(root) === null ? null : usableProjects(homeProjectUses(root) ?? []);
   } catch (error) {
     throw refusal(messageOf(error), 'correct .agents/home-projects.json, then rerun herdr-setup');
   }
