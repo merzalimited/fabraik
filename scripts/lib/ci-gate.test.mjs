@@ -29,7 +29,7 @@ const workflow = load(WORKFLOW);
 const STRICT_RUN = { RUN_LOG_TEMP: 'strict' };
 const HOOK_SUITE_PREFIX = 'node scripts/run-log.mjs hook tests -- node --test ';
 const PULL_REQUEST_TYPES = ['opened', 'synchronize', 'reopened', 'ready_for_review'];
-const QUALITY_SHARDS = ['quality_shard_1', 'quality_shard_2'];
+const QUALITY_SHARDS = ['quality_shard_1', 'quality_shard_2', 'quality_shard_3'];
 const LINUX_INSTALLED_SHARDS = ['installed_linux_shard_1', 'installed_linux_shard_2', 'installed_linux_shard_3'];
 // Each runs alone in its Linux shard; docs/TESTING-STRATEGY.md section 6 says when a file joins or leaves.
 const SLOW_INSTALLED_FILES = [
@@ -665,7 +665,7 @@ test('the workflow stays least-privilege: read-only token, no job override, no p
   for (const lane of Object.values(workflow.jobs)) assert.equal(lane.permissions, undefined, 'no job may widen the workflow-level token');
   assert.doesNotMatch(WORKFLOW, /secrets\./);
   const checkouts = Object.values(workflow.jobs).flatMap((lane) => lane.steps).filter((step) => step.uses?.startsWith('actions/checkout@'));
-  assert.equal(checkouts.length, 11, 'reach, docs_check and the nine shard jobs must check out the source');
+  assert.equal(checkouts.length, 12, 'reach, docs_check and the ten shard jobs must check out the source');
   for (const checkout of checkouts) assert.equal(checkout.with['persist-credentials'], false, 'every checkout must drop the token from the tree');
 });
 
@@ -766,11 +766,11 @@ test('the quality job type checks the site browser code after the script suite e
     const lintSite = steps.findIndex((step) => step.run === 'npm run tree:lint:site');
     assert.ok(index >= 0 && install > index, `${name}: the site install must run after the script suite`);
     assert.ok(lintSite > install, `${name}: the site type check must run after the site install`);
-    assert.equal(steps[install].if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'", name);
-    assert.equal(steps[lintSite].if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'", name);
+    assert.equal(steps[install].if, "env.TEST_SHARD == '1/3' && needs.reach.outputs.site != 'false'", name);
+    assert.equal(steps[lintSite].if, "env.TEST_SHARD == '1/3' && needs.reach.outputs.site != 'false'", name);
     const notice = steps.find((step) => step.name === 'Report the skipped site type check');
     assert.ok(notice, `${name}: the skipped site type check must be reported`);
-    assert.equal(notice.if, "env.TEST_SHARD == '1/2' && needs.reach.outputs.site == 'false'", name);
+    assert.equal(notice.if, "env.TEST_SHARD == '1/3' && needs.reach.outputs.site == 'false'", name);
     assert.equal(notice.run, 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."');
   }
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
@@ -789,23 +789,24 @@ function isSuiteStep(step) {
   return step.run?.includes('node scripts/run-log.mjs suite ');
 }
 
-// new behaviour: the quality lane runs as two shard jobs that together cover the unchanged test:scripts selection.
-test('quality runs package.json test:scripts in exactly two native shards with per-file durations', () => {
+// new behaviour: the quality lane runs as three shard jobs that together cover the unchanged test:scripts selection.
+test('quality runs package.json test:scripts in exactly three native shards with per-file durations', () => {
   const shards = Object.keys(workflow.jobs).filter((name) => name.startsWith('quality')).sort();
-  assert.deepEqual(shards, ['quality_shard_1', 'quality_shard_2']);
+  assert.deepEqual(shards, QUALITY_SHARDS);
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   const command = pkg.scripts['tree:test:scripts'].replace('--test-concurrency=2 ', `--test-concurrency=2 ${SHARD_FLAGS} `);
   assert.notEqual(command, pkg.scripts['tree:test:scripts'], 'tree:test:scripts must set --test-concurrency=2 before its glob');
   for (const [index, name] of shards.entries()) {
     const lane = job(name);
-    assert.equal(lane.env?.TEST_SHARD, `${index + 1}/2`, `${name} shard`);
+    assert.equal(lane['timeout-minutes'], 15, `${name} needs its 15-minute limit`);
+    assert.equal(lane.env?.TEST_SHARD, `${index + 1}/3`, `${name} shard`);
     assert.deepEqual(lane.steps.slice(0, 5), [
       { uses: 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1', with: { 'fetch-tags': true, 'persist-credentials': false } },
       { uses: 'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38', with: { 'node-version': '26.15.1' } },
-      { if: "env.TEST_SHARD == '1/2'", run: 'node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs' },
+      { if: "env.TEST_SHARD == '1/3'", run: 'node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs' },
       { run: 'node scripts/gates/candidate.mjs here' },
       { run: 'npm ci' },
-    ], `${name} tests the composer on shard 1/2 alone, then composes, then installs`);
+    ], `${name} tests the composer on shard 1/3 alone, then composes, then installs`);
     const suites = lane.steps.filter(isSuiteStep);
     assert.deepEqual(suites, [{ run: `node scripts/run-log.mjs suite scripts -- ${command}`, env: STRICT_RUN }], `${name} suite step`);
     for (const [label, step] of [
@@ -815,8 +816,8 @@ test('quality runs package.json test:scripts in exactly two native shards with p
       ['lint:site', lane.steps.find((each) => each.run === 'npm run tree:lint:site')],
     ]) {
       assert.ok(step, `${name} must keep its ${label} step`);
-      assert.ok(String(step.if ?? '').includes("env.TEST_SHARD == '1/2'"), `${name} ${label} must run on shard 1/2 only`);
-      if (label === 'lint') assert.equal(step.if, "env.TEST_SHARD == '1/2'", `${name} lint must run on shard 1/2 only, with no other condition`);
+      assert.ok(String(step.if ?? '').includes("env.TEST_SHARD == '1/3'"), `${name} ${label} must run on shard 1/3 only`);
+      if (label === 'lint') assert.equal(step.if, "env.TEST_SHARD == '1/3'", `${name} lint must run on shard 1/3 only, with no other condition`);
     }
     const jq = lane.steps.find((step) => step.name === 'Install verified jq for local quality');
     assert.ok(jq, `${name} must provision verified jq`);
@@ -981,7 +982,7 @@ function assertLinuxRunnerBindings() {
       job('docs_check')['runs-on'],
       job('test')['runs-on'],
     ],
-    Array(8).fill(LINUX_RUNNER),
+    Array(9).fill(LINUX_RUNNER),
     'Linux jobs must use the private routing qualification and hosted fallback',
   );
 }
@@ -1181,7 +1182,7 @@ test('ANTI-REGRESSION: the gate admits a skipped Windows job only when reach say
 
 // Each lane variable the gate reads, one per shard job; a row starts with every lane succeeded and Windows reached.
 const SHARD_LANES = [
-  'QUALITY_SHARD_1', 'QUALITY_SHARD_2',
+  'QUALITY_SHARD_1', 'QUALITY_SHARD_2', 'QUALITY_SHARD_3',
   'INSTALLED_LINUX_SHARD_1', 'INSTALLED_LINUX_SHARD_2', 'INSTALLED_LINUX_SHARD_3',
   'INSTALLED_MACOS_SHARD_1', 'INSTALLED_MACOS_SHARD_2',
   'INSTALLED_WINDOWS_SHARD_1', 'INSTALLED_WINDOWS_SHARD_2',
@@ -1228,6 +1229,7 @@ test('ANTI-REGRESSION: the required test check passes only when every shard of e
     REACH: '${{ needs.reach.result }}',
     QUALITY_SHARD_1: '${{ needs.quality_shard_1.result }}',
     QUALITY_SHARD_2: '${{ needs.quality_shard_2.result }}',
+    QUALITY_SHARD_3: '${{ needs.quality_shard_3.result }}',
     INSTALLED_LINUX_SHARD_1: '${{ needs.installed_linux_shard_1.result }}',
     INSTALLED_LINUX_SHARD_2: '${{ needs.installed_linux_shard_2.result }}',
     INSTALLED_LINUX_SHARD_3: '${{ needs.installed_linux_shard_3.result }}',
