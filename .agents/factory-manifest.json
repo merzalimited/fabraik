@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "13632392cd8382e4b7a140dcfb766f37653de8231f421d8fd0f20b75c2ce4a3b"
+      "sha256": "a45d8e072b7af9cd5da3ab5fc656654ec59617830437d3b92040cd41862e9157"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board-move.test.mjs",
-      "sha256": "64e57da82b9795eeefbfca078a7df0847d80bf0c37a95f53a0014e1e15ab2356"
+      "sha256": "65999abe66f7e290a6003fb2c3aabda49a5650dc9399d7b89e36fadb86bd1e4e"
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
@@ -1581,7 +1581,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "68230d57e08cdf9eac19603f3360895c06ca8491e4fedcc5dc68a663a8cafdad"
+      "sha256": "ac5e535cb2c6d92142dd7deb57263d6b20610a6ba943ef2ae47542a9f2d56007"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1613,7 +1613,7 @@
     },
     {
       "path": "scripts/lib/closeout-cleanup.test.mjs",
-      "sha256": "2c84a30c952efd825e79ca6417fdee3eab1ef733b61730277260bf49cad5a320"
+      "sha256": "732a3654ad4ead6bb6cad22dca19378b639b88d75c478adbf4d42efb680b970a"
     },
     {
       "path": "scripts/lib/closeout-docker.mjs",
@@ -1633,7 +1633,7 @@
     },
     {
       "path": "scripts/lib/codex-hook-adapters.test.mjs",
-      "sha256": "4efe7291e92a0c36e61ea3b1d1bddcba43d7006755a2ec4512b43d72e3b5fc33"
+      "sha256": "8273a9401dacdf352dcc1d18137ec3d690f7d4739409338745e51c1cc0247027"
     },
     {
       "path": "scripts/lib/codex-hooks-windows.test.mjs",
@@ -1869,7 +1869,7 @@
     },
     {
       "path": "scripts/lib/local-retro.test.mjs",
-      "sha256": "63944de99ed53624b6d02ff93141d24e78629dc31c8113dc539dd6c7c3c7a74c"
+      "sha256": "3e1fcd411c7fe6e4d639350b7590cf3f453c084329d7acd355db4905a4a287c6"
     },
     {
       "path": "scripts/lib/merge-watch.mjs",
@@ -1877,7 +1877,7 @@
     },
     {
       "path": "scripts/lib/merge-watch.test.mjs",
-      "sha256": "86959f97a64ab1000f78a01560a8b400641f17e175625320e0086d565b84db8f"
+      "sha256": "aaef716eda0a03905b74e028b562ed57d41ec98f13939257869836fa4b16b4e7"
     },
     {
       "path": "scripts/lib/owner-menu.mjs",
@@ -1885,7 +1885,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "94997f5c72625fcf3cacd6b6f080e3e99b55f3bed78ffcc3c3b238ad3124db77"
+      "sha256": "b416be17c110213e4f5134c7a53facf7a806faa580f0f9e89229f76c5fc9c3a7"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
@@ -1937,7 +1937,7 @@
     },
     {
       "path": "scripts/lib/resume-start.test.mjs",
-      "sha256": "5cbc2e90b47011e9d5bda8972c7ec7512beef6b827a66b7a27086793bfc454af"
+      "sha256": "74982a542b47d64e8c945be1049ca79dd256a32e4599ca43cebd53caa73f4d44"
     },
     {
       "path": "scripts/lib/review-pair-native.mjs",
@@ -1961,7 +1961,7 @@
     },
     {
       "path": "scripts/lib/run-log.test.mjs",
-      "sha256": "2344771580976a87de99560802841470b3343810010fc1356495972fa3df5469"
+      "sha256": "e3c17766092144b3ba66b41fc5ca9768fcf7058b7a9299cc15b6452ebe2f1e6a"
     },
     {
       "path": "scripts/lib/run-marks.mjs",
@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "d25eb370e800974742ac80aa9b287a8f8beeadeb0dc307441b2b0e46f96b314c"
+      "sha256": "21a59d66952abd1cf1c8fe5766bd022ec0d35ff103f53c73b2368f88709aa9aa"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
@@ -2033,7 +2033,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "4a314b18460943f9a79e573ef8bd78947aca538392d271b34e561dfa3fb2cb1a"
+      "sha256": "6fa20303b8236e04b88e986171f88e5f94a1e3460512403ff6458bbba34196e2"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -2053,7 +2053,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "9198a69c3adb8f615d500df579eddfc59617c29bf0d6ac7a56f4e7937dfed775"
+      "sha256": "b045748420da8a8adc463af876858c2793d964e210308fe0b0586f9a641a4865"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
@@ -2061,7 +2061,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "c9cfe4fc17f4874de71bea0c03421a9fc3676e26e23e74aacada4968c895b393"
+      "sha256": "21766356eb3c0f18d4a0f97ea0bdd090e6c4d17c9f07d9737c39eb75f56d89b9"
     },
     {
       "path": "scripts/light-shadow.mjs",

@@ -3718,7 +3718,7 @@ process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (
 test('ANTI-REGRESSION: review pair command: a run inside an enrolled clone or nested worktree, --project from a linked Home checkout or a non-Home, an unadmitted project, a worktree off job/<N> and unreadable Home settings are refused with exit 2 before any launch', {
   skip: process.platform === 'win32' && 'the direct-exec fixture uses POSIX executables',
 }, async (t) => {
-  const { fixture, home, gitIn, project, clone, listPath, cwd: linked } = homeRefusalFixture('home refusals');
+  const { fixture, home, gitIn, project, clone, worktree, listPath, cwd: linked } = homeRefusalFixture('home refusals');
   // A card read marked in gh.txt, in each case's own FAKE_MARKS folder.
   writeFileSync(join(fixture.bin, 'gh'), `#!/usr/bin/env node
 require('node:fs').appendFileSync(require('node:path').join(process.env.FAKE_MARKS, 'gh.txt'), JSON.stringify(process.argv.slice(2)) + '\\n');
@@ -3751,6 +3751,16 @@ process.stdout.write('# Card title\\n\\nCARD-BODY\\n');
     exactLine(`review-pair: ${listPath}: project "side" is not marked "coordinated": true`)));
   await t.test('--project naming a project the Home does not list', () => refused('unlisted', home, args('1190', '--project', 'ghost'),
     exactLine(`review-pair: the Home at ${home} admits no job worktree of ghost for #1190`)));
+  await t.test("a run inside a job worktree its Home refuses", () => {
+    const listed = readFileSync(listPath);
+    try {
+      const { projects } = JSON.parse(listed.toString());
+      writeFileSync(listPath, JSON.stringify({ projects: projects.map((entry) => entry.name === 'proj' ? { ...entry, coordinated: false } : entry) }));
+      refused('refused-worktree', worktree, args('1190'), exactLine(`review-pair: ${listPath}: project "proj" is not marked "coordinated": true`));
+    } finally {
+      writeFileSync(listPath, listed);
+    }
+  });
   await t.test('--project whose worktree is off job/<N>', () =>
     refused('off-branch', home, args('1191', '--project', 'proj'), /^review-pair: .*\bjob\/1191\b/m));
   await t.test('--project with unreadable Home settings on fetched main', () => {

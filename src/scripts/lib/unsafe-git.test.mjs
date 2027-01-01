@@ -290,6 +290,26 @@ test('ANTI-REGRESSION: the stock hooks-path arming is refused in an enrolled clo
   });
 });
 
+// existing behaviour: a clone its Home lists with a repositoryId but no longer marks coordinated is not an enrolled
+// checkout, so the arming step passes there. Oracle: the card #821 plan's caller table for the git guard.
+// Recurring cost: the enrolled home fixture above, no network.
+test('ANTI-REGRESSION: the hooks-path arming still passes in a clone and a job worktree their Home refuses', (t) => {
+  const { home, clone, worktree } = enrolledHome(t);
+  const list = join(home, '.agents', 'home-projects.json');
+  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [entry] }));
+  const arming = (cwd) => blockReason('git config core.hooksPath .githooks', { cwd, isRootCheckout: (path) => path === cwd, platform: process.platform });
+  const armingFromHome = (target) => blockReason(`git -C ${target} config core.hooksPath .githooks`,
+    { cwd: home, isRootCheckout: (path) => path === home, platform: process.platform });
+
+  assert.deepEqual({
+    clone: arming(clone),
+    worktree: arming(worktree),
+    cloneFromHome: armingFromHome(clone),
+    worktreeFromHome: armingFromHome(worktree),
+  }, { clone: '', worktree: '', cloneFromHome: '', worktreeFromHome: '' });
+});
+
 // new behaviour: the enrolled refusal serves only the arming step. `--get` and `--get-all` with a value pattern after
 // the key read the setting and write nothing, as git's own manual says, so they pass in an enrolled checkout; the
 // arming step there stays refused.

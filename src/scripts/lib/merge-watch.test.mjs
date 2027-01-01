@@ -3371,7 +3371,8 @@ async function homeDelivery(t) {
     Object.assign(job.terminal.labels, { 'fabraik.workflow': homeMain, 'fabraik.repository': repositoryId });
     const overrides = { cwd: folder, root: undefined, gitExec: undefined, ghExec, env: { HC_TERMINAL_ID: address, FABRAIK_COORDINATED_JOB: '1',
       FABRAIK_WORKFLOW_ROOT: homePin, GH_HOST: 'github.com', GH_REPO: `github.com/${repository}`, PRE_APPROVED_RUN_REPO: repositoryId } };
-    return { job, run: (args) => job.run(args, overrides), go: (args) => job.go(args, overrides) };
+    return { job, run: (args, extra = {}) => job.run(args, { ...overrides, ...extra }),
+      go: (args, extra = {}) => job.go(args, { ...overrides, ...extra }) };
   };
   // Card `card`'s live Codex job launched at the Home root under the Home's pin, whose version 2 bind record at the Home
   // binds it to the enrolled clone, the clone's space spenrolled and its tab tbjob5, where the native roster lists it.
@@ -3457,6 +3458,43 @@ test("ANTI-REGRESSION: a Home job's delivery with no fabraik.repository label is
   const labelled = homeJob(5, worktree, 't25');
   assert.equal(await labelled.run(['--delivery-route']), 0, said(labelled.job));
   assert.equal(labelled.job.output.at(-1), 'reserved', said(labelled.job));
+});
+
+// existing behaviour: a job whose Home no longer marks its entry coordinated stops before any delivery step: the route
+// holds with the unavailable cause, and the hold form reads the clone as a checkout with the Herdr add-on off. Oracle:
+// the card #821 plan's delivery recipe. Recurring cost: one disposable delivery Home per subtest, no network.
+test('ANTI-REGRESSION: a Home job its Home refuses stops at the delivery preflight in both forms', homeDeliverySkip, async (t) => {
+  // One job of a Home that refuses its entry, with the log and error lines kept apart.
+  const refusedJob = async (t) => {
+    const { home, worktree, world, lane, homeJob } = await homeDelivery(t);
+    const list = join(home, '.agents', 'home-projects.json');
+    const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+    writeFileSync(list, JSON.stringify({ projects: [entry] }));
+    const logs = [];
+    const errors = [];
+    const extra = { output: { log: (line) => logs.push(line), error: (line) => errors.push(line) } };
+    return { delivering: homeJob(5, worktree), extra, logs, errors, world, lane };
+  };
+
+  await t.test('the route form', async (t) => {
+    const { delivering, extra, logs, errors, lane } = await refusedJob(t);
+    const status = await delivering.run(['--delivery-route'], extra);
+    assert.deepEqual({ status, logs, errors, lane: existsSync(lane) },
+      { status: 1, logs: ['hold'], errors: ['Herdr delivery is unavailable in this checkout.'], lane: false });
+  });
+
+  await t.test('the hold form', async (t) => {
+    const { delivering, extra, logs, errors, world, lane } = await refusedJob(t);
+    const held = delivering.go(['--hold-delivery'], extra);
+    await world.observed(() => held.done || world.sleeping(delivering.job));
+    if (!held.done) {
+      delivering.job.stop();
+      await held.result;
+      assert.fail(`the delivery hold started instead of stopping\n${logs.join('\n')}\n${errors.join('\n')}`);
+    }
+    assert.deepEqual({ status: await held.result, logs, errors, lane: existsSync(lane) },
+      { status: 3, logs: ['Herdr delivery is unavailable: the Herdr add-on is off.'], errors: [], lane: false });
+  });
 });
 
 // new behaviour: an enrolled project's Codex job launches at the Home root and binds there, so its delivery gate holds

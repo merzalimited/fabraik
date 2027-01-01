@@ -922,13 +922,18 @@ const bothEnrolled = (w) => ({ projects: [
 ] });
 
 test('local retro home data: an enrolled project drafts from its Home\'s card kinds and routing, an unlisted one from its own', async (t) => {
-  const w = homeWorld(t, bothEnrolled);
+  // `hub` is listed with the Home's labels but not coordinated.
+  const w = homeWorld(t, (world) => ({ projects: [
+    ...bothEnrolled(world).projects,
+    listEntry(world.folder('hub'), 'hub', HUB, { coordinated: false, cardKinds: { labels: HOME_LABELS } }),
+  ] }), ['hub']);
   proposing(w, [
     [OTHER, card('Tidy the other board', { workstream: 'Product' })],
     [OTHER, card('Tidy the other board with its product routing', { workstream: 'Gamma' })],
     [TYPED, card('Tidy the typed board', { workstream: 'Product' })],
     [SOLO, card('Tidy the solo board', { workstream: 'Alpha' })],
     [SOLO, card('Tidy the solo board with the Home routing', { workstream: 'Product' })],
+    [HUB, card('Tidy the hub board', { workstream: 'Hub' })],
   ]);
 
   assert.equal((await w.retro()).code, 0);
@@ -937,6 +942,7 @@ test('local retro home data: an enrolled project drafts from its Home\'s card ki
     ['Tidy the other board', OTHER, 'chore', undefined, 'Product'],
     ['Tidy the typed board', TYPED, undefined, 'Task', 'Product'],
     ['Tidy the solo board', SOLO, 'solo-chore', undefined, 'Alpha'],
+    ['Tidy the hub board', HUB, 'hub-chore', undefined, 'Hub'],
   ]);
   assert.ok(w.loaded.includes(w.folder('solo')), 'an unlisted folder is still loaded from its own settings');
   assert.deepEqual(w.loaded.filter((folder) => folder.startsWith(w.folder('own/projects'))), [], 'no enrolled product settings are loaded');

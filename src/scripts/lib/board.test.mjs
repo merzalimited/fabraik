@@ -3241,6 +3241,39 @@ test("ANTI-REGRESSION: board: --project --waits for a Home job reads the Home's 
 
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout, 'merges 5\n', 'the Home waits only when needed, so a clear write-up merges');
+
+  // A Home that no longer marks the entry coordinated refuses the same run.
+  const list = join(home.root, '.agents', 'home-projects.json');
+  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [entry] }));
+  const refused = runFromHome(home, ['--project', 'enrolled', '--waits', '5', '--worktree', worktree]);
+  assert.notEqual(refused.status, 0, refused.stdout);
+  assert.ok(refused.stderr.includes('project "enrolled" is not marked "coordinated": true'), refused.stderr);
+  assert.equal(refused.stdout, '');
+});
+
+// existing behaviour: a --project name the Home's list does not hold, and a list that is not JSON, are refused with their
+// own cause before any GitHub call. Oracle: the card #821 plan's caller table and JSON's own parse message.
+// Recurring cost: one disposable Home and two board runs, no network.
+test('ANTI-REGRESSION: board --project refuses an unlisted name and a malformed list before any GitHub call', () => {
+  const home = enrolledHome(GITHUB_TEST_CONFIG);
+  const refusal = (name) => {
+    const { status, stdout, stderr, calls } = runFromHome(home, ['--project', name]);
+    return { status, stdout, stderr, calls };
+  };
+  assert.deepEqual(refusal('unlisted'),
+    { status: 1, stdout: '', stderr: `board: ${listPathOf(home)}: no project is named "unlisted"\n`, calls: [] });
+
+  const malformed = '{"projects": [';
+  writeFileSync(listPathOf(home), malformed);
+  let parseCause;
+  try {
+    JSON.parse(malformed);
+  } catch (error) {
+    parseCause = /** @type {Error} */ (error).message;
+  }
+  assert.deepEqual(refusal('enrolled'),
+    { status: 1, stdout: '', stderr: `board: ${listPathOf(home)}: the list is not JSON (${parseCause})\n`, calls: [] });
 });
 
 test("board: --waits --worktree is refused unless the path is a registered worktree of the listed project's clone", () => {

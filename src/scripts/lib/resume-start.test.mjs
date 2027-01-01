@@ -1482,21 +1482,28 @@ test('home startup supports aliases used only for lookup', (t) => { // new behav
   assert.deepEqual(claude.calls, [], claude.said);
 });
 
+// fullHomeFixture with its clone at the Home's projects/example, enrolled with `marking`, and a Home main whose settings
+// run both runtimes.
+function enrolledCodexHome(t, marking = {}) {
+  const f = fullHomeFixture(t);
+  const clone = join(f.home, 'projects', 'example');
+  mkdirSync(dirname(clone));
+  renameSync(f.checkout, clone);
+  const list = join(f.home, '.agents', 'home-projects.json');
+  writeFileSync(list, JSON.stringify({ projects: [{
+    name: 'example', path: clone, repository: 'example/workflow', repositoryId: 'R_example',
+    board: { tracker: 'github', owner: 'example', project: 2 }, ...marking,
+  }] }));
+  writeFileSync(join(f.home, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"runtimes":["claude","codex"]}\n');
+  f.git(f.home, 'add', '--', '.agents/factory-settings.json');
+  f.git(f.home, ...COMMIT, '-m', 'home settings');
+  f.git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return { f, clone, list, homeMain: f.git(f.home, 'rev-parse', 'refs/remotes/origin/main').trim() };
+}
+
 test("home startup puts an enrolled coordinated Codex job at the Home's worktrees/<project>/job-<N>", async (t) => { // new behaviour
   for (const coordinated of [true, false]) await t.test(coordinated ? 'coordinated' : 'uncoordinated', (t) => {
-    const f = fullHomeFixture(t);
-    const clone = join(f.home, 'projects', 'example');
-    mkdirSync(dirname(clone));
-    renameSync(f.checkout, clone);
-    writeFileSync(join(f.home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{
-      name: 'example', path: clone, repository: 'example/workflow', repositoryId: 'R_example',
-      board: { tracker: 'github', owner: 'example', project: 2 }, coordinated: true,
-    }] }));
-    writeFileSync(join(f.home, '.agents', 'factory-settings.json'), '{"version":1,"seats":{},"runtimes":["claude","codex"]}\n');
-    f.git(f.home, 'add', '--', '.agents/factory-settings.json');
-    f.git(f.home, ...COMMIT, '-m', 'home settings');
-    f.git(f.home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    const homeMain = f.git(f.home, 'rev-parse', 'refs/remotes/origin/main').trim();
+    const { f, clone, homeMain } = enrolledCodexHome(t, { coordinated: true });
     const target = coordinated ? join(f.home, 'worktrees', 'example', 'job-23') : join(clone, '.claude', 'worktrees', 'job-23');
     const add = ['-c', 'core.hooksPath=' + join(target, '.git', 'hooks'), '-c', 'hook.reference-transaction.enabled=false',
       'worktree', 'add', '--no-checkout', '--no-track', '-b', 'job/23', '--', target, f.commit];
@@ -1508,6 +1515,18 @@ test("home startup puts an enrolled coordinated Codex job at the Home's worktree
     assert.deepEqual(result.calls.filter(({ kind }) => kind === 'blocked'), [], result.said);
     assert.equal(f.git(target, 'symbolic-ref', 'HEAD').trim(), 'refs/heads/job/23', result.said);
   });
+});
+
+// existing behaviour: a clone whose entry keeps its repositoryId but is no longer marked coordinated stops a coordinated
+// Codex start with that cause before the fetch. Oracle: the card #821 plan's caller table. Recurring cost: one disposable
+// Home fixture and one launcher run, no network.
+test('ANTI-REGRESSION: home startup stops at a clone whose recorded entry the Home refuses', (t) => {
+  const { f, clone, list, homeMain } = enrolledCodexHome(t);
+  const result = f.start('codex', { clone, homeMain, inputEnv: { FABRAIK_COORDINATED_JOB: '1', npm_config_ignore_scripts: 'true' } });
+  assertHomeStop(result, /project "example" is not marked "coordinated": true/);
+  assert.equal(result.stderr,
+    `resume-start: stopped at the home startup preflight: ${list}: project "example" is not marked "coordinated": true\n`, result.said);
+  assert.deepEqual(result.calls.filter(({ kind, command }) => kind === 'fetch' || kind === 'blocked' || command?.includes('fetch')), [], result.said);
 });
 
 test('ANTI-REGRESSION: home startup refuses an enrolled job whose environment leaves npm install scripts on, before creating its worktree, and starts one with them off', (t) => { // new behaviour

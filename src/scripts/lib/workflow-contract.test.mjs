@@ -1245,7 +1245,8 @@ const spawn = child.spawnSync;
 child.spawnSync = (file, args, options) => spawn(file, args?.[0] === '-C' && args[1] === ${JSON.stringify(clone)} && args[2] === 'fetch'
   ? ['-c', ${JSON.stringify(`url.${published}.insteadOf=https://github.com/O/Fixture.git`)}, ...args] : args, options);
 ` : '';
-  writeFileSync(preload, `import fs from 'node:fs';
+  writeFileSync(preload, `import childModule from 'node:child_process';
+import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 if (process.env.FIXTURE_BUSY_LOCK) {
@@ -1273,6 +1274,20 @@ for (const name of ['readFileSync', 'readdirSync', 'readlinkSync', 'lstatSync', 
 }
 const nativeRealpath = fs.realpathSync.native;
 fs.realpathSync.native = (path, ...args) => nativeRealpath(observedPath(path), ...args);
+// Two trace markers, neither a process path: \`list\` for a read of the Home's project list, \`job\` for a Git call on the
+// job worktree.
+const readList = fs.readFileSync;
+fs.readFileSync = (path, ...args) => {
+  if (path === ${JSON.stringify(join(root, '.agents', 'home-projects.json'))}) fs.appendFileSync(${JSON.stringify(trace)}, 'list\\n');
+  return readList(path, ...args);
+};
+const execFile = childModule.execFileSync;
+childModule.execFileSync = (file, args, options) => {
+  if (Array.isArray(args) && args.includes('-C') && args.includes(${JSON.stringify(worktree)})) {
+    fs.appendFileSync(${JSON.stringify(trace)}, 'job\\n');
+  }
+  return execFile(file, args, options);
+};
 const rebound = process.env.FIXTURE_REBOUND;
 if (rebound !== undefined) {
   const read = fs.lstatSync;
@@ -1502,6 +1517,32 @@ test("ANTI-REGRESSION: a Home-root session's git -C read records a witness with 
   const { stderr } = hook();
   assertPrivateWitness(witness, `${JSON.stringify(record)}\n`,
     `claude accepted a Home-root git -C read of its job worktree but did not record the checkout witness: ${stderr}`);
+});
+
+// existing behaviour: a worktree at a Home job's position that the Home cannot prove, here an unrelated repository at the
+// registered path, is read as an ordinary command: nothing is recorded, reported or read from the job's process. The
+// Home's list is read before the first Git question about the job and again after the last. Oracle: the card #821 plan's
+// witness recipe. Recurring cost: one disposable Home fixture and two installed hook starts, no network.
+test("ANTI-REGRESSION: a Home-root session's read of a job worktree its Home cannot prove records and reports nothing", {
+  skip: process.platform !== 'linux' || !SETTINGS.herdr || without('claude'),
+}, (t) => {
+  const { hook, worktree, git, namedWitnesses } = witnessHookFixture(t, 'claude', { homeLaunch: true, boundRepository: 'R_fixture' });
+  git('-C', worktree, 'checkout', '-q', '--detach');
+  const control = hook({ judge: true });
+  assert.equal(control.status, 0, control.stderr);
+  assert.match(control.stderr, /checkout witness unavailable/);
+  assert.ok(control.processReads.some((path) => path.startsWith('/')), 'the control reads the job process');
+
+  rmSync(worktree, { recursive: true, force: true });
+  git('init', '-q', '-b', 'main', worktree);
+  const unproven = hook();
+  assert.deepEqual({ status: unproven.status, stderr: unproven.stderr, witnesses: namedWitnesses() }, { status: 0, stderr: '', witnesses: [] });
+  assert.deepEqual(unproven.processReads.filter((path) => path.startsWith('/')), [], 'no job process is read');
+  const firstJob = unproven.processReads.indexOf('job');
+  assert.ok(firstJob > unproven.processReads.indexOf('list') && unproven.processReads.includes('list'),
+    `the list is read before the job is questioned: ${unproven.processReads}`);
+  assert.ok(unproven.processReads.lastIndexOf('list') > unproven.processReads.lastIndexOf('job'),
+    `the list is read again after the job is questioned: ${unproven.processReads}`);
 });
 
 // new behaviour: the shell strips the quotes around the worktree a Home-root session names, so a double- or single-quoted

@@ -588,6 +588,38 @@ function assertRefusedBind({ result, bindingPath }, row, message = UNPROVEN_BIND
   assert.equal(existsSync(bindingPath), false, `${row}: no record`);
 }
 
+// existing behaviour: an entry that keeps its repositoryId but is no longer marked coordinated binds no job. Oracle: the
+// card #821 plan's caller table. Recurring cost: one enrolled job fixture and one bind, no network.
+test('ANTI-REGRESSION: a Codex Home job whose entry its Home refuses is not bound', LINUX_HERDR, async (t) => {
+  const bound = await enrolledCodexBind(t, ({ entry }) => {
+    delete /** @type {{ coordinated?: boolean }} */ (entry).coordinated;
+  });
+  assertRefusedBind(bound, 'a refused entry', `${BIND_UNAVAILABLE}the enrolled project or the home workflow pin could not be verified`);
+});
+
+// existing behaviour: a job bound while its Home coordinated its project is refused its next guarded command once the
+// entry is refused. Oracle: the card #821 plan's bound command recipe. Recurring cost: one enrolled job fixture, one
+// bind and two reads, no network.
+test("ANTI-REGRESSION: a bound Codex Home job's command is refused once its Home refuses the entry", LINUX_HERDR, async (t) => {
+  const job = await enrolledCodexBind(t, () => {}, () => ({}), { worktree: true });
+  assert.equal(job.result, '', job.result);
+  const payload = { ...job.payload, cwd: job.home, tool_input: { command: 'gh pr ready 12', workdir: job.worktree } };
+  const read = async () => {
+    const restore = fakeCodexProcess(t, job.codex);
+    try {
+      return await adapters.readCodexHerdrDeliveryBinding({ herdr: { terminal: job.terminal }, payload, operatingRoot: job.home, env: job.env });
+    } finally {
+      restore();
+    }
+  };
+  assert.equal((await read()).worktree, job.worktree);
+
+  const list = join(job.home, '.agents', 'home-projects.json');
+  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [entry] }));
+  await assert.rejects(read, { message: `${BIND_UNAVAILABLE}the canonical Git integration root or registered job worktree could not be verified` });
+});
+
 // Whether the bind has written its temporary record, which it re-verifies the process for before renaming into place.
 const recordPending = (bindingPath) => existsSync(dirname(bindingPath))
   && readdirSync(dirname(bindingPath)).some((name) => name.startsWith(`.${basename(bindingPath)}.`));

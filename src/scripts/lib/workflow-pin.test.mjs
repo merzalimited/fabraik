@@ -1157,15 +1157,15 @@ test('workflow pin: verifies from a subfolder of the checkout', { skip: OFF_LINU
   }
 });
 
-// new behaviour: a Home job's worktree belongs to its enrolled clone, but the Home owns the job's workflow, so its pin is
-// the canonical path in the Home's store and a pin in the clone's own store is refused.
-test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Home's store and refuses a pin in the clone's store", { skip: OFF_LINUX }, (t) => {
+// A Home whose fetched main is its contracts commit, listing the clone at its projects/enrolled with `marking`, card 5's
+// job worktree of the clone and a pin repaired in each repository's own store.
+/** @param {import('node:test').TestContext} t @param {{ coordinated?: boolean }} [marking] */
+function homeJobPins(t, marking = { coordinated: true }) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'workflow-pin-home-')));
   t.after(() => {
     writable(base);
     rmSync(base, { recursive: true, force: true });
   });
-  // A Home whose fetched main is its contracts commit, listing the coordinated clone at its projects/enrolled.
   const home = join(base, 'home');
   git(base, 'init', '-b', 'main', home);
   const homeCommit = contracts(home);
@@ -1177,7 +1177,7 @@ test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Ho
   assert.notEqual(cloneCommit, homeCommit);
   mkdirSync(join(home, '.agents'));
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
-    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, ...marking }] }));
   // Card 5's job worktree of the clone, at the Home's worktrees/enrolled/job-5.
   const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
   mkdirSync(dirname(worktree), { recursive: true });
@@ -1188,10 +1188,24 @@ test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Ho
   const clonePin = join(git(clone, 'rev-parse', '--path-format=absolute', '--git-common-dir'), 'fabraik-workflow', cloneCommit);
   pin.repairWorkflowSnapshot({ cwd: home, commit: homeCommit });
   pin.repairWorkflowSnapshot({ cwd: clone, commit: cloneCommit });
+  return { worktree, homeStore, homeCommit, homePin, cloneCommit, clonePin };
+}
 
+// new behaviour: a Home job's worktree belongs to its enrolled clone, but the Home owns the job's workflow, so its pin is
+// the canonical path in the Home's store and a pin in the clone's own store is refused.
+test("ANTI-REGRESSION: workflow pin: a Home job worktree verifies against the Home's store and refuses a pin in the clone's store", { skip: OFF_LINUX }, (t) => {
+  const { worktree, homeStore, homeCommit, homePin, cloneCommit, clonePin } = homeJobPins(t);
   const fromHome = { env: { FABRAIK_WORKFLOW_ROOT: homePin }, cwd: worktree };
   assert.doesNotThrow(() => pin.verifyJobPin({ ...fromHome, drift: false }));
   assert.deepEqual(pin.verifyJobPin({ ...fromHome, drift: true }), { commit: homeCommit, root: homePin });
   // The refusal names the clone's pin and the canonical path it is checked against, in the Home's store.
   refusesPin({ env: { FABRAIK_WORKFLOW_ROOT: clonePin }, cwd: worktree, drift: false }, clonePin, join(homeStore, cloneCommit));
+});
+
+// existing behaviour: a worktree whose Home no longer marks its entry coordinated is the clone's own job, so the Home's pin
+// is refused against the clone's store. Oracle: the card #821 plan's caller table and the clone's own common directory.
+// Recurring cost: the fixture above, no network.
+test("ANTI-REGRESSION: workflow pin: a refused Home job is checked against its clone's store", { skip: OFF_LINUX }, (t) => {
+  const { worktree, homeCommit, homePin, clonePin } = homeJobPins(t, {});
+  refusesPin({ env: { FABRAIK_WORKFLOW_ROOT: homePin }, cwd: worktree, drift: false }, homePin, join(dirname(clonePin), homeCommit));
 });

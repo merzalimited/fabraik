@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import fs, { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, realpathSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
@@ -3537,7 +3537,8 @@ test("ANTI-REGRESSION: run-log refuses a Home job whose entry keeps its reposito
 // new behaviour: card #250's review repair R5. A Home that lists its project uncoordinated launches no Home job, so a
 // worktree Home startup placed at <home>/worktrees/<name>/job-<N> is an ordinary checkout and keeps the ordinary log.
 // Oracle: run-log's ordinary worklog path, as the existing run-log tests assert, and Home startup's worktree layout.
-test('run-log writes an ordinary Home job\'s receipt in its own worktree when the Home lists its project uncoordinated', () => {
+test('run-log writes an ordinary Home job\'s receipt in its own worktree when the Home lists its project uncoordinated', async () => {
+  const { reusableLocalChecks } = await import(pathToFileURL(SCRIPT).href);
   withDir((dir) => {
     const job = homeJobFixture(dir, 0);
     const list = join(job.home, '.agents', 'home-projects.json');
@@ -3558,6 +3559,19 @@ test('run-log writes an ordinary Home job\'s receipt in its own worktree when th
     assert.equal(lines.length, 1, `the worktree's own worklog holds the receipt: ${r.stderr}`);
     assert.equal(r.stdout, `${lines[0]}\n`, 'output.log prints the receipt written');
     assert.equal(existsSync(job.log), false, 'nothing is written in the Home worklog');
+
+    // The worktree's own passing lint is reused for this legacy entry, and refused once the entry records a repositoryId.
+    appendFileSync(join(job.home, 'projects', 'enrolled', '.git', 'info', 'exclude'), '.claude/\n');
+    const linted = runMain(job.worktree, ['lint', '--', 'npm', 'run', 'lint'],
+      { spawnSync: fakeSpawn({ git: spawnSync, child: () => ({ status: 0 }) }).spawnSync });
+    assert.equal(linted.exitCode, 0, `${linted.stdout}${linted.stderr}`);
+    const reusable = () => {
+      const { lint, scripts } = reusableLocalChecks({ cwd: job.worktree, env: TEST_ENV });
+      return { lint, scripts };
+    };
+    assert.deepEqual(reusable(), { lint: true, scripts: false });
+    writeFileSync(list, JSON.stringify({ projects: [{ ...entry, repositoryId: 'R_enrolled' }] }));
+    assert.deepEqual(reusable(), { lint: false, scripts: false });
   });
 });
 

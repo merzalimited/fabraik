@@ -1532,11 +1532,10 @@ test('new behaviour: observeClaims takes the newest of the claim time and the wo
   assert.deepEqual(await world.run(), checked({ running: null }, '2026-11-25T10:40:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
 });
 
-// new behaviour: a Home keeps every job's worklog of one project in one folder, so a card's activity counts only its own
-// files there.
-test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leaves a card's quiet time unchanged", async () => {
-  // A Home whose fetched main lists the coordinated clone at projects/enrolled, and card 829's job worktree of the clone at
-  // the Home's worktrees/enrolled/job-829.
+// A Home whose fetched main lists the clone at projects/enrolled with `marking`, and card 829's job worktree of the clone
+// at the Home's worktrees/enrolled/job-829; `worklog` is the Home's folder for that project.
+/** @param {{ coordinated?: boolean }} [marking] */
+function homeWorktree(marking = { coordinated: true }) {
   const home = join(mkdtempSync(join(observeScratch, 'home-')), 'home');
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
   git(['init', '-q', '-b', 'main', home]);
@@ -1547,11 +1546,17 @@ test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leave
   git([...identity, '-C', clone, 'commit', '-q', '--allow-empty', '-m', 'clone']);
   mkdirSync(join(home, '.agents'));
   writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'enrolled', path: clone,
-    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, coordinated: true }] }));
+    repository: 'enrolled-owner/enrolled', repositoryId: 'R_enrolled', board: { tracker: 'github', owner: 'enrolled-owner', project: 7 }, ...marking }] }));
   const tree = join(home, 'worktrees', 'enrolled', `job-${OBSERVED_CARD}`);
   mkdirSync(join(home, 'worktrees', 'enrolled'), { recursive: true });
   git(['-C', clone, 'worktree', 'add', '-q', '-b', `job/${OBSERVED_CARD}`, tree]);
-  const worklog = join(home, '.claude', 'worklog', 'enrolled');
+  return { tree, worklog: join(home, '.claude', 'worklog', 'enrolled') };
+}
+
+// new behaviour: a Home keeps every job's worklog of one project in one folder, so a card's activity counts only its own
+// files there.
+test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leaves a card's quiet time unchanged", async () => {
+  const { tree, worklog } = homeWorktree();
   assert.equal(homeProject.homeJobOf(tree)?.worklog, worklog, 'the worktree is a Home job whose worklog is the Home folder');
 
   const world = observing({ worktree: true, tree, worklog });
@@ -1565,6 +1570,16 @@ test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leave
   worklogFile(planned, 'job-829-plan.md', '# Plan\n', '2026-11-25T10:40:00.000Z');
   worklogFile(planned, 'job-830-plan.md', '# Plan\n', '2026-11-25T12:30:00.000Z');
   assert.deepEqual(await planned.run(), checked({ running: null }, '2026-11-25T10:40:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
+});
+
+// existing behaviour: a job whose Home no longer marks its entry coordinated is read from its own worktree's worklog, never
+// the Home's folder. Oracle: the card #821 plan's caller table. Recurring cost: one disposable Home and worktree, no network.
+test("ANTI-REGRESSION: a refused Home job's activity is read from its own worklog", async () => {
+  const { tree, worklog } = homeWorktree({});
+  worklogFile({ worklog }, 'job_829.md', `${receiptLine('2026-11-25T11:58:00.000Z', 'home step', 'exit 0', '2026-11-25T11:59:00.000Z')}\n`, '2026-11-25T12:00:00.000Z');
+  const world = observing({ worktree: true, tree, worklog: join(tree, '.claude', 'worklog') });
+  worklogFile(world, 'job_829.md', `${receiptLine('2026-11-25T10:14:00.000Z', 's3 green', 'exit 0', '2026-11-25T10:14:30.000Z')}\n`, '2026-11-25T10:15:00.000Z');
+  assert.deepEqual(await world.run(), checked({ running: null }, '2026-11-25T10:15:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
 });
 
 test('new behaviour: observeClaims skips a worklog entry that vanishes between listing and stat and still counts the newer file after it', async () => {

@@ -898,6 +898,11 @@ test('ANTI-REGRESSION: a coordinated ask still fails closed outside the Home, fr
   t.after(() => rmSync(outside, { recursive: true, force: true }));
   const broken = homeJobFixture(t);
   writeFileSync(join(broken.home, '.agents', 'home-projects.json'), '{');
+  // A Home that no longer marks its one project coordinated.
+  const refused = homeJobFixture(t);
+  const refusedList = join(refused.home, '.agents', 'home-projects.json');
+  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(refusedList, 'utf8')).projects;
+  writeFileSync(refusedList, JSON.stringify({ projects: [entry] }));
   const noCheckout = /is in no checkout of the Home/;
   /** @type {Record<string, { root: string, cwd: string, crlf?: boolean, repo?: string, card?: string, refusal: RegExp }>} */
   const rows = {
@@ -906,6 +911,8 @@ test('ANTI-REGRESSION: a coordinated ask still fails closed outside the Home, fr
     "the second project's worktree": { root: home, cwd: join(home, 'worktrees', 'other', `job-${CARD}`), refusal: noCheckout },
     'an uncoordinated main checkout under CRLF git output': { root: clone, cwd: clone, crlf: true, repo: 'R_unlisted',
       refusal: /coordinates no project with repository R_unlisted/ },
+    "a refused project's ID at the Home's main checkout": { root: refused.home, cwd: refused.home,
+      refusal: /coordinates no project with repository R_enrolled/ },
     'an unregistered card worktree': { root: home, cwd: home, card: '858', refusal: /names no worktree of card 858/ },
     'an unreadable project list': { root: broken.home, cwd: broken.home, refusal: /home-projects\.json/ },
   };

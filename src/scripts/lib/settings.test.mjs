@@ -15,6 +15,7 @@ import { settingsVerdict } from './merge-evidence.mjs';
 import { isHerdrPath } from './runtimes.mjs';
 import * as settingsState from './settings-state.mjs';
 import { main } from '../settings.mjs';
+import { enrolledProject } from './home-project.mjs';
 
 const sandbox = mkdtempSync(join(tmpdir(), 'settings-'));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
@@ -498,6 +499,25 @@ test('settings: --project and --clone target the enrolled clone for state and ma
     assert.notEqual(refused.errors.join(''), '', refused.output);
   }
   assert.deepEqual(asked, []);
+
+  // The real resolver, over a Home that lists the clone under its GitHub address: it answers the clone, then refuses it
+  // once the clone's own configuration rewrites that address to its local origin.
+  const home = folder();
+  mkdirSync(join(home, '.agents'));
+  writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{ name: 'flowgauge', path: target.root,
+    repository: 'example/flowgauge', board: { tracker: 'github', owner: 'example', project: 1 }, coordinated: true }] }));
+  const local = target.git(target.root, 'remote', 'get-url', 'origin');
+  const address = 'https://github.com/example/flowgauge.git';
+  target.git(target.root, 'remote', 'set-url', 'origin', address);
+  const resolve = (request) => enrolledProject({ ...request, home });
+  assert.equal(resolve({ project: 'flowgauge', clone: target.root }).root, target.root);
+  target.git(target.root, 'config', `url.${local}.insteadOf`, address);
+  const printed = [];
+  const errors = [];
+  const code = await main(['state', '--project=flowgauge', `--clone=${target.root}`],
+    { root: working.root, env, enrolled: resolve, print: (line) => printed.push(line), printError: (line) => errors.push(line), printProgress: () => {} });
+  assert.deepEqual({ code, printed, errors },
+    { code: 1, printed: [], errors: ['settings: git sends project "flowgauge"\'s clone origin somewhere other than example/flowgauge'] });
 });
 
 // Card #104 review repair, evidence E1: a save through the pair lands on the clone's origin main, not the working root's.
