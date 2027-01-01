@@ -3246,17 +3246,18 @@ test("ANTI-REGRESSION: board: --project --waits for a Home job reads the Home's 
   const list = join(home.root, '.agents', 'home-projects.json');
   const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
   writeFileSync(list, JSON.stringify({ projects: [entry] }));
+  // With no fetched main of its own, a run that reads the clone's settings fails with another cause.
+  git(['-C', clone, 'update-ref', '-d', 'refs/remotes/origin/main']);
   const refused = runFromHome(home, ['--project', 'enrolled', '--waits', '5', '--worktree', worktree]);
-  assert.notEqual(refused.status, 0, refused.stdout);
-  assert.ok(refused.stderr.includes('project "enrolled" is not marked "coordinated": true'), refused.stderr);
-  assert.equal(refused.stdout, '');
+  assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+    { status: 2, stdout: '', stderr: `unreadable 5: ${listPathOf(home)}: project "enrolled" is not marked "coordinated": true\n` });
 });
 
 // existing behaviour: a --project name the Home's list does not hold, and a list that is not JSON, are refused with their
 // own cause before any GitHub call. Oracle: the card #821 plan's caller table and JSON's own parse message.
-// Recurring cost: one disposable Home and two board runs, no network.
+// Recurring cost: two board runs on the shared listed Home, no network.
 test('ANTI-REGRESSION: board --project refuses an unlisted name and a malformed list before any GitHub call', () => {
-  const home = enrolledHome(GITHUB_TEST_CONFIG);
+  const { home } = listed;
   const refusal = (name) => {
     const { status, stdout, stderr, calls } = runFromHome(home, ['--project', name]);
     return { status, stdout, stderr, calls };
@@ -3265,15 +3266,20 @@ test('ANTI-REGRESSION: board --project refuses an unlisted name and a malformed 
     { status: 1, stdout: '', stderr: `board: ${listPathOf(home)}: no project is named "unlisted"\n`, calls: [] });
 
   const malformed = '{"projects": [';
-  writeFileSync(listPathOf(home), malformed);
   let parseCause;
   try {
     JSON.parse(malformed);
   } catch (error) {
     parseCause = /** @type {Error} */ (error).message;
   }
-  assert.deepEqual(refusal('enrolled'),
-    { status: 1, stdout: '', stderr: `board: ${listPathOf(home)}: the list is not JSON (${parseCause})\n`, calls: [] });
+  const original = readFileSync(listPathOf(home), 'utf8');
+  try {
+    writeFileSync(listPathOf(home), malformed);
+    assert.deepEqual(refusal('enrolled'),
+      { status: 1, stdout: '', stderr: `board: ${listPathOf(home)}: the list is not JSON (${parseCause})\n`, calls: [] });
+  } finally {
+    writeFileSync(listPathOf(home), original);
+  }
 });
 
 test("board: --waits --worktree is refused unless the path is a registered worktree of the listed project's clone", () => {

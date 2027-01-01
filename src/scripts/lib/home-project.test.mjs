@@ -457,12 +457,6 @@ const answersOf = (/** @type {Record<string, () => unknown>} */ rows) => Object.
 const ANY_TEXT = 'any text';
 const anyCause = (/** @type {ProjectAnswer} */ answer) => (typeof answer.cause === 'string' && answer.cause !== '' ? { ...answer, cause: ANY_TEXT } : answer);
 
-// A usable answer judged on the ID its entry carries; the same ID repeated beside the entry is allowed, another is not.
-const byEntry = (/** @type {ProjectAnswer} */ answer) => {
-  const { repositoryId, ...rest } = answer;
-  return repositoryId === rest.entry?.repositoryId ? rest : answer;
-};
-
 const originOf = (/** @type {string} */ repository) => `https://github.com/${repository}.git`;
 const fakeOrigin = (/** @type {string} */ repository) => () => `${originOf(repository)}\n`;
 const claudeOnly = () => ['claude'];
@@ -531,7 +525,7 @@ test('ANTI-REGRESSION: home project use: one lookup gives each way of finding a 
   const notCoordinated = 'project "idle" is not marked "coordinated": true';
   const noneBound = (/** @type {string} */ id, asked = root) => ({ use: 'refused', home: asked, cause: `0 enrolled projects of ${asked} record the repository ID ${id}` });
   const expected = {
-    'clone: usable': { use: 'usable', home: root, entry: enrolled },
+    'clone: usable': { use: 'usable', home: root, entry: enrolled, repositoryId: 'R_enrolled' },
     'clone: refused': { use: 'refused', home: root, cause: `${listOf(root)}: ${notCoordinated}` },
     'clone: unlisted': { use: 'unlisted', home: root, cause: `${listOf(root)}: no project's clone is ${otherOriginClone}` },
     'name: usable': { use: 'usable', home: root, entry: enrolled, boardRepository: 'enrolled-repo' },
@@ -563,13 +557,14 @@ test('ANTI-REGRESSION: home project use: one lookup gives each way of finding a 
     'repositoryId: unlisted': { use: 'unlisted', home: root, cause: ANY_TEXT },
     // This list's entries record no ID, so an undefined one must not match them.
     'repositoryId: undefined': { use: 'unlisted', home: startupHome, cause: ANY_TEXT },
-    'bound: one match': { use: 'usable', home: root, entry: enrolled },
+    'bound: one match': { use: 'usable', home: root, entry: enrolled, repositoryId: 'R_enrolled' },
     'bound: an uncoordinated entry': { ...noneBound('R_idle', loneRoot), reads: 1 },
     'bound: a coordinated entry at a wrong path': noneBound('R_moved'),
     'bound: an absent ID': noneBound('R_absent'),
     'bound, row A: both rereads admit the ID': { use: 'refused', home: countRoot,
       cause: `2 enrolled projects of ${countRoot} record the repository ID R_asked`, reads: 3 },
-    'bound, row B: the first reread throws, the second admits the ID': { use: 'usable', home: countRoot, entry: candidates('R_first', 'R_asked')[1], reads: 3 },
+    'bound, row B: the first reread throws, the second admits the ID': { use: 'usable', home: countRoot, entry: candidates('R_first', 'R_asked')[1],
+      repositoryId: 'R_asked', reads: 3 },
     'homeProjectUses: in list order, on coordination alone': [
       { use: 'usable', home: root, entry: enrolled },
       { use: 'refused', home: root, entry: uncoordinated, cause: notCoordinated },
@@ -577,11 +572,11 @@ test('ANTI-REGRESSION: home project use: one lookup gives each way of finding a 
     ],
     'homeProjectUses: no list': null,
   };
-  const bound = (/** @type {string} */ id, asked = root) => byEntry(use(asked, { bound: id, runtimes: ['claude'] }));
+  const bound = (/** @type {string} */ id, asked = root) => use(asked, { bound: id, runtimes: ['claude'] });
   const counted = (/** @type {(string | undefined)[]} */ ...lists) => withListReads(t, countRoot,
-    () => byEntry(use(countRoot, { bound: 'R_asked', runtimes: ['claude'] })), rereads(...lists));
+    () => use(countRoot, { bound: 'R_asked', runtimes: ['claude'] }), rereads(...lists));
   assert.deepEqual(answersOf({
-    'clone: usable': () => byEntry(use(root, { clone: enrolled.path, runtimes: ['claude'] })),
+    'clone: usable': () => use(root, { clone: enrolled.path, runtimes: ['claude'] }),
     'clone: refused': () => use(root, { clone: uncoordinated.path, runtimes: ['claude'] }),
     'clone: unlisted': () => use(root, { clone: otherOriginClone, runtimes: ['claude'] }),
     'name: usable': () => use(root, { name: 'enrolled', enrolledOnly: true, git: fakeOrigin('enrolled-owner/enrolled-repo') }),
@@ -718,7 +713,7 @@ test("ANTI-REGRESSION: home project use: a clone's position is usable where a la
   };
 
   const expected = {
-    'a later entry passes': { use: 'usable', home: root, entry: linked },
+    'a later entry passes': { use: 'usable', home: root, entry: linked, repositoryId: 'R_linked' },
     'another Home': { use: 'unlisted', home: anotherHome, cause: ANY_TEXT },
     'an unmatched folder': { use: 'unlisted', home: root, cause: ANY_TEXT },
     'an entry with no ID': { use: 'refused', home: root, legacy: true, cause: ANY_TEXT },
@@ -726,7 +721,7 @@ test("ANTI-REGRESSION: home project use: a clone's position is usable where a la
   };
   // The unmatched folder and the entry with no ID are answered before the runtimes are read.
   assert.deepEqual(answersOf({
-    'a later entry passes': () => byEntry(use(root, { position: folder, runtimesOf: claudeOnly })),
+    'a later entry passes': () => use(root, { position: folder, runtimesOf: claudeOnly }),
     'another Home': () => anyCause(use(anotherHome, { position: folder, runtimesOf: claudeOnly })),
     'an unmatched folder': () => anyCause(use(root, { position: projectAt('unmatched'), runtimesOf: unreadRuntimes })),
     'an entry with no ID': () => anyCause(use(root, { position: noId.path, runtimesOf: unreadRuntimes })),

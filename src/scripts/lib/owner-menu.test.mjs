@@ -898,11 +898,6 @@ test('ANTI-REGRESSION: a coordinated ask still fails closed outside the Home, fr
   t.after(() => rmSync(outside, { recursive: true, force: true }));
   const broken = homeJobFixture(t);
   writeFileSync(join(broken.home, '.agents', 'home-projects.json'), '{');
-  // A Home that no longer marks its one project coordinated.
-  const refused = homeJobFixture(t);
-  const refusedList = join(refused.home, '.agents', 'home-projects.json');
-  const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(refusedList, 'utf8')).projects;
-  writeFileSync(refusedList, JSON.stringify({ projects: [entry] }));
   const noCheckout = /is in no checkout of the Home/;
   /** @type {Record<string, { root: string, cwd: string, crlf?: boolean, repo?: string, card?: string, refusal: RegExp }>} */
   const rows = {
@@ -911,19 +906,23 @@ test('ANTI-REGRESSION: a coordinated ask still fails closed outside the Home, fr
     "the second project's worktree": { root: home, cwd: join(home, 'worktrees', 'other', `job-${CARD}`), refusal: noCheckout },
     'an uncoordinated main checkout under CRLF git output': { root: clone, cwd: clone, crlf: true, repo: 'R_unlisted',
       refusal: /coordinates no project with repository R_unlisted/ },
-    "a refused project's ID at the Home's main checkout": { root: refused.home, cwd: refused.home,
-      refusal: /coordinates no project with repository R_enrolled/ },
     'an unregistered card worktree': { root: home, cwd: home, card: '858', refusal: /names no worktree of card 858/ },
     'an unreadable project list': { root: broken.home, cwd: broken.home, refusal: /home-projects\.json/ },
   };
   const actual = {};
   const expected = {};
-  for (const [row, { root, cwd, crlf = false, repo = 'R_enrolled', card = CARD, refusal }] of Object.entries(rows)) {
+  const ask = async (row, { root, cwd, crlf = false, repo = 'R_enrolled', card = CARD, refusal }) => {
     const record = await jobAsk(fx, { root, cwd, git: gitAt(realGit, cwd, crlf), env: { PRE_APPROVED_RUN_REPO: repo, PRE_APPROVED_RUN_CARD: card } },
       JOB_ASKS['a deferral question']);
     actual[row] = { repository: record.repository, refused: refusal.test(record.repositoryUnread ?? '') || (record.repositoryUnread ?? 'nothing unread') };
     expected[row] = { repository: undefined, refused: true };
-  }
+  };
+  for (const [row, asked] of Object.entries(rows)) await ask(row, asked);
+  // Last, as it rewrites the first Home's list: its enrolled project is no longer marked coordinated.
+  const list = join(home, '.agents', 'home-projects.json');
+  const [{ coordinated: _coordinated, ...enrolled }, second] = JSON.parse(readFileSync(list, 'utf8')).projects;
+  writeFileSync(list, JSON.stringify({ projects: [enrolled, second] }));
+  await ask("a refused project's ID at the Home's main checkout", { root: home, cwd: home, refusal: /coordinates no project with repository R_enrolled/ });
   assert.deepEqual(actual, expected);
 });
 

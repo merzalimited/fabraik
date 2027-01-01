@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "a45d8e072b7af9cd5da3ab5fc656654ec59617830437d3b92040cd41862e9157"
+      "sha256": "f797a0a289299822cdcdf801c52791c5f255fcc71e4a1ead7c54a152a27810e4"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1553,7 +1553,7 @@
     },
     {
       "path": "scripts/lib/board-move.test.mjs",
-      "sha256": "65999abe66f7e290a6003fb2c3aabda49a5650dc9399d7b89e36fadb86bd1e4e"
+      "sha256": "aa43198c39044d8e7fd562859bdd3bb69b0a65395fb1441949228ce7a341be85"
     },
     {
       "path": "scripts/lib/board-portability.test.mjs",
@@ -1581,7 +1581,7 @@
     },
     {
       "path": "scripts/lib/board.test.mjs",
-      "sha256": "ac5e535cb2c6d92142dd7deb57263d6b20610a6ba943ef2ae47542a9f2d56007"
+      "sha256": "21581c73b4fd0d09661962c4a3f50292b2010b2bb451e731c7fa1567b1f3c93c"
     },
     {
       "path": "scripts/lib/check-agents.mjs",
@@ -1785,7 +1785,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "955bd1ebb04760adeb3e8caa217de93dbbbf3b6a5ec1d827523985e4f237d91e"
+      "sha256": "36341d5bccd547f5f9895159a39bb3c79b56fdc26c95c91f8a0325226ceb43e9"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -1885,7 +1885,7 @@
     },
     {
       "path": "scripts/lib/owner-menu.test.mjs",
-      "sha256": "b416be17c110213e4f5134c7a53facf7a806faa580f0f9e89229f76c5fc9c3a7"
+      "sha256": "b86e8773ddf950ae33d1fa240a73c5097fe29f6242cf2f16fc2e75d8a92dcf23"
     },
     {
       "path": "scripts/lib/owner-queue.mjs",
@@ -2009,7 +2009,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "21a59d66952abd1cf1c8fe5766bd022ec0d35ff103f53c73b2368f88709aa9aa"
+      "sha256": "d167aec4f85025f0282c7f9dd15636354aab52bd3764f26f1501642a1017665d"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",
@@ -2033,7 +2033,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
-      "sha256": "6fa20303b8236e04b88e986171f88e5f94a1e3460512403ff6458bbba34196e2"
+      "sha256": "7ad42dea2425f3ba57282fc101aa82f2d1ffc90f6ac831d6e66ee9cc29b7efb3"
     },
     {
       "path": "scripts/lib/verify-green.test.mjs",
@@ -2061,7 +2061,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "21766356eb3c0f18d4a0f97ea0bdd090e6c4d17c9f07d9737c39eb75f56d89b9"
+      "sha256": "6f04fd00124b54beca9631ff66aac648da2cd7f6894cfe71accfffca98ee8c81"
     },
     {
       "path": "scripts/light-shadow.mjs",

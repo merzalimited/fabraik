@@ -2747,14 +2747,18 @@ test('herdr-setup refuses, changing nothing, an older repository, a clone whose 
   assert.ok(routed.lines.includes(`herdr-setup: refused (${quote(`${clone} is enrolled in Home ${home.repository}; machine setup runs there`)}); nothing was changed; run ${setupCommand(fabraik, home.repository)}`), routed.output);
   assert.deepEqual(systemctlChanges(home), [], 'enrolled clone: a startup entry was changed');
 
-  // A Home that keeps the clone's repositoryId but no longer marks it coordinated owns no machine setup for it; the
-  // enrolled clone above is the control.
-  const unclaimed = enrolledFixture(t);
-  const list = join(unclaimed.f.repository, '.agents', 'home-projects.json');
+  // A Home that keeps the clone's repositoryId but no longer marks it coordinated owns no machine setup for it, so setup
+  // lists the clone itself; the refusal above is the control.
+  const list = join(home.repository, '.agents', 'home-projects.json');
   const [{ coordinated: _coordinated, ...entry }] = JSON.parse(readFileSync(list, 'utf8')).projects;
   writeFileSync(list, JSON.stringify({ projects: [{ ...entry, repositoryId: 'R_clone' }] }));
-  const own = await setup(unclaimed.f, { target: unclaimed.clone, env: unclaimed.f.env });
-  assert.ok(!own.output.includes('machine setup runs there'), own.output);
+  // The fixture's coordinator serves only its own project's space, so the clone's answer is scripted.
+  home.spaces = [space('s1', clone, [SHELL_TAB, COORDINATOR_TAB])];
+  home.opens = [{ status: 5, stdout: 'The Coordinator tab t2 is already open in space s1; use it.\n', stderr: '' }];
+  const own = await setup(home, { target: clone, env: home.env });
+  assert.equal(own.status, 0, own.output);
+  assert.ok(repositoriesOf(home).includes(clone), `${repositoriesOf(home)}: ${own.output}`);
+  assert.ok(opensOf(home).some(({ cwd }) => cwd === clone), `${JSON.stringify(opensOf(home))}: ${own.output}`);
 
   // Another run lists one more repository between setup's read of the record and the refresh: the record stays owned
   // but is not the one setup decided on. Resyncing the builtin's named exports makes the modules' own `readFileSync`

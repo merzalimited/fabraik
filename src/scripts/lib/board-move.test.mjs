@@ -817,19 +817,23 @@ test("board-move: --project moves a listed project's card that is not enrolled, 
 });
 
 // existing behaviour: a list that is not JSON is refused with its own cause before any GitHub call. Oracle: the card #821
-// plan's caller table and JSON's own parse message. Recurring cost: one disposable Home and one move run, no network.
+// plan's caller table and JSON's own parse message. Recurring cost: one move run on the shared listed Home, no network.
 test('ANTI-REGRESSION: board-move --project refuses a malformed list before any GitHub call', () => {
-  const home = enrolledHome(GITHUB_TEST_CONFIG);
-  const list = join(realpathSync.native(home.root), '.agents', 'home-projects.json');
+  const list = join(realpathSync.native(listedHome.root), '.agents', 'home-projects.json');
   const malformed = '{"projects": [';
-  writeFileSync(list, malformed);
   let parseCause;
   try {
     JSON.parse(malformed);
   } catch (error) {
     parseCause = /** @type {Error} */ (error).message;
   }
-  const { status, stdout, stderr, calls } = runMoveFromHome(home, ['--project', 'enrolled', '5', 'In', 'progress']);
-  assert.deepEqual({ status, stdout, stderr, calls },
-    { status: 1, stdout: '', stderr: `board-move: ${list}: the list is not JSON (${parseCause})\n`, calls: [] });
+  const original = readFileSync(list, 'utf8');
+  try {
+    writeFileSync(list, malformed);
+    const { status, stdout, stderr, calls } = runMoveFromHome(listedHome, ['--project', 'enrolled', '5', 'In', 'progress']);
+    assert.deepEqual({ status, stdout, stderr, calls },
+      { status: 1, stdout: '', stderr: `board-move: ${list}: the list is not JSON (${parseCause})\n`, calls: [] });
+  } finally {
+    writeFileSync(list, original);
+  }
 });
