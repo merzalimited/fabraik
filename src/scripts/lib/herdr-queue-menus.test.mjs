@@ -2862,9 +2862,9 @@ test('ANTI-REGRESSION: 639 a queue read given no terminal list names the problem
   assert.deepEqual(saved.problems, [UNANSWERABLE], 'a record with no status field');
 });
 
+const read = async (stdout) => stoppedJobs(await herdrTerminals(async () => ({ code: 0, stdout, stderr: '' })), []);
 // new behaviour: each unlisted reply differs from the control's, which is read with no problem.
 test('639 a reply from Herdr that holds no whole terminal list leaves the list unread', async () => {
-  const read = async (stdout) => stoppedJobs(await herdrTerminals(async () => ({ code: 0, stdout, stderr: '' })), []);
   const reply = (body) => JSON.stringify({ jsonrpc: '2.0', id: 1, ...body });
   const good = reply(listed([herdrRecord('t1', { state: 'blocked', app: 'claude-code' })]));
   assert.deepEqual((await read(good)).problems, [], 'the good reply is read');
@@ -2877,4 +2877,25 @@ test('639 a reply from Herdr that holds no whole terminal list leaves the list u
     ['a list holding null', reply(listed([null]))],
     ['an unknown status state', reply(listed([herdrRecord('t1', { state: 'asleep', app: 'claude-code' })]))],
   ]) assert.deepEqual(await read(stdout), UNLISTED, why);
+});
+
+// new behaviour: a reply that is not the answer to its own request, or that lists a terminal twice, leaves the list unread.
+test('ANTI-REGRESSION: 639 a reply to another request, or one that lists a terminal twice, leaves the list unread', async () => {
+  const blocked = herdrRecord('t1', { state: 'blocked', app: 'claude-code' });
+  const working = herdrRecord('t1', { state: 'working', app: 'claude-code' });
+  const good = listed([blocked]);
+  assert.deepEqual((await read(JSON.stringify({ jsonrpc: '2.0', id: 1, ...good }))).problems, [], 'the good reply is read');
+  assert.deepEqual((await read(JSON.stringify({ jsonrpc: '2.0', id: 1, ...listed([blocked, herdrRecord('macbook/t1', { state: 'blocked', app: 'claude-code' })]) }))).problems, [], 'two addresses are read');
+  const refused = {
+    'a reply to another request': await read(JSON.stringify({ jsonrpc: '2.0', id: 2, ...good })),
+    'a reply with no id': await read(JSON.stringify({ jsonrpc: '2.0', ...good })),
+    'a reply that is not JSON-RPC 2.0': await read(JSON.stringify({ id: 1, ...good })),
+    'a terminal listed twice': await read(JSON.stringify({ jsonrpc: '2.0', id: 1, ...listed([working, blocked]) })),
+  };
+  assert.deepEqual(refused, {
+    'a reply to another request': UNLISTED,
+    'a reply with no id': UNLISTED,
+    'a reply that is not JSON-RPC 2.0': UNLISTED,
+    'a terminal listed twice': UNLISTED,
+  });
 });
