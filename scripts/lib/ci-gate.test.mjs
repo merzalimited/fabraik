@@ -1265,6 +1265,8 @@ test('ANTI-REGRESSION: the required test check passes the inert fast path only w
   const refusals = [
     ['DOCS_CHECK=failure', inertRow({ DOCS_CHECK: 'failure' })],
     ...SHARD_LANES.map((lane) => /** @type {[string, Record<string, string | undefined>]} */ ([`${lane}=success`, inertRow({ [lane]: 'success' })])),
+    // A shard that ran and failed is refused too, so the condition cannot loosen from "skipped" to "not success".
+    ['QUALITY_SHARD_3=failure', inertRow({ QUALITY_SHARD_3: 'failure' })],
     ['SUITES unset', inertRow({ SUITES: undefined })],
     ['REACH=failure', inertRow({ REACH: 'failure' })],
     // Every shard succeeded with Windows reached, which the full rule alone would admit.
