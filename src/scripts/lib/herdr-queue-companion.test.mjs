@@ -166,12 +166,19 @@ test('the panel answers with the waiting items its Inbox draws, in drawn order',
     assert.deepEqual(askIdsOf(answerTo(host, 'b')), [menuAskId(3)], 'both are gone from the next answer');
   });
 
-  await t.test('several questions of nearly 1 MiB beside a second item with its screenshot', async () => {
+  // Three questions of nearly 1 MiB beside a second item with its screenshot.
+  const longList = async () => {
     // The second is 1,040,001 bytes. Two piece boundaries fall in it, one on each side of its one-character shift, so one of them cuts a pair.
     const pairs = '\u{1F600}'.repeat(130_000);
-    const texts = ['2'.repeat(1_040_000), `${pairs}3${pairs}`, '4'.repeat(1_040_000)];
+    // The third is three bytes a character, so a piece of too many characters passes 1 MiB.
+    const texts = ['2'.repeat(1_040_000), `${pairs}3${pairs}`, '\u754C'.repeat(346_000)];
     const large = texts.map((question, at) => colourAsk(at + 2, { questions: [{ ...COLOUR_QUESTION, question }] }));
     const host = await inboxScene({ agents: blocked(2, 1, 3, 4), printed: printing(...large, deliverAsk()), cache: panelCache([reviewMerge()]) });
+    return { large, host };
+  };
+
+  await t.test('several questions of nearly 1 MiB beside a second item with its screenshot', async () => {
+    const { large, host } = await longList();
     const drawn = linesOf(host);
     assert.ok(large.every((ask) => drawn.includes(ask.questions[0].question)), 'each long question is drawn whole');
     assert.deepEqual(shotsDrawn(host), [SHOT]);
@@ -181,6 +188,15 @@ test('the panel answers with the waiting items its Inbox draws, in drawn order',
     assert.equal(items.length, 4);
     for (const [at, ask] of [[0, large[0]], [2, large[1]], [3, large[2]]]) assert.ok(items[at].ask.questions[0].question === ask.questions[0].question, `item ${at} is whole`);
     assert.deepEqual([items[1].ask.askId, items[1].shots], [menuAskId(1), [SHOT]]);
+  });
+
+  await t.test('a refused piece ends the answer', async () => {
+    const { host } = await longList();
+    const piece = (n) => `${FOLDER}/answer-${valueOf('a')}-${n}.json`;
+    host.files[piece(2)] = "another copy's piece";
+    await request(host, 'a');
+    assert.deepEqual(written(host).toSorted(), [piece(1), piece(2)], 'no later piece and no last file');
+    assert.equal(host.files[piece(2)], "another copy's piece");
   });
 });
 
