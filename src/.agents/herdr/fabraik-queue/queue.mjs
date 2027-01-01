@@ -5,12 +5,14 @@
 //   node queue.mjs notify [--initialize] --home <dir>
 //                                                initialize notification state or run one scheduled tick
 //   node queue.mjs refresh [<terminals>] --home <dir>
-//                                                rebuild the cache from each repository's collector
+//                                                rebuild the cache from each repository's collector; without
+//                                                `<terminals>`, asks Herdr for the list where asks are stored
 //   node queue.mjs menus [<terminals>] --home <dir>
 //                                                print the waiting menus as JSON `{ items, problems }` and, as `stopped`
 //                                                `{ items, problems }`, the stopped or parked jobs, writing nothing;
 //                                                `workers` names the lead file's worker machines, null where that file
-//                                                cannot be read, and is absent where it names none
+//                                                cannot be read, and is absent where it names none; without
+//                                                `<terminals>`, asks Herdr for the list
 //   node queue.mjs clear-digest --home <dir>     mark each repository's newest merge as read and drop the digest
 //   node queue.mjs act <key> <action> <version> [<reply>|<proposal>] --home <dir>
 //                                                hand a panel answer on the cached item `key` to its repository
@@ -1590,9 +1592,10 @@ function recordFailedRead(paths, line) {
  * may still include; by default it runs `node <repository>/scripts/owner-queue.mjs` there or, for a clone
  * enrolled `via` `{ home, name }`, `node <home>/scripts/owner-queue.mjs --project=<name> --clone=<repository>` in the Home,
  * all sources at once once the rosters are read. It throws where `shots` or `reports` is not a real folder, writing
- * nothing but the cache's `failedRead`. `terminals` is the herdr-core terminal list text the panel read as the refresh began,
- * undefined where none was given, which it reads the waiting menus against once the collectors have finished, before
- * it takes the write lock, so the approval git reads never hold it; it holds the lock through its writes. The cache records when its read began,
+ * nothing but the cache's `failedRead`. `terminals` is the herdr-core terminal list text the panel read as the refresh began;
+ * where it is undefined and the ask store holds something, the refresh asks Herdr for the list itself, whose stopped jobs
+ * name no project. It reads the waiting menus against the list once the collectors have finished, before it takes the write
+ * lock, so neither that request nor the approval git reads hold it; it holds the lock through its writes. The cache records when its read began,
  * so a reader can tell a read begun after it asked from one begun before.
  * @param {{ home: string, runCollector?: (repository: string, via?: { home: string, name: string }, read?: { notifications?: boolean }) => unknown,
  *   runRoster?: (home: string) => unknown, terminals?: string }} options
@@ -1615,7 +1618,8 @@ export async function refresh({ home, runCollector = runCollectorProcess, runRos
     const boards = boardsOf(home, sources, read);
     const unboarded = repositories.flatMap((repository, index) => (read[index].board === null
       ? [{ repository, problems: read[index].problems }] : []));
-    const menus = readMenus(home, terminals);
+    const list = terminals ?? (menuNames(menuFolder(home)).length > 0 ? await herdrTerminals() : undefined);
+    const menus = readMenus(home, list);
     withWriteLock(paths.lock, () => {
       const collected = repositories.map((repository, index) => ({
         repository,
@@ -2956,8 +2960,8 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
 }
 
 /**
- * The `menu` items and problem lines of the ask store under `home`, read against the terminal list `terminals` (the refresh's
- * argument). Each terminal shows its newest ask where it waits or holds an answer, and any older ask whose answer was not
+ * The `menu` items and problem lines of the ask store under `home`, read against the terminal list `terminals`, in the
+ * panel's shape; undefined is a list that could not be read. Each terminal shows its newest ask where it waits or holds an answer, and any older ask whose answer was not
  * delivered, with its words, or was handled today, without them. `only` reads one terminal's asks, and `digests` is
  * `readMenuAsk`'s.
  * @param {string} home @param {string | undefined} terminals @param {{ only?: string, digests?: Map<string, string> }} [options]
@@ -3613,6 +3617,19 @@ function runHerdr(args, { timeout = HERDR_RUN_MS, signal, started = (child) => c
     child.stdin?.on('error', () => {});
     started(child);
   });
+}
+
+// Herdr's list of this computer's terminals in the panel's shape, for a read given none, or undefined where `hc` does not
+// finish, fails or replies with no list of records. `menuTerminals` validates the records. Herdr names no project folder.
+async function herdrTerminals() {
+  const request = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.list' })}\n`;
+  try {
+    const run = await runHerdr(['connect'], { started: (child) => child.stdin?.end(request) });
+    if (run.code !== 0) return undefined;
+    return JSON.stringify(JSON.parse(run.stdout).result.terminals.map(({ status, ...record }) => ({ ...record, report: status })));
+  } catch {
+    return undefined;
+  }
 }
 
 // One held connection to Herdr: `send` writes a JSON-RPC request, `messages` yields each line it sends and ends with it, and
@@ -4648,8 +4665,9 @@ const DELEGATE = {
 const COMMANDS = {
   notify: ({ home, operands }) => operands.length === 0 ? notificationTick({ home }) : initializeNotifications({ home }),
   refresh: ({ home, operands: [terminals] }) => refresh({ home, terminals }),
-  menus: ({ home, operands: [terminals] }) => {
-    const menus = readMenus(home, terminals);
+  menus: async ({ home, operands: [terminals] }) => {
+    const list = terminals ?? await herdrTerminals();
+    const menus = readMenus(home, list);
     let workers;
     try {
       const names = [...readLeadWorkers().keys()];
@@ -4658,7 +4676,7 @@ const COMMANDS = {
       workers = null;
       menus.problems.push(`Worker machines: ${/** @type {Error} */ (error).message}, so their questions were not read`);
     }
-    return JSON.stringify({ ...menus, stopped: stoppedJobs(terminals, menus.items), workers });
+    return JSON.stringify({ ...menus, stopped: stoppedJobs(list, menus.items), workers });
   },
   'clear-digest': ({ home }) => clearDigest({ home }),
   act: ({ home, operands: [key, action, version, reply] }) => act({ home, key, action, version, reply }),

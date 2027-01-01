@@ -1563,7 +1563,7 @@ function assertNoShell(options, what) {
 // function starts `hc` with the argument list it is given. That function, and the seam named `hc` it is the default of, is only
 // ever called, with a list that starts in place with one of four reading commands, or handed on under the name `hc`, so no
 // other list can reach it. A worker runs only its own job list or the queue's two worker commands, and a connection is asked
-// only to subscribe and to read a document. `terminalRead` is the script's one other `hc` call.
+// only to subscribe, to read a document and to list terminals. `terminalRead` is the script's one other `hc` call.
 function assertRelayReach(tree, terminalRead) {
   const nodes = [...syntaxNodes(tree)];
   const calls = nodes.filter((node) => node.type === 'CallExpression');
@@ -1621,7 +1621,7 @@ function assertRelayReach(tree, terminalRead) {
       'a worker runs only its job list and the two worker commands of a queue script');
   }
   const methods = nodes.map(fixedText).filter((text) => /^(server|templates|terminal|machine|file|doc|events|rpc)\.(?!json$)[a-z_]+$/.test(text ?? ''));
-  assert.deepEqual([...new Set(methods)].sort(), ['doc.get', 'events.subscribe'], 'a connection only subscribes and reads a document');
+  assert.deepEqual([...new Set(methods)].sort(), ['doc.get', 'events.subscribe', 'terminal.list'], 'a connection only subscribes, reads a document and lists terminals');
   return [program, listing[0].elements[0]];
 }
 
