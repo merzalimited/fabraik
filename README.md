@@ -16,7 +16,9 @@ With Fabraik you get:
 - **Optional multi-project coordination.** Run several repositories from one private Home with Herdr, the Queue panel,
   Linux or macOS worker machines, and an optional Chief advisor tab.
 
-![Fabraik Queue Decisions view showing two projects in the waiting rail on the left, a plain-English decision card with recommendation and answer box in the center, and logged test receipts in the Proof Viewer on the right](docs/media/queue-decisions.png)
+![Fabraik Governed Software Factory Architecture showing six layers: Idea to Sliced Backlog, Multi-Project Home and Control Tower, Isolated Job Execution and Named Seats, Independent Review Evidence and Repair Stop, Human Governance Hard Guards and Chief Delegation, and Delivery Closeout and Release Lifecycle](docs/media/fabraik-architecture.png)
+
+*Fabraik moves work from a rough idea to a merged release across six layers: sliced planning, Home coordination, isolated worktrees with named seats, independent cross-model review, hard human governance locks, and automated closeout.*
 
 ## Start here
 
@@ -35,6 +37,10 @@ With Fabraik you get:
 Pick a release tag from [Fabraik's public releases](https://github.com/merzalimited/fabraik/releases) and follow
 [Install the workflow](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). For a private release, follow the
 signed-in route in that same guide.
+
+When you coordinate multiple repositories from a Home, the Queue panel puts waiting decisions, plain-English recommendations and logged test proof side by side:
+
+![Fabraik Queue Decisions view showing two projects in the waiting rail on the left, a plain-English decision card with recommendation and answer box in the center, and logged test receipts in the Proof Viewer on the right](docs/media/queue-decisions.png)
 
 ## What these pages assume
 
