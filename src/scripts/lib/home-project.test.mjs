@@ -836,6 +836,14 @@ test('ANTI-REGRESSION: home project use: an enrolled clone replaced while it is 
   });
 });
 
+// existing behaviour: the oracle is the job's base. The count is past what Node.js takes as the arguments of one call.
+test('ANTI-REGRESSION: home project use: an enrolled clone is found however many projects an earlier Home lists', () => {
+  const many = home({ projects: Array.from({ length: 150_000 }, (_, index) => ({ ...idleEntry, name: `idle-${index}`, path: join(base, 'projects', `idle-${index}`) })) });
+  const enrolling = home({ projects: [entry()] });
+
+  assert.deepEqual(enrollingHome(enrolledClone, [many, enrolling]), { use: 'usable', home: enrolling, entry: entry() });
+});
+
 test('ANTI-REGRESSION: home project use: a checkout is admitted on layout and says so, with or without a list', (t) => {
   assertLookupExported();
   /** @type {Record<string, unknown>} */
