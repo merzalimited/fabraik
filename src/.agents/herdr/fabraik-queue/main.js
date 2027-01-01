@@ -688,7 +688,8 @@ const workingHeldAgent = (agent) => HELD_APPS.includes(agent.app) && agent.statu
 // Herdr's terminal list, which names the Running jobs, or null and why it was not read.
 function terminalRead() {
   try {
-    return { list: terminals(), cause: null };
+    const list = terminals();
+    return Array.isArray(list) ? { list, cause: null } : { list: null, cause: "Herdr gave no terminal list" };
   } catch (error) {
     return { list: null, cause: oneLine(/** @type {{ message?: string } | null} */ (error)?.message ?? error) };
   }

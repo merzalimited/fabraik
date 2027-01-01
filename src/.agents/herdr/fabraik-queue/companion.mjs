@@ -321,8 +321,10 @@ const isTexts = (value) => Array.isArray(value) && value.every((text) => typeof 
 const isQuestions = (value) => Array.isArray(value) && value.every((entry) => isRecord(entry) && typeof entry.question === 'string');
 // A permission or a plan has no questions.
 const isAsk = (ask) => isRecord(ask) && (ask.questions === undefined || isQuestions(ask.questions));
-const isPanelAnswer = (answer) => isRecord(answer) && answer.format === 1 && answer.refused === undefined && Number.isInteger(answer.waiting)
-  && typeof answer.unsure === 'boolean' && isTexts(answer.problems) && Array.isArray(answer.items)
+// The panel counts a session that a stopped job names once, so the count may be below the number of items.
+const isCountOf = (waiting, items) => Number.isInteger(waiting) && waiting >= 0 && waiting <= items.length && (waiting > 0 || items.length === 0);
+const isPanelAnswer = (answer) => isRecord(answer) && answer.format === 1 && answer.refused === undefined
+  && typeof answer.unsure === 'boolean' && isTexts(answer.problems) && Array.isArray(answer.items) && isCountOf(answer.waiting, answer.items)
   && answer.items.every((item) => isRecord(item) && isTexts(item.shots) && (item.ask === null || isAsk(item.ask)));
 
 // Runs one `tailscale` command and gives the text it prints.
@@ -449,6 +451,7 @@ export function askPanel(folder, { wait }) {
 
   // The answer whose pieces 1 to `parts` the panel wrote before it gave that count, so a missing one is never waited for.
   const joinPieces = async (value, parts) => {
+    if (!Number.isInteger(parts) || parts < 2) throw new Refusal(CAUSES.panelUnreadable);
     let text = '';
     for (let n = 1; n <= parts; n += 1) {
       const piece = parsed(await look(join(folder, `answer-${value}-${n}.json`)));
@@ -546,6 +549,8 @@ const HTML = 'text/html; charset=utf-8';
 const PAIR_BYTES = 1024;
 
 const escaped = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+// The escaped text with a break point after every 20 characters of an unbroken run, so a long address never widens a phone's page.
+const breakable = (text) => escaped(text).replace(/(?:&#\d+;|[^\s&]){20}(?=\S)/gu, '$&<wbr>');
 const page = (title, body) => `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title></head>
@@ -571,10 +576,10 @@ function linksPage({ waiting, unsure, problems, items }) {
   const limit = unsure ? ', but not everything was read' : problems.length > 0 ? ', but the problems below may hide more' : '';
   return page('Queue Inbox', [
     `<p>${waiting} waiting${limit}. <a href="/api/inbox">All details</a></p>`,
-    ...problems.map((problem) => `<p>${escaped(problem)}</p>`),
+    ...problems.map((problem) => `<p>${breakable(problem)}</p>`),
     ...(items.length === 0 ? [] : [
       '<ul>',
-      ...items.map((item) => `<li>${escaped(wordsOf(item))}${item.shotsUnread ? ` ${escaped(item.shotsUnread)}` : ''}${shotLinks(item.shots)}</li>`),
+      ...items.map((item) => `<li>${breakable(wordsOf(item))}${item.shotsUnread ? ` ${escaped(item.shotsUnread)}` : ''}${shotLinks(item.shots)}</li>`),
       '</ul>',
     ]),
   ].join('\n'));
