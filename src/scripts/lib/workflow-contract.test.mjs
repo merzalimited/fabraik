@@ -4180,6 +4180,16 @@ const copyTrackedTreeWithMarker = (t, source) => {
 test('a checkout holding the home marker passes the home-sensitive shared tests', (t) => {
   const copy = copyTrackedTreeWithMarker(t, ROOT);
 
+  // An adopter may also track a top-level `bin` folder, so no shared file may name one. An entry already there is kept,
+  // because it may be a symbolic link, and is staged by force, because an ignore rule may hide it.
+  const folder = 'bin';
+  if (!lstatSync(join(copy, folder), { throwIfNoEntry: false })) {
+    mkdirSync(join(copy, folder));
+    writeFileSync(join(copy, folder, 'tool'), '');
+  }
+  const added = spawnSync('git', ['add', '--force', '--', folder], { cwd: copy, env: gitEnvironment(), encoding: 'utf8' });
+  assert.equal(added.status, 0, added.stderr);
+
   // A host that picks its own reporter would turn off the TAP reporter below; Windows reads any spelling of
   // NODE_OPTIONS, so every spelling goes, with the parent run's test context.
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'NODE_TEST_CONTEXT' && key.toUpperCase() !== 'NODE_OPTIONS'));

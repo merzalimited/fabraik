@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "af598d37de47648eacc43de7e9b19fa7bde0ee79f4454f4b20f4cb088f576637"
+      "sha256": "9a3d60d281b1c71ddd745863fe18e83f9db4b87525e53654b1fc005766da6e9d"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -2053,7 +2053,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "d78b8263e8c83128305af585e7a5716fffea4a1bddedab9c32b69591503a66b8"
+      "sha256": "c9c184367933c91e48cfa1100bf185b525a11b4d192cdb494b26019e72632bf7"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
