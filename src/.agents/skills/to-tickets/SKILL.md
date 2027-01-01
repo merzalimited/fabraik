@@ -103,13 +103,14 @@ the combined outcome or invariant statement count beside the new proposal's coun
 issue bodies as Step 7 requires. Recount the combined criteria and flag a count above five using the same size
 signal.
 
-### 4. Quiz the owner
+### 4. Confirm outcomes with the owner
 
 Present the breakdown as a numbered list showing per slice: **Title**, **Blocked by**, **Required capabilities**, each
-owner action with its limit, plus its one-sentence outcome and its count of outcome or invariant statements, flagging
-any count above five. An instruction to file an issue approves the idea, not a proposal the owner has not seen, so a
-single captured idea is presented here too. Ask: granularity right? dependencies correct? merge or split anything?
-Iterate until the owner approves; create or update nothing until they do. Where Step 3 found a qualifying card, include
+owner action with its limit, plus its plain-language user-visible outcome, failure behaviour, what must never happen,
+and its count of outcome or invariant statements (flagging any count above five). An instruction to file an issue
+approves the idea, not a proposal the owner has not seen, so a single captured idea is presented here too. Ask the
+owner to confirm the outcomes, failure behaviour, and explicit limits (money, accounts, releases); agents own slicing
+granularity and technical dependencies. Iterate until the owner approves; create or update nothing until they do. Where Step 3 found a qualifying card, include
 one choice in this same size judgment: fold the shown addition into that card or file it separately. The approved choice
 and combined count travel with the proposal; a separate choice stands for later seats and is not reopened. The exception
 paths above retain their own publication rules and skip this gate.

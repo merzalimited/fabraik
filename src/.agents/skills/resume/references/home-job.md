@@ -201,4 +201,6 @@ home's rule wins.
      starts in the project.
    - **Cleanup.** Only the Coordinator's `sweep --project <name>` removes the job. In the clone, `closeout-cleanup.mjs`
      holds and names that sweep.
-   - **Home update.** A live enrolled job holds the Home's root update, so finish enrolled jobs before updating the Home.
+   - **Home update.** Root updates follow [herdr-home.md](herdr-home.md): settled local pinned jobs allow non-contract
+     prose updates to proceed, while worker jobs, unsettled sessions, or contract/guard changes still wait for active
+     jobs to finish.

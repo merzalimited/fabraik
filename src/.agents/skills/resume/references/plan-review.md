@@ -31,58 +31,55 @@ plan, the plan-reviewer follows them independently. This includes work on the wo
 
 ## Plan review rubric
 
-Round 0 and every replacement of the whole approach (including a fresh architect's design or the owner's smaller
-design) get independent full review. Pass 1+ means a repair check. Apply all four lenses in the `plan-reviewer`
-charter to open items, fixes and interactions they can affect across the full plan. Keep the checks on observer
-discrimination, plausible mutations and the threat model.
+Pre-build plan review is a blocking-only Design Gate. Round 0 gets an independent full review. Round 1 (the one
+allowed revision check) checks only Round 0 blockers and damage introduced by the fix; a newly noticed pre-existing
+defect counts only if it meets one of the five blocking classes below.
 
-Apply the [Finding bar](review-and-push.md#6-verify-and-review) unchanged before grading each finding.
+Apply the [Finding bar](review-and-push.md#6-verify-and-review) unchanged before grading each candidate. Classify every
+true finding into one of two buckets:
 
-| Severity | Effect |
+| Bucket | Effect |
 |---|---|
-| `blocking` | The plan cannot be implemented safely or feasibly as written. |
-| `material` | The defect has consequential but bounded effects. |
-| `minor` | A local correction suffices, such as fixing a test filename, selector or phrasing within the same test tier. |
+| `blocking` | Stops Build until fixed in the plan or settled by an `oracle` ruling. |
+| `carry` | Non-blocking carry note passed to the builder and reconciled by the coordinating session against implementation evidence and the independent Final verdict before delivery; never triggers a plan revision. |
 
-Each finding carries two JSON booleans. Set `floor` true exactly where the Finding bar's **Floor** applies. Set
-`recheck` true if any of these holds, false otherwise.
+A finding may be `blocking` only where it proves one of these five defects:
 
-- The finding is `blocking` or `floor` is true.
-- Its fix changes the architecture, a slice boundary, a seam or a state location.
-- Its fix adds missing coverage of an acceptance criterion, or replaces an unsound strategy for verifying a criterion
-  or a protected invariant. A strategy is unsound where its expected result contradicts what it verifies, or where only
-  a different observer or oracle, not a local correction, would fail when that criterion or invariant is broken.
-- Its fix removes a violation of the plan's declared `Threat boundary`, or changes a guard outcome.
+1. A missed or altered acceptance criterion.
+2. An infeasible approach, wrong architectural seam, or broken slice boundary.
+3. Hard-to-undo or safety-floor harm, citing the full **Floor** in [review-and-push.md](review-and-push.md#6-verify-and-review) (including data loss, silent corruption, wrong numbers shown as real, unapproved money or cost, unsafe migrations, missing security evidence, unauthorized threat-model changes, or release defects).
+4. A weakened guard, secret-custody defect, or violation of the plan's declared `Threat boundary`, calibrated to the project's `securityProfile` read from the original fetched base `.agents/factory-settings.json` (defaulting to `customer-product` when absent, and leaving affected guarantees open when unreadable or malformed).
+5. A protected promise with no observable expected result that could show it failing.
 
-A correction to test setup or assertion detail that meets none of these is `recheck: false`. Examples are a test
-filename, mock wiring, a cost tier, wording, or a sharper local observer where the acceptance criterion and the strategy
-that verifies it or the protected invariant stay sound.
-
-On Pass 1+ include `origin` on every finding. Classify by cause wherever the defect appears. An unresolved prior
-finding is `open`. Otherwise damage the revision introduced is `repair`, even in another slice. Any other newly
-noticed defect that already existed is `late`, even beside an edit. Omit `origin` on full reviews.
+Unrequested work added beyond the card is deleted by the job without striking the scope or asking the owner. Every other
+true observation (phrasing, fixture wiring, test filenames, cost-tier tweaks, non-floor hardening) is a `carry` note.
 
 ## Settling the plan
 
-For Plan alone this rubric replaces the seat-check test in **Repair**. The session verifies each finding against
-the evidence and applies the triggers above to the actual fix. Raise `recheck` to true whenever a trigger holds or is
-in doubt. Lower it only where the reviewer graded the finding neither `blocking` nor `floor` and the verified fix meets
-no trigger, and record why in the pass ledger. Never change the reviewer's `severity` or `floor` to lower it. Use that
-effective value for settlement and the [Repair stop](repair-stop.md). On a card requiring plan review, an
-owner-requested revision itself always needs review, even without a finding.
+Plan review terminates in at most three technical judgment calls, with no extra passes and no owner stops for technical
+disputes:
 
-Fix every true finding in the plan before Build. For `recheck: false`, check the fix directly against the cited
-source and settle it without spending a pass. For `recheck: true`, keep it open until the reviewer confirms the
-repair. Record each settlement with its evidence in the pass ledger and settled list. Once all true findings are
-fixed and no required check remains open, Plan review clears even after Round 0. Proceed to Build subject to
-the owner asks and approval in "4. Plan", including re-presentation after an owner-requested change.
+1. **Round 0 (full Design Gate review):** If zero `blocking` findings remain after verifying each candidate against the
+   cited source, proceed to Build with any `carry` notes recorded in the pass ledger.
+2. **Round 1 (one revision check):** Revise the plan for the Round 0 `blocking` findings and send only the blockers and
+   revision diff back to `plan-reviewer`. If zero `blocking` findings remain, proceed to Build.
+3. **Ruling (`oracle`):** If a `blocking` dispute, `Opposed findings` clash, or `Unsettled design` remains after Round 1,
+   dispatch `oracle` once under Trigger 4 to pick the smallest compliant design or park the card to `Backlog` (never
+   `Ready`) with one plain-language reason. An `oracle` ruling never waives a proven security, data-loss, or
+   missing-acceptance-criterion blocker, and never takes an inline coordinator substitute if `oracle` caps out. A Plan
+   ruling needs no further pre-build plan review because TDD and independent cross-family Final review verify the built
+   code; Final review receives the ruling and disputed findings as context.
+
+The three-step limit governs technical disputes; an owner-requested revision under [Plan approval](plan-approval.md)
+still receives a plan review before Build. Reconcile every recorded `carry` note against real implementation evidence
+and the independent Final verdict before delivery. Proceed to Build subject to the owner asks and approval in "4. Plan".
 
 ## Provable boundaries
 
-A rule that its input cannot decide sends every review back with another true counterexample. So every plan, the
-session's own short plan included, lists under the heading `Provable boundaries` each claim that makes a hard
-guarantee, such as "always" or "never", or that relies on an uncertain distinction. A plan with none says so in one
-line. For each claim it names:
+Slices that add or change a control for a standing security guarantee, a guard, or a surface in the `security review`
+row of the Surfaces table list under `Provable boundaries` each security guarantee the slice introduces or modifies.
+Plans with no such slice omit the table and state `Provable boundaries: none (no guard or security-surface control
+changed).` For each listed guarantee, name:
 
 - **Input**: the trustworthy source that decides it. What is judged may be untrusted; the actor guarded against must
   not be able to change the decision by rewording it.
@@ -90,15 +87,14 @@ line. For each claim it names:
 - **Fallback**: what happens where the input is missing or leaves the case ambiguous.
 - **Disproof**: a test that fails when the claim is false, or the observation where only a reader can judge it.
 
-A claim missing any of these is narrowed to what its input can decide, or its design changes, before Build.
+A listed guarantee missing any of these is narrowed to what its input can decide, or its design changes, before Build.
 
 A heuristic that judges free text by its wording, a pattern or a model alike, is never the sole control for a mandatory
 security guarantee, because one phrasing it misses breaks the guarantee. For such a guarantee it may only back up an
-independent primary control that holds on every miss, and Build starts only once the card states the heuristic's limits
-and which way it fails and the owner has approved both once, as the card states them. The owner's own pick of a card
-that already states both is that approval. The card's place in `Ready`, or a start by a coordinator or a run, is not.
-Where that approval is missing, or either detail has changed since, the session asks through the **Owner ask** of
-"4. Plan" and records the answer on the card.
+independent primary control that holds on every miss, with its limits documented in the plan and independent proof that
+the primary control survives every miss. Where an independent primary control holds on every miss, no separate pre-build
+owner approval prompt is required for the backup heuristic; any actual guard weakening or user-visible risk still goes to
+the owner under `AGENTS.md`'s Owner gates.
 
 A hook that only catches the plainly written forms of a harm says so and claims no more. Wording a promise down never
 narrows a mandatory guarantee: a control that must hold however a command is worded still must. Nothing here loosens

@@ -82,8 +82,12 @@ any inline judgment.
   finish the plan inline. If the fresh dispatch caps too, finish the plan inline. A split proposal goes where "4.
   Plan" says. A cap alone is no reason to dispatch `oracle`.
 - **Capped oracle or security reviewer.** Either dispatch one fresh seat of the same name narrowed to the
-  open points, with any partial result supplied, or finish the result inline. If the fresh dispatch caps
-  too, finish the result inline. Declare an inline security review in the pull request body's Review section.
+  open points, with any partial result supplied, or finish the result inline, **except** for a binding `oracle` Plan or
+  Build/Final arbitration ruling under [plan settlement](plan-review.md#settling-the-plan) or
+  [Repair stop](repair-stop.md): never substitute inline coordinator judgment for a capped arbitration ruling; dispatch
+  at most one fresh `oracle` narrowed to the open points, and if it caps again, park the card to `Backlog` with one
+  plain reason. For an ordinary brief or security review, if the fresh dispatch caps too, finish the result inline and
+  declare an inline security review in the pull request body's Review section.
 
 ## Parking
 

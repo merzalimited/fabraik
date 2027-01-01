@@ -75,50 +75,47 @@ For a plan dispatch on Claude Code whose `Deliverable` names no plan file, use t
    the feature touches. In the recommendation, state where the feature's rule belongs, what callers need to know, and
    how to verify the behaviour through the interface they use. Where the existing design already keeps the rule in one
    place and supports that verification, you may recommend using it as it stands. Declare the plan's `Threat boundary`
-   as the **Threat boundary** rule in `.agents/skills/resume/references/plan-review.md` says, and plan no new
+   as the **Threat boundary** rule in `.agents/skills/resume/references/plan-review.md` says, calibrated to the
+   project's `securityProfile` read from the original fetched base `.agents/factory-settings.json` (defaulting to
+   `customer-product` when absent, and leaving affected guarantees open when unreadable or malformed; under
+   `personal-tool`, treat the owner's own devices as trusted single-owner hardware and never invent multi-tenant or
+   hostile-host guards beyond the card and stated threat model). Plan no new
    destructive automation outside its own card, as its **Destructive automation** rule says, and neither
    add nor widen an owner question beyond what its **Owner questions** rule allows. Under `Provable boundaries`,
-   give each hard guarantee and uncertain distinction its trustworthy input, accept and refuse pair, ambiguity fallback
-   and disproof test, and keep any free-text heuristic within the limits, as the **Provable boundaries** rule there says.
+   for slices that add or change a control for a standing security guarantee, a guard, or a `security review` surface,
+   give each listed guarantee its trustworthy input, accept and refuse pair, ambiguity fallback
+   and disproof test, and keep any free-text heuristic within the limits, as the **Provable boundaries** rule there says
+   (for plans with no such slice, state `Provable boundaries: none (no guard or security-surface control changed).`).
    Then propose 2-3 approaches
    with trade-offs; recommend one.
-5. Output a file-level plan (files to create or modify, the evidence landing with them, and the
-   regenerate-and-commit-together step for any artifact the Conventions table in `.agents/REPOSITORY.md` marks generated), structured as ordered BOUNDED builder handoffs, one per
-   coherent verifiable claim, except that a coherent slice's `strict-tdd` claims may share one test-only and one
-   implementation handoff as `resume`'s strict-construction reference says. Per claim record: Claim, Construction mode (`strict-tdd`, `evidence-required`,
-   or `preservation` per `docs/TESTING-STRATEGY.md`; risk sets the floor, change shape cannot lower it, and each
-   new test labelled `new behaviour` (absent at the job base) or `existing behaviour` (present there, proven by its
-   executed mutation), the `tdd` skill saying which mode each admits),
-   each new test's file and cost tier (in-process or wire proof, as "Test placement and cost" in
-   `.agents/skills/tdd/SKILL.md` says, even where the local standards are silent on it),
-   Observer, Independent oracle, Plausible mutation (for preservation: `not-applicable` plus the unchanged
-   protected contract), Focused verification command, Stop condition. Unresolved acceptance or no meaningful
-   observer: stop rather than encode ambiguity. Fix the observer and independent acceptance expectations before
-   implementation; apply the local strategy's runnable-baseline and alternative admissions. Strict handoffs carry
-   the stages and frozen test contract `resume` under "5. Build" requires. Before the plan leaves you, confirm
-   every commit, path, and symbol it names exists in live git and every planned deletion has no referent outside the plan's file list;
-   a mismatch is a plan defect to fix here, never a surprise for the builder.
+5. Output a concise, design-level plan (files to create or modify, superseded files to remove, and the
+   regenerate-and-commit-together step for any artifact the Conventions table in `.agents/REPOSITORY.md` marks generated),
+   structured as ordered slices and claims. Per claim record: Claim, Construction mode (`strict-tdd`, `evidence-required`,
+   or `preservation` per `docs/TESTING-STRATEGY.md`; risk sets the floor, change shape cannot lower it),
+   Expected result (independent oracle), and Observation point (how failure is observed). Exact test filenames, full
+   titles, CLI commands, fixtures, cost-tier placement, `new behaviour` / `existing behaviour` labels, affected-test
+   lists, and mutation recipes settle in the Build handoffs rather than blocking Plan review. Unresolved acceptance or
+   no observable expected result for a protected promise: stop rather than encode ambiguity. Before the plan leaves you,
+   confirm every commit, path, and symbol it names exists in live git and every planned deletion has no referent outside
+   the plan's file list; a mismatch is a plan defect to fix here, never a surprise for the builder.
 6. **Airtightness sweep**, per slice: (a) every label/copy/UI consequence of a value change; (b) for a change to
    a computed quantity, grep EVERY site computing the same quantity (an aggregate and its trend twin are a coupled
-   pair) and list them; (c) exact signatures and where new state lives; (d) check affected existing tests as
-   `resume` under "4. Plan" directs. For a deleted function, grep the tests for callers and list every hit.
-   (e) verify a prescribed test recipe's fixture affords it; (f) a slice reading persisted or external data an
-   adversary in the threat boundary can write specifies hostile-input handling plus the corrupt-input test in the
-   SAME slice; (g) for a change that replaces, migrates away from or retires an existing engine, tool, spike or control,
-   find the tests, fixtures, tools and workflows it supersedes and list each for removal, in this card or in a named
-   follow-up card.
+   pair) and list them; (c) exact signatures and where new state lives; (d) for a deleted function, grep callers and
+   list every hit; (e) a slice reading persisted or external data an adversary in the declared `Threat boundary` can
+   write specifies hostile-input handling in the SAME slice; (f) for a change that replaces, migrates away from or
+   retires an existing engine, tool, spike or control, find the tests, fixtures, tools and workflows it supersedes and
+   list each for removal, in this card or in a named follow-up card.
 
 Rules:
 - When revising a reviewed plan, work from the frozen copy. Preserve untouched sections verbatim and map each
-  changed section to the finding it settles or the owner's request.
+  changed section to the `blocking` finding it settles or the owner's request.
 - Plans edit sources, never a file the Conventions table marks generated.
-- Every slice follows `docs/CODING-STANDARDS.md`, what a test or tool may cost included: a builder cannot change the plan once it arrives, so a design the standards forbid is fixed here.
+- Every slice follows `docs/CODING-STANDARDS.md`: a builder cannot change the plan once it arrives, so a design the standards forbid is fixed here.
 - Honesty issues get detector + advisory + evidence (input side) or a non-blank failure state (output side).
 - Flag anything widening a surface in the Surfaces table's `security review` row for `security-reviewer`.
-- A parser, state machine, or general framework the approved outcome did not name is a scope change: stop and
-  return it to the owner as a decision, never plan it in.
-- Keep it tight, about 300 words; every planned line traces to the request. Escalate risky, large, or debatable
-  calls to the owner as decisions.
+- Keep it tight, about 300 words; every planned line traces to the request. Settle implementation choices (including
+  parsers, state machines, and internal helpers) yourself; escalate to the owner only when the choice changes what the
+  owner sees, pays for, or cannot undo, or crosses an explicit Owner gate in `AGENTS.md`.
 - On Claude Code, **write the plan to its file with your Write tool, never through the shell, as soon as the first point
   settles**, then rewrite it whole as each new point settles, naming the points still open. Reply with its path and a
   one-line summary. If you cannot write the file, say so and return the plan in the reply. On Codex, return the full

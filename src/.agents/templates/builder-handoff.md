@@ -20,8 +20,8 @@ Why each line is load-bearing:
   checks and its report against every handoff item, goes to a fresh builder as a smaller slice; the session
   never finishes a capped slice or declares it done.
 - A builder that hits consequential judgment mid-build STOPS AND ASKS instead of guessing.
-- The stop condition never carries a line count: a builder stops for a file or step the plan did not name, never
-  for size.
+- The stop condition never carries a line count: a builder stops for a file or step outside the approved plan and this
+  handoff's bound file list (including its frozen test/evidence files), never for size.
 - The builder checks that every labelled line below is present and filled before it edits, because a hook that is not
   trusted or cannot start does not run.
 
@@ -29,8 +29,9 @@ Each labelled value sits on its label's line. `Construction mode:` holds exactly
 `evidence-required` or `preservation` and nothing else: the reasoning belongs in the plan, and a slice that needs
 two modes is two handoffs.
 
-Use the evidence block for each affected existing test's file, full title and protected behaviour. Include their
-exact selections in the implementation handoff's `Focused verification command:` line. Combine selections in one command where possible: repeated `--exact-test` titles for `node --test`, or the runner's
+Use the evidence block to freeze each new or affected test's file, full title, cost tier, fixture, and protected
+behaviour before dispatch (`test-only` handoff for `strict-tdd` claims; normal builder handoff for `evidence-required`
+and `preservation` claims). Include their exact selections in the implementation handoff's `Focused verification command:` line. Combine selections in one command where possible: repeated `--exact-test` titles for `node --test`, or the runner's
 native selector otherwise. Use a fail-loud sequence of focused commands otherwise. Include
 each test once among them. Outside a test-only stage and the last slice, the command then runs, once each, the whole
 test files of the slice's green checks the `tdd` skill defines before its commit; a selected test may run again there, and its exact
