@@ -1,4 +1,4 @@
-// herdr-queue-companion.test.mjs: the Inbox's answer to the Queue companion, the file it writes for each request, and the companion's own pairing store, desk commands and server at the desk. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
+// herdr-queue-companion.test.mjs: the Inbox's answer to the Queue companion, the file it writes for each request, and the companion's own pairing store, desk commands, server at the desk and Tailscale checks. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -834,7 +834,26 @@ function storeShot(home, bytes, extension = 'png') {
   return { hash, path, file: join(home, path) };
 }
 
-// Starts `serve` and waits until it listens or ends; the test's end stops it, a failed assertion included.
+const TAILNET_NAME = 'computer.example.ts.net';
+const OWNER = 'owner@example.com';
+// Tailscale's commands as the companion runs them, by default on a safe computer with nothing exposed. `self` changes fields of
+// this computer's record, and `serve` is the Serve setting, or a function that gives the command's text or throws its failure.
+function tailscaleStandIn({ self = {}, serve = {} } = /** @type {{ self?: object, serve?: unknown }} */ ({})) {
+  const standIn = { self, serve, asked: /** @type {string[]} */ ([]), run: async (args) => {
+    const command = args.join(' ');
+    standIn.asked.push(command);
+    if (command === 'status --json --peers=false') {
+      return JSON.stringify({ Self: { DNSName: `${TAILNET_NAME}.`, UserID: 11, CapMap: { https: null }, ...standIn.self },
+        User: { 11: { ID: 11, LoginName: OWNER, DisplayName: 'Owner' } } });
+    }
+    assert.equal(command, 'serve status --json', 'no other Tailscale command runs');
+    return typeof standIn.serve === 'function' ? standIn.serve() : JSON.stringify(standIn.serve);
+  } };
+  return standIn;
+}
+
+// Starts `serve` and waits until it listens or ends; the test's end stops it, a failed assertion included. Unless `seams` says
+// otherwise, Tailscale is the safe stand-in and the repeating timer never fires.
 async function startServe(t, { main }, desk, seams = {}) {
   const stop = new AbortController();
   const inbox = inboxStandIn(desk.folder);
@@ -846,7 +865,8 @@ async function startServe(t, { main }, desk, seams = {}) {
     if (port) resolve(Number(port));
   };
   const ended = main(['serve', '--home', desk.home], { env: {}, output, now: () => desk.clock.now, port: 0, wait: inbox.wait,
-    log: (line) => { server.log.push(line); }, signal: stop.signal, ...seams });
+    log: (line) => { server.log.push(line); }, signal: stop.signal,
+    tailscale: tailscaleStandIn().run, every: () => () => {}, ...seams });
   t.after(server.stop);
   await Promise.race([listening.then((port) => { server.port = port; }), ended.then((status) => { server.status = status; })]);
   return server;
@@ -1325,4 +1345,224 @@ test('ANTI-REGRESSION: revoking every device also cancels a pairing code not use
   const waiting = await desk.pair('laptop');
   assert.equal((await desk.run(['revoke', 'all'])).status, 0);
   assert.equal(store.exchange(waiting, 'desk'), null, 'the code that waited is refused');
+});
+
+// --- Tailscale (card #641) ---
+//
+// No test runs `tailscale`: its answers are made up, in the shapes the approved plan's "Tailscale" takes from the source of 1.104.7,
+// and the cookie is the text of its "Pairing and sessions". All run in process but T4.3, which drives a server on a free port of
+// 127.0.0.1 with Serve's own headers set by hand. No case waits by the clock. Recurring cost: under a second.
+//
+// What `companion.mjs` adds here:
+// - `decide`'s `known` gains `tailnet`, `{ name, login }`: this computer's name as Tailscale gives it, with its final dot, and the
+//   owner's login. Without it every forwarded request is refused. An accepted one has the channel 'tailnet', on which `use` is asked.
+// - `checkTailscale(run)`: `run(args)` resolves to the text a `tailscale` command prints, or rejects. It resolves, and never rejects,
+//   to `{ verdict, name, login }`, where `verdict` is 'empty' or "the companion's mapping" and the other two are as in `tailnet`,
+//   or to `{ verdict: 'unsafe', cause }`. The mapping's target is always port 27641, whatever port `serve` was given.
+// - `runTailscale(args, launch)`: such a `run`. `launch(program, args, options, done)` has the shape of `execFile`, and
+//   `done(error, stdout, stderr)` ends it.
+// - `main` gains two seams: `tailscale`, the `run` above, and `every(ms, work)`, the repeating timer, which returns a function that
+//   ends it. `serve` checks before it listens, then registers one check, and ends that timer when it ends. `work()` resolves once its
+//   check has ended and, where that was unsafe, the port and every connection are closed. It does not wait for a running exchange
+//   with the panel, though `serve` does before it resolves to 1.
+// - `main(['status'])` prints one line, `empty`, `the companion's mapping` or `unsafe: <cause>`, and exits 1 for the last, else 0.
+
+const MAPPING_VERDICT = "the companion's mapping";
+const MAPPING = { TCP: { 443: { HTTPS: true } }, Web: { [`${TAILNET_NAME}:443`]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:27641' } } } } };
+const FUNNELLED = { ...MAPPING, AllowFunnel: { [`${TAILNET_NAME}:443`]: true } };
+const FUNNEL_ALLOWED = { CapMap: { https: null, funnel: null } };
+const MAY_FUNNEL = 'Tailscale allows this computer to use Funnel. Remove the funnel permission for it in your Tailscale access rules, then start the companion again.';
+const OTHER_SETTING = "Tailscale Serve or Funnel has a setting on this computer other than the companion's own. The companion cannot run beside it.";
+const TAILSCALE_SILENT = 'Tailscale did not answer. Check that it is running on this computer.';
+const TAILSCALE_UNREADABLE = 'Tailscale gave an answer that could not be read.';
+const NO_OWNER = 'Tailscale gives no owner login or no name for this computer. A tagged computer cannot run the companion.';
+
+// What reaches the companion when the owner's browser sends a request of its own page through Serve.
+const SERVED = { host: TAILNET_NAME, 'x-forwarded-host': TAILNET_NAME, 'x-forwarded-for': '100.64.0.7', 'x-forwarded-proto': 'https',
+  'tailscale-user-login': OWNER, 'tailscale-user-name': 'Owner', 'sec-fetch-site': 'same-origin' };
+const TAILNET_ORIGIN = `https://${TAILNET_NAME}`;
+
+// new behaviour (card #641, claim T4.1), in process. Each refusal changes one thing of a request accepted just before.
+test("ANTI-REGRESSION: a tailnet request through Serve needs HTTPS and the owner's login", ON_LINUX, async () => {
+  const companion = await loadCompanion();
+  const TOKEN = 'a'.repeat(64);
+  const DESK_COOKIE = `fabraik-companion=${TOKEN}`;
+  const uses = /** @type {string[][]} */ ([]);
+  const known = { port: 27641, tailnet: { name: `${TAILNET_NAME}.`, login: OWNER }, use: (token, channel) => {
+    uses.push([token, channel]);
+    return true;
+  } };
+  const readInbox = (headers) => companion.decide({ method: 'GET', url: '/api/inbox', headers: { cookie: `__Host-${DESK_COOKIE}`, ...headers } }, known);
+  const pair = (headers) => companion.decide({ method: 'POST', url: '/pair', headers: { origin: TAILNET_ORIGIN, ...headers } }, known);
+
+  assert.deepEqual(readInbox(SERVED), { route: 'inbox', channel: 'tailnet', token: TOKEN });
+  assert.deepEqual(uses.splice(0), [[TOKEN, 'tailnet']], 'its session is asked for on the tailnet channel');
+  assert.deepEqual(readInbox({ ...SERVED, origin: TAILNET_ORIGIN }), { route: 'inbox', channel: 'tailnet', token: TOKEN }, 'its own Origin');
+  uses.length = 0;
+  assert.deepEqual(pair(SERVED), { route: 'pair', channel: 'tailnet' });
+
+  const { 'tailscale-user-login': _login, ...noLogin } = SERVED;
+  const { 'x-forwarded-proto': _mark, ...noMark } = SERVED;
+  const wrongs = {
+    'no login': noLogin,
+    'another login': { ...SERVED, 'tailscale-user-login': 'other@example.com' },
+    'no HTTPS mark': noMark,
+    'an http mark': { ...SERVED, 'x-forwarded-proto': 'http' },
+    'the Funnel mark': { ...SERVED, 'tailscale-funnel-request': '?1' },
+    'the Host of the desk': { ...SERVED, host: '127.0.0.1:27641' },
+    'the Origin of the desk': { ...SERVED, origin: 'http://127.0.0.1:27641' },
+    "another computer's Origin": { ...SERVED, origin: 'https://other.example.ts.net' },
+    'a null Origin': { ...SERVED, origin: 'null' },
+  };
+  for (const [why, headers] of Object.entries(wrongs)) {
+    for (const decision of [readInbox(headers), pair(headers)]) assert.deepEqual([decision.status, decision.route], [403, undefined], why);
+  }
+  assert.equal(companion.decide({ method: 'POST', url: '/pair', headers: SERVED }, known).status, 403, 'a pairing with no Origin');
+  assert.equal(readInbox({ ...SERVED, cookie: DESK_COOKIE }).status, 401, 'the cookie of the desk');
+  assert.deepEqual(uses, [], 'each is refused before a session is used');
+
+  assert.deepEqual(readInbox({ host: '127.0.0.1:27641', 'sec-fetch-site': 'same-origin', cookie: DESK_COOKIE }), { route: 'inbox', channel: 'desk', token: TOKEN });
+  assert.deepEqual(uses, [[TOKEN, 'desk']], 'a request at the desk stays on its own channel');
+});
+
+// new behaviour (card #641, claim T4.2), in process. Each unsafe case changes one thing of a safe one.
+test('ANTI-REGRESSION: a computer that may use Funnel, or any Serve setting but none or the one mapping, is unsafe', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const desk = computer(t, companion);
+  const { TCP, Web } = MAPPING;
+  const handling = (handlers) => ({ [`${TAILNET_NAME}:443`]: { Handlers: handlers } });
+  const ownHandler = Web[`${TAILNET_NAME}:443`].Handlers;
+  const cases = [
+    { why: 'nothing exposed', serve: {}, verdict: 'empty' },
+    { why: 'nothing exposed, as null', serve: null, verdict: 'empty' },
+    { why: 'the exact mapping', verdict: MAPPING_VERDICT },
+    { why: 'the Funnel permission', self: FUNNEL_ALLOWED, cause: MAY_FUNNEL },
+    { why: 'no list of permissions', self: { CapMap: undefined }, cause: TAILSCALE_UNREADABLE },
+    { why: 'an empty list of permissions', self: { CapMap: {} }, cause: TAILSCALE_UNREADABLE },
+    { why: 'permissions of another shape', self: { CapMap: ['https'] }, cause: TAILSCALE_UNREADABLE },
+    { why: 'no name', self: { DNSName: undefined }, cause: NO_OWNER },
+    { why: 'a user Tailscale does not describe', self: { UserID: 12 }, cause: NO_OWNER },
+    { why: 'a tagged computer', self: { Tags: ['tag:server'] }, cause: NO_OWNER },
+    { why: 'Funnel', serve: FUNNELLED, cause: OTHER_SETTING },
+    { why: 'a raw forward', serve: { ...MAPPING, TCP: { ...TCP, 8443: { TCPForward: '127.0.0.1:27641' } } }, cause: OTHER_SETTING },
+    { why: 'plain HTTP', serve: { ...MAPPING, TCP: { 443: { HTTP: true } } }, cause: OTHER_SETTING },
+    { why: 'a second port', serve: { TCP: { ...TCP, 8443: { HTTPS: true } }, Web: { ...Web, [`${TAILNET_NAME}:8443`]: { Handlers: ownHandler } } }, cause: OTHER_SETTING },
+    { why: 'a file handler', serve: { ...MAPPING, Web: handling({ ...ownHandler, '/files': { Path: '/srv/files' } }) }, cause: OTHER_SETTING },
+    { why: 'another target', serve: { ...MAPPING, Web: handling({ '/': { Proxy: 'http://127.0.0.1:3000' } }) }, cause: OTHER_SETTING },
+    { why: "another computer's name", serve: { ...MAPPING, Web: { 'other.example.ts.net:443': { Handlers: ownHandler } } }, cause: OTHER_SETTING },
+    { why: 'a foreground entry', serve: { ...MAPPING, Foreground: { session: MAPPING } }, cause: OTHER_SETTING },
+    { why: 'a list', serve: [], cause: OTHER_SETTING },
+    { why: 'a failed command', serve: () => { throw new Error('sentinel'); }, cause: TAILSCALE_SILENT },
+    { why: 'bad JSON', serve: () => '{"sentinel"', cause: TAILSCALE_UNREADABLE },
+  ];
+  for (const { why, self, serve = MAPPING, verdict = 'unsafe', cause } of cases) {
+    const expected = cause ? { verdict, cause } : { verdict, name: `${TAILNET_NAME}.`, login: OWNER };
+    assert.deepEqual(await companion.checkTailscale(tailscaleStandIn({ self, serve }).run), expected, why);
+    const tailscale = tailscaleStandIn({ self, serve });
+    assert.deepEqual(await desk.run(['status'], { tailscale: tailscale.run }),
+      cause ? { status: 1, output: `unsafe: ${cause}\n` } : { status: 0, output: `${verdict}\n` }, `status with ${why}`);
+    assert.deepEqual(tailscale.asked.sort(), ['serve status --json', 'status --json --peers=false'], `status with ${why} asks these two alone`);
+  }
+});
+
+// new behaviour (card #641, claim T4.3).
+test('ANTI-REGRESSION: the companion keeps a tailnet session, refuses to start unsafe, and ends every connection when a later check turns unsafe', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  // A companion that started safe behind the mapping, and the one timer it registered, which runs only where the test fires it.
+  const startSafe = async (seams = {}) => {
+    const desk = computer(t, companion);
+    const tailscale = tailscaleStandIn({ serve: MAPPING });
+    const timers = /** @type {{ ms: number, work: () => Promise<unknown>, ended: boolean }[]} */ ([]);
+    const every = (ms, work) => {
+      const timer = { ms, work, ended: false };
+      timers.push(timer);
+      return () => { timer.ended = true; };
+    };
+    const server = await startServe(t, companion, desk, { tailscale: tailscale.run, every, ...seams });
+    assert.deepEqual(timers.map(({ ms }) => ms), [30_000], 'a running serve checks again every 30 seconds');
+    return { desk, server, tailscale, timer: timers[0] };
+  };
+  const assertPortCloses = async ({ server, timer }) => {
+    await timer.work();
+    await nextTurn();
+    await assert.rejects(send(server.port, 'GET', '/'), { code: 'ECONNREFUSED' }, 'the port is closed');
+  };
+  // `stop` gives 0 for a server that had not ended by itself.
+  const assertEndedFor = async ({ server, timer }, cause) => {
+    assert.equal(await server.stop(), 1);
+    assert.equal(server.output, `Listening on http://127.0.0.1:${server.port}\ncompanion: ${cause}\n`);
+    assert.ok(timer.ended, 'the timer ends with the server');
+  };
+
+  // Once `holds`, the companion's first look for the panel's answer resolves `looked` and lasts until `gate` opens. The test's end
+  // opens it before it stops the server, which waits for that exchange.
+  const looked = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  const gate = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers());
+  t.after(() => gate.resolve());
+  let holds = false;
+  const wait = async (ms) => {
+    if (holds) {
+      looked.resolve();
+      await gate.promise;
+    }
+    await first.server.inbox.wait(ms);
+  };
+  const first = await startSafe({ wait });
+  const { port, inbox } = first.server;
+  inbox.answers(panelAnswer());
+
+  const paired = await send(port, 'POST', '/pair', { ...SERVED, origin: TAILNET_ORIGIN, 'content-type': 'application/x-www-form-urlencoded' },
+    { body: `code=${await first.desk.pair()}` });
+  assert.deepEqual([paired.status, paired.headers.location], [303, '/']);
+  const [, token] = /^__Host-fabraik-companion=([0-9a-f]{64});/.exec(paired.headers['set-cookie']?.[0] ?? '') ?? [];
+  const cookies = [`__Host-fabraik-companion=${token}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`];
+  assert.deepEqual(paired.headers['set-cookie'], cookies);
+  const session = { ...SERVED, cookie: `__Host-fabraik-companion=${token}` };
+  const read = await send(port, 'GET', '/api/inbox', session);
+  assert.deepEqual([read.status, read.headers['set-cookie']], [200, cookies], 'the read starts the 30 days again in the browser too');
+
+  holds = true;
+  const waiting = send(port, 'GET', '/api/inbox', session).then(({ status }) => status, ({ code }) => code);
+  await Promise.race([looked.promise, waiting]);
+  first.tailscale.serve = FUNNELLED;
+  await assertPortCloses(first);
+  gate.resolve();
+  assert.equal(await waiting, 'ECONNRESET', 'the read that waited for the panel ends with no reply');
+  await assertEndedFor(first, OTHER_SETTING);
+  assert.equal(inbox.values.length, 2, 'though the Inbox did answer it');
+
+  const second = await startSafe();
+  second.tailscale.self = FUNNEL_ALLOWED;
+  await assertPortCloses(second);
+  await assertEndedFor(second, MAY_FUNNEL);
+
+  // The port is taken, so a companion that listened before it asked Tailscale would give that cause instead.
+  const taken = createServer();
+  t.after(() => taken.close());
+  await new Promise((resolve) => { taken.listen(0, '127.0.0.1', () => resolve(undefined)); });
+  const refused = await startServe(t, companion, computer(t, companion), { tailscale: tailscaleStandIn({ serve: FUNNELLED }).run,
+    port: /** @type {import('node:net').AddressInfo} */ (taken.address()).port });
+  assert.deepEqual([refused.status, refused.output], [1, `companion: ${OTHER_SETTING}\n`], 'unsafe at the start');
+});
+
+// new behaviour (card #641, claim T4.4), in process.
+test('ANTI-REGRESSION: every Tailscale command is launched with a five-second limit', ON_LINUX, async () => {
+  const companion = await loadCompanion();
+  const launched = /** @type {unknown[][]} */ ([]);
+  const tailscale = tailscaleStandIn();
+  const launch = (program, args, options, done) => {
+    launched.push([program, args, options.timeout]);
+    tailscale.run(args).then((text) => done(null, text, ''), done);
+  };
+  const STATUS = ['status', '--json', '--peers=false'];
+  const SERVE_STATUS = ['serve', 'status', '--json'];
+  assert.equal(JSON.parse(await companion.runTailscale(STATUS, launch)).Self.DNSName, `${TAILNET_NAME}.`, "it gives the command's own text");
+  assert.equal(await companion.runTailscale(SERVE_STATUS, launch), '{}');
+  assert.deepEqual(launched, [['tailscale', STATUS, 5000], ['tailscale', SERVE_STATUS, 5000]]);
+
+  const check = (launchWith) => companion.checkTailscale((args) => companion.runTailscale(args, launchWith));
+  assert.equal((await check(launch)).verdict, 'empty');
+  // What `execFile` gives for a command it ended at its time limit.
+  const timedOut = (_program, _args, _options, done) => done(Object.assign(new Error('Command failed'), { killed: true, signal: 'SIGTERM', code: null }), '', '');
+  assert.deepEqual(await check(timedOut), { verdict: 'unsafe', cause: TAILSCALE_SILENT });
 });
