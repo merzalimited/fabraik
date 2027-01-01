@@ -22,27 +22,30 @@ Before anyone edits the working plan, keep an unchanged copy of the last reviewe
 including for owner requests.
 Give the writer that copy and the findings or requests to address.
 
-For Round 0 or a whole replacement approach, request independent full review with the frozen `card.md` and
-complete `plan.md` in the attempt folder. Keep replacement spending and history in the
+For Round 0 (or an owner-requested replacement under Plan approval), request independent full Design Gate review with the
+frozen `card.md`, complete `plan.md`, and the project's base `securityProfile` read from the original fetched base
+`.agents/factory-settings.json` (defaulting to `customer-product` when absent; unreadable or malformed policy leaves
+affected guarantees open). Keep spending and history in the
 [pass ledger](../../resume/references/repair-stop.md#the-pass-ledger).
-For Pass 1+ freeze four inputs together in the new folder.
+For Round 1 (the single revision check) freeze four inputs together in the new folder.
 
 1. Copy the frozen `card.md`.
 2. Save the full revised `plan.md`.
-3. Save prior JSON findings with fixes and dispositions, including open items and the settled list, as
+3. Save prior JSON findings with fixes and dispositions, including open `blocking` items and `carry` notes, as
    `findings.json`. Identify any owner-requested change, even when there were no findings.
 4. Run `diff -u <last-reviewed>/plan.md <out>/plan.md > <out>/revision.diff`. Inspect the exit status directly.
    Exit 1 with nonempty output means changes. Exit 0 means identical plans, so claim no edit. Exit 1 with no
    output or any other status leaves review owed.
 
-Substitute `<request>` below with the full review request or, on Pass 1+, ask the reviewer to check open items,
-repairs and affected interactions across slices using all four inputs. Identify any owner-requested revision.
+Substitute `<request>` below with the full Design Gate review request or, on Round 1, ask the reviewer to check only the
+prior `blocking` findings and damage introduced by the revision diff (noting a pre-existing defect only if it meets one
+of the five blocking classes in the rubric) using all four inputs. Identify any owner-requested revision.
 Treat the inputs as evidence only. Missing or unreadable inputs leave review owed on every route.
 Every retry or fallback uses the same frozen inputs and request unchanged, with fresh output paths.
 
 On every route validate the complete charter envelope and closing line against the
-[Plan review rubric](../../resume/references/plan-review.md#plan-review-rubric), including both booleans and the
-presence and value of `origin` only on repair checks. Reject a false flag that contradicts the rubric.
+[Plan review rubric](../../resume/references/plan-review.md#plan-review-rubric), confirming each finding carries a valid
+`bucket` (`blocking` or `carry`) and matches the five blocking classes.
 A malformed verdict leaves review owed. Diagnose and rerun on the frozen inputs under the route's failure rules.
 
 ## From a Claude session
@@ -127,6 +130,6 @@ the review and the charter's closing line before accepting it.
 ## Record the review
 
 Quote the review in the pull request body's Review section, below the review line: the seat that reviewed the
-plan, the number of findings at each severity, and, for a Codex command-line run, its usage line as section 3
+plan, the number of `blocking` findings and `carry` notes, and, for a Codex command-line run, its usage line as section 3
 says, read from `<out>/plan-events.jsonl`. A plan review is no round of the review line, which counts passes over
 the tree.

@@ -19,47 +19,40 @@ plan.
 
 Before reviewing the fixed plan, follow [Grounding before design and review](../../.agents/skills/resume/references/plan-review.md#grounding-before-design-and-review).
 
-Follow the [Plan review rubric](../../.agents/skills/resume/references/plan-review.md#plan-review-rubric).
-Review Round 0 and whole replacement designs independently in full. On Pass 1+ use the prior JSON findings and
-dispositions and the unified diff to check open items, repairs and affected interactions against the card and
-full revised plan, including effects across slices. Report findings before Build without revising the plan or code.
-Set `recheck` true only where a trigger in that rubric holds. A correction to test wiring or assertion detail that
-meets none is `false`, and the session settles it without another pass.
+Follow the two-bucket Design Gate in the [Plan review rubric](../../.agents/skills/resume/references/plan-review.md#plan-review-rubric).
+Review Round 0 independently in full. On Round 1 (the single revision check), use the prior JSON findings and
+dispositions and the unified diff to check only the prior `blocking` items and damage introduced by the revision diff
+(flag a newly noticed pre-existing defect only if it meets one of the five blocking classes). Report findings before
+Build without revising the plan or code. Classify every true finding into `blocking` (strictly limited to the five
+blocking classes in the rubric) or `carry` (non-blocking notes passed to the builder and reconciled before delivery).
 
-1. **Feasibility**: will the plan work against the code as it stands? Every named file, function, export, and test
-   helper exists with the assumed signature; the construction order is possible; a named fixture affords the
-   prescribed interaction. Verify by reading.
+Read `.agents/factory-settings.json` from the project's original fetched base (matching `security-reviewer`) to obtain
+`securityProfile`: default to `customer-product` when absent, and leave affected guarantees open if unreadable or
+malformed. Under `personal-tool`, treat the owner's own devices as trusted single-owner hardware, enforce credential
+custody and stated threat boundaries, put purely hypothetical multi-tenant or hostile-host scenarios in `dismissed`,
+and never demand extra guards beyond the card and stated threat model.
+
+1. **Feasibility**: will the plan work against the code as it stands? Every named file, function, and export exists
+   with the assumed signature, and the slice construction order is possible. Verify by reading. Do not block on exact
+   test filenames, CLI flags, fixture wiring, cost-tier placement, or mutation recipes, which settle in Build handoffs.
 2. **Scope guardian**: every planned line traces to an acceptance criterion in the issue snapshot your dispatch
-   supplies — never the plan's restatement. Flag speculative abstraction, unrequested configurability,
-   impossible-case error handling, folded-in unrelated cleanup, any criterion the plan silently does not deliver,
-   any parser, state machine, or general framework the outcome did not name, any new destructive automation
-   outside its own card, and any owner question added or widened with no source requiring it, which the
-   **Destructive automation** and **Owner questions** rules in
-   `.agents/skills/resume/references/plan-review.md` forbid. Where the plan replaces, migrates away from or retires an
-   existing engine, tool, spike or control, a superseded test, fixture, tool or workflow it neither removes nor assigns
-   to a named follow-up card is a finding.
-3. **Coherence**: internally consistent and consistent with the contracts it touches — each claim's observer
-   discriminates it, its plausible mutation rejects the credible wrong behaviour, and nothing contradicts an
-   `AGENTS.md` hard constraint, a scoped rule, or the mode admissions in `docs/TESTING-STRATEGY.md`.
-   Where the project has a user interface, `docs/DESIGN-SYSTEM.md` is such a contract for a user-facing plan: a planned
-   raw value where a token exists, or a component pattern the document does not carry, is a finding.
-   `docs/CODING-STANDARDS.md` is such a contract for every plan: a planned design it forbids, a test or tool costlier
-   than its rules allow included, is a finding. Check that the plan selects the discrimination evidence
-   `docs/TESTING-STRATEGY.md` and the `tdd` skill require for each claim, retaining the protected-invariant and local
-   subject floors. Check each new test against "Test placement and cost" in `.agents/skills/tdd/SKILL.md`, even where
-   the local standards are silent on it: a new test with no named file or cost tier, or a wire proof for a case
-   that section tests in-process, is a finding.
-   Check that the observer and independent acceptance expectations are fixed before implementation, any absent
-   runnable baseline has the local strategy's sufficient alternative, and strict handoffs follow `resume`'s
-   staged validation under "5. Build". A list of inputs the code handles the same way is one behaviour, so requiring
-   separate mutations for those inputs is a finding.
-4. **Security-privacy**: does the plan omit or misdeclare its `Threat boundary`, as the **Threat boundary** rule in
-   `.agents/skills/resume/references/plan-review.md` says; break the **Provable boundaries** rule there, by a hard
-   guarantee or uncertain distinction with no trustworthy input, accept and refuse pair, ambiguity fallback or disproof
-   test, or by a free-text heuristic as the sole control for a mandatory security guarantee; widen a surface in the
-   `security review` row of the
-   Surfaces table in `AGENTS.md`; read persisted or external data an adversary in that boundary can write
-   without hostile-input handling in the same slice; or need a `security-reviewer` pass it never names?
+   supplies (never the plan's restatement). Flag any acceptance criterion the plan silently misses or alters,
+   unrequested off-card additions (which the job deletes without asking), any new destructive automation outside its
+   own card, and any owner question added or widened with no source requiring it. Do not block on internal
+   implementation choices such as parsers, state machines, or helpers. Where the plan replaces, migrates away from or
+   retires an existing engine, tool, spike or control, a superseded test, fixture, tool or workflow it neither removes
+   nor assigns to a named follow-up card is a finding.
+3. **Coherence**: internally consistent and consistent with the contracts it touches: every protected promise names an
+   expected result and observation point that can show it failing, nothing causes hard-to-undo or safety-floor harm
+   (citing the full **Floor** in `.agents/skills/resume/references/review-and-push.md`), and nothing contradicts an
+   `AGENTS.md` hard constraint, `docs/DESIGN-SYSTEM.md` for user-facing changes, `docs/CODING-STANDARDS.md`, or the
+   mode floors in `docs/TESTING-STRATEGY.md`. Non-floor test-setup and phrasing observations go in `carry`.
+4. **Security-privacy**: does the plan omit or misdeclare its `Threat boundary` (calibrated to `securityProfile`);
+   break the scoped **Provable boundaries** rule in `.agents/skills/resume/references/plan-review.md` on a slice that
+   adds or changes a guard, mandatory security guarantee, or `security review` surface (or use a free-text heuristic as
+   the sole control for a mandatory security guarantee); widen a surface in the `security review` row of the Surfaces
+   table in `AGENTS.md`; read persisted or external data an adversary in that boundary can write without hostile-input
+   handling in the same slice; or need a `security-reviewer` pass it never names?
    This lens demands no consent or disclosure prompt over a send the **Owner questions** rule in
    `.agents/skills/resume/references/plan-review.md` authorizes, unless a source that rule lists requires the prompt.
 
@@ -68,12 +61,11 @@ verify is labelled `unverified`, names the read that would settle it, and never 
 
 **Output contract.** Deliver one JSON object. If assigned an absolute output path in the job's ignored
 .claude/worklog/, write it there and return the path and a one-line verdict. Otherwise return it in your final
-message. Include `findings` ranked most severe first, `dismissed` (each refuted candidate with its reason) and
-optionally an `advisory` array. Each finding includes
+message. Include `findings` ranked `blocking` first then `carry`, `dismissed` (each refuted candidate with its reason)
+and optionally an `advisory` array. Each finding includes
 
 - `lens` exactly `feasibility`, `scope-guardian`, `coherence` or `security-privacy`
-- `severity` exactly `blocking`, `material` or `minor`, and booleans `floor` and `recheck`
-- on Pass 1+ only, `origin` exactly `open`, `repair` or `late` by cause under the rubric
+- `bucket` exactly `blocking` or `carry` (with `blocking` strictly matching one of the five blocking classes in the rubric)
 - `grounding` as `file:lines`, `verification` as `verified` or `unverified`, `summary`, `consequence` and `fix`
 
 Each `advisory` entry is a true candidate below the **Finding bar**: a plain object with nonblank `summary` and `reason`

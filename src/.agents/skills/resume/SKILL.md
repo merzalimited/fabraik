@@ -273,9 +273,10 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
   first edit, read [references/repair-stop.md](references/repair-stop.md) whole and open its pass ledger.
 - Every plan follows `docs/CODING-STANDARDS.md`, the session's own short plan for a card without an architect
   included, and the [threat boundary and destructive automation rules](references/plan-review.md#threat-boundary-and-destructive-automation),
-  read whole first. It names, for each hard guarantee or uncertain distinction, the trustworthy input that decides it, an
-  accept and refuse pair, the ambiguity fallback and a disproof test, as the
-  [provable boundaries rule](references/plan-review.md#provable-boundaries) says, read whole too.
+  read whole first. Where a slice adds or changes a control for a standing security guarantee, a guard, or a surface in
+  the `security review` row of the Surfaces table, the plan names its trustworthy input, accept and refuse pair,
+  ambiguity fallback, and disproof test, as the [provable boundaries rule](references/plan-review.md#provable-boundaries)
+  says, read whole too.
   Clerical corrections follow **Strict construction and clerical corrections** under "5. Build".
 - Where the project has a user interface, a plan with a user-facing change, the session's own short plan included, reads
   `docs/DESIGN-SYSTEM.md` first: it owns the tokens and component patterns the plan builds to.
@@ -284,15 +285,17 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
 - Every plan, the architect's and the session's own short plan alike, first drops what the card's outcome does not need
   and chooses the tool for each remaining part as "Publication and machinery" in `AGENTS.md` says. It then weighs a
   mechanism's recurring run time and upkeep against the failure it prevents, states that cost for any new or extended
-  test or tooling, names each new test's file and cost tier as the `tdd` skill's "Test placement and cost" says, and
-  names the existing rules, prose and tooling the change makes unnecessary. A plan that replaces, migrates away from or
-  retires an existing engine, tool, spike or control lists every test, fixture, tool and workflow it supersedes for
-  removal, in this card or in a named follow-up card. A plan that keeps behaviour a smaller outcome would drop quotes
-  the card's words that require it, or asks the owner that trade-off with the **Owner ask** below; choosing code over
-  prose to meet the card is no such trade-off. The build-seat choice keeps its own rule: cost and latency break only
-  equal-reliability ties. Use `builder` for bounded substantive implementation, `builder-max` from the outset when
-  uncertainty or failure consequence warrants deeper reasoning, and `builder-lite` only for mechanical edits with strong
-  verification and no remaining judgment.
+  tooling, and names the existing rules, prose and tooling the change makes unnecessary. Exact test filenames, full
+  titles, CLI commands, fixtures, cost-tier placement, affected-test inventories, and mutation recipes settle in the
+  Build handoffs (`strict-construction.md`'s `test-only` handoff for `strict-tdd` claims, and
+  `.agents/templates/builder-handoff.md` for `evidence-required` and `preservation` claims) rather than blocking Plan
+  review. A plan that replaces, migrates away from or retires an existing engine, tool, spike or control lists every
+  test, fixture, tool and workflow it supersedes for removal, in this card or in a named follow-up card. A plan that
+  keeps behaviour a smaller outcome would drop quotes the card's words that require it, or asks the owner that
+  trade-off with the **Owner ask** below; choosing code over prose to meet the card is no such trade-off. The
+  build-seat choice keeps its own rule: cost and latency break only equal-reliability ties. Use `builder` for bounded
+  substantive implementation, `builder-max` from the outset when uncertainty or failure consequence warrants deeper
+  reasoning, and `builder-lite` only for mechanical edits with strong verification and no remaining judgment.
 - Give the `architect` or `oracle` completed findings with `file:line` references and gaps or a bounded
   lookup. The seat dispatches its own `explorer` for the unresolved lookup and verifies the findings before
   judging. A Claude Code lookup names a distinct findings file such as `.claude/worklog/<branch>-discovery-<name>.md`.
@@ -314,21 +317,16 @@ autonomously after it. One issue per branch. Before a person or the Coordinator 
   [header](references/chief-delegation.md#job-question-headers) routes it, as a split proposal before any build, and the
   session never narrows such a plan inline or merges slices to fit. A card that came out of a split is never split
   again on a session's own judgment; only the owner starts another split.
-- Before implementation, fix each claim's observer, independent expectations and construction mode under
-  `docs/TESTING-STRATEGY.md`. If the runnable baseline or observation is unavailable, use its alternative or stop.
-  Model choice changes no admission. Label each new test `new behaviour` or
-  `existing behaviour`; the `tdd` skill defines both and sets each label's mode.
-  **Affected existing tests.** Each plan, including short plans, traces each slice through callers, settings,
-  fixtures and structural checks. For tests whose assertions or setup depend on the change, record file, full title
-  and protected behaviour in the plan and handoff evidence block. If none apply, record the search in the plan.
-  Put exact selections in the implementation `Focused verification command:` field.
-  Where the testing strategy defines focused installed evidence, the plan schedules the local installed runs its rule
-  names for the job's route.
-  Verify recipes from test source, runner options and fixture prerequisites without running tests. Keep the
-  architect's live-path and fixture checks. Use existing handoff fields for examples, evidence, stage, verified
-  commands, source revision, fixtures, configuration and runtime. Changed tests, fixtures, configuration or
-  runtime invalidate affected facts. Mark unknowns. Check selection and results on first run per the strategy.
-  Static validity is not execution evidence. Receipt reuse alone governs passing receipts.
+- Before implementation, fix in the plan each claim's expected result, observation point, and construction mode under
+  `docs/TESTING-STRATEGY.md`, calibrated to the project's base `securityProfile`. If the runnable baseline or
+  observation is unavailable, use its alternative or stop. Model choice changes no admission. Exact test filenames,
+  titles, CLI commands, fixtures, cost-tier placement, `new behaviour` / `existing behaviour` labels, affected existing
+  test selections, and mutation recipes are fixed in the slice's Build handoff before dispatch (`test-only` handoff for
+  `strict-tdd`, normal builder handoff for `evidence-required` and `preservation`), checked on first run through
+  `node scripts/run-log.mjs`, and audited at Final review. Where the testing strategy defines focused installed
+  evidence, schedule the local installed runs its rule names for the job's route. Static validity is not execution
+  evidence. Receipt reuse alone governs passing receipts. Reconcile any plan-review `carry` notes against real
+  implementation evidence and the independent Final verdict before delivery.
 - **Workflow-health assessment.** Read [references/workflow-health.md](references/workflow-health.md) whole before a workflow-health assessment the owner asks for.
 - **Owner ask.** A detail the card does not write as a limit is illustrative. A job takes any authorised route that
   keeps the approved outcome, stated limits, safeguards and strength of proof, and lists each choice no criterion

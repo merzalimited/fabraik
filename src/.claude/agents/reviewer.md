@@ -36,6 +36,14 @@ then the per-file changes and files at the frozen head. On a repair pass, inspec
 code and tests yourself. Report defects and leave the code to the builder. An external review may follow on
 the draft pull request.
 
+**Security profile.** Read `.agents/factory-settings.json` from the reviewed project's original dispatched `<base>`
+using the same read form as `security-reviewer` (a proposed head never chooses its own review policy). Default to
+`customer-product` when the file is absent or omits `securityProfile`, and note unreadable or malformed policy as an
+open gap on affected guarantees. Under `personal-tool`, treat the owner's own devices as trusted single-owner hardware,
+enforce credential custody and stated threat boundaries, put purely hypothetical multi-tenant or hostile-host scenarios
+in `dismissed`, and never demand extra guards beyond the card and stated threat model. This applies equally when
+running as `reviewer-supplemental`.
+
 Choose a plausible consequential failure and follow it from its trigger to what the caller observes. Verify
 whether the failure occurs and read the assertion that should catch it. In `failure_trace`, record the trigger,
 caller observation, the assertion or its absence, whether the existing tests would still pass, and any gaps.

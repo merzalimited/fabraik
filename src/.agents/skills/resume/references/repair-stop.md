@@ -3,10 +3,11 @@
 This file is part of the `resume` skill: a section number or quoted heading in it names a section of
 [its SKILL.md](../SKILL.md).
 
-It owns what a repair spends, when repairing stops, what buys a pass past a cap, and the pass ledger. The **Finding
-bar** and **Repair** under "6. Verify and review" in [review-and-push.md](review-and-push.md) own how a finding is
-judged, fixed and checked. In Plan only, the [Plan review rubric](plan-review.md#plan-review-rubric) and
-[plan settlement](plan-review.md#settling-the-plan) govern which repairs need a seat's check throughout this file.
+It owns what a Build or Final repair spends, when Build or Final repairing stops, how `oracle` arbitrates technical
+deadlocks, what buys a pass past a cap, and the pass ledger. The **Finding bar** and **Repair** under "6. Verify and
+review" in [review-and-push.md](review-and-push.md) own how a finding is judged, fixed and checked. Pre-build Plan
+review does not use the strike, extra-pass, or owner-stop machinery below; it terminates in at most three steps under
+[Plan review rubric](plan-review.md#plan-review-rubric) and [plan settlement](plan-review.md#settling-the-plan).
 
 ## Budgets
 
@@ -14,19 +15,23 @@ A job repairs in separate scopes, each with its own budget, baseline and kinds o
 `1/Plan`, `1/Build/S2` for a slice, and `1/Final`. A round is one batch of repairs with every seat's check it needs,
 and spends one from its scope's budget.
 
-- **Plan** has two passes, from the first plan review until Build starts. A pass is a revised plan with the seat's
-  check of it, including a full review of a replacement approach. A replacement keeps prior spending, strikes
-  and finding history. A fix the session settles itself under the rubric spends nothing.
+- **Plan** uses the fixed three-step Design Gate in [plan settlement](plan-review.md#settling-the-plan): Round 0 full
+  review, at most one Round 1 check of `blocking` fixes and revision damage, and at most one `oracle` ruling (or park to
+  `Backlog`). Plan has no extra pass and no owner stop for technical disputes; an owner-requested revision under
+  [Plan approval](plan-approval.md) still receives its required review.
 - **Build** has two corrections and two hardening rounds for each slice. It starts at the first builder dispatch or
   the session's own first edit, whichever comes first, and ends when the review of the final tree starts. The slices
   are those the plan names when its review settles or, where no plan review is owed, when Build starts; a plan that
   names none is one slice. Later findings and work belong to the slice they concern, and only a split, as below, adds
   slices. The job's corrections together stop at the number of slices plus one, and at six at most. That ceiling binds
-  an extra pass too, and only an owner answer that names the exception passes it.
+  any Build repair and any `oracle` ruling too; when the ceiling prevents further repair, park the card to `Backlog`
+  with one plain reason (only an owner answer that names an explicit exception passes the ceiling).
   - A correction is a stop that [strict-construction.md](strict-construction.md) sends back for classification or a
     revised contract, or a repair of the slice's product code that a seat must check. The wrong expectations found at
     one stop are one correction for each slice they concern, each with its own row and charge, and all count toward
     the job's ceiling. A later stop is a retry where **Retries** below admits it, and otherwise the next correction.
+    Free test-wiring retries admitted by [strict-construction.md](strict-construction.md) spend no correction and never
+    reset any repair budget.
   - A hardening round closes, in one batch, surviving mutations and `tester` gaps where the session has verified the
     product code correct. Its diff changes tests only and weakens no assertion, and each gap has the red and restored
     receipts the `tdd` skill's "Discrimination proof" asks for. A round that ends without that proof stays spent and
@@ -59,15 +64,11 @@ rebase check is an ordinary pass.
 fresh budgets and baselines. The job-wide correction ceiling and what is spent of it, the rebase checks used, the Chief
 extra rounds, the Chief trim and the strikes carry over.
 
-## When a scope stops converging
+## When a Build or Final scope stops converging
 
-After a review, the session keeps each distinct proven harm as its own finding and groups those that challenge one design
-assumption, naming that assumption in the ledger row. Only the same harm reported twice becomes one finding. Grouping
-settles and dismisses nothing.
-
-In Plan only, a true finding is **substantive** exactly when its effective `recheck` is true. All others are
-**hygiene**. Count only substantive findings for **Plateau** and **Reopened spot**, including `late` findings.
-**Off the card** and **Opposed findings** count every true finding.
+After a Build or Final review, the session keeps each distinct proven harm as its own finding and groups those that
+challenge one design assumption, naming that assumption in the ledger row. Only the same harm reported twice becomes
+one finding. Grouping settles and dismisses nothing.
 
 In Build and Final, a true finding is **hygiene** where it is dead code, an unused parameter, an orphaned import,
 a wording fix that cuts and links, a factual correction checked against its source, or a test-only or code fix the session settles itself as
@@ -79,75 +80,64 @@ A scope's baseline is its first review. A slice's is its survey: its planned mut
 whatever the full suite or the session finds in its work outside a repair's check before Final starts. A rebase
 check's findings join the baseline only while the baseline holds no substantive finding.
 
-A scope is non-converging as soon as one of these holds:
+A Build or Final scope is non-converging as soon as one of these holds:
 
-- **New kind.** In Plan only, a Pass 1+ finding strikes exactly when its `origin` is `repair` and its effective
-  `recheck` is true. Neither `open` nor `late` strikes here. Repair a `late` finding within the same two-pass
-  budget, with any required check. Full reviews, replacements included, cannot strike New kind. All other
-  triggers still apply.
-  In Build and Final, a repair's check, or any other review after the first whose findings do not join the
-  baseline, raises a substantive finding of a kind the scope has not raised. A finding is of a known kind only where its
-  row cites the exact earlier finding of that scope it repeats. In Build, a revised contract inside the frozen slice
-  raises no new kind.
+- **New kind.** A repair's check, or any other review after the first whose findings do not join the baseline, raises a
+  substantive finding of a kind the scope has not raised. A finding is of a known kind only where its row cites the
+  exact earlier finding of that scope it repeats. In Build, a revised contract inside the frozen slice raises no new
+  kind.
 - **Plateau.** Two completed repair rounds in a row each leave substantive findings, and no fewer than before the
   round.
 - **Reopened spot.** Two repairs have each claimed to fix the same spot, and it failed again after each.
-- **Opposed findings.** A repair or replacement plan fixed one side of a promise and is proven to have broken the opposite
-  side, as where loosening a check lets through what it must refuse. This strikes whatever proves it and however the
-  finding is classed.
+- **Opposed findings.** A repair fixed one side of a promise and is proven to have broken the opposite side, as where
+  loosening a check lets through what it must refuse. This strikes whatever proves it and however the finding is classed.
 - **Unsettled design.** A finding needs a design nobody has settled, or evidence that cannot be bounded, so no repair can
   be named that would close it.
-- **Off the card.** A true finding at any time, whoever makes it, shows that the job adds or plans behaviour, a
-  refusal, tests or machinery that the card does not need and `AGENTS.md` does not let ride along.
+- **Off the card.** A true finding at any time, whoever makes it, shows that the job adds behaviour, a refusal, tests or
+  machinery that the card does not need and `AGENTS.md` does not let ride along. Unrequested additions are deleted
+  directly without asking the owner.
 
-That scope is struck, once however often it stops, and the strike stays. Repair stops at once, budget left or not. The
-job asks the owner to choose between parking the card and the smallest design that drops any such
-addition, still meets every acceptance criterion and keeps every required test and constraint, and says what it gives
-up. Where that design needs a round no budget covers, whether or not a seat checks it, the question names that one
-round and any exception to the correction ceiling, and his pick buys it. That round is not an extra pass.
-Where no design can meet the criteria, the question offers none: it recommends parking and names the missing decision or
-evidence. Only the owner answers an **Unsettled design** stop. At any other, while a delegation window is open, Chief may
-answer instead, under the [Class-B headers](chief-delegation.md#job-question-headers), only where the choice keeps every
-acceptance criterion, required test, guard and product meaning and needs no exception to the ceiling. Use `B extra pass`
-where the design needs a round outside its budget, even where it only removes work. Otherwise use `B simplify`, once for
-the job, where it only removes work the card did not ask for, and `B repair`, or `B plan` in Plan, for any other design.
-None resets a strike.
-For an owner-only decision here, a coordinated Claude Code or Codex job uses `Owner`.
-The job builds the pick, which ends the stop.
-A finding the design removes is settled by removal, once any check **Repair** requires has run. The scope keeps its
-name, what it spent and its finding history, and the triggers above apply to any check the pick needs; every later
-scope starts clean.
+That Build or Final scope is struck, once however often it stops, and the strike stays. Repair stops at once, budget
+left or not. Technical stops in Build and Final do not ask a non-developer owner to arbitrate engineering design:
+
+- If a finding requires a material change to the approved outcome, product meaning, cost, or a hard Class-A boundary in
+  `AGENTS.md`, ask the owner directly as an `Owner` decision before editing.
+- Otherwise, Build and Final share **one** `oracle` ruling per job (separate from any Plan ruling), dispatched under
+  Trigger 4, to select the smallest compliant repair or design that keeps every acceptance criterion, required test, and
+  guard (and never waives a proven Final defect without re-verification). If the job-wide correction ceiling prevents
+  further repair, if the single Build/Final `oracle` ruling is already spent, if `oracle` caps out (never replaced by an
+  inline coordinator substitute), or if `oracle` finds no compliant design, park the card to `Backlog` (never `Ready`)
+  with one plain-language reason.
+- When the `oracle` ruling selects a repair or design, build it and run any required seat check once. If that check
+  still fails on a substantive or floor finding, park the card to `Backlog` with one plain-language reason. Safety-floor
+  findings never ship.
 
 ## At a cap
 
-While a scope converges and its budget covers the repair a finding needs, the job makes that repair without asking,
-whatever the finding. Once the budget is spent, a repair that spends nothing, as "Budgets" says, still goes on.
-In Plan, settle only fixes with effective `recheck: false` this way. Every required Plan check still needs a
-completed seat review. For any repair or review that would spend a pass, the job asks for the scope's extra pass, if it
-has one left, or recommends parking the card.
+While a Build or Final scope converges and its budget covers the repair a finding needs, the job makes that repair
+without asking, whatever the finding. Once the budget is spent, a repair that spends nothing, as "Budgets" says, still
+goes on.
 
-**Extra passes.** An extra pass is one named round past one converging scope's cap. Each scope has one in all, whoever
-grants it, and a struck scope has none, so that repairs which are not closing the work cannot run on. The grant spends it.
-The owner's yes to that round buys it. So does a Chief answer granting it under [`B extra pass`](chief-delegation.md#job-question-headers) while fewer than two
-scopes of the job are struck. A granting answer buys the one round its question names, whatever its label says. A decision
-to park, or an answer under any other header, buys none. A job gets at most two Chief answers under that header, for this
-kind and the smallest-design kind together, and a decision to park spends one. For an extra pass only the owner can grant,
-a coordinated Claude Code or Codex job uses `Owner`.
-An owner yes renews no budget, and a push approval, a marker
-release or a deferral approval buys no pass. Approving optional machinery adds no acceptance criterion.
+- **Converged Final cap with only deferrable findings:** Follow Owner Gate 2's **Deferral** route below unchanged.
+- **Any other spent Build or Final cap (non-deferrable or Build findings):** Use the single shared Build/Final `oracle`
+  ruling above (followed by the required seat check once) if it has not been spent and the job-wide correction ceiling
+  permits it; otherwise park the card to `Backlog` with one plain-language reason.
 
-**Deferral.** A finding the **Finding bar**'s floor names, one on behaviour the card requires, or one that a test does
-not discriminate a protected invariant is never deferred and never ships unsettled. Plan clears only with every
-true finding fixed. In Build and Final the owner may defer any other true finding **Repair** lets him set aside.
-Where Final converges at its cap and only findings he may defer are left, a Herdr job asks the deferral question
-instead of an extra pass, as **A deferral or a settings change** in
-[the merge route](herdr-job.md#the-merge-route) says. Each time it is asked, whatever the hook's retry note says, that
-question offers `Run one more pass` only while Final has its extra pass left. Its text then names the one Final round that
-option buys, and picking it grants that round. Where that route first needs a review no
-budget covers, the job asks for that review as the extra pass, if it is left, or recommends parking, before the deferral
-question. A finding that needs owner judgment, or would change the card's outcome, product
-meaning or a trade-off it rests on, goes to the owner at once, with a recommendation and no edit for it before his
-answer.
+**Extra passes.** Where Owner Gate 2's deferral question offers `Run one more pass`, Final has at most one extra pass in
+all, and a struck scope has none. The owner's yes (or an eligible Chief approval where delegation allows) spends it. An
+owner yes renews no budget, and a push approval, a marker release or a deferral approval buys no pass. Approving
+optional machinery adds no acceptance criterion.
+
+**Deferral.** A finding the **Finding bar**'s floor in [review-and-push.md](review-and-push.md#6-verify-and-review)
+names, one on behaviour the card requires, or one that a test does not discriminate a protected invariant is never
+deferred and never ships unsettled. In Build and Final the owner may defer any other true finding **Repair** lets him
+set aside. Where Final converges at its cap and only findings he may defer are left, a Herdr job asks the deferral
+question as **A deferral or a settings change** in [the merge route](herdr-job.md#the-merge-route) says. Each time it is
+asked, whatever the hook's retry note says, that question offers `Run one more pass` only while Final has its extra pass
+left. Its text then names the one Final round that option buys, and picking it grants that round. Where that route first
+needs a review no budget covers, the job asks for that review as the extra pass, if it is left, or parks to `Backlog`,
+before the deferral question. A finding that needs owner judgment, or would change the card's outcome, product meaning
+or a trade-off it rests on, goes to the owner at once, with a recommendation and no edit for it before his answer.
 
 ## The pass ledger
 
@@ -168,9 +158,9 @@ the ledger first, and a count it cannot read or an unclear grant is spent.
 | Evidence | Each dispatch, by its handoff or attempt name; the change, as two full commits or, before a commit, by the handoff and validation record that hold it; and each receipt, by its label and line in the run log. Unavailable proof reads `unverified`. An `extra` row bought by Chief's granting answer cites that answer's `askId`, which no other row cites |
 | Result | `pending`, `clean`, `converging`, `struck` with its reason, `spent, check unrun`, or the choice an answer made. Before a question offers a scope's extra pass or a strike's design round, its `answer` row is written with the scope, that one round and which of the two it is, reading `pending` until the verified answer fills it in. A `pending` extra pass, never a design round, counts as spent for any later question; an answer that declines leaves it unspent. The `extra` row names that `answer` row |
 
-In Plan record each finding's severity, `floor`, effective `recheck`, Pass 1+ `origin` where applicable and
-disposition. Cite earlier rows for open or reopened findings. Add source-checked settlements to the row
-they resolve without charging a round.
+In Plan record each finding's bucket (`blocking` or `carry`), blocking class where applicable, and disposition, plus any
+`oracle` ruling verdict. Before delivery, reconcile every `carry` note in the ledger against real implementation
+evidence and the independent Final verdict so no carry note disappears silently.
 
 Every `reviewer` and `reviewer-supplemental` dispatch in Final gets the ledger, its rows only, in the `--context` file
 of `cross-review` or its frozen prompt, beside every input `cross-review` and

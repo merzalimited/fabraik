@@ -11,11 +11,11 @@ below without tying it to a subject floor is stale: the rule here applies, and t
 it. A local rule that mandates duplicate tests across a boundary, or a full local suite rerun after each repair, without
 tying the mandate to a distinct boundary risk or a protected invariant is stale drift too: file it on the repository's
 board, and never treat it as a binding subject floor. The convergence run on the review head is no such mandate.
-In PLANNING it is a design lens: pick the seam, name the failing test and where its expected value comes from
-independently, name each new test's file and cost tier as "Test placement and cost" below says, and treat hard-to-test
-as a design smell. In BUILDING it is the loop below. In REVIEW it is an adversarial audit: attack each new test against
-the anti-patterns and check the discrimination proof
-"Discrimination proof" below selects.
+In PLANNING it is a design lens: pick the seam, fix each claim's expected result and observation point (where its
+expected value comes from independently), and treat hard-to-test as a design smell. Exact test filenames, cost tiers,
+fixtures, and commands settle in the Build handoff as "Test placement and cost" below says. In BUILDING it is the loop
+below. In REVIEW it is an adversarial audit: attack each new test against the anti-patterns and check the discrimination
+proof "Discrimination proof" below selects.
 
 ## The loop (red then green, one slice at a time)
 
@@ -83,8 +83,8 @@ collaborators.
 
 ## Test placement and cost
 
-Every run of a test pays its setup again, so a plan names, for each new test, the file it goes in and its cost tier, and
-gives it the cheapest fixture that still observes its claim:
+Every run of a test pays its setup again, so each Build handoff names, for each new test, the file it goes in and its
+cost tier, and gives it the cheapest fixture that still observes its claim:
 
 - **In-process**: the test calls the function or module that owns the rule and observes no real boundary. Pure logic,
   such as a calculation, the reading of a record or a policy decision, is tested here, directly.
@@ -108,7 +108,7 @@ file uses; a helper private to that file moves to a shared helper module both im
 
 ## Test labels
 
-Each new test in a plan's claim record carries one label. `new behaviour`: the behaviour is absent at the job base, the
+Each new test in a Build handoff's claim record carries one label. `new behaviour`: the behaviour is absent at the job base, the
 merge-base with `origin/main`, so the test must fail first, and its claim is `strict-tdd` with both handoffs.
 `existing behaviour`: the behaviour is already present at the job base, so the test cannot fail first; the executed
 mutation, a deliberate break of the code it covers, proves it. A test the plan identifies is its own

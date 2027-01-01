@@ -111,7 +111,7 @@
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
-      "sha256": "5809e94f1287fd797ba1a56a027375f729235317ed449d0c4b8c70b67200e490"
+      "sha256": "ee49ef92a4d57f177da003c5dc887e0d72816d395c41eb0f6609e26578784fac"
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
@@ -239,7 +239,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "d032dae5925a394f5513f66487fe532dcbf9514113d102b7ba5f7afdd36c38f6"
+      "sha256": "8d10950bf6a01553c1b2a7f24205dc53f18a8b2462fa230434d657504120d7e9"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -283,7 +283,7 @@
     },
     {
       "path": ".agents/skills/resume/references/exceptions.md",
-      "sha256": "073ba2715a0abd87a8a4ae6e9fe075eff8a38c9b0d4c7186be0f64cdf69a4179"
+      "sha256": "792097eac091956d86e4fdb99e498f6e5337ad03f4b5541a8caf2f350ee33a55"
     },
     {
       "path": ".agents/skills/resume/references/held-cards.md",
@@ -299,7 +299,7 @@
     },
     {
       "path": ".agents/skills/resume/references/herdr-job.md",
-      "sha256": "8a5997b10dc29edf83a278d280798462cbccc9d5db1b2d8070e91518c929f37c"
+      "sha256": "228234da9b3dfd26041292d108c8d6c3da7abfc1fcac09c3d96a80521ad24128"
     },
     {
       "path": ".agents/skills/resume/references/herdr-lead.md",
@@ -307,7 +307,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "5e0cfe83aa8785820950d57d204563de2cfd26afca8b8a84c8f547e2aa491e9b"
+      "sha256": "460012d634ded9d62f45a5579ba7e19cb6384edc023f14d104b87a47ea9c3b1d"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -355,7 +355,7 @@
     },
     {
       "path": ".agents/skills/resume/references/plan-review.md",
-      "sha256": "447291c1277928aa53dcf588443dab984af1042bf3cd6361c9d0ee70feca131b"
+      "sha256": "48fb433b42ea507b2305536a1fdf886e11e64dd89afad352668085f6da7af748"
     },
     {
       "path": ".agents/skills/resume/references/pre-approved-deliver.md",
@@ -395,7 +395,7 @@
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
-      "sha256": "0bb33f30d47dbcccfb22f74214d5bc85ab576d174cf7b74de4dd14a47dc480f0"
+      "sha256": "41dea8f703103031007c49b6e877c81a38257292b7688c243564cefd8895edc7"
     },
     {
       "path": ".agents/skills/resume/references/reviewer-preflight.md",
@@ -411,7 +411,7 @@
     },
     {
       "path": ".agents/skills/resume/references/strict-construction.md",
-      "sha256": "e474cdb4761c0c9a7d3b880de9dc13344c50609ce8ba790b348e8c111a6fe592"
+      "sha256": "eb259806412e75a97829b616ac3cfc01eac5eb317f3fcbbb4389a97ee344f104"
     },
     {
       "path": ".agents/skills/resume/references/tester.md",
@@ -443,11 +443,11 @@
     },
     {
       "path": ".agents/skills/tdd/SKILL.md",
-      "sha256": "e774acf55b2f92a9fc6be97477665e5914eb80cd685dcc069de5ac0e57ff7ea8"
+      "sha256": "21b849a7c59d6d76fa5f8995f36638c0485e85b047e0ac8838334e06bae46ae6"
     },
     {
       "path": ".agents/skills/to-tickets/SKILL.md",
-      "sha256": "128a2f034c4951fd421392ee3152015cfc451d6fcdd680d3bd2fb4923aae2ada"
+      "sha256": "6010f4a33bf49ae5569e833e6db35aa5f5c888dfd1a214afd35a1e34fa4df8f0"
     },
     {
       "path": ".agents/skills/to-tickets/references/wide-refactors.md",
@@ -483,7 +483,7 @@
     },
     {
       "path": ".agents/templates/builder-handoff.md",
-      "sha256": "d56d0e91e05f66860ed5653cdc2a139d80181106d55bfdff151f3a9f537f285a"
+      "sha256": "882535e2003a4c3311b2b321568144dd19eda9aaa52539cfe0df5563eefcd4dd"
     },
     {
       "path": ".agents/templates/planner-handoff.md",
@@ -655,7 +655,7 @@
     },
     {
       "path": ".claude/agents/architect.md",
-      "sha256": "8098d8bd14c6e02dd42cc9eae4353681bd9d18bba348d57bd1bb3416f360eda0"
+      "sha256": "572ea23c7c625661f82e2b702d20acc6c35aed83eb4e4afa8d36a01026d11a76"
     },
     {
       "path": ".claude/agents/builder-lite.md",
@@ -675,11 +675,11 @@
     },
     {
       "path": ".claude/agents/oracle.md",
-      "sha256": "fb721e83601cd36849caa022c1cfcf08ecbf4c2461e5dd6d6031efd0acca1211"
+      "sha256": "ff80f2a78b7b1728d5c1db13d1efcc6f185dc17d7e81862e4bb6e766af5a076a"
     },
     {
       "path": ".claude/agents/plan-reviewer.md",
-      "sha256": "836545fc4f18f82abb8aabbad457f3929c4e21ed8c479fbb0ad27c7d7b10df9c"
+      "sha256": "ac3fbb11b983f2604d94ee17efe356ee06af34aec904b48a54b61ab1f91abee8"
     },
     {
       "path": ".claude/agents/reviewer-supplemental.md",
@@ -687,7 +687,7 @@
     },
     {
       "path": ".claude/agents/reviewer.md",
-      "sha256": "0da2f24ae3183ffd36f05a8de4e68e3e1dfbc92115bb7faf8c166c4aaaa7c3ea"
+      "sha256": "9e2294ce1432214c8ef091c2d1b0ea11e8c1b5bd8859b65fbeb0b3299d46ccd0"
     },
     {
       "path": ".claude/agents/security-reviewer.md",
@@ -799,7 +799,7 @@
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
-      "sha256": "5809e94f1287fd797ba1a56a027375f729235317ed449d0c4b8c70b67200e490"
+      "sha256": "ee49ef92a4d57f177da003c5dc887e0d72816d395c41eb0f6609e26578784fac"
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
@@ -927,7 +927,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "d032dae5925a394f5513f66487fe532dcbf9514113d102b7ba5f7afdd36c38f6"
+      "sha256": "8d10950bf6a01553c1b2a7f24205dc53f18a8b2462fa230434d657504120d7e9"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -971,7 +971,7 @@
     },
     {
       "path": ".claude/skills/resume/references/exceptions.md",
-      "sha256": "073ba2715a0abd87a8a4ae6e9fe075eff8a38c9b0d4c7186be0f64cdf69a4179"
+      "sha256": "792097eac091956d86e4fdb99e498f6e5337ad03f4b5541a8caf2f350ee33a55"
     },
     {
       "path": ".claude/skills/resume/references/held-cards.md",
@@ -987,7 +987,7 @@
     },
     {
       "path": ".claude/skills/resume/references/herdr-job.md",
-      "sha256": "8a5997b10dc29edf83a278d280798462cbccc9d5db1b2d8070e91518c929f37c"
+      "sha256": "228234da9b3dfd26041292d108c8d6c3da7abfc1fcac09c3d96a80521ad24128"
     },
     {
       "path": ".claude/skills/resume/references/herdr-lead.md",
@@ -995,7 +995,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "5e0cfe83aa8785820950d57d204563de2cfd26afca8b8a84c8f547e2aa491e9b"
+      "sha256": "460012d634ded9d62f45a5579ba7e19cb6384edc023f14d104b87a47ea9c3b1d"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1043,7 +1043,7 @@
     },
     {
       "path": ".claude/skills/resume/references/plan-review.md",
-      "sha256": "447291c1277928aa53dcf588443dab984af1042bf3cd6361c9d0ee70feca131b"
+      "sha256": "48fb433b42ea507b2305536a1fdf886e11e64dd89afad352668085f6da7af748"
     },
     {
       "path": ".claude/skills/resume/references/pre-approved-deliver.md",
@@ -1083,7 +1083,7 @@
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",
-      "sha256": "0bb33f30d47dbcccfb22f74214d5bc85ab576d174cf7b74de4dd14a47dc480f0"
+      "sha256": "41dea8f703103031007c49b6e877c81a38257292b7688c243564cefd8895edc7"
     },
     {
       "path": ".claude/skills/resume/references/reviewer-preflight.md",
@@ -1099,7 +1099,7 @@
     },
     {
       "path": ".claude/skills/resume/references/strict-construction.md",
-      "sha256": "e474cdb4761c0c9a7d3b880de9dc13344c50609ce8ba790b348e8c111a6fe592"
+      "sha256": "eb259806412e75a97829b616ac3cfc01eac5eb317f3fcbbb4389a97ee344f104"
     },
     {
       "path": ".claude/skills/resume/references/tester.md",
@@ -1131,11 +1131,11 @@
     },
     {
       "path": ".claude/skills/tdd/SKILL.md",
-      "sha256": "e774acf55b2f92a9fc6be97477665e5914eb80cd685dcc069de5ac0e57ff7ea8"
+      "sha256": "21b849a7c59d6d76fa5f8995f36638c0485e85b047e0ac8838334e06bae46ae6"
     },
     {
       "path": ".claude/skills/to-tickets/SKILL.md",
-      "sha256": "128a2f034c4951fd421392ee3152015cfc451d6fcdd680d3bd2fb4923aae2ada"
+      "sha256": "6010f4a33bf49ae5569e833e6db35aa5f5c888dfd1a214afd35a1e34fa4df8f0"
     },
     {
       "path": ".claude/skills/to-tickets/references/wide-refactors.md",
@@ -1171,7 +1171,7 @@
     },
     {
       "path": ".codex/agents/architect.toml",
-      "sha256": "8a1424d58c6c2f7671708a46a752b010ab584c58bee37dcde6627e1b0bc1071f"
+      "sha256": "001c858399b06fdc4908fa7fa6d0e7338cb0478a974814b4ac92d8728ce986da"
     },
     {
       "path": ".codex/agents/builder-lite.toml",
@@ -1191,11 +1191,11 @@
     },
     {
       "path": ".codex/agents/oracle.toml",
-      "sha256": "8b2170dd0078c75762c615985e4fdc20cdfe386c0188d2312485489f61539310"
+      "sha256": "6b53b2ea913b0b0f1620cc13ea0ccd85187f386b041b7641d05554e00a3960ce"
     },
     {
       "path": ".codex/agents/plan-reviewer.toml",
-      "sha256": "290c023a29c976dfe17d9d35d29e5a2711cb5b90bd7811d750ea5f27afe94279"
+      "sha256": "ddc9de22da86d9465f564c5ba22ca206364f984386114e6c2bb444b2055d06ee"
     },
     {
       "path": ".codex/agents/reviewer-supplemental.toml",
@@ -1203,7 +1203,7 @@
     },
     {
       "path": ".codex/agents/reviewer.toml",
-      "sha256": "3069880da807ac9a75aaa4e20d91a31c84ea8d50aa313e0b89851646f37ed868"
+      "sha256": "6a77da03603c9f683fa699dc365ff5b398617483bbf0ddb31ed18645a72c7c01"
     },
     {
       "path": ".codex/agents/security-reviewer.toml",
@@ -1287,7 +1287,7 @@
     {
       "path": "AGENTS.md",
       "region": "factory-shared",
-      "sha256": "8c44fb291602ee3e512f3b4bbf761190fc62d1ae1b80215aa1d9517c6433a117"
+      "sha256": "b04ccb9b98d58f79ce335917dbea6de58fe808ba0cd1e4864a33ba3be23bceb4"
     },
     {
       "path": "CLAUDE.md",
@@ -2053,7 +2053,7 @@
     },
     {
       "path": "scripts/lib/workflow-contract.test.mjs",
-      "sha256": "c9c184367933c91e48cfa1100bf185b525a11b4d192cdb494b26019e72632bf7"
+      "sha256": "703e949c3c2721b4b61bf17f0bab309184537692d8e0c15fbd4590339fb11072"
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",

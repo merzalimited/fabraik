@@ -21,18 +21,17 @@ any part is human-only. Follow the [header rule](chief-delegation.md#job-questio
 approval and marker questions unchanged. Before asking a Class-B checkpoint or acting on an answer marked as
 Chief's, read [Chief delegation](chief-delegation.md) whole.
 
-A job also uses that tool for a command or local action the owner must take and any follow-up after parking or merging,
-never in closing chat text, which skips the Inbox. Exact labels:
+A job also uses that tool for a command or local action the owner must take, never in closing chat text, which skips the
+Inbox. Follow-up cards for work the job genuinely cannot finish are filed into `Backlog` without asking, as `AGENTS.md`
+says under "Owner gates", and reported in one line. Exact labels:
 
 | Stop | Options |
 |---|---|
 | A command or local action the owner must take | `Done, continue`, `I cannot do this` |
-| A follow-up card to file after parking or merging, headed `B backlog` if it goes to this board's `Backlog`, else `Owner` | `File the card`, `Close out without it` |
 
 Give the whole command in the question, runnable from any terminal, with absolute paths and any needed folder change. Use the
 tab-only `!` form, saying so, only where no ordinary shell command does the work. Put no credential in it.
-After `Done, continue`, verify the result before carrying on. A merged job asks its follow-up once the
-merge is confirmed, before closeout step 2.
+After `Done, continue`, verify the result before carrying on.
 
 Each owner decision has one menu, the job's own. In Herdr that menu replaces the message route **Coordinated
 sessions** under "5. Build" gives an owner question. A job never sends a decision to the Coordinator as a message,

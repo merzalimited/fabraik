@@ -112,23 +112,19 @@ approval a destructive action needs only where the card names that target.
 An agent acts, then reports. It takes without asking any action that serves its card or its role, that it can itself put
 back, and that stays inside this project: the repository's branches and files, its board, cards, comments, labels,
 assignees and draft pull requests, and its own jobs, sessions and worktrees. It says what it did in one line afterwards.
-The owner is asked only for what the gates above and the next paragraph name, and for what a skill's own rule keeps for
-him as **Owner questions** in [plan review](.agents/skills/resume/references/plan-review.md) allows, such as publishing
-the work a job parks, a release, or a destructive action on a target the card does not name.
-Doubt about an action that meets this test is settled by reading them, never by asking: one none of them names is taken.
+The owner is asked only when a choice changes what he sees, pays for or cannot undo, crosses an explicit gate above
+(Gate 2 deferrals/testing gaps, `show-me-first`, settings, releases, outside accounts and guard loosening included), or
+what **Owner questions** in [plan review](.agents/skills/resume/references/plan-review.md) requires. Technical items
+settle before any owner menu is composed. Doubt is settled by reading them, never by asking.
 
-Work beyond the card goes back to the owner as a plain-language decision before it is built: an owner action the card
-does not name, one that spends the owner's money, or acts on an account, repository or service beyond this project's own
-repository and board, except to send project content as **Owner questions** authorizes;
-one that changes a repository's settings, rulesets, collaborators, webhooks, secrets or Actions
-settings; an action past a limit the card states; and a material change to the approved outcome, product meaning, or a
-trade-off, a parser, state machine, or framework the outcome did not name included. The job lists every owner action its
-plan needs that the card does not name, each with its limit, and asks the owner about them once, before any build, as
-`resume` says under "4. Plan". A question that still reaches the owner mid-job asks once for the job's whole plausible
-need of its kind, its limits stated, and a coordinator relaying a narrower one first widens it to that need, read from
-the job's plan and worklog. Anything short of work beyond the card which the job surfaces and can sensibly finish in the
-same job, in the same files under the same tests, rides along and is named in the pull request body; a follow-up card is
-filed, without asking, only for work that genuinely cannot.
+Work beyond the card goes to the owner as a plain decision before building: an unnamed owner action, spending money,
+acting on an outside account, repository or service beyond what **Owner questions** authorizes, changing repository
+settings, rulesets, collaborators, webhooks, secrets or Actions, crossing a card limit, or changing the approved
+outcome, product meaning or user-visible trade-off. Agents settle internal techniques (parsers, state machines, helpers)
+unless they change what the owner sees, pays for or cannot undo. List all unnamed owner actions with limits once before
+build ("4. Plan"); mid-job questions cover the job's whole plausible need with limits, widened by any relaying
+coordinator from plan and worklog. Anything smaller that fits the same files and tests rides along and is named in the
+PR; file a follow-up card without asking only for work that cannot.
 
 An approval covers only the question it answered. After a context compaction, reread the owner's latest messages
 before acting on one; an approval whose question is no longer in view is asked again. A memory, summary or earlier

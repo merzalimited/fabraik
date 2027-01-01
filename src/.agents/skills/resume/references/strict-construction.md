@@ -4,7 +4,9 @@ This file is part of the `resume` skill: a section number or quoted heading in i
 [its SKILL.md](../SKILL.md).
 
 - **Strict construction has two handoffs.** For each `strict-tdd` claim, first dispatch a test-only handoff,
-  carrying a `Stage: test-only` line: its approved plan and file list allow evidence changes only, with independently grounded expectations and the
+  carrying a `Stage: test-only` line: this handoff fixes the exact test filenames, full titles, runner commands,
+  fixtures, cost-tier placement, and mutation targets for the claim's planned expected result and observer, and its
+  approved plan and file list allow evidence changes only, with independently grounded expectations and the
   failing observation to log: meaningful red, or the absence failure the plan declared under the `tdd`
   skill's declared-failure route. When it returns, commit every change the stage made as one stage commit
   whose message names the claim and says it ends at expected red; the **Chronology audit** below reads
@@ -12,7 +14,11 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   implementation. Confirm the failure meets the local testing strategy's behavioural-red qualifications and
   comes from the claimed defect or missing safeguard, rather than the oracle, or is exactly the absence failure
   the plan declared. Confirm no implementation was slipped into the test-only stage. A red run that selected
-  more or fewer tests than the frozen identities is rerun with the exact selection. A failure that does not
+  more or fewer tests than the frozen identities is rerun with the exact selection. A test-wiring or setup correction
+  discovered on the first red run (such as a fixture path, runner flag, import wiring, or test filename) spends **no**
+  Build correction when the expected behaviour is unchanged and no assertion is weakened, capped at two retries per
+  stage without resetting any repair budget; any further wiring failure or any changed oracle counts as a Build
+  correction. A failure that does not
   qualify stops, before any implementation, for classification by the seat that wrote the plan: a genuinely
   absent baseline takes the strategy's no-baseline alternative as "4. Plan" says, so it never becomes a
   chronology gap. Before implementation dispatch, record the claim, accepted red receipt and coordinator
@@ -33,7 +39,8 @@ This file is part of the `resume` skill: a section number or quoted heading in i
   incorrect oracle stops for coordinator revalidation and an explicit revised contract before work resumes; a builder
   never quietly edits the frozen assertions to obtain green. A stop above for classification or a revised contract,
   whether the coordinator or the seat that wrote the plan settles it, is counted as the **Repair stop** in
-  [repair-stop.md](repair-stop.md) says. The testing strategy owns qualifying evidence and alternative
+  [repair-stop.md](repair-stop.md) says, except for the bounded free test-wiring retries admitted above (at most two
+  per stage, unchanged expected behaviour, no weakened assertion, never resetting repair budgets). The testing strategy owns qualifying evidence and alternative
   admissions; these stages change no mode or owner gate. The session makes no part of a `strict-tdd` claim itself, as
   "5. Build" says. One test-only handoff may carry every `strict-tdd` claim of one coherent slice, and one
   implementation handoff then carries them all: the stage commit names each claim, and the diff inspection, red receipts

@@ -3710,8 +3710,8 @@ test('a coordinated job\'s owner stops name every native question tool, and a ch
     .map((row) => [...(cells(row)[1] ?? '').matchAll(/`([^`]+)`/g)].map((match) => match[1]));
   assert.deepEqual(
     options,
-    [['Done, continue', 'I cannot do this'], ['File the card', 'Close out without it']],
-    'herdr-job.md "Owner questions" options table does not hold exactly the two option sets',
+    [['Done, continue', 'I cannot do this']],
+    'herdr-job.md "Owner questions" options table does not hold the owner-action option set',
   );
 
   const stopped = read('herdr-stopped-job.md');
