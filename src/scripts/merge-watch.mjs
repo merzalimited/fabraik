@@ -31,7 +31,7 @@ import { recordJobEvent } from './lib/job-history.mjs';
 import { treeSettings } from './lib/runtimes.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runGh, startGh } from './lib/gh-exec.mjs';
-import { homeProjectUse, jobHome, readJobPolicy } from './lib/home-project.mjs';
+import { homeProjectUse, jobQuestion, readJobPolicy } from './lib/home-project.mjs';
 import { CHECKS_LIMIT_MS, clearRetainedWatch, openEventRoute, queueNodeId, spawnTree, watchChecks, watchDraft, watchMerge } from './lib/merge-watch.mjs';
 import { queueRecoveryMode, terminalJobRuntime, verifyJobPin, watchDriftAllowed } from './lib/workflow-pin.mjs';
 
@@ -218,7 +218,7 @@ export async function main(args = process.argv.slice(2), dependencies = {}) {
     const routeUnavailable = () => routeHold(output, 'Herdr delivery is unavailable in this checkout.');
     try {
       const cwd = dependencies.cwd ?? process.cwd();
-      const answer = homeProjectUse({ home: jobHome(cwd), find: { job: cwd } });
+      const answer = homeProjectUse(jobQuestion(cwd));
       // A home job's policy is its home's fetched main. Otherwise, a job its home refuses deliberately included, it is the
       // checkout's own, whose settings may add a key this pinned copy does not know; the pull request's own required check
       // judges it.

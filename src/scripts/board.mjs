@@ -79,7 +79,7 @@ import { authorizedAutoReviewFallback, authorizedClaudeReviewFallback, defaultRu
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { failureReport, ghArgvPrefix, ghExec, ghStart, retryBudget, settledRead } from './lib/gh-exec.mjs';
 import { BOARD_OWNER, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, PICKABLE_STATUSES } from './lib/board-config.mjs';
-import { admittedOrOrdinary, homeProjectUse, jobHome, localHomeProject, registeredWorktree, workingHome } from './lib/home-project.mjs';
+import { admittedOrOrdinary, homeProjectUse, jobQuestion, localHomeProject, registeredWorktree, workingHome } from './lib/home-project.mjs';
 import {
   BOARD_HELP,
   CONFIGURED_KINDS,
@@ -152,7 +152,7 @@ function listedProject(name) {
 async function waitsLine(card, { herdr, beforeReady, beforeMerge }, boardReads, checkout) {
   const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: checkout });
   // A Home job is judged on its Home's settings and an ordinary checkout on its own; a job its Home refuses throws.
-  const homeOf = () => admittedOrOrdinary(homeProjectUse({ home: jobHome(checkout), find: { job: checkout } }))?.home;
+  const homeOf = () => admittedOrOrdinary(homeProjectUse(jobQuestion(checkout)))?.home;
   const home = homeOf();
   // The second ask is deliberate: a checkout found ordinary is asked again just before its own settings are trusted.
   const settings = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? homeOf() ?? checkout }) });

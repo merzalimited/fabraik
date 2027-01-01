@@ -31,7 +31,7 @@ import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './boar
 import * as boardConfig from './board-config.mjs';
 import { moveCards } from './board-move.mjs';
 import { ghExec, readGitHubLogin, workerMarks } from './gh-exec.mjs';
-import { homeProject, homeProjectUse, jobHome, workingHome } from './home-project.mjs';
+import { homeProject, homeProjectUse, jobQuestion, workingHome } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { parseWorktreeList } from './job-cards.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
@@ -614,7 +614,7 @@ function worklogActivity(card, worktree, claimedAt, reads, runLog) {
   if (worktree === undefined) return { activeAt: claimedAt, lastStep: 'no job worktree here' };
   let homeJob;
   try {
-    const answer = homeProjectUse({ home: jobHome(worktree), find: { job: worktree } });
+    const answer = homeProjectUse(jobQuestion(worktree));
     // A job its home refuses is deliberately read from its worktree's own worklog, as an ordinary checkout is.
     if (answer.use === 'usable') homeJob = answer.job;
   } catch (error) {

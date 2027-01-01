@@ -33,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReceipt, worklogFileName } from '../run-log.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { admittedOrOrdinary, cloneHome, homeProjectUse, jobHome, listedProjects, portableProjectName, readJobPolicy } from './home-project.mjs';
+import { admittedOrOrdinary, cloneHome, homeProjectUse, jobQuestion, listedProjects, portableProjectName, readJobPolicy } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { trustedGitEnv } from './lane/command.mjs';
 import { LIGHT_MODELS } from './light-shadow.mjs';
@@ -333,7 +333,7 @@ function reviewTarget(cwd, { project, issue }, env) {
     const clone = dirname(commonDir);
     const runtimesOf = (home) => readJobPolicy({ cwd: home, home, env }).runtimes;
     // A refused job deliberately goes on to the clone question, whose own refusal throws its cause.
-    if (homeProjectUse({ home: jobHome(top), find: { job: top, env } }).use === 'usable'
+    if (homeProjectUse(jobQuestion(top, env)).use === 'usable'
       || admittedOrOrdinary(homeProjectUse({ home: cloneHome(clone), find: { position: clone, runtimesOf } }))) {
       throw new UsageError(HOME_ROUTE_REFUSAL);
     }
@@ -342,7 +342,7 @@ function reviewTarget(cwd, { project, issue }, env) {
       throw new UsageError("--project runs only from a Home's root checkout");
     }
     const worktree = join(cwd, 'worktrees', project, `job-${issue}`);
-    const homeJob = admittedOrOrdinary(homeProjectUse({ home: jobHome(worktree), find: { job: worktree, env } }))?.job;
+    const homeJob = admittedOrOrdinary(homeProjectUse(jobQuestion(worktree, env)))?.job;
     if (!homeJob || longRealpath(homeJob.home) !== cwd || homeJob.entry.name !== project) {
       throw new UsageError(`the Home at ${cwd} admits no job worktree of ${project} for ${cardRef(issue)}`);
     }

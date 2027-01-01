@@ -126,7 +126,7 @@ import { constants, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRealpath } from './lib/factory-sync.mjs';
-import { admittedOrOrdinary, homeProjectUse, jobHome } from './lib/home-project.mjs';
+import { admittedOrOrdinary, homeProjectUse, jobQuestion } from './lib/home-project.mjs';
 import { endTree, processesUsing, runFolderPrefix, stopProcesses } from './lib/run-folder.mjs';
 import { MAX_REPORT_BYTES, OUTCOME_COUNTS, nodeRunner, outcomeSummaryProblem, parseReceipt, singleTestRun, unreadRunner } from './lib/run-receipt.mjs';
 
@@ -208,7 +208,7 @@ function isRegularFile(path) {
 function worklogLocation(run, cwd) {
   const branch = git(run, ['branch', '--show-current'])?.trim() || 'detached';
   const root = git(run, ['rev-parse', '--show-toplevel'])?.trim();
-  const homeJob = root ? admittedOrOrdinary(homeProjectUse({ home: jobHome(root), find: { job: root } }))?.job ?? null : null;
+  const homeJob = root ? admittedOrOrdinary(homeProjectUse(jobQuestion(root)))?.job ?? null : null;
   return { logFile: join(homeJob?.worklog ?? join(root || cwd, '.claude', 'worklog'), worklogFileName(branch)), root, homeJob };
 }
 

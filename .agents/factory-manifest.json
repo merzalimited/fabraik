@@ -1423,7 +1423,7 @@
     },
     {
       "path": "scripts/board.mjs",
-      "sha256": "e8c9cff8ccea7a6e776d6bcd1ce069e9a70036de9ae43e01615607cb8ad2b33e",
+      "sha256": "472c41b3b7b31b6c139d58bf01412a3d8dc872858e29d00f9c536c04b939c7da",
       "executable": true
     },
     {
@@ -1509,7 +1509,7 @@
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
-      "sha256": "9f3119acd893b9d762fb86c6a7d48b42f03254ed774b39c9afdada7fe751972e"
+      "sha256": "942204d40a9999a137214087db326bf6b190b098f182597f878812fae9796322"
     },
     {
       "path": "scripts/lib/job-evidence.test.mjs",
@@ -1517,7 +1517,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "66b983889c032005ecf15054d13e97d6ec41f6bb16be981582757ba6031a061b"
+      "sha256": "c1d550f4b5408d0b6328354c5f8aa6834f5b8caaef39f38ef30e13e61362f48e"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/board-claim.mjs",
-      "sha256": "80401bf37d9b87c1a11e8dc8b1bb2f7dffde01607c0f4478cc572a2a711f1bdb"
+      "sha256": "6704f6ae3f7a6fff17c557c61ffef521e392b3e2e404cf45f01e2562d4bcac96"
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
@@ -1781,7 +1781,7 @@
     },
     {
       "path": "scripts/lib/home-project.mjs",
-      "sha256": "3a21f52f01b151af4fa2e5549bf6f3730b33acb1c06eda868ddf23c239c2aa4d"
+      "sha256": "ef5fcaaf53b992402387b5a85041eb1e99b7b9b61fcc3c6c2d9e64a561e367ae"
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
@@ -1945,7 +1945,7 @@
     },
     {
       "path": "scripts/lib/review-pair.mjs",
-      "sha256": "3f5f768af7d0173d68126ace4dd5230964507bcaa20dcf356e984c55ee155da1"
+      "sha256": "4539b8a12817e6287ea7d8d19bc23fe66aad5f7d904412e41875fefd6c39df19"
     },
     {
       "path": "scripts/lib/review-result.mjs",
@@ -2029,7 +2029,7 @@
     },
     {
       "path": "scripts/lib/unsafe-git.mjs",
-      "sha256": "eee2f314ed1475cfa4b9409c70df8048cb387babaa8e7e7009a27a0cc98cc72f"
+      "sha256": "901625d5667eb34b04da1f46db7e54c9495a49aaa002f8933e5291772afabac6"
     },
     {
       "path": "scripts/lib/unsafe-git.test.mjs",
@@ -2057,7 +2057,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.mjs",
-      "sha256": "e338ef40719924e9f441611ed0be4bfbac2ebfc2d7bfc3883c6400fcceb0b2e8"
+      "sha256": "2226c1fb36f4baddf763656a577c639ebfc6f3cfd5b8af109f94dcd99ca7213f"
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
@@ -2074,7 +2074,7 @@
     },
     {
       "path": "scripts/merge-watch.mjs",
-      "sha256": "21f2dc2a29da5119f1667aa153c3c2e5944e93de49cfd6c19c2e8358bfb89587"
+      "sha256": "86a73e697acdf17d7085ef6d0198cfc0d75380181fe67c823ad146749a39a6e2"
     },
     {
       "path": "scripts/owner-queue.mjs",
@@ -2095,7 +2095,7 @@
     },
     {
       "path": "scripts/run-log.mjs",
-      "sha256": "af6efaaf12b3396d77e19cc4a6e0000a85c0b7875a823820834d9cf2d2bd31d4"
+      "sha256": "23c81acdfcf29809a5de67399c259dba58ff08c92299bad93e99bda68395aea9"
     },
     {
       "path": "scripts/settings.mjs",

@@ -213,7 +213,7 @@
 // is an unset, because git takes a unique prefix of a long option. An edit of the configuration
 // file itself and a `git config` that removes or renames the whole `core` section are not judged.
 import { posix, win32 } from 'node:path';
-import { cloneHome, homeProjectUse, jobHome } from './home-project.mjs';
+import { cloneHome, homeProjectUse, jobQuestion } from './home-project.mjs';
 import { COMMIT_TEXT, DEFERRAL_CONTEXT, publicationOverride, publicationRunners, publishCheck, pullSettingsRefusal, SETTINGS_CONTEXT, SHOW_FIRST } from './merge-evidence.mjs';
 
 export const CODEX_HERDR_UNAVAILABLE = 'a Codex Herdr job binding is unavailable';
@@ -283,7 +283,7 @@ function foreignStartReason(segments, homeCodex) {
 // known limit.
 function enrolledCheckout(dir) {
   try {
-    if (homeProjectUse({ home: jobHome(dir), find: { job: dir } }).use === 'usable') return true;
+    if (homeProjectUse(jobQuestion(dir)).use === 'usable') return true;
     // A refused job goes on to the clone question, and a refused clone is deliberately no such checkout, so arming passes.
     return homeProjectUse({ home: cloneHome(dir), find: { position: dir } }).use === 'usable';
   } catch {

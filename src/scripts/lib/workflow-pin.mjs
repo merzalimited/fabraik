@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { gitEnvironment } from './factory-sync.mjs';
-import { homeProjectUse, jobHome } from './home-project.mjs';
+import { homeProjectUse, jobQuestion } from './home-project.mjs';
 import { nativeCodexLaunch } from './process-inspection.mjs';
 import { LOCAL_HERDR_TERMINAL, SEAT_ROLE_ENV } from './runtimes.mjs';
 
@@ -583,7 +583,7 @@ const requireExactPin = (root, canonical) => {
 export function verifyJobPin({ env, cwd: at, drift, runtime = 'claude' }) {
   const root = env.FABRAIK_WORKFLOW_ROOT;
   if (root === undefined || root === '') throw new Error('this job has no recorded workflow version; resume it through the coordinator');
-  const answer = homeProjectUse({ home: jobHome(at), find: { job: at } });
+  const answer = homeProjectUse(jobQuestion(at));
   // A job its home refuses is deliberately checked against its own checkout's store, as an ordinary checkout is.
   const cwd = answer.use === 'usable' ? answer.home : at;
   const common = commonDir(cwd);

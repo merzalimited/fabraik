@@ -164,8 +164,9 @@ function checkUnique(projects, refuse, realPathOf) {
   }
 }
 
-// Whether two paths name one folder, each resolved where it exists.
-const samePath = (path, other) => sameFolder(realPath(path), realPath(other), process.platform);
+// Whether two paths name one folder, each resolved where it exists. The same text is not resolved: positionUse may be
+// handed one text twice, and resolving each could answer two folders where it is replaced meanwhile.
+const samePath = (path, other) => path === other || sameFolder(realPath(path), realPath(other), process.platform);
 
 // Why `entry` cannot launch from the home at `home`, whose fetched main installs `runtimes`, or undefined: its clone must be
 // the home's projects/<name>, and where the home runs Claude Code its name must be portable, since a job folder path carries it.
@@ -210,7 +211,7 @@ export function launchableEntry(entry, home, runtimes) {
 
 /** @typedef {{ clone: string, runtimes: readonly string[] }} CloneFind */
 /** @typedef {{ position: string, runtimesOf?: (home: string) => readonly string[] }} PositionFind */
-/** @typedef {{ job: string, env?: NodeJS.ProcessEnv }} JobFind */
+/** @typedef {{ job: string, at?: string, env?: NodeJS.ProcessEnv }} JobFind `at` is the real path of `job`, where already read */
 /** @typedef {{ name: string, enrolledOnly?: boolean, listHome?: string, git?: (args: string[]) => string,
  *   startupOrigin?: (folder: string, cloneRoots: string[]) => string, clone?: string }} NameFind */
 /** @typedef {{ folder: string }} FolderFind */
@@ -293,8 +294,8 @@ function positionUse(home, { position, runtimesOf = (at) => readJobPolicy({ cwd:
 
 // An entry that keeps its repositoryId but is no longer coordinated is refused, never legacy.
 /** @param {string} home @param {JobFind} find @returns {JobUse | RefusedUse | UnlistedUse} */
-function jobUse(home, { job: path, env }) {
-  const projectFolder = dirname(realPath(path));
+function jobUse(home, { job: path, at = realPath(path), env }) {
+  const projectFolder = dirname(at);
   const worktrees = dirname(projectFolder);
   if (basename(worktrees) !== 'worktrees' || !samePath(dirname(worktrees), home)) {
     return { use: 'unlisted', home, cause: `${path} is not a job folder in the worktrees folder of ${home}` };
@@ -426,8 +427,17 @@ export function homeProjectUses(home, entries = listedProjects(home)) {
   return entries?.map((entry) => ({ ...coordinationUse(home, entry), entry })) ?? null;
 }
 
-// The home the position of a job worktree at `path` names: three folders above its real path.
-export const jobHome = (path) => dirname(dirname(dirname(realPath(path))));
+/**
+ * The homeProjectUse question about the job worktree at `path`, asked of the home its position names, three folders above
+ * its real path. The path is resolved once, so the home and the project come from one position even where the folder is
+ * replaced meanwhile.
+ * @param {string} path @param {NodeJS.ProcessEnv} [env] the environment Git runs under
+ * @returns {{ home: string, find: JobFind }}
+ */
+export function jobQuestion(path, env) {
+  const at = realPath(path);
+  return { home: dirname(dirname(dirname(at))), find: { job: path, at, env } };
+}
 
 // The home the position of a clone at `clone` names: two folders above it as written.
 export const cloneHome = (clone) => dirname(dirname(clone));
@@ -446,13 +456,13 @@ export function admittedOrOrdinary(answer) {
 }
 
 /**
- * The worklog folder of the job checkout `worktree` under admittedOrOrdinary: the home's `.claude/worklog/<name>` for a job
+ * The worklog folder of the job checkout `find.job` under admittedOrOrdinary: the home's `.claude/worklog/<name>` for a job
  * of the home at `home`, and the checkout's own `.claude/worklog` for an ordinary checkout.
- * @param {{ home: string, worktree: string, env?: NodeJS.ProcessEnv }} options env is the environment Git runs under
+ * @param {{ home: string, find: JobFind }} question
  */
-export function jobWorklog({ home, worktree, env }) {
-  const admitted = admittedOrOrdinary(homeProjectUse({ home, find: { job: worktree, env } }));
-  return admitted?.job.worklog ?? join(worktree, '.claude', 'worklog');
+export function jobWorklog({ home, find }) {
+  const admitted = admittedOrOrdinary(homeProjectUse({ home, find }));
+  return admitted?.job.worklog ?? join(find.job, '.claude', 'worklog');
 }
 
 /**
@@ -474,8 +484,8 @@ export function launchableEntryAt(home, root, runtimes) {
  * @param {string} path @param {string} [home] @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  * @returns {HomeJob | null}
  */
-export function homeJobOf(path, home = jobHome(path), env) {
-  const answer = homeProjectUse({ home, find: { job: path, env } });
+export function homeJobOf(path, home, env) {
+  const answer = homeProjectUse(home === undefined ? jobQuestion(path, env) : { home, find: { job: path, env } });
   return answer.use === 'usable' ? answer.job : null;
 }
 
@@ -486,14 +496,14 @@ export function homeJobOf(path, home = jobHome(path), env) {
  * @returns {HomeJob | null}
  */
 export function admittedHomeJob(path, env) {
-  return admittedOrOrdinary(homeProjectUse({ home: jobHome(path), find: { job: path, env } }))?.job ?? null;
+  return admittedOrOrdinary(homeProjectUse(jobQuestion(path, env)))?.job ?? null;
 }
 
 /**
  * jobWorklog for the home three folders above `worktree`. Kept for the Queue callers #822 moves to jobWorklog.
  * @param {string} worktree @param {NodeJS.ProcessEnv} [env] the environment Git runs under
  */
-export const jobWorklogDir = (worktree, env) => jobWorklog({ home: jobHome(worktree), worktree, env });
+export const jobWorklogDir = (worktree, env) => jobWorklog(jobQuestion(worktree, env));
 
 /**
  * The settings header of fetched main that governs work at `cwd`: the home's where `home` is given or `cwd` is a home job,
