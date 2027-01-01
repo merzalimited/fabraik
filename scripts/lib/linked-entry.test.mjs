@@ -1,5 +1,5 @@
 // linked-entry.test.mjs — shared and Fabraik commands run through a linked repository behave as direct runs.
-// Recurring cost: 46 short node processes and fixture setup; no network.
+// Recurring cost: 48 short node processes and fixture setup; no network.
 // Run: node --test scripts/lib/linked-entry.test.mjs
 
 import { test } from 'node:test';
@@ -24,6 +24,7 @@ const COMMANDS = [
   'scripts/verify-issue-publish.mjs',
   'scripts/lib/check-agents.mjs',
   'scripts/run-log.mjs',
+  '.agents/herdr/fabraik-queue/companion.mjs',
   '.agents/herdr/fabraik-queue/queue.mjs',
   'docs-site/open.mjs',
   'docs-site/build-releases.mjs',

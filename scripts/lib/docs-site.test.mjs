@@ -1940,6 +1940,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
   };
   const greptile = ['.agents/skills/greptile/SKILL.md', '.claude/skills/greptile/SKILL.md', '.greptile/config.json'];
   const herdr = [
+    '.agents/herdr/fabraik-queue/companion.mjs',
     '.agents/herdr/fabraik-queue/inbox.svg',
     '.agents/herdr/fabraik-queue/main.js',
     '.agents/herdr/fabraik-queue/mod.json',

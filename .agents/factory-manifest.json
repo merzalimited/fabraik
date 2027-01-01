@@ -2,6 +2,10 @@
   "canonical": "merzalimited/fabraik",
   "entries": [
     {
+      "path": ".agents/herdr/fabraik-queue/companion.mjs",
+      "sha256": "344c90503734e07a823217822f8cf75642f0743505b5519824c0056b3d204aed"
+    },
+    {
       "path": ".agents/herdr/fabraik-queue/inbox.svg",
       "sha256": "c154f9fb89129753b8d453dbe3b39d2373ed48331a0ab9f0e01dfd29986514a7"
     },
@@ -1985,7 +1989,7 @@
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "919201903c297eb9170d7cc0aea4925c3292284a09a9cb37117a20dcc28a1f9d"
+      "sha256": "a54e074fd1ca33239a682354f4735c75120b258837b95df43ef58b4d7aee146a"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
