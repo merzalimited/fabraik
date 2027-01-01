@@ -2781,18 +2781,20 @@ test("639 a queue read given no terminal list marks each question as the panel's
   for (const [index, address] of ['t1', 't2', 't3', 't4'].entries()) writeAsk(home, address, index + 1);
   writeAsk(home, 't5', 5, { fields: HELD_CODEX });
   writeAsk(home, 't6', 6, { fields: HELD_CODEX });
+  writeAsk(home, 't8', 8, { fields: HELD_CODEX });
   const claude = (state) => ({ state, app: 'claude-code' });
   const codex = { state: 'working', app: 'codex' };
   const parked = { 'fabraik.role': 'job', 'fabraik.card': '31', 'fabraik.stopped': 'parked' };
   const herdr = standInList(t, listed([
     herdrRecord('t1', claude('blocked')), herdrRecord('t2', claude('working')), herdrRecord('t3', null),
     herdrRecord('macbook/t4', claude('blocked')), herdrRecord('t5', codex), { ...herdrRecord('t6', codex), pid: 9999 },
-    herdrRecord('t7', claude('idle'), parked),
+    { ...herdrRecord('t8', codex), created_ms: 1_798_416_000_008 }, herdrRecord('t7', claude('idle'), parked),
   ]));
   const heldReport = (address, pid) => ({ address, report: codex, pid, foreground: { pid: 4108 }, created_ms: 1_798_416_000_007, state: 'live' });
   const panel = terminalList([
     terminal('t1', { state: 'blocked' }), terminal('t2', { state: 'working' }), terminal('t3', null),
     terminal('macbook/t4', { state: 'blocked' }), heldReport('t5', 4107), heldReport('t6', 9999),
+    { ...heldReport('t8', 4107), created_ms: 1_798_416_000_008 },
     { ...terminal('t7', { state: 'idle' }), state: 'live', project: null, labels: parked },
   ]);
   const queue = queueOutsideHerdr({ XDG_CONFIG_HOME: leadFolder(t, undefined), PATH: herdr.PATH });
