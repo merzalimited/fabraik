@@ -1493,11 +1493,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-companion.test.mjs",
-      "sha256": "2a85e37368957b6681423d60ce1336669d05e3fcfa994da759ddd8a0be1ca4d0"
+      "sha256": "cbe9bda131019b808bfadfefbd299b29f39a72d2fa4693064d2e3534467e74ea"
     },
     {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "142efa6f5a5a9a444738f85ac2671b64dc310d363584f84902f677f9566d1955"
+      "sha256": "d5b410edd85b9ae6026fab290958b57b128287d71ba4e2ff1286790297f3a113"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",

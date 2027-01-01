@@ -808,6 +808,40 @@ test('ANTI-REGRESSION: the desk lists and revokes devices, and nothing stored ca
   });
 });
 
+// new behaviour (card #641, claim T2.3). How long a comparison takes shows in no answer, so this reads the source.
+test('ANTI-REGRESSION: a stored hash is compared only in constant time', async (t) => {
+  // The parser is a development package, which an installed copy may lack.
+  let espree;
+  try {
+    espree = await import('espree');
+  } catch {
+    t.skip('espree is not installed, so the source structure check cannot run here');
+    return;
+  }
+  const source = readFileSync(COMPANION, 'utf8');
+  const nodes = /** @type {any[]} */ ([]); // any because espree's nodes are untyped
+  JSON.stringify(espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true }), (_key, value) => {
+    if (typeof value?.type === 'string') nodes.push(value);
+    return value;
+  });
+  const textOf = ({ range }) => source.slice(...range);
+  const named = (node) => node.name ?? node.value;
+
+  const comparisons = nodes.filter(({ type, callee }) => type === 'CallExpression' && textOf(callee) === 'timingSafeEqual');
+  assert.deepEqual(comparisons.map((call) => call.arguments.map(textOf)), [['waiting.hash', 'hashOf(code)'], ['row.hash', 'hash']],
+    "the waiting code's hash and a session row's hash each go through timingSafeEqual");
+  assert.deepEqual(nodes.filter(({ type, property }) => type === 'MemberExpression' && named(property) === 'hash').map(textOf), ['waiting.hash', 'row.hash'],
+    'neither hash is read anywhere else');
+  const store = nodes.find(({ type, id }) => type === 'FunctionDeclaration' && id.name === 'openStore');
+  const isInStore = ({ range: [start, end] }) => start >= store.range[0] && end <= store.range[1];
+  const taken = nodes.filter((node) => node.type === 'ObjectPattern' && isInStore(node)).flatMap(({ properties }) => properties.map(({ key }) => key && named(key)));
+  assert.ok(!taken.includes('hash'), 'nor taken out of a row by a pattern');
+  const texts = nodes.flatMap(({ type, value }) => (type === 'Literal' ? [value] : type === 'TemplateElement' ? [value.cooked] : []));
+  assert.deepEqual(texts.filter((text) => /\bhash\b|\bSELECT \*/i.test(text) && !/^\s*(CREATE TABLE|INSERT INTO) /.test(text)),
+    ['SELECT hash, name FROM code WHERE made > ? AND wrong < ?', 'SELECT id, hash FROM device WHERE channel = ? AND used > ?'],
+    'the database gives each hash to one comparison and compares none itself');
+});
+
 // --- The server at the desk (card #641) ---
 //
 // `decide` runs in process; the rest is wire proof, with real files and a server on a free port of 127.0.0.1. Every rule, header,
@@ -1086,7 +1120,7 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     s.inbox.reply = (look) => {
       if (look !== 1) return undefined;
       if (s.inbox.values.length === 1) late.push(s.panel.ask(), s.panel.ask());
-      return JSON.stringify({ ...panelAnswer(), waiting: s.inbox.values.length });
+      return JSON.stringify(panelAnswer(...s.inbox.values.map(() => ANSWER.items[0])));
     };
     assert.equal((await s.panel.ask()).waiting, 1);
     assert.deepEqual((await Promise.all(late)).map((answer) => /** @type {{ waiting: number }} */ (answer).waiting), [2, 2], 'neither takes the answer already on its way');
@@ -1112,11 +1146,21 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     const [item] = ANSWER.items;
     const besideQuestions = (questions) => panelAnswer(item, { ...item, ask: { ...item.ask, questions } });
     for (const wrong of [{ format: 1, refused: 'sentinel' }, null, [], {}, { ...ANSWER, format: 2 }, { ...ANSWER, items: {} }, { ...ANSWER, items: [null] },
-      { ...ANSWER, refused: 'sentinel' }, besideQuestions({}), besideQuestions([null]), besideQuestions([{}])]) {
+      { ...ANSWER, refused: 'sentinel' }, besideQuestions({}), besideQuestions([null]), besideQuestions([{}]),
+      { ...panelAnswer(), waiting: -1 }, { ...ANSWER, waiting: 2 }, { ...ANSWER, waiting: 0 }]) {
       s.inbox.answers(wrong);
       await assert.rejects(s.panel.ask(), { message: COULD_NOT_BE_READ }, JSON.stringify(wrong));
     }
-    assert.equal(s.inbox.waited, 12 * 50, 'each of the twelve is settled at its first look');
+    assert.equal(s.inbox.waited, 15 * 50, 'each of the fifteen is settled at its first look');
+    assertSettled(s);
+  });
+
+  await t.test('a count below its items, as for a session that a stopped job names', async (t) => {
+    const s = scene(t);
+    const [item] = ANSWER.items;
+    const answer = { ...panelAnswer(item, item), waiting: 1 };
+    s.inbox.answers(answer);
+    assert.deepEqual(await s.panel.ask(), answer);
     assertSettled(s);
   });
 
@@ -1179,7 +1223,9 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     const numberInside = [JSON.stringify('{"format":'), '1', JSON.stringify(text.slice('{"format":1'.length))];
     /** @type {[string, (string | undefined)[], unknown?][]} */
     const rows = [['a missing piece', [first, undefined, third]], ['a damaged piece', [first, second.slice(0, -1), third]], ['a piece that is not a string', numberInside],
-      ...[0, -1, 'x', null].map((parts) => /** @type {[string, string[], unknown]} */ ([`a count of ${JSON.stringify(parts)}`, PIECES, parts]))];
+      ...[0, -1, 'x', null, '3', 3.5].map((parts) => /** @type {[string, string[], unknown]} */ ([`a count of ${JSON.stringify(parts)}`, PIECES, parts])),
+      // The first piece alone is a whole answer, so only the count is wrong.
+      ...[1, true].map((parts) => /** @type {[string, string[], unknown]} */ ([`a count of ${parts}`, [JSON.stringify(text)], parts]))];
     for (const [why, pieces, parts] of rows) {
       await t.test(why, async (t) => {
         const s = scene(t);
@@ -1429,6 +1475,24 @@ test('ANTI-REGRESSION: the running companion applies its checks to real requests
     const { text } = await send(port, 'GET', '/', { ...session, 'sec-fetch-site': 'none' });
     for (const part of [count, PROBLEM]) assert.ok(text.includes(part), `the links page holds "${part}"`);
   }
+
+  // In each long run the twentieth character of one group is escaped and that of the next is a surrogate pair.
+  inbox.answers({ ...panelAnswer(
+    naming([], { questions: [{ ...COLOUR_QUESTION, question: 'Read https://example.com/aaaaaaaaaaaaaaaaaaa&bbbbbbbbbbbbbbbbbbb\u{1F600}tail? Now.' }] }),
+    naming([], { questions: [{ ...COLOUR_QUESTION, question: 'Should the companion ship with only these ordinary words?' }] }),
+  ), problems: ['Not read: ccccccccccccccccccc<ddddddddddddddddddd\u{1F600}eee.'] });
+  const { text: broken } = await send(port, 'GET', '/', { ...session, 'sec-fetch-site': 'none' });
+  const wordLines = (text) => text.split('\n').filter((line) => /^<(p>Not read|li>)/.test(line));
+  assert.deepEqual(wordLines(broken.replaceAll('<wbr>', '')), [
+    '<p>Not read: ccccccccccccccccccc&#60;ddddddddddddddddddd\u{1F600}eee.</p>',
+    '<li>Read https://example.com/aaaaaaaaaaaaaaaaaaa&#38;bbbbbbbbbbbbbbbbbbb\u{1F600}tail? Now.</li>',
+    '<li>Should the companion ship with only these ordinary words?</li>',
+  ], 'without its break points the text is unchanged');
+  assert.deepEqual(wordLines(broken), [
+    '<p>Not read: ccccccccccccccccccc&#60;<wbr>ddddddddddddddddddd\u{1F600}<wbr>eee.</p>',
+    '<li>Read https://example.com/<wbr>aaaaaaaaaaaaaaaaaaa&#38;<wbr>bbbbbbbbbbbbbbbbbbb\u{1F600}<wbr>tail? Now.</li>',
+    '<li>Should the companion ship with only these ordinary words?</li>',
+  ], 'a long run can break after every 20 characters, and ordinary words gain no break point');
   inbox.answers(answer);
 
   for (const path of ['/api/inbox', shotPath]) {
@@ -1530,8 +1594,6 @@ test('ANTI-REGRESSION: serve and pair refuse a job environment', ON_LINUX, async
     assert.deepEqual([paired.status, codesIn(paired.output)], [1, []], `pair with ${name}`);
     assert.match(paired.output, /inside a job or a Herdr terminal.*outside Herdr/);
   }
-  await desk.pair();
-  await listeningServe(t, companion, desk);
   const env = Object.fromEntries(names.map((name) => [name, '1']));
   for (const args of [['devices'], ['revoke', 'all']]) assert.equal((await desk.run(args, { env })).status, 0, `${args[0]} is allowed in a job`);
 

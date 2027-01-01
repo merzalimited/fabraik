@@ -1882,14 +1882,27 @@ test('a malformed job label reads Step not read, draws no bar and leaves the oth
     assert.ok(!drawn.includes(hostile), `${why}: the label's text is drawn nowhere`);
   }
 
-  const host = await jobScene({ count: 2, terminals: new Error('no terminals') });
-  const tree = host.render();
-  assert.deepEqual(strings(tree).filter((line) => line.startsWith('Job steps not read')), ['Job steps not read: no terminals'], 'one line says why no step is drawn');
-  for (const address of ['t1', 't2']) {
-    const row = runningRowOf(tree, address);
-    assert.equal(spinnersIn(row).length, 1, `${address}: the row still draws`);
-    assert.deepEqual(stepOf(row), NO_STEP, `${address}: with no bar`);
-    assert.ok(!strings(row).includes('Step not read'), `${address}: and no line of its own`);
+  /** @type {[string, unknown, RegExp][]} */
+  const unread = [
+    ['a terminal list that fails', new Error('no terminals'), /^Job steps not read: no terminals$/],
+    ['an object in place of the terminal list', {}, /^Job steps not read: \S/],
+    ['null in place of the terminal list', null, /^Job steps not read: \S/],
+  ];
+  for (const [why, terminals, cause] of unread) {
+    await t.test(why, async () => {
+      const host = await jobScene({ count: 2, terminals });
+      assert.doesNotThrow(() => host.render(), 'the Inbox still draws');
+      const tree = host.render();
+      const lines = strings(tree).filter((line) => line.startsWith('Job steps not read'));
+      assert.equal(lines.length, 1, 'one line says why no step is drawn');
+      assert.match(lines[0], cause);
+      for (const address of ['t1', 't2']) {
+        const row = runningRowOf(tree, address);
+        assert.equal(spinnersIn(row).length, 1, `${address}: the row still draws`);
+        assert.deepEqual(stepOf(row), NO_STEP, `${address}: with no bar`);
+        assert.ok(!strings(row).includes('Step not read'), `${address}: and no line of its own`);
+      }
+    });
   }
 });
 
