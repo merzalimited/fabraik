@@ -1337,7 +1337,7 @@ const execReply = ({ code = 0, stdout = '', stderr = '', timedOut = false } = {}
 const OWN_LIST_READ = /^exec --on worker --json --timeout 2 -- hc ls --all --json --label fabraik\.role=job(?: --label fabraik\.repository=R_enrolled --label fabraik\.card=[0-9]+)?$/;
 /** @param {PlacedEvent} event */
 const readsOwnList = ({ tool, args }) => tool === 'hc' && OWN_LIST_READ.test(args.join(' '));
-// Its reply, listing the rows `terminals`, whose addresses are bare there, and hiding `hidden` finished ones; `fields` replaces what execReply is given.
+// Its reply, listing the rows `terminals`, where the worker's own addresses are bare and a peer's names the peer, and hiding `hidden` finished ones; `fields` replaces what execReply is given.
 /** @param {object[]} terminals @param {{ hidden?: number } & Parameters<typeof execReply>[0]} [options] */
 const ownListReply = (terminals, { hidden = 0, ...fields } = {}) => ({ code: 0, stderr: '', stdout: execReply({ stdout: JSON.stringify({ hidden_finished: hidden, machines: [], terminals }), ...fields }) });
 
@@ -2260,6 +2260,7 @@ test('ANTI-REGRESSION: 763 a placed job claims and publishes only its own review
 // new behaviour: card #577. Oracle: its criteria 1 and 2, the plan's order, refusal lines and time limits, Herdr's error kinds, and the
 // refusal captured from a real `hc run`. A cause the plan gives no words for is shown as <cause>. In process: one start for each row,
 // over one Home and clone but for the rows that change the Home.
+// existing behaviour: card #839, criterion 2, for the rows whose own list holds a peer's record.
 test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker first and journals before it launches', async (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const shared = placedWorld(t);
@@ -2404,6 +2405,7 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
   const cardRecord = (job, address, labels = {}) => job.addJob(address, 5, 'claude', 'working', { 'fabraik.space': 'spother', 'fabraik.repository': 'R_enrolled', ...labels });
   const INCOMPLETE = refusal('the job list for the card is incomplete; start the card again.');
   const OWN_RECORD = { address: 't9', agent: 'claude', cwd: WORKER_HOME, name: 'enrolled-job-5', parent: 't0', state: 'live', turn: 0 };
+  const PEER_RECORD = { ...OWN_RECORD, address: 'host/t15', name: 'host-job-15' };
   /** @type {Record<string, RefusedRow & { journal?: string }>} */
   const under = {
     'the placement changed': { said: MOVED, lead: (locked) => placedLead(locked ? { placement: 'spare' } : {}) },
@@ -2430,6 +2432,14 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start proves the worker fi
     } },
     "the worker's own list holds a record the combined list omits": { said: INCOMPLETE, ownList: () => ownListReply([OWN_RECORD]) },
     "the worker's own list hides a finished record": { said: INCOMPLETE, ownList: () => ownListReply([], { hidden: 1 }) },
+    "the worker's own list holds, beside a peer's record, a record the combined list omits": { said: INCOMPLETE, ownList: () => ownListReply([PEER_RECORD, OWN_RECORD]) },
+    "the worker's own list hides a finished record beside a peer's record": { said: INCOMPLETE, ownList: () => ownListReply([PEER_RECORD], { hidden: 1 }) },
+    "the worker's own list holds, beside a peer's record, one whose address has an empty machine part": { said: INCOMPLETE,
+      ownList: () => ownListReply([PEER_RECORD, { ...OWN_RECORD, address: '/t9' }]) },
+    "the worker's own list holds, beside a peer's record, one whose address names the worker itself": { said: INCOMPLETE,
+      ownList: () => ownListReply([PEER_RECORD, { ...OWN_RECORD, address: 'worker/t9' }]) },
+    "the worker's own list holds, beside a peer's record, one with a blank address": { said: INCOMPLETE,
+      ownList: () => ownListReply([PEER_RECORD, { ...OWN_RECORD, address: '' }]) },
     "the worker's own list ends with another exit code": { said: INCOMPLETE, ownList: () => ownListReply([], { code: 1, stderr: 'token sk-SECRET' }) },
     "the run that reads the worker's own list fails although it printed an empty list": { said: INCOMPLETE, ownList: () => ({ ...ownListReply([]), code: 1, stderr: 'token sk-SECRET' }) },
     "the worker's own list times out there": { said: INCOMPLETE, ownList: () => ownListReply([], { timedOut: true }) },
