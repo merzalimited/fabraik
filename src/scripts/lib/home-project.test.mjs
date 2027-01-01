@@ -729,6 +729,52 @@ test("ANTI-REGRESSION: home project use: a clone's position is usable where a la
   }), expected);
 });
 
+// existing behaviour: the oracle is the job's base, which resolved each position once.
+test('ANTI-REGRESSION: home project use: a folder replaced while it is looked up is answered from the one position first read', (t) => {
+  // What `ask` answers where `folder` is replaced by `replacement` once it has been resolved. The module reads
+  // `realpathSync.native` at each call, so it sees the change.
+  const whileReplaced = (/** @type {string} */ folder, /** @type {string} */ replacement, /** @type {() => unknown} */ ask) => {
+    const native = fileSystem.realpathSync.native;
+    let resolutions = 0;
+    const resolving = t.mock.method(fileSystem.realpathSync, 'native',
+      (/** @type {string} */ path) => native(path === folder && resolutions++ > 0 ? replacement : path));
+    try {
+      return ask();
+    } finally {
+      resolving.mock.restore();
+    }
+  };
+  const uncoordinatedHome = (/** @type {string} */ name) => {
+    const root = join(base, name);
+    home({ projects: [entry({ path: join(root, 'projects', 'enrolled'), repositoryId: 'R_enrolled', coordinated: false })] }, { root });
+    return root;
+  };
+  const jobHomeAt = (/** @type {string} */ name) => {
+    const root = uncoordinatedHome(name);
+    git(['init', '-q', root]);
+    commit(root);
+    git(['-C', root, 'update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    const folder = join(root, 'worktrees', 'enrolled', 'job-7');
+    mkdirSync(folder, { recursive: true });
+    return { root, folder };
+  };
+  const first = jobHomeAt('replaced-first');
+  const second = jobHomeAt('replaced-second');
+  const root = uncoordinatedHome('replaced-position');
+  const cloneFolder = clone('enrolled', 'enrolled-owner/enrolled-repo', root);
+
+  const cause = (/** @type {string} */ asked) => `${listOf(asked)}: project "enrolled" is not marked "coordinated": true`;
+  assert.deepEqual(answersOf({
+    'a job': () => whileReplaced(first.folder, second.folder,
+      () => homeProjectModule.admittedHomeJob(first.folder)),
+    "a clone's position": () => whileReplaced(root, idleFolder,
+      () => use(root, { position: cloneFolder, runtimesOf: claudeOnly })),
+  }), {
+    'a job': { threw: cause(first.root) },
+    "a clone's position": { use: 'refused', home: root, cause: cause(root) },
+  });
+});
+
 test('ANTI-REGRESSION: home project use: a checkout is admitted on layout and says so, with or without a list', () => {
   assertLookupExported();
   /** @type {Record<string, unknown>} */
