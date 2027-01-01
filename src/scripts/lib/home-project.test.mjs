@@ -436,6 +436,8 @@ test('home project home data: enrollingHome fails on an unreadable list only for
   const under = join(broken, 'projects', 'anything');
   assert.throws(() => enrollingHome(under, [claiming, broken]), refusal);
   assert.deepEqual(enrollingHome(enrolledClone, [broken, claiming]), { use: 'usable', home: claiming, entry: entry() }, 'a folder elsewhere ignores the broken home');
+  const listless = home(null, { agents: 'absent' });
+  assert.deepEqual(enrollingHome(join(listless, 'projects', 'anything'), [listless]), { use: 'unlisted' }, 'a home that keeps no list lists nothing');
 });
 
 const lookup = /** @type {{ homeProjectUse: (question: { home: string, find: Record<string, unknown> }) => ProjectAnswer,
@@ -549,9 +551,6 @@ test('ANTI-REGRESSION: home project use: one lookup gives each way of finding a 
     'name with clone: another folder': { use: 'refused', home: root, cause: `--clone ${otherOriginClone} is not project "enrolled"'s clone ${enrolled.path}` },
     'name with clone: a rewritten effective origin': { use: 'refused', home: rewrittenRoot,
       cause: 'git sends project "enrolled"\'s clone origin somewhere other than enrolled-owner/enrolled-repo' },
-    'folder: usable': { use: 'usable', home: root, entry: enrolled },
-    'folder: refused': { use: 'refused', home: root, cause: notCoordinated },
-    'folder: unlisted': { use: 'unlisted', home: root, cause: ANY_TEXT },
     'repositoryId: usable': { use: 'usable', home: root, entry: enrolled },
     'repositoryId: refused': { use: 'refused', home: root, cause: notCoordinated },
     'repositoryId: unlisted': { use: 'unlisted', home: root, cause: ANY_TEXT },
@@ -610,9 +609,6 @@ test('ANTI-REGRESSION: home project use: one lookup gives each way of finding a 
     'name with clone: its clone': () => use(root, { name: 'enrolled', enrolledOnly: true, clone: enrolled.path }),
     'name with clone: another folder': () => use(root, { name: 'enrolled', enrolledOnly: true, clone: otherOriginClone }),
     'name with clone: a rewritten effective origin': () => use(rewrittenRoot, { name: 'enrolled', enrolledOnly: true, clone: rewritten.path }),
-    'folder: usable': () => use(root, { folder: enrolled.path }),
-    'folder: refused': () => withoutListPath(use(root, { folder: uncoordinated.path })),
-    'folder: unlisted': () => anyCause(use(root, { folder: otherOriginClone })),
     'repositoryId: usable': () => use(root, { repositoryId: 'R_enrolled' }),
     'repositoryId: refused': () => withoutListPath(use(root, { repositoryId: 'R_idle' })),
     'repositoryId: unlisted': () => anyCause(use(root, { repositoryId: 'R_absent' })),
@@ -743,7 +739,8 @@ const whileReplaced = (t, /** @type {string} */ folder, /** @type {string} */ re
   }
 };
 const uncoordinatedHome = (/** @type {string} */ name) => {
-  const root = join(base, name);
+  // The native long form: the lookup answers with it, and on Windows `base` may keep an 8.3 short name.
+  const root = join(realpathSync.native(base), name);
   home({ projects: [entry({ path: join(root, 'projects', 'enrolled'), repositoryId: 'R_enrolled', coordinated: false })] }, { root });
   return root;
 };
@@ -780,7 +777,8 @@ test('ANTI-REGRESSION: home project use: a folder replaced while it is looked up
 test("ANTI-REGRESSION: home project use: a folder replaced while it is looked up keeps each check's own fresh read", (t) => {
   assertLookupExported();
   const coordinatedAt = (/** @type {string} */ name) => {
-    const root = join(base, name);
+    // The native long form, as in uncoordinatedHome.
+    const root = join(realpathSync.native(base), name);
     const enrolled = entry({ path: clone('enrolled', 'enrolled-owner/enrolled-repo', root), repositoryId: 'R_enrolled' });
     home({ projects: [enrolled] }, { root });
     return { root, enrolled };
@@ -817,6 +815,24 @@ test("ANTI-REGRESSION: home project use: a folder replaced while it is looked up
     "a job's Home, while it is compared": null,
     'a job, while its registration is checked': {
       threw: `${listOf(registered.root)}: --worktree ${alias} is not a registered worktree of the listed project's clone ${registered.enrolled.path}` },
+  });
+});
+
+// existing behaviour: the oracle is the job's base, which compared coordinated entries only.
+test('ANTI-REGRESSION: home project use: an enrolled clone replaced while it is looked up is found before any uncoordinated project is compared', (t) => {
+  const listedBefore = home({ projects: [idleEntry, entry()] });
+  const idleAlone = home({ projects: [idleEntry] });
+  const enrolling = home({ projects: [entry()] });
+  // The base resolves the clone three times up to its match: once for the list's uniqueness check and twice to compare it.
+  const found = (/** @type {string[]} */ homes) => whileReplaced(t, enrolledClone, otherOriginClone,
+    () => enrollingHome(enrolledClone, homes), 3);
+
+  assert.deepEqual(answersOf({
+    'an uncoordinated project listed before it': () => found([listedBefore]),
+    'an uncoordinated project in an earlier Home': () => found([idleAlone, enrolling]),
+  }), {
+    'an uncoordinated project listed before it': { use: 'usable', home: listedBefore, entry: entry() },
+    'an uncoordinated project in an earlier Home': { use: 'usable', home: enrolling, entry: entry() },
   });
 });
 
@@ -870,7 +886,6 @@ test('ANTI-REGRESSION: home project use: a missing, linked or invalid list keeps
   const finds = (/** @type {string} */ root) => ({
     clone: { clone: enrolledClone, runtimes: ['claude'] },
     name: { name: 'enrolled', enrolledOnly: true },
-    folder: { folder: enrolledClone },
     repositoryId: { repositoryId: 'R_enrolled' },
     position: { position: join(root, 'projects', 'enrolled'), runtimesOf: claudeOnly },
     job: { job: join(root, 'worktrees', 'enrolled', 'job-7') },
@@ -879,11 +894,11 @@ test('ANTI-REGRESSION: home project use: a missing, linked or invalid list keeps
   const notHome = { threw: `${listOf(missing)}: ${missing} is not a home: ${join(missing, '.agents')} does not exist` };
   const unlisted = { use: 'unlisted', home: missing, cause: ANY_TEXT };
   const everyFind = (/** @type {string} */ threw) => ({
-    clone: { threw }, name: { threw }, folder: { threw }, repositoryId: { threw }, position: { threw }, job: { threw }, bound: { threw },
+    clone: { threw }, name: { threw }, repositoryId: { threw }, position: { threw }, job: { threw }, bound: { threw },
   });
   const expected = {
     missing: {
-      clone: notHome, name: notHome, folder: unlisted, repositoryId: unlisted, position: unlisted, job: unlisted,
+      clone: notHome, name: notHome, repositoryId: unlisted, position: unlisted, job: unlisted,
       bound: { use: 'refused', home: missing, cause: `0 enrolled projects of ${missing} record the repository ID R_enrolled` },
     },
     linked: everyFind(`${listOf(linked)}: ${join(linked, '.agents')} is a symbolic link, so ${linked} is not a home`),
