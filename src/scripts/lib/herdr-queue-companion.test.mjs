@@ -1,13 +1,17 @@
-// herdr-queue-companion.test.mjs: the Inbox's answer to the Queue companion, the file it writes for each request, and the companion's own pairing store and desk commands. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
+// herdr-queue-companion.test.mjs: the Inbox's answer to the Queue companion, the file it writes for each request, and the companion's own pairing store, desk commands and server at the desk. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { loadPanel, HOME, ASKS_FOLDER, queueItem, panelCache, retroItem, strings, nodesOf, nodeWithId, buttonOf, nextTurn, commandsRun,
   waitingMenu, menuAskId, herdrAgent, menusPrint, inboxScene, DELIVER_VERSION, COLOUR_QUESTION, printed, refusedWith, storedShot, flowOf,
-  assertInOrder, temporaryFolder, writeAsk, codexAnswerCommand, terminalList, CODEX, realFolder, sha256 } from './herdr-queue-fixtures.mjs';
+  assertInOrder, temporaryFolder, writeAsk, codexAnswerCommand, terminalList, CODEX, realFolder, sha256, bytesUnder } from './herdr-queue-fixtures.mjs';
 
 // --- The panel answers the companion (card #641) ---
 //
@@ -752,4 +756,573 @@ test('ANTI-REGRESSION: the desk lists and revokes devices, and nothing stored ca
     for (const text of stored) assert.equal(store.use(text, 'desk'), false, 'a stored value sent as a cookie is refused');
     assert.equal(store.use(token, 'desk'), true, 'the token itself is accepted');
   });
+});
+
+// --- The server at the desk (card #641) ---
+//
+// `decide` runs in process; the rest is wire proof, with real files and a server on a free port of 127.0.0.1. Every rule, header,
+// cookie and text is written by hand from the card's item 4 and the approved plan's "Which requests are accepted", "Same items" and
+// "Pairing and sessions". Requests go through `node:http`, because `fetch` lets no test set Host or Sec-Fetch-Site. Recurring cost:
+// under a second, one second on a held store and one real process.
+//
+// What `companion.mjs` adds here:
+// - `decide({ method, url, headers }, known)`: the whole policy, in the shape Node gives a request. `known` is `{ port, use }`: the
+//   port listened on, and the store's `use(token, channel)`, called only once every other check has passed. It returns
+//   `{ route, channel }` for an accepted request, with the session's `token` on 'links', 'inbox' and 'screenshot' and the
+//   screenshot's `hash`; or `{ status }` and no `route` for a refused one. Routes: 'form', 'links', 'pair', 'inbox', 'screenshot'.
+// - `askPanel(folder, { wait })`: the companion's one asker for that `fabraik-companion` folder, as `{ ask(), close() }`. `ask()`
+//   resolves to the panel's parsed answer or rejects with an Error whose message is the fixed cause. It looks for the answer after
+//   each `wait(50)` and gives up once those add up to 3 seconds. `close()` resolves once late answers to its own values are removed.
+// - `openShot(home, hash, answer, now, read)`: resolves to `{ bytes, type }`, or to null for every refusal. `read(handle)` takes the
+//   `node:fs/promises` file handle.
+// - `main(['serve'])` resolves to the exit code once the server has ended. Beside slice 2's `env`, `output` and `now` it reads
+//   `port` (0 takes a free one), `wait` as above, `log(line)`, and `signal`, an AbortSignal that stops it with exit 0 and closes every
+//   connection. Once it listens it prints the one line `Listening on http://127.0.0.1:<port>`.
+//   - A log line is `<toISOString() time> <route> <status>`, then a fixed reason code where refused, logged before the reply is sent.
+//   - Replies: 200 HTML for the form, which posts `code` to `/pair`, and for the links, whose only links are `/api/inbox` and
+//     `/api/screenshots/<hash>`; 303 to `/` for a pairing; 200 JSON, the panel's answer whole; 200 and the bytes of a screenshot.
+//     403 for a wrong code, 413 for a pairing body over 1 KiB, which is no try, 404 for a screenshot not served, and 503 whose text
+//     is the cause alone for a panel or store that cannot answer.
+
+const DID_NOT_ANSWER = "Herdr's Inbox did not answer. Open Herdr and show the Inbox.";
+const COULD_NOT_BE_READ = "Herdr's Inbox gave an answer that could not be read. Try again.";
+const TWO_INBOXES = 'Two Inboxes are open in Herdr. Close one.';
+const STORE_BUSY = 'The pairing store is busy. Try again.';
+const COMPANION = fileURLToPath(new URL('../../.agents/herdr/fabraik-queue/companion.mjs', import.meta.url));
+const MAX_SHOT = 8 * 1024 * 1024;
+
+// The panel's answer in the shape slice 1 proves, and an item of it that names `shots`.
+const panelAnswer = (...items) => ({ format: 1, waiting: items.length, unsure: false, problems: [], items });
+const naming = (shots, fields = {}) => sessionItem(1, asRead(deliverAsk(1, fields)), { merge: asRead(reviewMerge({ screenshots: shots })), shots });
+
+// Herdr's Inbox as the companion sees it. It looks at each wait of the companion, so no case waits by the clock, and writes what
+// `reply(look)` returns, where `look` counts the looks since the present value was first seen.
+function inboxStandIn(folder) {
+  const requested = () => {
+    try {
+      return JSON.parse(readFileSync(join(folder, 'request.json'), 'utf8')).value;
+    } catch {
+      return undefined;
+    }
+  };
+  let looks = 0;
+  const inbox = { reply: (/** @type {number} */ _look) => /** @type {string | undefined} */ (undefined), values: /** @type {string[]} */ ([]), waited: 0,
+    fileOf: (value) => join(folder, `answer-${value}.json`),
+    answers: (answer) => { inbox.reply = (look) => (look === 1 ? JSON.stringify(answer) : undefined); },
+    async wait(ms) {
+      inbox.waited += ms;
+      await nextTurn();
+      const value = requested();
+      if (typeof value !== 'string') return;
+      if (value !== inbox.values.at(-1)) {
+        inbox.values.push(value);
+        looks = 0;
+      }
+      looks += 1;
+      const text = inbox.reply(looks);
+      if (text !== undefined) writeFileSync(inbox.fileOf(value), text);
+    } };
+  return inbox;
+}
+
+// Stores `bytes` as the panel stores a screenshot, and gives its name.
+function storeShot(home, bytes, extension = 'png') {
+  const hash = sha256(bytes);
+  const path = `fabraik-queue/shots/${hash}.${extension}`;
+  mkdirSync(join(home, 'fabraik-queue', 'shots'), { recursive: true });
+  writeFileSync(join(home, path), bytes);
+  return { hash, path, file: join(home, path) };
+}
+
+// Starts `serve` and waits until it listens or ends; the test's end stops it, a failed assertion included.
+async function startServe(t, { main }, desk, seams = {}) {
+  const stop = new AbortController();
+  const inbox = inboxStandIn(desk.folder);
+  const server = { inbox, log: /** @type {string[]} */ ([]), output: '', port: 0, status: /** @type {number | undefined} */ (undefined), stop: () => { stop.abort(); return ended; } };
+  const { promise: listening, resolve } = Promise.withResolvers();
+  const output = (text) => {
+    server.output += text;
+    const [, port] = /^Listening on http:\/\/127\.0\.0\.1:(\d+)$/m.exec(server.output) ?? [];
+    if (port) resolve(Number(port));
+  };
+  const ended = main(['serve', '--home', desk.home], { env: {}, output, now: () => desk.clock.now, port: 0, wait: inbox.wait,
+    log: (line) => { server.log.push(line); }, signal: stop.signal, ...seams });
+  t.after(server.stop);
+  await Promise.race([listening.then((port) => { server.port = port; }), ended.then((status) => { server.status = status; })]);
+  return server;
+}
+async function listeningServe(t, companion, desk) {
+  const server = await startServe(t, companion, desk);
+  assert.notEqual(server.port, 0, `serve listens; it ended with exit ${server.status}`);
+  return server;
+}
+
+const EVERY_REPLY = {
+  'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin',
+  'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'", 'referrer-policy': 'same-origin',
+};
+// Sends one request on its own connection, with the Host a browser at the desk sends unless `headers` gives another.
+async function send(port, method, path, headers = {}, { body = '', address = '127.0.0.1' } = {}) {
+  const reply = await new Promise((resolve, reject) => {
+    const sent = httpRequest({ host: address, port, method, path, agent: false, headers: { host: `127.0.0.1:${port}`, ...headers } }, (received) => {
+      const chunks = /** @type {Buffer[]} */ ([]);
+      received.on('data', (chunk) => chunks.push(chunk));
+      received.on('error', reject);
+      received.on('end', () => {
+        const bytes = Buffer.concat(chunks);
+        resolve({ status: received.statusCode, headers: received.headers, bytes, text: bytes.toString('utf8') });
+      });
+    });
+    sent.on('error', reject);
+    sent.end(body);
+  });
+  for (const [name, value] of Object.entries(EVERY_REPLY)) assert.equal(reply.headers[name], value, `${method} ${path} answers ${reply.status} with ${name}`);
+  return reply;
+}
+const sendCode = (port, code, body = `code=${code}`) => send(port, 'POST', '/pair',
+  { origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/x-www-form-urlencoded' }, { body });
+const deskCookie = (token) => `fabraik-companion=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`;
+// Pairs through the form's own request and gives the token of the cookie it sets.
+async function pairThrough(server, code) {
+  const reply = await sendCode(server.port, code);
+  assert.deepEqual([reply.status, reply.headers.location], [303, '/'], 'the right code pairs and goes to the links');
+  const [, token] = /^fabraik-companion=([0-9a-f]{64});/.exec(reply.headers['set-cookie']?.[0] ?? '') ?? [];
+  assert.ok(token, 'the pairing sets a session cookie');
+  assert.deepEqual(reply.headers['set-cookie'], [deskCookie(token)]);
+  return token;
+}
+const sessionOf = (token) => ({ 'sec-fetch-site': 'same-origin', cookie: `fabraik-companion=${token}` });
+
+// new behaviour (card #641, claim T3.1), in process. Each refusal changes one thing of a request accepted just before.
+test('ANTI-REGRESSION: the companion refuses every desk request that lacks one required proof', ON_LINUX, async () => {
+  const companion = await loadCompanion();
+  const TOKEN = 'a'.repeat(64);
+  const HASH = 'b'.repeat(64);
+  const DESK = 'http://127.0.0.1:27641';
+  const host = '127.0.0.1:27641';
+  const cookie = `fabraik-companion=${TOKEN}`;
+  let uses = 0;
+  const known = { port: 27641, use: (token, channel) => {
+    uses += 1;
+    return token === TOKEN && channel === 'desk';
+  } };
+  const FORM = { method: 'GET', url: '/', headers: { host, 'sec-fetch-site': 'none' } };
+  const LINKS = { method: 'GET', url: '/', headers: { host, 'sec-fetch-site': 'same-origin', cookie } };
+  const PAIR = { method: 'POST', url: '/pair', headers: { host, origin: DESK, 'sec-fetch-site': 'same-origin' } };
+  const INBOX = { method: 'GET', url: '/api/inbox', headers: { host, 'sec-fetch-site': 'same-origin', cookie } };
+  const SHOT_READ = { method: 'GET', url: `/api/screenshots/${HASH}`, headers: { host, 'sec-fetch-site': 'same-origin', cookie } };
+  const ALL = [FORM, LINKS, PAIR, INBOX, SHOT_READ];
+  // `headers` with an undefined value are left out.
+  const changed = (request, { headers = {}, ...fields }) => ({ ...request, ...fields,
+    headers: Object.fromEntries(Object.entries({ ...request.headers, ...headers }).filter(([, value]) => value !== undefined)) });
+  const decided = (request, change = {}) => companion.decide(changed(request, change), known);
+  const assertRefused = (request, change, status) => {
+    const why = `${request.method} ${request.url} with ${JSON.stringify(change)}`;
+    const before = uses;
+    const decision = decided(request, change);
+    assert.deepEqual([decision.status, decision.route], [status, undefined], why);
+    if (status !== 401) assert.equal(uses, before, `${why} is refused before the session is used`);
+  };
+
+  const links = { route: 'links', channel: 'desk', token: TOKEN };
+  assert.deepEqual(decided(FORM), { route: 'form', channel: 'desk' });
+  assert.deepEqual(decided(LINKS), links);
+  assert.deepEqual(decided(LINKS, { headers: { 'sec-fetch-site': 'none' } }), links, 'an address typed by the owner');
+  assert.deepEqual(decided(PAIR), { route: 'pair', channel: 'desk' });
+  assert.deepEqual(decided(INBOX), { route: 'inbox', channel: 'desk', token: TOKEN });
+  assert.deepEqual(decided(INBOX, { headers: { origin: DESK } }), { route: 'inbox', channel: 'desk', token: TOKEN }, 'its own Origin');
+  assert.deepEqual(decided(INBOX, { headers: { cookie: `other=1; ${cookie}` } }), { route: 'inbox', channel: 'desk', token: TOKEN }, 'beside another cookie');
+  assert.deepEqual(decided(SHOT_READ), { route: 'screenshot', channel: 'desk', token: TOKEN, hash: HASH });
+
+  for (const request of ALL) {
+    for (const wrong of ['localhost:27641', 'computer.example.ts.net', '127.0.0.1:27642', '127.0.0.1', undefined]) assertRefused(request, { headers: { host: wrong } }, 403);
+    for (const mark of ['x-forwarded-host', 'x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-other', 'tailscale-user-login', 'tailscale-funnel-request', 'tailscale-other']) {
+      assertRefused(request, { headers: { [mark]: host } }, 403);
+    }
+    for (const origin of ['http://127.0.0.1:3000', 'http://localhost:27641', 'https://127.0.0.1:27641', 'null']) assertRefused(request, { headers: { origin } }, 403);
+  }
+  // What Tailscale Serve sends for the owner, which slice 4 accepts only where `known` names the computer and its owner.
+  assertRefused(INBOX, { headers: { host: 'computer.example.ts.net', 'x-forwarded-host': 'computer.example.ts.net', 'x-forwarded-proto': 'https',
+    'tailscale-user-login': 'owner@example.com', cookie: `__Host-${cookie}` } }, 403);
+  assertRefused(PAIR, { headers: { origin: undefined } }, 403);
+  for (const request of [PAIR, INBOX, SHOT_READ]) {
+    for (const site of ['same-site', 'cross-site', 'none', undefined]) assertRefused(request, { headers: { 'sec-fetch-site': site } }, 403);
+  }
+  for (const site of ['same-site', 'cross-site', undefined]) {
+    assert.deepEqual(decided(LINKS, { headers: { 'sec-fetch-site': site } }), { route: 'form', channel: 'desk' }, `the links page from ${site} is the form`);
+  }
+  for (const wrong of [undefined, `${cookie}; ${cookie}`, `fabraik-companion=${'c'.repeat(64)}`, 'fabraik-companion=', `__Host-${cookie}`]) {
+    for (const request of [INBOX, SHOT_READ]) assertRefused(request, { headers: { cookie: wrong } }, 401);
+    assert.deepEqual(decided(LINKS, { headers: { cookie: wrong } }), { route: 'form', channel: 'desk' }, `the links page with the cookie ${wrong} is the form`);
+  }
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']) for (const request of [FORM, INBOX, SHOT_READ]) assertRefused(request, { method }, 405);
+  for (const method of ['GET', 'PUT']) assertRefused(PAIR, { method }, 405);
+  for (const url of ['/other', '/api', '/api/inbox/', '/api/screenshots/', `/api/screenshots/${HASH.slice(1)}`, `/api/screenshots/${HASH}.png`]) assertRefused(INBOX, { url }, 404);
+});
+
+// new behaviour (card #641, claim T3.2).
+test('ANTI-REGRESSION: the companion uses only the answer to its own request and deletes only its own files', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const ANSWER = panelAnswer(naming([SHOT]));
+  const scene = (t) => {
+    const folder = realFolder(t);
+    const inbox = inboxStandIn(folder);
+    const panel = companion.askPanel(folder, { wait: inbox.wait });
+    const answersLeft = () => readdirSync(folder).filter((name) => name.startsWith('answer-')).sort();
+    return { folder, inbox, panel, answersLeft };
+  };
+  const assertSettled = ({ folder, answersLeft }, left = []) => {
+    assert.deepEqual(JSON.parse(readFileSync(join(folder, 'request.json'), 'utf8')), {}, 'nothing is asked any more');
+    assert.deepEqual(answersLeft(), left, 'the answers left in the folder');
+  };
+
+  await t.test('its own answer, each time to a fresh value', async (t) => {
+    const s = scene(t);
+    s.inbox.answers(ANSWER);
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    assertSettled(s);
+    const later = panelAnswer();
+    s.inbox.answers(later);
+    assert.deepEqual(await s.panel.ask(), later);
+    assertSettled(s);
+    assert.equal(new Set(s.inbox.values).size, 2, 'the second request has its own value');
+    for (const value of s.inbox.values) assert.match(value, /^[0-9a-f]{32}$/);
+  });
+
+  await t.test('a half-written answer is waited for', async (t) => {
+    const s = scene(t);
+    const text = JSON.stringify(ANSWER);
+    s.inbox.reply = (look) => ({ 1: '', 2: text.slice(0, 40), 5: text })[look];
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    assertSettled(s);
+  });
+
+  await t.test('callers during an exchange share the next one', async (t) => {
+    const s = scene(t);
+    /** @type {Promise<unknown>[]} */
+    const late = [];
+    s.inbox.reply = (look) => {
+      if (look !== 1) return undefined;
+      if (s.inbox.values.length === 1) late.push(s.panel.ask(), s.panel.ask());
+      return JSON.stringify({ ...panelAnswer(), waiting: s.inbox.values.length });
+    };
+    assert.equal((await s.panel.ask()).waiting, 1);
+    assert.deepEqual((await Promise.all(late)).map((answer) => /** @type {{ waiting: number }} */ (answer).waiting), [2, 2], 'neither takes the answer already on its way');
+    assert.equal(s.inbox.values.length, 2, 'the two share one exchange');
+    assertSettled(s);
+  });
+
+  await t.test('no answer, and a damaged one, after three seconds', async (t) => {
+    const s = scene(t);
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    assert.equal(s.inbox.waited, 3000);
+    assertSettled(s);
+    s.inbox.reply = (look) => (look === 1 ? 'sentinel' : undefined);
+    await assert.rejects(s.panel.ask(), { message: COULD_NOT_BE_READ });
+    assert.equal(s.inbox.waited, 6000);
+    assertSettled(s);
+  });
+
+  await t.test('a refusal, and an answer of the wrong shape, at once', async (t) => {
+    const s = scene(t);
+    s.inbox.answers({ format: 1, refused: 'two-inboxes' });
+    await assert.rejects(s.panel.ask(), { message: TWO_INBOXES });
+    for (const wrong of [{ format: 1, refused: 'sentinel' }, null, [], {}, { ...ANSWER, format: 2 }, { ...ANSWER, items: {} }, { ...ANSWER, items: [null] }]) {
+      s.inbox.answers(wrong);
+      await assert.rejects(s.panel.ask(), { message: COULD_NOT_BE_READ }, JSON.stringify(wrong));
+    }
+    assert.equal(s.inbox.waited, 8 * 50, 'each of the eight is settled at its first look');
+    assertSettled(s);
+  });
+
+  await t.test('a late answer is removed, unread, at the next exchange or at the close', async (t) => {
+    const s = scene(t);
+    const answerLate = () => writeFileSync(s.inbox.fileOf(s.inbox.values.at(-1)), JSON.stringify(panelAnswer()));
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    answerLate();
+    s.inbox.answers(ANSWER);
+    assert.deepEqual(await s.panel.ask(), ANSWER, 'the late answer is not used');
+    assertSettled(s);
+    s.inbox.reply = () => undefined;
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    answerLate();
+    await s.panel.close();
+    assertSettled(s);
+  });
+
+  await t.test("an earlier run's answer is neither read nor removed", async (t) => {
+    const s = scene(t);
+    const earlier = `answer-${'f'.repeat(32)}.json`;
+    const text = JSON.stringify(panelAnswer());
+    writeFileSync(join(s.folder, earlier), text);
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    s.inbox.answers(ANSWER);
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    await s.panel.close();
+    assertSettled(s, [earlier]);
+    assert.equal(readFileSync(join(s.folder, earlier), 'utf8'), text);
+  });
+});
+
+// new behaviour (card #641, claim T3.3). Each case first serves the screenshot, so only its one change can be refused.
+test('ANTI-REGRESSION: a screenshot is served only while a waiting item names it and its bytes match', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const PICTURE = Buffer.from('a made-up picture');
+  const open = (home, shot, answer = panelAnswer(naming([shot.path]))) => companion.openShot(home, shot.hash, answer, () => START);
+  const assertServed = async (opened, bytes, type = 'image/png') => {
+    const shot = await opened;
+    assert.ok(shot, 'the screenshot is served');
+    assert.ok(Buffer.from(shot.bytes).equals(bytes), 'with its own bytes');
+    assert.equal(shot.type, type);
+  };
+
+  await t.test('its bytes and type', async (t) => {
+    const home = realFolder(t);
+    for (const [extension, type] of [['png', 'image/png'], ['jpg', 'image/jpeg'], ['jpeg', 'image/jpeg'], ['gif', 'image/gif'], ['webp', 'image/webp']]) {
+      const bytes = Buffer.from(`a made-up ${extension}`);
+      await assertServed(open(home, storeShot(home, bytes, extension)), bytes, type);
+    }
+  });
+
+  await t.test('not named', async (t) => {
+    const home = realFolder(t);
+    const shot = storeShot(home, PICTURE);
+    const other = storeShot(home, Buffer.from('another picture'));
+    await assertServed(open(home, shot), PICTURE);
+    for (const answer of [panelAnswer(), panelAnswer(naming([])), panelAnswer(naming([other.path]))]) assert.equal(await open(home, shot, answer), null);
+  });
+
+  const moveBehindLink = (path, moved) => {
+    renameSync(path, moved);
+    symlinkSync(moved, path);
+  };
+  const harms = {
+    'a linked file': ({ home, file }) => moveBehindLink(file, join(home, 'moved.png')),
+    'a linked shots folder': ({ home }) => moveBehindLink(join(home, 'fabraik-queue', 'shots'), join(home, 'moved')),
+    'a linked fabraik-queue folder': ({ home }) => moveBehindLink(join(home, 'fabraik-queue'), join(home, 'moved')),
+    'changed bytes': ({ file }) => writeFileSync(file, 'another picture!!'),
+    'a missing file': ({ file }) => rmSync(file),
+  };
+  for (const [why, harm] of Object.entries(harms)) {
+    await t.test(why, async (t) => {
+      const home = realFolder(t);
+      const shot = storeShot(home, PICTURE);
+      await assertServed(open(home, shot), PICTURE);
+      harm({ home, file: shot.file });
+      assert.equal(await open(home, shot), null);
+    });
+  }
+
+  await t.test('8 MiB and one byte more', async (t) => {
+    const home = realFolder(t);
+    const largest = Buffer.alloc(MAX_SHOT);
+    await assertServed(open(home, storeShot(home, largest)), largest);
+    // Compared here, because a failed `assert.equal` would print 8 MiB and end the whole file.
+    const larger = await open(home, storeShot(home, Buffer.alloc(MAX_SHOT + 1)));
+    assert.ok(larger === null, 'one byte more is refused');
+  });
+
+  // A pipe no one writes reads as no bytes, so it takes the name of an empty file: its hash matches and only its kind is wrong.
+  await t.test('a pipe', async (t) => {
+    const home = realFolder(t);
+    const empty = storeShot(home, Buffer.alloc(0));
+    await assertServed(open(home, empty), Buffer.alloc(0));
+    rmSync(empty.file);
+    assert.equal(spawnSync('mkfifo', [empty.file]).status, 0, 'the named pipe is made');
+    assert.equal(await open(home, empty), null);
+  });
+
+  await t.test('a deadline that comes while the file is read', async (t) => {
+    const home = realFolder(t);
+    const shot = storeShot(home, PICTURE);
+    const other = storeShot(home, Buffer.from('another picture'));
+    const DEADLINE = START + MINUTE;
+    const held = naming([shot.path], { deadline: DEADLINE });
+    const openReading = async (answer, after) => {
+      let clock = DEADLINE - 1;
+      let reads = 0;
+      const opened = await companion.openShot(home, shot.hash, answer, () => clock, async (handle) => {
+        reads += 1;
+        const bytes = await handle.readFile();
+        clock = after;
+        return bytes;
+      });
+      assert.equal(reads, 1, 'the file is read once');
+      return opened;
+    };
+    await assertServed(openReading(panelAnswer(held), DEADLINE - 1), PICTURE);
+    assert.equal(await openReading(panelAnswer(held), DEADLINE), null);
+    assert.equal(await openReading(panelAnswer(held, naming([other.path])), DEADLINE), null, 'an item that waits but names another picture');
+    await assertServed(openReading(panelAnswer(held, naming([shot.path])), DEADLINE), PICTURE);
+  });
+});
+
+// new behaviour (card #641, claim T3.4).
+test('ANTI-REGRESSION: the running companion applies its checks to real requests', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const desk = computer(t, companion);
+  const server = await listeningServe(t, companion, desk);
+  const { port, inbox } = server;
+  const PICTURE = Buffer.from('a made-up picture');
+  const shot = storeShot(desk.home, PICTURE);
+  const answer = panelAnswer(naming([shot.path], { questions: [{ ...COLOUR_QUESTION, question: 'Ship <img src=x>?' }] }));
+  inbox.answers(answer);
+  const shotPath = `/api/screenshots/${shot.hash}`;
+
+  const form = await send(port, 'GET', '/', { 'sec-fetch-site': 'none' });
+  assert.equal(form.status, 200);
+  assert.match(form.headers['content-type'], /^text\/html/);
+  for (const part of ['<form', 'action="/pair"', 'name="code"']) assert.ok(form.text.includes(part), `the pairing form holds ${part}`);
+
+  const code = await desk.pair();
+  const wrong = await sendCode(port, wrongFor(code));
+  assert.deepEqual([wrong.status, wrong.headers['set-cookie']], [403, undefined], 'a wrong code pairs nothing');
+  const long = `code=${code}&more=`;
+  assert.equal((await sendCode(port, code, long.padEnd(1025, 'x'))).status, 413, 'a body one byte over 1 KiB');
+  const token = await pairThrough(server, code);
+  const again = await sendCode(port, code);
+  assert.deepEqual([again.status, again.text], [403, wrong.text], 'a used code gets the same answer as a wrong one');
+
+  const session = sessionOf(token);
+  const read = await send(port, 'GET', '/api/inbox', session);
+  assert.equal(read.status, 200);
+  assert.match(read.headers['content-type'], /^application\/json/);
+  assert.deepEqual(JSON.parse(read.text), answer);
+  assert.deepEqual(read.headers['set-cookie'], [deskCookie(token)], 'the read starts the 30 days again in the browser too');
+
+  const links = await send(port, 'GET', '/', { ...session, 'sec-fetch-site': 'none' });
+  assert.equal(links.status, 200);
+  assert.match(links.headers['content-type'], /^text\/html/);
+  assert.deepEqual([...links.text.matchAll(/href="([^"]*)"/g)].map(([, href]) => href), ['/api/inbox', shotPath]);
+  assert.ok(!links.text.includes('<img'), "no markup of a question's text reaches the page");
+
+  const picture = await send(port, 'GET', shotPath, session);
+  assert.deepEqual([picture.status, picture.headers['content-type']], [200, 'image/png']);
+  assert.ok(picture.bytes.equals(PICTURE));
+
+  for (const path of ['/api/inbox', shotPath]) {
+    const { cookie: _cookie, ...noCookie } = session;
+    const refused = await send(port, 'GET', path, noCookie);
+    assert.deepEqual([refused.status, refused.headers['set-cookie']], [401, undefined], `${path} with no cookie`);
+    assert.equal((await send(port, 'GET', path, { ...session, host: `localhost:${port}` })).status, 403, `${path} with a wrong Host`);
+  }
+
+  inbox.answers(panelAnswer(naming([])));
+  assert.equal((await send(port, 'GET', shotPath, session)).status, 404, 'the request after the panel stops naming it');
+
+  inbox.reply = () => undefined;
+  const silent = await send(port, 'GET', '/api/inbox', session);
+  assert.deepEqual([silent.status, silent.text.trim()], [503, DID_NOT_ANSWER]);
+  inbox.answers({ format: 1, refused: 'two-inboxes' });
+  const two = await send(port, 'GET', '/api/inbox', session);
+  assert.deepEqual([two.status, two.text.trim()], [503, TWO_INBOXES]);
+
+  inbox.answers(answer);
+  const holder = new DatabaseSync(desk.file);
+  t.after(() => holder.close());
+  holder.exec('BEGIN IMMEDIATE');
+  const busy = await send(port, 'GET', '/api/inbox', session);
+  assert.deepEqual([busy.status, busy.text.trim()], [503, STORE_BUSY]);
+  holder.exec('ROLLBACK');
+  assert.equal((await send(port, 'GET', '/api/inbox', session)).status, 200, 'the same session once the store is free');
+
+  assert.equal((await desk.run(['revoke', 'all'])).status, 0);
+  assert.equal((await send(port, 'GET', '/api/inbox', session)).status, 401, 'the request after a revoke at the desk');
+});
+
+// new behaviour (card #641, claim T3.5), a secrecy boundary.
+test('ANTI-REGRESSION: the companion listens on loopback only, writes nothing to the Queue and logs no secret', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const desk = computer(t, companion);
+  const shot = storeShot(desk.home, Buffer.from('a made-up picture'));
+  writeFileSync(join(desk.home, 'fabraik-queue', 'queue.json'), '{}');
+  const outside = () => Object.entries(bytesUnder(desk.home)).filter(([name]) => name !== 'fabraik-companion' && !name.startsWith('fabraik-companion/'));
+  const before = outside();
+  const server = await listeningServe(t, companion, desk);
+  const { port, inbox } = server;
+  const answer = panelAnswer(naming([shot.path]));
+  inbox.answers(answer);
+
+  assert.equal((await send(port, 'GET', '/')).status, 200);
+  await assert.rejects(send(port, 'GET', '/', {}, { address: '127.0.0.2' }), { code: 'ECONNREFUSED' }, 'another address of this computer');
+
+  const taken = createServer();
+  t.after(() => taken.close());
+  await new Promise((resolve) => { taken.listen(0, '127.0.0.1', () => resolve(undefined)); });
+  const second = await startServe(t, companion, desk, { port: /** @type {import('node:net').AddressInfo} */ (taken.address()).port });
+  assert.deepEqual([second.status, second.port], [1, 0], 'a taken port stops the start');
+  assert.match(second.output, /^companion: \S/, 'with its cause');
+
+  const code = await desk.pair();
+  const mistyped = wrongFor(code);
+  assert.equal((await sendCode(port, mistyped)).status, 403);
+  const token = await pairThrough(server, code);
+  const session = { ...sessionOf(token), 'user-agent': 'sentinel-agent' };
+  assert.equal(server.log.at(-1), '2027-01-04T09:00:00.000Z pair 303');
+  assert.equal((await send(port, 'GET', '/api/inbox', session)).status, 200);
+  assert.equal(server.log.at(-1), '2027-01-04T09:00:00.000Z inbox 200');
+  assert.equal((await send(port, 'GET', `/api/screenshots/${shot.hash}`, session)).status, 200);
+  assert.equal(server.log.at(-1), '2027-01-04T09:00:00.000Z screenshot 200');
+  const links = await send(port, 'GET', '/', session);
+  assert.equal(server.log.at(-1), '2027-01-04T09:00:00.000Z links 200');
+
+  for (const path of ['/api/inbox', `/api/screenshots/${shot.hash}`]) {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      assert.equal((await send(port, method, path, { ...session, origin: `http://127.0.0.1:${port}` })).status, 405, `${method} ${path}`);
+    }
+  }
+
+  inbox.reply = (look) => (look === 1 ? 'sentinel' : undefined);
+  const damaged = await send(port, 'GET', '/api/inbox', session);
+  assert.deepEqual([damaged.status, damaged.text.trim()], [503, COULD_NOT_BE_READ]);
+  assert.equal(server.log.at(-1), '2027-01-04T09:00:00.000Z inbox 503 panel-unreadable');
+
+  const told = [...server.log, server.output, links.text].join('\n');
+  for (const secret of [code, mistyped, token, sha256(token), 'sentinel']) assert.ok(!told.includes(secret), 'no log line, output or link holds a code, a token or text from elsewhere');
+  assert.ok(!server.log.join('\n').includes(shot.hash), 'no log line holds an address');
+  assert.deepEqual(outside(), before, 'nothing outside fabraik-companion changed');
+
+  assert.equal(await server.stop(), 0);
+  await assert.rejects(send(port, 'GET', '/'), { code: 'ECONNREFUSED' }, 'a stopped companion listens no more');
+});
+
+// new behaviour (card #641, claim T3.6). The real process comes last, because without the refusal it would take the real port.
+test('ANTI-REGRESSION: serve and pair refuse a job environment', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const desk = computer(t, companion);
+  const names = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'FABRAIK_COORDINATED_JOB', 'FABRAIK_COORDINATED_COORDINATOR',
+    'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID', 'PRE_APPROVED_RUN_ID', 'PRE_APPROVED_RUN_OTHER'];
+  for (const name of names) {
+    const env = { [name]: '1' };
+    const served = await startServe(t, companion, desk, { env });
+    assert.deepEqual([served.status, served.port], [1, 0], `serve with ${name}`);
+    assert.match(served.output, /inside a job or a Herdr terminal.*outside Herdr/, 'the refusal names its cause');
+    const paired = await desk.run(['pair', 'phone'], { env });
+    assert.deepEqual([paired.status, codesIn(paired.output)], [1, []], `pair with ${name}`);
+    assert.match(paired.output, /inside a job or a Herdr terminal.*outside Herdr/);
+  }
+  await desk.pair();
+  await listeningServe(t, companion, desk);
+  const env = Object.fromEntries(names.map((name) => [name, '1']));
+  for (const args of [['devices'], ['revoke', 'all']]) assert.equal((await desk.run(args, { env })).status, 0, `${args[0]} is allowed in a job`);
+
+  const real = spawnSync(process.execPath, [COMPANION, 'serve', '--home', desk.home], { env: { HC_SESSION: '1' }, encoding: 'utf8', timeout: 10 * SECOND });
+  assert.equal(real.status, 1);
+  assert.match(real.stdout, /inside a job or a Herdr terminal.*outside Herdr/);
+});
+
+// new behaviour (card #641, claim T3.7).
+test('ANTI-REGRESSION: revoking every device also cancels a pairing code not used yet', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const desk = computer(t, companion);
+  const store = desk.open();
+  await desk.pairedToken(store, 'phone', 'desk');
+  const [id] = (await desk.run(['devices'])).output.split('\t');
+  const kept = await desk.pair('tablet');
+  assert.equal((await desk.run(['revoke', id])).status, 0);
+  assert.match(store.exchange(kept, 'desk') ?? 'refused', /^[0-9a-f]{64}$/, 'revoking one device leaves the waiting code usable');
+
+  const waiting = await desk.pair('laptop');
+  assert.equal((await desk.run(['revoke', 'all'])).status, 0);
+  assert.equal(store.exchange(waiting, 'desk'), null, 'the code that waited is refused');
 });
