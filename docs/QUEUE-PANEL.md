@@ -9,6 +9,8 @@ you read it or wonder why a card is missing. To install it, follow [Install the 
 
 ## What the panel shows
 
+![Fabraik Queue Inbox panel showing two items waiting on the owner: a question card from worker machine build-box with two choices and a custom answer box, and a weekly retro card, below the view buttons for Decisions, Floor, Board and Settings](media/queue-inbox.png)
+
 The panel is the Inbox. The install adds an Inbox button beside Files in Herdr's tab bar. It switches the window to the
 `fabraik` layout it derives from your own. The Inbox then opens in the panel area beside Herdr's Files and Changes, which
 stay as they are. The Inbox reads Herdr's live agent list and the saved queue. Needs you shows blocked sessions and each working Codex session or Antigravity Coordinator
@@ -171,6 +173,12 @@ card, `Verification receipt` starts closed. Open it to read the card, the full p
 review or settings policy the answer covers. Your answer still sends the job's question unchanged. Where the panel cannot
 read that line exactly, it draws the line as written and shows no receipt.
 
+![Fabraik Queue Decisions view showing the waiting rail grouped by project on the left, the selected merge decision card with What changed, Why it waited, Recommendation and answer box in the center, and the Proof Viewer Test log tab with command receipts on the right](media/queue-decisions.png)
+
+![Fabraik Queue Floor view showing acme-app and client-portal rows across Suggested, Ready to build, Building, Awaiting your yes and Merged today columns, with Next ranks, job progress bars and Show me first badges](media/queue-floor.png)
+
+![Fabraik Queue Board view for acme-app showing Needs you, Backlog, Ready to build, In progress and Merged columns, with Review merge, Move to Ready, Blocked notices and Show me first switches](media/queue-board.png)
+
 Decisions, Floor, Board and Settings open over the window and close with Esc or Close. Each view's header has the buttons Decisions, Floor, Board and Settings, which switch between the views, and shows when it read,
 as "Read at 14:02", with Refresh and Close. Its middle counts the cards waiting on you, the sessions running and the
 merges made today, and says "not read" in place of a count it cannot make. The Decisions and Floor buttons repeat the
@@ -246,6 +254,8 @@ project", "No Coordinator tab in this project's space" or "Coordinator not runni
 "Coordinator state unread: <cause>". A Board shows its own project's problem lines and the lines that belong to the whole
 machine, never another project's. Where the read holds no board for the project, it says "No board read for this
 project".
+
+![Fabraik Queue Settings view for acme-app showing This machine and project scope pills, Claude Code and Codex seat rows with an edited oracle badge, Review routes and Owner gates with protected pull request markers](media/queue-settings.png)
 
 In Settings, "This machine" holds the cap on agents running at once. It saves at once and applies on this machine only.
 If a Home manages a project's seats and workflow settings, the Enrolled projects row and the project's own scope

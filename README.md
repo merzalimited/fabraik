@@ -4,30 +4,37 @@ description: Fabraik is a workflow that AI agents follow to build and maintain s
 
 # Fabraik
 
-Fabraik is a workflow that AI agents follow to build and maintain software in a git repository. It produces ordinary
-source code with tests, history and reviewed pull requests, while you make the decisions that matter. This repository
-authors the workflow's shared files and runs the workflow on itself.
+Fabraik is a workflow that AI coding agents follow to build and maintain software in a git repository. You make the
+decisions that matter in plain English, and the agents deliver reviewed, tested pull requests.
+
+With Fabraik you get:
+
+- **Guarded jobs in Claude Code and Codex.** Each card runs in its own git worktree with hooks, branch rulesets and
+  logged test receipts.
+- **Independent review and repair budgets.** Turn on cross-family review (`"crossFamilyReview": true`), pick the lighter
+  `"personal-tool"` security profile for single-owner tools, and stop non-converging review loops early.
+- **Optional multi-project coordination.** Run several repositories from one private Home with Herdr, the Queue panel,
+  Linux or macOS worker machines, and an optional Chief advisor tab.
+
+![Fabraik Queue Decisions view showing two projects in the waiting rail on the left, a plain-English decision card with recommendation and answer box in the center, and logged test receipts in the Proof Viewer on the right](docs/media/queue-decisions.png)
 
 ## Start here
 
 | Your goal | Start with |
 |---|---|
-| Learn how the workflow fits together, if you are new to it | [The software factory](workflow/AI-WORKFLOW.md), the guide's front page |
-| Install the workflow for the first time and ship your first card | [Ship your first Fabraik card](docs/GETTING-STARTED.md) |
-| Install the workflow in another repository | [Install the workflow](docs/INSTALL-WORKFLOW.md) |
+| Learn how the workflow fits together | [The software factory](workflow/AI-WORKFLOW.md), the guide's front page |
+| Install Fabraik for the first time and ship one card | [Ship your first Fabraik card](docs/GETTING-STARTED.md) |
+| Install Fabraik in another repository or set up a Home | [Install the workflow](docs/INSTALL-WORKFLOW.md) |
+| Run several projects from a Home with the Queue panel | [The queue panel](docs/QUEUE-PANEL.md) |
+| Add an optional Chief advisor and delegation to a Home | [Add a Home Chief advisor](docs/INSTALL-HOME-CHIEF.md) |
 | See whether an installed copy needs attention | [Check an install](docs/INSTALL-CHECK.md) |
 | Move an installed copy to a named release | [Update to a named release](docs/INSTALL-UPDATE.md) |
 | Contribute to Fabraik | [Work on this repository](#work-on-this-repository) |
 | Find a manual, standard or record by name | [The document index](docs/README.md) |
 
-Choose a release tag from [Fabraik's public releases](https://github.com/merzalimited/fabraik/releases) and follow
-[Install the workflow](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). For a private release, use the
-signed-in route in the same guide.
-
-The root `LICENSE` gives the Apache License 2.0 terms for first-party Fabraik in the public distribution.
-`COPYRIGHT` records Merza Limited's copyright. Bundled material keeps the licences and attribution listed in
-`THIRD-PARTY-NOTICES.md`. Read all three files in your selected [release's tagged checkout](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution).
-Private customer agreements are separate.
+Pick a release tag from [Fabraik's public releases](https://github.com/merzalimited/fabraik/releases) and follow
+[Install the workflow](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). For a private release, follow the
+signed-in route in that same guide.
 
 ## What these pages assume
 
@@ -44,15 +51,17 @@ task to an AI coding agent, such as Claude Code or Codex.
 
 - **[The workflow guide](workflow/AI-WORKFLOW.md)** explains how the workflow works and why, across a front page and six
   topic pages.
-- **[The install guide](docs/INSTALL.md)** lists the pages that install, check and update a repository's copy of the
-  workflow.
+- **[The install guide](docs/INSTALL.md)** routes you to every install, check, update and worker-machine page.
+- **[The queue panel](docs/QUEUE-PANEL.md)** and **[Add a Home Chief advisor](docs/INSTALL-HOME-CHIEF.md)** cover
+  multi-project Herdr Homes, decision cards and bounded Chief delegation.
 - **[`AGENTS.md`](AGENTS.md)** is the index every agent loads. It names the skill or manual that owns each rule.
 - **[The repository profile](.agents/REPOSITORY.md)** records what is true of this repository alone.
 - **[The coding standards](docs/CODING-STANDARDS.md), [testing strategy](docs/TESTING-STRATEGY.md) and
   [documentation standard](src/docs/DOCUMENTATION-STANDARD.md)** say how code, evidence and documents are written.
 - **[The document index](docs/README.md)** lists every other manual and record, with one line on what each is for.
-- **The Reference menu** on the site lists every file a repository receives, each seat's model and each settings
-  key. The site reads each table from the file that defines it.
+- **[The hosted reference tables](https://fabraik-docs.pages.dev/)** list every installed file, seat model and settings
+  key, generated directly from source. On GitHub, read [the settings reference](docs/INSTALL-SETTINGS-REFERENCE.md) and
+  [the init reference](docs/INSTALL-INIT-REFERENCE.md).
 
 ## Work on this repository
 
@@ -63,16 +72,23 @@ Report a bug or propose a change through a
 To set up a checkout, run `npm ci`. It installs the dependencies and turns on the git hooks, as
 [the git hooks manual](src/.githooks/README.md#activation) explains.
 
-Maintainers author and track each shared file only under `src/`; the installed layout is composed from it and never
-committed, except ten retained root files.
-[How shared files travel](workflow/AI-WORKFLOW-runtimes.md#how-shared-files-travel) explains that layout, and
-[`AGENTS.md`](AGENTS.md#hard-constraints) holds its rules under "Hard constraints".
+Maintainers edit shared workflow files only under `src/`. The build composes the installed layout from `src/` and keeps
+only ten pointer files at the repository root. See
+[How shared files travel](workflow/AI-WORKFLOW-runtimes.md#how-shared-files-travel) and
+[Hard constraints](AGENTS.md#hard-constraints).
 
-Every Markdown document in this repository reads directly on GitHub. To build and read the documentation site,
-including its generated reference tables, on your own machine, follow
-[Build and read](docs/HTML-RENDERING.md#build-and-read). The hosted site at
-[fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/) is public, published from `main` as
+Every Markdown document in this repository reads directly on GitHub. To build the documentation site locally, follow
+[Build and read](docs/HTML-RENDERING.md#build-and-read). The public site at
+[fabraik-docs.pages.dev](https://fabraik-docs.pages.dev/) publishes automatically from `main`, as
 [Publish and verify an update](docs/HTML-RENDERING.md#publish-and-verify-an-update) says.
+
+## Licence
+
+The root `LICENSE` gives the Apache License 2.0 terms for first-party Fabraik in the public distribution, and
+`COPYRIGHT` records Merza Limited's copyright. Bundled material keeps the licences and attribution listed in
+`THIRD-PARTY-NOTICES.md`. Read all three files in your selected
+[release's tagged checkout](docs/INSTALL-WORKFLOW.md#2-obtain-the-fixed-distribution). Private customer agreements are
+separate.
 
 ## Where to go next
 
