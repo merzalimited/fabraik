@@ -5,7 +5,7 @@
 // one vendor manifest comparison, one read pass over installed shared files, one parse of each shared script,
 // one parse of each eligible production module for the panel boundary, one parse of the testing strategy, one parse of the home-job
 // reference, one parse of the settings approvals record, one listing of the Codex seat folder, three protected-seat YAML
-// parses and two lstat calls per run; no network.
+// parses, two lstat calls and one run of the companion guide's job check through `sh` per run; no network.
 // Run: node --test scripts/lib/repo-invariants.test.mjs
 
 import { test } from 'node:test';
@@ -586,6 +586,39 @@ test('ANTI-REGRESSION: the Queue companion guide discloses its one-account limit
     guide.includes("The companion refuses to start when its first check finds that Tailscale allows this computer to use Funnel, and stops when a later check finds it, but an undocumented Tailscale command can save a Funnel setting without that permission, and it is not known whether Tailscale's servers would then carry the traffic: if a raw Funnel reaches the companion's port between two checks, anyone on the internet could cancel a pairing code you just made or use up the pairing tries until a later check stops the companion, but still needs a valid pairing code or a paired session to read anything."),
     'the companion guide must keep disclosing what a raw Funnel between two checks would open to the internet',
   );
+});
+
+// The reader may paste this command's output into a chat or an issue, and a job's settings can hold private values.
+// Mutation: make the guide's command print whole lines, by ending its pattern with `=.*`, and this goes red.
+test("ANTI-REGRESSION: the Queue companion guide's job check prints setting names and never a value", {
+  skip: process.platform === 'win32' && 'the companion runs on Linux alone, and Windows has no `sh` or `grep` of its own',
+}, () => {
+  const guide = readFileSync('src/.agents/skills/herdr-setup/references/companion.md', 'utf8');
+  assert.equal(guide.split('show-environment').length - 1, 1, 'the guide reads the environment in one place');
+  const START = 'systemctl --user show-environment | ';
+  const line = guide.split('\n').find((text) => text.startsWith(START));
+  assert.ok(line, `the guide has a line that begins "${START}"`);
+  const environment = `HC_SESSION=sentinel
+HC_TERMINAL_ID=sentinel
+HC_TERMINAL_SOCKET=sentinel
+HC_SCOPE=sentinel
+HOME=sentinel
+FABRAIK_COORDINATED_JOB=sentinel
+FABRAIK_COORDINATED_COORDINATOR=sentinel
+FABRAIK_WORKFLOW_ROOT=sentinel
+CODEX_THREAD_ID=sentinel
+PRE_APPROVED_RUN_SESSION=sentinel
+`;
+  assert.equal(execFileSync('sh', ['-c', line.slice(START.length)], { input: environment, encoding: 'utf8' }), `HC_SESSION=
+HC_TERMINAL_ID=
+HC_TERMINAL_SOCKET=
+HC_SCOPE=
+FABRAIK_COORDINATED_JOB=
+FABRAIK_COORDINATED_COORDINATOR=
+FABRAIK_WORKFLOW_ROOT=
+CODEX_THREAD_ID=
+PRE_APPROVED_RUN_SESSION=
+`);
 });
 
 // A published docs build reaches any reader, so the reference and the site manual must say which workflow metadata it sends the browser.

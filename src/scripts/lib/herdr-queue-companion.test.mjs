@@ -4,15 +4,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
-import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { loadPanel, HOME, ASKS_FOLDER, queueItem, panelCache, retroItem, strings, nodesOf, nodeWithId, buttonOf, nextTurn, commandsRun,
   waitingMenu, menuAskId, herdrAgent, menusPrint, inboxScene, DELIVER_VERSION, COLOUR_QUESTION, printed, refusedWith, storedShot, flowOf,
-  assertInOrder, temporaryFolder, writeAsk, codexAnswerCommand, terminalList, CODEX, realFolder, sha256, bytesUnder } from './herdr-queue-fixtures.mjs';
+  assertInOrder, temporaryFolder, writeAsk, codexAnswerCommand, terminalList, CODEX, realFolder, sha256, bytesUnder,
+  PERMISSION } from './herdr-queue-fixtures.mjs';
 
 // --- The panel answers the companion (card #641) ---
 //
@@ -497,6 +499,21 @@ test('ANTI-REGRESSION: a damaged, linked or widely readable store is refused', O
   const LINKED = 'The fabraik-companion folder or its companion.db is a link. Put the real one in its place.';
   const NOT_PRIVATE = 'The fabraik-companion folder must have mode 0700 and its companion.db mode 0600.';
   const NOT_OWN = 'The fabraik-companion folder or its companion.db belongs to another account.';
+  // Gives the file at `path` alone another owner in what `lstatSync` tells. The test context would restore its mock only after this
+  // hook, so the hook restores it first and then gives every module the real function back.
+  const giveAway = (path, t) => {
+    const { lstatSync } = fs;
+    const { mock } = t.mock.method(fs, 'lstatSync', (asked) => {
+      const facts = lstatSync(asked);
+      if (asked === path) facts.uid += 1;
+      return facts;
+    });
+    t.after(() => {
+      mock.restore();
+      syncBuiltinESMExports();
+    });
+    syncBuiltinESMExports();
+  };
   const cases = [
     { why: 'bad bytes', cause: DAMAGED, harm: ({ file }) => writeFileSync(file, DAMAGE.repeat(400)) },
     { why: 'a linked file', cause: LINKED, harm: ({ home, file }) => linkTo(file, join(home, 'moved.db')) },
@@ -505,6 +522,7 @@ test('ANTI-REGRESSION: a damaged, linked or widely readable store is refused', O
     { why: 'folder 0755', cause: NOT_PRIVATE, harm: ({ folder }) => chmodSync(folder, 0o755) },
     // Only root can give a file to another account, so here the account that asks changes instead.
     { why: "another account's store", cause: NOT_OWN, harm: (_desk, t) => t.mock.method(process, 'getuid', () => -1) },
+    { why: "another account's file in the owner's folder", cause: NOT_OWN, harm: ({ file }, t) => giveAway(file, t) },
   ];
   for (const { why, cause, harm } of cases) {
     await t.test(why, async (t) => {
@@ -782,7 +800,7 @@ test('ANTI-REGRESSION: the desk lists and revokes devices, and nothing stored ca
 // - `main(['serve'])` resolves to the exit code once the server has ended. Beside slice 2's `env`, `output` and `now` it reads
 //   `port` (0 takes a free one), `wait` as above, `log(line)`, and `signal`, an AbortSignal that stops it with exit 0 and closes every
 //   connection. Once it listens it prints the one line `Listening on http://127.0.0.1:<port>`.
-//   - A log line is `<toISOString() time> <route> <status>`, then a fixed reason code where refused, logged once the reply has begun.
+//   - A log line is `<toISOString() time> <route> <status>`, then a fixed reason code where refused, logged only after the reply was ended.
 //   - Replies: 200 HTML for the form, which posts `code` to `/pair`, and for the links, whose only links are `/api/inbox` and
 //     `/api/screenshots/<hash>`; 303 to `/` for a pairing; 200 JSON, the panel's answer whole; 200 and the bytes of a screenshot.
 //     403 for a wrong code, 413 for a pairing body over 1 KiB, which is no try, 404 for a screenshot not served, and 503 whose text
@@ -1014,6 +1032,17 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     for (const value of s.inbox.values) assert.match(value, /^[0-9a-f]{32}$/);
   });
 
+  await t.test('a plan ask and a permission ask, which hold no questions', async (t) => {
+    const s = scene(t);
+    const plan = asRead(waitingMenu(1, { kind: 'plan', toolName: 'ExitPlanMode', plan: 'Build it.', questions: undefined }));
+    const permission = asRead(waitingMenu(2, PERMISSION));
+    for (const ask of [plan, permission]) assert.ok(!('questions' in ask), `the ${ask.kind} ask has no questions field`);
+    const answer = panelAnswer(sessionItem(1, plan), sessionItem(2, permission));
+    s.inbox.answers(answer);
+    assert.deepEqual(await s.panel.ask(), answer);
+    assertSettled(s);
+  });
+
   await t.test('a half-written answer is waited for', async (t) => {
     const s = scene(t);
     const text = JSON.stringify(ANSWER);
@@ -1137,6 +1166,16 @@ test('ANTI-REGRESSION: a screenshot is served only while a waiting item names it
     assert.equal(await open(home, jpg, answer), null);
   });
 
+  await t.test('a deadline on the stored name, beside a waiting item that names a missing one', async (t) => {
+    const home = realFolder(t);
+    const jpg = storeShot(home, PICTURE, 'jpg');
+    const DEADLINE = START + MINUTE;
+    const answer = panelAnswer(naming([jpg.path], { deadline: DEADLINE }), naming([`fabraik-queue/shots/${jpg.hash}.jpeg`]));
+    const openAt = (time) => companion.openShot(home, jpg.hash, answer, () => time);
+    await assertServed(openAt(DEADLINE - 1), PICTURE, 'image/jpeg');
+    assert.equal(await openAt(DEADLINE), null);
+  });
+
   await t.test('not named', async (t) => {
     const home = realFolder(t);
     const shot = storeShot(home, PICTURE);
@@ -1214,13 +1253,13 @@ test('ANTI-REGRESSION: a screenshot is served only while a waiting item names it
 test('ANTI-REGRESSION: the running companion applies its checks to real requests', ON_LINUX, async (t) => {
   const companion = await loadCompanion();
   const desk = computer(t, companion);
-  // Each log line, with whether the reply to its request had begun when it was written.
+  // Each log line, with whether the reply to its request was ended before it was written.
   const logged = /** @type {[string, boolean | undefined][]} */ ([]);
   let response = /** @type {import('node:http').ServerResponse | undefined} */ (undefined);
   const onRequest = (message) => { response = message.response; };
   subscribe('http.server.request.start', onRequest);
   t.after(() => unsubscribe('http.server.request.start', onRequest));
-  const server = await listeningServe(t, companion, desk, { log: (line) => { logged.push([line, response?.headersSent]); } });
+  const server = await listeningServe(t, companion, desk, { log: (line) => { logged.push([line, response?.writableEnded]); } });
   const { port, inbox } = server;
   const PICTURE = Buffer.from('a made-up picture');
   const shot = storeShot(desk.home, PICTURE);
@@ -1258,7 +1297,7 @@ test('ANTI-REGRESSION: the running companion applies its checks to real requests
   const picture = await send(port, 'GET', shotPath, session);
   assert.deepEqual([picture.status, picture.headers['content-type']], [200, 'image/png']);
   assert.ok(picture.bytes.equals(PICTURE));
-  assert.deepEqual(logged.at(-1), ['2027-01-04T09:00:00.000Z screenshot 200', true], 'the reply has begun when its line is logged');
+  assert.deepEqual(logged.at(-1), ['2027-01-04T09:00:00.000Z screenshot 200', true], 'the reply was ended before its line is logged');
 
   assert.ok(links.text.includes('1 waiting.'), 'a whole answer gives its count alone');
   const PROBLEM = 'A made-up problem.';
