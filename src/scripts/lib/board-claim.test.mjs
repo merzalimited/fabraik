@@ -911,7 +911,7 @@ test('board-claim: --project with a malformed home list or an unlisted name is r
 });
 
 // ── the claim guard: a claim carrying the worker marks ─────────────────────
-// A worker's Home: listedHome's list, a note a clean filter attribute names and marker-writing programs under `bin/`,
+// A worker's Home: listedHome's list, a note a clean filter attribute names and marker-writing programs under `fixture-programs/`,
 // committed on `main` over an earlier commit, with an empty account folder. Each program writes a file of its own name in
 // `marks`, outside the Home, so a run of it shows. `git` runs in the Home under that account.
 function workerHome() {
@@ -931,10 +931,10 @@ function workerHome() {
   run(['commit', '-q', '--allow-empty', '-m', 'earlier']);
   writeFileSync(join(home, 'note.txt'), 'reviewed\n');
   writeFileSync(join(home, '.gitattributes'), 'note.txt filter=mark\n');
-  mkdirSync(join(home, 'bin'));
+  mkdirSync(join(home, 'fixture-programs'));
   // The monitor fails so that Git still reads every file itself.
   for (const [name, then] of [['git', ''], ['gh-planted', 'exit 1\n'], ['monitor', 'exit 1\n'], ['filter', 'exec cat\n']]) {
-    writeFileSync(join(home, 'bin', name), `#!/bin/sh\n: > '${join(marks, name)}'\n${then}`, { mode: 0o755 });
+    writeFileSync(join(home, 'fixture-programs', name), `#!/bin/sh\n: > '${join(marks, name)}'\n${then}`, { mode: 0o755 });
   }
   run(['add', '-A']);
   run(['commit', '-q', '-m', 'reviewed']);
@@ -1129,16 +1129,16 @@ function claimCalls(calls) {
 test('676 board-claim: a marked claim whose login and Home match claims on its own board and runs nothing from the Home', { skip: NO_CLAIM_GUARD }, () => {
   // Case 1: every way the Home could supply a program is set.
   const planted = workerHome();
-  planted.git(['config', 'core.fsmonitor', join(planted.home, 'bin', 'monitor')]);
-  planted.git(['config', 'filter.mark.clean', join(planted.home, 'bin', 'filter')]);
+  planted.git(['config', 'core.fsmonitor', join(planted.home, 'fixture-programs', 'monitor')]);
+  planted.git(['config', 'filter.mark.clean', join(planted.home, 'fixture-programs', 'filter')]);
   // An old timestamp makes Git read the note's bytes again, which runs the filter.
   const staleNote = () => utimesSync(join(planted.home, 'note.txt'), new Date('2001-01-01T00:00:00Z'), new Date('2001-01-01T00:00:00Z'));
   staleNote();
   mkdirSync(join(planted.home, 'developer'));
-  const plantedGh = join(planted.home, 'bin', 'gh-planted');
+  const plantedGh = join(planted.home, 'fixture-programs', 'gh-planted');
   const first = claimFromWorker(planted, {
     env: {
-      PATH: `./bin:${process.env.PATH}`, BOARD_TOOLKIT_GH: JSON.stringify([plantedGh]), DEVELOPER_DIR: join(planted.home, 'developer'),
+      PATH: `./fixture-programs:${process.env.PATH}`, BOARD_TOOLKIT_GH: JSON.stringify([plantedGh]), DEVELOPER_DIR: join(planted.home, 'developer'),
       GH_FORCE_TTY: '1', PAGER: plantedGh,
     },
   });
@@ -1147,7 +1147,7 @@ test('676 board-claim: a marked claim whose login and Home match claims on its o
   for (const name of ran) rmSync(join(planted.marks, name));
   staleNote();
   status(planted);
-  for (const program of [join(planted.home, 'bin', 'git'), plantedGh]) spawnSync(program, [], { cwd: planted.home });
+  for (const program of [join(planted.home, 'fixture-programs', 'git'), plantedGh]) spawnSync(program, [], { cwd: planted.home });
   const live = readdirSync(planted.marks).sort();
 
   // Case 2: inherited Git variables name a second Home whose list gives the same name another board.
