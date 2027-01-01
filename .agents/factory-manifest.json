@@ -182,6 +182,10 @@
       "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
     },
     {
+      "path": ".agents/skills/herdr-setup/references/companion.md",
+      "sha256": "71d004ea4cfcce6b007eb0e249fd4ebe5de254fd0dcf62ebd67f4650c3d09414"
+    },
+    {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
       "sha256": "3d0e5f511c22117708446970d31b645df669f109355643ef3c642432cc0e90a9"
     },
@@ -868,6 +872,10 @@
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
       "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
+    },
+    {
+      "path": ".claude/skills/herdr-setup/references/companion.md",
+      "sha256": "71d004ea4cfcce6b007eb0e249fd4ebe5de254fd0dcf62ebd67f4650c3d09414"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
