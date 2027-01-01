@@ -20,7 +20,7 @@ import { jobSeams, sweepJobs, validMergeTimestamp, workerMayRetire } from './clo
 import { classifyLsofStderr, nativeCodexLaunch, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
 import { gitEnvironment, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { checkableProjectName, deliveryOriginSlug, homeJobOf, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
+import { checkableProjectName, deliveryOriginSlug, homeJobOf, homeProjectUses, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
 import { checkedWorkerLaunch, homeJobPrompt, jobTerminalName, placedJobArgv, publishCleanupRecord, RESUMED_LABELS, verifyCodexCheckoutWitness, witnessCause } from './herdr-cleanup.mjs';
 import { checkedCodexPlacement, jobLaunchMarks, readCodexBinding, readLiveCodexBinding, RUN_START, validateCodexBinding, WORKFLOW_ROOT_MARK } from './herdr-binding.mjs';
@@ -4396,9 +4396,9 @@ function treeEntry(git, commit, path) {
   return { mode, type, object };
 }
 
-// The coordinated projects of the home list committed at `commit`, `[]` only where Git lists no `.agents` or no list in
-// it. `.agents` must be a folder and the list a regular file that passes the home list's whole validation. A
-// `projects/<name>` path resolves under the home at `home`, and `realPathOf` is projectsFromListBytes' own.
+// The coordinated projects of the home list committed at `commit`, a refused one left out, `[]` only where Git lists no
+// `.agents` or no list in it. `.agents` must be a folder and the list a regular file that passes the home list's whole
+// validation. A `projects/<name>` path resolves under the home at `home`, and `realPathOf` is projectsFromListBytes' own.
 /** @param {(args: string[]) => string} git @param {string} commit @param {string} home @param {(path: string) => string} [realPathOf] */
 export function committedCoordinatedProjects(git, commit, home, realPathOf) {
   const refuse = (cause) => new Error(`${commit}:${HOME_PROJECT_LIST}: ${cause}`);
@@ -4408,7 +4408,8 @@ export function committedCoordinatedProjects(git, commit, home, realPathOf) {
   const list = treeEntry(git, commit, HOME_PROJECT_LIST);
   if (list === undefined) return [];
   if (!['100644', '100755'].includes(list.mode) || list.type !== 'blob') throw refuse('the list is not a regular file');
-  return projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse, home, realPathOf).filter((entry) => entry.coordinated === true);
+  const entries = projectsFromListBytes(git(['cat-file', 'blob', list.object]), refuse, home, realPathOf);
+  return homeProjectUses(home, entries).filter(({ use }) => use === 'usable').map(({ entry }) => entry);
 }
 
 // The fields of a coordinated home list entry that place and identify its project, as checkEntry in home-project.mjs

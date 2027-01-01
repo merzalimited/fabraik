@@ -380,8 +380,9 @@ test('home project: a list whose entry records malformed card kinds still reads,
     clone('malformed', 'enrolled-owner/malformed-repo', without);
     writeFileSync(join(without, '.agents', 'home-projects.json'), JSON.stringify({ projects: listed({}).map((each) => ({ ...each, path: join(without, 'projects', each.name) })) }));
     assert.deepEqual(homeProjectModule.homeRepositories(withField), homeProjectModule.homeRepositories(without), `${row}: the repositories read as without the field`);
-    assert.equal(homeProjectModule.enrolledClone(sibling, () => ['claude']), true, `${row}: the valid sibling's clone is enrolled`);
-    assert.equal(homeProjectModule.enrolledClone(siblingWithout, () => ['claude']), true, 'as for the list without the field');
+    const runtimesOf = () => ['claude'];
+    assert.equal(homeProjectModule.homeProjectUse({ home: withField, find: { position: sibling, runtimesOf } }).use, 'usable', `${row}: the valid sibling's clone is enrolled`);
+    assert.equal(homeProjectModule.homeProjectUse({ home: without, find: { position: siblingWithout, runtimesOf } }).use, 'usable', 'as for the list without the field');
   }
 });
 

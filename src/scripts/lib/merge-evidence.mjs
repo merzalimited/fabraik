@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { longRealpath } from './factory-sync.mjs';
 import { workerMarks } from './gh-exec.mjs';
-import { jobWorklogDir } from './home-project.mjs';
+import { jobHome, jobWorklog } from './home-project.mjs';
 import { ghExecutable, gitExecutable } from './posix-shell.mjs';
 import { parseReceipt } from './run-receipt.mjs';
 import { CLAUDE_FALLBACK_MODELS, readSettingsHeader, SETTINGS_PATH } from './runtimes.mjs';
@@ -1654,9 +1654,10 @@ function publishedBody(number, exec) {
   return { body, bytes };
 }
 
-// The review folder of card `card` at `head` in the worklog of the job checkout `worktree`, a home job's in its home.
+// The review folder of card `card` at `head` in the worklog of the job checkout `worktree`, a home job's in its home;
+// a job its home refuses throws.
 /** @param {NodeJS.ProcessEnv} [env] */
-const jobReviewFolder = (card, worktree, head, env) => join(jobWorklogDir(worktree, env), `job_${card}-review-${head}`);
+const jobReviewFolder = (card, worktree, head, env) => join(jobWorklog({ home: jobHome(worktree), worktree, env }), `job_${card}-review-${head}`);
 
 /** @param {Buffer | string} value */
 export function decodeReviewText(value, source) {

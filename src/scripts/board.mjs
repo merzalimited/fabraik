@@ -75,11 +75,11 @@ import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { authorizedAutoReviewFallback, authorizedClaudeReviewFallback, defaultRunner, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
+import { authorizedAutoReviewFallback, authorizedClaudeReviewFallback, defaultRunner, readFetchedSettings, reviewHolds, withHolds } from './lib/merge-evidence.mjs';
 import { ghExecutable, gitExecutable } from './lib/posix-shell.mjs';
 import { failureReport, ghArgvPrefix, ghExec, ghStart, retryBudget, settledRead } from './lib/gh-exec.mjs';
 import { BOARD_OWNER, BOARD_PROJECT_NUMBER, BOARD_REPOSITORY, PICKABLE_STATUSES } from './lib/board-config.mjs';
-import { admittedHomeJob, localHomeProject, readJobPolicy, registeredWorktree, workingHome } from './lib/home-project.mjs';
+import { admittedOrOrdinary, homeProjectUse, jobHome, localHomeProject, registeredWorktree, workingHome } from './lib/home-project.mjs';
 import {
   BOARD_HELP,
   CONFIGURED_KINDS,
@@ -151,8 +151,11 @@ function listedProject(name) {
 // job never takes a setting-approved stand-in: its review runner compares the Home's own charter, never the product's.
 async function waitsLine(card, { herdr, beforeReady, beforeMerge }, boardReads, checkout) {
   const git = defaultRunner(gitExecutable(), 'git.exe', { cwd: checkout });
-  const home = admittedHomeJob(checkout)?.home;
-  const settings = readJobPolicy({ cwd: checkout, home });
+  // A Home job is judged on its Home's settings and an ordinary checkout on its own; a job its Home refuses throws.
+  const homeOf = () => admittedOrOrdinary(homeProjectUse({ home: jobHome(checkout), find: { job: checkout } }))?.home;
+  const home = homeOf();
+  // The second ask is deliberate: a checkout found ordinary is asked again just before its own settings are trusted.
+  const settings = readFetchedSettings({ git: defaultRunner(gitExecutable(), 'git.exe', { cwd: home ?? homeOf() ?? checkout }) });
   const { waitForOwner: level, greptile } = settings;
   const claudeReviewFallback = authorizedClaudeReviewFallback(settings);
   const autoReviewFallback = home === undefined && authorizedAutoReviewFallback(settings);

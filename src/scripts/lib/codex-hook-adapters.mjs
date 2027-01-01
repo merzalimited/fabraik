@@ -512,8 +512,10 @@ export async function bindCodexHerdrJob({ herdr, payload, operatingRoot: root, s
     let entry;
     if (home) {
       check = 'the enrolled project or the home workflow pin could not be verified';
-      const { launchableEntryAt } = await import('./home-project.mjs');
-      entry = launchableEntryAt(root, folder, installed);
+      const { homeProjectUse } = await import('./home-project.mjs');
+      const answer = homeProjectUse({ home: root, find: { clone: folder, runtimes: installed } });
+      if (answer.use !== 'usable') throw new Error(answer.cause);
+      entry = answer.entry;
     } else {
       if (launch.workflowRoot === undefined) {
         return `${CODEX_HERDR_UNAVAILABLE}: this Codex job has no recorded workflow version; resume it through the coordinator`;

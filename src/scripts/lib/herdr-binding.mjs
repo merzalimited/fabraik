@@ -183,12 +183,12 @@ export async function checkedHomeBinding(binding, job, launch, root) {
 // worktrees/<name>/job-<card>, with `git` reading the project's clone.
 export async function checkedHomeJobCheckout(root, projectRoot, card, repositoryId, git) {
   const { checkedJobCheckout } = await import('./herdr-checkout.mjs');
-  const { homeJobOf } = await import('./home-project.mjs');
+  const { homeProjectUse } = await import('./home-project.mjs');
   const checkout = checkedJobCheckout(projectRoot, card, git);
-  const homeJob = homeJobOf(checkout.worktree, root);
-  if (!homeJob || homeJob.worktree !== checkout.worktree || homeJob.entry.repositoryId !== repositoryId
-      || projectRoot !== join(root, 'projects', homeJob.entry.name)
-      || checkout.worktree !== join(root, 'worktrees', homeJob.entry.name, `job-${card}`)) throw new Error('unverified home job worktree');
+  const answer = homeProjectUse({ home: root, find: { job: checkout.worktree } });
+  if (answer.use !== 'usable' || answer.job.worktree !== checkout.worktree || answer.job.entry.repositoryId !== repositoryId
+      || projectRoot !== join(root, 'projects', answer.job.entry.name)
+      || checkout.worktree !== join(root, 'worktrees', answer.job.entry.name, `job-${card}`)) throw new Error('unverified home job worktree');
   return checkout;
 }
 

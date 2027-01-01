@@ -412,14 +412,18 @@ function checkoutUse(home, { checkout: { project, path, top, commonDir, head, br
   return { use: 'refused', home, cause: `${path} is not a job worktree of ${home}'s clone projects/${project}, on a job branch at a full commit with a github.com origin` };
 }
 
+/** @typedef {((CoordinatedUse | RefusedUse) & { entry: HomeProjectEntry })[]} ListedUses */
+
 /**
  * Every project the home at `home` lists, in list order, each usable or refused on coordination alone; null where it keeps
- * no list. A list that cannot be read throws.
- * @param {string} home
- * @returns {((CoordinatedUse | RefusedUse) & { entry: HomeProjectEntry })[] | null}
+ * no list. A list that cannot be read throws. With `entries`, which the caller has already validated, those are judged
+ * instead: nothing is read and the answer is never null.
+ * @overload @param {string} home @returns {ListedUses | null}
  */
-export function homeProjectUses(home) {
-  return listedProjects(home)?.map((entry) => ({ ...coordinationUse(home, entry), entry })) ?? null;
+/** @overload @param {string} home @param {HomeProjectEntry[]} entries @returns {ListedUses} */
+/** @param {string} home @param {HomeProjectEntry[] | null} [entries] @returns {ListedUses | null} */
+export function homeProjectUses(home, entries = listedProjects(home)) {
+  return entries?.map((entry) => ({ ...coordinationUse(home, entry), entry })) ?? null;
 }
 
 // The home the position of a job worktree at `path` names: three folders above its real path.
@@ -460,15 +464,6 @@ export function launchableEntryAt(home, root, runtimes) {
   const answer = homeProjectUse({ home, find: { clone: root, runtimes } });
   if (answer.use !== 'usable') throw new Error(answer.cause);
   return answer.entry;
-}
-
-/**
- * Whether `dir` is an enrolled project's clone by its position, as homeProjectUse's `position` answers for the home two
- * folders above it under admittedOrOrdinary: false where it is legacy or unlisted, and a refusal throws.
- * @param {string} dir @param {(home: string) => readonly string[]} [runtimesOf]
- */
-export function enrolledClone(dir, runtimesOf) {
-  return admittedOrOrdinary(homeProjectUse({ home: cloneHome(dir), find: { position: dir, runtimesOf } })) !== null;
 }
 
 /**
@@ -574,12 +569,6 @@ export function registeredWorktree(root, folder, env) {
 
 // The home the working directory is in: its checkout's top level.
 export const workingHome = (git = defaultRunner(gitExecutable(), 'git.exe', {})) => git(['rev-parse', '--show-toplevel']).replace(/\r?\n$/, '');
-
-// The listed project `name` of the home the working directory is in, enrolled or not, as the board tools take it.
-export function workingHomeProject(name, gh = ghExec) {
-  const git = defaultRunner(gitExecutable(), 'git.exe', {});
-  return homeProject({ home: workingHome(git), name, git, gh });
-}
 
 /**
  * The listed project `name` of the home at `home`, enrolled or not, with its board identity as the board tools take it.

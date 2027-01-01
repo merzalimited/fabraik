@@ -37,7 +37,7 @@ import {
   UNSUPPORTED_PLATFORM_REASON,
 } from './closeout-target-use.mjs';
 import { gitEnvironment, githubRepositoryOf, isGithubRepository } from './factory-sync.mjs';
-import { coordinatedHomeProjects, enrolledClone, homeRepositories, launchableEntryAt, localHomeProject } from './home-project.mjs';
+import { admittedOrOrdinary, cloneHome, coordinatedHomeProjects, homeProjectUse, homeProjectUses, homeRepositories, launchableEntryAt, localHomeProject } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { JOB_BRANCH_REF, jobBranchCards, parseWorktreeList, readOf, registeredJobWorktrees } from './job-cards.mjs';
 import { hasPublishedReceipt, readable, readFetchedSettings } from './merge-evidence.mjs';
@@ -942,13 +942,16 @@ export async function sweepJobs(seams, selection) {
       if (!wake) {
         let projects = [];
         try {
-          projects = coordinatedHomeProjects(inventory.main);
+          projects = homeProjectUses(inventory.main) ?? [];
         } catch (error) {
           outer.unknown ??= "the home's projects could not verify their cleanup targets";
           tally.unswept += 1;
           tally.lines.push(`cleanup sweep: the home's projects could not be read: ${errorReason(error)}`);
         }
-        for (const { name, root } of projects) await sweepProject(name, root, inventory.main, operating, tally, folder, outer);
+        for (const { use, entry } of projects) {
+          // A project the home refuses is skipped before its preflight, with no line printed.
+          if (use === 'usable') await sweepProject(entry.name, entry.path, inventory.main, operating, tally, folder, outer);
+        }
         sweepOuterFolders(inventory.records, operating, tally, outer);
       }
       scope?.verifyRoot();
@@ -1016,7 +1019,7 @@ async function repositoryCleanup(seams, expectedRoot, work, held, wake, launch) 
   if (!launch) {
     let enrolled;
     try {
-      enrolled = enrolledClone(expectedRoot, homeRuntimes);
+      enrolled = admittedOrOrdinary(homeProjectUse({ home: cloneHome(expectedRoot), find: { position: expectedRoot, runtimesOf: homeRuntimes } }));
     } catch (error) {
       return held(`${HOME_SWEEP_ONLY}: ${errorReason(error)}`);
     }

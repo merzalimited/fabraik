@@ -63,7 +63,7 @@ import { dirname, isAbsolute, join, normalize, parse, resolve, sep, win32 } from
 import { isDeepStrictEqual } from 'node:util';
 import { containedEntry } from './checkout-context.mjs';
 import { longRealpath } from './factory-sync.mjs';
-import { homeJobOf, listedProjects } from './home-project.mjs';
+import { homeProjectUse } from './home-project.mjs';
 import { REPLY_MAX, redact, savedIdentity } from './merge-evidence.mjs';
 import { LOCAL_HERDR_TERMINAL, treeSettings } from './runtimes.mjs';
 
@@ -347,7 +347,7 @@ function currentVersion({ card, git }, cwd) {
 }
 
 // The checkout a job's ask belongs to, with git run there: where a coordinated project the Home list at the hook's operating
-// root `root` names records the repositoryId `repo`, the worktree of card `card` that homeJobOf confirms for it, and otherwise
+// root `root` names records the repositoryId `repo`, the worktree of card `card` the Home answers usable for it, and otherwise
 // the top level of the session's own checkout, reached from `cwd` in its own spelling, never git's resolved name of it, as for a
 // Home's own job in a linked worktree of the Home, so an ask from a subfolder names the same checkout; another spelling
 // of the same checkout, such as a symlink, is a different checkout to the extra-pass cap. The list is read from `root`, never
@@ -357,16 +357,16 @@ function currentVersion({ card, git }, cwd) {
 // no coordinated project records it, its project list readable or not, so the version and the repository are unread rather
 // than the Home's own. Git for Windows can end its lines CRLF.
 function deliverCheckout({ card, repo, git, root }, cwd) {
-  const projects = listedProjects(root);
-  const listed = projects?.find((entry) => entry.coordinated === true && entry.repositoryId !== undefined
-    && entry.repositoryId === repo);
-  if (!listed) {
+  const project = homeProjectUse({ home: root, find: { repositoryId: repo } });
+  // A project the Home refuses is deliberately treated as one it does not list.
+  if (project.use !== 'usable') {
     if (repo) {
       const [gitDir, commonDir] = git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']).trim().split(/\r?\n/);
       if (gitDir === commonDir) throw new Error(`the Home ${root} coordinates no project with repository ${repo}`);
     }
     return { worktree: resolve(cwd, git(['rev-parse', '--show-cdup']).trim()), git };
   }
+  const { entry: listed } = project;
   const elsewhere = `the ask's folder ${cwd} is in no checkout of the Home ${root} or its project ${listed.name}`;
   let toplevel;
   let commonDir;
@@ -375,8 +375,9 @@ function deliverCheckout({ card, repo, git, root }, cwd) {
   } catch (error) {
     throw new Error(`${elsewhere}: ${/** @type {Error} */ (error).message}`);
   }
-  const job = homeJobOf(join(root, 'worktrees', listed.name, `job-${card}`), root);
-  if (!job) throw new Error(`the Home ${root} names no worktree of card ${card} for repository ${repo}`);
+  const answer = homeProjectUse({ home: root, find: { job: join(root, 'worktrees', listed.name, `job-${card}`) } });
+  if (answer.use !== 'usable') throw new Error(`the Home ${root} names no worktree of card ${card} for repository ${repo}`);
+  const { job } = answer;
   const same = (path, target) => samePath(path, target, process.platform);
   if (!same(toplevel, root) && !(same(dirname(commonDir), listed.path) && (same(toplevel, listed.path) || same(toplevel, job.worktree)))) {
     throw new Error(elsewhere);
