@@ -1,30 +1,41 @@
-// companion.mjs — the Queue companion's pairing store and its desk commands. Node built-ins only: the file is copied to the
-// Herdr home, outside any repository. Linux only, because the private folder relies on Linux file modes.
+// companion.mjs — the Queue companion: a read-only server of Herdr's Inbox to paired browsers, its pairing store and its desk
+// commands. Node built-ins only: the file is copied to the Herdr home, outside any repository. Linux only, because the private
+// folder relies on Linux file modes.
 //
+//   node companion.mjs serve [--home <dir>]            serve the waiting items and their screenshots on http://127.0.0.1:27641
+//                                                      until SIGTERM or SIGINT; refused inside a job
 //   node companion.mjs pair <name> [--home <dir>]      print a new pairing code, which replaces any earlier one; refused inside
 //                                                      a job and where the output is not a terminal
 //   node companion.mjs devices [--home <dir>]          print each paired device on one line, oldest first: id, name, channel,
 //                                                      time paired and time last used, with a tab between fields
-//   node companion.mjs revoke <id|all> [--home <dir>]  end one device's session, or every device's
+//   node companion.mjs revoke <id|all> [--home <dir>]  end one device's session, or every device's and any pairing code
+//                                                      not used yet
 //
 // Without `--home`, the Herdr home is `HERDR_APP_HOME` or `~/.config/herdr-app`. Exit 0: done. 1: refused, with the cause. 2: any
 // other argument shape, refused before any read or write.
 //
 // Everything it writes is in `<home>/fabraik-companion/`, outside the `fabraik-queue/` folder the panel watches. `companion.db`
-// there holds only SHA-256 hashes of the pairing code and the session tokens, so a copy of it opens nothing.
+// there holds only SHA-256 hashes of the pairing code and the session tokens, so a copy of it opens nothing. For each web request
+// the server asks the running panel through `request.json`, and the panel answers in `answer-<value>.json`.
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { once } from 'node:events';
 import { chmodSync, closeSync, constants, fchmodSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
+import { open, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 
-const USAGE = 'usage: companion.mjs <pair <name> | devices | revoke <id|all>> [--home <dir>]\n'
+const USAGE = 'usage: companion.mjs <serve | pair <name> | devices | revoke <id|all>> [--home <dir>]\n'
   + '<name> is 1 to 40 letters, digits, spaces, dots, underscores or hyphens.';
 
-// Every cause the companion gives is one of these. The text of an error from SQLite, the file system or a parser is never
-// copied into one, because it can hold private records or a credential.
+const PORT = 27641;
+
+// Every cause the companion gives is one of these, and its name here is the reason code of a log line. The text of an error from
+// SQLite, the file system, the panel or a parser is never copied into one, because it can hold private records or a credential.
 const CAUSES = {
   notLinux: 'The Queue companion runs on Linux only.',
   inJob: 'This cannot run inside a job or a Herdr terminal. Use a terminal outside Herdr.',
@@ -38,6 +49,21 @@ const CAUSES = {
   busy: 'The pairing store is busy. Try again.',
   failed: 'The pairing store could not be opened or changed.',
   noDevice: 'No paired device has that id.',
+  portUnavailable: `The companion could not listen on port ${PORT} of 127.0.0.1. Another program, or another companion, may hold it.`,
+  forwarded: 'The companion answers only a browser on this computer, not a forwarded request.',
+  wrongHost: "This is not the companion's own address.",
+  noRoute: 'The companion has no such page.',
+  wrongMethod: 'The companion does not take that method here.',
+  otherOrigin: "This request did not come from the companion's own page.",
+  noSession: 'This browser is not paired, or its session has ended.',
+  wrongCode: 'That pairing code was not accepted.',
+  bodyTooLong: 'The pairing request is too long.',
+  shotNotServed: 'No waiting question has that screenshot.',
+  panelSilent: "Herdr's Inbox did not answer. Open Herdr and show the Inbox.",
+  panelUnreadable: "Herdr's Inbox gave an answer that could not be read. Try again.",
+  twoInboxes: 'Two Inboxes are open in Herdr. Close one.',
+  exchangeFailed: "The files that carry the Inbox's answer could not be read or changed.",
+  unexpected: 'The companion could not answer this request.',
 };
 
 // Its message is always one of CAUSES.
@@ -202,10 +228,10 @@ export function openStore(home, now) {
         .all(liveSince()));
     },
 
-    // Ends the session of the device `id`, or of every device for `all`.
+    // Ends the session of the device `id`, or of every device for `all`, which also cancels a code not used yet.
     revoke(id) {
       transact(database, () => {
-        if (id === 'all') database.exec('DELETE FROM device');
+        if (id === 'all') database.exec('DELETE FROM device; DELETE FROM code');
         else if (database.prepare('DELETE FROM device WHERE CAST(id AS TEXT) = ?').run(id).changes === 0) throw new Refusal(CAUSES.noDevice);
       });
     },
@@ -216,6 +242,309 @@ export function openStore(home, now) {
   };
 }
 
+const CHANNEL = 'desk';
+const COOKIE = 'fabraik-companion';
+const ROUTES = new Map([['/', 'links'], ['/pair', 'pair'], ['/api/inbox', 'inbox']]);
+const SHOT_ADDRESS = /^\/api\/screenshots\/([0-9a-f]{64})$/;
+
+// The session token of a Cookie header, or undefined where it holds none or more than one.
+function tokenIn(cookies = '') {
+  const own = cookies.split(';').map((cookie) => cookie.trim()).filter((cookie) => cookie.startsWith(`${COOKIE}=`));
+  return own.length === 1 ? own[0].slice(COOKIE.length + 1) : undefined;
+}
+
+// The whole policy on which requests are accepted: `{ route, channel }`, with the session's `token` and the screenshot's `hash`
+// where the route has one, or `{ status, cause }` for a refusal. `use` renews the session, so it is called last.
+/**
+ * @param {{ method?: string, url?: string, headers: import('node:http').IncomingHttpHeaders }} request
+ * @param {{ port: number, use: (token: string, channel: 'desk' | 'tailnet') => boolean }} known
+ * @returns {{ route: string, channel: 'desk', token?: string, hash?: string, status?: undefined } | { status: number, cause: string, route?: undefined, token?: undefined }}
+ */
+export function decide({ method, url = '', headers }, { port, use }) {
+  if (Object.keys(headers).some((name) => name.startsWith('x-forwarded-') || name.startsWith('tailscale-'))) return { status: 403, cause: CAUSES.forwarded };
+  if (headers.host !== `127.0.0.1:${port}`) return { status: 403, cause: CAUSES.wrongHost };
+
+  const hash = SHOT_ADDRESS.exec(url)?.[1];
+  const route = hash ? 'screenshot' : ROUTES.get(url);
+  if (!route) return { status: 404, cause: CAUSES.noRoute };
+  if (method !== (route === 'pair' ? 'POST' : 'GET')) return { status: 405, cause: CAUSES.wrongMethod };
+
+  const { origin, 'sec-fetch-site': site } = headers;
+  const isOwnOrigin = origin === `http://127.0.0.1:${port}` || (origin === undefined && route !== 'pair');
+  if (!isOwnOrigin || (route !== 'links' && site !== 'same-origin')) return { status: 403, cause: CAUSES.otherOrigin };
+  if (route === 'pair') return { route, channel: CHANNEL };
+
+  // The owner typing the address sends `none`; a link on another site gets the form.
+  const mayRead = route !== 'links' || site === 'same-origin' || site === 'none';
+  const token = tokenIn(headers.cookie);
+  if (mayRead && token !== undefined && use(token, CHANNEL)) return { route, channel: CHANNEL, token, ...(hash && { hash }) };
+  return route === 'links' ? { route: 'form', channel: CHANNEL } : { status: 401, cause: CAUSES.noSession };
+}
+
+// The panel's answer, of which the companion itself reads these fields and the browser gets the whole.
+/**
+ * @typedef {{ ask: { deadline?: number, questions?: { question: string }[] } | null, item?: { title?: string, summary?: string } | null,
+ *   shots: string[], shotsUnread?: string | null }} PanelItem
+ * @typedef {{ waiting: number, unsure: boolean, problems: string[], items: PanelItem[] }} PanelAnswer
+ */
+
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isTexts = (value) => Array.isArray(value) && value.every((text) => typeof text === 'string');
+const isPanelAnswer = (answer) => isRecord(answer) && answer.format === 1 && Number.isInteger(answer.waiting) && typeof answer.unsure === 'boolean'
+  && isTexts(answer.problems) && Array.isArray(answer.items)
+  && answer.items.every((item) => isRecord(item) && isTexts(item.shots) && (item.ask === null || isRecord(item.ask)));
+
+const LOOK_MS = 50;
+const ANSWER_MS = 3 * SECOND;
+
+// The companion's one asker of the panel, through the files of `folder`. `ask()` resolves to an answer the panel made after the
+// call, or rejects with the fixed cause. `close()` lets a running exchange end, then removes late answers.
+/** @param {string} folder @param {{ wait: (ms: number) => Promise<unknown> }} seams */
+export function askPanel(folder, { wait }) {
+  const request = join(folder, 'request.json');
+  // The names of the answers this run asked for and has not removed. One that timed out can still be written later.
+  const owed = new Set();
+  /** @type {Promise<unknown>} */
+  let running = Promise.resolve();
+  /** @type {Promise<PanelAnswer> | undefined} */
+  let next;
+
+  // Runs work on the folder's files, giving any error but a refusal as its fixed cause.
+  const exchanging = async (work) => {
+    try {
+      return await work();
+    } catch (error) {
+      throw error instanceof Refusal ? error : new Refusal(CAUSES.exchangeFailed);
+    }
+  };
+
+  const removeAnswers = async () => {
+    for (const name of await readdir(folder)) {
+      if (!owed.has(name)) continue;
+      await rm(join(folder, name));
+      owed.delete(name);
+    }
+  };
+
+  const look = async (file) => {
+    try {
+      return await readFile(file, 'utf8');
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') return undefined;
+      throw error;
+    }
+  };
+
+  // The first text of `file` that parses. Until then the panel may still be writing it.
+  const awaitAnswer = async (file) => {
+    let isThere = false;
+    for (let waited = 0; waited < ANSWER_MS; waited += LOOK_MS) {
+      await wait(LOOK_MS);
+      const text = await look(file);
+      if (text === undefined) continue;
+      isThere = true;
+      try {
+        return JSON.parse(text);
+      } catch {
+        // Looked at again after the next wait.
+      }
+    }
+    throw new Refusal(isThere ? CAUSES.panelUnreadable : CAUSES.panelSilent);
+  };
+
+  const exchange = async () => {
+    const value = randomBytes(16).toString('hex');
+    const name = `answer-${value}.json`;
+    owed.add(name);
+    try {
+      await writeFile(request, JSON.stringify({ value }), { mode: 0o600 });
+      const answer = await awaitAnswer(join(folder, name));
+      if (answer?.format === 1 && answer.refused === 'two-inboxes') throw new Refusal(CAUSES.twoInboxes);
+      if (!isPanelAnswer(answer)) throw new Refusal(CAUSES.panelUnreadable);
+      return answer;
+    } finally {
+      await writeFile(request, '{}', { mode: 0o600 });
+      await removeAnswers();
+    }
+  };
+
+  return {
+    // A call during an exchange waits for the next one, which every call made until it starts shares.
+    ask() {
+      if (!next) {
+        next = running.then(() => {
+          next = undefined;
+          return exchanging(exchange);
+        });
+        running = next.catch(() => {});
+      }
+      return next;
+    },
+    async close() {
+      await running;
+      await exchanging(removeAnswers);
+    },
+  };
+}
+
+const SHOT_PATH = /^fabraik-queue\/shots\/([0-9a-f]{64})\.(png|jpe?g|gif|webp)$/;
+const SHOT_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+const SHOT_BYTES = 8 * 1024 * 1024;
+
+// The bytes and type of the screenshot `hash`, or null where no item of `answer` names it, its file is not the one stored under
+// that name, or no question that names it still waits.
+/**
+ * @param {string} home @param {string} hash @param {Pick<PanelAnswer, 'items'>} answer
+ * @param {() => number} now @param {(handle: import('node:fs/promises').FileHandle) => Promise<Buffer>} [read]
+ */
+export async function openShot(home, hash, answer, now, read = (handle) => handle.readFile()) {
+  const pathIn = (item) => item.shots.find((path) => SHOT_PATH.exec(path)?.[1] === hash);
+  const naming = answer.items.filter(pathIn);
+  if (naming.length === 0) return null;
+  const path = pathIn(naming[0]);
+  const bytes = await readShot(join(home, path), read);
+  if (!bytes || hashOf(bytes).toString('hex') !== hash) return null;
+  // Last, with nothing awaited between this check and the reply, because a held question's deadline can pass during the read.
+  const time = now();
+  if (!naming.some(({ ask }) => ask?.deadline === undefined || time < ask.deadline)) return null;
+  return { bytes, type: SHOT_TYPES[path.slice(path.lastIndexOf('.') + 1)] };
+}
+
+// The bytes of a screenshot's file, or null where it is missing, reached through a link, not a regular file or too large.
+async function readShot(file, read) {
+  let handle;
+  try {
+    if (realpathSync.native(file) !== file) return null;
+    // Without O_NONBLOCK, opening a pipe would wait for a writer.
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const facts = await handle.stat();
+    return facts.isFile() && facts.size <= SHOT_BYTES ? await read(handle) : null;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR', 'ELOOP'].includes(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')) return null;
+    throw error;
+  } finally {
+    await handle?.close();
+  }
+}
+
+const REPLY_HEADERS = {
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'cross-origin-resource-policy': 'same-origin',
+  'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'",
+  // `no-referrer` would make a browser send `Origin: null` with the form, which refuses every pairing.
+  'referrer-policy': 'same-origin',
+};
+const HTML = 'text/html; charset=utf-8';
+const PAIR_BYTES = 1024;
+
+const escaped = (text) => String(text).replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+const page = (title, body) => `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title></head>
+<body><main><h1>${title}</h1>
+${body}
+</main></body>
+</html>
+`;
+const FORM_PAGE = page('Pair this browser', `<form method="post" action="/pair">
+<p><label for="code">Pairing code</label> <input id="code" name="code" required autocomplete="off" autocapitalize="characters" spellcheck="false"></p>
+<p><button>Pair</button></p>
+</form>`);
+
+// An item's own words: its questions, a retro's title or a stopped job's summary.
+function wordsOf({ ask, item }) {
+  const words = ask?.questions?.map(({ question }) => question).join(' ') || item?.title || item?.summary;
+  return words || 'A session needs you. Herdr gave no question for it.';
+}
+
+function linksPage({ waiting, unsure, problems, items }) {
+  const shotLinks = (shots) => shots.flatMap((path) => SHOT_PATH.exec(path)?.[1] ?? [])
+    .map((hash, at) => ` <a href="/api/screenshots/${hash}">Screenshot ${at + 1}</a>`).join('');
+  return page('Queue Inbox', [
+    `<p>${waiting} waiting${unsure ? ', but not everything was read' : ''}. <a href="/api/inbox">All details</a></p>`,
+    ...problems.map((problem) => `<p>${escaped(problem)}</p>`),
+    ...(items.length === 0 ? [] : [
+      '<ul>',
+      ...items.map((item) => `<li>${escaped(wordsOf(item))}${item.shotsUnread ? ` ${escaped(item.shotsUnread)}` : ''}${shotLinks(item.shots)}</li>`),
+      '</ul>',
+    ]),
+  ].join('\n'));
+}
+
+// The text of a pairing request, or null past its limit, where the rest is left unread.
+async function readPairing(request) {
+  const chunks = [];
+  let size = 0;
+  // Ending a plain iteration early would destroy the connection before the refusal is sent.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > PAIR_BYTES) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+// Serves until `signal` aborts, then ends every connection and removes late answers.
+async function serve(home, store, { now, output, port, wait, log, signal }) {
+  const panel = askPanel(join(home, 'fabraik-companion'), { wait });
+  // Node would answer a missing Host itself, without REPLY_HEADERS; `decide` refuses it.
+  const server = createServer({ requireHostHeader: false });
+  try {
+    await once(server.listen(port, '127.0.0.1'), 'listening');
+  } catch {
+    throw new Refusal(CAUSES.portUnavailable);
+  }
+  const known = { port: /** @type {import('node:net').AddressInfo} */ (server.address()).port, use: store.use };
+
+  // Each accepted route's reply. A returned `cause` is a refusal; a thrown one is the panel or the store failing.
+  const replies = {
+    form: () => ({ status: 200, type: HTML, body: FORM_PAGE }),
+    links: async () => ({ status: 200, type: HTML, body: linksPage(await panel.ask()) }),
+    pair: async ({ channel }, request) => {
+      const body = await readPairing(request);
+      if (body === null) return { status: 413, cause: CAUSES.bodyTooLong, headers: { connection: 'close' } };
+      const token = store.exchange(new URLSearchParams(body).get('code') ?? '', channel);
+      return token === null ? { status: 403, cause: CAUSES.wrongCode } : { status: 303, token, headers: { location: '/' } };
+    },
+    inbox: async () => ({ status: 200, type: 'application/json', body: JSON.stringify(await panel.ask()) }),
+    screenshot: async ({ hash }) => {
+      const shot = await openShot(home, hash, await panel.ask(), now);
+      return shot ? { status: 200, type: shot.type, body: shot.bytes } : { status: 404, cause: CAUSES.shotNotServed };
+    },
+  };
+
+  const respond = async (request, response) => {
+    let decision;
+    let reply;
+    try {
+      decision = decide(request, known);
+      reply = decision.route ? await replies[decision.route](decision, request) : decision;
+    } catch (error) {
+      reply = error instanceof Refusal ? { status: 503, cause: error.message } : { status: 500, cause: CAUSES.unexpected };
+    }
+    // A request refused before it has a route is logged as `none`. An accepted use renewed the session, so its cookie is renewed too.
+    const { status, cause, type = 'text/plain; charset=utf-8', body = cause, headers, token = decision?.token } = reply;
+    log([new Date(now()).toISOString(), decision?.route ?? 'none', status, ...(cause ? [reasonOf(cause)] : [])].join(' '));
+    response.writeHead(status, { ...REPLY_HEADERS, 'content-type': type, ...headers,
+      ...(token && { 'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / SECOND}` }) });
+    response.end(body);
+  };
+  server.on('request', respond);
+  // Node's own replies to these two would lack REPLY_HEADERS: an Expect it does not know is ignored, and what is not HTTP gets none.
+  server.on('checkExpectation', respond);
+  server.on('clientError', (_error, socket) => { socket.destroy(); });
+  output(`Listening on http://127.0.0.1:${known.port}\n`);
+
+  if (!signal.aborted) await once(signal, 'abort');
+  server.close();
+  server.closeAllConnections();
+  await panel.close();
+}
+
+// A cause's name in CAUSES, as `panel-unreadable`.
+const reasonOf = (cause) => Object.keys(CAUSES).find((name) => CAUSES[name] === cause)?.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+
 // What a job's terminal sets, the owner's own Herdr terminals included. This catches an accident, not a program that clears its environment.
 const JOB_VARIABLES = ['HC_SESSION', 'HC_TERMINAL_ID', 'HC_TERMINAL_SOCKET', 'HC_SCOPE', 'FABRAIK_COORDINATED_JOB',
   'FABRAIK_COORDINATED_COORDINATOR', 'FABRAIK_WORKFLOW_ROOT', 'CODEX_THREAD_ID'];
@@ -223,19 +552,20 @@ const isInJob = (env) => Object.keys(env).some((name) => JOB_VARIABLES.includes(
 
 const DEVICE_NAME = /^[A-Za-z0-9 ._-]{1,40}$/;
 const OPERANDS = {
+  serve: (operands) => operands.length === 0,
   pair: ([name, ...extra]) => DEVICE_NAME.test(name ?? '') && extra.length === 0,
   devices: (operands) => operands.length === 0,
   revoke: ([id, ...extra]) => Boolean(id) && extra.length === 0,
 };
 
-// Each command's work on the open store, returning what it prints.
+// Each desk command's work on the open store, returning what it prints.
 const COMMANDS = {
   pair: (store, name) => `Pairing code: ${store.pair(name)}\nIt works once, within 5 minutes.`,
   devices: (store) => store.devices().map(({ id, name, channel, paired, used }) =>
     [id, name, channel, new Date(paired).toISOString(), new Date(used).toISOString()].join('\t')).join('\n') || 'No device is paired.',
   revoke: (store, id) => {
     store.revoke(id);
-    return id === 'all' ? 'No device is paired now.' : `Device ${id} is revoked.`;
+    return id === 'all' ? 'No device is paired now, and no pairing code waits.' : `Device ${id} is revoked.`;
   },
 };
 
@@ -260,10 +590,16 @@ function realHome(home) {
   }
 }
 
-// Resolves to the exit code. `output` takes all the command prints, causes included.
-/** @param {string[]} [args] @param {{ env?: Record<string, string | undefined>, output?: (text: string) => void, isTerminal?: boolean, now?: () => number }} [seams] */
+// Resolves to the exit code, for `serve` once the server has ended. `output` takes all the command prints, causes included, and
+// `log` each line of the server's log.
+/**
+ * @param {string[]} [args]
+ * @param {{ env?: Record<string, string | undefined>, output?: (text: string) => void, isTerminal?: boolean, now?: () => number, port?: number,
+ *   wait?: (ms: number) => Promise<unknown>, log?: (line: string) => void, signal?: AbortSignal }} [seams]
+ */
 export async function main(args = process.argv.slice(2), seams = {}) {
-  const { env = process.env, output = (text) => { process.stdout.write(text); }, isTerminal = process.stdout.isTTY === true, now = Date.now } = seams;
+  const { env = process.env, output = (text) => { process.stdout.write(text); }, isTerminal = process.stdout.isTTY === true, now = Date.now,
+    port = PORT, wait = (ms) => setTimeout(ms), log = (line) => output(`${line}\n`), signal = new AbortController().signal } = seams;
   const asked = readArguments(args, env);
   if (!asked) {
     output(`${USAGE}\n`);
@@ -272,13 +608,13 @@ export async function main(args = process.argv.slice(2), seams = {}) {
   const { command, operands: [operand], home } = asked;
   try {
     if (process.platform !== 'linux') throw new Refusal(CAUSES.notLinux);
-    if (command === 'pair') {
-      if (isInJob(env)) throw new Refusal(CAUSES.inJob);
-      if (!isTerminal) throw new Refusal(CAUSES.notTerminal);
-    }
-    const store = openStore(realHome(home), now);
+    if ((command === 'serve' || command === 'pair') && isInJob(env)) throw new Refusal(CAUSES.inJob);
+    if (command === 'pair' && !isTerminal) throw new Refusal(CAUSES.notTerminal);
+    const folder = realHome(home);
+    const store = openStore(folder, now);
     try {
-      output(`${COMMANDS[command](store, operand)}\n`);
+      if (command === 'serve') await serve(folder, store, { now, output, port, wait, log, signal });
+      else output(`${COMMANDS[command](store, operand)}\n`);
     } finally {
       store.close();
     }
@@ -291,5 +627,7 @@ export async function main(args = process.argv.slice(2), seams = {}) {
 }
 
 if (import.meta.main) {
-  process.exitCode = await main();
+  const stop = new AbortController();
+  for (const name of ['SIGTERM', 'SIGINT']) process.once(name, () => stop.abort());
+  process.exitCode = await main(undefined, { signal: stop.signal });
 }
