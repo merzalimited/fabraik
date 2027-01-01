@@ -1494,7 +1494,7 @@ test('no panel or queue path writes input to a job terminal', {
   }
   const local = (name) => herdr.find((specifier) => specifier.imported.name === name)?.local.name;
   // `writeTextFile` writes a file and reaches no terminal, but a write under the ask folder could answer a waiting question. So
-  // its one use is the call that creates the companion's answer file, which replaces none.
+  // its one use is the call that creates each file of an answer to the companion, which replaces none.
   assert.equal(herdr.filter(({ imported }) => imported.name === 'writeTextFile').length, 1, "the panel imports Herdr's writeTextFile once");
   const within = (nodes, test) => nodes.flatMap((node) => [...syntaxNodes(node)]).filter(test);
   const body = panel.body.filter((node) => node.type !== 'ImportDeclaration');
@@ -1505,7 +1505,7 @@ test('no panel or queue path writes input to a job terminal', {
   assert.equal(write.arguments.length, 3);
   const [path, , expected] = write.arguments;
   const templateParts = (node) => [node?.type, node?.quasis?.map(({ value }) => value.cooked), node?.expressions?.map(({ type, name }) => name ?? type)];
-  assert.deepEqual(templateParts(path), ['TemplateLiteral', ['', '/answer-', '.json'], ['folder', 'value']], "the one write is to the companion's answer file");
+  assert.deepEqual(templateParts(path), ['TemplateLiteral', ['', '/answer-', '', '.json'], ['folder', 'value', 'suffix']], "the one write is to the companion's answer files");
   const methods = within(body, (node) => node.type === 'MethodDefinition' && within([node], (inner) => inner === write).length === 1);
   const folders = within(methods, (node) => node.type === 'VariableDeclaration' && node.declarations.some(({ id }) => id.name === 'folder'));
   assert.deepEqual(folders.map(({ kind, declarations }) => [kind, declarations.length]), [['const', 1]], 'its folder has one fixed declaration in the same method');

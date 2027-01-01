@@ -19,7 +19,8 @@ import { loadPanel, HOME, ASKS_FOLDER, queueItem, panelCache, retroItem, strings
 // --- The panel answers the companion (card #641) ---
 //
 // The companion puts a fresh 32-hex value in `<home>/fabraik-companion/request.json` as `{ "value": "<32 hex>" }`; the Inbox
-// answers once in `answer-<value>.json` beside it. Every expectation is written by hand from the approved plan's "the panel
+// answers once in `answer-<value>.json` beside it. An answer too long for one file is cut into pieces, each a JSON string in
+// `answer-<value>-<n>.json` from 1, and `answer-<value>.json` then holds `{ "format": 1, "parts": <count> }`. Every expectation is written by hand from the approved plan's "the panel
 // answers with the list it draws" and is compared with the cards the same panel draws, never derived from the answer. Each
 // case first proves its setup from the drawn view. All run in process against the stub host, one of them over one run of
 // the real `queue.mjs menus`; their recurring cost is that run and under a second for the rest.
@@ -50,9 +51,15 @@ async function request(host, digit) {
   await tick(host);
 }
 function answerTo(host, digit) {
-  const text = host.files[answerFile(digit)];
-  assert.ok(text !== undefined, `the panel writes answer-${valueOf(digit)}.json`);
-  return JSON.parse(text);
+  const read = (suffix = '') => {
+    const name = `answer-${valueOf(digit)}${suffix}.json`;
+    const text = host.files[`${FOLDER}/${name}`];
+    assert.ok(text !== undefined, `the panel writes ${name}`);
+    return JSON.parse(text);
+  };
+  const answer = read();
+  if (!('parts' in answer)) return answer;
+  return JSON.parse(Array.from({ length: answer.parts }, (_, at) => read(`-${at + 1}`)).join(''));
 }
 
 const deliverAsk = (n = 1, fields = {}) => waitingMenu(n, { version: DELIVER_VERSION, ...fields });
@@ -132,6 +139,7 @@ test('the panel answers with the waiting items its Inbox draws, in drawn order',
       { ...other, kind: 'stopped', item: stopped },
       { ...other, kind: 'retro', item: asRead(retro) },
     ] });
+    assert.deepEqual(written(host), [answerFile('a')], 'a small answer is one file');
   });
 
   await t.test("a disconnected worker's last known question", async () => {
@@ -159,13 +167,17 @@ test('the panel answers with the waiting items its Inbox draws, in drawn order',
   });
 
   await t.test('several questions of nearly 1 MiB beside a second item with its screenshot', async () => {
-    const large = [2, 3, 4].map((n) => colourAsk(n, { questions: [{ ...COLOUR_QUESTION, question: `${n}`.repeat(1_040_000) }] }));
+    // The second is 1,040,001 bytes. Two piece boundaries fall in it, one on each side of its one-character shift, so one of them cuts a pair.
+    const pairs = '\u{1F600}'.repeat(130_000);
+    const texts = ['2'.repeat(1_040_000), `${pairs}3${pairs}`, '4'.repeat(1_040_000)];
+    const large = texts.map((question, at) => colourAsk(at + 2, { questions: [{ ...COLOUR_QUESTION, question }] }));
     const host = await inboxScene({ agents: blocked(2, 1, 3, 4), printed: printing(...large, deliverAsk()), cache: panelCache([reviewMerge()]) });
     const drawn = linesOf(host);
     assert.ok(large.every((ask) => drawn.includes(ask.questions[0].question)), 'each long question is drawn whole');
     assert.deepEqual(shotsDrawn(host), [SHOT]);
     await request(host, 'a');
     const { items } = answerTo(host, 'a');
+    assert.equal(written(host).at(-1), answerFile('a'), 'the file the companion waits for is written last');
     assert.equal(items.length, 4);
     for (const [at, ask] of [[0, large[0]], [2, large[1]], [3, large[2]]]) assert.ok(items[at].ask.questions[0].question === ask.questions[0].question, `item ${at} is whole`);
     assert.deepEqual([items[1].ask.askId, items[1].shots], [menuAskId(1), [SHOT]]);
@@ -1118,6 +1130,76 @@ test('ANTI-REGRESSION: the companion uses only the answer to its own request and
     await s.panel.close();
     assertSettled(s, [earlier]);
     assert.equal(readFileSync(join(s.folder, earlier), 'utf8'), text);
+  });
+
+  // An answer in three pieces as their files hold it. The first cut is inside a surrogate pair.
+  const LONG = { ...ANSWER, problems: ['\u{1F600}'] };
+  const text = JSON.stringify(LONG);
+  const cut = text.indexOf('\u{1F600}') + 1;
+  const PIECES = [text.slice(0, cut), text.slice(cut, cut + 40), text.slice(cut + 40)].map((piece) => JSON.stringify(piece));
+  const pieceName = (value, n) => `answer-${value}-${n}.json`;
+  // Writes each piece there is, the first as number `from`.
+  const writePieces = (folder, value, pieces, from = 1) => {
+    for (const [at, piece] of pieces.entries()) if (piece !== undefined) writeFileSync(join(folder, pieceName(value, from + at)), piece);
+  };
+  const answersInPieces = ({ folder, inbox }, pieces, /** @type {unknown} */ parts = 3) => {
+    inbox.reply = (look) => {
+      if (look !== 1) return undefined;
+      writePieces(folder, inbox.values.at(-1), pieces);
+      return JSON.stringify({ format: 1, parts });
+    };
+  };
+
+  await t.test('an answer in three pieces', async (t) => {
+    const s = scene(t);
+    answersInPieces(s, PIECES);
+    assert.deepEqual(await s.panel.ask(), LONG);
+    assertSettled(s);
+  });
+
+  await t.test('pieces that give no whole answer, at once', async (t) => {
+    const [first, second, third] = PIECES;
+    // Joined as it stands, the number would complete the answer.
+    const numberInside = [JSON.stringify('{"format":'), '1', JSON.stringify(text.slice('{"format":1'.length))];
+    /** @type {[string, (string | undefined)[], unknown?][]} */
+    const rows = [['a missing piece', [first, undefined, third]], ['a damaged piece', [first, second.slice(0, -1), third]], ['a piece that is not a string', numberInside],
+      ...[0, -1, 'x', null].map((parts) => /** @type {[string, string[], unknown]} */ ([`a count of ${JSON.stringify(parts)}`, PIECES, parts]))];
+    for (const [why, pieces, parts] of rows) {
+      await t.test(why, async (t) => {
+        const s = scene(t);
+        answersInPieces(s, pieces, parts);
+        await assert.rejects(s.panel.ask(), { message: COULD_NOT_BE_READ });
+        assert.equal(s.inbox.waited, 50, 'refused at the first look');
+        assertSettled(s);
+      });
+    }
+  });
+
+  await t.test('pieces written after the timeout are removed, those written later still too', async (t) => {
+    const s = scene(t);
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    const [late] = s.inbox.values;
+    writePieces(s.folder, late, PIECES.slice(0, 2));
+    s.inbox.answers(ANSWER);
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    assertSettled(s);
+    writePieces(s.folder, late, PIECES.slice(2), 3);
+    writeFileSync(s.inbox.fileOf(late), JSON.stringify({ format: 1, parts: 3 }));
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    assertSettled(s);
+  });
+
+  await t.test("an earlier run's pieces stay", async (t) => {
+    const s = scene(t);
+    const earlier = 'f'.repeat(32);
+    writePieces(s.folder, earlier, PIECES);
+    await assert.rejects(s.panel.ask(), { message: DID_NOT_ANSWER });
+    s.inbox.answers(ANSWER);
+    assert.deepEqual(await s.panel.ask(), ANSWER);
+    await s.panel.close();
+    const names = [1, 2, 3].map((n) => pieceName(earlier, n));
+    assertSettled(s, names);
+    assert.deepEqual(names.map((name) => readFileSync(join(s.folder, name), 'utf8')), PIECES);
   });
 
   await t.test('a file that cannot be read or removed', async (t) => {

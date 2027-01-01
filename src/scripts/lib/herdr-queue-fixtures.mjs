@@ -275,7 +275,8 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // the task whose start ran it either; `endWait(result)` ends the one open wait with that result and settles what the panel started from it.
 // `setCache` sets the text `readTextFile` gives the panel's own `load()`, none where it is null; while `cacheGate` holds a
 // promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset, and
-// `writeTextFile` writes there only where the path still holds the expected text, null for no file, and else rejects, as Herdr's does.
+// `writeTextFile` writes there only where the path still holds the expected text, null for no file, and the new text is at most 1 MiB, and
+// else rejects, as Herdr's does.
 // `checking()` gives `checkingValue`, false as in a live window unless a test sets it. `render` is the panel's render, which fails the
 // test if it makes an `InputState`, as the kit forbids; `type` types into a drawn input and fires its change handlers, and
 // `emit` fires the handlers of one of its other events, such as `focus`, `blur` and `submit`, which Enter fires.
@@ -439,6 +440,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
       return text;
     },
     writeTextFile: async (path, text, expected) => {
+      if (Buffer.byteLength(text) > 1_048_576) throw new Error(`${path} would be over 1 MiB`);
       if ((host.files[path] ?? null) !== expected) throw new Error(`${path} no longer holds the expected text`);
       host.files[path] = text;
       return null;
