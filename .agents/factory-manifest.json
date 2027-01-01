@@ -1480,12 +1480,16 @@
       "sha256": "11f667aca8d29c77dd955b37bc8e679f5bf569f21bf54f795e45155acb42c2af"
     },
     {
+      "path": "scripts/lib/herdr-queue-companion.test.mjs",
+      "sha256": "a5dbc4baf5791fed22faf28972095957a3364da7468c1a4640730a04fc59eadf"
+    },
+    {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
       "sha256": "9aec084c148261cf52e30a36127d2141596933b86f4535e7aaefa80ab356dbde"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "b9537c208c2b51760648c5309c716ebefbf86bf3a21b032a794e84a86c703d66"
+      "sha256": "a78e7314c858952e84ad787b076e5a18cba4421a4c3df9334691f22c3b55c5a5"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
@@ -1977,11 +1981,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "677eec2135cb974f059237779746eafcdfd6893ce74215fd892d8f7d9cee8cea"
+      "sha256": "80f9310766f7550ec7bfbef562eabfd4507dd62ce18f0d65120f81bdb185361a"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "6a574b9008cd021a7ad6b52a132d2a81406eb922cdbd20c0f86ca95fddaec7bf"
+      "sha256": "919201903c297eb9170d7cc0aea4925c3292284a09a9cb37117a20dcc28a1f9d"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",

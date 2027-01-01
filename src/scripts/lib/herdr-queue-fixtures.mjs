@@ -274,7 +274,9 @@ export const isDisabled = (node) => called(node, 'disabled').at(-1)?.[0] === tru
 // `exec` records a `remote-wait` in `waits`, not in `calls`, as `{ program, args, settled }`, and leaves it running, so no settle waits for
 // the task whose start ran it either; `endWait(result)` ends the one open wait with that result and settles what the panel started from it.
 // `setCache` sets the text `readTextFile` gives the panel's own `load()`, none where it is null; while `cacheGate` holds a
-// promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset; `render` is the panel's render, which fails the
+// promise, that read takes the text set at its call and resolves only once the promise does, as a slow read would. `files` maps any other path to its text, null where unset, and
+// `writeTextFile` writes there only where the path still holds the expected text, null for no file, and else rejects, as Herdr's does.
+// `checking()` gives `checkingValue`, false as in a live window unless a test sets it. `render` is the panel's render, which fails the
 // test if it makes an `InputState`, as the kit forbids; `type` types into a drawn input and fires its change handlers, and
 // `emit` fires the handlers of one of its other events, such as `focus`, `blur` and `submit`, which Enter fires.
 // Focus handles hold focus one at a time, as a window does; `notified` counts `cx.notify` calls; `stopped` counts `cx.stop_propagation` calls; `opened` lists the
@@ -436,6 +438,12 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
       if (host.cacheGate) await host.cacheGate;
       return text;
     },
+    writeTextFile: async (path, text, expected) => {
+      if ((host.files[path] ?? null) !== expected) throw new Error(`${path} no longer holds the expected text`);
+      host.files[path] = text;
+      return null;
+    },
+    checking: () => host.checkingValue,
   });
   const pending = [];
   const cx = {
@@ -517,6 +525,7 @@ export async function loadPanel(execResult, props = {}, { lifecycle = false } = 
     settingsValue: {},
     windowValue: { visible: true },
     files: {},
+    checkingValue: false,
     cacheGate: null,
     sets: [],
     terminalList: [],

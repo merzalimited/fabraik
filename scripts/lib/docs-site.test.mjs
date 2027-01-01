@@ -1983,6 +1983,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/lib/herdr-queue-board.test.mjs',
     'scripts/lib/herdr-queue-chief-home.test.mjs',
     'scripts/lib/herdr-queue-chief.test.mjs',
+    'scripts/lib/herdr-queue-companion.test.mjs',
     'scripts/lib/herdr-queue-decisions.test.mjs',
     'scripts/lib/herdr-queue-fixtures.mjs',
     'scripts/lib/herdr-queue-floor.test.mjs',
