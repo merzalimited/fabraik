@@ -449,7 +449,8 @@ window overlay is 0.94 of the window wide and 0.9 high, centred, and the [Lightb
 - Motion is the merge sheet's slide, as on the Floor, and a spinner, which turns once every 900 ms on each Running row,
   in a detail well while its decision card is read and while an answer is sent.
 - The Inbox redraws once a minute while Herdr's window shows, so a Running row's duration stays true. That redraw reads
-  nothing. The one other timer runs while a [Lightbox](#lightbox) is open, in the view beneath it.
+  nothing. Two other timers repeat: one while a [Lightbox](#lightbox) is open, in the view beneath it, and the Inbox's look
+  once a second for the Queue companion's request, which draws nothing and starts no read.
 - No all-caps labels, eyebrows, middle-dot meta strings or arrow suffixes. The one exception is the `dim` middle dot
   between the three counts of the views' top bar. Monospace sets only the Inbox's anchors, its header's "Esc" keycap,
   its permission well, [receipts and diffs](#monospace-evidence), a verification receipt's values, its Running count, a Handled row's reference and asked time, a Running row's card number and duration and, in the views, the parts

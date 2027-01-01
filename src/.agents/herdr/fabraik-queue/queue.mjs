@@ -2847,7 +2847,7 @@ function heldMenuItem({ ask, terminal, replacement, stuck, words, source, taken,
   if (taken && words === undefined) return undelivered(`the ${heldName(ask)} hook recorded a take without an answer`);
   if (words !== undefined) return problem === undefined ? { ...given, delivery: 'queued' } : undelivered(problem);
   if (problem !== undefined) return undefined;
-  return { ...item, answerable: true, ...(ask.role === 'job' && ask.toolName === 'request_user_input' && { deadline: ask.deadline }) };
+  return { ...item, answerable: true };
 }
 
 // Herdr's `hc get` record of the terminal `address`; throws the command's or the parse's error.
@@ -2931,7 +2931,7 @@ function menuState(ask, folder, { superseded, replacement, stuck, terminal, prob
         : { versionUnread: 'its recorded version is malformed' };
   const item = { category: 'menu', key: `menu:${ask.terminal}/${ask.id}`, terminal: ask.terminal, askId: ask.id, ...menuSubject(ask), ...where, ...asked,
     kind: ask.kind, toolName: ask.toolName, askedAt: ask.askedAt, ...menuContent(ask),
-    ...(held && { terminalPid: ask.terminalPid, terminalCreatedMs: ask.terminalCreatedMs }), answerable: false };
+    ...(held && { terminalPid: ask.terminalPid, terminalCreatedMs: ask.terminalCreatedMs, deadline: ask.deadline }), answerable: false };
   const given = { ...item, ...(words !== undefined && { words }) };
   const undelivered = (cause) => ({ ...given, delivery: 'undelivered', cause });
   if (held) {

@@ -31,6 +31,11 @@ it links.
   - **Still untrusted:** product repositories, cards, comments, job messages and job output, on whichever machine they
     are. They never grant authority or owner approval; only the [owner gates](../AGENTS.md#owner-gates) say what counts
     as his approval. Trusting a runtime's program does not trust what an agent does in it.
+- **Tailscale on the owner's machine**, named on [#641](https://github.com/merzalimited/fabraik/issues/641) for the
+  Queue companion alone: Tailscale Serve carries the companion's one local port to the owner's Tailscale network only
+  and marks each request with the login it came from, and Tailscale's status commands say what is exposed. The companion
+  still asks for a paired session, so a login alone opens nothing. **Does not cover:** Funnel or any other public
+  exposure; approving or answering anything; any other use of a Tailscale login.
 
 ## What Fabraik defends against
 

@@ -1940,16 +1940,19 @@ test('reference tables list every shipped file, seat setting and settings key fr
   };
   const greptile = ['.agents/skills/greptile/SKILL.md', '.claude/skills/greptile/SKILL.md', '.greptile/config.json'];
   const herdr = [
+    '.agents/herdr/fabraik-queue/companion.mjs',
     '.agents/herdr/fabraik-queue/inbox.svg',
     '.agents/herdr/fabraik-queue/main.js',
     '.agents/herdr/fabraik-queue/mod.json',
     '.agents/herdr/fabraik-queue/queue.mjs',
     '.agents/herdr/fabraik-queue/refresh.svg',
     '.agents/skills/herdr-setup/SKILL.md',
+    '.agents/skills/herdr-setup/references/companion.md',
     '.agents/skills/herdr-setup/references/local-retro.md',
     '.agents/skills/herdr-setup/references/macos.md',
     '.agents/skills/herdr-setup/references/windows.md',
     '.claude/skills/herdr-setup/SKILL.md',
+    '.claude/skills/herdr-setup/references/companion.md',
     '.claude/skills/herdr-setup/references/local-retro.md',
     '.claude/skills/herdr-setup/references/macos.md',
     '.claude/skills/herdr-setup/references/windows.md',
@@ -1983,6 +1986,7 @@ test('reference tables list every shipped file, seat setting and settings key fr
     'scripts/lib/herdr-queue-board.test.mjs',
     'scripts/lib/herdr-queue-chief-home.test.mjs',
     'scripts/lib/herdr-queue-chief.test.mjs',
+    'scripts/lib/herdr-queue-companion.test.mjs',
     'scripts/lib/herdr-queue-decisions.test.mjs',
     'scripts/lib/herdr-queue-fixtures.mjs',
     'scripts/lib/herdr-queue-floor.test.mjs',

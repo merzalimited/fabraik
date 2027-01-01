@@ -434,6 +434,7 @@ test('ANTI-REGRESSION: a path a tree must hold nothing at and a path a reference
 // The queue panel's paths are written out here, so the list is the plan's, not the module's.
 test('the Herdr add-on owns the queue panel files', () => {
   const queue = [
+    '.agents/herdr/fabraik-queue/companion.mjs',
     '.agents/herdr/fabraik-queue/main.js',
     '.agents/herdr/fabraik-queue/mod.json',
     '.agents/herdr/fabraik-queue/queue.mjs',
@@ -444,6 +445,7 @@ test('the Herdr add-on owns the queue panel files', () => {
     'scripts/lib/herdr-queue-board.test.mjs',
     'scripts/lib/herdr-queue-chief-home.test.mjs',
     'scripts/lib/herdr-queue-chief.test.mjs',
+    'scripts/lib/herdr-queue-companion.test.mjs',
     'scripts/lib/herdr-queue-decisions.test.mjs',
     'scripts/lib/herdr-queue-fixtures.mjs',
     'scripts/lib/herdr-queue-floor.test.mjs',

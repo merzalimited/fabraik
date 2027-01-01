@@ -2,12 +2,16 @@
   "canonical": "merzalimited/fabraik",
   "entries": [
     {
+      "path": ".agents/herdr/fabraik-queue/companion.mjs",
+      "sha256": "e6ebeb88097b0ea25c240513ae525c352808ee5740cc22ef855b578b4f9ef071"
+    },
+    {
       "path": ".agents/herdr/fabraik-queue/inbox.svg",
       "sha256": "c154f9fb89129753b8d453dbe3b39d2373ed48331a0ab9f0e01dfd29986514a7"
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "9ce91313e8f19e0638c29975b1d5dcbe757f38f7f00ab1bc44fa31d25d7075e6"
+      "sha256": "b1cdfd3c0f9191511f6687d39663a900f9b1183e76d9dda6538f6d0f9e7b32df"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -15,7 +19,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/queue.mjs",
-      "sha256": "6ff029f97a7226587447758f68112d69157a3a2ae4533369c1a52c08527afedd"
+      "sha256": "a1a019d7b0efa09ffa4cbebc3c485a10fd612f9b7465f07a7fb874e955edb55b"
     },
     {
       "path": ".agents/herdr/fabraik-queue/refresh.svg",
@@ -175,7 +179,11 @@
     },
     {
       "path": ".agents/skills/herdr-setup/SKILL.md",
-      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
+      "sha256": "caa6baae0fd32bee054e12c4e577600f4ba4cb41ba1e6b1b131b65f3e1f938cd"
+    },
+    {
+      "path": ".agents/skills/herdr-setup/references/companion.md",
+      "sha256": "ca3b47f3a72df691be508e2ec92f17ba7c15c15dc57e69a463ac0163657509f0"
     },
     {
       "path": ".agents/skills/herdr-setup/references/local-retro.md",
@@ -863,7 +871,11 @@
     },
     {
       "path": ".claude/skills/herdr-setup/SKILL.md",
-      "sha256": "9277cb2aa1e0378ba303f8b1dafae2a4abef3b0fa2e73b76f4b9032353b16a76"
+      "sha256": "caa6baae0fd32bee054e12c4e577600f4ba4cb41ba1e6b1b131b65f3e1f938cd"
+    },
+    {
+      "path": ".claude/skills/herdr-setup/references/companion.md",
+      "sha256": "ca3b47f3a72df691be508e2ec92f17ba7c15c15dc57e69a463ac0163657509f0"
     },
     {
       "path": ".claude/skills/herdr-setup/references/local-retro.md",
@@ -1480,12 +1492,16 @@
       "sha256": "11f667aca8d29c77dd955b37bc8e679f5bf569f21bf54f795e45155acb42c2af"
     },
     {
+      "path": "scripts/lib/herdr-queue-companion.test.mjs",
+      "sha256": "cbe9bda131019b808bfadfefbd299b29f39a72d2fa4693064d2e3534467e74ea"
+    },
+    {
       "path": "scripts/lib/herdr-queue-decisions.test.mjs",
-      "sha256": "9aec084c148261cf52e30a36127d2141596933b86f4535e7aaefa80ab356dbde"
+      "sha256": "d5b410edd85b9ae6026fab290958b57b128287d71ba4e2ff1286790297f3a113"
     },
     {
       "path": "scripts/lib/herdr-queue-fixtures.mjs",
-      "sha256": "b9537c208c2b51760648c5309c716ebefbf86bf3a21b032a794e84a86c703d66"
+      "sha256": "c97fef77b3d6369926c68575571a374bb787ff180f26d7a5a3f80c0e7f6f0d18"
     },
     {
       "path": "scripts/lib/herdr-queue-floor.test.mjs",
@@ -1493,7 +1509,7 @@
     },
     {
       "path": "scripts/lib/herdr-queue-menus.test.mjs",
-      "sha256": "1c71313415a4d1031425b1419cedb9a410ffce60ed47051b24b8e216c55c9b9a"
+      "sha256": "39a8b368f9f0609e102a44a8e13b6f854ab0cdd24c473957f472aa609314ebd5"
     },
     {
       "path": "scripts/lib/herdr-queue-merges.test.mjs",
@@ -1977,11 +1993,11 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "677eec2135cb974f059237779746eafcdfd6893ce74215fd892d8f7d9cee8cea"
+      "sha256": "80f9310766f7550ec7bfbef562eabfd4507dd62ce18f0d65120f81bdb185361a"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "6a574b9008cd021a7ad6b52a132d2a81406eb922cdbd20c0f86ca95fddaec7bf"
+      "sha256": "a54e074fd1ca33239a682354f4735c75120b258837b95df43ef58b4d7aee146a"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",

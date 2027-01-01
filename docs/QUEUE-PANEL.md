@@ -301,6 +301,13 @@ Undo, Retry or Undo stays off until a Refresh has read every settings pull reque
 for a Refresh first. A project this machine no longer lists stays the chosen scope with a "Problem:" line until you
 choose another. [The Settings view](DESIGN-SYSTEM-VIEWS.md#settings-view) describes how it is drawn.
 
+## Read it from a phone
+
+The optional Queue companion lets your phone, through Tailscale, or a browser on this computer read what waits in the
+Inbox, and its screenshots. It is read-only, so you answer and approve in Herdr. Run it only on a Linux computer with one
+login account. [The companion guide](../src/.agents/skills/herdr-setup/references/companion.md) says who else must not
+use it, and how to set it up, pair a device and remove it.
+
 ## What the panel gathers
 
 The `boards` list in the panel's `queue.json` cache holds an entry for each repository with a queue reader.
@@ -363,6 +370,17 @@ The `boards` list in the panel's `queue.json` cache holds an entry for each repo
   guide](INSTALL-QUEUE-PANEL.md) explains. That run derives the spaces list again.
 - **Size.** When the cache would be over one mebibyte (1 MiB), the panel's read limit, the panel records every board as too
   large to show.
+- **Companion and another computer.** The companion lists a question from another computer without a decision card or
+  screenshot.
+- **Companion and a hidden Inbox.** While the Inbox is hidden, a session that has only changed state can be listed
+  without its question or screenshot, and the companion's page says that not everything was read. With Herdr closed, it
+  gives no list.
+- **Companion and a question that just changed.** Where the process holding a question is killed and writes nothing, the
+  companion can list it and serve its screenshot until the panel's next read. A screenshot whose sending began before a
+  question's deadline can arrive after it.
+- **Companion exposure.** The companion finds a wrong Tailscale setting after it is made and does not prevent it, and it
+  cannot detect a tunnel made with anything else. [What it
+  exposes](../src/.agents/skills/herdr-setup/references/companion.md#what-it-exposes) says what that puts at risk.
 
 ## Where to go next
 

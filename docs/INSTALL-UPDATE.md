@@ -387,8 +387,10 @@ Other project-file changes and GitHub settings follow by hand:
 - **The Herdr add-on turned off.** The update removes the `herdr-setup` skill and the repository's queue reader. The
   queue panel on each machine then lists the repository as having no queue reader. To stop listing it, rerun
   [the `herdr` command](INSTALL-QUEUE-PANEL.md) on each machine with the tag the machine's record holds. Name every
-  other repository the panel lists. Where the repository is the only one, run
-  `herdr-app do layout.switch --name main`, then delete `{{HERDR_HOME}}/mods/fabraik-queue/`,
+  other repository the panel lists. Where the repository is the only one, remove the panel. On a machine where the Queue
+  companion was set up, first follow "Remove the companion" in
+  [its guide](../src/.agents/skills/herdr-setup/references/companion.md), which needs the panel's folder. Then run
+  `herdr-app do layout.switch --name main` and delete `{{HERDR_HOME}}/mods/fabraik-queue/`,
   `{{HERDR_HOME}}/mods/fabraik-tabs/`, `{{HERDR_HOME}}/mods/fabraik-spaces/`, `{{HERDR_HOME}}/mods/fabraik-agents/`,
   `{{HERDR_HOME}}/layouts/fabraik.json` and `{{HERDR_HOME}}/fabraik-queue/`. Replace `{{HERDR_HOME}}` with the
   machine's Herdr home. Switching to the stock layout restores Herdr's standard tab bar, Agents list and spaces list.

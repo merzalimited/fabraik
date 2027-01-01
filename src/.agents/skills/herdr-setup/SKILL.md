@@ -93,6 +93,8 @@ panel's. A repository adopting a release is not done until the machine's panel i
 repositories the panel reads, and leaving it out keeps the list the record holds. After each Herdr upgrade, run
 `herdr-app check <Herdr home>/mods/fabraik-queue`.
 
+To read the Inbox from a paired browser or phone, set up the Queue companion as [references/companion.md](references/companion.md) says.
+
 ## 4. Set up this machine for the repository
 
 Run these at the repository's root checkout, never a job worktree, with the add-on on in fetched `main` settings, on the
@@ -419,8 +421,9 @@ repository's queue reader, and the queue panel on each machine then lists the re
 stop listing it, rerun `node <fabraik distribution>/scripts/fabraik.mjs herdr <tag> --repository <dir>...` on each
 machine with the tag `<Herdr home>/fabraik-queue/machine.json` records, naming every other repository the panel lists;
 this keeps the panel, its cleared digest and the other repositories. Where it is the only repository listed, remove the
-panel instead. Removing the panel is a separate machine step that removes it for every repository: run
-`herdr-app do layout.switch --name main`, then delete `<Herdr home>/mods/fabraik-queue/`,
+panel instead. Removing the panel is a separate machine step that removes it for every repository. Where the Queue
+companion was set up, first follow "Remove the companion" in [references/companion.md](references/companion.md), which
+needs the panel's folder. Then run `herdr-app do layout.switch --name main` and delete `<Herdr home>/mods/fabraik-queue/`,
 `<Herdr home>/mods/fabraik-tabs/`, `<Herdr home>/mods/fabraik-spaces/`, `<Herdr home>/mods/fabraik-agents/`,
 `<Herdr home>/layouts/fabraik.json` and `<Herdr home>/fabraik-queue/`. The core bootstrap and coordinator login
 units stay their owner's to keep or remove. A live core can keep running past logout. Enabled units stay enabled until
