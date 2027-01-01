@@ -10,7 +10,7 @@ import { ReadableStream } from 'node:stream/web';
 import { isDeepStrictEqual } from 'node:util';
 // Kept in each test file: the panel boundary scan forbids a shared module importing the panel.
 import * as queueCommand from '../../.agents/herdr/fabraik-queue/queue.mjs';
-import { refresh, stoppedJobs, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
+import { herdrTerminals, refresh, stoppedJobs, waitingMenu as waitingMenuIn } from '../../.agents/herdr/fabraik-queue/queue.mjs';
 import { ownerMenu } from './owner-menu.mjs';
 import { QUEUE, QUEUE_USAGE, A, B, sha256, temporaryFolder, releasedHome, collectorDocument, terminal, terminalList, ENROLLED, textOf, labelOf, OK,
   queueItem, nodesOf, queueCall, ran, itemButtons, buttonOf, itemNames, cardOf, selectCard, itemScene, DELIVER_VERSION, DELIVER_QUESTION,
@@ -763,7 +763,9 @@ test('queue menus prints the waiting menus as JSON, writes nothing and refuses a
   assert.deepEqual(printed.problems, [], 'the ask is well formed');
   assert.deepEqual(printed.items.map((item) => [item.category, item.terminal, item.askId, item.answerable]), [['menu', 't1', id, true]],
     'the ask of the blocked terminal is listed, answerable');
-  const listless = menus('--home', home);
+  // An empty folder as the whole PATH holds no hc, so the listless run never asks this computer's Herdr.
+  const listless = spawnSync(process.execPath, [QUEUE, 'menus', '--home', home],
+    { encoding: 'utf8', env: { ...env, PATH: temporaryFolder(t, 'herdr-queue-bin-') } });
   assert.equal(listless.status, 0, listless.stderr);
   const unlisted = JSON.parse(listless.stdout);
   assert.ok(unlisted.items.every((item) => item.answerable !== true), 'without a terminal list no ask is answerable');
@@ -1559,7 +1561,7 @@ function assertNoShell(options, what) {
 // function starts `hc` with the argument list it is given. That function, and the seam named `hc` it is the default of, is only
 // ever called, with a list that starts in place with one of four reading commands, or handed on under the name `hc`, so no
 // other list can reach it. A worker runs only its own job list or the queue's two worker commands, and a connection is asked
-// only to subscribe and to read a document. `terminalRead` is the script's one other `hc` call.
+// only to subscribe, to read a document and to list terminals. `terminalRead` is the script's one other `hc` call.
 function assertRelayReach(tree, terminalRead) {
   const nodes = [...syntaxNodes(tree)];
   const calls = nodes.filter((node) => node.type === 'CallExpression');
@@ -1617,7 +1619,7 @@ function assertRelayReach(tree, terminalRead) {
       'a worker runs only its job list and the two worker commands of a queue script');
   }
   const methods = nodes.map(fixedText).filter((text) => /^(server|templates|terminal|machine|file|doc|events|rpc)\.(?!json$)[a-z_]+$/.test(text ?? ''));
-  assert.deepEqual([...new Set(methods)].sort(), ['doc.get', 'events.subscribe'], 'a connection only subscribes and reads a document');
+  assert.deepEqual([...new Set(methods)].sort(), ['doc.get', 'events.subscribe', 'terminal.list'], 'a connection only subscribes, reads a document and lists terminals');
   return [program, listing[0].elements[0]];
 }
 
@@ -2731,4 +2733,169 @@ test("578 menus names the lead file's workers, and without one names none and ca
     assert.throws(() => read(lead), (error) => !/QUOKKA/.test(/** @type {Error} */ (error).message),
       'refused without what the file holds: ' + JSON.stringify(lead));
   }
+});
+
+// A stand-in hc first on the PATH that records each argument list and answers only `connect` carrying one `terminal.list`
+// request with `reply` under the request's id, then exits `code`.
+function standInList(t, /** @type {{ code?: number, result?: object }} */ { code = 0, ...reply }) {
+  const bin = temporaryFolder(t, 'herdr-queue-list-bin-');
+  const record = join(bin, 'calls');
+  writeFileSync(record, '');
+  writeFileSync(join(bin, 'hc'), [
+    '#!' + process.execPath,
+    'const args = process.argv.slice(2);',
+    'require("node:fs").appendFileSync(' + JSON.stringify(record) + ', JSON.stringify(args) + "\\n");',
+    'if (args.join(" ") !== "connect") process.exit(2);',
+    'let input = "";',
+    'process.stdin.setEncoding("utf8").on("data", (chunk) => { input += chunk; }).on("end", () => {',
+    '  const lines = input.split("\\n").filter(Boolean);',
+    '  const request = lines.length === 1 ? JSON.parse(lines[0]) : {};',
+    '  if (request.jsonrpc !== "2.0" || request.method !== "terminal.list") process.exit(2);',
+    '  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: request.id, ...' + JSON.stringify(reply) + ' }) + "\\n");',
+    '  process.exitCode = ' + code + ';',
+    '});',
+  ].join('\n'), { mode: 0o755 });
+  return { PATH: bin + delimiter + process.env.PATH, calls: () => readFileSync(record, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) };
+}
+// Herdr's own record of one local terminal, `status` null where it reports none; the reply that lists `terminals`.
+const herdrRecord = (address, status, labels = {}) => ({ address, pid: 4107, foreground: { name: 'node', pid: 4108 },
+  created_ms: 1_798_416_000_007, state: 'live', labels, status: status && { ...status, msg: '' } });
+const listed = (terminals) => ({ result: { terminals, hidden_finished: 0, machines: [] } });
+const answerableOf = (items) => items.filter((item) => item.answerable === true).map((item) => item.terminal).sort();
+// A released home whose one repository collects nothing, so that a refresh reads the ask store.
+const askHome = (t) => {
+  const repository = temporaryFolder(t, 'herdr-queue-repo-');
+  mkdirSync(join(repository, 'scripts'));
+  writeFileSync(join(repository, 'scripts', 'owner-queue.mjs'), `process.stdout.write(${JSON.stringify(JSON.stringify(collectorDocument()))});\n`);
+  return releasedHome(t, [repository]);
+};
+const UNANSWERABLE = "Waiting menus: Herdr's terminal list could not be read, so pending questions cannot be answered";
+
+// new behaviour: the expected answerable questions are written by hand from card #639 and `menuTerminalReports` in main.js.
+test("639 a queue read given no terminal list marks each question as the panel's own list does, and a passed list never reaches Herdr", { skip: withoutShebang }, (t) => {
+  const { home, cache } = askHome(t);
+  for (const [index, address] of ['t1', 't2', 't3', 't4'].entries()) writeAsk(home, address, index + 1);
+  writeAsk(home, 't5', 5, { fields: HELD_CODEX });
+  writeAsk(home, 't6', 6, { fields: HELD_CODEX });
+  writeAsk(home, 't8', 8, { fields: HELD_CODEX });
+  const claude = (state) => ({ state, app: 'claude-code' });
+  const codex = { state: 'working', app: 'codex' };
+  const parked = { 'fabraik.role': 'job', 'fabraik.card': '31', 'fabraik.stopped': 'parked' };
+  const herdr = standInList(t, listed([
+    herdrRecord('t1', claude('blocked')), herdrRecord('t2', claude('working')), herdrRecord('t3', null),
+    herdrRecord('macbook/t4', claude('blocked')), herdrRecord('t5', codex), { ...herdrRecord('t6', codex), pid: 9999 },
+    { ...herdrRecord('t8', codex), created_ms: 1_798_416_000_008 }, herdrRecord('t7', claude('idle'), parked),
+  ]));
+  const heldReport = (address, pid) => ({ address, report: codex, pid, foreground: { pid: 4108 }, created_ms: 1_798_416_000_007, state: 'live' });
+  const panel = terminalList([
+    terminal('t1', { state: 'blocked' }), terminal('t2', { state: 'working' }), terminal('t3', null),
+    terminal('macbook/t4', { state: 'blocked' }), heldReport('t5', 4107), heldReport('t6', 9999),
+    { ...heldReport('t8', 4107), created_ms: 1_798_416_000_008 },
+    { ...terminal('t7', { state: 'idle' }), state: 'live', project: null, labels: parked },
+  ]);
+  const queue = queueOutsideHerdr({ XDG_CONFIG_HOME: leadFolder(t, undefined), PATH: herdr.PATH });
+  const run = (...args) => {
+    const done = queue([...args, '--home', home]);
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout;
+  };
+  const refreshed = (...args) => {
+    run('refresh', ...args);
+    const { items, problems } = cache();
+    return { items: items.filter((item) => item.category === 'menu'), problems: problems.filter((line) => line.startsWith('Waiting menu')) };
+  };
+
+  const passed = JSON.parse(run('menus', panel));
+  assert.deepEqual(answerableOf(passed.items), ['t1', 't5']);
+  assert.deepEqual(passed.stopped.items.map((item) => [item.terminal, item.card, item.project]), [['t7', '31', null]]);
+  const passedRefresh = refreshed(panel);
+  assert.deepEqual(answerableOf(passedRefresh.items), ['t1', 't5']);
+  const unread = JSON.parse(run('menus', 'not a list'));
+  assert.deepEqual(answerableOf(unread.items), [], 'a passed list that is not JSON stays unread');
+  assert.ok(unread.problems.includes(UNANSWERABLE), JSON.stringify(unread.problems));
+  const unreadRefresh = refreshed('not a list');
+  assert.deepEqual(answerableOf(unreadRefresh.items), [], 'a passed list that is not JSON stays unread on a refresh');
+  assert.ok(unreadRefresh.problems.includes(UNANSWERABLE), JSON.stringify(unreadRefresh.problems));
+  const empty = queue(['refresh', '--home', askHome(t).home]);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(herdr.calls(), [], 'neither a passed list nor an empty ask store reaches Herdr');
+
+  const listless = JSON.parse(run('menus'));
+  assert.deepEqual(answerableOf(listless.items), ['t1', 't5'], 'a live question is marked answerable');
+  assert.deepEqual(listless, passed);
+  assert.deepEqual(refreshed(), passedRefresh);
+  assert.deepEqual(herdr.calls(), [['connect'], ['connect']]);
+});
+
+// new behaviour: each refusal is of the question the control's good reply makes answerable.
+test('ANTI-REGRESSION: 639 a queue read given no terminal list names the problem and marks no question answerable where Herdr cannot be reached or its reply is not recognised', { skip: withoutShebang }, (t) => {
+  const { home, cache } = askHome(t);
+  writeAsk(home, 't1', 1);
+  const queue = queueOutsideHerdr({ XDG_CONFIG_HOME: leadFolder(t, undefined) });
+  const run = (command, PATH) => {
+    const done = queue([command, '--home', home], { PATH });
+    assert.equal(done.status, 0, done.stderr);
+    return command === 'menus' ? JSON.parse(done.stdout) : cache();
+  };
+  const blocked = herdrRecord('t1', { state: 'blocked', app: 'claude-code' });
+  const good = listed([blocked]);
+  const control = run('menus', standInList(t, good).PATH);
+  assert.deepEqual(answerableOf(control.items), ['t1'], 'a live question is marked answerable');
+  assert.deepEqual(control.problems, []);
+
+  const { status: _status, ...noStatus } = blocked;
+  const missing = temporaryFolder(t, 'herdr-queue-bin-');
+  const unrecognised = standInList(t, listed([noStatus])).PATH;
+  const rows = /** @type {[string, string][]} */ ([
+    ['hc is not on the PATH', missing],
+    ['hc fails after a good reply', standInList(t, { ...good, code: 1 }).PATH],
+    ['a record with no status field', unrecognised],
+  ]);
+  for (const [why, PATH] of rows) {
+    const read = run('menus', PATH);
+    assert.deepEqual(answerableOf(read.items), [], why);
+    assert.deepEqual(read.problems, [UNANSWERABLE], why);
+    assert.deepEqual(read.stopped, UNLISTED, why);
+  }
+  const saved = run('refresh', unrecognised);
+  assert.deepEqual(answerableOf(saved.items.filter((item) => item.category === 'menu')), [], 'a record with no status field');
+  assert.deepEqual(saved.problems, [UNANSWERABLE], 'a record with no status field');
+});
+
+const read = async (stdout) => stoppedJobs(await herdrTerminals(async () => ({ code: 0, stdout, stderr: '' })), []);
+// new behaviour: each unlisted reply differs from the control's, which is read with no problem.
+test('639 a reply from Herdr that holds no whole terminal list leaves the list unread', async () => {
+  const reply = (body) => JSON.stringify({ jsonrpc: '2.0', id: 1, ...body });
+  const good = reply(listed([herdrRecord('t1', { state: 'blocked', app: 'claude-code' })]));
+  assert.deepEqual((await read(good)).problems, [], 'the good reply is read');
+  for (const [why, stdout] of [
+    ['an error reply', reply({ error: { code: -32601, message: 'unknown method' } })],
+    ['a reply that is not JSON', 'not JSON\n'],
+    ['no output', ''],
+    ['no terminals', reply({ result: { hidden_finished: 0, machines: [] } })],
+    ['terminals that are no list', reply(listed({}))],
+    ['a list holding null', reply(listed([null]))],
+    ['an unknown status state', reply(listed([herdrRecord('t1', { state: 'asleep', app: 'claude-code' })]))],
+  ]) assert.deepEqual(await read(stdout), UNLISTED, why);
+});
+
+// new behaviour: a reply that is not the answer to its own request, or that lists a terminal twice, leaves the list unread.
+test('ANTI-REGRESSION: 639 a reply to another request, or one that lists a terminal twice, leaves the list unread', async () => {
+  const blocked = herdrRecord('t1', { state: 'blocked', app: 'claude-code' });
+  const working = herdrRecord('t1', { state: 'working', app: 'claude-code' });
+  const good = listed([blocked]);
+  assert.deepEqual((await read(JSON.stringify({ jsonrpc: '2.0', id: 1, ...good }))).problems, [], 'the good reply is read');
+  assert.deepEqual((await read(JSON.stringify({ jsonrpc: '2.0', id: 1, ...listed([blocked, herdrRecord('macbook/t1', { state: 'blocked', app: 'claude-code' })]) }))).problems, [], 'two addresses are read');
+  const refused = {
+    'a reply to another request': await read(JSON.stringify({ jsonrpc: '2.0', id: 2, ...good })),
+    'a reply with no id': await read(JSON.stringify({ jsonrpc: '2.0', ...good })),
+    'a reply that is not JSON-RPC 2.0': await read(JSON.stringify({ id: 1, ...good })),
+    'a terminal listed twice': await read(JSON.stringify({ jsonrpc: '2.0', id: 1, ...listed([working, blocked]) })),
+  };
+  assert.deepEqual(refused, {
+    'a reply to another request': UNLISTED,
+    'a reply with no id': UNLISTED,
+    'a reply that is not JSON-RPC 2.0': UNLISTED,
+    'a terminal listed twice': UNLISTED,
+  });
 });
