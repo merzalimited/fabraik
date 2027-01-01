@@ -242,7 +242,7 @@ on a refused one.
 | Message | Cause | Fix |
 |---|---|---|
 | The Queue companion runs on Linux only. | The computer is not Linux. | Use a Linux computer. |
-| This cannot run inside a job or a Herdr terminal. Use a terminal outside Herdr. | `serve` or `pair` found a job's settings in its environment. | Use a terminal outside Herdr. For the service, `systemctl --user show-environment` lists what it inherits. |
+| This cannot run inside a job or a Herdr terminal. Use a terminal outside Herdr. | `serve` or `pair` found a job's settings in its environment. | Use a terminal outside Herdr. For the service, list the names it inherits with the command below the table. |
 | The pairing code is shown only in a terminal, so that it cannot land in a log. Run this in one. | The output of `pair` is redirected or piped. | Run `pair` directly in a terminal. |
 | The Herdr home folder was not found. Check --home or HERDR_APP_HOME. | The folder does not exist. | Give Herdr's folder to `--home`. |
 | The fabraik-companion folder or its companion.db is a link. Put the real one in its place. | One of them is a symbolic link. | Replace the link with the real folder or file. |
@@ -272,6 +272,12 @@ on a refused one.
 | Tailscale gave an answer that could not be read. | An answer was incomplete, as before Tailscale reaches its network. | Check that Tailscale is connected, then try again. |
 | Tailscale gives no owner login or no name for this computer. A tagged computer cannot run the companion. | The computer is tagged, or not signed in. | Sign in, or use a computer that is not tagged. |
 | The companion could not answer this request. | An error the companion does not know. | Restart the service. |
+
+For the service, this prints only the names of a job's settings, never a value. No output means it inherits none:
+
+```sh
+systemctl --user show-environment | grep -oE '^(HC_(SESSION|TERMINAL_ID|TERMINAL_SOCKET|SCOPE)|FABRAIK_(COORDINATED_JOB|COORDINATED_COORDINATOR|WORKFLOW_ROOT)|CODEX_THREAD_ID|PRE_APPROVED_RUN_[A-Za-z0-9_]*)='
+```
 
 The service tries again every 30 seconds after a refusal, and refuses until the cause is fixed.
 
