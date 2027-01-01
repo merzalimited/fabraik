@@ -1353,7 +1353,7 @@ syncBuiltinESMExports();
       seat ? 'the installed hook never read the job for a stamped seat' : 'the installed hook read the addressed native job');
     appCalls();
     if (!judge) assert.deepEqual(gh.calls(), [], 'a safe read uses no GitHub commands');
-    return { status: run.status, stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
+    return { status: run.status, stdout: run.stdout, stderr: run.stderr, processReads: readFileSync(trace, 'utf8').split('\n') };
   };
   // Each hook the installed settings register for `payload`'s event and tool, run as its runtime runs it: the registered
   // command through a shell, from the launch folder, in the job terminal's whole environment. Gives each hook file's
@@ -1535,9 +1535,11 @@ test("ANTI-REGRESSION: a Home-root session's read of a job worktree its Home can
 
   rmSync(worktree, { recursive: true, force: true });
   git('init', '-q', '-b', 'main', worktree);
-  const unproven = hook();
-  assert.deepEqual({ status: unproven.status, stderr: unproven.stderr, witnesses: namedWitnesses() }, { status: 0, stderr: '', witnesses: [] });
-  assert.deepEqual(unproven.processReads.filter((path) => path.startsWith('/')), [], 'no job process is read');
+  // Judged here in one comparison, so a report the hook prints hides no read of the job's process.
+  const unproven = hook({ judge: true });
+  assert.deepEqual({ status: unproven.status, stdout: unproven.stdout, stderr: unproven.stderr, witnesses: namedWitnesses(),
+    processPaths: unproven.processReads.filter((path) => path.startsWith('/')) },
+  { status: 0, stdout: '', stderr: '', witnesses: [], processPaths: [] });
   const firstJob = unproven.processReads.indexOf('job');
   assert.ok(firstJob > unproven.processReads.indexOf('list') && unproven.processReads.includes('list'),
     `the list is read before the job is questioned: ${unproven.processReads}`);
