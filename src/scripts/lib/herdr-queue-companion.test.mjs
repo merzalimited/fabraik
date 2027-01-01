@@ -170,8 +170,8 @@ test('the panel answers with the waiting items its Inbox draws, in drawn order',
   const longList = async () => {
     // The second is 1,040,001 bytes. Two piece boundaries fall in it, one on each side of its one-character shift, so one of them cuts a pair.
     const pairs = '\u{1F600}'.repeat(130_000);
-    // The third is three bytes a character, so a piece of too many characters passes 1 MiB.
-    const texts = ['2'.repeat(1_040_000), `${pairs}3${pairs}`, '\u754C'.repeat(346_000)];
+    // The first is three bytes a character and all near the start, so a first piece of too many characters passes 1 MiB.
+    const texts = ['\u754C'.repeat(346_000), `${pairs}3${pairs}`, '4'.repeat(1_040_000)];
     const large = texts.map((question, at) => colourAsk(at + 2, { questions: [{ ...COLOUR_QUESTION, question }] }));
     const host = await inboxScene({ agents: blocked(2, 1, 3, 4), printed: printing(...large, deliverAsk()), cache: panelCache([reviewMerge()]) });
     return { large, host };
