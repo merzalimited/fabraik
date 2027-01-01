@@ -1,10 +1,13 @@
-// herdr-queue-companion.test.mjs: the Inbox's answer to the Queue companion, the file it writes for each request. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
+// herdr-queue-companion.test.mjs: the Inbox's answer to the Queue companion, the file it writes for each request, and the companion's own pairing store and desk commands. Fixtures shared with the other Herdr queue test files are in herdr-queue-fixtures.mjs.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { chmodSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { loadPanel, HOME, ASKS_FOLDER, queueItem, panelCache, retroItem, strings, nodesOf, nodeWithId, buttonOf, nextTurn, commandsRun,
   waitingMenu, menuAskId, herdrAgent, menusPrint, inboxScene, DELIVER_VERSION, COLOUR_QUESTION, printed, refusedWith, storedShot, flowOf,
-  assertInOrder, temporaryFolder, writeAsk, codexAnswerCommand, terminalList, CODEX } from './herdr-queue-fixtures.mjs';
+  assertInOrder, temporaryFolder, writeAsk, codexAnswerCommand, terminalList, CODEX, realFolder, sha256 } from './herdr-queue-fixtures.mjs';
 
 // --- The panel answers the companion (card #641) ---
 //
@@ -403,4 +406,350 @@ test("ANTI-REGRESSION: two live Inbox copies answer with a refusal, never one co
   await request(host, 'b');
   assert.deepEqual(answerTo(host, 'a'), { format: 1, refused: 'two-inboxes' });
   assert.deepEqual(askIdsOf(answerTo(host, 'b')), [menuAskId(1), menuAskId(2)], 'the copy left alone answers with its list');
+});
+
+// --- The pairing store and the desk commands (card #641) ---
+//
+// Wire proof: real files and SQLite in a temporary home, with a fixed clock. Every limit is written by hand from the card and
+// the approved plan's "Pairing and sessions". Recurring cost: under a second, and the two waits of one second on a held store.
+//
+// What `companion.mjs` provides here:
+// - `openStore(home, now)`: opens `<home>/fabraik-companion/companion.db`, making the folder and file where absent. `now()` gives
+//   milliseconds. It throws an Error whose message is the fixed cause. Every method is synchronous and throws while another
+//   connection holds the write.
+//   - `exchange(code, channel)`: the new session's 32 bytes in lowercase hex, which is the cookie's value, or null for any refusal.
+//   - `use(token, channel)`: true for an accepted use, which renews the session, else false. `channel` is 'desk' or 'tailnet'.
+//   - `close()`.
+// - `main(args, seams)`: resolves to the exit code. Each seam has a default; used here are `env`, `output(text)`, which takes all
+//   the command prints, causes included, `isTerminal`, a boolean, and `now`.
+//   - `pair <name>` prints the code once, as 12 unbroken capital letters and digits.
+//   - `devices` prints one line for each device still inside its 30 days, oldest first: id, name, channel, time paired and time last used, the times as
+//     `toISOString()` gives them, with a tab between fields. No other line it prints holds a tab.
+//   - `revoke <id|all>`: an id no device has is a refused command, exit 1 with its cause.
+//   - Wrong usage exits 2 and changes nothing: an unknown command, `revoke` with no id, or a name that is not 1 to 40 letters,
+//     digits, spaces, dots, underscores or hyphens.
+
+const ON_LINUX = { skip: process.platform !== 'linux' && 'the companion runs on Linux alone' };
+const [SECOND, MINUTE, HOUR, DAY] = [1000, 60_000, 3_600_000, 86_400_000];
+const START = Date.UTC(2027, 0, 4, 9);
+const loadCompanion = () => import('../../.agents/herdr/fabraik-queue/companion.mjs');
+
+// A computer with its own empty home and its clock at START.
+function computer(t, { openStore, main }) {
+  const home = realFolder(t);
+  const folder = join(home, 'fabraik-companion');
+  const clock = { now: START };
+  const now = () => clock.now;
+  const open = () => {
+    const store = openStore(home, now);
+    t.after(() => store.close());
+    return store;
+  };
+  const run = async (args, seams = {}) => {
+    let output = '';
+    const status = await main([...args, '--home', home], { env: {}, output: (text) => { output += text; }, isTerminal: true, now, ...seams });
+    return { status, output };
+  };
+  const pair = async (name = 'phone') => {
+    const { status, output } = await run(['pair', name]);
+    assert.equal(status, 0, 'pair succeeds');
+    const codes = codesIn(output);
+    assert.equal(codes.length, 1, 'pair prints one code');
+    return codes[0];
+  };
+  const pairedToken = async (store, name, channel) => {
+    const token = store.exchange(await pair(name), channel);
+    assert.match(token, /^[0-9a-f]{64}$/, 'the right code gives a session');
+    return token;
+  };
+  return { home, folder, file: join(folder, 'companion.db'), clock, open, run, pair, pairedToken };
+}
+const codesIn = (output) => output.match(/\b[A-Z0-9]{12}\b/g) ?? [];
+const wrongFor = (code) => `${code.startsWith('A') ? 'B' : 'A'}${code.slice(1)}`;
+function tryWrong(store, code, times) {
+  for (let tried = 1; tried <= times; tried++) assert.equal(store.exchange(wrongFor(code), 'desk'), null, `wrong try ${tried} is refused`);
+}
+
+// new behaviour (card #641, claim T2.1). Each case breaks a store that a command has just read, so only the break can be refused.
+test('ANTI-REGRESSION: a damaged, linked or widely readable store is refused', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const modeOf = (path) => (statSync(path).mode & 0o7777).toString(8);
+
+  await t.test('a new store is private whatever the umask', async (t) => {
+    const umask = process.umask(0);
+    t.after(() => process.umask(umask));
+    const desk = computer(t, companion);
+    await desk.pair();
+    assert.deepEqual([modeOf(desk.folder), modeOf(desk.file)], ['700', '600']);
+  });
+
+  const DAMAGE = 'sentinel of a damaged store ';
+  const linkTo = (path, moved) => {
+    renameSync(path, moved);
+    symlinkSync(moved, path);
+  };
+  const cases = [
+    { why: 'bad bytes', kind: 'damage', harm: ({ file }) => writeFileSync(file, DAMAGE.repeat(400)) },
+    { why: 'a linked file', kind: 'link', harm: ({ home, file }) => linkTo(file, join(home, 'moved.db')) },
+    { why: 'a linked folder', kind: 'link', harm: ({ home, folder }) => linkTo(folder, join(home, 'moved')) },
+    { why: 'file 0644', kind: 'mode', harm: ({ file }) => chmodSync(file, 0o644) },
+    { why: 'folder 0755', kind: 'mode', harm: ({ folder }) => chmodSync(folder, 0o755) },
+  ];
+  const causes = new Map();
+  for (const { why, kind, harm } of cases) {
+    await t.test(why, async (t) => {
+      const desk = computer(t, companion);
+      await desk.pair();
+      assert.equal((await desk.run(['devices'])).status, 0, 'the whole store is read');
+      harm(desk);
+      const before = readFileSync(desk.file);
+      const { status, output } = await desk.run(['devices']);
+      assert.equal(status, 1, 'the command refuses the store');
+      assert.ok(!output.includes(DAMAGE.trim()), 'the cause holds none of the file');
+      assert.throws(desk.open, ({ message }) => message !== '' && output.includes(message), 'the store gives the cause the command prints');
+      assert.ok(readFileSync(desk.file).equals(before), 'the refused store is left as it was');
+      causes.set(kind, output);
+    });
+  }
+  assert.equal(new Set(causes.values()).size, 3, 'damage, a link and a wide mode each have their own cause');
+});
+
+// new behaviour (card #641, claim T2.2). Each refusal stands beside the nearest exchange that is accepted.
+test('ANTI-REGRESSION: a pairing code works once, expires, and is void after five wrong attempts', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const scene = async (t) => {
+    const desk = computer(t, companion);
+    const code = await desk.pair();
+    return { desk, code, store: desk.open() };
+  };
+  const assertPairs = (store, code, why) => assert.match(store.exchange(code, 'desk') ?? 'refused', /^[0-9a-f]{64}$/, why);
+
+  await t.test('accepted once', async (t) => {
+    const { store, code } = await scene(t);
+    const token = store.exchange(code, 'desk');
+    assert.match(token, /^[0-9a-f]{64}$/);
+    assert.equal(store.use(token, 'desk'), true, 'the session it gave is live');
+    assert.equal(store.exchange(code, 'desk'), null, 'the same code again is refused');
+  });
+
+  await t.test('five minutes', async (t) => {
+    const { desk, store, code } = await scene(t);
+    desk.clock.now += 5 * MINUTE - 1;
+    assertPairs(store, code, 'just before its five minutes end');
+    const late = await desk.pair();
+    desk.clock.now += 5 * MINUTE + 1;
+    assert.equal(store.exchange(late, 'desk'), null, 'just after they end');
+  });
+
+  await t.test('five wrong tries', async (t) => {
+    const { desk, store, code } = await scene(t);
+    tryWrong(store, code, 4);
+    assertPairs(store, code, 'the right code after four wrong tries');
+    const second = await desk.pair();
+    desk.clock.now += MINUTE + 1;
+    tryWrong(store, second, 5);
+    assert.equal(store.exchange(second, 'desk'), null, 'the right code after five wrong tries');
+  });
+
+  // Each new code starts its own count of wrong tries, so only the limit on all tries together can refuse here.
+  await t.test('ten tries a minute', async (t) => {
+    const { desk, store, code } = await scene(t);
+    tryWrong(store, code, 4);
+    tryWrong(store, await desk.pair(), 4);
+    const third = await desk.pair();
+    tryWrong(store, third, 1);
+    assertPairs(store, third, 'the tenth try');
+    const fourth = await desk.pair();
+    desk.clock.now += 59 * SECOND;
+    assert.equal(store.exchange(fourth, 'desk'), null, 'the eleventh try in the same minute');
+    desk.clock.now += SECOND + 1;
+    assertPairs(store, fourth, 'the same code once the minute has passed');
+  });
+
+  await t.test('output that is not a terminal', async (t) => {
+    const { desk, store, code } = await scene(t);
+    const before = readFileSync(desk.file);
+    const { status, output } = await desk.run(['pair', 'tablet'], { isTerminal: false });
+    assert.equal(status, 1);
+    assert.notEqual(output, '', 'the refusal says its cause');
+    assert.deepEqual(codesIn(output), [], 'no code is printed');
+    assert.ok(readFileSync(desk.file).equals(before), 'no code is stored');
+    assertPairs(store, code, 'the earlier code still works');
+  });
+
+  // After four wrong tries one more counted try would void the code.
+  await t.test('a store another connection is writing', async (t) => {
+    const { desk, store, code } = await scene(t);
+    tryWrong(store, code, 4);
+    const holder = new DatabaseSync(desk.file);
+    t.after(() => holder.close());
+    holder.exec('BEGIN IMMEDIATE');
+    assert.throws(() => store.exchange(wrongFor(code), 'desk'), 'a try against a busy store is an error, not a wrong code');
+    const { status, output } = await desk.run(['pair', 'tablet']);
+    assert.deepEqual([status, codesIn(output)], [1, []], 'a desk command is refused and prints no code');
+    holder.exec('ROLLBACK');
+    assertPairs(store, code, 'the busy try was not counted and the code not replaced');
+  });
+});
+
+// new behaviour (card #641, claim T2.3).
+test('ANTI-REGRESSION: a session lasts 30 days from its last accepted use, on its own channel', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+
+  await t.test('each use renews it, however soon after the last', async (t) => {
+    const desk = computer(t, companion);
+    const store = desk.open();
+    const token = await desk.pairedToken(store, 'phone', 'tailnet');
+    // Two hours after pairing, so that a store renewing at most once an hour renews at the first use and not at the second.
+    const firstUse = START + 2 * HOUR;
+    desk.clock.now = firstUse;
+    assert.equal(store.use(token, 'tailnet'), true);
+    desk.clock.now = firstUse + 20 * MINUTE;
+    assert.equal(store.use(token, 'tailnet'), true);
+    desk.clock.now = firstUse + 30 * DAY + 1;
+    assert.equal(store.use(token, 'tailnet'), true, "just past the first use's 30 days");
+  });
+
+  await t.test('unused for 30 days', async (t) => {
+    const desk = computer(t, companion);
+    const store = desk.open();
+    const token = await desk.pairedToken(store, 'phone', 'desk');
+    desk.clock.now += 30 * DAY - 1;
+    assert.equal(store.use(token, 'desk'), true, 'just inside 30 days');
+    desk.clock.now += 30 * DAY + 1;
+    assert.equal(store.use(token, 'desk'), false, 'just past 30 days');
+    assert.equal(store.use(token, 'desk'), false, 'the refused use did not renew it');
+  });
+
+  for (const [own, other] of [['desk', 'tailnet'], ['tailnet', 'desk']]) {
+    await t.test(`a ${own} session on the ${other} channel`, async (t) => {
+      const desk = computer(t, companion);
+      const store = desk.open();
+      const token = await desk.pairedToken(store, 'phone', own);
+      desk.clock.now += 20 * DAY;
+      assert.equal(store.use(token, other), false);
+      desk.clock.now = START + 30 * DAY - 1;
+      assert.equal(store.use(token, own), true, 'its own channel is still accepted');
+      desk.clock.now += 20 * DAY;
+      assert.equal(store.use(token, other), false);
+      desk.clock.now += 10 * DAY + 1;
+      assert.equal(store.use(token, own), false, 'the refused uses did not renew it');
+    });
+  }
+});
+
+// new behaviour (card #641, claim T2.4), a secrecy boundary: a copy of the store opens nothing.
+test('ANTI-REGRESSION: the desk lists and revokes devices, and nothing stored can authenticate', ON_LINUX, async (t) => {
+  const companion = await loadCompanion();
+  const encodings = (/** @type {Uint8Array} */ bytes) => ['hex', 'base64', 'base64url'].map((encoding) => Buffer.from(bytes).toString(/** @type {BufferEncoding} */ (encoding)));
+  // The SHA-256 hash of a token, whether taken of its text or of its bytes, in each encoding.
+  const hashesOf = (token) => [token, Buffer.from(token, 'hex')].flatMap((form) => encodings(Buffer.from(sha256(form), 'hex')));
+  // Each text or byte value any table holds, as the texts a cookie could carry.
+  const storedTexts = (file) => {
+    const database = new DatabaseSync(file, { readOnly: true });
+    try {
+      const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+      const values = tables.flatMap(({ name }) => database.prepare(`SELECT * FROM "${name}"`).all()).flatMap((row) => Object.values(row));
+      return values.flatMap((value) => (typeof value === 'string' ? [value] : value instanceof Uint8Array ? encodings(value) : []));
+    } finally {
+      database.close();
+    }
+  };
+  // Every file SQLite keeps in the folder, a journal included, must hold `present` and none of the forms of `secret`.
+  const assertNotStored = (folder, secret, present, why) => {
+    const bytes = Buffer.concat(readdirSync(folder).map((name) => readFileSync(join(folder, name))));
+    assert.ok(bytes.includes(present), 'the search finds what the store does hold');
+    for (const form of secret) assert.ok(!bytes.includes(form), why);
+  };
+
+  await t.test('devices and revoke', async (t) => {
+    const desk = computer(t, companion);
+    const store = desk.open();
+    const phone = await desk.pairedToken(store, 'phone', 'tailnet');
+    desk.clock.now += MINUTE;
+    const laptop = await desk.pairedToken(store, 'laptop 2', 'desk');
+    desk.clock.now += HOUR;
+    assert.equal(store.use(phone, 'tailnet'), true);
+
+    const { status, output } = await desk.run(['devices']);
+    assert.equal(status, 0);
+    const rows = output.split('\n').filter((line) => line.includes('\t')).map((line) => line.split('\t'));
+    assert.deepEqual(rows.map(([, ...fields]) => fields), [
+      ['phone', 'tailnet', '2027-01-04T09:00:00.000Z', '2027-01-04T10:01:00.000Z'],
+      ['laptop 2', 'desk', '2027-01-04T09:01:00.000Z', '2027-01-04T09:01:00.000Z'],
+    ]);
+    for (const secret of [phone, laptop].flatMap((token) => [token, ...hashesOf(token)])) assert.ok(!output.includes(secret), 'no token or hash is printed');
+
+    const [[phoneId], [laptopId]] = rows;
+    assert.ok(phoneId !== '' && laptopId !== '' && phoneId !== laptopId, 'each device has its own id');
+    assert.equal((await desk.run(['revoke', phoneId])).status, 0);
+    assert.equal(store.use(phone, 'tailnet'), false, 'the revoked device is refused at its next use');
+    assert.equal(store.use(laptop, 'desk'), true, 'the other device is not');
+    assert.equal((await desk.run(['revoke', 'all'])).status, 0);
+    assert.equal(store.use(laptop, 'desk'), false, 'revoke all refuses the rest');
+    const after = await desk.run(['devices']);
+    assert.deepEqual([after.status, after.output.includes('\t')], [0, false], 'no device is listed');
+  });
+
+  await t.test('a device whose 30 days have passed is not listed', async (t) => {
+    const desk = computer(t, companion);
+    const store = desk.open();
+    await desk.pairedToken(store, 'phone', 'tailnet');
+    desk.clock.now += 20 * DAY;
+    await desk.pairedToken(store, 'laptop', 'desk');
+    const listed = async () => {
+      const { status, output } = await desk.run(['devices']);
+      assert.equal(status, 0);
+      return output.split('\n').filter((line) => line.includes('\t')).map((line) => line.split('\t')[1]);
+    };
+    desk.clock.now = START + 30 * DAY - 1;
+    assert.deepEqual(await listed(), ['phone', 'laptop'], 'both are inside their 30 days');
+    desk.clock.now = START + 30 * DAY + 1;
+    assert.deepEqual(await listed(), ['laptop'], 'the phone is past its own');
+  });
+
+  await t.test('a command that changes nothing says so', async (t) => {
+    const desk = computer(t, companion);
+    const store = desk.open();
+    const phone = await desk.pairedToken(store, 'phone', 'desk');
+    const gone = (await desk.run(['devices'])).output.split('\n').find((line) => line.includes('\t'))?.split('\t')[0] ?? '';
+    assert.equal((await desk.run(['revoke', gone])).status, 0, 'an id a device has is revoked');
+    assert.equal(store.use(phone, 'desk'), false);
+    const longest = `Ab9 ._-${'x'.repeat(33)}`;
+    const laptop = await desk.pairedToken(store, longest, 'desk');
+    assert.ok((await desk.run(['devices'])).output.includes(`\t${longest}\t`), 'a 40-character name of every allowed kind is kept whole');
+
+    const refused = await desk.run(['revoke', gone]);
+    assert.equal(refused.status, 1, 'an id no device has is refused');
+    assert.notEqual(refused.output.trim(), '', 'the refusal says its cause');
+    assert.equal(store.use(laptop, 'desk'), true, 'the paired device is still accepted');
+
+    const code = await desk.pair('tablet');
+    for (const name of ['', 'x'.repeat(41), 'my\tphone', 'my<phone']) {
+      const { status, output } = await desk.run(['pair', name]);
+      assert.deepEqual([status, codesIn(output)], [2, []], `the name ${JSON.stringify(name)} is wrong usage and prints no code`);
+    }
+    for (const args of [['unlock'], ['revoke']]) assert.equal((await desk.run(args)).status, 2, `"${args[0]}" alone is wrong usage`);
+    assert.equal(store.use(laptop, 'desk'), true, 'wrong usage revokes nothing');
+    assert.match(store.exchange(code, 'desk') ?? 'refused', /^[0-9a-f]{64}$/, 'the earlier code still pairs');
+  });
+
+  await t.test('what the store holds', async (t) => {
+    const desk = computer(t, companion);
+    const code = await desk.pair('phone');
+    const codeForms = [code, code.toLowerCase(), ...encodings(Buffer.from(code))];
+    assertNotStored(desk.folder, codeForms, 'phone', 'the raw code is not stored before the exchange');
+    const store = desk.open();
+    const token = store.exchange(code, 'desk');
+    assert.match(token, /^[0-9a-f]{64}$/);
+    assertNotStored(desk.folder, codeForms, 'phone', 'the raw code is not stored after the exchange');
+    const raw = Buffer.from(token, 'hex');
+    assertNotStored(desk.folder, [raw, ...encodings(raw), ...encodings(Buffer.from(token))], 'phone', 'the raw token is not stored');
+
+    const stored = storedTexts(desk.file);
+    const hashes = hashesOf(token);
+    assert.ok(stored.some((text) => hashes.includes(text)), "the store holds the token's hash");
+    for (const text of stored) assert.equal(store.use(text, 'desk'), false, 'a stored value sent as a cookie is refused');
+    assert.equal(store.use(token, 'desk'), true, 'the token itself is accepted');
+  });
 });
