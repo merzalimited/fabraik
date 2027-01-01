@@ -3621,10 +3621,10 @@ function runHerdr(args, { timeout = HERDR_RUN_MS, signal, started = (child) => c
 
 // Herdr's list of this computer's terminals in the panel's shape, for a read given none, or undefined where `hc` does not
 // finish, fails or replies with no list of records. `menuTerminals` validates the records. Herdr names no project folder.
-async function herdrTerminals() {
+export async function herdrTerminals(hc = runHerdr) {
   const request = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'terminal.list' })}\n`;
   try {
-    const run = await runHerdr(['connect'], { started: (child) => child.stdin?.end(request) });
+    const run = await hc(['connect'], { started: (child) => child.stdin?.end(request) });
     if (run.code !== 0) return undefined;
     return JSON.stringify(JSON.parse(run.stdout).result.terminals.map(({ status, ...record }) => ({ ...record, report: status })));
   } catch {
