@@ -19,7 +19,8 @@
 //
 // Everything it writes is in `<home>/fabraik-companion/`, outside the `fabraik-queue/` folder the panel watches. `companion.db`
 // there holds only SHA-256 hashes of the pairing code and the session tokens, so a copy of it opens nothing. For each web request
-// the server asks the running panel through `request.json`, and the panel answers in `answer-<value>.json`.
+// the server asks the running panel through `request.json`, and the panel answers in `answer-<value>.json`,
+// which for a long answer gives only the count of its pieces, `answer-<value>-<n>.json` from 1.
 
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -380,13 +381,15 @@ export async function checkTailscale(run) {
 
 const LOOK_MS = 50;
 const ANSWER_MS = 3 * SECOND;
+// The name of an answer's file: its value and, for a piece, its number.
+const ANSWER_NAME = /^answer-([0-9a-f]{32})(?:-(\d+))?\.json$/;
 
 // The companion's one asker of the panel, through the files of `folder`. `ask()` resolves to an answer the panel made after the
 // call, or rejects with the fixed cause. `close()` lets a running exchange end, then removes late answers.
 /** @param {string} folder @param {{ wait: (ms: number) => Promise<unknown> }} seams */
 export function askPanel(folder, { wait }) {
   const request = join(folder, 'request.json');
-  // The names of the answers this run asked for and has not removed. One that timed out can still be written later.
+  // The values this run asked with whose answers it has not removed. One that timed out can still be answered later.
   const owed = new Set();
   /** @type {Promise<unknown>} */
   let running = Promise.resolve();
@@ -403,10 +406,12 @@ export function askPanel(folder, { wait }) {
   };
 
   const removeAnswers = async () => {
-    for (const name of await readdir(folder)) {
-      if (!owed.has(name)) continue;
+    // Sorted, an answer's pieces come before its last file, `answer-<value>.json`, since `-` sorts before `.`.
+    for (const name of (await readdir(folder)).sort()) {
+      const [, value, piece] = ANSWER_NAME.exec(name) ?? [];
+      if (!owed.has(value)) continue;
       await rm(join(folder, name));
-      owed.delete(name);
+      if (piece === undefined) owed.delete(value);
     }
   };
 
@@ -419,6 +424,15 @@ export function askPanel(folder, { wait }) {
     }
   };
 
+  // What `text` holds, or undefined where it is missing or does not parse.
+  const parsed = (text) => {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  };
+
   // The first text of `file` that parses. Until then the panel may still be writing it.
   const awaitAnswer = async (file) => {
     let isThere = false;
@@ -427,22 +441,30 @@ export function askPanel(folder, { wait }) {
       const text = await look(file);
       if (text === undefined) continue;
       isThere = true;
-      try {
-        return JSON.parse(text);
-      } catch {
-        // Looked at again after the next wait.
-      }
+      const answer = parsed(text);
+      if (answer !== undefined) return answer;
     }
     throw new Refusal(isThere ? CAUSES.panelUnreadable : CAUSES.panelSilent);
   };
 
+  // The answer whose pieces 1 to `parts` the panel wrote before it gave that count, so a missing one is never waited for.
+  const joinPieces = async (value, parts) => {
+    let text = '';
+    for (let n = 1; n <= parts; n += 1) {
+      const piece = parsed(await look(join(folder, `answer-${value}-${n}.json`)));
+      if (typeof piece !== 'string') throw new Refusal(CAUSES.panelUnreadable);
+      text += piece;
+    }
+    return parsed(text);
+  };
+
   const exchange = async () => {
     const value = randomBytes(16).toString('hex');
-    const name = `answer-${value}.json`;
-    owed.add(name);
+    owed.add(value);
     try {
       await writeFile(request, JSON.stringify({ value }), { mode: 0o600 });
-      const answer = await awaitAnswer(join(folder, name));
+      const first = await awaitAnswer(join(folder, `answer-${value}.json`));
+      const answer = first?.format === 1 && first.parts !== undefined ? await joinPieces(value, first.parts) : first;
       if (answer?.format === 1 && answer.refused === 'two-inboxes') throw new Refusal(CAUSES.twoInboxes);
       if (!isPanelAnswer(answer)) throw new Refusal(CAUSES.panelUnreadable);
       return answer;

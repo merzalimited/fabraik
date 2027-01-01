@@ -17,7 +17,7 @@
 // clock times, which stay true with no timer. The inbox, the Floor and the Board each redraw on a minute timer while the
 // window shows, for how long each job has run, which reads nothing. While a worker or the list of workers is not read, or after a failed wait, the inbox tries again
 // after a minute, and with no worker it has no such timer. Each second, shown or hidden, the inbox also looks for a request of the Queue companion in
-// `fabraik-companion/request.json` and answers each once, in `answer-<value>.json` beside it, with the waiting items it draws, which starts no
+// `fabraik-companion/request.json` and answers each once, in `answer-<value>.json` beside it, a long answer in numbered pieces first, with the waiting items it draws, which starts no
 // read of the queue; the only other timer watches for the Lightbox to close, and ends with it. Its Clear runs `queue.mjs clear-digest`, and the owner's answers run
 // `queue.mjs act` with the
 // item's key, action and version (and an answer's text), a waiting menu's `queue.mjs answer-menu`, or `queue.mjs remote-answer` for a worker's, and Undo on a put-aside, accepted or rejected card's receipt runs `queue.mjs undo` with the record `act` printed. Each merge
@@ -84,6 +84,8 @@ const REMOTE_RETRY_MS = 60000;
 // How often the inbox looks for a request of the Queue companion, and the one shape of value it answers: the value names a file.
 const REQUEST_MS = 1000;
 const REQUEST_VALUE = /^[0-9a-f]{32}$/;
+// The most characters of an answer that one file holds. Herdr refuses a file over 1 MiB, and a character takes up to 3 bytes.
+const ANSWER_LENGTH = 262144;
 const PROOF_UNCONFIRMED = "Herdr has not confirmed that this question still waits.";
 const PROOF_UNREAD = "The saved proof for this question could not be read.";
 // Each live copy of the inbox, which share this module. Two can hold different marks and answers, so the companion is given neither's list.
@@ -7556,8 +7558,18 @@ export default class Queue extends View {
     const value = requestValue(await readTextFile(`${folder}/request.json`).catch(() => null));
     if (this.closed || value === null || value === this.answeredRequest) return;
     this.answeredRequest = value;
-    // Refused where another copy has answered this value first, or the folder takes no file; the companion says it got no answer.
-    await writeTextFile(`${folder}/answer-${value}.json`, JSON.stringify(this.companionAnswer()), null).catch(() => {});
+    const text = JSON.stringify(this.companionAnswer());
+    const parts = Math.ceil(text.length / ANSWER_LENGTH);
+    // Each piece is a JSON string, which keeps a surrogate pair cut in two. The companion waits for the file with no number, so it is last.
+    const files = parts === 1 ? [["", text]] : [
+      ...Array.from({ length: parts }, (_, at) => [`-${at + 1}`, JSON.stringify(text.slice(at * ANSWER_LENGTH, (at + 1) * ANSWER_LENGTH))]),
+      ["", JSON.stringify({ format: 1, parts })],
+    ];
+    try {
+      for (const [suffix, content] of files) await writeTextFile(`${folder}/answer-${value}${suffix}.json`, content, null);
+    } catch {
+      // Refused where another copy has answered this value first, or the folder takes no file; the companion says it got no answer.
+    }
   }
 
   // The waiting items the inbox draws, in drawn order, with the lines above them; refused while another copy is live.
