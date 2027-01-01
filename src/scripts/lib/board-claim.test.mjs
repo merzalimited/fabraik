@@ -1532,9 +1532,13 @@ test('new behaviour: observeClaims takes the newest of the claim time and the wo
   assert.deepEqual(await world.run(), checked({ running: null }, '2026-11-25T10:40:00.000Z', 's3 green, exit 0, completed 2026-11-25T10:14:30.000Z'));
 });
 
-// A Home whose fetched main coordinates the clone at projects/enrolled, and card 829's job worktree of the clone at the
-// Home's worktrees/enrolled/job-829; `worklog` is the Home's folder for that project.
-function homeWorktree() {
+// new behaviour: a Home keeps every job's worklog of one project in one folder, so a card's activity counts only its own
+// files there.
+// existing behaviour: once the Home no longer marks its entry coordinated, the job is read from its own worktree's worklog,
+// never the Home's folder. Oracle: the card #821 plan's caller table.
+test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leaves a card's quiet time unchanged", async () => {
+  // A Home whose fetched main coordinates the clone at projects/enrolled, and card 829's job worktree of the clone at the
+  // Home's worktrees/enrolled/job-829; `worklog` is the Home's folder for that project.
   const home = join(mkdtempSync(join(observeScratch, 'home-')), 'home');
   const identity = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
   git(['init', '-q', '-b', 'main', home]);
@@ -1550,15 +1554,7 @@ function homeWorktree() {
   const tree = join(home, 'worktrees', 'enrolled', `job-${OBSERVED_CARD}`);
   mkdirSync(join(home, 'worktrees', 'enrolled'), { recursive: true });
   git(['-C', clone, 'worktree', 'add', '-q', '-b', `job/${OBSERVED_CARD}`, tree]);
-  return { list, tree, worklog: join(home, '.claude', 'worklog', 'enrolled') };
-}
-
-// new behaviour: a Home keeps every job's worklog of one project in one folder, so a card's activity counts only its own
-// files there.
-// existing behaviour: once the Home no longer marks its entry coordinated, the job is read from its own worktree's worklog,
-// never the Home's folder. Oracle: the card #821 plan's caller table.
-test("ANTI-REGRESSION: a newer receipt of another card in the Home worklog leaves a card's quiet time unchanged", async () => {
-  const { list, tree, worklog } = homeWorktree();
+  const worklog = join(home, '.claude', 'worklog', 'enrolled');
   assert.equal(homeProject.homeJobOf(tree)?.worklog, worklog, 'the worktree is a Home job whose worklog is the Home folder');
 
   const world = observing({ worktree: true, tree, worklog });

@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/board-claim.test.mjs",
-      "sha256": "f797a0a289299822cdcdf801c52791c5f255fcc71e4a1ead7c54a152a27810e4"
+      "sha256": "af598d37de47648eacc43de7e9b19fa7bde0ee79f4454f4b20f4cb088f576637"
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
@@ -1785,7 +1785,7 @@
     },
     {
       "path": "scripts/lib/home-project.test.mjs",
-      "sha256": "1f8de5c7c4bc98c605376d803990bfd023910bdbdd229762fb3a148feb0654e3"
+      "sha256": "8626467c01f66e46c887eacc267685610e50aa0f756a5915420e5c5c2591403b"
     },
     {
       "path": "scripts/lib/issue-publish.mjs",
@@ -2061,7 +2061,7 @@
     },
     {
       "path": "scripts/lib/workflow-pin.test.mjs",
-      "sha256": "6f04fd00124b54beca9631ff66aac648da2cd7f6894cfe71accfffca98ee8c81"
+      "sha256": "304259aee5ba74a45bc2f80e9c49156d37e19b1253f5db7d50b0bc1134841cfd"
     },
     {
       "path": "scripts/light-shadow.mjs",

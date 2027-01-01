@@ -775,7 +775,7 @@ test('ANTI-REGRESSION: home project use: a folder replaced while it is looked up
   });
 });
 
-test('ANTI-REGRESSION: home project use: a checkout is admitted on layout and says so, with or without a list', () => {
+test('ANTI-REGRESSION: home project use: a checkout is admitted on layout and says so, with or without a list', (t) => {
   assertLookupExported();
   /** @type {Record<string, unknown>} */
   const expected = {};
@@ -795,10 +795,10 @@ test('ANTI-REGRESSION: home project use: a checkout is admitted on layout and sa
     const ask = (/** @type {Partial<Record<keyof typeof answers, string | null>>} */ changed) => use(root, { checkout: { ...answers, ...changed } });
 
     const usable = { use: 'usable', home: root, basis: 'layout', repository: 'enrolled-owner/enrolled-repo' };
-    expected[`${listing}: worktrees/enrolled/job-7`] = usable;
-    rows[`${listing}: worktrees/enrolled/job-7`] = () => ask({});
-    expected[`${listing}: projects/enrolled/.claude/worktrees/job-7`] = usable;
-    rows[`${listing}: projects/enrolled/.claude/worktrees/job-7`] = () => ask({ path: inClone, top: inClone });
+    expected[`${listing}: worktrees/enrolled/job-7`] = { ...usable, reads: 0 };
+    rows[`${listing}: worktrees/enrolled/job-7`] = () => withListReads(t, root, () => ask({}));
+    expected[`${listing}: projects/enrolled/.claude/worktrees/job-7`] = { ...usable, reads: 0 };
+    rows[`${listing}: projects/enrolled/.claude/worktrees/job-7`] = () => withListReads(t, root, () => ask({ path: inClone, top: inClone }));
     const failing = {
       'not its own top': { top: otherTop },
       "another clone's common folder": { commonDir: otherCommon },
