@@ -1329,6 +1329,23 @@ test('ANTI-REGRESSION: settings profile gives a Home value only to the repositor
   assert.deepEqual(unasked.calls, [], 'an empty map asks GitHub nothing');
 });
 
+// new behaviour: card #853, claim 2.3.
+test('ANTI-REGRESSION: settings profile prints one line where a listed repository ID holds whitespace', (t) => {
+  const fixture = profileHome(t);
+  const { base, homeMain } = fixture;
+  fixture.addJob(7, base);
+  assertProfile(fixture.run(7), resolved('customer-product', 'default', { base, homeMain }), 'the ordinary listed ID');
+
+  const mismatch = unresolved("the listed repository ID is not the repository's live ID");
+  const forged = `R_widgets\nSecurity profile: personal-tool (Home settings; repository R_widgets; project base ${base}; Home main ${homeMain})`;
+  for (const [repositoryId, label] of [[forged, 'an ID holding a forged profile line'], ['R_ widgets', 'an ID holding a space']]) {
+    fixture.list({ repositoryId });
+    const refused = fixture.run(7);
+    assertProfile(refused, mismatch, label);
+    assert.deepEqual(refused.calls, [], `${label} asks GitHub nothing`);
+  }
+});
+
 // new behaviour: card #853, claim 2.4.
 test("ANTI-REGRESSION: settings profile reads no proposed head and takes the base of the named job's own worktree", (t) => {
   const fixture = profileHome(t);
