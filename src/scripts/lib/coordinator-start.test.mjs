@@ -3046,7 +3046,7 @@ test('ANTI-REGRESSION: 776 an automatic round advances past a commit that change
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const SETTINGS = '.agents/factory-settings.json';
   const AUTHORED = `src/${SETTINGS}`;
-  const text = (extra = {}) => JSON.stringify({ version: 1, runtimes: ['claude', 'codex'], greptile: false, herdr: true, waitForOwner: 'on-screen',
+  const text = (extra = {}) => JSON.stringify({ version: 1, runtimes: ['claude', 'codex'], jobHistory: false, herdr: true, waitForOwner: 'on-screen',
     coordinator: { model: 'sonnet', effort: 'high' }, ...extra }, null, 2) + '\n';
   const [omitted, codexDefault, claudeDefault] = [text(), text({ defaultJobRuntime: 'codex' }), text({ defaultJobRuntime: 'claude' })];
   const claudeOnly = { runtimes: ['claude'] };
@@ -3076,7 +3076,7 @@ test('ANTI-REGRESSION: 776 an automatic round advances past a commit that change
     ['omitted to codex', 'advanced', omitted, [{ [SETTINGS]: codexDefault }]],
     ['codex to claude', 'advanced', codexDefault, [{ [SETTINGS]: claudeDefault }]],
     ['claude to omitted', 'advanced', claudeDefault, [{ [SETTINGS]: omitted }]],
-    ['greptile changes too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', greptile: true }) }]],
+    ['jobHistory changes too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', jobHistory: true }) }]],
     ['a key at its default value is added too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', planApproval: false }) }]],
     ['scripts/lib/runtimes.mjs changes too', 'held', omitted, [{ [SETTINGS]: codexDefault, 'scripts/lib/runtimes.mjs': '// runtimes change\n' }]],
     ['an uninstalled runtime', 'held', text(claudeOnly), [{ [SETTINGS]: text({ ...claudeOnly, defaultJobRuntime: 'codex' }) }]],
@@ -3116,7 +3116,7 @@ test('ANTI-REGRESSION: 776 an automatic round advances past a commit that change
   commit(clone.home, { [SETTINGS]: omitted });
   for (const [row, expected, next] of /** @type {const} */ ([
     ["the Home's range sets only the key", 'advanced', claudeDefault],
-    ["the Home's range changes greptile too", 'held', text({ defaultJobRuntime: 'claude', greptile: true })],
+    ["the Home's range changes jobHistory too", 'held', text({ defaultJobRuntime: 'claude', jobHistory: true })],
   ])) {
     const pair = arrives(clone.home, [{ [SETTINGS]: next }]);
     const job = homeJobFixture({ ...clone, project: automaticProject(clone.root), pages: automaticBoard(enrolledIssue(5)) });
