@@ -78,11 +78,13 @@ const MANIFEST_PATH = '.agents/factory-manifest.json';
 const SOURCE_ROOT = 'src/';
 
 /**
- * The lane of the change from tree `from` to tree `to`, as the one diff and again as the aggregate. `entries` replaces
- * the diff where a row needs an entry no tree diff lists, such as a path recorded as changed with identical bytes.
+ * The lane of the history through the trees of `history`, as each consecutive diff and then the first-to-last aggregate.
+ * `entriesOf(from, to)` gives the entries of each.
+ * @param {Tree[]} history
  */
-function judgeTrees(from, to, policy, entries = diffOf(from, to)) {
-  const trees = new Map([[BASE, from], [HEAD, to]]);
+function judgeHistory(history, policy, entriesOf = diffOf) {
+  const commits = history.map((_, at) => (at === 0 ? BASE : at === history.length - 1 ? HEAD : String(at + 3).repeat(40)));
+  const trees = new Map(commits.map((commit, at) => [commit, history[at]]));
   const treeAt = (commit) => trees.get(commit) ?? {};
   const context = {
     readBlob(id) {
@@ -107,7 +109,17 @@ function judgeTrees(from, to, policy, entries = diffOf(from, to)) {
     instructionChain: () => null,
     foldCollision: (commit, path) => Object.keys(treeAt(commit)).filter((other) => fold(other) === fold(path)).length > 1,
   };
-  return classify({ diffs: [{ base: BASE, head: HEAD, entries }, { base: BASE, head: HEAD, entries }], policy, context });
+  const diffOfCommits = (from, to) => ({ base: from, head: to, entries: entriesOf(treeAt(from), treeAt(to)) });
+  const diffs = commits.slice(1).map((commit, at) => diffOfCommits(commits[at], commit));
+  return classify({ diffs: [...diffs, diffOfCommits(BASE, HEAD)], policy, context });
+}
+
+/**
+ * The lane of the change from tree `from` to tree `to`, as the one diff and again as the aggregate. `entries` replaces
+ * the diff where a row needs an entry no tree diff lists, such as a path recorded as changed with identical bytes.
+ */
+function judgeTrees(from, to, policy, entries = diffOf(from, to)) {
+  return judgeHistory([from, to], policy, () => entries);
 }
 
 const LOGOS = [
@@ -461,6 +473,42 @@ test('ANTI-REGRESSION: lane: defaultJobRuntime beside any other change, or namin
   assert.deepEqual(verdictOf(retuned), REFUSED, 'seat-files: a seat companion');
   assert.ok(!retuned.kinds.includes('settings-save'), 'seat-files: a seat companion: a refused change claims no settings save');
   assert.ok(hasReason(retuned, SETTINGS_PATH, /defaultJobRuntime is saved alone/), JSON.stringify(retuned.reasons));
+});
+
+// new behaviour
+test('ANTI-REGRESSION: lane: a push holding a defaultJobRuntime change is refused unless every commit changes only that key, in both modes', () => {
+  for (const [mode, tree, policy] of SETTINGS_MODES) {
+    const base = edit(tree, { [SETTINGS_PATH]: settingsText() });
+    const saved = (settings) => edit(base, { [SETTINGS_PATH]: settingsText(settings) });
+    const codex = saved({ defaultJobRuntime: 'codex' });
+    const approved = saved({ planApproval: true });
+
+    const refusedRows = /** @type {[string, Tree[]][]} */ ([
+      ['set, cleared, then another setting', [codex, base, approved]],
+      ['set and cleared beside another setting the push keeps', [approved, saved({ planApproval: true, defaultJobRuntime: 'codex' }), approved]],
+      // Only the seat-files judge admits a setting-only seat change.
+      ...(mode === 'seat-files' ? [['set, cleared, then a seat change', [codex, base, edit(base, recordedSeat(CLAUDE_RETUNED))]]] : []),
+    ]);
+    for (const [name, later] of refusedRows) {
+      const label = `${mode}: ${name}`;
+      const result = judgeHistory([base, ...later], policy);
+      assert.deepEqual(verdictOf(result), REFUSED, label);
+      assert.ok(hasReason(result, SETTINGS_PATH, /defaultJobRuntime is saved alone/), `${label}: ${JSON.stringify(result.reasons)}`);
+    }
+
+    const admittedRows = /** @type {[string, Tree[]][]} */ ([
+      ['set, then changed', [codex, saved({ defaultJobRuntime: 'claude' })]],
+      ['set, then a commit that changes nothing', [codex, codex]],
+      ['no runtime change anywhere', [approved, saved({ planApproval: true, waitForOwner: 'always' })]],
+    ]);
+    for (const [name, later] of admittedRows) {
+      const label = `${mode}: ${name}`;
+      const result = judgeHistory([base, ...later], policy);
+      assert.deepEqual(result.reasons, [], label);
+      assert.deepEqual(verdictOf(result), SAVE_DIRECT, label);
+      assert.deepEqual(result.kinds, ['settings-save'], label);
+    }
+  }
 });
 
 test('lane: a setting-only seat change alone is route seat-only, and beside inert prose is route code', () => {
