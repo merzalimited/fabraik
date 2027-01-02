@@ -272,13 +272,13 @@ export const COORDINATOR_RUNTIMES = Object.freeze([...RUNTIMES, 'antigravity']);
 /** The runtimes a repository may open its coordinator on: its installed `runtimes`, plus Antigravity only where `coordinator` saves it. */
 export const coordinatorRuntimesOf = (coordinator, runtimes) => (coordinator.runtime === 'antigravity' ? [...runtimes, 'antigravity'] : runtimes);
 
-/** The model and effort a Claude session started from `coordinator` uses: the setting's, except Opus at medium where it saves Antigravity, whose model Claude cannot run. */
-export const claudeSessionOf = (coordinator) => (coordinator.runtime === 'antigravity'
+/** The model and effort a Claude session started from `coordinator` uses: the setting's, except Opus at medium where it saves Antigravity, or Codex with a model in `CODEX_MODELS`, which Claude cannot run. Any other saved model passes through, since model names are an open set. */
+export const claudeSessionOf = (coordinator) => (coordinator.runtime === 'antigravity' || (coordinator.runtime === 'codex' && CODEX_MODELS.includes(coordinator.model))
   ? { model: DEFAULT_COORDINATOR.model, effort: DEFAULT_COORDINATOR.effort }
   : { model: coordinator.model, effort: coordinator.effort });
 
-/** The runtime a fresh job runs under a coordinator on `runtime`, where `installed` are the repository's runtimes: the coordinator's own, except under Antigravity, which runs no job: Claude Code, or Codex where Claude Code is not installed. */
-export const jobRuntimeUnder = (runtime, installed) => (runtime === 'antigravity' ? (installed.includes('claude') ? 'claude' : 'codex') : runtime);
+/** The runtime a fresh job runs under a coordinator on `runtime`, where `installed` are the repository's runtimes: `defaultJobRuntime` where it is set, else the coordinator's own, except under Antigravity, which runs no job: Claude Code, or Codex where Claude Code is not installed. */
+export const jobRuntimeUnder = (runtime, { installed, defaultJobRuntime }) => defaultJobRuntime ?? (runtime === 'antigravity' ? (installed.includes('claude') ? 'claude' : 'codex') : runtime);
 
 // Supported optional supplemental-reviewer runtimes and default model.
 export const SUPPLEMENTAL_REVIEWER_RUNTIMES = Object.freeze(['antigravity']);

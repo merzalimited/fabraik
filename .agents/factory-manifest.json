@@ -1452,7 +1452,7 @@
     },
     {
       "path": "scripts/coordinator.mjs",
-      "sha256": "1f89038d4941ddad70fe56aa7c6f95d4869117f95a188c7b7319bb4f9be64f46",
+      "sha256": "6af0db7df7a1908d7ce8383993a631d85f4295107708fabcbfaa4fa8f1147d3e",
       "executable": true
     },
     {
@@ -1533,7 +1533,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.mjs",
-      "sha256": "e4e4c79d23bac646777fd10994a57762f352efc44ce39cfa55121850753b133c"
+      "sha256": "ca5dcad9a9c5f5552f43fd3ae9624f371dfabd4489c192c2c1c9c663d6ecb4b6"
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
@@ -1721,7 +1721,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "a50c0c6123c30ad24b56e990a70810ba685aef726b5c54df2ed03db3b1fceacc"
+      "sha256": "008d8853f3dd432dad444c2f03069697146519893eded70ade6ce135b3cfc462"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1993,7 +1993,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "519ff8f8b2cb95aa7e6068814ecf0226f05af1dd73427fdcc4939f0a3fddd9c2"
+      "sha256": "f749386e88cefe2b7ee5006a6d3e9199358c9a56215ce12c60e9b36ea2226bf9"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",

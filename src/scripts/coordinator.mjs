@@ -67,10 +67,10 @@
 // includes its sweep class. For a project the lead file places on a worker it also prints that project's live jobs there, by
 // their addresses, and the jobs are unknown while that worker cannot be read. `start` starts card <card>'s job as a
 // kept runtime session running the resume skill, in its own tab `job <card>`, as an hc child of the terminal it runs in.
-// A fresh job uses the requested runtime, else its named model's runtime, else the live Coordinator's runtime, except under
-// an Antigravity Coordinator, where it runs Claude Code, or Codex where Claude Code is not installed. It runs on a named
-// model and effort, else Claude on fetched main's coordinator model and effort (opus at medium where that coordinator is
-// Antigravity) and Codex on its own settings. An existing session or live stopped job keeps its runtime and its recorded model and effort. Codex requires
+// A fresh job uses the requested runtime, else its named model's runtime, else fetched main's `defaultJobRuntime`,
+// else the live Coordinator's runtime, or under an Antigravity Coordinator Claude Code, or Codex where Claude Code is not
+// installed. It runs on a named model and effort, else Claude on fetched main's coordinator model and effort (opus at medium
+// where that coordinator is Antigravity, or is Codex with a model `CODEX_MODELS` lists) and Codex on its own settings. An existing session or live stopped job keeps its runtime and its recorded model and effort. Codex requires
 // verified native hooks and a native Codex from a version-addressed mise install or the root-owned openai-codex package.
 // `start` refuses a card whose job session
 // still runs, an unfinished job whose verdict is not continue or stopped, and one that would take more running places than the
