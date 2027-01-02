@@ -2,7 +2,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { installFakeGh, writeProgramPreload } from './fake-gh.mjs';
@@ -938,10 +938,14 @@ function workerHome() {
   }
   run(['add', '-A']);
   run(['commit', '-q', '-m', 'reviewed']);
+  run(['update-ref', 'refs/remotes/origin/main', 'HEAD']);
   return { home, account, marks, env, git: run, commit: run(['rev-parse', 'HEAD']).stdout.trim() };
 }
 
-// A claim from the worker Home as its working folder, carrying the three marks unless `env` changes one. No override
+// The workflow root of a launch from `commit`. The claim reads only its last part, so no copy stands there.
+const workflowRoot = (commit) => `/home/worker/home/.git/fabraik-workflow/${commit}`;
+
+// A claim from the worker Home as its working folder, carrying its launch's marks unless `env` changes one. No override
 // reaches the command: the preload sends its plain `gh` to the fake, and no saved sign-in or token reaches a real one.
 /** @param {ReturnType<typeof workerHome>} world @param {{ env?: NodeJS.ProcessEnv, project?: string, board?: string, tooOld?: string[], after?: { word: string, run: string[] } }} [options] */
 function claimFromWorker(world, { env = {}, project, board, tooOld, after } = {}) {
@@ -955,7 +959,7 @@ function claimFromWorker(world, { env = {}, project, board, tooOld, after } = {}
       ...Object.fromEntries(Object.keys(process.env).filter((name) => name.startsWith('GIT_')).map((name) => [name, undefined])),
       HOME: world.account, XDG_CONFIG_HOME: world.account, GH_CONFIG_DIR: world.account,
       GH_TOKEN: undefined, GITHUB_TOKEN: undefined, DEVELOPER_DIR: undefined, BOARD_TOOLKIT_GH: undefined,
-      FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: world.commit, GH_HOST: 'github.com',
+      FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: world.commit, GH_HOST: 'github.com', FABRAIK_WORKFLOW_ROOT: workflowRoot(world.commit),
       ...env,
     },
   });
@@ -990,7 +994,7 @@ function cloneOf(world) {
 
 // Each row breaks one thing in an otherwise sound worker Home, before the claim or while it runs, so only the check of
 // that thing refuses it. A row proves its own trap live where Git would otherwise report the Home sound. The sound
-// control is the 676 case after this one, which claims from the same workerHome fixture with the same marks.
+// control is the unrefused 676 case below, which claims from the same workerHome fixture with the same marks.
 /** @type {[string, string, (world: ReturnType<typeof workerHome>) => Parameters<typeof claimFromWorker>[1] | void][]} */
 const REFUSED_CLAIMS = [
   ['a wrong login', 'login', () => ({ env: { FAKE_GH_LOGIN: 'mallory' } })],
@@ -1050,7 +1054,7 @@ const REFUSED_CLAIMS = [
 ];
 
 // Marks that are not all valid are refused before any program is started, so these are judged in-process, each changing
-// one of three valid marks. The `no login mark` row above keeps that refusal on a real process.
+// one of the valid marks. The `no login mark` row above keeps that refusal on a real process.
 /** @type {[string, NodeJS.ProcessEnv][]} */
 const REFUSED_MARKS = [
   ['an empty login mark', { FABRAIK_ADMITTED_LOGIN: '' }],
@@ -1058,6 +1062,11 @@ const REFUSED_MARKS = [
   ['an empty commit mark', { FABRAIK_ADMITTED_HOME_COMMIT: '' }],
   ['GH_HOST naming another host', { GH_HOST: 'github.example.com' }],
   ['GH_HOST unset', { GH_HOST: undefined }],
+  ['no workflow root', { FABRAIK_WORKFLOW_ROOT: undefined }],
+  ['an empty workflow root', { FABRAIK_WORKFLOW_ROOT: '' }],
+  ['a workflow root that ends in no commit', { FABRAIK_WORKFLOW_ROOT: workflowRoot('main') }],
+  ['a workflow root that ends in a short commit', { FABRAIK_WORKFLOW_ROOT: workflowRoot('a'.repeat(12)) }],
+  ['a workflow root with the commit before its last part', { FABRAIK_WORKFLOW_ROOT: `${workflowRoot('a'.repeat(40))}/scripts` }],
 ];
 
 // What `run` returns with this process's environment holding `marks`, an `undefined` value leaving that name out.
@@ -1100,7 +1109,7 @@ test('ANTI-REGRESSION: 676 board-claim: a marked claim with another login or a c
       if (existsSync(join(world.home, 'locked'))) chmodSync(join(world.home, 'locked'), 0o755);
     }
   }
-  const valid = { FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: 'a'.repeat(40), GH_HOST: 'github.com' };
+  const valid = { FABRAIK_ADMITTED_LOGIN: 'Carol', FABRAIK_ADMITTED_HOME_COMMIT: 'a'.repeat(40), GH_HOST: 'github.com', FABRAIK_WORKFLOW_ROOT: workflowRoot('a'.repeat(40)) };
   for (const [name, broken] of REFUSED_MARKS) {
     observed[name] = withMarks({ ...valid, ...broken }, () => run(GOOD));
     expected[name] = { status: 1, calls: [], stdout: '', stderr: 'board-claim: this worker\'s claim was refused before any write: marks\n' };
@@ -1124,6 +1133,46 @@ function claimCalls(calls) {
     last: calls.at(-1),
   };
 }
+
+// new behaviour: card #817. Oracle: the plan's codes and the commits made here. The Home's history is one commit whose hook differs, one that the
+// launch names, and one wiki page on top, where the launch confirmed the Home. Each refused row changes one fact of the first.
+test('ANTI-REGRESSION: 817 board-claim: a marked claim from the confirmed equivalent Home claims, and from a moved or differing one writes nothing', { skip: NO_CLAIM_GUARD }, () => {
+  const world = workerHome();
+  const commitFile = (path, text) => {
+    mkdirSync(dirname(join(world.home, path)), { recursive: true });
+    writeFileSync(join(world.home, path), text);
+    world.git(['add', '--', path]);
+    world.git(['commit', '-q', '-m', `Change ${path}`]);
+    world.git(['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    return world.git(['rev-parse', 'HEAD']).stdout.trim();
+  };
+  const differing = commitFile('.claude/hooks/guard.mjs', 'one\n');
+  const launch = commitFile('.claude/hooks/guard.mjs', 'two\n');
+  const confirmed = commitFile('wiki/first.md', 'first\n');
+  const claimed = { status: 0, stderr: '', writes: [ITEM_EDIT, ASSIGN, byForm(postClaim('Codex'))] };
+  const refused = (code) => ({ status: 1, stderr: `board-claim: this worker's claim was refused before any write: ${code}\n`, writes: [] });
+  const claimWith = (root, commit = confirmed) => {
+    const { result, calls } = claimFromWorker(world, { env: { FABRAIK_WORKFLOW_ROOT: root, FABRAIK_ADMITTED_HOME_COMMIT: commit } });
+    return { status: result.status, stderr: result.stderr, writes: calls.filter(isWrite).map(byForm) };
+  };
+
+  const observed = {
+    'an earlier equivalent launch commit': claimWith(workflowRoot(launch)),
+    'both marks at HEAD': claimWith(workflowRoot(confirmed)),
+    'a launch commit with another hook': claimWith(workflowRoot(differing)),
+  };
+  const moved = commitFile('wiki/second.md', 'second\n');
+  observed['the Home moved to another equivalent commit'] = claimWith(workflowRoot(launch));
+  observed['the moved Home under a launch that confirmed it'] = claimWith(workflowRoot(launch), moved);
+
+  assert.deepEqual(observed, {
+    'an earlier equivalent launch commit': claimed,
+    'both marks at HEAD': claimed,
+    'a launch commit with another hook': refused('home-differs'),
+    'the Home moved to another equivalent commit': refused('home-commit'),
+    'the moved Home under a launch that confirmed it': claimed,
+  });
+});
 
 // new behaviour: card #676. Oracle: the card's words and the literal calls of the listed-board claim above.
 test('676 board-claim: a marked claim whose login and Home match claims on its own board and runs nothing from the Home', { skip: NO_CLAIM_GUARD }, () => {
@@ -1885,7 +1934,7 @@ test('676 board-claim: an unmarked claim makes exactly the calls and output it m
   const h = historyFixture(null);
   for (const host of [undefined, 'github.com']) {
     const row = `GH_HOST ${host ?? 'unset'}`;
-    const unmarked = { FABRAIK_ADMITTED_LOGIN: undefined, FABRAIK_ADMITTED_HOME_COMMIT: undefined, GH_HOST: host };
+    const unmarked = { FABRAIK_ADMITTED_LOGIN: undefined, FABRAIK_ADMITTED_HOME_COMMIT: undefined, GH_HOST: host, FABRAIK_WORKFLOW_ROOT: undefined };
     const { status, calls, stdout, stderr } = withMarks(unmarked, () => inFolder(h.checkout, () => judge({}, 'Codex')));
     assert.deepEqual(calls, [
       CARD_READ,

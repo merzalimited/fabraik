@@ -1048,18 +1048,20 @@ export const jobTerminalName = (root, suffix) => basename(root).toLowerCase().re
 // The prompt of a job the home launches at its root for its enrolled project `name`.
 export const homeJobPrompt = (card, name) => `Run the resume skill for card #${card} of the Home project ${name} as a Herdr job, from the Home root.`;
 
-export function placedJobArgv(home, project, labels, login) {
+// The launch words of a job on a worker: its workflow root names the commit its code comes from, and the Home mark names `homeCommit`, the
+// commit the worker's Home was confirmed at, which its claim requires.
+export function placedJobArgv(home, project, labels, login, homeCommit) {
   const { 'fabraik.card': card, 'fabraik.runstart': start, 'fabraik.workflow': commit, 'fabraik.repository': repository,
     'fabraik.session': session, 'fabraik.model': model, 'fabraik.effort': effort } = labels;
   return [...jobLaunchMarks(card, start, `${home}/.git/${STORE}/${commit}`, repository), 'GH_HOST=github.com', `FABRAIK_ADMITTED_LOGIN=${login}`,
-    `FABRAIK_ADMITTED_HOME_COMMIT=${commit}`, `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`,
+    `FABRAIK_ADMITTED_HOME_COMMIT=${homeCommit}`, `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`,
     'claude', '--permission-mode', 'auto', '--session-id', session, '--', homeJobPrompt(card, project)];
 }
 
 // Only stable launch fields travel from the Coordinator. Herdr's worker-local address has no machine prefix.
 export function checkedWorkerLaunch(record, { address, home, project, repositoryId, card, commit }) {
   const { argv, labels, cwd, name, created_ms } = record;
-  const login = argv?.find((word) => word.startsWith('FABRAIK_ADMITTED_LOGIN='))?.slice('FABRAIK_ADMITTED_LOGIN='.length);
+  const [login, homeCommit] = ['FABRAIK_ADMITTED_LOGIN=', 'FABRAIK_ADMITTED_HOME_COMMIT='].map((mark) => argv?.find((word) => word.startsWith(mark))?.slice(mark.length));
   if (!LOCAL_HERDR_TERMINAL.test(address) || record.address !== address || cwd !== home
       || name !== jobTerminalName(project, `-job-${card}`) || !positiveInteger(created_ms)
       || labels?.['fabraik.role'] !== 'job' || Object.hasOwn(labels, 'fabraik.runtime') || labels['fabraik.card'] !== String(card)
@@ -1067,7 +1069,7 @@ export function checkedWorkerLaunch(record, { address, home, project, repository
       || !validRunStart(labels['fabraik.runstart']) || !CLAUDE_SESSION.test(labels['fabraik.session'])
       || !nativeId(labels['fabraik.model']) || !MODEL_NAME.test(labels['fabraik.model']) || !EFFORT_LEVELS.includes(labels['fabraik.effort'])
       || !['fabraik.space', 'herdr.space', 'herdr.tab'].every((key) => nativeId(labels[key]))
-      || !isGitHubLogin(login) || !isDeepStrictEqual(argv, placedJobArgv(home, project, labels, login))) {
+      || !isGitHubLogin(login) || !FULL_COMMIT.test(homeCommit) || !isDeepStrictEqual(argv, placedJobArgv(home, project, labels, login, homeCommit))) {
     throw new Error('the worker launch does not match its placement');
   }
   const keys = [...RESUMED_LABELS, 'fabraik.role', 'fabraik.repository', 'fabraik.space', 'herdr.space', 'herdr.tab'];
@@ -1140,14 +1142,14 @@ function workerDelivery({ repository, repositoryId, card }, expected) {
 const workerKey = ({ address, created_ms, cwd }) => generationKey(address, created_ms, null, cwd);
 const recordBytes = (record) => Buffer.from(`${JSON.stringify(record)}\n`);
 
-export async function recordWorkerCheckout({ root, home, worktree, expected, env, marks }) {
+export async function recordWorkerCheckout({ root, home, worktree, expected, env }) {
   const { workerClaim } = await import('./closeout-cleanup.mjs');
   const address = env.HC_TERMINAL_ID;
   const card = Number(env.PRE_APPROVED_RUN_CARD);
   const project = basename(root);
   const { commit, root: pin } = verifyJobPin({ env, cwd: home, drift: false });
   const { repository, repositoryId, root: clone } = localHomeProject({ home, listHome: pin, name: project });
-  if (!positiveInteger(card) || !LOCAL_HERDR_TERMINAL.test(address) || !repositoryId || commit !== marks.commit || clone !== root
+  if (!positiveInteger(card) || !LOCAL_HERDR_TERMINAL.test(address) || !repositoryId || clone !== root
       || root !== join(home, 'projects', project) || worktree !== join(home, 'worktrees', project, `job-${card}`)) throw new Error('invalid worker startup');
   const job = { address, home, project, repository, repositoryId, card, commit };
   const git = witnessGit(root);

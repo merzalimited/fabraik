@@ -93,10 +93,12 @@ export function installFakeGh(prefix, ghScript) {
 // instead, or is not found where none is given; and a `git --no-lazy-fetch version` by the full path of a
 // folder in `tooOld` fails as a Git older than that option does, and in `passing` succeeds, whether or not
 // that folder has a Git. Every other call runs the real program. Right after the first call that has the
-// argument `after.word`, the argv `after.run` runs once, unrecorded. `platform` replaces the one the
-// process reports. `programs()` reads the record.
-/** @param {string} folder @param {{ gh?: string[], tooOld?: string[], passing?: string[], after?: { word: string, run: string[] }, platform?: string }} options */
-export function writeProgramPreload(folder, { gh, tooOld = [], passing = [], after, platform }) {
+// argument `after.word`, the argv `after.run` runs once, unrecorded. Each address in `routes` is read
+// from the folder it names by a `git` call that has the argument `fetch`, whose record keeps the words it
+// was called with. `platform` replaces the one the process reports. `programs()` reads the record.
+/** @param {string} folder @param {{ gh?: string[], tooOld?: string[], passing?: string[], after?: { word: string, run: string[] }, routes?: Record<string, string>, platform?: string }} options */
+export function writeProgramPreload(folder, { gh, tooOld = [], passing = [], after, routes = {}, platform }) {
+  const routeWords = Object.entries(routes).flatMap(([address, path]) => ['-c', `url.${path}.insteadOf=${address}`]);
   const log = join(folder, 'programs');
   const preload = join(folder, 'preload.mjs');
   writeFileSync(preload, `import childProcess from 'node:child_process';
@@ -104,7 +106,7 @@ import { appendFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname } from 'node:path';
 
-const { log, gh, tooOld, passing, after, platform } = ${JSON.stringify({ log, gh, tooOld, passing, after, platform })};
+const { log, gh, tooOld, passing, after, routeWords, platform } = ${JSON.stringify({ log, gh, tooOld, passing, after, routeWords, platform })};
 if (platform) Object.defineProperty(process, 'platform', { value: platform });
 const realSpawnSync = childProcess.spawnSync;
 let changed = false;
@@ -134,7 +136,9 @@ for (const method of ['spawnSync', 'execFileSync']) {
       if (method === 'spawnSync') return { error, status: null, signal: null, stdout: null, stderr: null };
       throw error;
     }
-    const result = file === 'gh' ? real(gh[0], [...gh.slice(1), ...args], options) : real(file, ...rest);
+    const routed = basename(file) === 'git' && args.includes('fetch');
+    const result = file === 'gh' ? real(gh[0], [...gh.slice(1), ...args], options)
+      : routed ? real(file, [...routeWords, ...args], options) : real(file, ...rest);
     if (after && !changed && args.includes(after.word)) {
       changed = true;
       const done = realSpawnSync(after.run[0], after.run.slice(1), { encoding: 'utf8' });

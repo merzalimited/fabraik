@@ -33,19 +33,18 @@ A session whose root's `.agents` holds `home-projects.json` reads [references/ho
 A Claude Code session whose `printenv CLAUDE_CODE_REMOTE` prints `true` is a cloud session: it
 continues at "Cloud build" below, not with the fetch, intake or work-pick.
 
-**One opening command.** A session that is no cloud session and whose first message is no run trigger issues the
-fetch, the inventory, section 1's intake reads and the local cleanup sweep as one command from the
-`main` checkout:
+**One opening command.** An enrolled project's coordinated job skips this and the fetch: home-job.md item 1. Any other
+session but a cloud or run-trigger one issues the fetch, the inventory, section 1's intake reads and the local cleanup
+sweep as one command from the `main` checkout:
 `node scripts/resume-start.mjs <scratch> > <scratch>/resume-start.txt`. Exit 0, 3 for drift, 4 for an incomplete
 cleanup sweep or 5 for both means it found that checkout on `main`, clean and at the fetched commit before and after
-the reads, saved the intake summary unchanged as `<scratch>/board-intake.txt` and printed one document standing for
-those reads, read whole under Complete reads with the line count stderr gives: the target, the inventory, the
-intake's exit, stderr and summary, the open pull requests and the cleanup sweep results. That proof makes the `main` checkout
-the verifier checkout, leaving Update local main, which has nothing to do, unread. For a session started in that
-checkout it is also the instruction check: record the target as the read revision of `AGENTS.md` and this skill as
-loaded; a session started elsewhere loads both from the target under Instruction reuse below. The sweep read and
-section 1's closing recheck stay the session's own. Any other exit names the step that stopped it, with nothing
-printed or saved: follow the steps below and section 1 by hand.
+the reads, saved the intake summary unchanged as `<scratch>/board-intake.txt` and printed one document for those reads,
+read whole under Complete reads with the line count stderr gives: the target, the inventory, the intake's exit, stderr
+and summary, the open pull requests and the cleanup sweep results. That proof makes `main` the verifier checkout,
+leaving Update local main unread. For a session started there it is also the instruction check: record the target as
+the read revision of `AGENTS.md` and this skill as loaded; a session started elsewhere loads both from the target under
+Instruction reuse below. The sweep read and section 1's closing recheck stay the session's own. Any other exit names
+the step that stopped it, with nothing printed or saved: follow the steps below and section 1 by hand.
 
 Fetch `origin/main` with `git fetch --no-prune origin main` and record the fetched commit as the target; in the
 same turn read the local inventory with `git status`, `git branch --show-current` and

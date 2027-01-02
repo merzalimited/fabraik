@@ -1466,13 +1466,14 @@ const placedWrites = (job) => trackerWrites(job).filter(([tool, verb, ...rest]) 
 const placedChanges = (events, job) => [...events.filter(({ tool, args }) => tool === 'herdr-app' && args[0] !== 'ls').map(({ args }) => args[1]),
   ...events.filter((event) => event.tool === 'hc' && !['ls', 'get'].includes(event.args[0]) && !readsOwnList(event)).map(({ args }) => `hc ${args[0]}`), ...placedWrites(job).map(() => 'tracker write')];
 
-// The launch of card `card` in the bare space `space` and tab `tab`: its words but the labels, the labels, and the program it runs.
-function placedLaunch({ commit }, { card = 5, model = 'sonnet', effort = 'high', space: inSpace = 'spnew', tab = 'tbnew' } = {}) {
+// The launch of card `card` in the bare space `space` and tab `tab`, from a worker Home at `homeCommit`: its words but the labels, the labels, and
+// the program it runs.
+function placedLaunch({ commit }, { card = 5, homeCommit = commit, model = 'sonnet', effort = 'high', space: inSpace = 'spnew', tab = 'tbnew' } = {}) {
   return { words: ['run', '--on', 'worker', '--bg', '--outlive-parent', '--name', `enrolled-job-${card}`, '--cwd', WORKER_HOME, '--json'],
     labels: { 'herdr.space': inSpace, 'herdr.tab': tab, 'fabraik.role': 'job', 'fabraik.space': 'spenrolled', 'fabraik.card': String(card), 'fabraik.session': SESSION,
       'fabraik.workflow': commit, 'fabraik.model': model, 'fabraik.effort': effort, 'fabraik.repository': 'R_enrolled', 'fabraik.runstart': RUN_AT },
     argv: ['/usr/bin/env', `PRE_APPROVED_RUN_SESSION=${RUN_AT}`, `PRE_APPROVED_RUN_CARD=${card}`, 'PRE_APPROVED_RUN_REPO=R_enrolled', 'FABRAIK_COORDINATED_JOB=1',
-      `FABRAIK_WORKFLOW_ROOT=${WORKER_HOME}/.git/fabraik-workflow/${commit}`, 'GH_HOST=github.com', 'FABRAIK_ADMITTED_LOGIN=owner', `FABRAIK_ADMITTED_HOME_COMMIT=${commit}`,
+      `FABRAIK_WORKFLOW_ROOT=${WORKER_HOME}/.git/fabraik-workflow/${commit}`, 'GH_HOST=github.com', 'FABRAIK_ADMITTED_LOGIN=owner', `FABRAIK_ADMITTED_HOME_COMMIT=${homeCommit}`,
       `ANTHROPIC_MODEL=${model}`, `CLAUDE_CODE_EFFORT_LEVEL=${effort}`, 'claude', '--permission-mode', 'auto', '--session-id', SESSION, '--',
       `Run the resume skill for card #${card} of the Home project enrolled as a Herdr job, from the Home root.`] };
 }
@@ -2136,6 +2137,17 @@ test('ANTI-REGRESSION: 577 coordinator home: a placed start launches one nativel
     under.details.t0 = { ...liveRecord({ foreground: 'codex', argv: ['/usr/bin/env', 'codex'] }), address: 't0', cwd: world.home };
     assert.deepEqual(outcome(under, await startPlaced(world, under), 5), expected({ created: newSpace }));
   });
+});
+
+// new behaviour: card #817. Oracle: the plan's launch words, and the older commit recorded here before the start as the worker Home's HEAD.
+test('ANTI-REGRESSION: 817 placed start: the launch carries the worker HEAD preparation confirmed beside its own workflow commit', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const world = placedWorld(t);
+  const homeCommit = pinGit(world.home, 'rev-parse', 'HEAD^');
+  const { code, lines, events } = await startPlaced(world, placedJob(world), { prepared: [preparedLine(5, world.commit, { homeMain: homeCommit })] });
+  const { words, labels, argv } = placedLaunch(world, { homeCommit });
+  assert.deepEqual({ code, lines, launches: events.filter(({ tool, args }) => tool === 'hc' && args[0] === 'run').map(({ args }) => launchedAs(args)) },
+    { code: 0, lines: [LAUNCHED], launches: [{ words, labels: labelWords(labels), argv }] });
 });
 
 // New behaviour: #763, L25, L37 and L69. Both checks see the environment the worker was actually given.

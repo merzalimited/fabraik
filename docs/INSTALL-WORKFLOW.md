@@ -414,7 +414,14 @@ A project job under a home starts as [the home job reference](../src/.agents/ski
 
 A worker machine is a second machine, connected through Herdr, that holds its own clone of the home and of a project.
 `check-worker` reports whether it is ready for that project's Claude Code jobs. It only reads: it starts no job and
-changes no board, and it runs no script from the worker's clones.
+changes no board, and it runs no script stored in the worker's clones. It sends the coordinating home's reviewed
+check code to run on the worker. It reads the `origin/main` each home already has and fetches nothing. A start does
+fetch: it gets `main` of the home and of the project clone from GitHub.
+
+For that fetch, the worker's account must be able to use the same GitHub address as the coordinating home's `origin`,
+and the address the project clone on the worker has. Both must be HTTPS or SSH addresses. Put any sign-in helper, proxy
+or SSH command the account needs in its own Git configuration, such as `~/.gitconfig`, because the fetch does not use
+what is set inside a home or clone. It cannot stop to ask for a password.
 
 Both machines must run Linux or macOS and need Git 2.45 or later. The worker also needs Node.js 26.15.1 or later, the
 GitHub CLI and Claude Code. A prerelease of the lowest version does not count. Run this at the home root on the
@@ -429,7 +436,7 @@ Give its real path, not a symbolic link. Keep the options in this order.
 
 | Exit code | Meaning |
 |---|---|
-| 0 | Ready. The JSON line holds `"ready":true` and the reviewed home `commit` the worker is at |
+| 0 | Ready. The JSON line holds `"ready":true` and the reviewed home `commit`. The worker's home is at that commit or one equivalent to it |
 | 1 | Not ready. The JSON line names the first `check` that failed and its `cause` |
 | 2 | The arguments are wrong, and nothing ran |
 
@@ -441,12 +448,27 @@ The checks run in this order and stop at the first failure:
 | `entry` | The committed list marks the project `"coordinated": true`, records its `repositoryId` and gives its path as `projects/<name>` |
 | `settings` | The committed settings turn Herdr on and include Claude Code |
 | `machine` | `hc machine ls` shows exactly one machine with that name, and it is connected |
-| `git`, `node`, `gh`, `claude` | The tool answers with its version, and Git and Node.js are recent enough |
-| `checkout` | The worker's home is an ordinary clone at `{{WORKER_HOME}}`, on `main`, at the reviewed commit |
-| `clean` | The worker's home has no changed, staged or untracked file, and Git could read all of it |
+| `git`, `node`, `gh`, `claude` | The tool answers with its version, and Git and Node.js are recent enough. The check of the worker's home also needs that Git in `/usr/bin`, `/bin`, `/usr/local/bin` or `/opt/homebrew/bin` |
+| `checkout` | The worker's home is an ordinary clone at `{{WORKER_HOME}}`, on `main`, at the reviewed commit or one equivalent to it. Its fetched `origin/main` holds both commits. The coordinating home must already have fetched the worker's commit; if not, run `git fetch origin` there |
+| `clean` | The worker's home has no changed, staged or untracked file, no entry hidden by an index flag, no submodule, and Git could read all of it |
 | `clone` | The project is an ordinary clone at `projects/<name>` in the worker's home, not a symbolic link |
 | `repository` | That clone's origin is the listed `repository`, and GitHub gives it the recorded `repositoryId` |
 | `account` | Both machines are signed in to the same GitHub account |
+
+**An equivalent commit** is another commit on reviewed `main` where these files and folders match the reviewed one:
+
+- `scripts`
+- `.claude/settings.json`, `.claude/hooks` and `.claude/agents`, and `settings.local.json` in the `.claude` folder where
+  the home tracks it
+- `.codex/hooks.json`, `.codex/hooks`, `.codex/config.toml`, `.codex/rules` and `.codex/agents`
+- `.agents/plugins`, `.agents/factory-settings.json` and the home's project list, `home-projects.json` in the `.agents`
+  folder
+- `.githooks`
+- `.gitignore` and `.gitattributes` at the root and in `.claude`, `.codex` and `.agents`
+
+One difference is allowed: a Codex seat's `model` and `model_reasoning_effort`, in `.agents/factory-settings.json` and
+in that seat's file under `.codex/agents`. The settings file is compared by what it says, not by its layout. Each
+listed file must be a regular file, not a symbolic link. Anything outside this list, such as a wiki page, may differ.
 
 When `clean` fails, run this in the home folder on the worker. Keep the option, because a clone can be set to hide
 untracked files:
@@ -455,27 +477,33 @@ untracked files:
 git status --untracked-files=normal
 ```
 
+Then run `git ls-files -v | grep -v '^H '`. Each line it prints is a file whose edits Git was told to hide. For a line
+that starts with a lower-case letter, run `git update-index --no-assume-unchanged -- <file>`. For one that starts with
+`S`, run `git update-index --no-skip-worktree -- <file>`. A lower-case `s` needs both. Then run the status again.
+
 - **A changed, deleted or staged file:** decide whether you want the change. Keep a wanted change by moving it into a
   reviewed change. Undo an unwanted one with the command `git status` prints for that file, typing the file's exact name
   in quotes. Then run the status again.
 - **An untracked file:** move it out of the home. If every home should ignore it, add it to `.gitignore` through a
   reviewed change instead, then update both machines.
+- **A submodule:** `git ls-files --stage | grep '^160000'` prints each one. The home may hold none, so remove it through a
+  reviewed change, then update both machines.
 - **"Could not be read completely":** the status prints a warning that names the folder or the fault. Correct that,
   usually the folder's permissions, then run the check again.
 
 In an ordinary clone, the check leaves both `.git` folders unchanged. In every setup, the command itself asks for no
 fetch and no write. Two limits remain:
 
-- **Hidden changes.** The check cannot see what Git was told to hide: files marked assume-unchanged or skip-worktree,
-  ignored files, stale cached file details, and anything hidden by local or user Git settings or replacement objects.
-- **Side effects in an unusual setup.** Git may update a split index's housekeeping files, or run a clean filter or
-  file monitor already configured on the worker.
+- **Hidden changes.** The check cannot see ignored files, stale cached file details, or anything hidden by local or
+  user Git settings.
+- **Side effects in an unusual setup.** Git may update a split index's housekeeping files.
 
 A ready result does not prove:
 
 - that the worker's other listed projects are usable. If another listed path there links to the same clone, the
   worker's own home commands refuse the whole list;
 - that Claude Code is signed in, or that the worker can run Codex jobs;
+- that the worker can fetch from GitHub, which a start needs;
 - that Codex on the worker is signed in and trusts the home folder and its hooks. Without that trust, a job there cannot
   start its Codex reviews;
 - what each machine's fetched `origin/main` settings say;
@@ -513,16 +541,18 @@ places one project there:
 
 Without `workers`, every project runs here and no command checks another machine. The home's own cards always run here.
 
-A start refuses a file it cannot accept, and names the file and the rule. A pending update stops the same way when the
-file is not valid JSON or its `workers` or `placement` is wrong. Starting or updating a project also refuses a placement
-that names a project the home's list does not hold, so a misspelt name cannot run that project here by mistake.
+A start refuses a file it cannot accept, and names the file and the rule. The pending update of a project stops the same
+way when the file is not valid JSON or its `workers` or `placement` is wrong, and so does an update of the home that an
+unknown worker would hold, as below. Starting or updating a project also refuses a placement that names a project the
+home's list does not hold, so a misspelt name cannot run that project here by mistake.
 
 **Unknown workers.** A worker is unknown when Herdr cannot show, within 2 seconds, that it is connected and has a
 complete, readable job list. The command prints why, and holds these:
 
 - starts and resumes of the projects placed on that worker;
 - the update of each of those projects;
-- every update of the home.
+- an update of the home that changes the parts of the workflow that running jobs depend on, its coordinator cleanup
+  script or a coordinated project's entry in the project list.
 
 It holds nothing else: work on projects placed elsewhere goes on, and it pauses no fresh start during a workflow change.
 While `workers` names any machine, a listed project's card also does not start here where Herdr shows a job record for it
@@ -533,9 +563,13 @@ it belongs to. A finished, stopped or blocked job takes none. A start whose outc
 settled, beside the place of its job if that did appear. A Codex job there that is waiting on a question still takes
 one.
 
-**Updates.** A job record on a worker, running or finished, holds the update of the project it belongs to. Where the
-home coordinates that project, it also holds every update of the home, until someone removes the record. These records
-also pause a fresh start while a change to the workflow or the home's project list is waiting for jobs to finish.
+**Updates.** A job record on a worker, running or finished, holds the update of the project it belongs to. It holds an
+update of the home only where that update changes the parts of the workflow that running jobs depend on or its
+coordinator cleanup script, and the home coordinates the project, or where it changes the project's entry in the
+project list. A change to that entry counts only where it adds or removes the project, marks it coordinated or not, or
+changes its path, repository or board. The hold lasts until someone removes the record. Other updates of the home, such
+as a wiki page, do not read the workers. These records also pause a fresh start while a change to the workflow or the
+home's project list is waiting for jobs to finish.
 
 Before you change `placement` or `workers`, follow this order, so that no job drops out of sight:
 
@@ -572,6 +606,10 @@ only after these checks pass.
 
 - The terminal, session, worktree and branch match the original launch. The worker still has its startup record and
   the read-only copy of the reviewed home that launched the job.
+- The commit the job was launched with is on reviewed `main`, and the job is judged by it. The sweep first checks the
+  worker's home. It may be at another commit than at the launch, but must be equivalent to the launch commit, as
+  [Check a worker machine](#check-a-worker-machine) says, with no change, and the coordinating home must have fetched
+  its commit.
 - GitHub shows the closed card and the same claim for this run, with the original account, worker hostname and Claude
   Code. Exactly one pull request from `job/<N>` in that repository merged into `main`. Both the checkout and the branch
   still point to the pull request's last commit.
@@ -640,9 +678,11 @@ worker's places. It also stops automatic starts of its project until the card is
 and remove its old job record. Then clear the card's assignee and move the card to `Ready`. If a journal still stands,
 the next start refuses and prints its path: follow **An interrupted start**.
 
-**Update a worker.** A start refuses a worker whose home is at another version. Start no new jobs there, let its jobs
-finish and remove their records, update the coordinating home, then fast-forward `main` in the worker's home and project
-clones and run the full check again. You also remove old prepared copies yourself, only once no job uses them.
+**Update a worker.** A wiki commit or a Codex seat save needs no update: the worker's home counts as
+[equivalent](#check-a-worker-machine). Before a change to scripts, hooks, Claude seats, Codex permissions, settings, the
+project list or anything else that must match, start no new jobs there and let the sweep retire its jobs. Then update the
+coordinating home, fast-forward `main` in the worker's home and run the full check again. Project clones need no
+fast-forward. You also remove old prepared copies yourself, only once no job uses them.
 
 ### Migrate an installed repository to zero-copy
 

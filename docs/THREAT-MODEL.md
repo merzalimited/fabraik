@@ -119,12 +119,18 @@ reviewed. The owner accepted this for Node.js, Git and the GitHub tool on a work
 [#676](https://github.com/merzalimited/fabraik/issues/676), and for the rest on
 [#707](https://github.com/merzalimited/fabraik/issues/707).
 
+The programs a worker account's own Git settings name to reach GitHub, such as an SSH command, a sign-in helper or a
+proxy, are trusted in the same way while preparation fetches, even where one is a file inside the worker's Home.
+Preparation fetches before it judges the Home, so such a file could run code that nobody reviewed. The owner accepted
+this on [#817](https://github.com/merzalimited/fabraik/issues/817).
+
 **Does not cover:**
 
 - any other program;
 - the workflow's own code, which preparation takes only from the reviewed commit;
-- a Git setting, hook, file monitor, filter or inherited variable that would run a program from the Home;
-- a changed, stale or redirected Home, or a damaged copy;
+- any other Git setting, and any hook, file monitor, filter or inherited variable, that would run a program from the
+  Home;
+- a changed, stale or redirected Home, beyond such a program, or a damaged copy;
 - a claim whose GitHub login is another one when it is checked ([R3](#r3-an-account-switch-during-a-workers-claim)
   covers a later switch);
 - an exposed credential, other than as [R4](#r4-a-token-already-set-on-a-worker) says.
@@ -133,6 +139,7 @@ Owner-installed `git` and `gh` binaries anywhere on the owner's configured searc
 
 **Reconsider if:**
 
+- a worker account's Git settings are found to name a program inside its Home;
 - a worker is found with one of these programs linked into its Home;
 - a second person installs programs on a worker or on another of the owner's machines;
 - Herdr can start a worker's Node.js from a path that was checked first.

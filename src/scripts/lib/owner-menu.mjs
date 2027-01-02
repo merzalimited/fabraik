@@ -44,7 +44,7 @@
 // for a `B extra pass`, its CHIEF_EXTRA_PASS_CAP extra-pass answers or, for a `B simplify`, its one trim, and its ordinary
 // decisions in the window stay within CHIEF_DECISION_CAP. Any other Chief answer is set aside.
 //
-// A job another computer launched here, which its launch marks with a workflow commit in FABRAIK_ADMITTED_HOME_COMMIT, rings
+// A job another computer launched here, which its launch marks with its Home's commit in FABRAIK_ADMITTED_HOME_COMMIT, rings
 // the Herdr document `fabraik.inbox` after an ask is written, an answer is set aside or an end is written, so that computer's
 // Inbox reads the asks again. A ring carries its time and nothing of the ask, and one that fails changes nothing here. The hook
 // settles only once its last ring has ended.

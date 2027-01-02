@@ -11,7 +11,10 @@ have checked them.
    is already provisioned. Cloning a project under a
    home is not this route. The opening runs in the home's root checkout only: `node scripts/resume-start.mjs` and its
    manual fallback fetch and inventory there, and no git command or project script runs in a project clone before
-   item 2. Selecting a project's card from a home is not this route either, so it starts from a card the
+   item 2. A coordinated job of an enrolled project, one with `FABRAIK_COORDINATED_JOB=1` and `FABRAIK_WORKFLOW_ROOT`
+   set, skips this opening command and its manual fallback: its pin is its workflow and the Coordinator owns the root
+   update. It begins at the card and board reads below. Selecting a project's card from a home is not this route
+   either, so it starts from a card the
    owner has already chosen and named with its project. The project's repository and board come from its one entry in
    `home-projects.json` or, for a repository the list does not name, from the owner's message: `repository` is
    `<owner>/<name>`, and `board` holds `tracker` `github`, the board's `owner` and its whole `project` number of 1
@@ -239,5 +242,5 @@ home's rule wins.
    - **Cleanup.** Only the Coordinator's `sweep --project <name>` removes the job. In the clone, `closeout-cleanup.mjs`
      holds and names that sweep.
    - **Home update.** Root updates follow [herdr-home.md](herdr-home.md): settled local pinned jobs allow non-contract
-     prose updates to proceed, while worker jobs, unsettled sessions, or contract/guard changes still wait for active
-     jobs to finish.
+     prose updates to proceed, while unsettled sessions or contract/guard changes still wait for active jobs to finish.
+     A worker job holds the update only for a contract change, or a list change that affects it.

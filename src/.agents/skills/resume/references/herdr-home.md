@@ -142,7 +142,8 @@ item 4a says.
   as [that file's own section](herdr-stale-claim.md#a-card-placed-on-a-worker) says.
 - **Enrolled jobs and the Home update.** The Home's root update waits for an enrolled project's job on this machine only
   where one of the three parts of the home's root check under **Root update** holds. A job record of it on a worker,
-  live or retained, always holds the update.
+  live or retained, holds the update only for a pending contract or project-list change, as **Root update** says; it
+  uses no file of this machine's root, so root activity never holds for it.
 - **Root update.** When a project's `main` has advanced, the home runs for that project, in this order, the verified
   home code's `sweep --project <name>`, then [Update local main](../../closeout/references/update-local-main.md)
   step 2's holds and step 3's activation check for the project's incoming commits, then `follow-main --project
@@ -158,12 +159,17 @@ item 4a says.
   `board.tracker`, `board.owner` or `board.project`; an edit to `cardKinds` or any other field alone holds none. A
   list it cannot read at either commit leaves the root untouched with exit 1. The home's root catches up at the
   first root check that finds no hold.
-  Where the lead file has `workers`, a pending update also reads them, and exits 7 on a hold. The home's update holds
-  while any worker is unknown, or has a live or retained job record of a project coordinated at local or fetched
-  `main`. A project's update holds on such a record of that project on any worker, and on an unknown worker only where
-  the project is placed on it. Records match by `repositoryId`. A worker is unknown unless Herdr, within 2 seconds,
-  shows it connected with a complete and valid job list. A fresh start pausing on a contract or list drain counts these
-  records too, but an unknown worker does not pause it.
+  Where the lead file has `workers`, a pending contract or project-list change also reads them, and exits 7 on a hold:
+  the home's update holds while any worker is unknown or has a live or retained job record of an affected project. A
+  contract change, shared or home coordinator, affects every project coordinated at local or fetched `main`; a list
+  change alone affects the entries the third part names. A home update with neither change reads no worker. A project's
+  update holds on such a record of that project on any worker, and on an unknown worker only where the project is
+  placed on it. Records match by `repositoryId`. A worker is unknown unless Herdr, within 2 seconds, shows it connected
+  with a complete and valid job list. A fresh start pausing on a contract or list drain counts these records too, but
+  an unknown worker does not pause it. A worker's Home may be at another reviewed commit than this machine's where the
+  two differ in no script, hook, permission, seat, setting, project list, or ignore or attribute file but a Codex
+  seat's model or effort, as `worker-home.mjs` compares them; this rule is transitional and ends with the Lock Home
+  bundle slice. Let the sweep retire a worker's jobs before its Home crosses a compared change.
 - **Wake gap.** A Ready move made from a project's own copy sends no wake to the home, which sees the card at its next
   scan.
 - **A project's own Coordinator.** `start` refuses while the project's own space runs a Coordinator tab, and prints
