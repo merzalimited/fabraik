@@ -1517,11 +1517,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-settings.test.mjs",
-      "sha256": "41323d6c6575c2fcc9f8c08fe5f7d8e18bb25665f8787d67ce58b51848930773"
+      "sha256": "ec6f350905cda0c7800fa98df208b8a4251fbcacb582e0cec8f3fee89d46dda7"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "78ee29d701f8546f3041eaeee21970b79482c6670346b4c6b1c6dabbe6b93fd2"
+      "sha256": "49a2e9de1c521a2fa02c980ae3e51f3efe719d463ff22c3c561db19299cab5e2"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
