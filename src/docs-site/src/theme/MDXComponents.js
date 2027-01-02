@@ -13,6 +13,7 @@ function ImageViewer({ src, alt, onClose }) {
   const stageRef = useRef(/** @type {HTMLDivElement | null} */ (null));
   const imageRef = useRef(/** @type {HTMLImageElement | null} */ (null));
   const [zoom, setZoom] = useState(/** @type {{ width: number, x: number, y: number } | null} */ (null));
+  const [loaded, setLoaded] = useState(false);
 
   // showModal focuses the dialog's first control, the zoom button.
   useEffect(() => /** @type {HTMLDialogElement} */ (dialogRef.current).showModal(), []);
@@ -28,14 +29,23 @@ function ImageViewer({ src, alt, onClose }) {
 
   // At least twice the fitted width, so a small image or one with no size of its own still visibly zooms.
   const zoomTo = (x, y) => {
+    // The zoomed width comes from the loaded picture.
+    if (!loaded) return;
     const image = /** @type {HTMLImageElement} */ (imageRef.current);
     setZoom({ width: Math.max(image.naturalWidth, 2 * image.offsetWidth), x, y });
   };
   const close = () => dialogRef.current?.close();
 
-  return h('dialog', { ref: dialogRef, className: 'image-viewer', 'aria-label': 'Expanded image', onClose },
+  return h('dialog', {
+    ref: dialogRef,
+    className: 'image-viewer',
+    'aria-label': 'Expanded image',
+    onClose,
+    // A click beside the picture closes: its target is the dialog or the stage, never the picture or the controls.
+    onClick: (event) => { if (event.target === dialogRef.current || event.target === stageRef.current) close(); },
+  },
     h('div', { className: 'image-viewer-controls' },
-      h('button', { type: 'button', onClick: () => (zoom ? setZoom(null) : zoomTo(0.5, 0.5)) }, zoom ? 'Zoom out' : 'Zoom in'),
+      h('button', { type: 'button', 'aria-disabled': !loaded, onClick: () => (zoom ? setZoom(null) : zoomTo(0.5, 0.5)) }, zoom ? 'Zoom out' : 'Zoom in'),
       h('button', { type: 'button', onClick: close }, 'Close')),
     h('div', {
       ref: stageRef,
@@ -44,12 +54,11 @@ function ImageViewer({ src, alt, onClose }) {
       'aria-label': 'Image area',
       // Focusable only while there is something to pan; -1 keeps focus on it through zooming out.
       tabIndex: zoom ? 0 : -1,
-      // A click beside the picture closes; a click on the picture has the image as its target.
-      onClick: (event) => { if (event.target === event.currentTarget) close(); },
     }, h('img', {
       ref: imageRef,
       src,
       alt,
+      onLoad: () => setLoaded(true),
       className: zoom ? 'zoomed' : undefined,
       style: zoom ? { width: zoom.width } : undefined,
       onClick: (event) => {

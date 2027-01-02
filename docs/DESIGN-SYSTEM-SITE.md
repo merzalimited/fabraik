@@ -67,7 +67,8 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   at `text-small`, underlined. Nothing is drawn over the picture. Images in a sentence, linked images and images known
   to be under 200px on both sides stay plain. Without JavaScript the image shows with no hint.
   - The viewer is a native modal dialog on `paper`. Its two buttons, "Zoom in" or "Zoom out" and "Close", use `panel`,
-    a `border` rule in `muted`, `radius` and `control-size`.
+    a `border` rule in `muted`, `radius` and `control-size`. Until the picture has loaded, "Zoom in" is in `muted` and
+    does nothing.
   - It opens fitted to the screen. Zooming shows the image at its own width or twice its fitted width, whichever is
     larger, at the point clicked or at the centre from the button. The zoomed area scrolls and takes keyboard focus.
   - Escape, "Close" and a click beside the picture close it, and focus returns to the image.

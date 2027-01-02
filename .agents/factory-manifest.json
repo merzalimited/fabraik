@@ -1383,7 +1383,7 @@
     },
     {
       "path": "docs-site/src/css/custom.css",
-      "sha256": "8dd2ea31e9fe1ef500d5ea5dcd0d98447855d7579d775557a228a89059a73183"
+      "sha256": "fe3e9003667e141dc6f8045bb748b3d6c9d29580867b78fc41e9e1b5360c850a"
     },
     {
       "path": "docs-site/src/theme/DocItem/Content/index.js",
@@ -1395,7 +1395,7 @@
     },
     {
       "path": "docs-site/src/theme/MDXComponents.js",
-      "sha256": "5a9f27916abe8277dc8433ea82b0cf957979abaece0829b48ec0b90e7320ce6c"
+      "sha256": "716ca62eb920b40f7879f195f2884677920545aebff88ec43e3611f8db3fa8bb"
     },
     {
       "path": "docs-site/src/theme/Mermaid/index.js",

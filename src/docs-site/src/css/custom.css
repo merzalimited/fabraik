@@ -218,17 +218,18 @@ html:has(.image-viewer) {
   padding: 0 1rem;
 }
 
+.image-viewer-controls > button[aria-disabled="true"] {
+  color: var(--ifm-color-emphasis-700);
+  cursor: auto;
+}
+
+/* A margin, so the focus outline falls on the viewer's background, clear of the picture. */
 .image-viewer-stage {
   display: flex;
   flex: 1;
+  margin: .5rem;
   min-height: 0;
   overflow: auto;
-  padding: .5rem;
-}
-
-/* The stage meets the screen edge, so its focus outline is drawn inside it. */
-.image-viewer-stage:focus-visible {
-  outline-offset: -3px;
 }
 
 /* Auto margins centre the picture and fall to zero when it overflows, so every edge can be scrolled to. */
