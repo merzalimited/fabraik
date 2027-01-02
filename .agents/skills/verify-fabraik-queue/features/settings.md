@@ -2,8 +2,8 @@
 
 Settings is an overlay that shows and changes the settings the owner may set from the panel. Its pinned scope bar holds
 "This machine", with the cap on agents running at once, and one pill for each project. A project's scope names the Home that
-manages its settings or shows its own seats by runtime, then Review routes, Owner gates and Add-ons. Seats save to `main`
-in one commit from a footer. A choice in Review routes or Owner gates saves to `main` where `main` takes it directly
+manages its settings or shows its own seats by runtime, then Fresh jobs, Review routes, Owner gates and Add-ons. Seats
+save to `main` in one commit from a footer. A choice in Fresh jobs, Review routes or Owner gates saves to `main` where `main` takes it directly
 and otherwise opens a protected pull request. Add-ons always open one pull request. The project's scope lists its open settings
 pull requests. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#settings-view) describes each part.
 
@@ -19,6 +19,7 @@ pull requests. [The Settings design](../../../../docs/DESIGN-SYSTEM-VIEWS.md#set
 - `settings.save`: the seats footer, drawn only with a staged seat, a running save or a result, its batch save, its
   "Saving to main", saved and failed forms, Retry, and the Undo that puts the old values
   back as unsaved edits.
+- `settings.fresh`: Fresh jobs, the default job runtime, with its direct save.
 - `settings.routes`: Review routes, the supplemental reviewer and the Antigravity Claude fallback with its Model and
   Effort.
 - `settings.gates`: Owner gates, Wait for you and Plan approval, with the direct save, its Undo and the held choice.
@@ -166,6 +167,15 @@ as [the visual reference](../../../../src/.agents/skills/resume/references/visua
 - Failure and Retry: stage a seat change, move the stand-in's bare origin aside and press Save. The footer reads "Save
   failed: <text>" on the `blocked` bar with Retry and keeps the draft. Restore the bare origin and press Retry; it
   saves. Capture each as `<slice>-settings-failed` and `<slice>-settings-retry`.
+- Fresh jobs (`settings.fresh`): in the stand-in's scope, below the seats, find the heading "Fresh jobs" and its note
+  "The next fresh start reads this." Default job runtime offers "Default", "Claude Code" and "Codex", with Default
+  chosen and a help line that begins "A fresh job uses its coordinator's runtime." Capture as
+  `<slice>-settings-fresh-default`. Press Codex: the help line begins "A fresh job starts on Codex", the setting carries
+  "Unsaved", no option carries a chip and the footer reads "Saves directly to main" over "Save to main". Capture as
+  `<slice>-settings-fresh-staged`. Press Save: "Saving to main", then "Saved to main as <7 characters>" with no Undo,
+  and the bare origin of that project holds one new commit on `main`. Capture as `<slice>-settings-fresh-saved`. Then
+  choose Default and save: one more commit lands on `main` and its settings file no longer holds `defaultJobRuntime`. A
+  pull request, a chip, an Undo or a key left in the file after Default fails the proof.
 - Routes (`settings.routes`): in the stand-in's scope, below the seats, find the heading "Review routes" and its note
   "Running jobs read this at their next review." Supplemental reviewer offers "Default seat" and "gemini-4-neon-high
   on Antigravity". Under Antigravity Claude fallback, Off reads "No Claude pass runs on Antigravity." and what takes

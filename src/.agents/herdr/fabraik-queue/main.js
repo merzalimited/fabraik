@@ -59,7 +59,7 @@
 // which Enter saves through `queue.mjs settings-cap`, and the enrolled projects, whose Open settings control switches the
 // scope to that project. A Home-governed scope names the Home where settings are managed. An installed project's scope
 // edits its seats across its runtimes, and its Save sends every staged seat of the
-// project in one `queue.mjs settings-save`, then reads again, and stages its Review routes and Owner gates, which go to main
+// project in one `queue.mjs settings-save`, then reads again, and stages its Fresh jobs, Review routes and Owner gates, which go to main
 // through `settings-save` where the reader's tier allows and otherwise by pull request through `settings-pull`; a tightening
 // saved is undone by pull request through `settings-undo`, and `settings-pulls` reads the project's settings pull requests as
 // its scope is first shown, at each Refresh and after one is opened. Opened with a `repository` too, it starts on that
@@ -2016,22 +2016,29 @@ const sameValues = (names, a, b) => names.every((name) => String(a[name]) === St
 // The runtime a project's scope shows: the one chosen where the project runs it, else its first.
 const shownRuntime = (project, chosen) => (project.runtimes.includes(chosen) ? chosen : project.runtimes[0]);
 const NOT_CONFIRMED = "Save not confirmed: Refresh to see whether main changed before Retry.";
-// The project settings the view offers besides seats, in three groups, each in the order it is drawn and sent. The add-ons
+// The project settings the view offers besides seats, in four groups, each in the order it is drawn and sent. The add-ons
 // are staged as text: the runtimes as the operand `settings-pull` takes, `claude`, `codex` or `claude,codex`.
 const ADDON_RUNTIMES = ["claude", "codex"];
 const ADDON_GROUP = { id: "addons", name: "Add-ons", note: "Changed by pull request with your sign-off.",
   keys: ["runtimes", "herdr", "greptile", "docsSite", "crossFamilyReview"] };
 const CHOICE_GROUPS = [
+  { id: "fresh", name: "Fresh jobs", note: "The next fresh start reads this.", keys: ["defaultJobRuntime"] },
   { id: "routes", name: "Review routes", note: "Running jobs read this at their next review.", keys: ["supplementalReviewer", "claudeReviewFallback"] },
   { id: "gates", name: "Owner gates", note: "Running jobs read this at delivery.", keys: ["waitForOwner", "planApproval"] },
   ADDON_GROUP,
 ];
-const CHOICE_LABELS = new Map([["supplementalReviewer", "Supplemental reviewer"], ["claudeReviewFallback", "Antigravity Claude fallback"],
+const CHOICE_LABELS = new Map([["defaultJobRuntime", "Default job runtime"], ["supplementalReviewer", "Supplemental reviewer"], ["claudeReviewFallback", "Antigravity Claude fallback"],
   ["waitForOwner", "Wait for you"], ["planApproval", "Plan approval"], ["runtimes", "Runtimes"], ["herdr", "Herdr"], ["greptile", "Greptile"],
   ["docsSite", "Docs site"], ["crossFamilyReview", "Cross-family review"]]);
 const ON_OFF = new Map([[true, ["On"]], [false, ["Off"]]]);
-// Each offered value of a toggled setting, with its word and its help line.
+const JOBS_KEPT = "Resumed jobs keep their runtime. A Home's setting covers the projects it runs.";
+// Each value of a toggled setting, with its word and its help line.
 const CHOICE_WORDS = {
+  defaultJobRuntime: new Map(/** @type {[string | null, string[]][]} */ ([
+    [null, ["Default", `A fresh job uses its coordinator's runtime. Under Antigravity it uses Claude Code, or Codex where Claude Code is not installed. ${JOBS_KEPT}`]],
+    ...ADDON_RUNTIMES.map((runtime) => [runtime,
+      [runtimeName(runtime), `A fresh job starts on ${runtimeName(runtime)} unless that start names another runtime or model. ${JOBS_KEPT}`]]),
+  ])),
   waitForOwner: new Map([["always", ["Always", "Every finished card waits for your yes."]],
     ["on-screen", ["On screen", "A card waits when its change shows on screen. Any other merges on its evidence."]],
     ["when-needed", ["When needed", "A card merges on its evidence unless a wait reason holds."]]]),
@@ -3248,11 +3255,12 @@ export default class Queue extends View {
   }
 
   // After a read: drops each staged choice main now holds, staged runtimes that leave out one a saved seat change keeps on,
-  // all of them where the project's release offers none, and each failure whose press no longer fits what is staged.
+  // a staged default job runtime no longer offered, all of them where the project's release offers none, and each failure whose press no longer fits what is staged.
   settleChoices(project) {
     const dropsKept = (runtimes) => ADDON_RUNTIMES.some((runtime) => !runtimes.split(",").includes(runtime) && keepingSeats(project, runtime).length > 0);
     this.keepChoices(project, (key, value) => Array.isArray(project.choices) && value !== savedChoice(project, key)
-      && !(key === "runtimes" && dropsKept(value)));
+      && !(key === "runtimes" && dropsKept(value))
+      && !(key === "defaultJobRuntime" && judgedChoice(project, key, value) === undefined));
     for (const group of CHOICE_GROUPS) {
       const flow = this.settings.flows.get(flowKey(project, group));
       if (flow?.failure && flow.failure.step !== "undo" && flow.failure.step !== this.nextStep(project, group)) flow.failure = null;
@@ -5990,8 +5998,9 @@ export default class Queue extends View {
       part(...this.cardRows(t, shown.length === 0
         ? [["seats-none", mutedLine(t, `No ${runtimeName(runtime)} seat differs from its release default.`).px(12).py(10)]]
         : shown.map((seat) => [`seat:${seat.runtime}:${seat.seat}`, this.seatRow(t, project, seat, staged.has(seat), open?.seat === seat, off)]))),
-      ...(Array.isArray(project.choices) ? CHOICE_GROUPS.flatMap((group) => [part([`${group.id}-heading`, this.settingsHeading(t, group.name, group.note)]),
-        group === ADDON_GROUP ? this.addonsCard(t, project) : this.choiceCard(t, project, group, off)])
+      ...(Array.isArray(project.choices) ? CHOICE_GROUPS.filter(({ keys }) => keys.some((key) => Object.hasOwn(project.values, key)))
+        .flatMap((group) => [part([`${group.id}-heading`, this.settingsHeading(t, group.name, group.note)]),
+          group === ADDON_GROUP ? this.addonsCard(t, project) : this.choiceCard(t, project, group, off)])
         : [part(["old-release", this.problemNote(t, typeof project.clone === "string"
           ? `${project.folder}'s Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home first.`
           : `${project.folder} runs a Fabraik release that cannot open settings pull requests from here. Update it first.`)])]),
@@ -6088,7 +6097,8 @@ export default class Queue extends View {
         help(`Saves as ${value}. Any change but Off ${PULL_NOTE}.`)];
     }
     const herdr = key === "waitForOwner" && project.values.herdr === true ? " Jobs a Herdr coordinator starts ignore this; Show me first holds those." : "";
-    return [toggles(label, [...CHOICE_WORDS[key]].map(([to, [word]]) => [to, word])), help(`${CHOICE_WORDS[key].get(value)?.[1] ?? ""}${herdr}`)];
+    const words = [...CHOICE_WORDS[key]].filter(([to]) => key !== "defaultJobRuntime" || to === null || project.runtimes.includes(to));
+    return [toggles(label, words.map(([to, [word]]) => [to, word])), help(`${CHOICE_WORDS[key].get(value)?.[1] ?? ""}${herdr}`)];
   }
 
   // A group's press: the view takes the keyboard as it starts, since the press may disable or remove its own control.

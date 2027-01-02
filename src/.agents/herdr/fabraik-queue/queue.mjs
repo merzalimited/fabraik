@@ -176,10 +176,11 @@
 // `settings-pulls`, run the settings reader of the repository, or of the registered Home that enrolls it with `--project`
 // and `--clone`, never a script in an enrolled clone. For a clone governed by its Home, `settings-read` prints
 // `governingHome` from the roster and empty seats and runtimes. For other projects it also prints `choices`, the
-// values the panel offers with their tier and direction, and `values`, its nine panel settings, both only where its reader
-// prints `choices`, and no other setting; such a reader must print all eight stored panel keys with values they can have and
-// no choice twice, or its project is one problem line. `settings-save` takes seat changes and project operands of the first four panel
-// keys, `settings-pull` project operands of all nine, each `<key>=<value>` mapped by one table, anything else exiting 2
+// values the panel offers with their tier and direction, and `values`, its ten panel settings, both only where its reader
+// prints `choices`, and no other setting; such a reader must print all nine stored panel keys with values they can have and
+// no choice twice, or its project is one problem line; `defaultJobRuntime` alone may be missing, and `values` then holds
+// none. `settings-save` takes seat changes and project operands of the first five panel
+// keys, `settings-pull` project operands of all ten, each `<key>=<value>` mapped by one table, anything else exiting 2
 // before a reader runs. A save prints `"undo":true` only where its writer names the undo of that commit, and `"replaced"`,
 // the values its seat changes replaced, only where they are known. `settings-pull`
 // and `settings-undo` print `{"pull":<n>}`, `{"pull":<n>,"unconfirmed":true}`, `{"pull":null}` or `{"pull":null,"unsure":true}`
@@ -1788,11 +1789,11 @@ const SAVED = /^Saved to main as ([0-9a-f]{40}|[0-9a-f]{64})$/;
 const UNDO_HINT = 'Undo the tightening with: node scripts/settings.mjs undo ';
 const COMMIT_OPERAND = /^[0-9a-f]{40}$/;
 const MODEL_OPERAND = /^[A-Za-z][A-Za-z0-9.-]*$/;
-// The nine settings the panel reads and offers, and the four of them a `main` save takes; the settings reader's `status`
+// The ten settings the panel reads and offers, `defaultJobRuntime` only where the reader gives it, and the five of them a `main` save takes; the settings reader's `status`
 // prints a pull request's change in the same keys, and the panel draws no other.
-const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'greptile', 'herdr', 'docsSite',
-  'crossFamilyReview', 'runtimes'];
-const SAVE_KEYS = PANEL_KEYS.slice(0, 4);
+const PANEL_KEYS = ['waitForOwner', 'planApproval', 'claudeReviewFallback', 'supplementalReviewer', 'defaultJobRuntime', 'greptile',
+  'herdr', 'docsSite', 'crossFamilyReview', 'runtimes'];
+const SAVE_KEYS = PANEL_KEYS.slice(0, 5);
 const CHOICE_DIRECTIONS = ['tighten', 'loosen', 'change', null];
 // The line `settings.mjs pull` prints when the pull request's branch needs the update guide, restated because this file loads
 // Node built-ins only.
@@ -1870,6 +1871,7 @@ const PANEL_VALUE = {
   planApproval: isFlag,
   claudeReviewFallback: isReviewer,
   supplementalReviewer: isReviewer,
+  defaultJobRuntime: (value) => value === null || ['claude', 'codex'].includes(value),
   greptile: isFlag,
   herdr: isFlag,
   docsSite: (value) => DOCS_LEVELS.includes(value),
@@ -1894,9 +1896,10 @@ function settingsChoice(choice) {
 // The checked fields of the document `text` a reader's `state` printed, or undefined where it breaks the format or its parts
 // do not agree: a runtime, the project's or a seat's, with no own entry in the schema, a project runtime listed twice or
 // none, a seat outside the project's runtimes or whose shipped values its runtime's schema refuses, or one seat twice, or
-// `settings` or `choices` of the wrong shape. A reader that prints `choices` must also print each of the eight stored panel
-// keys in `settings` with a value it can have, no key and value twice in `choices`, and no fallback model, held or offered,
-// its schema does not list; the `values` are those keys and the runtimes, no other setting passed on. A reader
+// `settings` or `choices` of the wrong shape. A reader that prints `choices` must also print each of the nine stored panel
+// keys in `settings` with a value it can have, though `defaultJobRuntime` may be missing, no key and value twice in
+// `choices`, no fallback model, held or offered, its schema does not list, and no default job runtime, held or offered,
+// the project does not run; the `values` are the stored keys it printed and the runtimes, no other setting passed on. A reader
 // that prints no `choices` has neither `choices` nor `values` here. Only a Home reading its enrolled clone may
 // report that it governs the clone in place of reporting local settings.
 /** @param {string} text @param {Source['via']} [via] */
@@ -1922,10 +1925,13 @@ function settingsDocument(text, via) {
   if (choices === undefined) return { cap, runtimes, schema, seats };
   const checked = choices.map(settingsChoice);
   if (checked.includes(undefined) || new Set(checked.map(({ key, value }) => JSON.stringify([key, value]))).size !== checked.length
-    || !isObject(settings) || !STORED_KEYS.every((key) => Object.hasOwn(settings, key) && PANEL_VALUE[key](settings[key]))) return undefined;
+    || !isObject(settings) || !STORED_KEYS.every((key) => (Object.hasOwn(settings, key) ? PANEL_VALUE[key](settings[key]) : key === 'defaultJobRuntime'))) return undefined;
   const fallbacks = [settings.claudeReviewFallback?.model ?? null, ...checked.filter(({ key }) => key === 'claudeReviewFallback').map(({ value }) => value)];
   if (!fallbacks.every((model) => model === null || schema.claudeFallbackModels.includes(model))) return undefined;
-  return { cap, runtimes, schema, seats, choices: checked, values: { ...Object.fromEntries(STORED_KEYS.map((key) => [key, settings[key]])), runtimes } };
+  const jobRuntimes = [settings.defaultJobRuntime ?? null, ...checked.filter(({ key }) => key === 'defaultJobRuntime').map(({ value }) => value)];
+  if (!jobRuntimes.every((runtime) => runtime === null || runtimes.includes(runtime))) return undefined;
+  const stored = STORED_KEYS.filter((key) => Object.hasOwn(settings, key));
+  return { cap, runtimes, schema, seats, choices: checked, values: { ...Object.fromEntries(stored.map((key) => [key, settings[key]])), runtimes } };
 }
 
 // What `<folder>/scripts/settings.mjs <args>` ended with, run in `folder` with no shell: its `status` (null where it did not
@@ -2175,6 +2181,7 @@ const PROJECT_VALUES = {
   claudeReviewFallback: (value) => (value === 'off' ? 'default'
     : MODEL_OPERAND.test(value) ? JSON.stringify({ runtime: 'antigravity', model: value }) : undefined),
   supplementalReviewer: mapped({ default: 'default', antigravity: '{"runtime":"antigravity"}' }),
+  defaultJobRuntime: oneOf('claude', 'codex', 'default'),
   runtimes: mapped({ claude: '["claude"]', codex: '["codex"]', 'claude,codex': '["claude","codex"]' }),
   herdr: oneOf('true', 'false'),
   greptile: oneOf('true', 'false'),
@@ -4745,7 +4752,7 @@ function isReleaseOperands([terminals, head, identity, terminal, askId, ...extra
 // end, `check` with a terminal name, `digest` with an optional 32-hex window id, or `off` or `status` alone;
 // `settings-read` nothing; `settings-cap` `off` or a whole number from 1; `settings-save` the registered repository and one
 // or more `seat.<runtime>.<seat>.<setting>=<value>` changes whose parts start with no `-`, or project operands of its first
-// four keys; `settings-pull` the repository and one or more project operands of all nine keys, no seat; `settings-undo` the
+// five keys; `settings-pull` the repository and one or more project operands of all ten keys, no seat; `settings-undo` the
 // repository and one commit of 40 lowercase hex; `settings-pulls` the repository and any whole numbers from 1. A project
 // operand is `<key>=<value>` with one of the values `PROJECT_VALUES` lists for its key, any other being refused. `worker-menus`
 // takes one or more terminal names; `worker-answer` a terminal name, a 32-hex ask id, a digest of 64 lowercase hex, a

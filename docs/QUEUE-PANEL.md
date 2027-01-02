@@ -255,19 +255,24 @@ project", "No Coordinator tab in this project's space" or "Coordinator not runni
 machine, never another project's. Where the read holds no board for the project, it says "No board read for this
 project".
 
-![Fabraik Queue Settings view for acme-app showing This machine and project scope pills, Claude Code and Codex seat rows with an edited oracle badge, Review routes and Owner gates with protected pull request markers](media/queue-settings.png)
+![Fabraik Queue Settings view for acme-app showing This machine and project scope pills, Claude Code and Codex seat rows with an edited oracle badge, the Fresh jobs group, Review routes and Owner gates with protected pull request markers](media/queue-settings.png)
 
 In Settings, "This machine" holds the cap on agents running at once. It saves at once and applies on this machine only.
 If a Home manages a project's seats and workflow settings, the Enrolled projects row and the project's own scope
 both point you to that Home. Choose the Home's scope to make changes. The project has no local editor or Save button.
 
-A project with its own installation has four sections, even when a Home enrolls it.
+A project with its own installation has five sections, even when a Home enrolls it.
 Seats lists the project's seats by runtime, Claude Code or Codex, with their model, effort and turn limit. Opening a seat
 edits its draft, and one Save commits every staged seat of the project to `main` in one commit. A Claude seat
 names its model without a version, since Claude Code picks the version when a job starts. A seat's change applies
 to next jobs; running jobs stay pinned. Once Settings has read the save back from `main`, its receipt offers "Undo",
 which puts the values that save replaced back as unsaved edits for you to save and opens no pull request. There is no
 "Undo" where Settings cannot tell what the save replaced, as when another change reached `main` just before it.
+Fresh jobs holds the default job runtime, the runtime a fresh job starts on: "Default", which follows the coordinator's
+runtime, or a runtime the project runs. A start that names another runtime or model still wins, resumed jobs keep their
+runtime, and a Home's setting covers the projects it runs. Every choice saves directly to `main` with "Save to main",
+opens no pull request and offers no "Undo". The section is left out where the project's release does not give the
+setting.
 Review routes (the supplemental reviewer and the Antigravity Claude fallback) and Owner gates
 (Wait for you and Plan approval) offer each value as a choice. A choice `main` takes directly saves with "Save to main":
 a tightening of Wait for you, Plan approval on, the Antigravity Claude fallback Off, or any supplemental reviewer. Any
@@ -286,7 +291,7 @@ an adopter's `runtimes`, `herdr`, `greptile` or `docsSite` change, the receipt o
 pull request says its branch needs more work, since its checks cannot pass until a job follows "Settings chosen at
 install" on it. [The settings reference](INSTALL-SETTINGS-REFERENCE.md#changes-past-tier-2) says which changes save
 directly and which need a pull request. A project whose Fabraik release cannot open settings pull requests shows
-"Update the Home first" or "Update it first" in place of these three sections.
+"Update the Home first" or "Update it first" in place of the four sections after Seats.
 
 Settings reads each project's `main` when it opens and on Refresh. For projects that offer settings pull requests, it
 reads them when you first open the scope, on Refresh and after a pull request opens. It never reads on a timer.
