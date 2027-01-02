@@ -659,6 +659,23 @@ test('ANTI-REGRESSION: securityProfile changes require owner approval', async ()
   }
 });
 
+// new behaviour
+test('ANTI-REGRESSION: securityProfiles has no tier, so no automatic save takes it', async () => {
+  const customer = 'customer-product';
+  const personal = 'personal-tool';
+  const text = (securityProfiles) => JSON.stringify({ version: 1, securityProfiles });
+  for (const [from, to] of [[undefined, {}], [{}, undefined], [{ R_alpha: customer, R_beta: personal }, { R_beta: personal, R_alpha: customer }]]) {
+    assert.deepEqual(await classified({ securityProfiles: from }, projectChange('securityProfiles', to)), { outcome: 'unchanged' });
+    assert.deepEqual(settingsChangeTiers(text(from), text(to)), []);
+  }
+  for (const [from, to] of [[undefined, { R_alpha: personal }], [{ R_alpha: customer }, { R_alpha: personal }], [{ R_alpha: personal }, { R_alpha: customer }], [{ R_alpha: customer }, {}]]) {
+    assert.deepEqual(await classified({ securityProfiles: from }, projectChange('securityProfiles', to)), { outcome: 'untiered' });
+    assert.throws(() => settingsChangeTiers(text(from), text(to)), {
+      message: 'the tier of securityProfiles is not defined, so this change cannot be classified',
+    });
+  }
+});
+
 test('settings state: a change that leaves the effective value as it is is unchanged', async () => {
   const unchanged = { outcome: 'unchanged' };
   // An absent key means its default, so naming the default, or removing a key that holds it, changes nothing.

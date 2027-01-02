@@ -282,6 +282,28 @@ test('ANTI-REGRESSION: securityProfile requires an explicit valid personal-tool 
   }
 });
 
+// new behaviour
+test('securityProfiles admits only a plain object of repository IDs to the two exact profiles', () => {
+  const profilesOf = (read) => Reflect.get(read, 'securityProfiles');
+  assert.deepEqual(profilesOf(readSettingsHeader(undefined, 'settings.json')), {}, 'an absent file');
+  assert.deepEqual(profilesOf(header({})), {}, 'an absent key');
+  assert.deepEqual(profilesOf(header({ securityProfiles: { R_alpha: 'customer-product', R_beta: 'personal-tool' } })), { R_alpha: 'customer-product', R_beta: 'personal-tool' });
+
+  const own = profilesOf(readSettingsHeader('{"version":1,"securityProfiles":{"__proto__":"personal-tool","R_alpha":"customer-product"}}', 'settings.json'));
+  assert.deepEqual(Object.entries(own), [['__proto__', 'personal-tool'], ['R_alpha', 'customer-product']]);
+  assert.equal(Object.getPrototypeOf(own), Object.prototype);
+
+  const refusedValues = [null, true, 'Personal-tool', ' personal-tool', 'unknown', ['personal-tool']];
+  const refused = [null, true, 1, 'personal-tool', ['personal-tool'], { '': 'personal-tool' }, { '  ': 'personal-tool' }, ...refusedValues.map((value) => ({ R_alpha: value }))];
+  for (const securityProfiles of refused) {
+    const refusal = /^Error: settings\.json: securityProfiles: /;
+    const found = JSON.stringify(securityProfiles);
+    assert.throws(() => header({ securityProfiles }), refusal, found);
+    const text = JSON.stringify({ version: 1, futureKey: true, securityProfiles });
+    assert.throws(() => readSettingsHeader(text, 'settings.json', { admitUnknownKeys: true }), refusal, `${found} beside an unknown key`);
+  }
+});
+
 test('coordinator settings default to opus at medium and refuse any other shape', () => {
   const coordinatorRule = (place, cause, found) => ({ message: `settings.json: ${place}: ${cause}; found ${found}` });
   assert.deepEqual(EFFORT_LEVELS, ['low', 'medium', 'high', 'xhigh', 'max']);
