@@ -230,6 +230,7 @@ Guard test:
 - `ANTI-REGRESSION` tests in `scripts/lib/lane-settings.test.mjs`, `scripts/lib/lane-fabraik.test.mjs`, `scripts/lib/settings-save.test.mjs` and `scripts/lib/workflow-contract.test.mjs` (titles not recorded)
 - `ANTI-REGRESSION: lane: a change to only defaultJobRuntime is a direct settings save in both modes` in `scripts/lib/lane-settings.test.mjs`
 - `ANTI-REGRESSION: lane: defaultJobRuntime beside any other change, or naming an uninstalled runtime, is refused whole in both modes` in `scripts/lib/lane-settings.test.mjs`
+- `ANTI-REGRESSION: lane: a push holding a defaultJobRuntime change is refused unless every commit changes only that key, in both modes` in `scripts/lib/lane-settings.test.mjs`
 - `ANTI-REGRESSION: settings main saves only defaultJobRuntime straight to main when it is set, changed and cleared` in `scripts/lib/settings-save.test.mjs`
 - `ANTI-REGRESSION: settings main refuses defaultJobRuntime beside any other change and writes nothing` in `scripts/lib/settings-save.test.mjs`
 

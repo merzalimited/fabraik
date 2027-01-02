@@ -205,6 +205,7 @@ function unreadSettingsSide(before, after) {
   return after === `${JSON.stringify(JSON.parse(after), null, 2)}\n` ? null : 'the after side is not in the form the settings save writes';
 }
 
+const SAVED_ALONE = 'defaultJobRuntime is saved alone';
 const changesDefaultJobRuntime = (tiers) => tiers.some(({ key }) => key === 'defaultJobRuntime');
 
 // Why a change of defaultJobRuntime beside the `companions` paths is refused, or null: it is saved only on its own.
@@ -214,7 +215,7 @@ function savedAloneReason(before, after, companions) {
     const { defaultJobRuntime, ...rest } = readSettingsHeader(text, SETTINGS_PATH).settings;
     return rest;
   };
-  return companions.length === 0 && isDeepStrictEqual(others(before), others(after)) ? null : 'defaultJobRuntime is saved alone';
+  return companions.length === 0 && isDeepStrictEqual(others(before), others(after)) ? null : SAVED_ALONE;
 }
 
 /**
@@ -352,6 +353,7 @@ function renderRefusals(paths, scope) {
   });
 }
 
+// `alone` is the refusal a claimed save of defaultJobRuntime owes where another judged diff holds any other change.
 export const settingsSave = {
   kind: 'settings-save',
   lane: 'code',
@@ -359,7 +361,10 @@ export const settingsSave = {
     if (!entries.some(({ path }) => path === SETTINGS_PATH)) return { claimed: [], refusals: [] };
     const paths = entries.map(({ path }) => path);
     const refusals = scope.policy.settingsSave === 'render' ? renderRefusals(paths, scope) : seatFilesRefusals(paths, scope);
-    return { claimed: refusals.length === 0 ? entries : [], refusals };
+    if (refusals.length > 0) return { claimed: [], refusals };
+    const { diff, context } = scope;
+    const tiers = settingsChangeTiers(context.settingsAt(diff.base), context.settingsAt(diff.head));
+    return { claimed: entries, refusals, ...(changesDefaultJobRuntime(tiers) && { alone: { path: SETTINGS_PATH, reason: SAVED_ALONE } }) };
   },
 };
 

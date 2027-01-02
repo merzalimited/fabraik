@@ -14,12 +14,13 @@
 // Malformed input throws; an entry of the right shape whose path is unsafe is `code`, never a throw.
 //
 // Recognizers claim entries in registry order, each seeing only what the earlier ones left. An unclaimed entry, a
-// refusal, an unsafe path, a symlink, a gitlink, an executable file, a type change and a path that collides once
-// folded are each `code`. The lane is the highest rank across every diff; the route is the one effective verdict
-// callers use; direct is the policy's answer for the direct route, kept separate from both. A claimed path whose kind
-// the policy does not take directly, and which has no other reason, carries that as its reason. The route `light-code`
-// is a code-lane change whose every entry the light-code recognizer claimed with nothing refused or unclaimed; it is
-// never direct.
+// refusal, an unsafe path, a symlink, a gitlink, an executable file, a type change and a path that collides once folded
+// are each `code`, and so is a change where a recognizer returns `alone`, the refusal its claim owes beside any other
+// change, for one diff and not for another that has entries. The lane is the highest rank across every diff; the route
+// is the one effective verdict callers use; direct is the policy's answer for the direct route, kept separate from
+// both. A claimed path whose kind the policy does not take directly, and which has no other reason, carries that as its
+// reason. The route `light-code` is a code-lane change whose every entry the light-code recognizer claimed with nothing
+// refused or unclaimed; it is never direct.
 
 import { proseRefusal, rasterRefusal, sourceRefusal, svgRefusal } from './content.mjs';
 import { seatSetting, settingsSave } from './settings.mjs';
@@ -362,6 +363,8 @@ export function classify({ diffs, policy, context }) {
   let reviewOnly = false;
   /** @type {Reason[]} */
   const notDirect = [];
+  /** @type {Map<{ entries: Entry[] }, Reason>} */
+  const savedAlone = new Map();
 
   for (const [index, diff] of diffs.entries()) {
     const scope = { diff, policy, context, manifests, aggregate: index === diffs.length - 1 };
@@ -374,7 +377,8 @@ export function classify({ diffs, policy, context }) {
       } else remaining.push(entry);
     }
     for (const recognizer of RECOGNIZERS) {
-      const { claimed, refusals } = recognizer.recognize(remaining, scope);
+      const { claimed, refusals, alone } = recognizer.recognize(remaining, scope);
+      if (alone) savedAlone.set(diff, alone);
       for (const refusal of refusals) note(refusal);
       if (refusals.length > 0) {
         failed = true;
@@ -409,6 +413,12 @@ export function classify({ diffs, policy, context }) {
       failed = true;
       lane = higher(lane, 'code');
     }
+  }
+
+  if (savedAlone.size > 0 && diffs.some((diff) => diff.entries.length > 0 && !savedAlone.has(diff))) {
+    for (const refusal of savedAlone.values()) note(refusal);
+    failed = true;
+    lane = higher(lane, 'code');
   }
 
   const refused = new Set(reasons.map(({ path }) => path));
