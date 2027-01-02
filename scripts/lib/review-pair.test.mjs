@@ -3999,7 +3999,21 @@ test('ANTI-REGRESSION: review pair command: a --project retry never joins a peer
       owesFullAttempt);
   }
   saveHome({ R_proj: 'personal-tool' });
-  rmSync(join(source, 'security-profile.txt'));
+  // Any difference in the recorded line before the Home commit refuses the retry, so each altered field is tried alone.
+  const record = join(source, 'security-profile.txt');
+  const recorded = readFileSync(record, 'utf8');
+  const altered = {
+    repository: recorded.replace('; repository R_proj;', '; repository R_other;'),
+    base: recorded.replace(/; project base [0-9a-f]{40};/, `; project base ${'0'.repeat(40)};`),
+  };
+  for (const [field, text] of Object.entries(altered)) {
+    assert.notEqual(text, recorded, `the ${field} rewrite changes the record`);
+    writeFileSync(record, text);
+    assertNothingReserved(retry(`other-${field}`), owesFullAttempt);
+  }
+  writeFileSync(record, recorded);
+  assertReviewed(retry('restored'), ['supplemental']);
+  rmSync(record);
   assertNothingReserved(retry('no-record'), owesFullAttempt);
 });
 
