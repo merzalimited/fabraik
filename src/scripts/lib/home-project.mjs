@@ -5,13 +5,14 @@
 // and verify its clone's origin. Coordinator actions also require `"coordinated": true`. The enrollment report
 // checks those prerequisites independently. registeredWorktree refuses a job checkout Git does not register for the clone.
 // A launch also requires launchableEntry; inventory and lookup still read an entry that records no repositoryId.
+// jobSecurityProfile resolves the one security profile a listed project's job is reviewed under.
 
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, sep } from 'node:path';
 import { gitEnvironment, githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { ghExec } from './gh-exec.mjs';
 import { FULL_COMMIT, JOB_BRANCH_REF, parseWorktreeList, sameFolder } from './job-cards.mjs';
-import { defaultRunner, originRepository, readFetchedSettings, readOrigin } from './merge-evidence.mjs';
+import { defaultRunner, originRepository, readFetchedSettings, readOrigin, readSettingsAt, settingsModeAt } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { cardKindsProblem, parseCardKinds } from './tracker.mjs';
 
@@ -666,6 +667,76 @@ export function fetchedMainEnvironment() {
 export function fetchedMainGit(clone, env = fetchedMainEnvironment()) {
   const git = defaultRunner(gitExecutable(), 'git.exe', { env, strictUtf8: true });
   return (/** @type {string[]} */ args) => git(['-C', clone, ...args]);
+}
+
+// What opens an enrolled project's review assignment: its name, then the one line jobSecurityProfile makes.
+export const ENROLLED_PROJECT_MARKER = 'Enrolled Home project: ';
+export const SECURITY_PROFILE_MARKER = 'Security profile: ';
+
+// The commit the job checkout `git` reads is judged against. The ref is given in full, since a tag named origin/main
+// takes the short name.
+/** @param {(args: string[]) => string} git */
+export const projectBase = (git) => git(['merge-base', 'refs/remotes/origin/main', 'HEAD']).trim();
+
+/**
+ * The worktree of the clone at `clone` on `job/<issue>`, as registeredWorktree admits it. None or several throws.
+ * @param {string} clone @param {string} issue
+ * @returns {string}
+ */
+export function jobWorktree(clone, issue) {
+  const env = fetchedMainEnvironment();
+  const records = parseWorktreeList(fetchedMainGit(clone, env)(['worktree', 'list', '--porcelain', '-z']));
+  if (records === null) throw new Error(`git worktree list of ${clone} could not be read`);
+  const held = records.filter((record) => record.branch === `refs/heads/job/${issue}`);
+  if (held.length !== 1) throw new Error(`${held.length} worktrees of ${clone} are on job/${issue}, not one`);
+  return registeredWorktree(clone, held[0].path, env);
+}
+
+/**
+ * The security profile that governs a job of `entry`, a project of the home at `home`, and its finished line; an undefined
+ * `value` is unresolved, and the line then gives a fixed cause that quotes no settings. The home's `securityProfiles` value
+ * for the project's repository ID governs only where the project has no settings file at `base`; with both, neither does.
+ * Only `base` and the home's commit are read, so no proposed head can choose its own profile.
+ * @param {{ home: string, entry: LaunchableEntry, base: string | null, homeMain?: string | null, gh: (args: string[]) => string }} options
+ *   base is the project base, null where it cannot be read; homeMain is the home's fetched main commit, null where the fetch
+ *   failed and its origin/main where not given; gh is called only where the home sets a profile for any project
+ * @returns {{ value: string | undefined, line: string }}
+ */
+export function jobSecurityProfile({ home, entry, base, homeMain, gh }) {
+  const unresolved = (cause) => ({ value: undefined, line: `${SECURITY_PROFILE_MARKER}unresolved (${cause})` });
+  if (homeMain === null) return unresolved("the Home's main could not be fetched");
+  const homeGit = fetchedMainGit(home);
+  let policy;
+  try {
+    policy = homeMain === undefined ? readFetchedSettings({ git: homeGit }) : readSettingsAt(homeGit, homeMain);
+  } catch {
+    return unresolved("the Home's settings on fetched main cannot be read");
+  }
+  if (base === null) return unresolved('the project base cannot be read');
+  const { securityProfiles, oid } = policy;
+  const { repositoryId } = entry;
+  const resolved = (value, source) => ({ value,
+    line: `${SECURITY_PROFILE_MARKER}${value} (${source}; repository ${repositoryId}; project base ${base}; Home main ${oid})` });
+  const git = fetchedMainGit(entry.path);
+  if (Object.keys(securityProfiles).length > 0) {
+    let live;
+    try {
+      live = originRepository({ git, exec: gh }).id;
+    } catch {
+      return unresolved("the repository's live ID cannot be read");
+    }
+    if (live !== repositoryId) return unresolved("the listed repository ID is not the repository's live ID");
+  }
+  try {
+    if (Object.hasOwn(securityProfiles, repositoryId)) {
+      return settingsModeAt(git, base) === '' ? resolved(securityProfiles[repositoryId], 'Home settings')
+        : unresolved("the Home's settings and the project's own settings file both apply");
+    }
+    const { settings, securityProfile } = readSettingsAt(git, base);
+    return resolved(securityProfile, Object.hasOwn(settings, 'securityProfile') ? 'project settings' : 'default');
+  } catch {
+    return unresolved("the project's settings file at its base cannot be read");
+  }
 }
 
 /**
