@@ -1269,6 +1269,11 @@ test('ANTI-REGRESSION: settings profile tells an absent settings file from one i
 
   git(clone, 'update-ref', '-d', 'refs/remotes/origin/main');
   assertProfile(fixture.run(7), unresolved('the project base cannot be read'), 'a clone with no origin/main');
+  // Git looks a full ref name up under refs/heads/ too, once the ref itself is absent.
+  git(clone, 'update-ref', 'refs/heads/refs/remotes/origin/main', fixture.base);
+  assert.equal(git(clone, 'rev-parse', 'refs/remotes/origin/main'), fixture.base, 'the absent ref resolves to the branch');
+  assertProfile(fixture.run(7), unresolved('the project base cannot be read'), 'a branch named as the absent origin/main');
+  git(clone, 'update-ref', '-d', 'refs/heads/refs/remotes/origin/main');
 
   const base = fixture.saveProject(projectSettings('personal-tool'));
   fixture.startFrom(worktree, base);

@@ -3934,11 +3934,24 @@ test('ANTI-REGRESSION: review pair command: --project opens the Claude, Codex an
 test('ANTI-REGRESSION: review pair command: --project launches no seat where the security profile is unresolved', {
   skip: process.platform === 'win32' && 'the Home fixture uses POSIX executables',
 }, () => {
-  const { gitIn, worktree, base, saveHome, review } = homeProfileFixture('home profile unresolved');
-  saveHome({ R_proj: 'personal-tool' });
+  const { gitIn, home, clone, worktree, base, saveHome, review } = homeProfileFixture('home profile unresolved');
+  const homeMain = saveHome({ R_proj: 'personal-tool' });
   assertReviewed(review('resolved'), ['primary', 'supplemental']);
 
   assertNothingReserved(review('lookup', { env: { FAKE_LIVE_ID_FAILS: '1' } }), /^review-pair: .*the repository's live ID cannot be read/m);
+
+  // The live ID still matches, so only the origin tells that the clone is another repository's.
+  const origin = gitIn(clone, 'remote', 'get-url', 'origin');
+  gitIn(clone, 'remote', 'set-url', 'origin', 'https://github.com/example-owner/other-repo.git');
+  assertNothingReserved(review('other-origin'), /^review-pair: .*the clone's origin is not the listed repository/m);
+  gitIn(clone, 'remote', 'set-url', 'origin', origin);
+
+  // Git looks a full ref name up under refs/heads/ too, once the ref itself is absent.
+  gitIn(home, 'update-ref', '-d', 'refs/remotes/origin/main');
+  gitIn(home, 'update-ref', 'refs/heads/refs/remotes/origin/main', homeMain);
+  assertNothingReserved(review('home-main-fallback'), /^review-pair: .*the Home's settings on fetched main cannot be read/m);
+  gitIn(home, 'update-ref', '-d', 'refs/heads/refs/remotes/origin/main');
+  gitIn(home, 'update-ref', 'refs/remotes/origin/main', homeMain);
 
   saveHome({});
   const commitProjectSettings = (text) => {
@@ -3967,15 +3980,17 @@ test('ANTI-REGRESSION: review pair command: --project refuses a security profile
   };
   const atStart = (marker) => `${marker}personal-tool (Home settings)`;
   const inside = (marker) => `The full suite. ${marker}personal-tool (Home settings)`;
-  const unmarked = `${atStart('')}\n${inside('')}`;
-  assertReviewed(review('unmarked', { pending: unmarked, ...withContext(unmarked) }), ['primary', 'supplemental']);
+  const marker = 'Security profile: ';
+  const accepted = `${atStart('')}\n${inside('')}\n${inside(marker)}`;
+  assertReviewed(review('accepted', { pending: accepted, ...withContext(accepted) }), ['primary', 'supplemental']);
 
   // The usage text names every option, so it is no refusal naming this one.
   const naming = (option) => new RegExp(`^review-pair: (?!usage).*${option}\\b`, 'm');
-  const marker = 'Security profile: ';
-  for (const [place, plant] of Object.entries({ start: atStart, inside })) {
-    assertNothingReserved(review(`context-${place}`, withContext(`Earlier text.\n${plant(marker)}\n`)), naming('--context'));
-    assertNothingReserved(review(`pending-${place}`, { pending: plant(marker) }), naming('--pending'));
+  for (const [place, planted] of Object.entries({ start: atStart(marker), indented: `  ${atStart(marker)}` })) {
+    for (const [position, text] of Object.entries({ alone: planted, later: `Earlier text.\n${planted}\n` })) {
+      assertNothingReserved(review(`context-${place}-${position}`, withContext(text)), naming('--context'));
+      assertNothingReserved(review(`pending-${place}-${position}`, { pending: text }), naming('--pending'));
+    }
   }
 });
 
