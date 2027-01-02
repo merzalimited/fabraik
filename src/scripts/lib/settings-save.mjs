@@ -101,6 +101,7 @@ const EFFECTS = Object.freeze({
   crossFamilyReview: (on) => `${on ? 'records' : 'withdraws'} your authorization of cross-family review`,
   deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : "through GitHub's native squash merge queue once GitHub confirms that queue on main"}`,
   coordinator: () => 'sets the Herdr coordinator\'s runtime, model and effort',
+  defaultJobRuntime: (runtime) => (runtime === null ? 'a fresh job uses its coordinator\'s runtime' : `a fresh job starts on \`${runtime}\` unless that start names another runtime or model`),
   externalReviewUnavailable: (until) => {
     if (until === null) return 'clears it';
     return until === true ? 'records the external review as unavailable until the key is removed' : `records the external review as unavailable until \`${until}\``;

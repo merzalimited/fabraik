@@ -417,21 +417,24 @@ function projectSettings({ git, oid, settingsText, manifestBytes }) {
 }
 
 // The project values the Queue panel offers: null leaves the key out, and `stored` gives the value the settings file holds
-// for any other. A reviewer runtime stands for its default model.
+// for any other. A reviewer runtime stands for its default model. projectChoices leaves out a job runtime the project
+// has not installed, which the classifier would throw on.
 /** @type {{ key: string, values: readonly (string | boolean | null)[], stored?: (value: string | boolean) => unknown }[]} */
 const OFFERED = [
   { key: 'waitForOwner', values: WAIT_LEVELS },
   { key: 'planApproval', values: [true, false] },
   { key: 'claudeReviewFallback', values: [null, ...CLAUDE_FALLBACK_MODELS], stored: (model) => ({ runtime: 'antigravity', model }) },
   { key: 'supplementalReviewer', values: [null, ...SUPPLEMENTAL_REVIEWER_RUNTIMES], stored: (runtime) => ({ runtime }) },
+  { key: 'defaultJobRuntime', values: [null, ...RUNTIMES] },
 ];
 
 /**
  * Each offered value that would change the project readProjectSettings read, with the tier and direction its classifier gives.
- * @param {Pick<ReturnType<typeof readProjectSettings>, 'classify'>} project
+ * @param {Pick<ReturnType<typeof readProjectSettings>, 'classify' | 'snapshot'>} project
  */
-export function projectChoices({ classify }) {
+export function projectChoices({ classify, snapshot }) {
   return OFFERED.flatMap(({ key, values, stored = (value) => value }) => values.flatMap((value) => {
+    if (key === 'defaultJobRuntime' && typeof value === 'string' && !snapshot.runtimes.includes(value)) return [];
     const { outcome, tier, direction } = classify({ scope: 'project', key, value: value === null ? undefined : stored(value) });
     return outcome === 'unchanged' ? [] : [{ key, value, tier, direction }];
   }));

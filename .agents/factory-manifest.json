@@ -1557,7 +1557,7 @@
     },
     {
       "path": "scripts/lib/board-cli.test.mjs",
-      "sha256": "18a3675794e3dc46560a91ec082d4450a90ed61a3fb8ecd1f2cf9580b8676c8e"
+      "sha256": "a6b2736045b92ab83dfbbf8a83046ed358f35a26487653ae914e1c9ace237aab"
     },
     {
       "path": "scripts/lib/board-fixtures.mjs",
@@ -1993,7 +1993,7 @@
     },
     {
       "path": "scripts/lib/runtimes.mjs",
-      "sha256": "f2ef2299ea739584087c597f8384e364152ae6744ddd1f666bbd4abad4a1ab4d"
+      "sha256": "519ff8f8b2cb95aa7e6068814ecf0226f05af1dd73427fdcc4939f0a3fddd9c2"
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
@@ -2013,11 +2013,11 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "e65808cfa768145952ad99af681a021e47d2a1d8702180119b136732cb5dfeba"
+      "sha256": "ef831007b5da4aed1cd4e335ea694d671291b7fe198215c89d185b05813b96d3"
     },
     {
       "path": "scripts/lib/settings-state.mjs",
-      "sha256": "d4a225ff2b53b395641a6b1ca456546406f39191394ec1bf581e9eb1e346ac4e"
+      "sha256": "767ba36bb5bb252c1ce42717ddba71ee45fefa15850ea85e2f04f90eedde9a95"
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",

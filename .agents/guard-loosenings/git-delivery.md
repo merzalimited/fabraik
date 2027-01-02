@@ -212,7 +212,7 @@ Guard test:
 
 ## L51
 
-PR / Card: PR #211
+PR / Card: PR #211, #776
 
 A push to `main` whose every change is a Tier 2 settings change, in Fabraik the settings file, a
 setting-only change of Fabraik's own seats or both and, in an adopter, the settings file with exactly the seats its
@@ -220,10 +220,16 @@ settings render, may skip the pull request through the administrator bypass; Fab
 to `main`, each push gate admits the settings file only when the tier rule in `scripts/lib/runtimes.mjs` marks every
 changed key Tier 2, a job never delivers it, and an agent runs the save only after the owner's yes to that exact batch.
 The Antigravity guard answers such a save with `force_ask`, which asks and never approves.
+`defaultJobRuntime`, set, changed or cleared, is a Tier 2 key (card #776), so a save of it alone takes this route, and it
+stays refused beside any key that is not Tier 2.
 
 Guard test:
 
 - `ANTI-REGRESSION` tests in `scripts/lib/lane-settings.test.mjs`, `scripts/lib/lane-fabraik.test.mjs`, `scripts/lib/settings-save.test.mjs` and `scripts/lib/workflow-contract.test.mjs` (titles not recorded)
+- `ANTI-REGRESSION: lane: a change to only defaultJobRuntime is a direct settings save in both modes` in `scripts/lib/lane-settings.test.mjs`
+- `ANTI-REGRESSION: lane: defaultJobRuntime beside an untiered, Tier 3 or Tier 4 change, or naming an uninstalled runtime, is refused whole in both modes` in `scripts/lib/lane-settings.test.mjs`
+- `ANTI-REGRESSION: settings main saves only defaultJobRuntime straight to main when it is set, changed and cleared` in `scripts/lib/settings-save.test.mjs`
+- `ANTI-REGRESSION: settings main refuses defaultJobRuntime beside an untiered, Tier 3 or Tier 4 key and writes nothing` in `scripts/lib/settings-save.test.mjs`
 
 ## L69
 

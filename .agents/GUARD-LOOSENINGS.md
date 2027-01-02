@@ -75,7 +75,7 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L48](guard-loosenings/herdr-process.md#l48) | `herdr-process` | Coordinator sweep passes a foreign-space orphan terminal | #82 | coordinator-sweep-orphans.test.mjs |
 | [L49](guard-loosenings/herdr-process.md#l49) | `herdr-process` | Root update advances past a settled Windows Claude job | #107 | coordinator.test.mjs |
 | [L50](guard-loosenings/herdr-process.md#l50) | `herdr-process` | Home root update past sandboxed or non-dumpable children | #160 | coordinator-home-follow.test.mjs |
-| [L51](guard-loosenings/git-delivery.md#l51) | `git-delivery` | Tier 2 settings push to `main` by administrator bypass | PR #211 | lane-settings.test.mjs, lane-fabraik.test.mjs, settings-save.test.mjs, workflow-contract.test.mjs |
+| [L51](guard-loosenings/git-delivery.md#l51) | `git-delivery` | Tier 2 settings push to `main` by administrator bypass | PR #211, #776 | lane-settings.test.mjs, lane-fabraik.test.mjs, settings-save.test.mjs, workflow-contract.test.mjs |
 | [L52](guard-loosenings/herdr-process.md#l52) | `herdr-process` | Codex hook preflight binds the app-server by readable evidence | #307, PR #336 | coordinator-runtime.test.mjs |
 | [L53](guard-loosenings/herdr-process.md#l53) | `herdr-process` | Codex job process proof by readable evidence | #307, PR #336 | codex-hook-adapters.test.mjs, coordinator-runtime.test.mjs, coordinator-home.test.mjs |
 | [L54](guard-loosenings/herdr-process.md#l54) | `herdr-process` | Resuming a Home Codex job whose tab Herdr removed | #89 | coordinator-home.test.mjs |

@@ -227,7 +227,7 @@ export function checkContained(root, path) {
 }
 
 // The top-level keys of the settings file, in the order its reader names them.
-export const SETTINGS_KEYS = Object.freeze(['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile', 'securityProfiles']);
+export const SETTINGS_KEYS = Object.freeze(['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'defaultJobRuntime', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile', 'securityProfiles']);
 
 // The levels of `waitForOwner`, strictest first: at always every finished card waits for the owner's yes; at on-screen
 // a Ready card merges on its evidence unless a wait reason holds or its work is on screen; at when-needed it merges on
@@ -294,7 +294,7 @@ export const DELIVERY_LANE_DEFAULT = true;
 // What a tree with no settings file is judged as.
 const NO_SETTINGS_FILE = '{"version":1,"seats":{}}';
 
-/** The settings file's parsed object, the runtimes it names, add-on and routine flags, docs site level, cross-family review authorization, `securityProfile`, `securityProfiles`, `waitForOwner`, `coordinator` and optional `supplementalReviewer` and `claudeReviewFallback`, once its top-level shape holds: one JSON object, version 1, only keys in `SETTINGS_KEYS`, and each key matching its field rules (retiring `preApprovedRun`, `productManager` and `workflowGuides`, and accepting and ignoring a retired `docSweep` of true or false). An undefined `text`, which is what readSettingsFile gives for a tree with no file, is judged as NO_SETTINGS_FILE. Throws a refusal naming `label`. With `admitUnknownKeys`, a top-level key it does not know passes unread while every other refusal stands. */
+/** The settings file's parsed object, the runtimes it names, add-on and routine flags, docs site level, cross-family review authorization, `securityProfile`, `securityProfiles`, `waitForOwner`, `coordinator` and optional `defaultJobRuntime`, `supplementalReviewer` and `claudeReviewFallback`, once its top-level shape holds: one JSON object, version 1, only keys in `SETTINGS_KEYS`, and each key matching its field rules (retiring `preApprovedRun`, `productManager` and `workflowGuides`, and accepting and ignoring a retired `docSweep` of true or false). An undefined `text`, which is what readSettingsFile gives for a tree with no file, is judged as NO_SETTINGS_FILE. Throws a refusal naming `label`. With `admitUnknownKeys`, a top-level key it does not know passes unread while every other refusal stands. */
 export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {}) {
   let settings;
   try {
@@ -309,7 +309,7 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
     if (key === 'productManager') throw new Error(`${label}: productManager is retired with the product manager run: remove it; a pre-approved run builds from Ready`);
     if (key === 'workflowGuides') throw new Error(`${label}: workflowGuides is retired with the workflow guides: remove it; fabraik update reads a committed value only to verify the release it replaces`);
     // docSweep is retired with the documentation sweep, accepted so no adopter's check fails on it; fabraik update reads a committed value only to verify the release it replaces.
-    if (!admitUnknownKeys && !SETTINGS_KEYS.includes(key) && key !== 'docSweep') throw refusal(label, 'file', 'holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles', key, true);
+    if (!admitUnknownKeys && !SETTINGS_KEYS.includes(key) && key !== 'docSweep') throw refusal(label, 'file', 'holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, defaultJobRuntime, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles', key, true);
   }
   if (settings.planApproval !== undefined && typeof settings.planApproval !== 'boolean') throw refusal(label, 'planApproval', 'must be true or false', settings.planApproval);
   if (settings.greptile !== undefined && typeof settings.greptile !== 'boolean') throw refusal(label, 'greptile', 'must be true or false', settings.greptile);
@@ -330,7 +330,10 @@ export function readSettingsHeader(text, label, { admitUnknownKeys = false } = {
   const claudeReviewFallback = readClaudeReviewFallbackSetting(settings.claudeReviewFallback, label);
   const runtimes = readRuntimes(settings.runtimes, label);
   if (settings.crossFamilyReview === true && runtimes.length < RUNTIMES.length) throw refusal(label, 'crossFamilyReview', 'is refused where runtimes names one runtime', settings.crossFamilyReview);
-  return { settings, runtimes, greptile: settings.greptile === true, herdr: settings.herdr === true, deliveryLane: settings.deliveryLane ?? DELIVERY_LANE_DEFAULT, docsSite: settings.docsSite ?? 'off', crossFamilyReview: settings.crossFamilyReview === true, waitForOwner: settings.waitForOwner ?? DEFAULT_WAIT_LEVEL, coordinator, supplementalReviewer, claudeReviewFallback, autoReviewFallback: settings.autoReviewFallback === true, jobHistory: settings.jobHistory === true, securityProfile, securityProfiles };
+  const { defaultJobRuntime } = settings;
+  if (defaultJobRuntime !== undefined && !RUNTIMES.includes(defaultJobRuntime)) throw refusal(label, 'defaultJobRuntime', `must be ${RUNTIMES.join(' or ')}`, defaultJobRuntime);
+  if (defaultJobRuntime !== undefined && !runtimes.includes(defaultJobRuntime)) throw refusal(label, 'defaultJobRuntime', 'names a runtime that runtimes leaves out', defaultJobRuntime);
+  return { settings, runtimes, greptile: settings.greptile === true, herdr: settings.herdr === true, deliveryLane: settings.deliveryLane ?? DELIVERY_LANE_DEFAULT, docsSite: settings.docsSite ?? 'off', crossFamilyReview: settings.crossFamilyReview === true, waitForOwner: settings.waitForOwner ?? DEFAULT_WAIT_LEVEL, coordinator, defaultJobRuntime: defaultJobRuntime ?? null, supplementalReviewer, claudeReviewFallback, autoReviewFallback: settings.autoReviewFallback === true, jobHistory: settings.jobHistory === true, securityProfile, securityProfiles };
 }
 
 // Whether an `externalReviewUnavailable` value is allowed: left out, true, or a real calendar date written YYYY-MM-DD.
@@ -414,6 +417,7 @@ export function effectiveSettings(header) {
     docsSite: header.docsSite,
     crossFamilyReview: header.crossFamilyReview,
     coordinator: header.coordinator,
+    defaultJobRuntime: header.defaultJobRuntime,
     externalReviewUnavailable: header.settings.externalReviewUnavailable ?? null,
     jobHistory: header.jobHistory,
     securityProfile: header.securityProfile,
@@ -435,6 +439,7 @@ export function judge(key, from, to) {
     case 'claudeReviewFallback': return to === null ? change(2, 'tighten') : change(3, from === null ? 'loosen' : 'change');
     case 'autoReviewFallback': return to ? change(3, 'loosen') : change(2, 'tighten');
     case 'supplementalReviewer': return change(2);
+    case 'defaultJobRuntime': return change(2);
     default: return change(4);
   }
 }
