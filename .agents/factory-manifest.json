@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/check-agents.test.mjs",
-      "sha256": "a503810e0c4c2a7b73358ca5c1a0de37f24281a42c350f4611ef062da56d0035"
+      "sha256": "882b1580b27f679c06993774653797e565f6182f147317e173bcd34691923b66"
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
