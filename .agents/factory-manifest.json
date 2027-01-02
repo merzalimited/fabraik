@@ -1383,7 +1383,7 @@
     },
     {
       "path": "docs-site/src/css/custom.css",
-      "sha256": "4506aa8ffd70f99d9bf8e471b716fc5b8bab58199aff77004bea2eb3efea4cdc"
+      "sha256": "8dd2ea31e9fe1ef500d5ea5dcd0d98447855d7579d775557a228a89059a73183"
     },
     {
       "path": "docs-site/src/theme/DocItem/Content/index.js",

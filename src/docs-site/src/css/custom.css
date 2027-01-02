@@ -1,7 +1,8 @@
 /* Maps the documentation tokens of the design system onto the generator's theme variables and Pagefind's, then
    sets the type scale, the navbar rule, the sidebar active item and the focus outline, caps the prose width, and
-   styles the expandable standalone images and their full-screen viewer, the landing page, the release notice, the source line, the search marker's landing
-   offset, the search trigger, the build footer and the colour swatch and its inline-code hex value. */
+   styles the expandable standalone images and their full-screen viewer, the landing page, the release notice,
+   the source line, the search marker's landing offset, the search trigger, the build footer and the colour
+   swatch and its inline-code hex value. */
 @import '@fontsource-variable/instrument-sans/wght.css';
 @import '@fontsource-variable/instrument-sans/wght-italic.css';
 

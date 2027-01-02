@@ -62,7 +62,15 @@ The two custom properties `--rule-banner-panel` and `--rule-banner-checkpoint` c
   with the value as written in both modes and is decorative (`aria-hidden`); the written value is its label. The swatch
   and its value sit in one span that does not wrap, so a line never breaks between them. GitHub shows the value as code.
 - Paragraphs, lists and block quotes placed directly in a document's text are at most `prose-width` wide. Tables, code
-  blocks and diagrams keep the full column.
+  blocks, diagrams and standalone images keep the full column.
+- An image alone in its paragraph is a button that opens it full-screen, with "Expand" under its right edge in `link`
+  at `text-small`, underlined. Nothing is drawn over the picture. Images in a sentence, linked images and images known
+  to be under 200px on both sides stay plain. Without JavaScript the image shows with no hint.
+  - The viewer is a native modal dialog on `paper`. Its two buttons, "Zoom in" or "Zoom out" and "Close", use `panel`,
+    a `border` rule in `muted`, `radius` and `control-size`.
+  - It opens fitted to the screen. Zooming shows the image at its own width or twice its fitted width, whichever is
+    larger, at the point clicked or at the centre from the button. The zoomed area scrolls and takes keyboard focus.
+  - Escape, "Close" and a click beside the picture close it, and focus returns to the image.
 - The type scale holds at every width. Body text is `font-text` at the browser's 16px with the body line height.
   - h1 is `text-h1` at weight 700, with line height 1.15 and letter spacing `-0.01em`.
   - h2 is `text-h2` and h3 is `text-h3`, both at `weight-heading` with line height 1.25.
