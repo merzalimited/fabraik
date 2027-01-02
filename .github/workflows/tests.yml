@@ -246,14 +246,14 @@ jobs:
           esac
           echo "macos_runner=$runner" >> "$GITHUB_OUTPUT"
 
-  # The script suite runs in two native shards; lint and the site type check run once, on shard 1/2.
+  # The script suite runs in three native shards; lint and the site type check run once, on shard 1/3.
   quality_shard_1:
     needs: reach
     if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: *linux_test_runner
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      TEST_SHARD: '1/2'
+      TEST_SHARD: '1/3'
     steps: &quality_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -263,11 +263,11 @@ jobs:
         with:
           node-version: '26.15.1'
       # Before composing, so the composer is proven on the checkout as committed.
-      - if: env.TEST_SHARD == '1/2'
+      - if: env.TEST_SHARD == '1/3'
         run: node --test scripts/gates/candidate.test.mjs scripts/gates/pointers.test.mjs
       - run: node scripts/gates/candidate.mjs here
       - run: npm ci
-      - if: env.TEST_SHARD == '1/2'
+      - if: env.TEST_SHARD == '1/3'
         run: npm run tree:lint
       - name: Install verified jq for local quality
         if: runner.environment == 'self-hosted'
@@ -283,21 +283,30 @@ jobs:
         env:
           RUN_LOG_TEMP: strict
       - name: Report the skipped site type check
-        if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site == 'false'
+        if: env.TEST_SHARD == '1/3' && needs.reach.outputs.site == 'false'
         run: 'echo "::notice::Site type check skipped because the merge result changes none of its inputs."'
       # After the script suite: site packages would start its site-build tests, which skip without them.
-      - if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'
+      - if: env.TEST_SHARD == '1/3' && needs.reach.outputs.site != 'false'
         run: npm ci --ignore-scripts --prefix docs-site
-      - if: env.TEST_SHARD == '1/2' && needs.reach.outputs.site != 'false'
+      - if: env.TEST_SHARD == '1/3' && needs.reach.outputs.site != 'false'
         run: npm run tree:lint:site
 
   quality_shard_2:
     needs: reach
     if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
     runs-on: *linux_test_runner
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      TEST_SHARD: '2/2'
+      TEST_SHARD: '2/3'
+    steps: *quality_steps
+
+  quality_shard_3:
+    needs: reach
+    if: (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && needs.reach.outputs.suites != 'inert' && needs.reach.outputs.suites != 'notes'
+    runs-on: *linux_test_runner
+    timeout-minutes: 15
+    env:
+      TEST_SHARD: '3/3'
     steps: *quality_steps
 
   # Each installed lane runs in shards, one job per shard, so the gate reads every shard's own result. macOS and Windows
@@ -548,8 +557,8 @@ jobs:
           done < "$work/paths"
 
   # Branch protection requires the stable `test` check. On `suites=inert` or `suites=notes` it passes
-  # only when reach and `docs_check` succeeded and all nine shards were skipped; otherwise it passes only when
-  # `docs_check` succeeded where `reach` names a `notes_base`, and reach, both quality shards, all three Linux and
+  # only when reach and `docs_check` succeeded and all ten shards were skipped; otherwise it passes only when
+  # `docs_check` succeeded where `reach` names a `notes_base`, and reach, all three quality shards, all three Linux and
   # both macOS installed shards succeeded, and the two
   # Windows shards either both succeeded with `reach` saying Windows was reached or, on a pull
   # request only, were both skipped with `reach` saying it was not; a merge group on `suites=full`
@@ -560,7 +569,7 @@ jobs:
   # cancelled or failed dependency from turning into a skip.
   test:
     name: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false)) && 'test' || 'ci-control-no-test' }}
-    needs: [reach, quality_shard_1, quality_shard_2, installed_linux_shard_1, installed_linux_shard_2, installed_linux_shard_3, installed_macos_shard_1, installed_macos_shard_2, installed_windows_shard_1, installed_windows_shard_2, docs_check]
+    needs: [reach, quality_shard_1, quality_shard_2, quality_shard_3, installed_linux_shard_1, installed_linux_shard_2, installed_linux_shard_3, installed_macos_shard_1, installed_macos_shard_2, installed_windows_shard_1, installed_windows_shard_2, docs_check]
     if: ${{ always() }}
     runs-on: *linux_test_runner
     timeout-minutes: 2
@@ -574,6 +583,7 @@ jobs:
           REACH: ${{ needs.reach.result }}
           QUALITY_SHARD_1: ${{ needs.quality_shard_1.result }}
           QUALITY_SHARD_2: ${{ needs.quality_shard_2.result }}
+          QUALITY_SHARD_3: ${{ needs.quality_shard_3.result }}
           INSTALLED_LINUX_SHARD_1: ${{ needs.installed_linux_shard_1.result }}
           INSTALLED_LINUX_SHARD_2: ${{ needs.installed_linux_shard_2.result }}
           INSTALLED_LINUX_SHARD_3: ${{ needs.installed_linux_shard_3.result }}
@@ -587,9 +597,9 @@ jobs:
           NOTES_BASE: ${{ needs.reach.outputs.notes_base }}
           DOCS_CHECK: ${{ needs.docs_check.result }}
         run: |
-          echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_linux_shard_3=$INSTALLED_LINUX_SHARD_3 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED suites=$SUITES docs_check=$DOCS_CHECK"
+          echo "reach=$REACH quality_shard_1=$QUALITY_SHARD_1 quality_shard_2=$QUALITY_SHARD_2 quality_shard_3=$QUALITY_SHARD_3 installed_linux_shard_1=$INSTALLED_LINUX_SHARD_1 installed_linux_shard_2=$INSTALLED_LINUX_SHARD_2 installed_linux_shard_3=$INSTALLED_LINUX_SHARD_3 installed_macos_shard_1=$INSTALLED_MACOS_SHARD_1 installed_macos_shard_2=$INSTALLED_MACOS_SHARD_2 installed_windows_shard_1=$INSTALLED_WINDOWS_SHARD_1 installed_windows_shard_2=$INSTALLED_WINDOWS_SHARD_2 windows_reached=$WINDOWS_REACHED suites=$SUITES docs_check=$DOCS_CHECK"
           if [[ "$SUITES" == "inert" || "$SUITES" == "notes" ]]; then
-            [[ "$REACH" == "success" && "$DOCS_CHECK" == "success" && "$QUALITY_SHARD_1" == "skipped" && "$QUALITY_SHARD_2" == "skipped" && "$INSTALLED_LINUX_SHARD_1" == "skipped" && "$INSTALLED_LINUX_SHARD_2" == "skipped" && "$INSTALLED_LINUX_SHARD_3" == "skipped" && "$INSTALLED_MACOS_SHARD_1" == "skipped" && "$INSTALLED_MACOS_SHARD_2" == "skipped" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]] || { echo "::error::reach chose the documentation check alone, so it must pass and every shard must be skipped."; exit 1; }
+            [[ "$REACH" == "success" && "$DOCS_CHECK" == "success" && "$QUALITY_SHARD_1" == "skipped" && "$QUALITY_SHARD_2" == "skipped" && "$QUALITY_SHARD_3" == "skipped" && "$INSTALLED_LINUX_SHARD_1" == "skipped" && "$INSTALLED_LINUX_SHARD_2" == "skipped" && "$INSTALLED_LINUX_SHARD_3" == "skipped" && "$INSTALLED_MACOS_SHARD_1" == "skipped" && "$INSTALLED_MACOS_SHARD_2" == "skipped" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]] || { echo "::error::reach chose the documentation check alone, so it must pass and every shard must be skipped."; exit 1; }
             if [[ "$SUITES" == "notes" ]]; then
               echo "::notice::Markdown release notes: the lane engine on main judged them so, so only the documentation check and the trial build ran."
             else
@@ -599,4 +609,4 @@ jobs:
           fi
           if [[ -n "${NOTES_BASE:-}" && "${DOCS_CHECK:-}" != "success" ]]; then echo "::error::main moved after the tested merge was built, so the documentation check must pass beside the suites."; exit 1; fi
           if [[ "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ]]; then echo "::notice::Windows checks skipped: every changed path is on the list that cannot affect hooks, installing or Windows."; fi
-          [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_3" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]
+          [[ "$REACH" == "success" && "$QUALITY_SHARD_1" == "success" && "$QUALITY_SHARD_2" == "success" && "$QUALITY_SHARD_3" == "success" && "$INSTALLED_LINUX_SHARD_1" == "success" && "$INSTALLED_LINUX_SHARD_2" == "success" && "$INSTALLED_LINUX_SHARD_3" == "success" && "$INSTALLED_MACOS_SHARD_1" == "success" && "$INSTALLED_MACOS_SHARD_2" == "success" && ( ( "$WINDOWS_REACHED" == "true" && "$INSTALLED_WINDOWS_SHARD_1" == "success" && "$INSTALLED_WINDOWS_SHARD_2" == "success" ) || ( "$EVENT" == "pull_request" && "$WINDOWS_REACHED" == "false" && "$INSTALLED_WINDOWS_SHARD_1" == "skipped" && "$INSTALLED_WINDOWS_SHARD_2" == "skipped" ) ) ]]

@@ -316,7 +316,7 @@ when the base is `main` and every changed path is on the skip list in its `Class
 (documents and runner files that cannot affect hooks, installing or Windows); any other base, because changing a pull
 request's base starts no new run, any other path, an empty list or a classifier error keeps Windows on, and neither a
 hook-surface path nor a PowerShell file is ever on the list. Lint and the script suite are unconditional unless `reach`
-reports `suites=inert` or `suites=notes`. Both quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
+reports `suites=inert` or `suites=notes`. The quality shards wait for `reach`, so on a single Linux runner `reach` never queues behind
 them. Every shard job and `docs_check` composes the installed layout from `src/` with
 `node scripts/gates/candidate.mjs here`, then checks that tree: lint, the site check and the document check through their
 `tree:` commands, the suites through `node --test` on the selections `package.json` names. The composer's own tests run on the first quality shard only, before it composes. Lint and the site steps run on the first quality shard
@@ -340,13 +340,13 @@ commit. It reports `suites=notes`, with a notice, only for such a verdict with r
 verdict reports `suites=full`, also with a notice; a branch whose merge brings in a non-inert change from `main` is
 judged with it. On `suites=inert` and `suites=notes` every shard job is skipped and the `docs_check` job installs the production packages
 with lifecycle scripts off and runs `tree:lint:docs` in the composed tree, and on `suites=notes` the release-note trial builds this document's suites paragraph above names; the required `test` check then passes only when `reach` and
-`docs_check` succeeded and all nine shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
+`docs_check` succeeded and all ten shard jobs were skipped, and fails otherwise. Limit: GitHub runs a `pull_request`
 or `merge_group` workflow from the candidate's own commit, so a candidate that edits a workflow file runs its own copy.
 On the reviewed route such an edit, which the lane engine holds at the sign-off lane, still requires the full suites,
 sign-off and security review; review enforces that, not the workflow. Closing that route needs a ruleset-pinned required
 workflow, which this repository does not use. The workflow sets `cache-mode: none`, so no job restores or saves an
 Actions cache, because measured restores saved less than uploads cost. On `suites=full`, the required `test` check
-passes only when reach classification and all nine shard jobs succeeded: `quality_shard_1` and `quality_shard_2`,
+passes only when reach classification and all ten shard jobs succeeded: `quality_shard_1`, `quality_shard_2` and `quality_shard_3`,
 `installed_linux_shard_1`, `installed_linux_shard_2` and `installed_linux_shard_3`, `installed_macos_shard_1` and `installed_macos_shard_2`, and
 `installed_windows_shard_1` and `installed_windows_shard_2`. Where `reach` wrote `notes_base`, `docs_check` must have succeeded too. The Windows pair may instead be skipped, only on a pull
 request and only with `reach` saying Windows was not reached, which the check reports in a notice; a merge group on
