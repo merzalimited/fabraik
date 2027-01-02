@@ -2149,7 +2149,8 @@ test('ANTI-REGRESSION: 817 prepare-worker: the fetches use no address, program, 
   const clonePushed = pushCommit(git, routes[ENROLLED_ORIGIN], 'pushed.md');
   const stage = { routes: { ...routes, [HOME_ORIGIN]: homeRemote } };
   const cloneOf = ({ home }) => join(home, 'projects', 'enrolled');
-  const ordinary = ({ account }, folder, ...args) => spawnSync('git', ['-c', 'protocol.https.allow=never', ...args], { cwd: folder, encoding: 'utf8', env: ownEnvironment(account) });
+  // Git's background maintenance would change a folder while the test reads it.
+  const ordinary = ({ account }, folder, ...args) => spawnSync('git', ['-c', 'protocol.https.allow=never', '-c', 'maintenance.auto=false', ...args], { cwd: folder, encoding: 'utf8', env: ownEnvironment(account) });
   const moveARef = (world, folder = world.home) => ordinary(world, folder, 'update-ref', 'refs/heads/sprung', 'HEAD');
   // The names of the planted programs that ran since the last call, or while `spring` ran.
   const ran = () => {
