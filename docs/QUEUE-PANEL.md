@@ -269,10 +269,10 @@ to next jobs; running jobs stay pinned. Once Settings has read the save back fro
 which puts the values that save replaced back as unsaved edits for you to save and opens no pull request. There is no
 "Undo" where Settings cannot tell what the save replaced, as when another change reached `main` just before it.
 Fresh jobs holds the default job runtime, the runtime a fresh job starts on: "Default", which follows the coordinator's
-runtime, or a runtime the project runs. A start that names another runtime or model still wins, resumed jobs keep their
-runtime, and a Home's setting covers the projects it runs. Every choice saves directly to `main` with "Save to main",
-opens no pull request and offers no "Undo". The section is left out where the project's release does not give the
-setting.
+runtime (under Antigravity, Claude Code, or Codex where Claude Code is not installed), or a runtime the project runs. A
+start that names another runtime or model still wins, resumed jobs keep their runtime, and a Home's setting covers the
+projects it runs. Every choice saves directly to `main` with "Save to main", opens no pull request and offers no "Undo".
+The section is left out where the project's release does not give the setting.
 Review routes (the supplemental reviewer and the Antigravity Claude fallback) and Owner gates
 (Wait for you and Plan approval) offer each value as a choice. A choice `main` takes directly saves with "Save to main":
 a tightening of Wait for you, Plan approval on, the Antigravity Claude fallback Off, or any supplemental reviewer. Any

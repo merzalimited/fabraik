@@ -218,6 +218,15 @@ Codex-only install. The opener refuses a runtime absent from the installed list;
 `codex` as the default or choose it for one open. The one-off choice leaves the saved setting intact. The
 [Herdr coordinator reference](../resume/references/herdr-lead.md#coordinator) gives the launch commands and controls.
 
+**How a repository sets the runtime of fresh jobs.** The same settings file may carry `defaultJobRuntime`, `claude` or
+`codex`; install, update and save refuse an unknown or uninstalled value. Without it a fresh job follows its
+coordinator. [Start](../resume/references/herdr-lead.md#coordinator) gives the precedence. A Home's setting covers the
+projects it runs. It is Tier 2 in both directions, so save it with
+`node scripts/settings.mjs main defaultJobRuntime=codex` or in the Queue panel; the
+[save keeps automatic reconciliation armed](../resume/references/coordinator-runtime.md#default-job-runtime). To remove
+a runtime the key names, clear the key first. Set it only once the installed release knows the key and jobs pinned to an
+older one have finished, since older code refuses a settings key it does not know.
+
 **What else the settings file may hold.** A consumer's settings file may hold `planApproval`, `true` or `false`,
 which the settings check then admits: no script acts on the value, so it changes no byte an update writes, no seat
 and no runtime a repository runs. It may not hold `productManager`: the product manager run is retired, and the settings check refuses the key by name and says to remove it. It may hold `waitForOwner`,
