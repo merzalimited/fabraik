@@ -15,7 +15,8 @@
 // then makes a detached worktree of that commit in a reserved folder under git's common directory, whose add runs the
 // checkout's own hooks unless it is an enrolled project's, writes the settings there from the pinned commit's settings
 // blob, never the checked-out file, and renders them over the seat files and manifest reset to their pinned blobs (in the canonical repository it
-// retunes the seat files instead, over the same reset), checks the result is still Tier 2,
+// retunes the seat files instead, over the same reset; a defaultJobRuntime save renders nothing), checks the result is
+// still Tier 2,
 // and builds one commit from the written bytes over an index started from the pinned commit, with no hook and no clean
 // filter, so it holds exactly those bytes on main's tree. It pushes that commit to
 // main with the real pre-push hook forced on, so main's own gate judges it. It reports success only once a
@@ -325,7 +326,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
   }
   if (canonical) {
     if (retunes.size > 0) written.push(...retuneCanonicalSeats(tree, retunes));
-  } else {
+  } else if (!saved.some(({ proposal }) => proposal.key === 'defaultJobRuntime')) {
     const rendered = renderSettings(tree);
     written.push(...rendered.seats, ...(rendered.manifest ? [MANIFEST_PATH] : []));
   }

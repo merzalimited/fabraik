@@ -12,15 +12,17 @@
 // and keeps every setting its old text carried, each once in the plain form. A settings save is a regular non-executable
 // file at the pushed commit and absent or one at its parent, which the workflow's settings reader reads on both sides,
 // whose pushed side is the settings save's own serialization, which changes at least one setting, and whose every
-// changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs, with defaultJobRuntime the only change where it
-// changes. Its refusals quote nothing of either text.
+// changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs. Where defaultJobRuntime changes, the settings file
+// is the only changed path and every other stored key and value is the parent's. Its refusals quote nothing of either
+// text.
 //
 // The recognizers read only through the classifier's context: settingsAt(commit), entryAt(commit, path) and readBlob(oid).
 
 import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { checkAgentSource, checkCodexAgentSource, checkSeatPolicy } from '../check-agents.mjs';
 import { MANIFEST_PATH, parseManifest, renderedSeats } from '../factory-sync.mjs';
-import { settingsChangeTiers, SETTINGS_PATH } from '../runtimes.mjs';
+import { readSettingsHeader, settingsChangeTiers, SETTINGS_PATH } from '../runtimes.mjs';
 import { parseSettings, seatSettingValues, seatsRecord } from '../seat-settings.mjs';
 
 const SOURCE_ROOT = 'src/';
@@ -203,10 +205,16 @@ function unreadSettingsSide(before, after) {
   return after === `${JSON.stringify(JSON.parse(after), null, 2)}\n` ? null : 'the after side is not in the form the settings save writes';
 }
 
-// Why a change of `tiers` beside the `companions` paths is refused, or null: defaultJobRuntime is saved only on its own.
-function savedAloneReason(tiers, companions = []) {
-  if (!tiers.some(({ key }) => key === 'defaultJobRuntime') || (tiers.length === 1 && companions.length === 0)) return null;
-  return 'defaultJobRuntime is saved alone';
+const changesDefaultJobRuntime = (tiers) => tiers.some(({ key }) => key === 'defaultJobRuntime');
+
+// Why a change of defaultJobRuntime beside the `companions` paths is refused, or null: it is saved only on its own.
+// coordinator.mjs keeps its own copy for the activation hold, which reads through git and requires the file on both sides.
+function savedAloneReason(before, after, companions) {
+  const others = (text) => {
+    const { defaultJobRuntime, ...rest } = readSettingsHeader(text, SETTINGS_PATH).settings;
+    return rest;
+  };
+  return companions.length === 0 && isDeepStrictEqual(others(before), others(after)) ? null : 'defaultJobRuntime is saved alone';
 }
 
 /**
@@ -228,7 +236,8 @@ function settingsRefusalReason({ before, after }, companions) {
   if (tiers.length === 0) return 'the settings file changes no setting';
   if (tiers.some(({ key }) => key === 'seats')) return 'a change to seats, which this repository makes in its seat files';
   const beyond = tiers.find(({ tier }) => tier !== 2);
-  return beyond ? `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save` : savedAloneReason(tiers, companions);
+  if (beyond) return `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`;
+  return changesDefaultJobRuntime(tiers) ? savedAloneReason(before, after, companions) : null;
 }
 
 const REGULAR_MODES = ['100644', '100755'];
@@ -272,8 +281,10 @@ function settingsSaveRefusals(paths, parent, commit, { settingsAt, entryAt, byte
   if (tiers.length === 0) return refused('the settings file changes no setting');
   const beyond = tiers.find(({ tier }) => tier !== 2);
   if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);
-  const alone = savedAloneReason(tiers);
-  if (alone) return refused(alone);
+  if (changesDefaultJobRuntime(tiers)) {
+    const alone = savedAloneReason(texts[0], texts[1], paths.filter((path) => path !== SETTINGS_PATH));
+    return alone ? refused(alone) : [];
+  }
 
   const manifestEntry = entryAt(parent, MANIFEST_PATH);
   if (manifestEntry?.mode !== '100644') return refused('the parent commit has no regular manifest to render the seats by');

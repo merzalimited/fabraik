@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/lane/settings.mjs",
-      "sha256": "8fb1e27aef944bf0ab99e2972db85fabea4d5b66910cff438f14140c34d577f9"
+      "sha256": "f48562c471ab649f1672ff382326d6fd85d5e5d5c79db73e9b6ed758757ff233"
     },
     {
       "path": "scripts/lib/light-shadow.mjs",
@@ -2013,7 +2013,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "3877f6479c7d84327f38c8b12885524e8b335727adecdc9f4fb7999f5cd87ae1"
+      "sha256": "23af8f953568219ade575d466d34f7785556ce9383df37feb848502fd9b66be3"
     },
     {
       "path": "scripts/lib/settings-state.mjs",

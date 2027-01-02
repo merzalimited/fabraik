@@ -220,8 +220,10 @@ settings render, may skip the pull request through the administrator bypass; Fab
 to `main`, each push gate admits the settings file only when the tier rule in `scripts/lib/runtimes.mjs` marks every
 changed key Tier 2, a job never delivers it, and an agent runs the save only after the owner's yes to that exact batch.
 The Antigravity guard answers such a save with `force_ask`, which asks and never approves.
-`defaultJobRuntime`, set, changed or cleared, is a Tier 2 key (card #776) that takes this route only as the sole change of
-its commit, and it is refused beside any other.
+`defaultJobRuntime`, set, changed or cleared, is a Tier 2 key (card #776) that takes this route only as the sole change
+of its commit and of its push: the settings file is the only changed path, and every other stored key and value is its
+parent's, an absent parent file read as the settings reader reads it. In an adopter that commit carries no rendered seat
+or manifest, whatever the render of its parent would change.
 
 Guard test:
 
