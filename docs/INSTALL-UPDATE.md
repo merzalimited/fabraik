@@ -250,6 +250,20 @@ release. Then add the new answers uncommitted and retry. For conflicting staged 
 settings or stage the exact requested working contents. Rendering seat overrides is the remedy for seat drift; it
 cannot create or remove runtime or add-on files.
 
+## Add or remove `securityProfiles` in a Home
+
+`securityProfiles` is an optional key of a Home's settings file, and no update requires it.
+[Set it from a Home](INSTALL-SETTINGS-REFERENCE.md#set-it-from-a-home) says what it does. A release that does not know
+the key refuses a settings file that holds it, which stops that copy's coordinator, hooks and reviews. So keep this
+order:
+
+1. Update the Home and every worker machine to a release that knows the key.
+2. Finish or park every job pinned to an older workflow.
+3. Only then add the key.
+
+Before any rollback to an older release, remove the key first, with `securityProfiles=default` through
+[`pull`](INSTALL-SETTINGS-REFERENCE.md#propose-a-change-with-pull), and deliver that change.
+
 ## Results and recovery
 
 | Update exit | Meaning and next action |
