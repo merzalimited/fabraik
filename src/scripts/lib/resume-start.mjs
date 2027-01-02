@@ -221,7 +221,7 @@ function prepareRegistrationWitness({ root, launchRoot, worktree, runtime, card,
     const expected = cleanup.registrationIdentities({ root, worktree });
     if (marks !== undefined) {
       if (!marks || runtime !== 'claude' || root === launchRoot) throw new Error('invalid worker marks');
-      return { notice, witnessCause, record: () => cleanup.recordWorkerCheckout({ root, home: launchRoot, worktree, expected, env, marks }) };
+      return { notice, witnessCause, record: () => cleanup.recordWorkerCheckout({ root, home: launchRoot, worktree, expected, env }) };
     }
     return { notice, witnessCause, record: () => cleanup.recordRegistrationCheckoutWitness({ root, launchRoot, worktree, runtime, expected }) };
   } catch (error) {

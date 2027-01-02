@@ -18,7 +18,7 @@ import { moveCards } from './board-move.mjs';
 import { assertFieldSchema, assertProject, boardFieldsQuery, CONFIGURED_BOARD, CONFIGURED_KINDS, fetchBoard, fetchCardDetails, isClaim, isContentUnresolved, newestClaim, normalizeItem, sortForDisplay } from './board.mjs';
 import { jobSeams, sweepJobs, validMergeTimestamp, workerMayRetire } from './closeout-cleanup.mjs';
 import { classifyLsofStderr, nativeCodexLaunch, parseLsof, parsePs, pathRelation } from './process-inspection.mjs';
-import { gitEnvironment, longRealpath } from './factory-sync.mjs';
+import { gitEnvironment, githubRepositoryOf, longRealpath } from './factory-sync.mjs';
 import { recordJobEvent } from './job-history.mjs';
 import { checkableProjectName, deliveryOriginSlug, homeJobOf, homeProjectUses, launchableEntryAt, listedProjects, portableProjectName, projectsFromListBytes, readJobPolicy } from './home-project.mjs';
 import { ghExec, readGitHubLogin } from './gh-exec.mjs';
@@ -597,15 +597,66 @@ function checkWorkerTool(read, tool, floor) {
   }
 }
 
-// Proves `folder` is the top of a clone with its own .git folder, and returns the lines Git printed for the further `names`.
-/** @param {(folder: string, args: string[]) => { stdout: string }} gitIn @param {string} folder @param {string[]} [names] */
-function checkWorkerClone(gitIn, folder, names = []) {
-  const [top, gitDir, common, ...rest] = gitIn(folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir', ...names])
+// Proves `folder` is the top of a clone with its own .git folder.
+/** @param {(folder: string, args: string[]) => { stdout: string }} gitIn @param {string} folder */
+function checkWorkerClone(gitIn, folder) {
+  const [top, gitDir, common] = gitIn(folder, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--git-dir', '--git-common-dir'])
     .stdout.split('\n');
   if (top !== folder) throw new Error(`${folder} on the worker is not the real top folder of a clone.`);
   if (gitDir !== `${folder}/.git`) throw new Error(`${folder} on the worker does not use its own .git folder.`);
   if (common !== `${folder}/.git`) throw new Error(`${folder} on the worker shares another repository's Git folder.`);
-  return rest;
+}
+
+// The check and cause that each code of reportHome in worker-home.mjs stands for.
+/** @type {Map<unknown, { check: string, cause: string }>} */
+const HOME_REFUSALS = new Map([
+  ['platform', { check: 'git', cause: 'The worker is neither Linux nor macOS, or has no Git 2.45 or later in /usr/bin, /bin, /usr/local/bin or /opt/homebrew/bin.' }],
+  ['home-commit', { check: 'checkout', cause: "The worker's Home is not its own checkout on main, or its fetched origin/main does not hold both its commit and the reviewed one." }],
+  ['home-differs', { check: 'checkout', cause: "The worker's Home differs from the reviewed commit in a script, hook, permission, seat, setting, project list, or ignore or attribute file, or one of those files could not be verified." }],
+  ['home-changed', { check: 'clean', cause: "The worker's Home has changes or a submodule, or could not be read completely." }],
+  ['internal', { check: 'checkout', cause: "The check of the worker's Home met an unexpected error." }],
+]);
+
+// The check and cause of each refusal this machine itself gives a Home check. A worker that answers one of these codes gave no usable reply.
+/** @type {Map<unknown, { check: string, cause: string }>} */
+const HOME_ANSWER_REFUSALS = new Map([
+  ['home-program', { check: 'checkout', cause: "The reviewed commit's scripts/lib/worker-home.mjs could not be read on this machine." }],
+  ['home-reply', { check: 'checkout', cause: "The check of the worker's Home gave no usable reply." }],
+  ['home-head', { check: 'checkout', cause: "The check of the worker's Home gave no usable commit." }],
+  ['home-unheld', { check: 'checkout', cause: "The worker's Home is at a commit that the fetched origin/main of this machine's Home does not hold. Fetch origin here, then run the check again." }],
+]);
+
+// Judges the worker's Home against `judged` with the worker-home.mjs of the reviewed `commit`, run there. It returns the `head` the Home is
+// at where it is sound and this machine's Home holds that commit on its reviewed main, else the refusal's `code`, a key of one of the two maps
+// above and never other text of the worker. prepareWorker sends its own call, because there a failure before the worker is asked has another code.
+/** @param {{ git: (args: string[]) => string, home: string, hc: FinishedHerdrCommand, machine: string, workerHome: string, commit: string, judged: string }} options
+ * @returns {{ code: string, head?: undefined } | { code?: undefined, head: string }} */
+function confirmWorkerHome({ git, home, hc, machine, workerHome, commit, judged }) {
+  let text;
+  try {
+    text = git(['cat-file', 'blob', `${commit}:scripts/lib/worker-home.mjs`]);
+  } catch {
+    return { code: 'home-program' };
+  }
+  const request = randomUUID();
+  // The timeout stays below the 120 seconds runCommand allows the whole call.
+  const { stdout, stderr } = workerReader(hc, machine, { timeout: 90, env: PREPARATION_ENV })(['node', '--input-type=module', '--eval',
+    `${text}\nreportHome(...process.argv.slice(1));\n`, request, workerHome, judged]);
+  let reply;
+  try {
+    reply = JSON.parse(stdout);
+  } catch {
+    // Refused below, as any reply that answers no request.
+  }
+  if (stderr !== '' || reply?.request !== request || (reply.code !== null && !HOME_REFUSALS.has(reply.code))) return { code: 'home-reply' };
+  if (reply.code !== null) return { code: reply.code };
+  if (typeof reply.head !== 'string' || !FULL_COMMIT.test(reply.head)) return { code: 'home-head' };
+  try {
+    if (onReviewedMain({ cwd: home, commit: reply.head })) return { head: reply.head };
+  } catch {
+    // Git cannot compare a commit this machine does not hold.
+  }
+  return { code: 'home-unheld' };
 }
 
 const sameGitHubName = (name, other) => name.toLowerCase() === other.toLowerCase();
@@ -633,10 +684,11 @@ export function parseWorkerPreparation(words) {
 
 // Whether `machine`, whose Home is at `workerHome`, can take a Claude Code job of `project`. It prints one JSON line and returns 0
 // when ready, else 1 with the first `check` that failed and its `cause`, which never holds the worker's text. `readHome` gives
-// readReviewedHome's result, and `gh` reads GitHub on this machine. Everything it runs on the worker is a read.
-/** @param {{ readHome: () => ReturnType<typeof readReviewedHome>, project: string, machine: string, workerHome: string, hc: FinishedHerdrCommand,
- *   gh: (args: string[]) => string, print: (line: string) => void, platform: NodeJS.Platform }} options */
-export function checkWorker({ readHome, project, machine, workerHome, hc, gh, print, platform }) {
+// readReviewedHome's result, `home` is this machine's Home, which `git` reads, and `gh` reads GitHub on this machine. Everything it runs
+// on the worker is a read.
+/** @param {{ readHome: () => ReturnType<typeof readReviewedHome>, git: (args: string[]) => string, home: string, project: string, machine: string,
+ *   workerHome: string, hc: FinishedHerdrCommand, gh: (args: string[]) => string, print: (line: string) => void, platform: NodeJS.Platform }} options */
+export function checkWorker({ readHome, git: homeGit, home, project, machine, workerHome, hc, gh, print, platform }) {
   const subject = { machine, project, runtime: 'claude' };
   const read = workerReader(hc, machine);
   const gitIn = (folder, args) => read(['git', '-C', folder, '--no-lazy-fetch', '--no-optional-locks', ...args]);
@@ -669,14 +721,12 @@ export function checkWorker({ readHome, project, machine, workerHome, hc, gh, pr
     }
 
     check = 'checkout';
-    const [head, branch] = checkWorkerClone(gitIn, workerHome, ['HEAD^{commit}', '--symbolic-full-name', 'HEAD']);
-    if (head !== commit) throw new Error(`The worker's Home is not at the reviewed commit ${commit}.`);
-    if (branch !== 'refs/heads/main') throw new Error("The worker's Home is not on its main branch.");
-
-    check = 'clean';
-    const status = gitIn(workerHome, ['status', '--porcelain', '-z', '--untracked-files=normal']);
-    if (status.stdout !== '') throw new Error("The worker's Home has changes.");
-    if (status.stderr !== '') throw new Error("The worker's Home could not be read completely.");
+    const { code } = confirmWorkerHome({ git: homeGit, home, hc, machine, workerHome, commit, judged: commit });
+    const refusal = HOME_REFUSALS.get(code) ?? HOME_ANSWER_REFUSALS.get(code);
+    if (refusal) {
+      check = refusal.check;
+      throw new Error(refusal.cause);
+    }
 
     check = 'clone';
     checkWorkerClone(gitIn, clone);
@@ -710,13 +760,14 @@ export function checkWorker({ readHome, project, machine, workerHome, hc, gh, pr
 // copy list that holds this one.
 const PREPARATION_ENV = ['NODE_NO_WARNINGS=1', 'NODE_OPTIONS=', 'NODE_PATH=', 'NODE_COMPILE_CACHE=', 'NODE_V8_COVERAGE=', 'NODE_REDIRECT_WARNINGS='];
 // The refusal codes a worker may send; the others are this machine's own.
-const PREPARATION_REFUSALS = ['platform', 'github-cli', 'home-commit', 'home-changed', 'pin-damaged', 'pin-failed', 'internal', 'clone', 'destination',
-  'branch', 'npm-scripts', 'home-update', 'clone-update'];
+const PREPARATION_REFUSALS = ['platform', 'github-cli', 'home-fetch', 'home-commit', 'home-differs', 'home-changed', 'pin-damaged', 'pin-failed', 'internal', 'clone', 'destination',
+  'branch', 'npm-scripts', 'clone-fetch'];
 
 // Whether the worker the lead file places `project` on is ready for the job of `card`, which a verified copy of the Home's reviewed
-// commit on that worker decides. It prints one JSON line and returns 0 when ready, else 1 with a refusal `code` alone, since a cause or
-// the worker's text may hold a credential. `home` is this machine's Home, `git` reads it, and `readHome` gives readReviewedHome's
-// result for the worker's Home path.
+// commit on that worker decides, once the worker has fetched from this Home's own address; this Home must also hold the commit the worker's
+// Home is at on its fetched main. It prints one JSON line and returns 0 when ready, else 1 with a refusal `code` alone, since a cause or the
+// worker's text may hold a credential. `home` is this machine's Home, `git` reads it, and `readHome` gives readReviewedHome's result for the
+// worker's Home path.
 /** @param {{ readFleet: () => import('./settings-state.mjs').Fleet, readHome: (workerHome: string) => ReturnType<typeof readReviewedHome>,
  *   git: (args: string[]) => string, home: string, project: string, card: number, hc: FinishedHerdrCommand, print: (line: string) => void,
  *   platform: NodeJS.Platform }} options */
@@ -747,13 +798,15 @@ export function prepareWorker({ readFleet, readHome, git, home, project, card, h
     if (!pinCapabilities({ cwd: home, commit }).has('worker-job')) throw new Error('The reviewed commit declares no worker jobs.');
 
     code = 'reviewed-home';
+    const address = readOrigin({ git });
+    if (!githubRepositoryOf(address)) throw new Error("The Home's origin is no GitHub address over HTTPS or SSH.");
     const text = git(['cat-file', 'blob', `${commit}:scripts/lib/worker-home.mjs`]);
 
     code = 'worker';
     const request = randomUUID();
     // The timeout stays below the 120 seconds runCommand allows the whole call.
     const { stdout, stderr } = workerReader(hc, machine, { timeout: 90, env: PREPARATION_ENV })(['node', '--input-type=module', '--eval',
-      `${text}\nawait reportPreparation(...process.argv.slice(1));\n`, request, workerHome, project, String(card), commit]);
+      `${text}\nawait reportPreparation(...process.argv.slice(1));\n`, request, address, workerHome, project, String(card), commit]);
     if (stderr !== '') throw new Error('The worker printed an error.');
     const reply = JSON.parse(stdout);
     if (reply.request !== request) throw new Error('The worker answered another request.');
@@ -761,11 +814,15 @@ export function prepareWorker({ readFleet, readHome, git, home, project, card, h
       code = reply.code;
       throw new Error('The worker is not ready.');
     }
-    const { cloneMain } = reply;
-    if (reply.ready !== true || reply.commit !== commit || reply.homeMain !== commit || typeof cloneMain !== 'string' || !FULL_COMMIT.test(cloneMain)) {
+    const { homeMain, cloneMain } = reply;
+    if (reply.ready !== true || reply.commit !== commit || ![homeMain, cloneMain].every((id) => typeof id === 'string' && FULL_COMMIT.test(id))) {
       throw new Error('The worker gave no valid verdict.');
     }
-    report({ ready: true, commit, homeMain: commit, cloneMain });
+
+    // The worker's own fetched main could be made to hold any commit. A commit this Home does not have throws here.
+    code = 'home-commit';
+    if (!onReviewedMain({ cwd: home, commit: homeMain })) throw new Error("The worker's Home is at a commit this Home's fetched main does not hold.");
+    report({ ready: true, commit, homeMain, cloneMain });
     return 0;
   } catch {
     report({ ready: false, code });
@@ -836,7 +893,9 @@ export function sweepStopAllowed(raw, witness, selector, proveCodexProcess) {
 // A worker never supplies diagnostic text. A timed-out or malformed answer may follow a partial removal.
 const WORKER_HOLDS = new Map([
   ['platform', 'the worker platform or Git is unsupported'], ['clone', 'the project clone failed preflight'],
-  ['home-commit', 'the worker Home is not at the reviewed commit'], ['home-changed', 'the worker Home changed'],
+  ['home-commit', 'the worker Home or the launch commit is not on reviewed main'],
+  ['home-unheld', 'the worker Home or the launch commit is not on reviewed main'],
+  ['home-differs', 'a guard file of the worker Home could not be verified'], ['home-changed', 'the worker Home changed'],
   ['pin-damaged', 'the launch pin is missing or damaged'], ['pin-failed', 'the launch pin could not be verified'],
   ['lock', 'cleanup is already running'], ['witness', 'the original worker startup witness is missing or conflicts'],
   ['delivery', 'the GitHub account, claim, closed card or merged pull request could not be verified'],
@@ -890,12 +949,22 @@ async function sweepWorker({ root, project, git, fleet, workerReads, workerExec,
           continue;
         }
         const address = job.address.slice(machine.length + 1);
-        const expected = checkedWorkerLaunch({ ...record, address }, { address, home, project, repositoryId, card, commit });
+        // The worker supplies this label, so nothing uses it before all three checks pass.
+        const launch = record.labels['fabraik.workflow'];
+        if (!FULL_COMMIT.test(launch) || !onReviewedMain({ cwd: root, commit: launch })
+            || !pinCapabilities({ cwd: root, commit: launch }).has('worker-job')) throw new Error();
+        const expected = checkedWorkerLaunch({ ...record, address }, { address, home, project, repositoryId, card, commit: launch });
         const { records } = await cardRecords(hc, { repositoryId, card, worker: machine });
         const { records: own } = await cardRecords(workerOwnList(hc, machine), { repositoryId, card });
         if (records?.length !== 1 || own?.length !== 1 || records[0].address !== job.address || own[0].address !== address
             || ![records[0], own[0]].every((row) => row.live === job.live && row.live === (record.state === 'live')
               && row.name === record.name && row.cwd === home)) throw new Error();
+        cause = 'the reviewed Home and current project placement could not be confirmed';
+        const { code, head } = confirmWorkerHome({ git, home: root, hc: workerExec, machine, workerHome: home, commit, judged: launch });
+        if (code !== undefined) {
+          hold(WORKER_HOLDS.get(code) ?? cause, label);
+          continue;
+        }
         cause = 'the Coordinator or placement changed before retirement';
         const text = git(['cat-file', 'blob', `${commit}:scripts/lib/worker-home.mjs`]);
         await authorize();
@@ -904,7 +973,7 @@ async function sweepWorker({ root, project, git, fleet, workerReads, workerExec,
         cause = 'retirement could not be confirmed, check the worker before retrying';
         const request = randomUUID();
         const { stdout, stderr } = read(['node', '--input-type=module', '--eval', `${text}\nawait reportRetirement(...process.argv.slice(1));\n`,
-          request, home, project, String(card), commit, JSON.stringify(expected)]);
+          request, home, project, String(card), launch, head, JSON.stringify(expected)]);
         const reply = JSON.parse(stdout);
         if (stderr !== '' || reply.request !== request) throw new Error();
         if (reply.retired === true) print(`cleanup sweep: worker ${machine}${label}: retired.`);
@@ -4470,7 +4539,9 @@ export function deliveryLaneHold(lane, laneChanged) {
 // `ownerGit`, bound to the repository that owns the root's workflow versions, `git` unless a home owns them, reads each
 // pinned version's comparison, from the pin to that repository's fetched main; `ownerGitDir` exposes its git directory.
 // `dependentProjects` gives the projects whose jobs on another machine depend on the root: `project`, where the root is a
-// project's own, and each one either list coordinates. `workerRecord`, given by a start, finds the first such job of the
+// project's own, and each one either list coordinates. `drainedProjects` gives those whose jobs there the change itself
+// drains: all of them, even none, where a shared or home coordinator contract changes, else the changed entries of the
+// project list, and undefined where nothing drains. `workerRecord`, given by a start, finds the first such job of the
 // projects it is passed, and is called only where a contract or list change is found and no local record holds it.
 /** @param {{ root: string, git: (args: string[]) => string, ownerGit?: (args: string[]) => string, gh: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, verified?: VerifiedDeliveryRepository, hc: HerdrCommand, herdrApp: HerdrCommand, platform: NodeJS.Platform, localOid: string, fetchedOid: string, project?: DependentProject, workerRecord?: WorkerRecord }} options */
 function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc, herdrApp, platform, localOid, fetchedOid, project, workerRecord }) {
@@ -4514,10 +4585,20 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     lane ??= deliveryLaneRecords({ git, gh, state: { ...deliveryState, platform }, verified });
     return laneHold();
   };
-  const homeDrain = async () => {
+  const homeChanges = () => {
     const changes = (path) => !isDeepStrictEqual(treeEntry(git, localOid, path), treeEntry(git, fetchedOid, path));
-    const contractChanges = changes(HOME_COORDINATOR_CONTRACT);
-    const changed = changes(HOME_PROJECT_LIST) ? changedCoordinatedProjects(listAt(localOid), listAt(fetchedOid)) : [];
+    return { contractChanges: changes(HOME_COORDINATOR_CONTRACT),
+      changed: changes(HOME_PROJECT_LIST) ? changedCoordinatedProjects(listAt(localOid), listAt(fetchedOid)) : [] };
+  };
+  const drainedProjects = () => {
+    // The drain check has read this comparison by now; were it not read, this throws and the update stops.
+    if (localChanges.length) return dependentProjects();
+    const { contractChanges, changed } = homeChanges();
+    if (contractChanges) return dependentProjects();
+    return changed.length ? changed : undefined;
+  };
+  const homeDrain = async () => {
+    const { contractChanges, changed } = homeChanges();
     if (!contractChanges && !changed.length) return undefined;
     const compared = contractChanges ? [...listAt(localOid), ...listAt(fetchedOid)] : changed;
     const projects = [];
@@ -4535,6 +4616,7 @@ function rootDrain({ root, git, ownerGit = git, gh, deliveryState, verified, hc,
     lane: () => lane,
     laneHold,
     dependentProjects,
+    drainedProjects,
     /** @param {{ pins: JobPins, unpinned?: string, invalid?: string }} records */
     pendingDrain: async (records) => {
       try {
@@ -4607,10 +4689,11 @@ async function freshStartPause({ card, root, coordinatorRoot, git, homeGit, entr
 // `enrolledProjects`, each with a `git` runner bound to its clone, whose jobs hold this root until settled in that clone.
 // The home owns its projects' workflow versions, so their stores and capabilities, and a project-scoped update's own
 // retained pins, are read in the home.
-// `fleet` reads the machine's lead file and `workerReads` its workers, once, last before the native recheck and the write.
-// Without `project`, an unknown worker, or any record there of a project this root coordinates, holds the root. With it, the
-// name and repository ID of the project at `root`, an unknown worker holds only where that project is placed on it, and
-// `onWorkerUnknown` is told that cause.
+// `fleet` reads the machine's lead file and `workerReads` its workers, at most once, last before the native recheck and the
+// write. Without `project`, both are read only where the change drains jobs, as rootDrain's `drainedProjects` says,
+// and then an unknown worker, or any record there of a drained project, holds the root. With it, the name and repository ID
+// of the project at `root`, any record of that project holds, an unknown worker holds only where that project is placed on
+// it, and `onWorkerUnknown` is told that cause.
 /** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, parent?: string, capLock: <T>(work: () => Promise<T>) => Promise<T>, git: (args: string[]) => string, gh?: (args: string[]) => string, deliveryState?: Omit<DeliveryState, 'platform'>, print: (line: string) => void, platform?: NodeJS.Platform, localOid: string, fetchedOid: string, recheckMain?: () => void, recheckAuthority?: () => Promise<void>, manualProcessOps?: ManualProcessOps, enrolledProjects?: () => { name: string, root: string, git: (args: string[]) => string }[], fleet?: () => import('./settings-state.mjs').Fleet, workerReads?: WorkerReads, project?: DependentProject, onWorkerUnknown?: (cause: string) => void, node?: string, proveCodexProcess?: (proof: { native: Record<string, unknown>, codexHome: string, thread: string }) => unknown }} options */
 export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, parent, capLock, git, gh = () => { throw new Error('no GitHub command can read the repository identity'); }, deliveryState, print, platform = process.platform, localOid, fetchedOid, recheckMain, recheckAuthority, manualProcessOps = nativeManualProcessOps, enrolledProjects = () => [], fleet, workerReads = { hc: () => hc, clock: () => performance.now() }, project, onWorkerUnknown, node = process.execPath, proveCodexProcess }) {
   const REPORT_LIMIT = 300;
@@ -4629,10 +4712,15 @@ export async function followMain({ root, coordinatorRoot = root, herdrApp, hc, p
   const ownerGit = coordinatorRoot === root ? git
     : (args) => execFileSync('git', args, { cwd: coordinatorRoot, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
   const drain = rootDrain({ root, git, ownerGit, gh, deliveryState, hc, herdrApp, platform, localOid, fetchedOid, project });
-  // The one read of the workers: `read` is false where none is configured, and `code` is that of the hold it reported.
-  const workerHold = async (lead = fleet?.()) => {
+  // The one read of the workers: `read` is false where none is configured or, without `project`, nothing drains, and `code`
+  // is that of the hold it reported.
+  const workerHold = async (knownLead) => {
+    // Neither a lead file no drain needs nor a project list no worker needs is read, so a broken one stops no such update.
+    const drained = project ? undefined : drain.drainedProjects();
+    if (!project && !drained) return { read: false };
+    const lead = knownLead ?? fleet?.();
     if (!lead?.workers.size) return { read: false };
-    const projects = drain.dependentProjects();
+    const projects = drained ?? drain.dependentProjects();
     const workers = await workerJobs([...lead.workers.keys()], workerReads);
     for (const [worker, { unknown }] of workers) {
       if (unknown !== undefined && (!project || lead.placement.get(project.name) === worker)) {
@@ -5289,14 +5377,15 @@ const quietHerdr = (tool, run, ms) => async (args) => {
 // `prepare` for prepareWorker's one line and exit code for a card, `pause`, and `gh`, the runner of every tracker read, bound to github.com.
 /** @typedef {{ herdrApp: (ms: number) => HerdrCommand, exec: FinishedHerdrCommand, prepare: (print: (line: string) => void, card: number) => number, pause: (ms: number) => Promise<unknown>, gh: (args: string[]) => string }} WorkerAdapter */
 
-// Prepares the worker once for `subject`: undefined where it is ready at `commit`, else the code it refuses with, which is
-// `unreadable-reply` for any reply but the one expected line.
-/** @param {WorkerAdapter['prepare']} prepare @param {{ machine: string, project: string, card: number }} subject @param {string} commit */
+// Prepares the worker once for `subject`: `homeMain`, the commit its Home is at, where it is ready for `commit`, else `refusal`, the code it
+// refuses with, which is `unreadable-reply` for any reply but the one expected line.
+/** @param {WorkerAdapter['prepare']} prepare @param {{ machine: string, project: string, card: number }} subject @param {string} commit
+ *  @returns {{ refusal: string, homeMain?: undefined } | { refusal?: undefined, homeMain: string }} */
 function preparationRefusal(prepare, subject, commit) {
   /** @type {string[]} */
   const lines = [];
   prepare((line) => lines.push(line), subject.card);
-  const unreadable = 'unreadable-reply';
+  const unreadable = { refusal: 'unreadable-reply' };
   if (lines.length !== 1) return unreadable;
   let reply;
   try {
@@ -5307,8 +5396,10 @@ function preparationRefusal(prepare, subject, commit) {
   const { machine, ...job } = { ...subject, runtime: 'claude' };
   if (Object.entries(job).some(([field, value]) => reply?.[field] !== value)) return unreadable;
   // A refusal can come before the worker is known, so it need not name one.
-  if (reply.ready === false && typeof reply.code === 'string') return reply.code;
-  return reply.ready === true && reply.machine === machine && reply.commit === commit ? undefined : unreadable;
+  if (reply.ready === false && typeof reply.code === 'string') return { refusal: reply.code };
+  const { homeMain } = reply;
+  return reply.ready === true && reply.machine === machine && reply.commit === commit && typeof homeMain === 'string' && FULL_COMMIT.test(homeMain)
+    ? { homeMain } : unreadable;
 }
 
 // The bare space and tab ids of tab `tabName` on `machine`: `tab` of `space` where they are given, else opened, with the space
@@ -5439,8 +5530,8 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     return 1;
   }
 
-  const unprepared = preparationRefusal(worker.prepare, { machine, project: entry.name, card }, commit);
-  if (unprepared) return refuse(`worker ${machine} could not prepare the job: ${unprepared}.`);
+  const { refusal: unprepared, homeMain } = preparationRefusal(worker.prepare, { machine, project: entry.name, card }, commit);
+  if (unprepared !== undefined) return refuse(`worker ${machine} could not prepare the job: ${unprepared}.`);
   const read = workerReader(worker.exec, machine);
   try {
     checkWorkerTool(read, 'claude');
@@ -5534,7 +5625,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     const { model, effort } = jobChoice ?? claudeSessionOf(settings);
     const labels = { 'herdr.space': place.space, 'herdr.tab': place.tab, 'fabraik.role': 'job', 'fabraik.space': space.id, 'fabraik.card': String(card), 'fabraik.session': session,
       'fabraik.workflow': commit, 'fabraik.model': model, 'fabraik.effort': effort, 'fabraik.repository': repositoryId, 'fabraik.runstart': runStart };
-    const argv = placedJobArgv(workerHome, entry.name, labels, login);
+    const argv = placedJobArgv(workerHome, entry.name, labels, login, homeMain);
     const journal = { version: 1, project: entry.name, worker: machine, workerHome, name, labels, argv, startedAt: runStart };
     if (automatic) {
       await automatic.recheck({ hc, herdrApp });

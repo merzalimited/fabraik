@@ -10,12 +10,12 @@ import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import { lockLeadFile } from './cap-lock.mjs';
-import { changedCoordinatedProjects, followMain } from './coordinator.mjs';
+import { changedCoordinatedProjects, followMain, HOME_COORDINATOR_CONTRACT } from './coordinator.mjs';
 import { gitEnvironment } from './factory-sync.mjs';
 import { repairWorkflowSnapshot } from './workflow-pin.mjs';
 import { OFF_LINUX, settingsText, gitFor, space, withCoordinator, RESET_SECONDS, committedRoot, pinGit, pinMark, WORKFLOW_CAPABILITIES,
-  BOUND_CAPABILITIES, liveRecord, agyRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, homeListing, projectFolder, writeHomeList,
-  writeCoordinatedList, NO_TERMINALS, launchesReplacement, resumeOptions, workflowRepository, retainedArgv, workflowLabels, addRetained,
+  BOUND_CAPABILITIES, liveRecord, agyRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
+  writeCoordinatedList, NO_TERMINALS, launchesReplacement, resumeOptions, commitWorkflow, workflowRepository, retainedArgv, workflowLabels, addRetained,
   pinnedFixture, ROOT_ADVANCED, settledJobFollow, nativeArgv, codex, forwardWatcherRecord, enrolledRepository, homeJobFixture, runLabels,
   changingCalls, repoLookups, NODE_REPL_PID, oweContractDrain, enrolledIssue, enrolledBoardPage, homeRootBehind, FRESH_STARTS_PAUSE, deliveryWorld, DELIVERY_ORIGIN, DELIVERY_ID, DELIVERY_REPO, DELIVERY_LOCK_LEAF,
   addWorkerJob, jobFixture } from './coordinator-fixtures.mjs';
@@ -1128,15 +1128,29 @@ const putOtherLock = (path) => {
   return () => renameSync(`${path}.aside`, path);
 };
 
-// new behaviour: card #609, criterion 3. Oracle: the plan's rules for a Home's own update, an exit 7 where any configured worker
-// is unknown or holds a record of a project either committed list coordinates, read once after every local inventory and under
-// the delivery locks where there are any, and its two hold lines; and the delivery lane's contract that its locks hold a root
-// update, so a lock file replaced during the worker read refuses it. Recurring cost: two repositories and thirteen follow-main
-// runs in process over real Git, no network.
-test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job record and on an unknown worker', async (t) => {
-  if (OFF_LINUX) return t.skip(OFF_LINUX);
+// The start of a refusal whose other words are free.
+const ROOT_REFUSED = 'Root update unavailable: ';
+const UNKNOWN_WORKER_HOLD = 'Root update held: worker worker is unknown: <cause>.';
+const workerJobHold = (name) => `Root update held: a job of project ${name} is live or retained in terminal worker/t21 on worker worker.`;
+const disconnectWorker = (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; };
+
+/** @typedef {ReturnType<typeof jobFixture>} Job */
+/** @typedef {{ change: { from: string, to: string }, held?: string, exit?: number, arrange?: (job: Job) => void, afterInventory?: (job: Job) => void, whileListing?: (job: Job) => Promise<void>, platform?: NodeJS.Platform, workers?: string[], fleet?: () => import('./settings-state.mjs').Fleet }} FollowRow */
+
+// A Home and a clone and space of each project in `names`, whose `follow` runs one row's follow-main in process over real Git.
+// `entries` are the projects' coordinated list entries, and `lane` is the Home's delivery lane folder.
+/** @param {import('node:test').TestContext} t @param {string[]} names */
+function homeWithWorker(t, names) {
   const home = workflowRepository(t);
-  const enrolled = workflowRepository(t);
+  const world = deliveryWorld(t);
+  const entries = names.map((name, index) => {
+    // A list refuses two clones whose folder names give one project key, as two workflowRepository folders do.
+    const path = join(world.scratch, name);
+    mkdirSync(path);
+    commitWorkflow(path);
+    return { name, path, repository: `${ENROLLED_OWNER}/${name}`, repositoryId: `R_${name}`,
+      board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 + index }, coordinated: true };
+  });
   pinGit(home, 'remote', 'add', 'origin', DELIVERY_ORIGIN);
   const gitAt = (cwd) => (args) => execFileSync('git', args, { cwd, env: gitEnvironment(), encoding: 'utf8', stdio: 'pipe' });
   // The Home's main after `path` is committed as `text` on the commit `from`.
@@ -1148,73 +1162,25 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
     pinGit(home, 'commit', '-m', `Change ${path}`);
     return pinGit(home, 'rev-parse', 'refs/heads/main');
   };
-  const LIST = '.agents/home-projects.json';
-  const unlisted = pinGit(home, 'rev-parse', 'refs/heads/main');
-  const empty = commitOn(unlisted, LIST, JSON.stringify({ projects: [] }));
-  const listed = commitOn(unlisted, LIST, JSON.stringify({ projects: [{ name: 'enrolled', path: enrolled, repository: `${ENROLLED_OWNER}/enrolled`,
-    repositoryId: 'R_enrolled', board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }));
-  const ordinary = { from: listed, to: commitOn(listed, 'notes.txt', 'M2\n') };
-  const sharedContract = { from: listed, to: commitOn(listed, 'scripts/lib/workflow-pin.mjs', '// pin v2\n') };
-  const emptyLists = { from: empty, to: commitOn(empty, 'notes.txt', 'M2\n') };
-
-  const world = deliveryWorld(t);
   const lane = join(world.lockRoot, DELIVERY_LOCK_LEAF);
   mkdirSync(lane, { mode: 0o700 });
-  const RECORD = 'Root update held: a job of project enrolled is live or retained in terminal worker/t21 on worker worker.';
-  const UNKNOWN = 'Root update held: worker worker is unknown: <cause>.';
-  // The start of a refusal whose other words are free.
-  const REFUSED = 'Root update unavailable: ';
-  const PROJECT_INVENTORY = 'ls --label fabraik.role=job --label fabraik.space=spenrolled --all --json';
-  const disconnected = (job) => { job.machines = [{ name: 'worker', state: 'needs_login' }]; };
-  const restores = [];
-  const replaceLock = (name) => async () => {
-    restores.push(putOtherLock(join(lane, name)));
-  };
-  /** @typedef {ReturnType<typeof jobFixture>} Job */
-  /** @typedef {{ change: { from: string, to: string }, held?: string, exit?: number, arrange?: (job: Job) => void, afterInventory?: (job: Job) => void, whileListing?: (job: Job) => Promise<void>, platform?: NodeJS.Platform, workers?: string[] }} FollowRow */
-  /** @type {Record<string, FollowRow>} */
-  const rows = {
-    'a live record': { change: ordinary, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled', 'live') },
-    'a retained record': { change: ordinary, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
-    'a record that appears after the second local inventory': { change: ordinary, held: RECORD, afterInventory: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
-    'a record only the fetched list names': { change: { from: unlisted, to: listed }, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
-    'an unknown worker with both lists empty': { change: emptyLists, held: UNKNOWN, arrange: disconnected },
-    // Taking the lane's delivery lock tells whether the update holds it.
-    'a contract change whose worker disconnects once the delivery lock is held': { change: sharedContract, held: UNKNOWN, whileListing: async (job) => {
-      const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
-      lock?.release();
-      if (!lock) disconnected(job);
-    } },
-    'a contract change whose delivery lock file is replaced during the worker read': { change: sharedContract, held: REFUSED, exit: 1,
-      whileListing: replaceLock('delivery.lock') },
-    'a contract change whose receipt lock file is replaced during the worker read': { change: sharedContract, held: REFUSED, exit: 1,
-      whileListing: replaceLock('receipt-write.lock') },
-    'a contract change with both lock files in place': { change: sharedContract },
-    'a contract change on a platform with no locked lane': { change: sharedContract, held: UNKNOWN, arrange: disconnected, platform: 'freebsd' },
-    'records of no listed repository': { change: ordinary, arrange: (job) => {
-      addWorkerJob(job, 'worker/t21', 'R_unlisted');
-      addWorkerJob(job, 'worker/t22');
-    } },
-    'an unlisted disconnected machine whose row has no folder': { change: ordinary, arrange: (job) => {
-      job.machines = [...job.machines, { name: 'other', state: 'needs_login' }];
-      addWorkerJob(job, 'other/t31', 'R_enrolled', 'live');
-      delete job.terminals.at(-1)?.cwd;
-    } },
-    'no workers configured': { change: ordinary, workers: [], arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
-  };
-  const outcomes = {};
-  const expected = {};
-  const reports = [];
-  for (const [row, { change: { from, to }, held, exit = held ? 7 : 0, arrange, afterInventory, whileListing, platform = 'linux', workers = ['worker'] }] of Object.entries(rows)) {
+  const PROJECT_INVENTORY = `ls --label fabraik.role=job --label fabraik.space=sp${names[0]} --all --json`;
+  // `listed` says whether the Home's own list at `from` names the projects.
+  /** @param {FollowRow} row @param {boolean} listed */
+  const follow = async ({ change: { from, to }, arrange, afterInventory, whileListing, platform = 'linux', workers = ['worker'],
+    fleet = () => ({ workers: new Map(workers.map((name) => [name, 5])), homes: new Map(), placement: new Map() }) }, listed) => {
     pinGit(home, 'reset', '--hard', from);
     pinGit(home, 'update-ref', 'refs/remotes/origin/main', to);
-    const job = jobFixture({ root: home, pages: [], spaces: [space('sphome', 'home', [], null, home), space('spenrolled', 'enrolled', [], null, enrolled)] });
+    const job = jobFixture({ root: home, pages: [], spaces: [space('sphome', 'home', [], null, home),
+      ...entries.map(({ name, path }) => space(`sp${name}`, name, [], null, path))] });
     job.machines = [{ name: 'worker', state: 'connected' }];
     arrange?.(job);
     let inventories = 0;
     const hc = async (args) => {
       const reply = await job.hc(args);
-      if (args.join(' ') === PROJECT_INVENTORY && (inventories += 1) === 2) afterInventory?.(job);
+      // Under a contract change each of the two root checks lists a project's jobs twice, for its activity and for the drain, so
+      // the fourth listing is the last before the worker read.
+      if (args.join(' ') === PROJECT_INVENTORY && (inventories += 1) === 4) afterInventory?.(job);
       return reply;
     };
     const workerHc = async (args) => {
@@ -1226,19 +1192,115 @@ test('ANTI-REGRESSION: 609 coordinator home: follow-main holds on any worker job
       gh: () => JSON.stringify({ id: DELIVERY_ID, nameWithOwner: DELIVERY_REPO, defaultBranchRef: { name: 'main' } }),
       deliveryState: { accountHome: join(world.scratch, 'account'), lockRoot: world.lockRoot, watchStateDir: world.watchStateDir },
       print: (line) => job.lines.push(line), platform, localOid: from, fetchedOid: to,
-      enrolledProjects: () => (from === listed ? [{ name: 'enrolled', root: enrolled, git: gitAt(enrolled) }] : []),
-      fleet: () => ({ workers: new Map(workers.map((name) => [name, 5])), homes: new Map(), placement: new Map() }),
-      workerReads: { hc: () => workerHc, clock: () => 0 }, project: undefined };
+      enrolledProjects: () => (listed ? entries.map(({ name, path }) => ({ name, root: path, git: gitAt(path) })) : []),
+      fleet, workerReads: { hc: () => workerHc, clock: () => 0 }, project: undefined };
     const code = await followMain(options);
-    for (const restore of restores.splice(0)) restore();
     const said = job.lines.join('\n');
-    reports.push(`${row}: ${said}`);
     const tip = pinGit(home, 'rev-parse', 'refs/heads/main');
-    outcomes[row] = { code, tip: tip === to ? 'fetched' : tip === from ? 'local' : tip, held: code === 7 ? withoutCause(said) : code === 1 && said.startsWith(REFUSED) ? REFUSED : code === 0 ? undefined : said,
-      workerListings: job.calls.filter((args) => args.join(' ') === WORKER_LISTING).length };
-    expected[row] = { code: exit, tip: held ? 'local' : 'fetched', held, workerListings: workers.length };
+    return { said, outcome: { code, tip: tip === to ? 'fetched' : tip === from ? 'local' : tip,
+      held: code === 7 ? withoutCause(said) : code === 1 && said.startsWith(ROOT_REFUSED) ? ROOT_REFUSED : code === 0 ? undefined : said,
+      workerListings: job.calls.filter((args) => args.join(' ') === WORKER_LISTING).length } };
+  };
+  return { entries, commitOn, initial: pinGit(home, 'rev-parse', 'refs/heads/main'), lane, follow };
+}
+
+// new behaviour: card #609, criterion 3. Oracle: the plan's rules for a Home's own update that changes a contract or the
+// project list, an exit 7 where any configured worker is unknown or holds a record of a project either committed list
+// coordinates, read once after every local inventory and under the delivery locks where there are any, and its two hold lines;
+// and the delivery lane's contract that its locks hold a root update, so a lock file replaced during the worker read refuses
+// it. Recurring cost: two repositories and thirteen follow-main runs in process over real Git, no network.
+test('ANTI-REGRESSION: 609 coordinator home: follow-main holds a contract or list change on any worker job record and on an unknown worker', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { entries, commitOn, initial: unlisted, lane, follow } = homeWithWorker(t, ['enrolled']);
+  const LIST = '.agents/home-projects.json';
+  const empty = commitOn(unlisted, LIST, JSON.stringify({ projects: [] }));
+  const listed = commitOn(unlisted, LIST, JSON.stringify({ projects: entries }));
+  const homeContract = { from: listed, to: commitOn(listed, HOME_COORDINATOR_CONTRACT, '// cleanup v2\n') };
+  const sharedContract = { from: listed, to: commitOn(listed, 'scripts/lib/workflow-pin.mjs', '// pin v2\n') };
+  const emptyLists = { from: empty, to: commitOn(empty, HOME_COORDINATOR_CONTRACT, '// cleanup v2\n') };
+
+  const RECORD = workerJobHold('enrolled');
+  const restores = [];
+  const replaceLock = (name) => async () => {
+    restores.push(putOtherLock(join(lane, name)));
+  };
+  /** @type {Record<string, FollowRow>} */
+  const rows = {
+    'a live record': { change: homeContract, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled', 'live') },
+    'a retained record': { change: homeContract, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
+    'a record that appears after the last local inventory': { change: homeContract, held: RECORD, afterInventory: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
+    'a record only the fetched list names': { change: { from: unlisted, to: listed }, held: RECORD, arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
+    'an unknown worker with both lists empty': { change: emptyLists, held: UNKNOWN_WORKER_HOLD, arrange: disconnectWorker },
+    // Taking the lane's delivery lock tells whether the update holds it.
+    'a contract change whose worker disconnects once the delivery lock is held': { change: sharedContract, held: UNKNOWN_WORKER_HOLD, whileListing: async (job) => {
+      const lock = await lockLeadFile(join(lane, 'delivery.lock'), { waitMs: 0 });
+      lock?.release();
+      if (!lock) disconnectWorker(job);
+    } },
+    'a contract change whose delivery lock file is replaced during the worker read': { change: sharedContract, held: ROOT_REFUSED, exit: 1,
+      whileListing: replaceLock('delivery.lock') },
+    'a contract change whose receipt lock file is replaced during the worker read': { change: sharedContract, held: ROOT_REFUSED, exit: 1,
+      whileListing: replaceLock('receipt-write.lock') },
+    'a contract change with both lock files in place': { change: sharedContract },
+    'a contract change on a platform with no locked lane': { change: sharedContract, held: UNKNOWN_WORKER_HOLD, arrange: disconnectWorker, platform: 'freebsd' },
+    'records of no listed repository': { change: homeContract, arrange: (job) => {
+      addWorkerJob(job, 'worker/t21', 'R_unlisted');
+      addWorkerJob(job, 'worker/t22');
+    } },
+    'an unlisted disconnected machine whose row has no folder': { change: homeContract, arrange: (job) => {
+      job.machines = [...job.machines, { name: 'other', state: 'needs_login' }];
+      addWorkerJob(job, 'other/t31', 'R_enrolled', 'live');
+      delete job.terminals.at(-1)?.cwd;
+    } },
+    'no workers configured': { change: homeContract, workers: [], arrange: (job) => addWorkerJob(job, 'worker/t21', 'R_enrolled') },
+  };
+  const outcomes = {};
+  const expected = {};
+  const reports = [];
+  for (const [name, row] of Object.entries(rows)) {
+    const { change, held, exit = held ? 7 : 0, workers = ['worker'] } = row;
+    const { said, outcome } = await follow(row, change.from === listed);
+    for (const restore of restores.splice(0)) restore();
+    reports.push(`${name}: ${said}`);
+    outcomes[name] = outcome;
+    expected[name] = { code: exit, tip: held ? 'local' : 'fetched', held, workerListings: workers.length };
   }
   assert.deepEqual(outcomes, expected, reports.join('\n'));
+});
+
+// new behaviour: card #817. Oracle: the card's criterion that a worker holds the Home's own update only for a real contract or
+// project-list drain, written by hand for each row; an update that owes no drain reads no worker. Recurring cost: three
+// repositories and seven follow-main runs in process over real Git, no network.
+test('ANTI-REGRESSION: 817 coordinator home: follow-main passes a worker job and an unknown worker when no contract or project list changes, and a list change passes a job of an unaffected project', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const { entries, commitOn, initial, follow } = homeWithWorker(t, ['enrolled', 'other']);
+  const [enrolled, other] = entries;
+  const commitList = (from, projects) => commitOn(from, '.agents/home-projects.json', JSON.stringify({ projects }));
+  const listed = commitList(initial, entries);
+  const ordinary = { from: listed, to: commitOn(listed, 'notes.txt', 'M2\n') };
+  const metadata = { from: listed, to: commitList(listed, [{ ...enrolled, cardKinds: { labels: HOME_KIND_LABELS } }, other]) };
+  // The repository ID stays, so a worker's job of the changed project still matches it.
+  const identity = { from: listed, to: commitList(listed, [{ ...enrolled, board: { ...enrolled.board, project: 9 } }, other]) };
+  const jobOf = ({ repositoryId }) => (job) => addWorkerJob(job, 'worker/t21', repositoryId, 'live');
+  const advances = (workerListings) => ({ code: 0, tip: 'fetched', held: undefined, workerListings });
+  const holds = (held) => ({ code: 7, tip: 'local', held, workerListings: 1 });
+  const rows = {
+    'an ordinary change with a job of a listed project': { change: ordinary, arrange: jobOf(enrolled), expected: advances(0) },
+    'an ordinary change with an unknown worker': { change: ordinary, arrange: disconnectWorker, expected: advances(0) },
+    'an ordinary change with a lead file that cannot be read': { change: ordinary, fleet: () => { throw new Error('the lead file cannot be read'); }, expected: advances(0) },
+    'a list change of metadata only with an unknown worker': { change: metadata, arrange: disconnectWorker, expected: advances(0) },
+    "a list change of one project's identity with a job of the other": { change: identity, arrange: jobOf(other), expected: advances(1) },
+    "a list change of one project's identity with a job of that project": { change: identity, arrange: jobOf(enrolled), expected: holds(workerJobHold('enrolled')) },
+    "a list change of one project's identity with an unknown worker": { change: identity, arrange: disconnectWorker, expected: holds(UNKNOWN_WORKER_HOLD) },
+  };
+  const outcomes = {};
+  const reports = [];
+  for (const [name, row] of Object.entries(rows)) {
+    const { said, outcome } = await follow(row, true);
+    reports.push(`${name}: ${said}`);
+    outcomes[name] = outcome;
+  }
+  assert.deepEqual(outcomes, Object.fromEntries(Object.entries(rows).map(([name, { expected }]) => [name, expected])), reports.join('\n'));
 });
 
 // new behaviour: card #609, criterion 3. Oracle: the plan's lead file shape, its exit 7 for a record or an unknown placed worker,
@@ -1259,11 +1321,10 @@ test("609 coordinator home: the follow-main command reads workers from the machi
   const listPath = join(root, '.agents', 'home-projects.json');
   const { projects: [entry] } = JSON.parse(readFileSync(listPath, 'utf8'));
   writeFileSync(listPath, JSON.stringify({ projects: [{ ...entry, repositoryId: 'R_enrolled' }] }));
-  const fetchedMain = (folder) => () => pinGit(folder, 'commit', '--allow-empty', '-m', 'Fetched main');
-  const homeRefs = homeRootBehind(root, fetchedMain(root));
+  const homeRefs = homeRootBehind(root, () => commitHomeCleanup(root));
   const clone = projectFolder(root, 'enrolled');
   const cloneLocal = pinGit(clone, 'rev-parse', 'refs/heads/main');
-  fetchedMain(clone)();
+  pinGit(clone, 'commit', '--allow-empty', '-m', 'Fetched main');
   const cloneRefs = { localOid: cloneLocal, fetchedOid: pinGit(clone, 'rev-parse', 'refs/heads/main') };
   pinGit(clone, 'update-ref', 'refs/remotes/origin/main', cloneRefs.fetchedOid);
   pinGit(clone, 'reset', '--hard', cloneLocal);

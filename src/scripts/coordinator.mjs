@@ -26,29 +26,40 @@
 // `check-enrollment` reports prerequisites for a listed project in the home's integration checkout.
 // `check-worker`, run from the same checkout on Linux or macOS, prints one JSON line saying whether a connected machine is ready
 // for Claude Code jobs of a coordinated project: exit 0 ready, or 1 with the first check that failed. It only reads.
+// The worker's Home may be ahead of or behind this Home's reviewed commit where the two differ in no script, hook, permission, seat,
+// setting, project list, or ignore or attribute file but a Codex seat's model or effort, and this Home's fetched `origin/main` holds the
+// worker's commit.
 // `prepare-worker`, run from the same checkout on Linux or macOS, prepares card <card> of a coordinated project on the worker machine the
 // lead file places it on. It makes or reuses a read-only copy of the Home's reviewed commit in that worker's Home, under
-// `.git/fabraik-workflow`, and lets that copy decide. It prints one JSON line: exit 0 ready, with the commits read, or 1 with one `code`:
+// `.git/fabraik-workflow`, and lets that copy decide. It fetches `origin/main` of that Home and of the project's clone there, and moves no
+// branch. It prints one JSON line: exit 0 ready, with the reviewed commit, the one the worker's Home is at and the clone's fetched `main`, or
+// 1 with one `code`:
 //   platform       this machine or the worker is neither Linux nor macOS, or the worker has no Git 2.45 or later in /usr/bin, /bin,
 //                  /usr/local/bin or /opt/homebrew/bin
 //   lead           the lead file cannot be read, places the project on no worker, or gives that worker no `home`; `machine` is null where it
 //                  names no machine
 //   reviewed-home  the Home's reviewed commit cannot be read, turns Herdr off, does not run Claude Code, or does not coordinate the project
-//                  with a repositoryId, a portable name and the path projects/<name>
+//                  with a repositoryId, a portable name and the path projects/<name>; or the Home's `origin` is no GitHub address over
+//                  HTTPS or SSH, or holds a credential
 //   capability     the reviewed commit does not declare `worker-job`
 //   worker         the worker could not be asked, or its reply failed a check
 //   github-cli     `gh` does not start from those four folders on the worker
-//   home-commit    the worker's Home is not its own checkout on `main` at the reviewed commit
-//   home-changed   the worker's Home has changes, or could not be read completely
+//   home-fetch     `main` could not be fetched into the worker's Home from this Home's `origin`, or that Home's Git storage is linked,
+//                  borrowed or relocated
+//   home-commit    the worker's Home is not its own checkout on `main`, its fetched `origin/main` does not hold both its commit and the
+//                  reviewed one, or this Home's fetched `origin/main` does not hold its commit; where the worker is newer, fetch here first
+//   home-differs   a script, hook, permission, seat, setting, project list, or ignore or attribute file could not be verified in the worker's
+//                  Home
+//   home-changed   the worker's Home has changes or a submodule, or could not be read completely
 //   pin-damaged    what stands in the copy's place is not an intact read-only copy; run it again if another preparation was under way,
 //                  else a person must remove it
 //   pin-failed     no verified copy could be made
-//   clone          the project's clone in the worker's Home is not its own real folder, or fails the check a job's own startup makes of it
+//   clone          the project's clone in the worker's Home is not its own real folder, or fails the check a job's own startup makes of it,
+//                  or its `origin` is not the listed GitHub repository
 //   destination    the job's folder worktrees/<project>/job-<card> is already there, or a folder above it is a link or no folder
 //   branch         the clone has a branch `job/<card>`, one below it, or one named `job`
 //   npm-scripts    the worker's Claude Code settings do not turn npm install scripts off, or one of those files cannot be read
-//   home-update    the Home's `main` is not at its fetched `origin/main`, or either is missing
-//   clone-update   the same, in the clone
+//   clone-fetch    `main` could not be fetched into the clone from its `origin`, or its Git storage is linked, borrowed or relocated
 //   internal       the worker met an unexpected error
 // The other `--project <name>` commands select an enrolled project from that checkout.
 // `cards`, `unfinished` and `start` use that project's board under the home's own Coordinator. `start` refuses while the project's
@@ -450,8 +461,10 @@ async function main(args) {
     const { project, machine, workerHome } = options;
     // Covers every Git read this command makes on this machine, `selectWorkflowVersion`'s included.
     process.env.GIT_NO_LAZY_FETCH = '1';
-    return checkWorker({ project, machine, workerHome, print, gh: githubGh, platform: process.platform, hc: (args) => runCommand('hc', args),
-      readHome: () => readReviewedHome({ ...homeRoot('check-worker', { GIT_NO_REPLACE_OBJECTS: '1' }), workerHome }) });
+    // Read only where it is used, so that a folder which is not the Home is refused with a check.
+    const root = () => homeRoot('check-worker', { GIT_NO_REPLACE_OBJECTS: '1' });
+    return checkWorker({ project, machine, workerHome, home: process.cwd(), print, gh: githubGh, platform: process.platform, hc: (args) => runCommand('hc', args),
+      readHome: () => readReviewedHome({ ...root(), workerHome }), git: (args) => root().git(args) });
   }
   if (options.command === 'prepare-worker') {
     const { project, card } = options;

@@ -112,3 +112,4 @@ Narrowing a loosening keeps its ID, row and section, with the section stating th
 | [L85](guard-loosenings/chief.md#l85) | `chief` | Line feeds in the question text of a Class-B ask | #811 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
 | [L86](guard-loosenings/chief.md#l86) | `chief` | Chief answers by header class, with two extra-pass answers and Backlog filing | #823 | herdr-queue-chief.test.mjs, owner-menu.test.mjs |
 | [L87](guard-loosenings/herdr-process.md#l87) | `herdr-process` | An automatic round advances past a change of `defaultJobRuntime` alone | #776 | coordinator-start.test.mjs, coordinator-forward.test.mjs |
+| [L88](guard-loosenings/herdr-process.md#l88) | `herdr-process` | A worker Home equivalent to the reviewed commit, and a narrower Home update hold | #817 | coordinator-home-enrollment.test.mjs, coordinator-home.test.mjs, coordinator-home-follow.test.mjs, board-claim.test.mjs |

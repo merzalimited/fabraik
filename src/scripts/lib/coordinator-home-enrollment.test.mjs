@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { hostname, tmpdir } from 'node:os';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -19,6 +19,7 @@ import { gitEnvironment } from './factory-sync.mjs';
 import { writeProgramPreload } from './fake-gh.mjs';
 import { readSettingsHeader } from './runtimes.mjs';
 import { secureHomeGit } from './worker-home.mjs';
+import * as workerHomeModule from './worker-home.mjs';
 import { prepareWorkerJob } from './worker-preparation.mjs';
 import { CAP_LOCK_URL, OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
@@ -863,15 +864,35 @@ const WORKER_TOOLS = {
   'gh api user --jq .login --hostname github.com': 'octocat\n',
 };
 const WORKER_EXEC = ['exec', '--on', 'worker', '--json', '--timeout', '30', '--'];
+// The call that runs a reviewed text on the worker, to check its Home or to prepare a card there, up to that text.
+const PREPARE_EXEC = ['exec', '--on', 'worker', '--json', '--timeout', '90',
+  '--env', 'NODE_NO_WARNINGS=1', '--env', 'NODE_OPTIONS=', '--env', 'NODE_PATH=', '--env', 'NODE_COMPILE_CACHE=',
+  '--env', 'NODE_V8_COVERAGE=', '--env', 'NODE_REDIRECT_WARNINGS=',
+  '--', 'node', '--input-type=module', '--eval'];
+const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ENROLLED_ORIGIN = `https://github.com/${ENROLLED_OWNER}/enrolled.git`;
+// The origin of the Coordinator Home that prepares a card.
+const HOME_ORIGIN = `https://github.com/${ENROLLED_OWNER}/home.git`;
+const FETCHED_MAIN = 'refs/remotes/origin/main';
 const ENROLLED_IDENTITY = { id: 'R_enrolled', nameWithOwner: `${ENROLLED_OWNER}/enrolled`, defaultBranchRef: { name: 'main' } };
 const REPOSITORY_LOOKUP = ['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--'];
-// The reads check-worker may make in the Home and product folders on a worker, as command lines.
+// The reads check-worker may make in the product folder on a worker, as command lines.
 const inFolder = (folder, read) => `git -C ${folder} --no-lazy-fetch --no-optional-locks ${read}`;
 const FOLDER_PROBE = 'rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir';
-const homeProbe = (home) => inFolder(home, `${FOLDER_PROBE} HEAD^{commit} --symbolic-full-name HEAD`);
-const homeStatus = (home) => inFolder(home, 'status --porcelain -z --untracked-files=normal');
 const productReads = (home) => [FOLDER_PROBE, 'remote get-url --push --all origin', 'remote get-url origin'].map((read) => inFolder(`${home}/projects/enrolled`, read));
+
+// This tree's own worker-home.mjs, which a Home whose text a worker really runs commits under this path.
+const WORKER_HOME_MODULE = 'scripts/lib/worker-home.mjs';
+const WORKER_HOME_TEXT = readFileSync(new URL('./worker-home.mjs', import.meta.url), 'utf8');
+// The request ID and the other arguments a Home check's command words, or those of another `call`, give `reviewedText`, or undefined
+// for any other words.
+/** @param {string[]} words @param {string} [reviewedText] @param {string} [call] */
+function homeCheckOf(words, reviewedText = WORKER_HOME_TEXT, call = 'reportHome') {
+  const [node, type, flag, text, request, ...given] = words;
+  const program = reviewedText.trimEnd();
+  if ([node, type, flag].join(' ') !== PREPARE_EXEC.slice(-3).join(' ') || !text?.startsWith(program) || !REQUEST_ID.test(request)) return undefined;
+  return text.slice(program.length).includes(`${call}(...process.argv.slice(1))`) ? { request, given } : undefined;
+}
 
 const hcRun = (stdout, status = 0, stderr = '') => ({ status, stdout, stderr });
 // The finished hc run of a worker command that printed `stdout`; `reply` replaces fields of its JSON.
@@ -881,8 +902,9 @@ const workerReply = (stdout, { stderr = '', ...reply } = {}) => hcRun(JSON.strin
 // An `hc` listing `machines`, whose worker answers a command's words with the finished run `answer` gives.
 const workerHc = (answer, machines = [WORKER_MACHINE]) => (args) => {
   if (args.join(' ') === 'machine ls --json') return hcRun(JSON.stringify({ machines }));
-  assert.deepEqual(args.slice(0, WORKER_EXEC.length), WORKER_EXEC);
-  return answer(args.slice(WORKER_EXEC.length));
+  const exec = args.includes('--eval') ? PREPARE_EXEC.slice(0, PREPARE_EXEC.indexOf('node')) : WORKER_EXEC;
+  assert.deepEqual(args.slice(0, exec.length), exec);
+  return answer(args.slice(exec.length));
 };
 // The coordinator's own `gh`: signed in as `login`, or unreadable where null, with every repository lookup answered `repository` and kept in `lookups`.
 const localGh = ({ login = 'octocat', repository = JSON.stringify(ENROLLED_IDENTITY) } = /** @type {{ login?: string | null, repository?: string }} */ ({}), lookups = /** @type {string[][]} */ ([])) => (args) => {
@@ -894,6 +916,8 @@ const localGh = ({ login = 'octocat', repository = JSON.stringify(ENROLLED_IDENT
   lookups.push(args);
   return repository;
 };
+
+const { checkWorker } = /** @type {{ checkWorker: (options: object) => number }} */ (/** @type {unknown} */ (coordinatorModule));
 
 // `printed` is check-worker's one line refusing `project` at `check`; its cause.
 function workerRefusal(printed, check, row, project = 'enrolled') {
@@ -912,10 +936,12 @@ test('ANTI-REGRESSION: check-worker reports a verified worker ready and a drifte
   const entry = (name, project) => ({ name, path: `projects/${name}`, repository: `${ENROLLED_OWNER}/${name}`, repositoryId: `R_${name}`,
     board: { tracker: 'github', owner: ENROLLED_OWNER, project }, coordinated: true });
   mkdirSync(join(root, '.agents'));
+  mkdirSync(dirname(join(root, WORKER_HOME_MODULE)), { recursive: true });
+  writeFileSync(join(root, WORKER_HOME_MODULE), WORKER_HOME_TEXT);
   writeFileSync(join(root, '.gitignore'), 'projects/\nworktrees/\n');
   writeFileSync(join(root, '.agents', 'factory-settings.json'), settingsText({ runtimes: ['claude'] }));
   writeFileSync(join(root, '.agents', 'home-projects.json'), JSON.stringify({ projects: [entry('enrolled', 7), entry('alias', 8)] }));
-  git(root, 'add', '.gitignore', '.agents');
+  git(root, 'add', '.gitignore', '.agents', 'scripts');
   git(root, 'commit', '-m', 'Home');
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const commit = git(root, 'rev-parse', 'HEAD');
@@ -926,6 +952,8 @@ test('ANTI-REGRESSION: check-worker reports a verified worker ready and a drifte
   const workerHome = join(dirname(root), 'Worker Home');
   mkdirSync(join(workerHome, 'projects', 'enrolled'), { recursive: true });
   symlinkSync(join(workerHome, 'projects', 'enrolled'), join(workerHome, 'projects', 'alias'));
+  const account = join(dirname(root), 'worker-account');
+  mkdirSync(account);
   const emptyList = join(dirname(root), 'empty-list.json');
   writeFileSync(emptyList, JSON.stringify({ projects: [] }));
   git(root, 'replace', 'HEAD:.agents/home-projects.json', git(root, 'hash-object', '-w', emptyList));
@@ -935,25 +963,36 @@ if (line === 'api user --jq .login --hostname github.com') process.stdout.write(
 else if (line === ${JSON.stringify([...REPOSITORY_LOOKUP, ENROLLED_ORIGIN].join(' '))}) process.stdout.write(${JSON.stringify(JSON.stringify(ENROLLED_IDENTITY))});
 else { process.stderr.write('unexpected GitHub request: ' + line); process.exit(1); }`);
   // The reply is built as workerReply builds it, since the fake runs in its own process.
-  fake('hc', `const [disk, workerHome, tools, exec] = ${JSON.stringify([disk, workerHome, WORKER_TOOLS, WORKER_EXEC])};
+  fake('hc', `const [disk, workerHome, tools, exec, program, env] = ${JSON.stringify([disk, workerHome, WORKER_TOOLS, WORKER_EXEC, PREPARE_EXEC, ownEnvironment(account)])};
+const { spawnSync } = require('node:child_process');
 const encoded = (text) => Buffer.from(text).toString('base64');
 const say = (stdout, stderr = '', code = 0) => process.stdout.write(JSON.stringify({ code, ms: 120, signal: null, stderr: encoded(stderr), stdout: encoded(stdout), timed_out: false, truncated: false }));
 const words = args.slice(exec.length);
+const onDisk = (given) => given.map((word) => word.replaceAll(workerHome, disk));
 if (args.join(' ') === 'machine ls --json') process.stdout.write(${JSON.stringify(JSON.stringify({ machines: [WORKER_MACHINE] }))});
+else if (args.slice(0, program.length).join(' ') === program.join(' ')) {
+  const done = spawnSync(process.execPath, onDisk(args.slice(program.indexOf('node') + 1)), { encoding: 'utf8', env });
+  say(done.stdout, done.stderr, done.status);
+}
 else if (args.slice(0, exec.length).join(' ') !== exec.join(' ')) process.exit(1);
 else if (tools[words.join(' ')] !== undefined) say(tools[words.join(' ')]);
 else if (words[0] !== 'git') process.exit(1);
 else {
-  const done = require('node:child_process').spawnSync(${JSON.stringify(realGit)}, words.slice(1).map((word) => word.replaceAll(workerHome, disk)), { encoding: 'utf8' });
+  const done = spawnSync(${JSON.stringify(realGit)}, onDisk(words.slice(1)), { encoding: 'utf8' });
   say(done.stdout.replaceAll(disk, workerHome), done.stderr, done.status);
 }`);
 
   const command = ['check-worker', '--project', 'enrolled', '--machine', 'worker', '--home', workerHome];
-  const hcCalls = () => calls().filter(({ tool }) => tool === 'hc').map(({ args }) => args.join(' '));
+  // A Home check is shown by what it gives its program, without the program's text and the request ID.
+  const shown = (args) => {
+    const homeCheck = homeCheckOf(args.slice(PREPARE_EXEC.indexOf('node')));
+    return homeCheck ? [...args.slice(0, PREPARE_EXEC.length), ...homeCheck.given].join(' ') : args.join(' ');
+  };
+  const hcCalls = () => calls().filter(({ tool }) => tool === 'hc').map(({ args }) => shown(args));
   const onWorker = (line) => [...WORKER_EXEC, line].join(' ');
   const { 'gh api user --jq .login --hostname github.com': _login, ...versions } = WORKER_TOOLS;
-  const allowed = ['machine ls --json', ...[...Object.keys(versions), homeProbe(workerHome), homeStatus(workerHome), ...productReads(workerHome),
-    'gh api user --jq .login --hostname github.com'].map(onWorker)];
+  const allowed = ['machine ls --json', ...Object.keys(versions).map(onWorker), [...PREPARE_EXEC, workerHome, commit].join(' '),
+    ...[...productReads(workerHome), 'gh api user --jq .login --hostname github.com'].map(onWorker)];
 
   const ready = run(command);
   assert.equal(ready.status, 0, ready.stdout + ready.stderr);
@@ -1013,29 +1052,72 @@ process.exit(require('node:child_process').spawnSync(${JSON.stringify(realGit)},
     ['api user --jq .login --hostname github.com', [...REPOSITORY_LOOKUP, ENROLLED_ORIGIN].join(' ')], 'GitHub gets no board query');
 });
 
+/** @typedef {{ folder: string, home: string, worker: string, product: string }} CheckedWorker */
+const GUARD_HOOK = '.claude/hooks/owner-menu.mjs';
+
+// One sound Coordinator Home and worker, whose `workerCopy` gives each case its own copy. `check` runs check-worker on a copy, its worker
+// running real Git and the sent text in processes of their own, each with the variables of `workerEnv` added. The text's
+// process has an empty account folder, because it drops the variables that hide this machine's own Git configuration.
+/** @param {import('node:test').TestContext} t */
+function checkedWorkers(t) {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'check-worker-')));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  /** @returns {CheckedWorker} */
+  const placed = (folder) => ({ folder, home: join(folder, 'home'), worker: join(folder, 'worker'), product: join(folder, 'worker', 'projects', 'enrolled') });
+  const sound = placed(join(scratch, 'sound'));
+  committedRoot(sound.home, pinGit, { '.gitignore': 'projects/\nworktrees/\n', 'notes.md': 'reviewed\n', [WORKER_HOME_MODULE]: WORKER_HOME_TEXT,
+    [GUARD_HOOK]: 'export const refuses = true;\n',
+    '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }),
+    '.agents/home-projects.json': JSON.stringify({ projects: [{ name: 'enrolled', path: 'projects/enrolled', repository: `${ENROLLED_OWNER}/enrolled`,
+      repositoryId: 'R_enrolled', board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }) });
+  const commit = pinGit(sound.home, 'rev-parse', 'HEAD');
+  pinGit(scratch, 'clone', '--quiet', sound.home, sound.worker);
+  pinGit(committedRoot(sound.product), 'remote', 'add', 'origin', ENROLLED_ORIGIN);
+  const account = join(scratch, 'account');
+  mkdirSync(account);
+  const gitEnv = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
+  let copies = 0;
+  const workerCopy = () => {
+    const world = placed(join(scratch, `copy-${copies++}`));
+    cpSync(sound.folder, world.folder, { recursive: true });
+    return world;
+  };
+  /** @param {CheckedWorker} world @param {NodeJS.ProcessEnv} [workerEnv] */
+  const check = (world, workerEnv = {}) => {
+    const hc = workerHc((words) => {
+      const scripted = WORKER_TOOLS[words.join(' ')];
+      if (scripted !== undefined) return workerReply(scripted);
+      assert.ok(words[0] === 'git' || homeCheckOf(words), 'the worker runs only Git and the Home check');
+      const [file, env] = words[0] === 'git' ? ['git', gitEnv] : [process.execPath, ownEnvironment(account)];
+      const done = spawnSync(file, words.slice(1), { cwd: scratch, encoding: 'utf8', env: { ...env, ...workerEnv } });
+      return workerReply(done.stdout, { stderr: done.stderr, code: done.status });
+    });
+    /** @type {string[]} */
+    const printed = [];
+    const git = (args) => pinGit(world.home, ...args);
+    const status = checkWorker({ project: 'enrolled', machine: 'worker', workerHome: world.worker, home: world.home, git, hc, gh: localGh(), platform: 'linux',
+      readHome: () => coordinatorModule.readReviewedHome({ git, home: world.home, workerHome: world.worker }),
+      print: (line) => printed.push(line) });
+    return { status, printed };
+  };
+  return { commit, workerCopy, check };
+}
+
+// The file of the loose object `id` in the repository at `home`.
+const looseObject = (home, id) => join(home, '.git', 'objects', id.slice(0, 2), id.slice(2));
+
 // new behaviour: card #608. Oracle: the plan's literal check names, and the worker's Git files as this test reads them. Each row changes its own
-// copy of one sound Home and worker; the worker's Git is real and reads no user or system configuration.
+// copy of one sound Home and worker, whose Git is real.
 test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does not show as the reviewed Home, and leaves an ordinary one unchanged',
   { skip: process.platform === 'win32' && 'check-worker refuses to run on Windows' }, (t) => {
     assert.equal(typeof coordinatorModule.checkWorker, 'function');
-    const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'check-worker-')));
-    t.after(() => rmSync(scratch, { recursive: true, force: true }));
-    const placed = (folder) => ({ folder, home: join(folder, 'home'), worker: join(folder, 'worker'), product: join(folder, 'worker', 'projects', 'enrolled') });
-    const sound = placed(join(scratch, 'sound'));
-    committedRoot(sound.home, pinGit, { '.gitignore': 'projects/\nworktrees/\n', 'notes.md': 'reviewed\n',
-      '.agents/factory-settings.json': settingsText({ runtimes: ['claude'] }),
-      '.agents/home-projects.json': JSON.stringify({ projects: [{ name: 'enrolled', path: 'projects/enrolled', repository: `${ENROLLED_OWNER}/enrolled`,
-        repositoryId: 'R_enrolled', board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true }] }) });
-    const commit = pinGit(sound.home, 'rev-parse', 'HEAD');
-    pinGit(scratch, 'clone', '--quiet', sound.home, sound.worker);
-    pinGit(committedRoot(sound.product), 'remote', 'add', 'origin', ENROLLED_ORIGIN);
-    const workerEnv = { ...gitEnvironment(), GIT_CONFIG_GLOBAL: join(scratch, 'no-global-config'), GIT_CONFIG_NOSYSTEM: '1' };
+    const { commit, workerCopy, check: checkCopy } = checkedWorkers(t);
     const gitFiles = ({ worker, product }) => Object.fromEntries([worker, product].flatMap((folder) =>
       readdirSync(join(folder, '.git'), { recursive: true, withFileTypes: true }).filter((file) => file.isFile())
         .map((file) => join(file.parentPath, file.name)).sort().map((path) => [path, readFileSync(path, 'hex')])));
 
-    // Each row's change, which returns any variables the worker's Git sees when it reads the Home.
-    /** @type {[string, string, (world: ReturnType<typeof placed>) => NodeJS.ProcessEnv | void][]} */
+    // Each row's change, which returns any variables every command on the worker sees.
+    /** @type {[string, string, (world: CheckedWorker) => NodeJS.ProcessEnv | void][]} */
     const rows = [
       ['an ordinary worker whose tracked file has an old timestamp', 'ready', ({ worker }) => utimesSync(join(worker, 'notes.md'), 1e9, 1e9)],
       ['a Home and worker one commit ahead of the reviewed main', 'home', ({ home, worker }) => {
@@ -1055,7 +1137,8 @@ test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does
         cpSync(join(worker, '.git'), join(folder, 'common'), { recursive: true });
         writeFileSync(join(worker, '.git', 'commondir'), `${join(folder, 'common')}\n`);
       }],
-      ['GIT_DIR naming a linked worktree on main', 'checkout', ({ folder, worker }) => {
+      // The Home check drops the variable, and the read of the product clone still sees it.
+      ['GIT_DIR naming a linked worktree on main', 'clone', ({ folder, worker }) => {
         pinGit(worker, 'worktree', 'add', '--quiet', '--detach', join(folder, 'linked'));
         const admin = join(worker, '.git', 'worktrees', 'linked');
         writeFileSync(join(admin, 'HEAD'), 'ref: refs/heads/main\n');
@@ -1085,22 +1168,11 @@ test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does
       }],
       ['a product clone whose working tree is its parent folder', 'clone', ({ product }) => { pinGit(product, 'config', 'core.worktree', dirname(product)); }],
     ];
-    for (const [index, [row, check, change]] of rows.entries()) {
-      const world = placed(join(scratch, `row-${index}`));
-      cpSync(sound.folder, world.folder, { recursive: true });
-      const homeEnv = change(world) ?? {};
+    for (const [row, check, change] of rows) {
+      const world = workerCopy();
+      const workerEnv = change(world) ?? {};
       const before = gitFiles(world);
-      const hc = workerHc((words) => {
-        const scripted = WORKER_TOOLS[words.join(' ')];
-        if (scripted !== undefined) return workerReply(scripted);
-        assert.equal(words[0], 'git');
-        const done = spawnSync('git', words.slice(1), { cwd: scratch, encoding: 'utf8', env: words[2] === world.worker ? { ...workerEnv, ...homeEnv } : workerEnv });
-        return workerReply(done.stdout, { stderr: done.stderr, code: done.status });
-      });
-      const printed = [];
-      const status = coordinatorModule.checkWorker({ project: 'enrolled', machine: 'worker', workerHome: world.worker, hc, gh: localGh(), platform: 'linux',
-        readHome: () => coordinatorModule.readReviewedHome({ git: (args) => pinGit(world.home, ...args), home: world.home, workerHome: world.worker }),
-        print: (line) => printed.push(line) });
+      const { status, printed } = checkCopy(world, workerEnv);
       const after = gitFiles(world);
       if (check === 'ready') {
         assert.equal(status, 0, `${row}: ${printed.join('\n')}`);
@@ -1112,6 +1184,54 @@ test('ANTI-REGRESSION: check-worker refuses a worker checkout that real Git does
         assert.deepEqual(Object.keys(after), Object.keys(before), `${row}: the check added a file, such as a fetched object, under .git`);
       }
     }
+  });
+
+// new behaviour: card #817. Oracle: the card's tolerated drift, the plan's literal check names, and the worker's disk before and after. The worker's
+// origin is a Home that can answer a fetch, which would leave its own file behind.
+test('ANTI-REGRESSION: 817 check-worker: an equivalent worker Home is ready once the lead has its commit, and nothing on the worker is fetched or written',
+  { skip: process.platform === 'win32' && 'check-worker refuses to run on Windows' }, (t) => {
+    const { commit, workerCopy, check } = checkedWorkers(t);
+    const addWikiPage = (home) => {
+      mkdirSync(join(home, 'wiki'));
+      writeFileSync(join(home, 'wiki', 'index.md'), '# Wiki\n');
+      pinGit(home, 'add', 'wiki/index.md');
+      pinGit(home, 'commit', '--quiet', '-m', 'Wiki page');
+      pinGit(home, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    };
+    /** @param {CheckedWorker} world @param {string} row */
+    const checkUntouched = (world, row) => {
+      const before = diskState(world.worker);
+      const verdict = check(world);
+      assert.deepEqual(differences(before, diskState(world.worker)), [], `${row}: the check changed the worker`);
+      return verdict;
+    };
+    /** @param {CheckedWorker} world @param {string} row @param {string} reviewed the lead's reviewed commit */
+    const ready = (world, row, reviewed) => {
+      const { status, printed } = checkUntouched(world, row);
+      assert.deepEqual(printed.map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit: reviewed }], row);
+      assert.equal(status, 0, row);
+    };
+    /** @param {CheckedWorker} world @param {string} row */
+    const refused = (world, row) => {
+      const { status, printed } = checkUntouched(world, row);
+      workerRefusal(printed, 'checkout', row);
+      assert.equal(status, 1, row);
+    };
+
+    const ahead = workerCopy();
+    addWikiPage(ahead.worker);
+    refused(ahead, 'a worker at a wiki commit the lead lacks');
+    pinGit(ahead.home, 'fetch', '--quiet', ahead.worker, 'main:refs/remotes/origin/main');
+    ready(ahead, 'the same worker once the lead has fetched its commit', commit);
+
+    const behind = workerCopy();
+    addWikiPage(behind.home);
+    pinGit(behind.worker, 'fetch', '--quiet', behind.home, 'main:refs/remotes/origin/main');
+    ready(behind, 'a worker one wiki commit behind', pinGit(behind.home, 'rev-parse', 'HEAD'));
+
+    const incomplete = workerCopy();
+    rmSync(looseObject(incomplete.worker, pinGit(incomplete.worker, 'rev-parse', `HEAD:${GUARD_HOOK}`)));
+    refused(incomplete, 'a worker at the reviewed commit missing the blob of a guard file');
   });
 
 // new behaviour: card #608. Oracle: the plan's literal check names. Every row changes one fact of a worker the first row proves ready at the
@@ -1132,8 +1252,6 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     ...Object.fromEntries(Object.entries(WORKER_TOOLS).map(([line, stdout]) => [line, workerReply(stdout)])),
     'git --version': workerReply('git version 2.45.0\n'),
     'node --version': workerReply(NODE),
-    [homeProbe(WORKER_HOME)]: workerReply(`${WORKER_HOME}\n${WORKER_HOME}/.git\n${WORKER_HOME}/.git\n${OID}\nrefs/heads/main\n`),
-    [homeStatus(WORKER_HOME)]: workerReply(''),
     [cloneProbe]: workerReply(`${CLONE}\n${CLONE}/.git\n${CLONE}/.git\n`),
     [pushOrigin]: workerReply('https://github.com/Enrolled-Owner/enrolled.git\n'),
     [fetchOrigin]: workerReply('https://github.com/Enrolled-Owner/enrolled.git\n'),
@@ -1147,21 +1265,38 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
   mkdirSync(join(scratch, 'projects', 'enrolled'), { recursive: true });
   symlinkSync(join(scratch, 'projects', 'enrolled'), join(scratch, 'link'), 'junction');
 
-  /** @typedef {{ projects?: import('./home-project.mjs').HomeProjectEntry[], project?: string, workerHome?: string, settings?: object, machines?: (typeof WORKER_MACHINE)[], replies?: Record<string, ReturnType<typeof hcRun>>, local?: Parameters<typeof localGh>[0], platform?: NodeJS.Platform }} WorkerFacts */
+  const REVIEWED_TEXT = '// the reviewed text\n';
+  const lead = committedRoot(join(scratch, 'lead'), pinGit, { [WORKER_HOME_MODULE]: REVIEWED_TEXT });
+  const reviewed = pinGit(lead, 'rev-parse', 'HEAD');
+  // A commit this machine holds and has not fetched as its origin's main.
+  const unreviewed = pinGit(lead, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Unreviewed');
+  /** @param {{ request?: string, code?: string | null, head?: string | null }} reply @param {Parameters<typeof workerReply>[1]} [run] */
+  const homeReply = (reply, run) => workerReply(`${JSON.stringify({ code: null, head: reviewed, ...reply })}\n`, run);
+
+  /** @typedef {{ projects?: import('./home-project.mjs').HomeProjectEntry[], project?: string, workerHome?: string, settings?: object, machines?: (typeof WORKER_MACHINE)[], replies?: Record<string, ReturnType<typeof hcRun>>, home?: (request: string) => ReturnType<typeof hcRun>, local?: Parameters<typeof localGh>[0], platform?: NodeJS.Platform }} WorkerFacts */
   /** @param {WorkerFacts} facts */
-  const judge = ({ projects = [listed], project = 'enrolled', workerHome = WORKER_HOME, settings = {}, machines, replies = {}, local, platform = 'linux' }) => {
+  const judge = ({ projects = [listed], project = 'enrolled', workerHome = WORKER_HOME, settings = {}, machines, replies = {}, home = (request) => homeReply({ request }), local, platform = 'linux' }) => {
     const answers = { ...soundReplies, ...replies };
     const printed = [];
     const lookups = [];
-    const status = coordinatorModule.checkWorker({ project, machine: 'worker', workerHome, platform, gh: localGh(local, lookups), print: (line) => printed.push(line),
-      readHome: () => ({ commit: OID, projects, settings: readSettingsHeader(settingsText({ runtimes: ['claude'], ...settings }), 'the reviewed settings') }),
-      hc: workerHc((words) => answers[words.join(' ')] ?? hcRun('', 1, 'the fixture worker has no such command'), machines) });
-    return { status, printed, lookups };
+    /** @type {string[][]} */
+    const homeChecks = [];
+    const status = checkWorker({ project, machine: 'worker', workerHome, platform, gh: localGh(local, lookups), print: (line) => printed.push(line),
+      home: lead, git: (args) => pinGit(lead, ...args),
+      readHome: () => ({ commit: reviewed, projects, settings: readSettingsHeader(settingsText({ runtimes: ['claude'], ...settings }), 'the reviewed settings') }),
+      hc: workerHc((words) => {
+        const homeCheck = homeCheckOf(words, REVIEWED_TEXT);
+        if (!homeCheck) return answers[words.join(' ')] ?? hcRun('', 1, 'the fixture worker has no such command');
+        homeChecks.push(homeCheck.given);
+        return home(homeCheck.request);
+      }, machines) });
+    return { status, printed, lookups, homeChecks };
   };
 
   const ready = judge({ local: { repository: JSON.stringify({ ...ENROLLED_IDENTITY, nameWithOwner: 'Enrolled-Owner/Enrolled' }) } });
-  assert.deepEqual(ready.printed.map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit: OID }]);
+  assert.deepEqual(ready.printed.map((line) => JSON.parse(line)), [{ machine: 'worker', project: 'enrolled', runtime: 'claude', ready: true, commit: reviewed }]);
   assert.equal(ready.status, 0);
+  assert.deepEqual(ready.homeChecks, [[WORKER_HOME, reviewed]]);
 
   const sshOrigin = workerReply('ssh://ghp_fixture@github.com/Enrolled-Owner/enrolled.git\n');
   const overSsh = judge({ replies: { [pushOrigin]: sshOrigin, [fetchOrigin]: sshOrigin } });
@@ -1175,7 +1310,7 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
   const undecodableReply = (text) => workerReply('', { stdout: Buffer.from(text.replaceAll('\ufffd', '\xff'), 'latin1').toString('base64') });
 
   const nodeReply = (reply) => ({ replies: { 'node --version': workerReply(NODE, reply) } });
-  /** @type {[string, string, WorkerFacts, RegExp?][]} */
+  /** @type {[string, string, WorkerFacts][]} */
   const rows = [
     ['a Windows coordinator', 'home', { platform: 'win32' }],
     ['a project the reviewed list does not coordinate', 'entry', { projects: [{ ...listed, name: 'alias', path: `${WORKER_HOME}/projects/alias` }] }],
@@ -1202,16 +1337,23 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     ['a command that timed out', 'node', nodeReply({ timed_out: true, stderr: HOSTILE })],
     ['truncated output', 'node', nodeReply({ truncated: true, stderr: HOSTILE })],
     ['output that is not base64', 'node', nodeReply({ stdout: `!${Buffer.from(NODE).toString('base64')}` })],
-    ['a Home path that is not UTF-8', 'checkout', { workerHome: UNDECODABLE_HOME, projects: [{ ...listed, path: UNDECODABLE_CLONE }], replies: {
-      [homeProbe(UNDECODABLE_HOME)]: undecodableReply(`${UNDECODABLE_HOME}\n${UNDECODABLE_HOME}/.git\n${UNDECODABLE_HOME}/.git\n${OID}\nrefs/heads/main\n`),
-      [homeStatus(UNDECODABLE_HOME)]: soundReplies[homeStatus(WORKER_HOME)],
+    ['a platform the Home check does not run on', 'git', { home: (request) => homeReply({ request, code: 'platform', head: null }) }],
+    ['a Home off the reviewed main', 'checkout', { home: (request) => homeReply({ request, code: 'home-commit' }) }],
+    ['a Home that differs in a compared file', 'checkout', { home: (request) => homeReply({ request, code: 'home-differs' }) }],
+    ['a Home check that threw', 'checkout', { home: (request) => homeReply({ request, code: 'internal', head: null }) }],
+    ['a changed file', 'clean', { home: (request) => homeReply({ request, code: 'home-changed' }) }],
+    ['an unknown Home code', 'checkout', { home: (request) => homeReply({ request, code: HOSTILE }) }],
+    ['a Home reply to another request', 'checkout', { home: () => homeReply({ request: '00000000-0000-4000-8000-000000000817' }) }],
+    ['a Home reply that is not JSON', 'checkout', { home: () => workerReply(HOSTILE) }],
+    ['a sound Home reply beside error output', 'checkout', { home: (request) => homeReply({ request }, { stderr: HOSTILE }) }],
+    ['a malformed Home head', 'checkout', { home: (request) => homeReply({ request, head: `${reviewed} ${HOSTILE}` }) }],
+    ['a Home head this machine does not hold', 'checkout', { home: (request) => homeReply({ request, head: OID }) }],
+    ["a Home head this machine holds off its origin's main", 'checkout', { home: (request) => homeReply({ request, head: unreviewed }) }],
+    ['a Home path that is not UTF-8', 'clone', { workerHome: UNDECODABLE_HOME, projects: [{ ...listed, path: UNDECODABLE_CLONE }], replies: {
       [undecodableProbe]: undecodableReply(`${UNDECODABLE_CLONE}\n${UNDECODABLE_CLONE}/.git\n${UNDECODABLE_CLONE}/.git\n`),
       [undecodablePush]: soundReplies[pushOrigin],
       [undecodableFetch]: soundReplies[fetchOrigin],
     } }],
-    ['a changed file', 'clean', { replies: { [homeStatus(WORKER_HOME)]: workerReply(` M ${HOSTILE}\0`) } }, /has changes/],
-    ['a status warning with no change', 'clean', { replies: { [homeStatus(WORKER_HOME)]: workerReply('', { stderr: `warning: could not open directory '${HOSTILE}/': Permission denied\n` }) } },
-      /could not be read completely/],
     ['another origin', 'repository', { replies: { [pushOrigin]: otherOrigin, [fetchOrigin]: otherOrigin } }],
     ['unusable repository metadata', 'repository', { local: { repository: '{}' } }],
     ['another repository name with the right ID', 'repository', { local: { repository: JSON.stringify({ ...ENROLLED_IDENTITY, nameWithOwner: `${ENROLLED_OWNER}/renamed` }) } }],
@@ -1220,11 +1362,10 @@ test('ANTI-REGRESSION: check-worker refuses every worker reply it cannot verify 
     ['an unreadable worker account', 'account', { replies: { [LOGIN]: workerReply('', { code: 1, stderr: HOSTILE }) } }],
     ['an unreadable local account', 'account', { local: { login: null } }],
   ];
-  for (const [row, check, facts, causeText = /./] of rows) {
+  for (const [row, check, facts] of rows) {
     const { status, printed, lookups } = judge(facts);
     const cause = workerRefusal(printed, check, row, facts.project);
     assert.equal(status, 1, row);
-    assert.match(cause, causeText, row);
     assert.doesNotMatch(cause, /Cannot read properties|is not a function/, `${row}: a crash is not a verdict`);
     for (const text of ['wire-leak', 'ghp_fixture', '\u001b']) assert.ok(!cause.includes(text), `${row}: the cause prints the worker's text; ${printed[0]}`);
     if (row === 'another origin') assert.deepEqual(lookups, [], 'an origin that does not match is never looked up on GitHub');
@@ -1263,22 +1404,18 @@ test('676 prepare-worker arguments: only the documented order, a valid name and 
   ]) assert.equal(coordinatorModule.parseWorkerPreparation(malformed), undefined, JSON.stringify(malformed));
 });
 
-// The call that prepares a card on the worker, up to the text it runs, and what the reviewed Home of these tests holds.
-const PREPARE_EXEC = ['exec', '--on', 'worker', '--json', '--timeout', '90',
-  '--env', 'NODE_NO_WARNINGS=1', '--env', 'NODE_OPTIONS=', '--env', 'NODE_PATH=', '--env', 'NODE_COMPILE_CACHE=',
-  '--env', 'NODE_V8_COVERAGE=', '--env', 'NODE_REDIRECT_WARNINGS=',
-  '--', 'node', '--input-type=module', '--eval'];
-const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// What the reviewed Home of the preparation tests holds.
 const PREPARED_HOME = '/Users/worker/Home';
 const PREPARED_ENTRY = { name: 'enrolled', path: `${PREPARED_HOME}/projects/enrolled`, repository: `${ENROLLED_OWNER}/enrolled`, repositoryId: 'R_enrolled',
   board: { tracker: 'github', owner: ENROLLED_OWNER, project: 7 }, coordinated: true };
 const CLONE_MAIN = 'c'.repeat(40);
 
 /** @typedef {{ request?: string, ready: boolean, code?: string, commit?: string, homeMain?: string, cloneMain?: string, cause?: string }} PreparationReply */
-/** @typedef {{ platform?: NodeJS.Platform, project?: string, commit?: string, projects?: object[], settings?: object, readFleet?: () => object, readHome?: () => object, answer?: (request: string | undefined) => ReturnType<typeof hcRun> }} PreparationFacts */
+/** @typedef {{ platform?: NodeJS.Platform, project?: string, commit?: string, projects?: object[], settings?: object, origin?: string, readFleet?: () => object, readHome?: () => object, answer?: (request: string | undefined) => ReturnType<typeof hcRun> }} PreparationFacts */
 
-// A real Coordinator Home whose reviewed commit declares `worker-job` and whose `earlier` commit does not. `prepare` runs one preparation of
-// card 676 that is sound but for `facts`, its worker answering `answer`, a sound ready reply unless given, and returns what it printed and called.
+// A real Coordinator Home whose reviewed commit declares `worker-job` and whose `earlier` commit does not. `unmerged` is a commit it holds on no
+// branch. `prepare` runs one preparation of card 676 that is sound but for `facts`, the Home's address being `origin` and its worker answering
+// `answer`, a sound ready reply unless given, and returns what it printed and called.
 function preparationFixture(t) {
   const { prepareWorker } = /** @type {{ prepareWorker: (options: object) => number }} */ (/** @type {unknown} */ (coordinatorModule));
   const scratch = mkdtempSync(join(tmpdir(), 'prepare-worker-'));
@@ -1288,13 +1425,16 @@ function preparationFixture(t) {
   writeFileSync(join(home, WORKFLOW_CAPABILITIES), '{"capabilities":["settled-root-advance","project-bound-publish","worker-job"]}\n');
   pinGit(home, 'commit', '-am', 'Declare worker jobs');
   const reviewed = pinGit(home, 'rev-parse', 'HEAD');
+  pinGit(home, 'update-ref', FETCHED_MAIN, reviewed);
+  pinGit(home, 'remote', 'add', 'origin', HOME_ORIGIN);
+  const unmerged = pinGit(home, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Unmerged');
 
   /** @param {PreparationReply} reply */
   const replying = (reply) => workerReply(`${JSON.stringify(reply)}\n`);
   /** @param {string | undefined} request @returns {PreparationReply} */
   const ready = (request) => ({ request, ready: true, commit: reviewed, homeMain: reviewed, cloneMain: CLONE_MAIN });
   /** @param {PreparationFacts} [facts] */
-  const prepare = ({ platform = 'linux', project = 'enrolled', commit = reviewed, projects = [PREPARED_ENTRY], settings = {},
+  const prepare = ({ platform = 'linux', project = 'enrolled', commit = reviewed, projects = [PREPARED_ENTRY], settings = {}, origin = HOME_ORIGIN,
     readFleet = () => ({ workers: new Map([['worker', 2]]), placement: new Map([[project, 'worker']]), homes: new Map([['worker', PREPARED_HOME]]) }),
     readHome = () => ({ commit, projects, settings: readSettingsHeader(settingsText({ runtimes: ['claude'], ...settings }), 'the reviewed settings') }),
     answer = (request) => replying(ready(request)) } = {}) => {
@@ -1304,6 +1444,7 @@ function preparationFixture(t) {
     const hcCalls = [];
     /** @type {string[][]} */
     const gitCalls = [];
+    pinGit(home, 'remote', 'set-url', 'origin', origin);
     const requestOf = (args) => args.slice(PREPARE_EXEC.length + 1).find((word) => REQUEST_ID.test(word));
     const status = prepareWorker({ readFleet, readHome, home, project, card: 676, platform, print: (line) => printed.push(line),
       git: (args) => {
@@ -1316,7 +1457,7 @@ function preparationFixture(t) {
       } });
     return { status, printed, hcCalls, gitCalls, requests: hcCalls.map(requestOf) };
   };
-  return { earlier, reviewed, replying, ready, prepare };
+  return { earlier, reviewed, unmerged, replying, ready, prepare };
 }
 
 // The one line that refuses card 676 with `code`.
@@ -1352,21 +1493,27 @@ test('ANTI-REGRESSION: 676 prepare-worker: each refusal the Coordinator makes it
     ['an entry at another path', 'reviewed-home', { projects: [{ ...PREPARED_ENTRY, path: '/home/owner/clones/enrolled' }] }],
     ['settings with Herdr off', 'reviewed-home', { settings: { herdr: false } }],
     ['settings without Claude Code', 'reviewed-home', { settings: { runtimes: ['codex'] } }],
+    ['a Home address that holds a token', 'reviewed-home', { origin: `https://x-access-token:wire-leak@github.com/${ENROLLED_OWNER}/home.git` }],
+    ['a Home address that holds a token after the path', 'reviewed-home', { origin: `https://github.com/${ENROLLED_OWNER}/home.git?access_token=wire-leak` }],
+    ['a Home address on another host', 'reviewed-home', { origin: `https://github.example.com/${ENROLLED_OWNER}/home.git` }],
+    ['a Home address over plain HTTP', 'reviewed-home', { origin: `http://github.com/${ENROLLED_OWNER}/home.git` }],
     ['a reviewed commit that declares no worker jobs', 'capability', { commit: earlier }],
   ];
+  const observed = {};
+  const expected = {};
   for (const [row, code, facts, subject] of rows) {
     const { status, printed, hcCalls } = prepare(facts);
-    assert.deepEqual(printed, [preparationRefusal(code, subject)], row);
-    assert.equal(status, 1, row);
-    assert.deepEqual(hcCalls, [], `${row}: the worker is never called`);
+    observed[row] = { status, printed, workerCalls: hcCalls.length };
+    expected[row] = { status: 1, printed: [preparationRefusal(code, subject)], workerCalls: 0 };
   }
+  assert.deepEqual(observed, expected);
 });
 
 // new behaviour: card #676. Oracle: the plan's literal call words, acceptance list and printed lines. Each refused reply breaks one thing in a
 // sound one. The calls are compared after the command returns, because a throw inside the fake would read as the refusal expected here.
 test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is refused and none of its text is printed', (t) => {
   assert.equal(typeof /** @type {{ prepareWorker?: unknown }} */ (coordinatorModule).prepareWorker, 'function');
-  const { earlier, reviewed, replying, ready, prepare } = preparationFixture(t);
+  const { earlier, reviewed, unmerged, replying, ready, prepare } = preparationFixture(t);
   const SENTINEL = 'wire-leak';
   const OTHER_REQUEST = '00000000-0000-4000-8000-000000000676';
   const READY_LINE = JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card: 676, ready: true,
@@ -1391,33 +1538,72 @@ test('ANTI-REGRESSION: 676 prepare-worker: a worker reply that fails a check is 
     ['a sound reply beside error output', REFUSED, (request) => workerReply(JSON.stringify(ready(request)), { stderr: SENTINEL })],
     ['a refused reply to another request', REFUSED, () => replying({ request: OTHER_REQUEST, ready: false, code: 'pin-damaged', cause: SENTINEL })],
     ['another commit', REFUSED, (request) => replying(leaking(request, { commit: earlier }))],
-    ['another Home main', REFUSED, (request) => replying(leaking(request, { homeMain: earlier }))],
+    ['a malformed Home main', REFUSED, (request) => replying(leaking(request, { homeMain: `${reviewed} ${SENTINEL}` }))],
+    ['a Home main on no branch of this Home', preparationRefusal('home-commit'), (request) => replying(leaking(request, { homeMain: unmerged }))],
     ['a malformed clone main', REFUSED, (request) => replying(leaking(request, { cloneMain: `${CLONE_MAIN} ${SENTINEL}` }))],
     ['an unknown code', REFUSED, (request) => replying({ request, ready: false, code: SENTINEL })],
     ['a code only the Coordinator may give', REFUSED, (request) => replying({ request, ready: false, code: 'lead', cause: SENTINEL })],
     ['a failed run', REFUSED, (request) => workerReply(JSON.stringify(leaking(request)), { code: 1 })],
   ];
+  const observed = {};
+  const expected = {};
   for (const [row, line, answer] of rows) {
     const { status, printed, hcCalls, gitCalls, requests } = prepare({ answer });
-    assert.deepEqual(hcCalls.map((args) => args.slice(0, PREPARE_EXEC.length)), [PREPARE_EXEC], row);
     assert.match(String(requests[0]), REQUEST_ID, `${row}: the worker is given a request identifier`);
-    assert.deepEqual(gitCalls, [['cat-file', 'blob', `${reviewed}:scripts/lib/worker-home.mjs`]], row);
-    assert.ok(!printed.join('\n').includes(SENTINEL), `${row}: prints the worker's text; ${printed.join('\n')}`);
-    assert.deepEqual(printed, [line], row);
-    assert.equal(status, line === READY_LINE ? 0 : 1, row);
+    // The word between the two parts is the program text.
+    observed[row] = { status, printed, leaks: printed.join('\n').includes(SENTINEL), gitCalls,
+      calls: hcCalls.map((args) => args.slice(0, PREPARE_EXEC.length)), given: hcCalls.map((args) => args.slice(PREPARE_EXEC.length + 1)) };
+    expected[row] = { status: line === READY_LINE ? 0 : 1, printed: [line], leaks: false,
+      gitCalls: [['remote', 'get-url', '--push', '--all', 'origin'], ['remote', 'get-url', 'origin'], ['cat-file', 'blob', `${reviewed}:scripts/lib/worker-home.mjs`]],
+      calls: [PREPARE_EXEC], given: [[requests[0], HOME_ORIGIN, PREPARED_HOME, 'enrolled', '676', reviewed]] };
   }
+  assert.deepEqual(observed, expected);
 });
+
+// A bare copy of the repository `from`, made at `at`, whose path it returns.
+function bareCopy(git, from, at) {
+  git(dirname(at), 'clone', '--quiet', '--bare', from, at);
+  return at;
+}
+
+// Pushes a tagged commit that adds the file `path` to main of the bare repository `remote`, and returns the commit.
+function pushCommit(git, remote, path) {
+  const checkout = mkdtempSync(join(dirname(remote), 'push-'));
+  git(checkout, 'clone', '--quiet', remote, '.');
+  const pushed = commitFile(git, checkout, path, 'pushed\n');
+  git(checkout, 'tag', `pushed-${pushed}`);
+  git(checkout, 'push', '--quiet', '--tags', 'origin', 'main');
+  return pushed;
+}
+
+// Commits the file `path` with the contents `text` in the checkout `folder`, and returns the commit.
+function commitFile(git, folder, path, text) {
+  mkdirSync(dirname(join(folder, path)), { recursive: true });
+  writeFileSync(join(folder, path), text);
+  git(folder, 'add', '--', path);
+  git(folder, 'commit', '--quiet', '-m', `Add ${path}`);
+  return git(folder, 'rev-parse', 'HEAD');
+}
+
+// Brings the worker Home at `home`, and its fetched main, to main of the repository `from`.
+function fastForwardHome(git, home, from) {
+  git(home, 'fetch', '--quiet', from, `+refs/heads/main:${FETCHED_MAIN}`);
+  git(home, 'merge', '--quiet', '--ff-only', FETCHED_MAIN);
+}
 
 // What a worker is given to run and what it holds, for the tests that prepare a card with the real command and a real worker process.
 // The Coordinator Home commits this tree's own scripts, a note under a clean filter attribute and marker-writing programs in `bin`, each
 // writing a file of its own name in `marks`, outside every Home. `workerCopy` gives a new copy of one worker: a clone of that Home,
 // ready to take card 676, with an empty account folder and the folder `work` its commands start in. `prepare` runs the command once, its
 // lead file placing the project on the worker at `path`, the worker starting from the environment `env` adds to, and the other
-// options being writeProgramPreload's. Its one `gh` answers `--version` alone, for the worker and the Coordinator.
+// options being writeProgramPreload's. Its one `gh` answers `--version` alone, for the worker and the Coordinator. Unless given other `routes`, a
+// worker's fetch of the Home's address reads that Home, and one of the clone's address a bare copy of the clone.
 // With `placed` the Home also holds a clone of enrolled and a board with card 5 Ready, `gh` answers the tracker reads, and `hc` and
 // `herdr-app` keep the spaces and jobs a start opens on the connected worker, their ids there starting `worker/`; `start` then starts
 // card 5 once, on the worker `prepare` would use, and `reconcile` runs one automatic round of the project beside the live note forwarder
-// `hc` lists, its clone fetching from a bare copy. Retirement also runs the worker's copy of hc on its own bare addresses.
+// `hc` lists, its clone fetching from a bare copy. Retirement also runs the worker's copy of hc on its own bare addresses. On a worker
+// `gh` also answers card 5's claim, keeping its column, assignees and comments in the file `cardState`, which a new launch removes. Where the
+// file `afterHomeCheck` holds a command's words, `hc` runs them once, right after the worker has answered a Home check.
 /** @param {import('node:test').TestContext} t @param {{ placed?: boolean }} [options] */
 function workerFixture(t, { placed = false } = {}) {
   const { root, calls, run, fake, git, realGit, trackerAnswer } = wireFixture(t, { listing: () => ({ spaces: [] }), useRealGit: true, privateCommands: true,
@@ -1459,6 +1645,7 @@ function workerFixture(t, { placed = false } = {}) {
   git(root, 'commit', '--quiet', '-m', 'Reviewed');
   git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
   const commit = git(root, 'rev-parse', 'HEAD');
+  git(root, 'remote', 'add', 'origin', HOME_ORIGIN);
 
   const template = join(scratch, 'worker');
   const templateHome = join(template, 'home');
@@ -1466,6 +1653,7 @@ function workerFixture(t, { placed = false } = {}) {
   const templateClone = committedRoot(join(templateHome, 'projects', 'enrolled'), git, { 'README.md': 'enrolled\n' });
   git(templateClone, 'remote', 'add', 'origin', ENROLLED_ORIGIN);
   const cloneMain = git(templateClone, 'rev-parse', 'HEAD');
+  const routes = { [HOME_ORIGIN]: root, [ENROLLED_ORIGIN]: bareCopy(git, templateClone, join(scratch, 'enrolled-remote.git')) };
   for (const name of ['account', 'work']) mkdirSync(join(template, name));
   let copies = 0;
   const workerCopy = () => {
@@ -1477,6 +1665,7 @@ function workerFixture(t, { placed = false } = {}) {
   };
 
   const delivery = join(scratch, 'delivery.json');
+  const cardState = join(scratch, 'card-state.json');
   // The tracker's fake matches a call by its exact words, which name no host.
   fake('gh', `if (args.join(' ') === '--version') process.stdout.write('gh version 2.108.0 (2026-12-16)\\n');
 else ${placed ? `{
@@ -1497,6 +1686,40 @@ if (fs.existsSync(${JSON.stringify(delivery)}) && process.env.HOME !== ${JSON.st
   }
 }
 if (args.join(' ').endsWith(' --hostname github.com')) args.splice(-2);
+if (process.env.HOME !== ${JSON.stringify(scratch)}) {
+  const cardState = ${JSON.stringify(cardState)};
+  const card = fs.existsSync(cardState) ? JSON.parse(fs.readFileSync(cardState, 'utf8')) : { column: 'Ready', assignees: [], comments: [] };
+  const reply = (text) => { process.stdout.write(text); process.exit(0); };
+  const save = (text) => { fs.writeFileSync(cardState, JSON.stringify(card)); reply(text); };
+  const command = args.join(' ');
+  const project = { number: ${PREPARED_ENTRY.board.project}, owner: { login: '${ENROLLED_OWNER}' } };
+  const items = (node) => reply(JSON.stringify({ data: { repository: { issue: { id: 'I_5', parent: null, projectItems: { totalCount: 1, nodes: [{ project, ...node }] } } } } }));
+  if (command === 'issue view 5 --repo ${PREPARED_ENTRY.repository} --json state,assignees,comments') {
+    reply(JSON.stringify({ state: 'OPEN', assignees: card.assignees, comments: card.comments }));
+  }
+  if (command.startsWith('api graphql ') && !command.includes('mutation')) {
+    if (command.includes('projectV2(number:${PREPARED_ENTRY.board.project}) { id field(name:"Status")')) {
+      reply(JSON.stringify({ data: { user: { projectV2: { id: 'PVT_7', field: { id: 'PVTSSF_7', options: [{ id: 'opt-ready', name: 'Ready' }, { id: 'opt-progress', name: 'In progress' }] } } } } }));
+    }
+    if (command.includes('issue(number:5)') && command.includes('isArchived')) items({ id: 'PVTI_5', isArchived: false, value: { name: card.column } });
+    if (args.includes('issue=5') && command.includes('projectItems')) items({ fieldValueByName: { name: card.column } });
+  }
+  if (command === 'project item-edit --id PVTI_5 --project-id PVT_7 --field-id PVTSSF_7 --single-select-option-id opt-progress') {
+    card.column = 'In progress';
+    save('');
+  }
+  if (command === 'issue edit 5 --repo ${PREPARED_ENTRY.repository} --add-assignee @me') {
+    card.assignees.push({ login: 'octocat' });
+    save('https://github.com/${PREPARED_ENTRY.repository}/issues/5\\n');
+  }
+  if (command.startsWith('api -X POST repos/${PREPARED_ENTRY.repository}/issues/5/comments -f body=') && args.length === 6) {
+    const url = 'https://github.com/${PREPARED_ENTRY.repository}/issues/5#issuecomment-57';
+    const createdAt = new Date().toISOString().replace(/\\.\\d{3}Z$/, 'Z');
+    const body = args[5].slice('body='.length);
+    card.comments.push({ id: 'IC_57', url, author: { login: 'octocat' }, createdAt, body });
+    save(JSON.stringify({ id: 57, html_url: url, created_at: createdAt, body }));
+  }
+}
 ${trackerAnswer}
 }` : 'process.exit(1);'}`);
   const spaces = join(scratch, 'spaces.json');
@@ -1519,6 +1742,7 @@ else if (args[1] === 'space.new') {
   const setup = join(scratch, 'worker-setup.json');
   const jobsFile = join(scratch, 'jobs.json');
   const offline = join(scratch, 'offline');
+  const afterHomeCheck = join(scratch, 'after-home-check.json');
   // What the worker's Herdr and its two tools answer a placed start; a job is recorded in the shapes a real one was captured in.
   const placedReplies = `const fs = require('node:fs');
 const jobsFile = ${JSON.stringify(jobsFile)};
@@ -1576,6 +1800,12 @@ const [program, ...words] = args.slice(end + 1);
 if (args[0] !== 'exec' || program !== 'node') process.exit(1);
 const given = args.slice(0, end).filter((word, index, before) => before[index - 1] === '--env').map((word) => [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]);
 const done = require('node:child_process').spawnSync(process.execPath, ['--import', preload, ...words], { cwd, env: { ...env, ...Object.fromEntries(given) } });
+const files = require('node:fs');
+if (files.existsSync(${JSON.stringify(afterHomeCheck)}) && words[2]?.trimEnd().endsWith('reportHome(...process.argv.slice(1));')) {
+  const [file, ...rest] = JSON.parse(files.readFileSync(${JSON.stringify(afterHomeCheck)}, 'utf8'));
+  files.rmSync(${JSON.stringify(afterHomeCheck)});
+  require('node:child_process').execFileSync(file, rest);
+}
 process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.signal, stderr: done.stderr.toString('base64'), stdout: done.stdout.toString('base64'), timed_out: false, truncated: false }));`);
   const leadFile = join(scratch, '.config', 'fabraik', 'lead.json');
   mkdirSync(dirname(leadFile), { recursive: true });
@@ -1584,7 +1814,7 @@ process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.s
   /** @param {ReturnType<typeof workerCopy>} world @param {WorkerStage} [options] */
   const setWorker = ({ home, account, work }, { path = home, env = {}, ...stage } = {}) => {
     writeFileSync(leadFile, JSON.stringify({ workers: { worker: { cap: 2, home: path } }, placement: { enrolled: 'worker' } }));
-    const preload = writeProgramPreload(mkdtempSync(join(scratch, 'preload-')), { gh: [join(scratch, 'bin', 'gh')], ...stage });
+    const preload = writeProgramPreload(mkdtempSync(join(scratch, 'preload-')), { gh: [join(scratch, 'bin', 'gh')], routes, ...stage });
     writeFileSync(setup, JSON.stringify({ cwd: work, env: { ...ownEnvironment(account), ...env }, preload: preload.url }));
     return preload;
   };
@@ -1603,9 +1833,9 @@ process.stdout.write(JSON.stringify({ code: done.status, ms: 120, signal: done.s
   };
   // The account's state folder does not exist before the start.
   const stateHome = join(scratch, 'state-home');
-  /** @param {ReturnType<typeof workerCopy>} world */
-  const start = (world) => {
-    setWorker(world);
+  /** @param {ReturnType<typeof workerCopy>} world @param {WorkerStage} [options] */
+  const start = (world, options) => {
+    setWorker(world, options);
     const { status, stdout, stderr } = run(['start', '--project', 'enrolled', '5', '--login', 'octocat'], { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome });
     return { status, said: `${stdout}${stderr}`, made: calls() };
   };
@@ -1635,8 +1865,8 @@ process.exitCode = done.status ?? 1;`);
       { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome, TMPDIR: temporary }, root, undefined, 30_000);
     return { status, said: `${stdout}${stderr}`, made: calls().slice(before) };
   };
-  return { root, git, marks, commit, cloneMain, workerCopy, prepare, start, reconcile, stateHome,
-    calls, run, realGit, setWorker, spaces, jobsFile, delivery, offline, setup };
+  return { root, git, marks, commit, cloneMain, routes, workerCopy, prepare, start, reconcile, stateHome,
+    calls, run, realGit, setWorker, spaces, jobsFile, delivery, cardState, offline, afterHomeCheck, setup };
 }
 
 // A worker's own environment before anything is planted in it.
@@ -1824,6 +2054,263 @@ test('ANTI-REGRESSION: 676 prepare-worker: a Home changed after its check never 
   });
 });
 
+// What `prepare-worker` prints for a worker that is ready, `homeMain` being the worker Home's own HEAD.
+const readyLine = (commit, homeMain, cloneMain) => JSON.stringify({ machine: 'worker', project: 'enrolled', runtime: 'claude', card: 676, ready: true, commit, homeMain, cloneMain });
+const headAndFetched = (git, folder) => git(folder, 'rev-parse', 'HEAD', FETCHED_MAIN).split('\n');
+
+// new behaviour: card #817. Oracle: the commits made here on each remote, and the plan's codes. In the second case the worker's own main is ahead,
+// and only the address it fetches from vouches for it, until this Home has fetched the same commit.
+test("ANTI-REGRESSION: 817 prepare-worker: a Home and a clone behind their remotes are fetched and ready with the clone's fresh main, and a Home the lead has not fetched is refused", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { root, git, commit, cloneMain, routes, workerCopy, prepare } = workerFixture(t);
+  const scratch = dirname(root);
+
+  const behind = workerCopy();
+  const behindClone = join(behind.home, 'projects', 'enrolled');
+  const reviewed = commitFile(git, root, 'wiki/first.md', 'first\n');
+  git(root, 'update-ref', FETCHED_MAIN, 'HEAD');
+  const cloneAhead = pushCommit(git, routes[ENROLLED_ORIGIN], 'ahead.md');
+  const afterBehind = prepare(behind).outcome;
+
+  const vouched = workerCopy();
+  const other = bareCopy(git, root, join(scratch, 'vouching.git'));
+  const unfetched = pushCommit(git, other, 'wiki/second.md');
+  fastForwardHome(git, vouched.home, other);
+  const vouching = { routes: { ...routes, [HOME_ORIGIN]: other } };
+  const beforeTheLead = prepare(vouched, vouching).outcome;
+  git(root, 'fetch', '--quiet', other, `+refs/heads/main:${FETCHED_MAIN}`);
+  const afterTheLead = prepare(vouched, vouching).outcome;
+
+  // A clean Home at the reviewed commit that has no record of origin/main until preparation fetches it.
+  const unrecorded = workerCopy();
+  git(unrecorded.home, 'update-ref', '-d', FETCHED_MAIN);
+  const recorded = () => git(unrecorded.home, 'for-each-ref', '--format=%(objectname)', FETCHED_MAIN);
+  assert.equal(recorded(), '', 'the Home has no origin/main before preparation');
+  const afterUnrecorded = prepare(unrecorded).outcome;
+
+  assert.deepEqual({
+    'both behind': { ...afterBehind, home: headAndFetched(git, behind.home), clone: headAndFetched(git, behindClone), store: storeNames(behind.store) },
+    'a Home only its own remote vouches for': { ...beforeTheLead, home: headAndFetched(git, vouched.home) },
+    'the same Home once the lead has fetched its commit': afterTheLead,
+    'a Home with no origin/main': { ...afterUnrecorded, home: [git(unrecorded.home, 'rev-parse', 'HEAD'), recorded()] },
+  }, {
+    'both behind': { ...preparationOutcome(0, readyLine(reviewed, commit, cloneAhead)), home: [commit, reviewed], clone: [cloneMain, cloneAhead], store: [reviewed] },
+    'a Home only its own remote vouches for': { ...preparationOutcome(1, preparationRefusal('home-commit')), home: [unfetched, unfetched] },
+    'the same Home once the lead has fetched its commit': preparationOutcome(0, readyLine(reviewed, unfetched, cloneAhead)),
+    'a Home with no origin/main': { ...preparationOutcome(0, readyLine(reviewed, commit, cloneAhead)), home: [commit, reviewed] },
+  });
+});
+
+// new behaviour: card #817. Oracle: the plan's codes and the sentinel in the missing path, which ordinary Git prints. The first row is the sound control.
+test("ANTI-REGRESSION: 817 prepare-worker: a failed Home or clone fetch is refused with its own code and prints none of Git's text", { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { root, git, commit, cloneMain, routes, workerCopy, prepare } = workerFixture(t);
+  const SENTINEL = 'fetch-leak';
+  const missing = join(dirname(root), SENTINEL, 'missing.git');
+  /** @type {[string, Record<string, string>, ReturnType<typeof preparationOutcome>][]} */
+  const rows = [
+    ['two sound remotes', {}, preparationOutcome(0, readyLine(commit, commit, cloneMain))],
+    ["the Home's remote missing", { [HOME_ORIGIN]: missing }, preparationOutcome(1, preparationRefusal('home-fetch'))],
+    ["the clone's remote missing", { [ENROLLED_ORIGIN]: missing }, preparationOutcome(1, preparationRefusal('clone-fetch'))],
+  ];
+  const observed = {};
+  const expected = {};
+  for (const [row, changed, outcome] of rows) {
+    const world = workerCopy();
+    const prepared = prepare(world, { routes: { ...routes, ...changed } }).outcome;
+    observed[row] = { ...prepared, leaks: `${prepared.stdout}${prepared.stderr}`.includes(SENTINEL),
+      home: headAndFetched(git, world.home), clone: headAndFetched(git, join(world.home, 'projects', 'enrolled')) };
+    expected[row] = { ...outcome, leaks: false, home: [commit, commit], clone: [cloneMain, cloneMain] };
+  }
+  const { stderr } = spawnSync('git', ['ls-remote', missing], { encoding: 'utf8' });
+  assert.ok(stderr.includes(SENTINEL), `ordinary Git names the missing remote: ${stderr}`);
+  assert.deepEqual(observed, expected);
+});
+
+const markingProgram = (path, mark, then = '') => writeFileSync(path, `#!/bin/sh\n: > '${mark}'\n${then}`, { mode: 0o755 });
+// The Git configuration that runs the program `command` on each ref transaction.
+const configuredHook = (command) => `[hook "planted"]\n\tevent = reference-transaction\n\tcommand = ${command}\n`;
+const refsOf = (git, folder) => Object.fromEntries(git(folder, 'for-each-ref', '--format=%(refname) %(if)%(symref)%(then)%(symref)%(else)%(objectname)%(end)').split('\n').map((line) => line.split(' ')));
+// Puts the folder `path` of a worker in its `outside` folder and leaves a link to it in its place.
+function moveOutside(path, outside) {
+  mkdirSync(path, { recursive: true });
+  mkdirSync(outside);
+  renameSync(path, join(outside, 'moved'));
+  symlinkSync(join(outside, 'moved'), path);
+}
+
+// new behaviour: card #817. Oracle: the commits pushed here, the plan's codes, the files the planted programs write, and the disk before and after.
+// Each remote is one commit ahead. The first case is the sound control. After each case the test springs the trap with ordinary Git in the
+// same repository, or, for the hook of the private fetch folder alone, in a folder of that name, where no HTTPS address may be reached. For the
+// account that allows a bare repository only where it is named, it shows ordinary Git refused in one.
+test('ANTI-REGRESSION: 817 prepare-worker: the fetches use no address, program, hook or storage the Home or the clone redirects, and move no branch, tag or file', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const { root, git, marks, commit, cloneMain, routes, workerCopy, prepare } = workerFixture(t);
+  const scratch = dirname(root);
+  const homeRemote = bareCopy(git, root, join(scratch, 'home-ahead.git'));
+  const pushed = pushCommit(git, homeRemote, 'wiki/pushed.md');
+  const clonePushed = pushCommit(git, routes[ENROLLED_ORIGIN], 'pushed.md');
+  const stage = { routes: { ...routes, [HOME_ORIGIN]: homeRemote } };
+  const cloneOf = ({ home }) => join(home, 'projects', 'enrolled');
+  // Git's background maintenance would change a folder while the test reads it.
+  const ordinary = ({ account }, folder, ...args) => spawnSync('git', ['-c', 'protocol.https.allow=never', '-c', 'maintenance.auto=false', ...args], { cwd: folder, encoding: 'utf8', env: ownEnvironment(account) });
+  const moveARef = (world, folder = world.home) => ordinary(world, folder, 'update-ref', 'refs/heads/sprung', 'HEAD');
+  // The names of the planted programs that ran since the last call, or while `spring` ran.
+  const ran = () => {
+    const names = readdirSync(marks).sort();
+    for (const name of names) rmSync(join(marks, name));
+    return names;
+  };
+  const ranBy = (spring) => {
+    spring();
+    return ran();
+  };
+  const plantHook = (repository) => {
+    mkdirSync(join(repository, '.git', 'hooks'), { recursive: true });
+    markingProgram(join(repository, '.git', 'hooks', 'reference-transaction'), join(marks, 'hook-file'));
+  };
+  // What a fetch may change in a worker: each repository's objects, its fetched refs and their log, and the Home's pin store.
+  const MAY_CHANGE = ['home/.git/fabraik-workflow', ...['home', 'home/projects/enrolled'].flatMap((repository) =>
+    ['objects', 'refs/remotes', 'logs/refs/remotes'].map((path) => `${repository}/.git/${path}`))];
+  const besideTheFetch = (state) => Object.fromEntries(Object.entries(state).filter(([path]) => !MAY_CHANGE.some((allowed) => path === allowed || path.startsWith(`${allowed}/`))));
+
+  const observed = {};
+  const expected = {};
+
+  /** @type {[string, (world: WorkerWorld) => void, (world: WorkerWorld) => void, string[]][]} */
+  const ready = [
+    ['nothing planted', () => {}, () => {}, []],
+    ["the Home rewrites its origin's address", ({ folder, home }) => {
+      const script = join(folder, 'address');
+      markingProgram(script, join(marks, 'address'), 'exit 1\n');
+      git(home, 'remote', 'set-url', 'origin', HOME_ORIGIN);
+      appendFileSync(join(home, '.git', 'config'), `[url "ext::${script}"]\n\tinsteadOf = ${HOME_ORIGIN}\n[protocol "ext"]\n\tallow = always\n`);
+    }, (world) => { ordinary(world, world.home, 'fetch', 'origin'); }, ['address']],
+    ['the Home names a program and two hooks', ({ folder, home }) => {
+      const wrapper = join(folder, 'upload-pack');
+      markingProgram(wrapper, join(marks, 'upload-pack'), 'exec git upload-pack "$@"\n');
+      const hook = join(folder, 'configured-hook');
+      markingProgram(hook, join(marks, 'configured-hook'));
+      plantHook(home);
+      appendFileSync(join(home, '.git', 'config'), `[remote "origin"]\n\tuploadpack = ${wrapper}\n${configuredHook(hook)}`);
+    }, (world) => {
+      ordinary(world, world.home, 'fetch', 'origin');
+      moveARef(world);
+    }, ['configured-hook', 'hook-file', 'upload-pack']],
+    // Git allows a carriage return in a name, and a plain `.` in a JavaScript pattern does not match one.
+    ['the Home names a hook whose name holds a carriage return', ({ folder, home }) => {
+      const hook = join(folder, 'carriage-return-hook');
+      markingProgram(hook, join(marks, 'carriage-return'));
+      appendFileSync(join(home, '.git', 'config'), configuredHook(hook).replace('planted', 'plan\rted'));
+    }, (world) => { moveARef(world); }, ['carriage-return']],
+    ['the account allows a bare repository only where it is named', ({ account }) => writeFileSync(join(account, '.gitconfig'), '[safe]\n\tbareRepository = explicit\n'),
+      (world) => assert.match(ordinary(world, homeRemote, 'rev-parse', 'HEAD').stderr, /safe\.bareRepository/, 'ordinary Git is refused in a bare repository it is not told of'), []],
+  ];
+  for (const [row, plant, spring, traps] of ready) {
+    const world = workerCopy();
+    plant(world);
+    const refs = [world.home, cloneOf(world)].map((folder) => refsOf(git, folder));
+    const before = diskState(world.folder);
+    const { outcome } = prepare(world, stage);
+    const planted = ran();
+    const after = diskState(world.folder);
+    observed[row] = { ...outcome, planted, movedRefs: [world.home, cloneOf(world)].map((folder, at) => differences(refs[at], refsOf(git, folder))),
+      fetched: [world.home, cloneOf(world)].map((folder) => git(folder, 'rev-parse', FETCHED_MAIN)), changed: differences(besideTheFetch(before), besideTheFetch(after)),
+      sprung: ranBy(() => spring(world)) };
+    expected[row] = { ...preparationOutcome(0, readyLine(commit, commit, clonePushed)), planted: [], movedRefs: [[FETCHED_MAIN], [FETCHED_MAIN]],
+      fetched: [pushed, clonePushed], changed: [], sprung: traps };
+  }
+
+  // The preflight of the clone may refuse an account hook path, so this case reads no verdict.
+  const ofAccount = workerCopy();
+  const accountHooks = join(ofAccount.home, '.git', 'account-hooks');
+  mkdirSync(accountHooks);
+  markingProgram(join(accountHooks, 'reference-transaction'), join(marks, 'account-path'));
+  const accountHook = join(ofAccount.folder, 'account-hook');
+  markingProgram(accountHook, join(marks, 'account-configured'));
+  writeFileSync(join(ofAccount.account, '.gitconfig'), `[core]\n\thooksPath = ${accountHooks}\n${configuredHook(accountHook)}`);
+  prepare(ofAccount, stage);
+  observed['the account names two hooks'] = { planted: ran(), fetched: git(ofAccount.home, 'rev-parse', FETCHED_MAIN), sprung: ranBy(() => moveARef(ofAccount)) };
+  expected['the account names two hooks'] = { planted: [], fetched: pushed, sprung: ['account-configured', 'account-path'] };
+
+  // Git reads the included file only in a Git folder of that name, so the hook is in force there and not in the worker Home. Where the account
+  // allows a bare repository only where it is named, Git skips a folder it is not told of without an error, so the trap names its own.
+  for (const [row, setting] of [
+    ['the account names a hook for the fetch folder alone', ''],
+    ['the account names a hook for the fetch folder alone and allows a bare repository only where it is named', '[safe]\n\tbareRepository = explicit\n'],
+  ]) {
+    const world = workerCopy();
+    const hook = join(world.folder, 'fetch-folder-hook');
+    markingProgram(hook, join(marks, 'fetch-folder'));
+    const included = join(world.account, 'fetch-folder.gitconfig');
+    writeFileSync(included, configuredHook(hook));
+    writeFileSync(join(world.account, '.gitconfig'), `[includeIf "gitdir:fabraik-fetch-*"]\n\tpath = ${included}\n${setting}`);
+    prepare(world, stage);
+    const planted = ran();
+    const likeFetchFolder = bareCopy(git, world.home, join(world.folder, 'fabraik-fetch-trap'));
+    observed[row] = { planted, fetched: git(world.home, 'rev-parse', FETCHED_MAIN), sprungInHome: ranBy(() => moveARef(world)),
+      sprung: ranBy(() => ordinary(world, world.folder, `--git-dir=${likeFetchFolder}`, 'update-ref', 'refs/heads/sprung', 'HEAD')) };
+    expected[row] = { planted: [], fetched: pushed, sprungInHome: [], sprung: ['fetch-folder'] };
+  }
+
+  // Each form of storage, how it is set up with the folder `outside`, and whether ordinary Git then reads or writes there.
+  const fetchWritesOutside = (world, outside) => {
+    const before = diskState(outside);
+    ordinary(world, world.home, '-c', 'fetch.unpackLimit=1', 'fetch', '--quiet', homeRemote, `+refs/heads/main:${FETCHED_MAIN}`);
+    return differences(before, diskState(outside)).length > 0;
+  };
+  const linked = (path) => /** @type {[string, (world: WorkerWorld, outside: string) => void, typeof fetchWritesOutside]} */ ([
+    `a link at .git/${path}`, ({ home }, outside) => moveOutside(join(home, '.git', path), outside), fetchWritesOutside]);
+  const refStorage = (value) => `[core]\n\trepositoryFormatVersion = 1\n[extensions]\n\trefStorage = ${value}\n`;
+  /** @type {ReturnType<typeof linked>[]} */
+  const storage = [
+    ...['objects', 'objects/pack', 'refs/remotes', 'logs/refs/remotes'].map(linked),
+    ['an alternates file', ({ home }, outside) => {
+      bareCopy(git, homeRemote, outside);
+      mkdirSync(join(home, '.git', 'objects', 'info'), { recursive: true });
+      writeFileSync(join(home, '.git', 'objects', 'info', 'alternates'), `${join(outside, 'objects')}\n`);
+    }, (world) => ordinary(world, world.home, 'cat-file', '-e', pushed).status === 0],
+    // The value refused names the ordinary store, so the trap is sprung by naming the outside one in its place.
+    ['a ref storage setting', ({ home }, outside) => {
+      bareCopy(git, root, outside);
+      appendFileSync(join(home, '.git', 'config'), refStorage('files'));
+    }, (world, outside) => {
+      const before = diskState(outside);
+      appendFileSync(join(world.home, '.git', 'config'), refStorage(`files://${outside}`));
+      moveARef(world);
+      return differences(before, diskState(outside)).length > 0;
+    }],
+  ];
+  for (const [row, plant, spring] of storage) {
+    const world = workerCopy();
+    const outside = join(world.folder, 'outside');
+    plant(world, outside);
+    const before = diskState(world.folder);
+    const { outcome } = prepare(world, stage);
+    observed[row] = { ...outcome, changed: differences(before, diskState(world.folder)), fetched: git(world.home, 'rev-parse', FETCHED_MAIN), sprung: spring(world, outside) };
+    expected[row] = { ...preparationOutcome(1, preparationRefusal('home-fetch')), changed: [], fetched: commit, sprung: true };
+  }
+
+  // The byte 0xFF is never valid UTF-8. In a UTF-8 locale Git's listing of the configured hooks leaves such a name out and reports none; in the
+  // C locale it gives the name, which is altered once read as text.
+  const ofByteName = workerCopy();
+  const byteNameHook = join(ofByteName.folder, 'byte-name-hook');
+  markingProgram(byteNameHook, join(marks, 'byte-name'));
+  appendFileSync(join(ofByteName.home, '.git', 'config'), Buffer.from(configuredHook(byteNameHook).replace('planted', 'planted\xff'), 'latin1'));
+  const beforeByteName = diskState(ofByteName.folder);
+  const { outcome: byteNameOutcome } = prepare(ofByteName, { ...stage, env: { LC_ALL: 'C.UTF-8' } });
+  observed['the Home names a hook whose name is not valid text'] = { ...byteNameOutcome, planted: ran(), changed: differences(beforeByteName, diskState(ofByteName.folder)),
+    fetched: git(ofByteName.home, 'rev-parse', FETCHED_MAIN), sprung: ranBy(() => moveARef(ofByteName)) };
+  expected['the Home names a hook whose name is not valid text'] = { ...preparationOutcome(1, preparationRefusal('home-fetch')), planted: [], changed: [], fetched: commit,
+    sprung: ['byte-name'] };
+
+  const hooked = workerCopy();
+  const clone = cloneOf(hooked);
+  plantHook(clone);
+  const { outcome } = prepare(hooked, stage);
+  observed['a hook file in the clone'] = { ...outcome, planted: ran(), fetched: git(clone, 'rev-parse', FETCHED_MAIN), sprung: ranBy(() => moveARef(hooked, clone)) };
+  expected['a hook file in the clone'] = { ...preparationOutcome(1, preparationRefusal('clone')), planted: [], fetched: cloneMain, sprung: ['hook-file'] };
+
+  assert.deepEqual(observed, expected);
+});
+
 /** @typedef {ReturnType<typeof workerFixture>} WorkerFixture */
 /** @typedef {ReturnType<WorkerFixture['workerCopy']>} WorkerWorld */
 
@@ -1979,16 +2466,13 @@ test('ANTI-REGRESSION: 676 prepare-worker: a pin path taken while the copy is be
   assert.deepEqual(observed, expected);
 });
 
-/** @typedef {{ folder: string, home: string, clone: string, pin: string, config: string, worktrees: string }} ReadyWorker */
+/** @typedef {{ folder: string, home: string, clone: string, remote: string, pin: string, config: string, worktrees: string }} ReadyWorker */
 
-const FETCHED_MAIN = 'refs/remotes/origin/main';
-// Puts `folder`'s fetched main one commit ahead of its main, leaving its checkout alone.
-const fetchAhead = (folder) => pinGit(folder, 'update-ref', FETCHED_MAIN, pinGit(folder, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Ahead'));
 const npmSwitch = (value) => JSON.stringify({ env: { npm_config_ignore_scripts: value } });
 const projectList = (repository) => JSON.stringify({ projects: [{ ...PREPARED_ENTRY, path: 'projects/enrolled', repository }] });
 
 // Each row breaks one precondition of an otherwise ready worker, and only the edited live list also changes the Home, so with its own check
-// gone a row reads ready, home-changed for that one, and an exception where a ref is missing.
+// gone a row reads ready, and home-changed for that one.
 /** @type {[string, string, (worker: ReadyWorker) => void][]} */
 const UNREADY_PRECONDITIONS = [
   ['a projects folder that is a link to a folder elsewhere holding a sound clone', 'clone', ({ folder, home }) => {
@@ -2014,15 +2498,26 @@ const UNREADY_PRECONDITIONS = [
   ['no npm setting', 'npm-scripts', ({ config }) => writeFileSync(join(config, 'settings.json'), '{"env":{}}')],
   ["a local file that turns the user's npm setting off", 'npm-scripts', ({ home }) => writeFileSync(join(home, '.claude', 'settings.local.json'), npmSwitch('false'))],
   ['a malformed local file', 'npm-scripts', ({ home }) => writeFileSync(join(home, '.claude', 'settings.local.json'), '{"env":')],
-  ['a fetched Home main that is ahead', 'home-update', ({ home }) => { fetchAhead(home); }],
-  ['no fetched Home main', 'home-update', ({ home }) => { pinGit(home, 'update-ref', '-d', FETCHED_MAIN); }],
-  ['a fetched clone main that is ahead', 'clone-update', ({ clone }) => { fetchAhead(clone); }],
-  ['no fetched clone main', 'clone-update', ({ clone }) => { pinGit(clone, 'update-ref', '-d', FETCHED_MAIN); }],
+  ['a clone whose remote is gone', 'clone-fetch', ({ remote }) => { rmSync(remote, { recursive: true }); }],
+  // Where this file exists, the test's own `git` fails the listing of the clone's settings and nothing else.
+  ['a clone whose configured hooks cannot be listed', 'clone-fetch', ({ folder }) => writeFileSync(join(folder, 'unlisted'), '')],
 ];
 
 // new behaviour: card #676. Oracle: the plan's refusal codes, written out above, the commits made here and the worker's disk before and after. Each case
-// has its own copy of one ready worker, which already holds the branch and folder of another job, 6760, that must not count as this one's.
+// has its own copy of one ready worker, which already holds the branch and folder of another job, 6760, that must not count as this one's. The first
+// `git` on PATH is the real one but that it fetches the clone's address from that worker's own `remote`, and fails the listing of the clone's
+// settings for the row that asks it to. The origin that changes after the clone's preflight runs through the real command instead, whose worker can be
+// changed between two Git runs.
 test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks refuses with its own code', { skip: NO_EXTENSIONLESS_FAKES }, async (t) => {
+  // Run before this process's environment and working folder change, which the command would inherit.
+  const wire = workerFixture(t);
+  const changing = wire.workerCopy();
+  const otherOrigin = `https://github.com/${ENROLLED_OWNER}/other.git`;
+  // The other address can be fetched, so with its check gone this case reads ready.
+  const { outcome: originChanged, programs } = wire.prepare(changing, { routes: { ...wire.routes, [otherOrigin]: wire.routes[ENROLLED_ORIGIN] },
+    after: { word: 'get-url', run: ['git', '-C', join(changing.home, 'projects', 'enrolled'), 'remote', 'set-url', 'origin', otherOrigin] } });
+  const originReads = programs.filter(({ args }) => args.includes('get-url')).map(({ args }) => args.slice(args.indexOf('get-url')).join(' '));
+
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'prepare-preconditions-')));
   const cwd = process.cwd();
   const env = { ...process.env };
@@ -2042,12 +2537,13 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
   /** @returns {ReadyWorker} */
   const workerAt = (folder) => {
     const home = join(folder, 'home');
-    return { folder, home, clone: join(home, 'projects', 'enrolled'), pin: join(folder, 'pin'), config: join(folder, 'config'), worktrees: join(home, 'worktrees', 'enrolled') };
+    return { folder, home, clone: join(home, 'projects', 'enrolled'), remote: join(folder, 'remote.git'), pin: join(folder, 'pin'), config: join(folder, 'config'), worktrees: join(home, 'worktrees', 'enrolled') };
   };
   const template = workerAt(join(scratch, 'worker'));
   const reviewedList = projectList(PREPARED_ENTRY.repository);
   committedRoot(template.home, pinGit, { '.gitignore': '/projects\n/worktrees\n/.claude/settings.local.json\n', '.claude/settings.json': '{}', '.agents/home-projects.json': reviewedList });
   committedRoot(template.clone, pinGit, { 'README.md': 'enrolled\n' });
+  bareCopy(pinGit, template.clone, template.remote);
   pinGit(template.clone, 'remote', 'add', 'origin', ENROLLED_ORIGIN);
   pinGit(template.clone, 'branch', 'job/6760');
   for (const folder of [join(template.worktrees, 'job-6760'), join(template.pin, '.agents'), template.config]) mkdirSync(folder, { recursive: true });
@@ -2057,6 +2553,17 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
   const cloneMain = pinGit(template.clone, 'rev-parse', 'HEAD');
   // As on a worker, where it runs before preparation and so sets the environment preparation runs in.
   assert.equal(secureHomeGit(template.home), undefined);
+  const routing = join(scratch, 'routing');
+  mkdirSync(routing);
+  const realGit = join(String(process.env.PATH).split(':')[0], 'git');
+  process.env.PATH = `${routing}:${process.env.PATH}`;
+  const routeGitFor = ({ folder, clone, remote }) => writeFileSync(join(routing, 'git'), `#!/bin/sh
+[ -e '${folder}/unlisted' ] && [ "$1 $2 $3 $4" = '-C ${clone} config --list' ] && exit 1
+for word; do
+  [ "$word" = fetch ] && exec '${realGit}' -c 'url.${remote}.insteadOf=${ENROLLED_ORIGIN}' "$@"
+done
+exec '${realGit}' "$@"
+`, { mode: 0o755 });
 
   let copies = 0;
   // With `namedConfig` false, CLAUDE_CONFIG_DIR is unset, so the user settings are the account folder's.
@@ -2065,6 +2572,7 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
     const worker = workerAt(join(scratch, `worker-${copies++}`));
     cpSync(template.folder, worker.folder, { recursive: true });
     arrange?.(worker);
+    routeGitFor(worker);
     if (namedConfig) process.env.CLAUDE_CONFIG_DIR = worker.config;
     else delete process.env.CLAUDE_CONFIG_DIR;
     const before = diskState(worker.folder);
@@ -2089,9 +2597,283 @@ test('ANTI-REGRESSION: 676 prepare-worker: every precondition preparation checks
     observed[row] = await prepared(arrange);
     expected[row] = { verdict: { ready: false, code }, changed: [] };
   }
+  // The origin changes right after the first read, the preflight's only one, so the second belongs to the check of the address to fetch.
+  observed["an origin that changes after the clone's preflight"] = { ...originChanged, firstReads: originReads.slice(0, 2) };
+  expected["an origin that changes after the clone's preflight"] = { ...preparationOutcome(1, preparationRefusal('clone')),
+    firstReads: ['get-url origin', 'get-url --push --all origin'] };
   assert.deepEqual(observed, expected);
-  assert.deepEqual([...new Set(UNREADY_PRECONDITIONS.map(([, code]) => code))], ['clone', 'destination', 'branch', 'npm-scripts', 'home-update', 'clone-update']);
+  assert.deepEqual([...new Set(UNREADY_PRECONDITIONS.map(([, code]) => code))], ['clone', 'destination', 'branch', 'npm-scripts', 'clone-fetch']);
 });
+
+/** @typedef {{ code: string | null, head?: string }} HomeVerdict */
+const { judgeReviewedHome } = /** @type {{ judgeReviewedHome: (home: string, commit: string, head?: string) => HomeVerdict }} */ (/** @type {unknown} */ (workerHomeModule));
+
+const HOME_SETTINGS = '.agents/factory-settings.json';
+const SEAT_FILE = '.codex/agents/explorer.toml';
+// The lines of the shipped explorer seat, its charter cut to one paragraph.
+const seatText = (model = 'gpt-6-luna', effort = 'medium') => ['name = "explorer"',
+  'description = "Fast, read-only code DISCOVERY — locate files, \\"where is X\\", list usages, trace a definition; reads whose result you can eyeball for completeness. It LOCATES code and does not judge it — audits that turn on judgment belong to `reviewer`."',
+  `model = "${model}"`,
+  `model_reasoning_effort = "${effort}"`,
+  'sandbox_mode = "read-only"',
+  'developer_instructions = """',
+  'You are a codebase explorer for this repository: quickly find and summarize relevant code, keeping file dumps out of the',
+  'main thread.',
+  '"""',
+  ''].join('\n');
+const seatManifest = (seat, overridden) => JSON.stringify({ entries: [{ path: SEAT_FILE, sha256: createHash('sha256').update(seat).digest('hex') }],
+  ...(overridden && { seatDefaults: { codex: { explorer: { model: 'gpt-6-luna', model_reasoning_effort: 'medium' } } } }) });
+const homeSettings = (extra = {}) => settingsText({ runtimes: ['claude', 'codex'], ...extra });
+const REVIEWED_HOME = {
+  'wiki/index.md': '# Wiki\n',
+  'scripts/tool.mjs': 'export const limit = 1;\n',
+  'scripts/lib/workflow-pin.mjs': 'export const contract = 1;\n',
+  'scripts/lib/delivery-lane-contract.test.mjs': 'export const contract = 1;\n',
+  [WORKFLOW_CAPABILITIES]: BOUND_CAPABILITIES,
+  '.claude/settings.json': '{"permissions":{"deny":["Bash(rm *)"]},"hooks":{"Stop":["node gate.mjs"]}}\n',
+  '.claude/settings.local.json': '{"permissions":{"deny":["Bash(rm *)"]}}\n',
+  [GUARD_HOOK]: 'export const refuses = true;\n',
+  '.claude/agents/explorer.md': '---\nname: explorer\nmodel: haiku\ntools: Read, Grep\n---\nYou are a codebase explorer.\n',
+  '.codex/config.toml': 'approval_policy = "on-request"\n',
+  '.codex/hooks/owner-menu.mjs': 'export const refuses = true;\n',
+  [SEAT_FILE]: seatText(),
+  '.agents/plugins/fabraik-guard/hooks.json': '{"fabraik-git-guard":{"PreToolUse":["node guard.mjs"]}}\n',
+  '.githooks/pre-commit': '#!/bin/sh\nexit 1\n',
+  '.agents/home-projects.json': JSON.stringify({ projects: [{ ...PREPARED_ENTRY, path: 'projects/enrolled' }] }),
+  [HOME_SETTINGS]: homeSettings(),
+  '.agents/factory-manifest.json': seatManifest(seatText(), false),
+};
+
+// Copies of one reviewed Home, each with its fetched main at its HEAD, in a process secured as the one that judges a worker's Home is, until the
+// test ends. The 676 preconditions test keeps its own form of that, which also moves the working folder.
+/** @param {import('node:test').TestContext} t */
+function reviewedHomes(t) {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'reviewed-home-')));
+  const env = { ...process.env };
+  t.after(() => {
+    for (const name of Object.keys(process.env)) if (!Object.hasOwn(env, name)) delete process.env[name];
+    Object.assign(process.env, env);
+    rmSync(scratch, { recursive: true, force: true });
+  });
+  process.env.HOME = join(scratch, 'account');
+  delete process.env.XDG_CONFIG_HOME;
+  mkdirSync(process.env.HOME);
+  const sound = committedRoot(join(scratch, 'sound'), pinGit, REVIEWED_HOME);
+  assert.equal(secureHomeGit(sound), undefined);
+  let copies = 0;
+  const homeCopy = () => {
+    const home = join(scratch, `home-${copies++}`);
+    cpSync(sound, home, { recursive: true });
+    return home;
+  };
+  return { base: pinGit(sound, 'rev-parse', 'HEAD'), homeCopy };
+}
+
+// Commits what `change` does to the Home, moves its fetched main there too, and returns the commit.
+/** @param {string} home @param {(home: string) => void} change */
+function commitChange(home, change) {
+  change(home);
+  pinGit(home, 'add', '-A');
+  pinGit(home, 'commit', '--quiet', '-m', 'Change');
+  pinGit(home, 'update-ref', FETCHED_MAIN, 'HEAD');
+  return pinGit(home, 'rev-parse', 'HEAD');
+}
+
+// A change that replaces `from` in the file at `path`.
+const replaced = (path, from, to) => (/** @type {string} */ home) => {
+  const text = readFileSync(join(home, path), 'utf8');
+  assert.ok(text.includes(from), `${path} holds ${from}`);
+  writeFileSync(join(home, path), text.replace(from, to));
+};
+const withSettings = (extra) => (/** @type {string} */ home) => writeFileSync(join(home, HOME_SETTINGS), homeSettings(extra));
+const addWikiText = replaced('wiki/index.md', '# Wiki\n', '# Wiki\n\nA new page.\n');
+// The three files a save of the seat writes. A model's hyphen is a JSON escape in the settings, another spelling of the same value.
+/** @param {{ model?: string, model_reasoning_effort?: string }} [override] */
+const savedSeat = (override) => (/** @type {string} */ home) => {
+  const seat = seatText(override?.model, override?.model_reasoning_effort);
+  const settings = homeSettings({ seats: override ? { codex: { explorer: override } } : {} });
+  writeFileSync(join(home, HOME_SETTINGS), settings.replace('gpt-6-sol', 'gpt-6\\u002dsol'));
+  writeFileSync(join(home, SEAT_FILE), seat);
+  writeFileSync(join(home, '.agents', 'factory-manifest.json'), seatManifest(seat, override !== undefined));
+};
+
+// Each row: the commits between the two compared states, and what makes the first state from the reviewed Home where that is not it.
+/** @type {[string, ((home: string) => void)[], ((home: string) => void)?][]} */
+const EQUIVALENT_DRIFTS = [
+  ['a wiki commit', [addWikiText]],
+  ['a first model override, written as a JSON escape', [savedSeat({ model: 'gpt-6-sol' })]],
+  ['a changed model_reasoning_effort', [savedSeat({ model_reasoning_effort: 'high' })], savedSeat({ model_reasoning_effort: 'low' })],
+  ['the last override removed, leaving empty seats against none', [savedSeat({ model: 'gpt-6-sol' }), savedSeat()]],
+];
+
+// new behaviour: card #817, which fails first because its export does not exist. Oracle: the card's list of tolerated drift and the commits made here.
+test('ANTI-REGRESSION: 817 worker Home: a wiki commit or a Codex seat save, ahead or behind, is equivalent',
+  { skip: process.platform === 'win32' && 'a worker Home is never on Windows' }, (t) => {
+    assert.equal(typeof judgeReviewedHome, 'function');
+    const { base, homeCopy } = reviewedHomes(t);
+    const observed = {};
+    const expected = {};
+    for (const [row, changes, start] of EQUIVALENT_DRIFTS) {
+      const home = homeCopy();
+      const first = start ? commitChange(home, start) : base;
+      const last = changes.map((change) => commitChange(home, change)).at(-1);
+      const ahead = judgeReviewedHome(home, first);
+      pinGit(home, 'reset', '--quiet', '--hard', first);
+      observed[row] = { ahead, behind: judgeReviewedHome(home, /** @type {string} */ (last)) };
+      expected[row] = { ahead: { code: null, head: last }, behind: { code: null, head: first } };
+    }
+    assert.deepEqual(observed, expected);
+  });
+
+// Puts the settings in the Home as a symbolic link whose target is `text`.
+const linkedSettings = (text) => (/** @type {string} */ home) => {
+  rmSync(join(home, HOME_SETTINGS));
+  symlinkSync(text, join(home, HOME_SETTINGS));
+};
+
+// A change that adds `line` to the file at `path`, which need not exist.
+const withLine = (path, line) => (/** @type {string} */ home) => appendFileSync(join(home, path), `${line}\n`);
+const ATTRIBUTE_LINE = 'scripts/none.mjs working-tree-encoding=UTF-16LE';
+const IGNORE_LINE = 'settings.local.json';
+
+// Each row: one change to a compared file, and what makes the state it changes from the reviewed Home where that is not it.
+/** @type {[string, (home: string) => void, ((home: string) => void)?][]} */
+const REFUSED_DRIFTS = [
+  ['a Claude Code hook', replaced(GUARD_HOOK, 'true', 'false')],
+  ['a Codex hook', replaced('.codex/hooks/owner-menu.mjs', 'true', 'false')],
+  ['a Git hook', replaced('.githooks/pre-commit', 'exit 1', 'exit 0')],
+  ["the guard plug-in's hooks", replaced('.agents/plugins/fabraik-guard/hooks.json', 'guard.mjs', 'other.mjs')],
+  ['permissions in settings.json', replaced('.claude/settings.json', '"Bash(rm *)"', '')],
+  ['hooks in settings.json', replaced('.claude/settings.json', '"node gate.mjs"', '')],
+  ['permissions in a tracked settings.local.json', replaced('.claude/settings.local.json', '"Bash(rm *)"', '')],
+  ["a Claude seat's tools", replaced('.claude/agents/explorer.md', 'Read, Grep', 'Read, Grep, Bash')],
+  ["a Codex seat's sandbox_mode", replaced(SEAT_FILE, '"read-only"', '"workspace-write"')],
+  ["a model line inside a Codex seat's developer_instructions", replaced(SEAT_FILE, '"charter-one"', '"charter-two"'),
+    // The charter's line is the only one: with a line before the charter, the rule against a second one would refuse the change first.
+    (home) => {
+      replaced(SEAT_FILE, 'model = "gpt-6-luna"\n', '')(home);
+      replaced(SEAT_FILE, 'main thread.\n', 'main thread.\nmodel = "charter-one"\n')(home);
+    }],
+  // Both states hold two lines, so only the rule against a second one refuses the change.
+  ["a second model line before a Codex seat's developer_instructions", replaced(SEAT_FILE, '"second-one"', '"second-two"'),
+    replaced(SEAT_FILE, 'sandbox_mode', 'model = "second-one"\nsandbox_mode')],
+  ["a script's content", replaced('scripts/tool.mjs', '1', '2')],
+  ["a script's mode", (home) => chmodSync(join(home, 'scripts', 'tool.mjs'), 0o755)],
+  ['the contract workflow-pin.mjs', replaced('scripts/lib/workflow-pin.mjs', '1', '2')],
+  ['the contract delivery-lane-contract.test.mjs', replaced('scripts/lib/delivery-lane-contract.test.mjs', '1', '2')],
+  ['the contract workflow-capabilities.json', replaced(WORKFLOW_CAPABILITIES, ',"project-bound-publish"', '')],
+  ['the project list', replaced('.agents/home-projects.json', '"project":7', '"project":8')],
+  ['herdr', withSettings({ herdr: false })],
+  ['securityProfiles added', withSettings({ securityProfiles: { R_enrolled: 'personal-tool' } })],
+  ['seats.claude', withSettings({ seats: { claude: { explorer: { model: 'opus' } } } })],
+  ['maxTurns of a Codex seat', withSettings({ seats: { codex: { explorer: { maxTurns: 5 } } } })],
+  ['effort of a Codex seat', withSettings({ seats: { codex: { explorer: { effort: 'high' } } } })],
+  ['a model that is not a string', withSettings({ seats: { codex: { explorer: { model: 5 } } } })],
+  ['malformed JSON settings', (home) => writeFileSync(join(home, HOME_SETTINGS), homeSettings().slice(0, -1))],
+  // Decoding turns the byte into the character, so the two texts read alike.
+  ['an invalid UTF-8 byte against a literal U+FFFD', (home) => {
+    const bytes = readFileSync(join(home, HOME_SETTINGS), 'latin1');
+    writeFileSync(join(home, HOME_SETTINGS), bytes.replace('\xef\xbf\xbd', '\xff'), 'latin1');
+  }, withSettings({ waitForOwner: 'on-screen\ufffd' })],
+  ['a compared path on one side only', (home) => rmSync(join(home, '.codex', 'config.toml'))],
+  // The link's target is the settings text itself, so the entry keeps its object and only its mode differs.
+  ['settings that are a symbolic link', linkedSettings(homeSettings())],
+  // These files decide what a checkout writes and which files Git's status reports.
+  ['the root .gitattributes', withLine('.gitattributes', ATTRIBUTE_LINE)],
+  ['the root .gitignore', withLine('.gitignore', IGNORE_LINE)],
+  ['.claude/.gitignore', withLine('.claude/.gitignore', IGNORE_LINE)],
+  ['.codex/.gitattributes', withLine('.codex/.gitattributes', ATTRIBUTE_LINE)],
+  ['.agents/.gitattributes', withLine('.agents/.gitattributes', ATTRIBUTE_LINE)],
+];
+
+const assertPlainStatusClean = (home) => assert.equal(pinGit(home, 'status', '--porcelain'), '', 'plain Git reports the Home clean');
+const commitUnpushed = (home) => {
+  pinGit(home, 'commit', '--quiet', '--allow-empty', '-m', 'Unpushed');
+  return pinGit(home, 'rev-parse', 'HEAD');
+};
+// Commits `change` as the one commit that is HEAD, on origin/main and named.
+const atOneCommit = (/** @type {(home: string) => void} */ change) => (/** @type {string} */ home) => ({ commit: commitChange(home, change) });
+// Each row: its code, and one change to a copy of the reviewed Home at `base`, which returns the commit to name and the `head` to give where
+// those are not `base` and none.
+/** @type {[string, string, (home: string, base: string) => { commit?: string, head?: string } | void][]} */
+const REFUSED_HOMES = [
+  ['an edited file', 'home-changed', addWikiText],
+  ['an untracked file', 'home-changed', (home) => writeFileSync(join(home, 'wiki', 'new.md'), 'new\n')],
+  ['an edited file marked assume-unchanged', 'home-changed', (home) => {
+    pinGit(home, 'update-index', '--assume-unchanged', GUARD_HOOK);
+    replaced(GUARD_HOOK, 'true', 'false')(home);
+    assertPlainStatusClean(home);
+  }],
+  ['an unpushed HEAD', 'home-commit', (home) => { commitUnpushed(home); }],
+  ['an unpushed HEAD that is also the named commit', 'home-commit', (home) => ({ commit: commitUnpushed(home) })],
+  ['a named commit that is not on origin/main', 'home-commit', (home) => ({ commit: pinGit(home, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Unpushed') })],
+  ['no origin/main', 'home-commit', (home) => { pinGit(home, 'update-ref', '-d', FETCHED_MAIN); }],
+  ['a given head that is not HEAD', 'home-commit', (home, base) => {
+    commitChange(home, addWikiText);
+    return { head: base };
+  }],
+  ["a compared hook's stored object deleted", 'home-differs', (home) => {
+    rmSync(looseObject(home, pinGit(home, 'rev-parse', `HEAD:${GUARD_HOOK}`)));
+    assertPlainStatusClean(home);
+  }],
+  ["a compared hook's stored object holding other bytes under its ID", 'home-differs', (home) => {
+    const id = pinGit(home, 'rev-parse', `HEAD:${GUARD_HOOK}`);
+    const planted = 'export const refuses = false;';
+    rmSync(looseObject(home, id));
+    writeFileSync(looseObject(home, id), deflateSync(`blob ${Buffer.byteLength(planted)}\0${planted}`));
+    assert.equal(pinGit(home, 'cat-file', 'blob', id), planted);
+    assertPlainStatusClean(home);
+  }],
+  ['settings.json a symbolic link to a tracked file of sound settings, at one commit', 'home-differs', atOneCommit((home) => {
+    renameSync(join(home, '.claude', 'settings.json'), join(home, 'wiki', 'settings.json'));
+    symlinkSync('../wiki/settings.json', join(home, '.claude', 'settings.json'));
+  })],
+  ...['.claude/settings.json', '.codex/config.toml'].map((path) => /** @type {[string, string, ReturnType<typeof atOneCommit>]} */ ([
+    `${path} a folder holding one regular file, at one commit`, 'home-differs', atOneCommit((home) => {
+      rmSync(join(home, path));
+      mkdirSync(join(home, path));
+      writeFileSync(join(home, path, 'entry'), 'inside\n');
+    })])),
+  ['malformed settings.json, at one commit', 'home-differs', atOneCommit((home) => writeFileSync(join(home, '.claude', 'settings.json'), '{'))],
+  ['settings.json that is valid JSON but no object, at one commit', 'home-differs', atOneCommit((home) => writeFileSync(join(home, '.claude', 'settings.json'), '[]'))],
+  ['factory settings that are a symbolic link, at one commit', 'home-differs', atOneCommit(linkedSettings(homeSettings()))],
+  ['an edited file inside a submodule at its recorded commit', 'home-changed', (home) => {
+    const submodule = join(home, 'wiki', 'submodule');
+    const commit = commitChange(home, () => { committedRoot(submodule, pinGit, { 'page.md': 'recorded\n' }); });
+    writeFileSync(join(submodule, 'page.md'), 'edited\n');
+    assert.equal(pinGit(home, 'status', '--porcelain', '--ignore-submodules=dirty'), '');
+    assert.equal(pinGit(home, 'status', '--porcelain'), 'M wiki/submodule');
+    return { commit };
+  }],
+];
+
+// new behaviour: card #817, which fails first because its export does not exist. Oracle: the card's list of refused drift and the plan's literal codes. The
+// first case proves the unchanged Home sound, and each drift's first state is judged against itself, so only the row's own change refuses it.
+test('ANTI-REGRESSION: 817 worker Home: a hook, permission, script, project-list, other setting, hidden edit or unpushed commit is refused with its own code',
+  { skip: process.platform === 'win32' && 'a worker Home is never on Windows' }, (t) => {
+    assert.equal(typeof judgeReviewedHome, 'function');
+    const { base, homeCopy } = reviewedHomes(t);
+    const unchanged = homeCopy();
+    const observed = { 'the unchanged Home': [judgeReviewedHome(unchanged, base), judgeReviewedHome(unchanged, base, base)] };
+    const expected = { 'the unchanged Home': [{ code: null, head: base }, { code: null, head: base }] };
+    for (const [row, change, start] of REFUSED_DRIFTS) {
+      const home = homeCopy();
+      const first = start ? commitChange(home, start) : base;
+      const sound = judgeReviewedHome(home, first).code;
+      const last = commitChange(home, change);
+      const ahead = judgeReviewedHome(home, first).code;
+      pinGit(home, 'reset', '--quiet', '--hard', first);
+      observed[row] = { sound, ahead, behind: judgeReviewedHome(home, last).code };
+      expected[row] = { sound: null, ahead: 'home-differs', behind: 'home-differs' };
+    }
+    for (const [row, code, arrange] of REFUSED_HOMES) {
+      const home = homeCopy();
+      const { commit = base, head } = arrange(home, base) ?? {};
+      observed[row] = judgeReviewedHome(home, commit, head).code;
+      expected[row] = code;
+    }
+    assert.deepEqual(observed, expected);
+  });
 
 // new behaviour: card #675, criterion 3. Oracle: the plan's lead file placement, its output line and its unknown cause. Wire proof:
 // three launches of the real command on one fixture.
@@ -2383,9 +3165,20 @@ syncBuiltinESMExports();`;
   return { preload: setup.preload, lock };
 }
 
-function startRetirementJob(fixture, world, platform) {
-  const { git, root, spaces, jobsFile, delivery, realGit } = fixture;
-  const { home, pin, account } = world;
+// The board intake the claim of card 5 reads, in the lines `node scripts/board-intake.mjs` prints for a free card.
+function retirementIntake() {
+  const lines = [`Board ${ENROLLED_OWNER}/enrolled project 7 — 1 open card(s)`, '', 'Card summaries: 1 pickable card(s), then 0 claimed card(s) with no closing pull request.', '',
+    '=== #5 [Ready] Card 5', 'assignees: none', 'claim: none in 0 comment(s)', ''];
+  return `${[...lines, `board intake: end of document, ${lines.length + 1} line(s).`].join('\n')}\n`;
+}
+
+// Launches card 5 on the worker, claims it with the real command and starts it, both under the launch's own marks, then delivers it, leaving
+// its terminal working. `witness` holds what the startup said of a checkout witness it did not record.
+/** @param {ReturnType<typeof workerFixture>} fixture @param {ReturnType<ReturnType<typeof workerFixture>['workerCopy']>} world
+ * @param {'darwin' | 'linux'} platform @param {Parameters<ReturnType<typeof workerFixture>['start']>[1]} [options] */
+function startRetirementJob(fixture, world, platform, options) {
+  const { git, root, spaces, jobsFile, delivery, cardState, realGit } = fixture;
+  const { home, account } = world;
   const clone = join(home, 'projects', 'enrolled');
   const worktree = join(home, 'worktrees', 'enrolled', 'job-5');
   const listing = homeListing(basename(root), root, true);
@@ -2393,7 +3186,8 @@ function startRetirementJob(fixture, world, platform) {
   listing.spaces[1].tabs = [];
   listing.spaces[0].tabs = [wakeCoordinatorTab('tbc')];
   writeFileSync(spaces, JSON.stringify(listing));
-  const started = fixture.start(world);
+  for (const recorded of [delivery, cardState]) rmSync(recorded, { force: true });
+  const started = fixture.start(world, options);
   assert.equal(started.status, 0, started.said);
   const jobs = JSON.parse(readFileSync(jobsFile, 'utf8'));
   const job = jobs.find(({ address }) => address === 'worker/t91');
@@ -2404,22 +3198,26 @@ function startRetirementJob(fixture, world, platform) {
     { ...job, address: 'worker/t92', name: 'other-job-6', labels: { ...job.labels, 'fabraik.repository': 'R_other', 'fabraik.card': '6' } };
   const save = () => writeFileSync(jobsFile, JSON.stringify([job, sibling]));
   save();
-  const created = new Date(job.created_ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const repository = { id: PREPARED_ENTRY.repositoryId, nameWithOwner: PREPARED_ENTRY.repository };
-  const issue = { state: 'OPEN', number: 5, comments: [workerClaim(hostname(), created)] };
-  writeFileSync(delivery, JSON.stringify({ repository, issue, pulls: [] }));
   const { preload } = workerPrograms(fixture, world, platform);
   const marks = Object.fromEntries(job.argv.slice(1, job.argv.indexOf('claude')).map((word) => word.split(/=(.*)/s)));
+  const env = { ...ownEnvironment(account), PATH: dirname(realGit), ...marks, HC_TERMINAL_ID: 't91' };
+  const intake = join(world.folder, 'board-intake.txt');
+  writeFileSync(intake, retirementIntake());
+  const claimed = spawnSync(process.execPath, ['--import', preload, 'scripts/board-claim.mjs', '5', '--project', 'enrolled', '--intake', intake, '--runtime', 'Claude Code'],
+    { cwd: home, encoding: 'utf8', env });
+  assert.equal(claimed.status, 0, claimed.stdout + claimed.stderr);
+  const repository = { id: PREPARED_ENTRY.repositoryId, nameWithOwner: PREPARED_ENTRY.repository };
+  const issue = { state: 'OPEN', number: 5, comments: JSON.parse(readFileSync(cardState, 'utf8')).comments };
+  writeFileSync(delivery, JSON.stringify({ repository, issue, pulls: [] }));
   // Only the startup fetch uses a local transport. Origin reads still see the enrolled GitHub repository.
   const startup = `
 import { spawnSync } from 'node:child_process';
 import { main } from './scripts/lib/resume-start.mjs';
 const run = (file, args, options) => spawnSync(file, args.includes('fetch')
   ? ['-c', ${JSON.stringify(`url.file://${clone}.insteadOf=${ENROLLED_ORIGIN}`)}, ...args] : args, options);
-process.exitCode = await main(['--home-job', 'enrolled', '5', 'claude'], { home: { listHome: ${JSON.stringify(pin)}, spawnSync: run } });`;
+process.exitCode = await main(['--home-job', 'enrolled', '5', 'claude'], { home: { listHome: ${JSON.stringify(marks.FABRAIK_WORKFLOW_ROOT)}, spawnSync: run } });`;
   const ready = spawnSync(process.execPath, ['--import', preload, '--input-type=module', '--eval', startup], {
-    cwd: home, encoding: 'utf8', env: { ...ownEnvironment(account), PATH: dirname(realGit), ...marks, HC_TERMINAL_ID: 't91',
-      GIT_ALLOW_PROTOCOL: 'file', npm_config_ignore_scripts: 'true' },
+    cwd: home, encoding: 'utf8', env: { ...env, GIT_ALLOW_PROTOCOL: 'file', npm_config_ignore_scripts: 'true' },
   });
   assert.equal(ready.status, 0, ready.stderr);
   assert.equal(git(worktree, 'symbolic-ref', 'HEAD'), 'refs/heads/job/5');
@@ -2439,15 +3237,15 @@ process.exitCode = await main(['--home-job', 'enrolled', '5', 'claude'], { home:
   const merged = workerPull(head, merge, new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'));
   const delivered = { repository, issue: { ...issue, state: 'CLOSED', stateReason: 'COMPLETED' }, pulls: [merged] };
   writeFileSync(delivery, JSON.stringify(delivered));
-  return { job, sibling, save, clone, worktree, admin, head, delivered };
+  const witness = ready.stderr.split('\n').filter((line) => line.includes('checkout witness'));
+  return { job, sibling, save, clone, worktree, admin, head, delivered, marks, witness };
 }
 
-// new behaviour, wire proof: card #579. One placed worker, two actual startup generations, only the native commands and
-// GitHub doubled. A launch or local sweep failure must never count as evidence of a missing remote effect.
-test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
-  const fixture = workerFixture(t, { placed: true });
-  const { root, git, calls, run, realGit, jobsFile, delivery, stateHome, offline } = fixture;
-  const world = fixture.workerCopy();
+// Runs the project sweep as the user's command, or as automatic reconciliation does, and reads what it left. Of each run, `effects` are the
+// writes, `lines` what it printed of worker jobs and `sent` the Home check and retirement calls the worker got, each with its arguments and
+// the address and launch label of a retirement's expected record.
+/** @param {ReturnType<typeof workerFixture>} fixture */
+function projectSweeps({ root, git, calls, run, realGit, jobsFile, stateHome }) {
   const scratch = dirname(root);
   const temporary = join(scratch, 'tmp');
   const tools = join(scratch, 'sweep-bin');
@@ -2456,12 +3254,21 @@ test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', 
   symlinkSync(realGit, join(tools, 'git'));
   const env = { HC_TERMINAL_ID: WAKE_PARENT, XDG_STATE_HOME: stateHome, TMPDIR: temporary, PATH: `${tools}:${join(scratch, 'bin')}` };
   const jobs = () => JSON.parse(readFileSync(jobsFile, 'utf8'));
+  const sentCall = (/** @type {string[]} */ words) => {
+    const check = homeCheckOf(words);
+    if (check) return [['reportHome', ...check.given]];
+    const retirement = homeCheckOf(words, WORKER_HOME_TEXT, 'reportRetirement');
+    if (!retirement) return [];
+    const { address, labels } = JSON.parse(String(retirement.given.at(-1)));
+    return [['reportRetirement', ...retirement.given.slice(0, -1), address, labels['fabraik.workflow']]];
+  };
   const sweep = (automatic = false) => {
     const before = calls().length;
     const result = automatic ? run(['--eval', reconciliationSweep], env, root, '--input-type=module')
       : run(['sweep', '--project', 'enrolled'], env);
     const said = result.stdout + result.stderr;
-    const effects = calls().slice(before).flatMap(({ tool, args }) => {
+    const made = calls().slice(before);
+    const effects = made.flatMap(({ tool, args }) => {
       if (tool === 'hc' && ['kill', 'rm', 'send'].includes(args[0])) return [[tool, ...args.filter((arg) => arg !== '--json')]];
       if (tool === 'herdr-app' && args[0] !== 'ls') return [[tool, ...args]];
       if (tool !== 'worker-git') return [];
@@ -2471,17 +3278,29 @@ test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', 
       if (remove >= 0 && args[remove + 1] === 'remove') return [args.slice(remove).filter((arg) => arg !== '--')];
       return args.includes('branch') && args.some((arg) => ['-D', '-d', '--delete'].includes(arg)) ? [args] : [];
     });
-    return { status: result.status, said, effects };
+    return { status: result.status, said, effects, lines: said.split('\n').filter((line) => line.startsWith('cleanup sweep: worker ')),
+      sent: made.flatMap(({ tool, args }) => (tool === 'hc' ? sentCall(args.slice(args.indexOf('--') + 1)) : [])) };
   };
+  const targets = ({ clone, worktree, admin }) => ({
+    checkout: existsSync(worktree), admin: existsSync(admin), tip: git(clone, 'for-each-ref', '--format=%(objectname)', 'refs/heads/job/5'),
+    terminals: jobs().map(({ address }) => address),
+  });
+  return { jobs, sweep, targets };
+}
+
+// new behaviour, wire proof: card #579. One placed worker, two actual startup generations, only the native commands and
+// GitHub doubled. A launch or local sweep failure must never count as evidence of a missing remote effect.
+test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const fixture = workerFixture(t, { placed: true });
+  const { git, delivery, offline } = fixture;
+  const world = fixture.workerCopy();
+  const { jobs, sweep, targets: left } = projectSweeps(fixture);
   const branch = 'refs/heads/job/5';
   const mac = startRetirementJob(fixture, world, 'darwin');
   const { clone, worktree, head, job, sibling, save } = mac;
   const other = join(world.home, 'worktrees', 'enrolled', 'job-6');
   git(clone, 'worktree', 'add', '-q', '-b', 'job/6', other, 'main');
-  const targets = (admin) => ({
-    checkout: existsSync(worktree), admin: existsSync(admin), tip: git(clone, 'for-each-ref', '--format=%(objectname)', branch),
-    terminals: jobs().map(({ address }) => address),
-  });
+  const targets = (admin) => left({ clone, worktree, admin });
   const untouched = { checkout: true, admin: true, tip: head, terminals: ['worker/t91', 'worker/t92'] };
   const removed = { checkout: false, admin: false, tip: '', terminals: ['worker/t92'] };
   assert.deepEqual(targets(mac.admin), untouched);
@@ -2556,4 +3375,171 @@ test('ANTI-REGRESSION: 579 project sweep retires only the verified worker job', 
   assert.deepEqual(jobs(), [linux.sibling]);
   assert.equal(git(other, 'symbolic-ref', 'HEAD'), 'refs/heads/job/6');
   assert.equal(git(other, 'rev-parse', 'HEAD'), fixture.cloneMain);
+});
+
+// Commits to the lead Home the files the drifts below change.
+const addDriftFiles = (/** @type {string} */ home) => {
+  for (const path of ['wiki/index.md', GUARD_HOOK, SEAT_FILE]) {
+    mkdirSync(dirname(join(home, path)), { recursive: true });
+    writeFileSync(join(home, path), REVIEWED_HOME[path]);
+  }
+  savedSeat()(home);
+};
+
+// Prepares and launches card 5 on a new worker with the lead Home's main and the worker Home on either side of `change`, the worker `ahead`
+// of the lead or behind it, or both at one commit without a change. Then the lead's main moves once more and the job is ready to retire.
+/** @param {ReturnType<typeof workerFixture>} fixture @param {{ change?: (home: string) => void, ahead?: boolean }} [drift] */
+function launchAcross(fixture, { change, ahead = false } = {}) {
+  const { root, git, jobsFile, routes } = fixture;
+  const world = fixture.workerCopy();
+  const before = git(root, 'rev-parse', 'HEAD');
+  if (!ahead) fastForwardHome(git, world.home, root);
+  const after = change ? commitChange(root, change) : before;
+  let stage = {};
+  if (ahead) {
+    const remote = bareCopy(git, root, join(world.folder, 'home-remote.git'));
+    fastForwardHome(git, world.home, remote);
+    git(root, 'reset', '--quiet', '--hard', before);
+    stage = { routes: { ...routes, [HOME_ORIGIN]: remote } };
+  }
+  // A job an earlier row left held would stop this launch.
+  rmSync(jobsFile, { force: true });
+  const started = startRetirementJob(fixture, world, 'linux', stage);
+  if (ahead) git(root, 'merge', '--quiet', '--ff-only', FETCHED_MAIN);
+  commitChange(root, addWikiText);
+  started.job.status.state = 'done';
+  started.job.labels['herdr.seen'] = '1';
+  started.save();
+  const [launch, homeHead] = ahead ? [before, after] : [after, before];
+  return { ...started, home: world.home, launch, homeHead };
+}
+
+// What one sweep shows of a launched job, and what it shows of one that retires on the Home commit `homeHead` or is held for `reason`.
+const observedSweep = ({ sweep, targets }, launched) => {
+  const { status, lines, sent } = sweep();
+  return { status, lines, sent, left: targets(launched) };
+};
+const retiredSweep = ({ home, launch, homeHead }) => ({
+  status: 0, lines: ['cleanup sweep: worker worker #5: retired.'],
+  sent: [['reportHome', home, launch], ['reportRetirement', home, 'enrolled', '5', launch, homeHead, 't91', launch]],
+  left: { checkout: false, admin: false, tip: '', terminals: ['worker/t92'] },
+});
+const heldSweep = ({ head }, reason, sent) => ({
+  status: 4, lines: [`cleanup sweep: worker worker #5: held: ${reason}.`], sent,
+  left: { checkout: true, admin: true, tip: head, terminals: ['worker/t91', 'worker/t92'] },
+});
+const HOME_COMMIT_HOLD = 'the worker Home or the launch commit is not on reviewed main';
+
+// The first row is a launch in the old shape, its two commits equal. Each later row changes one value of the Home the row before it left.
+/** @type {[string, Parameters<typeof launchAcross>[1]][]} */
+const RETIRED_LAUNCHES = [
+  ['a launch with both commits equal', {}],
+  ['a wiki commit, the worker behind', { change: addWikiText }],
+  ['a wiki commit, the worker ahead', { change: addWikiText, ahead: true }],
+  ['a saved seat model, the worker behind', { change: savedSeat({ model: 'gpt-6-sol' }) }],
+  ['a saved seat effort, the worker ahead', { change: savedSeat({ model: 'gpt-6-sol', model_reasoning_effort: 'high' }), ahead: true }],
+];
+
+// new behaviour: card #817. Oracle: the lead's main and the worker's HEAD this test recorded at launch, and the plan's printed line.
+test('ANTI-REGRESSION: 817 a worker job prepared, claimed and launched across a wiki commit or a Codex seat save retires, with the worker ahead or behind', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const fixture = workerFixture(t, { placed: true });
+  commitChange(fixture.root, addDriftFiles);
+  const sweeps = projectSweeps(fixture);
+  const observed = {};
+  const expected = {};
+  for (const [row, drift] of RETIRED_LAUNCHES) {
+    const launched = launchAcross(fixture, drift);
+    const { marks, job, witness, home, launch, homeHead } = launched;
+    observed[row] = { named: [marks.FABRAIK_WORKFLOW_ROOT, job.labels['fabraik.workflow'], marks.FABRAIK_ADMITTED_HOME_COMMIT], witness,
+      ...observedSweep(sweeps, launched) };
+    expected[row] = { named: [join(home, '.git', 'fabraik-workflow', launch), launch, homeHead], witness: [], ...retiredSweep(launched) };
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #817. Oracle: the commits this test made and the plan's texts. Each row changes one fact of a launch that
+// retires in the test above.
+test('ANTI-REGRESSION: 817 worker retirement refuses a launch label that is missing, malformed or not on reviewed main, and sends no retirement to the worker', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const fixture = workerFixture(t, { placed: true });
+  const { root, git } = fixture;
+  commitChange(root, addDriftFiles);
+  const undeclared = commitChange(root, replaced(WORKFLOW_CAPABILITIES, ',"worker-job"', ''));
+  commitChange(root, replaced(WORKFLOW_CAPABILITIES, ',"project-bound-publish"', ',"project-bound-publish","worker-job"'));
+  const sweeps = projectSweeps(fixture);
+  const observed = {};
+  const expected = {};
+
+  const launched = launchAcross(fixture, { change: addWikiText });
+  const { job, save, launch } = launched;
+  const { argv, labels } = job;
+  const offMain = git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'Off main');
+  const short = launch.slice(0, 12);
+  const naming = (/** @type {string} */ commit) => ({ workflow: commit, argv: argv.map((word) => word.replaceAll(launch, commit)) });
+  /** @type {[string, { argv?: string[], workflow?: string }][]} */
+  const rows = [
+    ['no label', {}],
+    ['a malformed label', { workflow: short }],
+    ['a label and launch words naming a commit off main', naming(offMain)],
+    ['a label and launch words naming a shortened commit', naming(short)],
+    ['a label and launch words naming a reviewed commit that declares no worker jobs', naming(undeclared)],
+  ];
+  for (const [row, { workflow, argv: words = argv }] of rows) {
+    // JSON leaves out a label whose value is undefined.
+    Object.assign(job, { argv: words, labels: { ...labels, 'fabraik.workflow': workflow } });
+    save();
+    const { sent, ...rest } = observedSweep(sweeps, launched);
+    observed[row] = { ...rest, sent: sent.filter(([call]) => call === 'reportRetirement') };
+    expected[row] = heldSweep(launched, 'the job inventory or launch is ambiguous', []);
+  }
+  assert.deepEqual(observed, expected);
+});
+
+// new behaviour: card #817. Oracle: the commits this test put the worker Home and the lead's main at, and the plan's texts.
+test('ANTI-REGRESSION: 817 worker retirement holds on a worker Home whose hook differs or whose HEAD the lead does not hold, removes nothing, and retires once it is sound again', { skip: NO_EXTENSIONLESS_FAKES }, (t) => {
+  const fixture = workerFixture(t, { placed: true });
+  const { root, git, realGit, afterHomeCheck } = fixture;
+  commitChange(root, addDriftFiles);
+  const otherHook = commitChange(root, replaced(GUARD_HOOK, 'refuses = true', 'refuses = false'));
+  commitChange(root, replaced(GUARD_HOOK, 'refuses = false', 'refuses = true'));
+  const sweeps = projectSweeps(fixture);
+  const observed = {};
+  const expected = {};
+
+  const launched = launchAcross(fixture, { change: addWikiText });
+  const { home, launch, homeHead } = launched;
+  const checked = ['reportHome', home, launch];
+  git(home, 'reset', '--quiet', '--hard', otherHook);
+  observed['another hook'] = observedSweep(sweeps, launched);
+  expected['another hook'] = heldSweep(launched, 'a guard file of the worker Home could not be verified', [checked]);
+  git(home, 'reset', '--quiet', '--hard', homeHead);
+  const remote = bareCopy(git, root, join(dirname(home), 'unheld.git'));
+  pushCommit(git, remote, 'wiki/unheld.md');
+  fastForwardHome(git, home, remote);
+  observed['a HEAD the lead does not hold'] = observedSweep(sweeps, launched);
+  expected['a HEAD the lead does not hold'] = heldSweep(launched, HOME_COMMIT_HOLD, [checked]);
+  git(home, 'reset', '--quiet', '--hard', homeHead);
+  observed['sound again'] = observedSweep(sweeps, launched);
+  expected['sound again'] = retiredSweep(launched);
+
+  // This launch and its worker Home hold a program text the sweep helper does not recognise, and the lead's main holds the recognised one
+  // again before the sweeps, so a call sent in the launch's text is missing from `sent`. The added line comes first because the helper
+  // ignores what follows the text.
+  const otherProgram = '// Another text of the same program.\n';
+  commitChange(root, (folder) => writeFileSync(join(folder, WORKER_HOME_MODULE), otherProgram + WORKER_HOME_TEXT));
+  const moving = launchAcross(fixture, { change: addWikiText });
+  commitChange(root, replaced(WORKER_HOME_MODULE, otherProgram, ''));
+  // The worker Home moves to the launch commit, which the lead holds and which differs only in the wiki, between the two calls.
+  writeFileSync(afterHomeCheck, JSON.stringify([realGit, '-C', moving.home, 'reset', '--quiet', '--hard', moving.launch]));
+  observed['moved after its check'] = observedSweep(sweeps, moving);
+  expected['moved after its check'] = heldSweep(moving, HOME_COMMIT_HOLD, retiredSweep(moving).sent);
+  // The lead's main moves to a later reviewed commit between the two calls.
+  const later = commitChange(root, addWikiText);
+  git(root, 'reset', '--quiet', '--hard', 'HEAD^');
+  writeFileSync(afterHomeCheck, JSON.stringify([realGit, '-C', root, 'merge', '--quiet', '--ff-only', later]));
+  observed['the lead moved after the check'] = observedSweep(sweeps, moving);
+  expected['the lead moved after the check'] = heldSweep(moving, 'the Coordinator or placement changed before retirement',
+    [['reportHome', moving.home, moving.launch]]);
+  observed['the next sweep'] = observedSweep(sweeps, moving);
+  expected['the next sweep'] = retiredSweep({ ...moving, homeHead: moving.launch });
+  assert.deepEqual(observed, expected);
 });

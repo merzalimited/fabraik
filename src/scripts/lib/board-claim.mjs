@@ -14,8 +14,9 @@
 // order holds the card.
 //
 // A claim that carries a worker's marks, either `FABRAIK_ADMITTED_LOGIN` or `FABRAIK_ADMITTED_HOME_COMMIT`
-// defined, writes only where both and `GH_HOST=github.com` are valid, gh is signed in as that login and the
-// working folder is a Home on `main` at that commit with no change (worker-home.mjs). The login is read once, right
+// defined, writes only where both and `GH_HOST=github.com` are valid, `FABRAIK_WORKFLOW_ROOT` ends in the launch commit,
+// gh is signed in as that login and the working folder is a Home on `main` at exactly the marked Home commit, with no
+// change, that can stand for the launch commit (judgeReviewedHome, worker-home.mjs). The login is read once, right
 // before the first write, followed by the Home check; an account switched after that is not seen. Nothing here reads a
 // token, and either refusal happens before any write. `--check` is not guarded.
 //
@@ -25,7 +26,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync, realpathSync } from 'node:fs';
 import { hostname as machineHostname } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { CONFIGURED_BOARD, foldCardTextLine, isClaim, newestClaim } from './board.mjs';
 import * as boardConfig from './board-config.mjs';
@@ -33,12 +34,12 @@ import { moveCards } from './board-move.mjs';
 import { ghExec, readGitHubLogin, workerMarks } from './gh-exec.mjs';
 import { homeProject, homeProjectUse, jobQuestion, workingHome } from './home-project.mjs';
 import { recordJobEvent } from './job-history.mjs';
-import { parseWorktreeList } from './job-cards.mjs';
+import { FULL_COMMIT, parseWorktreeList } from './job-cards.mjs';
 import { defaultRunner } from './merge-evidence.mjs';
 import { gitExecutable } from './posix-shell.mjs';
 import { LOCAL_HERDR_TERMINAL } from './runtimes.mjs';
 import { trackerOf } from './tracker.mjs';
-import { reviewedHomeProblem, secureHomeGit } from './worker-home.mjs';
+import { judgeReviewedHome, secureHomeGit } from './worker-home.mjs';
 
 export const RUNTIMES = ['Claude Code', 'Codex', 'Claude Code cloud'];
 
@@ -258,14 +259,14 @@ class ClaimRefused extends Error {}
 // `exec` for a worker's claim, checking its login and then its Home once, right before the first write. The Home comes
 // last, so a change made while GitHub answers is still caught. moveCards makes only GraphQL reads before it writes, so
 // any other call counts as that write.
-function checkedExec(exec, { login, home, commit }) {
+function checkedExec(exec, { login, home, launch, commit }) {
   let checked = false;
   return (args) => {
     if (!checked && !(args[0] === 'api' && args[1] === 'graphql')) {
       // GitHub logins ignore letter case.
       if (readGitHubLogin(exec)?.toLowerCase() !== login.toLowerCase()) throw new ClaimRefused('login');
-      const problem = reviewedHomeProblem(home, commit);
-      if (problem) throw new ClaimRefused(problem);
+      const { code } = judgeReviewedHome(home, launch, commit);
+      if (code) throw new ClaimRefused(code);
       checked = true;
     }
     return exec(args);
@@ -388,12 +389,14 @@ export function main(args = process.argv.slice(2), deps = {}) {
   let worker;
   const marks = call.check ? undefined : workerMarks(process.env);
   if (marks !== undefined) {
-    if (marks === null) return refuseWorker('marks');
+    // The launch names its workflow commit only as the folder its code is pinned in.
+    const launch = basename(process.env.FABRAIK_WORKFLOW_ROOT ?? '');
+    if (marks === null || !FULL_COMMIT.test(launch)) return refuseWorker('marks');
     // eslint-disable-next-line no-restricted-syntax -- plain realpath: not-windows, secureHomeGit refuses Windows
     const home = realpathSync(process.cwd());
     const problem = secureHomeGit(home);
     if (problem) return refuseWorker(problem);
-    worker = { ...marks, home };
+    worker = { ...marks, launch, home };
   }
   // The board and repository every read and write uses: the configured ones, or with --project the listed entry's,
   // resolved before any board read.

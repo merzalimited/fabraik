@@ -4,10 +4,11 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { longRealpath } from './factory-sync.mjs';
+import { isGithubRepository, longRealpath } from './factory-sync.mjs';
 import { checkWorktreeDestination, main as resumeStart, npmScriptsOff, RESUME_START_EXIT } from './resume-start.mjs';
 import { localHomeProject } from './home-project.mjs';
-import { reviewedHomeProblem, runGit, workerGitEnvironment } from './worker-home.mjs';
+import { readOrigin } from './merge-evidence.mjs';
+import { fetchMain, judgeReviewedHome, runGit, workerGitEnvironment } from './worker-home.mjs';
 
 // The preflight's words may hold a credential, and the Coordinator refuses a reply that comes with any.
 const SILENT = { log() {}, error() {} };
@@ -25,6 +26,25 @@ async function isSoundClone({ home, pin, project, card, clone }) {
   }
 }
 
+// Reads Git in `folder`, giving what a run printed or a throw where it failed.
+/** @param {string} folder @param {NodeJS.ProcessEnv} [env] @returns {(args: string[]) => string} */
+const gitReader = (folder, env) => (args) => {
+  const { status, stdout } = runGit(['-C', folder, ...args], env);
+  if (status !== 0) throw new Error('worker Git failed');
+  return stdout;
+};
+
+// The address of `clone`'s origin where it is GitHub's for the repository the project list in `pin` names, else undefined.
+/** @param {{ home: string, pin: string, project: string, clone: string }} job */
+function listedAddress({ home, pin, project, clone }) {
+  try {
+    const address = readOrigin({ git: gitReader(clone) });
+    return isGithubRepository(address, localHomeProject({ home, listHome: pin, name: project }).repository) ? address : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** @param {string} home @param {string} project @param {string} card */
 function isDestinationFree(home, project, card) {
   try {
@@ -38,10 +58,9 @@ function isDestinationFree(home, project, card) {
 // Whether `clone` has the branch `job/<card>`, or one Git cannot hold beside it: `job`, or any below `job/<card>/`.
 /** @param {string} clone @param {string} card */
 function hasJobBranch(clone, card) {
-  const { status, stdout } = runGit(['-C', clone, 'for-each-ref', '--format=%(refname)', 'refs/heads/job']);
-  if (status !== 0) throw new Error('the job branches could not be read');
+  const refs = gitReader(clone)(['for-each-ref', '--format=%(refname)', 'refs/heads/job']);
   const branch = `refs/heads/job/${card}`;
-  return stdout.split('\n').some((ref) => ref === 'refs/heads/job' || ref === branch || ref.startsWith(`${branch}/`));
+  return refs.split('\n').some((ref) => ref === 'refs/heads/job' || ref === branch || ref.startsWith(`${branch}/`));
 }
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -79,35 +98,25 @@ function settingsTurnScriptsOff(home) {
   }
 }
 
-// The commit of main in `folder` where its fetched main is the same one, else undefined, a missing ref included.
-/** @param {string} folder */
-function updatedMain(folder) {
-  const [main, fetched] = ['refs/heads/main', 'refs/remotes/origin/main'].map((ref) => {
-    const { status, stdout } = runGit(['-C', folder, 'rev-parse', '--verify', `${ref}^{commit}`]);
-    return status === 0 ? stdout.trimEnd() : undefined;
-  });
-  return main === fetched ? main : undefined;
-}
-
 /**
- * The verdict on preparing a job of `project`: ready, with the commits it read, or a refusal code. `pin` is the copy this
- * module runs from.
+ * The verdict on preparing a job of `project`: ready, with the reviewed commit, the one the Home is at and the clone's `main` as just
+ * fetched, or a refusal code. `pin` is the copy this module runs from.
  * @param {{ home: string, pin: string, project: string, card: string, commit: string }} job
  */
 export async function prepareWorkerJob({ home, pin, project, card, commit }) {
   const refused = (/** @type {string} */ code) => ({ ready: false, code });
   const clone = join(home, 'projects', project);
   if (!await isSoundClone({ home, pin, project, card, clone })) return refused('clone');
+  const address = listedAddress({ home, pin, project, clone });
+  if (address === undefined) return refused('clone');
   if (!isDestinationFree(home, project, card)) return refused('destination');
   if (hasJobBranch(clone, card)) return refused('branch');
   if (!settingsTurnScriptsOff(home)) return refused('npm-scripts');
-  const homeMain = updatedMain(home);
-  if (homeMain === undefined) return refused('home-update');
-  const cloneMain = updatedMain(clone);
-  if (cloneMain === undefined) return refused('clone-update');
+  const cloneMain = fetchMain(clone, address);
+  if (cloneMain === undefined) return refused('clone-fetch');
   // Last, so that a Home changed while preparation ran is refused.
-  const problem = reviewedHomeProblem(home, commit);
-  return problem ? refused(problem) : { ready: true, commit, homeMain, cloneMain };
+  const { code, head } = judgeReviewedHome(home, commit);
+  return code ? refused(code) : { ready: true, commit, homeMain: head, cloneMain };
 }
 
 // Only the clone preflight is common to preparation and retirement. A failed Git read never proves absence.
@@ -119,11 +128,6 @@ export async function retireWorkerJob(job) {
   const worktree = join(home, 'worktrees', project, `job-${card}`);
   const env = workerGitEnvironment(lstatSync(worktree, { throwIfNoEntry: false }) ? worktree : root);
   if (!env || !repositoryId || listed !== root) return { retired: false, code: 'clone' };
-  const git = (args) => {
-    const result = runGit(['-C', root, ...args], env);
-    if (result.status !== 0) throw new Error('worker Git failed');
-    return result.stdout;
-  };
   const { retireWorkerCheckout } = await import('./herdr-cleanup.mjs');
-  return retireWorkerCheckout({ ...job, address: expected.address, root, repository, repositoryId, worktree, git });
+  return retireWorkerCheckout({ ...job, address: expected.address, root, repository, repositoryId, worktree, git: gitReader(root, env) });
 }

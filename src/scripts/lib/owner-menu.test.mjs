@@ -1025,7 +1025,7 @@ test("ANTI-REGRESSION: the Claude Code owner-menu hook resolves a Home job's che
 
 // --- The Inbox doorbell of a worker's job (card #578) ---
 //
-// A job another computer launched on this one, which the launch marks with a workflow commit in FABRAIK_ADMITTED_HOME_COMMIT,
+// A job another computer launched on this one, which the launch marks with its Home's commit in FABRAIK_ADMITTED_HOME_COMMIT,
 // tells that computer's Inbox to read again by writing the Herdr document fabraik.inbox. connect(request) stands for one
 // "hc connect" child: it takes the JSON-RPC request object and resolves to the reply object. The oracle is the approved plan's
 // document value and ring points, and the request, reply and error envelopes the installed hc 0.1.23 gave the card's probes.
