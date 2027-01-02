@@ -96,6 +96,7 @@ const DEFAULT_SETTINGS = {
   externalReviewUnavailable: null,
   jobHistory: false,
   securityProfile: 'customer-product',
+  securityProfiles: {},
 };
 
 // Fetched main as a map from path to { mode, text }. Each seat is { path, canonical, rendered }: the manifest records
@@ -732,7 +733,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory and securityProfile; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [

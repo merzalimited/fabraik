@@ -109,6 +109,7 @@ const EFFECTS = Object.freeze({
   securityProfile: (profile) => (profile === 'personal-tool'
     ? 'security review trusts the owner\'s devices and enforces credential custody and the stated threat model'
     : 'security review restores strict checks for customer and multi-tenant risks'),
+  securityProfiles: () => 'an entry sets an enrolled project\'s security review profile only where that project has no settings file; an entry and a project settings file together are unresolved, which stops that project\'s reviews',
 });
 
 /** @typedef {{ address: string, proposal: { scope: 'project', key: string, runtime?: string, seat?: string, setting?: string, value?: unknown } }} Change */

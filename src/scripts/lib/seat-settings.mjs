@@ -65,7 +65,9 @@
 //     the publication guard read it on the fetched `main`, as the `resume` skill says under "2. Work-pick"; updates
 //     leave the value untouched.
 // 17. `securityProfile` accepts only `customer-product` or `personal-tool`. An absent file or key keeps
-//     `customer-product` so that personal review assumptions require an explicit opt-in.
+//     `customer-product` so that personal review assumptions require an explicit opt-in. `securityProfiles`, when
+//     present, is an object from non-blank GitHub repository ID to one of those two values; with no key it is `{}`.
+//     Anything else is refused.
 //
 // The JSON half of rule 1, the list half of rule 9 and rules 10 to 17 are readSettingsHeader (runtimes.mjs), which
 // parseSettings calls; rules 2, 4, 5 and the seat half of rule 9 are parseSettings and seatsByPath; 6 is
