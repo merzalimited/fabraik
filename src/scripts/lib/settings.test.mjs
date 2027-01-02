@@ -1,5 +1,5 @@
-// settings.test.mjs — the cap writer and the cap parser of settings-state.mjs, and the cap command and the settings
-// approval command of scripts/settings.mjs.
+// settings.test.mjs — the cap writer and the cap parser of settings-state.mjs, and the cap command, the settings
+// approval command and the security profile command of scripts/settings.mjs.
 // Refusal texts and file bytes are written out by hand from the card and the plan, never taken from the module.
 
 import { after, test } from 'node:test';
@@ -729,19 +729,20 @@ function approvalRepository({ settings, herdrFiles, remote = APPROVAL_REMOTE }) 
 // request SETTINGS_REPLIES.number (as `pr view`, `pr list` or the REST pull request) and the commit status read of the
 // pull request's head from the SETTINGS_REPLIES JSON, answers a status write to that repository, refuses any other call,
 // and records each call in SETTINGS_CALLS as a read, a write (a status write) or an other (any call it refused). A
-// `pull: null` makes every pull request read fail. An api call's `--hostname <host>` is recorded but does not change
+// `pull: null` makes every pull request read fail. The repository's ID is SETTINGS_REPLIES.id, R_wire unless given, and
+// an `id: null` makes the repository read fail. An api call's `--hostname <host>` is recorded but does not change
 // which reply it gets, so the host a call names is judged from the record.
 const SETTINGS_GH = String.raw`
 const { appendFileSync } = require('node:fs');
 const args = process.argv.slice(2);
-const { slug, pull, status } = JSON.parse(process.env.SETTINGS_REPLIES);
+const { slug, pull, status, id = 'R_wire' } = JSON.parse(process.env.SETTINGS_REPLIES);
 const bare = args.filter((arg, at) => arg !== '--hostname' && args[at - 1] !== '--hostname');
 const call = bare.join(' ');
 const view = { number: pull?.number, state: pull?.state, isDraft: false, isCrossRepository: pull?.cross, headRefName: 'job/275', headRefOid: pull?.head, baseRefName: pull?.base, url: 'https://github.com/' + slug + '/pull/' + pull?.number };
 const rest = { number: pull?.number, state: pull?.state.toLowerCase(), draft: false, head: { sha: pull?.head, ref: 'job/275', repo: { full_name: pull?.cross ? 'someone/fork' : slug } }, base: { ref: pull?.base, repo: { full_name: slug } } };
 let reply;
 let kind = 'read';
-if (args[0] === 'repo' && args[1] === 'view') reply = JSON.stringify({ id: 'R_wire', nameWithOwner: slug, defaultBranchRef: { name: 'main' } });
+if (id !== null && args[0] === 'repo' && args[1] === 'view') reply = JSON.stringify({ id, nameWithOwner: slug, defaultBranchRef: { name: 'main' } });
 else if (pull && args[0] === 'pr' && args[1] === 'view') reply = JSON.stringify(view);
 else if (pull && args[0] === 'pr' && args[1] === 'list') reply = JSON.stringify([view]);
 else if (pull && call.startsWith('api repos/' + slug + '/pulls/' + pull.number)) reply = JSON.stringify(rest);
@@ -1119,4 +1120,281 @@ test('ANTI-REGRESSION: approve-settings records an enrolled Home project approva
   assert.equal(badCode, 1);
   assert.match(badErr[0], /project unknown is not enrolled/);
   assert.equal(readFileSync(calls, 'utf8').split('\n').filter(Boolean).length, recorded.length);
+});
+
+// ── the security profile command ──────────────────────────────────────────────
+
+const PROFILE_SETTINGS = '.agents/factory-settings.json';
+const homeSettings = (securityProfiles) => JSON.stringify({ version: 1, seats: {}, securityProfiles });
+const projectSettings = (securityProfile) => JSON.stringify({ version: 1, seats: {}, securityProfile });
+// What the command prints, written from card #853's approved plan, judgments 2 to 4.
+const resolved = (value, source, { base, homeMain, id = 'R_widgets' }) => ({ status: 0,
+  stdout: `Enrolled Home project: widgets\nSecurity profile: ${value} (${source}; repository ${id}; project base ${base}; Home main ${homeMain})\n` });
+const unresolved = (cause) => ({ status: 1, stdout: `Security profile: unresolved (${cause})\n` });
+const NOT_ADMITTED = { status: 2, stdout: '' };
+const BOTH_APPLY = "the Home's settings and the project's own settings file both apply";
+const PROJECT_UNREADABLE = "the project's settings file at its base cannot be read";
+
+// A Home whose remote main sets no profile, and its one coordinated project `widgets`, R_widgets on GitHub, whose
+// origin/main holds no settings file. Every Home change is pushed from a second clone, so the Home's own refs go stale.
+// The returned `run` spawns the real command from the Home and returns its exit code, output and gh calls.
+function profileHome(t) {
+  const { root: home, oid: homeMain, env, git } = checkoutWith('on-screen');
+  const fake = installFakeGh('settings-profile-', SETTINGS_GH);
+  t.after(() => fake.cleanup());
+  const scratch = folder();
+  const elsewhere = join(scratch, 'elsewhere');
+  git(scratch, 'clone', '-q', git(home, 'remote', 'get-url', 'origin'), elsewhere);
+  const clone = join(home, 'projects', 'widgets');
+  git(scratch, 'init', '-q', '-b', 'main', clone);
+  git(clone, 'remote', 'add', 'origin', APPROVAL_REMOTE);
+
+  // Commits the settings file as `text`, or its absence where null, through the index alone, so a symlink entry needs no
+  // symlink permission and the working files stay as they are. An unchanged file gives an empty commit.
+  const commitSettings = (cwd, /** @type {string | null} */ text, mode = '100644') => {
+    if (text === null) git(cwd, 'update-index', '--force-remove', PROFILE_SETTINGS);
+    else {
+      const source = join(scratch, 'settings');
+      writeFileSync(source, text);
+      git(cwd, 'update-index', '--add', '--cacheinfo', `${mode},${git(cwd, 'hash-object', '-w', '--no-filters', source)},${PROFILE_SETTINGS}`);
+    }
+    git(cwd, 'commit', '-q', '--allow-empty', '-m', 'settings');
+    return git(cwd, 'rev-parse', 'HEAD');
+  };
+  const saveHome = (/** @type {string} */ text) => {
+    const commit = commitSettings(elsewhere, text);
+    git(elsewhere, 'push', '-q', 'origin', 'HEAD:main');
+    return commit;
+  };
+  const saveProject = (/** @type {string | null} */ text, mode = '100644') => {
+    const commit = commitSettings(clone, text, mode);
+    git(clone, 'update-ref', 'refs/remotes/origin/main', commit);
+    return commit;
+  };
+  // Restarts the job in `worktree` from `base`, its head one commit past it.
+  const startFrom = (worktree, base) => {
+    git(worktree, 'reset', '-q', '--hard', base);
+    git(worktree, 'commit', '-q', '--allow-empty', '-m', 'job');
+  };
+  const addJob = (issue, base, worktree = join(home, 'worktrees', 'widgets', `job-${issue}`)) => {
+    git(clone, 'worktree', 'add', '-q', '-b', `job/${issue}`, worktree, base);
+    startFrom(worktree, base);
+    return worktree;
+  };
+  const list = (changes = {}) => writeFileSync(join(home, '.agents', 'home-projects.json'), JSON.stringify({ projects: [{
+    name: 'widgets', path: 'projects/widgets', repository: APPROVAL_SLUG, board: { tracker: 'github', owner: 'acme', project: 1 },
+    coordinated: true, repositoryId: 'R_widgets', ...changes }] }));
+  const inheritedGit = Object.keys(process.env).filter((name) => name.startsWith('GIT_') && !Object.hasOwn(env, name));
+  // `args` replaces the whole argument list.
+  const run = (issue, /** @type {{ project?: string, replies?: object, args?: string[] }} */ { project = 'widgets', replies = {},
+    args = [`--project=${project}`, `--clone=${clone}`, `--issue=${issue}`] } = {}) => {
+    const calls = fake.newCallsFile();
+    const { status, stdout, stderr } = spawnSync(process.execPath,
+      [join(SCRIPTS, 'settings.mjs'), 'profile', ...args],
+      { cwd: home, encoding: 'utf8', timeout: 30_000, env: fake.env({ GIT_CONFIG_GLOBAL: env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: '1',
+        SETTINGS_REPLIES: JSON.stringify({ slug: APPROVAL_SLUG, id: 'R_widgets', ...replies }), SETTINGS_CALLS: calls }, inheritedGit) });
+    return { status, stdout, stderr, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line).args) : [] };
+  };
+  list();
+  return { home, homeMain, clone, git, commitSettings, saveHome, saveProject, startFrom, addJob, list, run, base: saveProject(null) };
+}
+
+// Whether `ran` ended as `expected`, its exit code and whole stdout; its stderr only explains a failure.
+const assertProfile = ({ status, stdout, stderr }, expected, label) => assert.deepEqual({ status, stdout }, expected, `${label}\n${stderr}`);
+
+// new behaviour: card #853, claim 2.1. The expected outcomes are the rows of the plan's precedence table, judgment 3.
+test("settings profile: the Home value, the project's own file or the default governs as the precedence table says", (t) => {
+  const fixture = profileHome(t);
+  let { homeMain, base } = fixture;
+  const worktree = fixture.addJob(7, base);
+  // Saves only what `change` names, the project's file also becoming the job's base, then runs the command. `expected` is
+  // the value and its source, or the cause.
+  const step = (label, /** @type {{ profiles?: object, file?: string | null, mode?: string }} */ { profiles, file, mode }, /** @type {string[] | string} */ expected) => {
+    if (profiles !== undefined) homeMain = fixture.saveHome(homeSettings(profiles));
+    if (file !== undefined) {
+      base = fixture.saveProject(file, mode);
+      fixture.startFrom(worktree, base);
+    }
+    assertProfile(fixture.run(7), typeof expected === 'string' ? unresolved(expected) : resolved(expected[0], expected[1], { base, homeMain }), label);
+  };
+  const personal = { R_widgets: 'personal-tool' };
+  const customer = { R_widgets: 'customer-product' };
+
+  step('entry personal-tool, no file', { profiles: personal, file: null }, ['personal-tool', 'Home settings']);
+  step('entry customer-product, no file', { profiles: customer, file: null }, ['customer-product', 'Home settings']);
+  step('entry, file with the key', { profiles: personal, file: projectSettings('personal-tool') }, BOTH_APPLY);
+  step('entry, file without the key', { profiles: personal, file: projectSettings(undefined) }, BOTH_APPLY);
+  step('entry, malformed file', { profiles: personal, file: '{' }, BOTH_APPLY);
+  step('no entry, file personal-tool', { profiles: {}, file: projectSettings('personal-tool') }, ['personal-tool', 'project settings']);
+  step('no entry, file customer-product', { profiles: {}, file: projectSettings('customer-product') }, ['customer-product', 'project settings']);
+  step('no entry, file without the key', { profiles: {}, file: projectSettings(undefined) }, ['customer-product', 'default']);
+  step('no entry, malformed file', { profiles: {}, file: '{' }, PROJECT_UNREADABLE);
+  step('no entry, symlink entry', { profiles: {}, file: 'elsewhere.json', mode: '120000' }, PROJECT_UNREADABLE);
+  step('no entry, no file', { profiles: {}, file: null }, ['customer-product', 'default']);
+
+  step('an entry is added', { profiles: personal }, ['personal-tool', 'Home settings']);
+  step('then a file is added', { file: projectSettings('customer-product') }, BOTH_APPLY);
+  step('the file is removed while the entry waits', { file: null }, ['personal-tool', 'Home settings']);
+  step('a file alone', { profiles: {}, file: projectSettings('personal-tool') }, ['personal-tool', 'project settings']);
+  step('then an entry is added', { profiles: customer }, BOTH_APPLY);
+  step('no entry, a default file is added', { profiles: {}, file: projectSettings(undefined) }, ['customer-product', 'default']);
+  step('no entry, the default file is removed', { file: null }, ['customer-product', 'default']);
+});
+
+// new behaviour: card #853, claim 2.2. Each failed read is staged in the real repositories; the causes are the contract's.
+test('ANTI-REGRESSION: settings profile tells an absent settings file from one it cannot read', (t) => {
+  const fixture = profileHome(t);
+  const { home, clone, git } = fixture;
+  const worktree = fixture.addJob(7, fixture.base);
+  assertProfile(fixture.run(7), resolved('customer-product', 'default', fixture), 'no entry and no file');
+
+  const SENTINEL = 'PRIVATE-HOME-SETTINGS';
+  fixture.saveHome(`{"version":1,"${SENTINEL}`);
+  const malformed = fixture.run(7);
+  assertProfile(malformed, unresolved("the Home's settings on fetched main cannot be read"), 'malformed Home settings');
+  assert.ok(!(malformed.stdout + malformed.stderr).includes(SENTINEL), 'the Home settings are quoted');
+  assertProfile(fixture.run(7, { project: 'gadgets' }), NOT_ADMITTED, 'an unlisted project under malformed Home settings');
+
+  // The Home's own origin/main still holds readable settings here, so only the fetch can tell.
+  const homeMain = fixture.saveHome(homeSettings({}));
+  git(home, 'fetch', '-q', 'origin');
+  const origin = git(home, 'remote', 'get-url', 'origin');
+  const empty = join(folder(), 'empty.git');
+  git(home, 'init', '-q', '--bare', '-b', 'main', empty);
+  for (const [label, url] of [['a Home origin with no main', empty], ['an unreachable Home origin', join(folder(), 'missing.git')]]) {
+    git(home, 'remote', 'set-url', 'origin', url);
+    assertProfile(fixture.run(7), unresolved("the Home's main could not be fetched"), label);
+  }
+  git(home, 'remote', 'set-url', 'origin', origin);
+
+  git(clone, 'update-ref', '-d', 'refs/remotes/origin/main');
+  assertProfile(fixture.run(7), unresolved('the project base cannot be read'), 'a clone with no origin/main');
+
+  const base = fixture.saveProject(projectSettings('personal-tool'));
+  fixture.startFrom(worktree, base);
+  const readable = resolved('personal-tool', 'project settings', { base, homeMain });
+  const runWithout = (name) => {
+    const oid = git(clone, 'rev-parse', name);
+    const object = join(clone, '.git', 'objects', oid.slice(0, 2), oid.slice(2));
+    const aside = join(folder(), 'object');
+    renameSync(object, aside);
+    const ran = fixture.run(7);
+    renameSync(aside, object);
+    return ran;
+  };
+  const tree = `${base}:.agents`;
+  for (const [label, name] of [['a missing settings blob', `${base}:${PROFILE_SETTINGS}`], ['a missing .agents tree', tree]]) {
+    assertProfile(fixture.run(7), readable, `${label}: before it goes missing`);
+    assertProfile(runWithout(name), unresolved(PROJECT_UNREADABLE), label);
+  }
+
+  // A failed listing read as an absent file would let the entry govern.
+  fixture.saveHome(homeSettings({ R_widgets: 'personal-tool' }));
+  assertProfile(runWithout(tree), unresolved(PROJECT_UNREADABLE), 'a missing .agents tree beside a Home entry');
+
+  // With no file at the base, the entry would govern if the lookup's failure were ignored.
+  fixture.startFrom(worktree, fixture.saveProject(null));
+  assertProfile(fixture.run(7, { replies: { id: null } }), unresolved("the repository's live ID cannot be read"), 'a failing gh lookup');
+
+  assertProfile(fixture.run(7, { project: 'gadgets' }), NOT_ADMITTED, 'an unlisted project');
+  fixture.list({ coordinated: false });
+  assertProfile(fixture.run(7), NOT_ADMITTED, 'an uncoordinated project');
+  fixture.list({ repositoryId: undefined });
+  assertProfile(fixture.run(7), NOT_ADMITTED, 'a project with no repositoryId');
+});
+
+// new behaviour: card #853, claim 2.3.
+test('ANTI-REGRESSION: settings profile gives a Home value only to the repository whose ID it names', (t) => {
+  const fixture = profileHome(t);
+  const { base } = fixture;
+  fixture.addJob(7, base);
+  let homeMain = fixture.saveHome(homeSettings({ R_widgets: 'personal-tool', R_gadgets: 'personal-tool' }));
+  const governed = resolved('personal-tool', 'Home settings', { base, homeMain });
+  const own = fixture.run(7);
+  assertProfile(own, governed, 'the listed and live ID agree');
+  assert.deepEqual(own.calls, [['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', APPROVAL_REMOTE]]);
+  assertProfile(fixture.run(7, { replies: { slug: 'acme/renamed' } }), governed, 'a renamed repository');
+
+  const mismatch = unresolved("the listed repository ID is not the repository's live ID");
+  assertProfile(fixture.run(7, { replies: { id: 'R_recreated' } }), mismatch, 'another live ID');
+  fixture.list({ repositoryId: 'R_gadgets' });
+  assertProfile(fixture.run(7), mismatch, "an entry edited to another repository's ID");
+  fixture.list();
+
+  homeMain = fixture.saveHome(homeSettings({ R_gadgets: 'personal-tool' }));
+  assertProfile(fixture.run(7), resolved('customer-product', 'default', { base, homeMain }), 'an ID the map does not name');
+  homeMain = fixture.saveHome(homeSettings({}));
+  const unasked = fixture.run(7);
+  assertProfile(unasked, resolved('customer-product', 'default', { base, homeMain }), 'an empty map');
+  assert.deepEqual(unasked.calls, [], 'an empty map asks GitHub nothing');
+});
+
+// new behaviour: card #853, claim 2.4.
+test("ANTI-REGRESSION: settings profile reads no proposed head and takes the base of the named job's own worktree", (t) => {
+  const fixture = profileHome(t);
+  const { home, homeMain, clone, git, base } = fixture;
+  const worktree = fixture.addJob(7, base);
+  const unchanged = resolved('customer-product', 'default', { base, homeMain });
+  assertProfile(fixture.run(7), unchanged, 'no proposal');
+
+  mkdirSync(join(worktree, '.agents'));
+  writeFileSync(join(worktree, PROFILE_SETTINGS), projectSettings('personal-tool'));
+  assertProfile(fixture.run(7), unchanged, "uncommitted in the job's worktree");
+  const head = fixture.commitSettings(worktree, projectSettings('personal-tool'));
+  assertProfile(fixture.run(7), unchanged, 'committed on the job head');
+  const proposal = homeSettings({ R_widgets: 'personal-tool' });
+  git(home, 'switch', '-q', '-c', 'proposal');
+  fixture.commitSettings(home, proposal);
+  writeFileSync(join(home, PROFILE_SETTINGS), proposal);
+  assertProfile(fixture.run(7), unchanged, 'on an unmerged Home branch and in the Home checkout');
+  git(clone, 'tag', 'origin/main', head);
+  assert.equal(git(clone, '-c', 'core.warnAmbiguousRefs=false', 'rev-parse', 'origin/main'), head, 'the fixture: the short name reads the tag');
+  assertProfile(fixture.run(7), unchanged, 'a tag named origin/main on the job head');
+
+  const later = fixture.saveProject(projectSettings('personal-tool'));
+  const laterProfile = resolved('personal-tool', 'project settings', { base: later, homeMain });
+  for (const [layout, older, newer] of /** @type {[string, number, number][]} */ ([[join(home, 'worktrees', 'widgets'), 8, 9], [join(clone, '.claude', 'worktrees'), 10, 11]])) {
+    fixture.addJob(older, base, join(layout, `job-${older}`));
+    fixture.addJob(newer, later, join(layout, `job-${newer}`));
+    assertProfile(fixture.run(older), unchanged, `the older base in ${layout}`);
+    assertProfile(fixture.run(newer), laterProfile, `the newer base in ${layout}`);
+  }
+
+  git(clone, 'branch', 'job/12', later);
+  assertProfile(fixture.run(12), NOT_ADMITTED, 'a job branch with no worktree');
+  const [project, at, issue] = ['--project=widgets', `--clone=${clone}`, '--issue=7'];
+  const malformedIssues = ['', '0', '-7', '07', 'seven'].map((value) => [project, at, `--issue=${value}`]);
+  for (const args of [[project, at, issue, `--worktree=${worktree}`], [project, at, issue, `--base=${later}`], [project, at], ...malformedIssues,
+    [project, issue], [at, issue], [issue], [project, at, issue, 'job/7']]) {
+    const refused = fixture.run(7, { args });
+    assertProfile(refused, NOT_ADMITTED, args.join(' '));
+    assert.ok(refused.stderr.includes('usage: node scripts/settings.mjs profile --project=<name> --clone=<path> --issue=<N>'), `${args.join(' ')}: ${refused.stderr}`);
+  }
+  assertProfile(fixture.run(7, { args: [project, `--clone=${worktree}`, issue] }), NOT_ADMITTED, "a folder that is not the project's clone");
+  git(clone, 'worktree', 'add', '-q', '--force', join(folder(), 'second'), 'job/7');
+  assertProfile(fixture.run(7), NOT_ADMITTED, 'a job branch two worktrees hold');
+});
+
+// new behaviour: card #853, claim 2.5.
+test("settings profile reads the Home's current main on every run and writes no worklog", (t) => {
+  const fixture = profileHome(t);
+  const { home, clone, git, base } = fixture;
+  const worktree = fixture.addJob(7, base);
+  const personal = homeSettings({ R_widgets: 'personal-tool' });
+  const first = fixture.saveHome(homeSettings({ R_widgets: 'customer-product' }));
+  assertProfile(fixture.run(7), resolved('customer-product', 'Home settings', { base, homeMain: first }), 'the first value');
+
+  const changed = fixture.saveHome(personal);
+  assert.notEqual(git(home, 'rev-parse', 'refs/remotes/origin/main'), changed, "the fixture: the Home's own ref is stale");
+  const second = fixture.run(7);
+  assertProfile(second, resolved('personal-tool', 'Home settings', { base, homeMain: changed }), 'the changed value');
+
+  const unrelated = fixture.saveHome(personal);
+  const third = fixture.run(7);
+  assertProfile(third, resolved('personal-tool', 'Home settings', { base, homeMain: unrelated }), 'an unrelated Home commit');
+  const [secondProfile, secondCommit] = second.stdout.split('; Home main ');
+  const [thirdProfile, thirdCommit] = third.stdout.split('; Home main ');
+  assert.equal(thirdProfile, secondProfile);
+  assert.notEqual(thirdCommit, secondCommit);
+  for (const root of [home, clone, worktree]) assert.equal(existsSync(join(root, '.claude', 'worklog')), false, `a worklog under ${root}`);
 });
