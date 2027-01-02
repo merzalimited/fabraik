@@ -13,7 +13,7 @@ import { EFFORT_LEVELS, installs, isGreptilePath, isHerdrPath, leftOutCause, nee
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const RECOVERY = 'if a newer copy of the shared workflow admits this, undo the edit, apply the release update that installs that copy, then make the edit again';
-const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles';
+const KEY_LIST = 'version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, defaultJobRuntime, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles';
 
 const header = (extra) => readSettingsHeader(JSON.stringify({ version: 1, ...extra }), 'settings.json');
 
@@ -246,9 +246,9 @@ test('ANTI-REGRESSION: waitForOwner is admitted as always, on-screen or when-nee
 
 test('the settings keys are exactly the keys the settings reader admits', async () => {
   const { SETTINGS_KEYS } = await import('./runtimes.mjs');
-  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile', 'securityProfiles']);
+  assert.deepEqual(SETTINGS_KEYS, ['version', 'runtimes', 'seats', 'planApproval', 'greptile', 'herdr', 'deliveryLane', 'docsSite', 'crossFamilyReview', 'waitForOwner', 'coordinator', 'defaultJobRuntime', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'autoReviewFallback', 'jobHistory', 'securityProfile', 'securityProfiles']);
   assert.equal(Object.isFrozen(SETTINGS_KEYS), true);
-  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true, securityProfile: 'personal-tool', securityProfiles: { R_alpha: 'personal-tool' } };
+  const valid = { version: 1, runtimes: ['claude', 'codex'], seats: {}, planApproval: true, greptile: true, herdr: true, deliveryLane: false, docsSite: 'local', crossFamilyReview: true, waitForOwner: 'always', coordinator: { model: 'opus', effort: 'medium' }, defaultJobRuntime: 'codex', externalReviewUnavailable: '2026-12-01', supplementalReviewer: { runtime: 'antigravity', model: 'gemini-4-neon-high' }, claudeReviewFallback: { runtime: 'antigravity', model: 'claude-opus-5-5-high' }, autoReviewFallback: true, jobHistory: true, securityProfile: 'personal-tool', securityProfiles: { R_alpha: 'personal-tool' } };
   for (const key of SETTINGS_KEYS) {
     assert.doesNotThrow(() => readSettingsHeader(JSON.stringify({ version: 1, [key]: valid[key] }), 'settings.json'), key);
   }
@@ -302,6 +302,29 @@ test('securityProfiles admits only a plain object of repository IDs to the two e
     const text = JSON.stringify({ version: 1, futureKey: true, securityProfiles });
     assert.throws(() => readSettingsHeader(text, 'settings.json', { admitUnknownKeys: true }), refusal, `${found} beside an unknown key`);
   }
+});
+
+// new behaviour
+test('776 defaultJobRuntime admits an installed runtime, reads null when omitted, and refuses an unknown, non-string or uninstalled value by name', () => {
+  for (const omitted of [readSettingsHeader(undefined, 'settings.json'), header({})]) {
+    assert.partialDeepStrictEqual(omitted, { defaultJobRuntime: null });
+  }
+  for (const defaultJobRuntime of ['claude', 'codex']) {
+    for (const installed of [{}, { runtimes: ['claude', 'codex'] }, { runtimes: [defaultJobRuntime] }]) {
+      assert.partialDeepStrictEqual(header({ ...installed, defaultJobRuntime }), { defaultJobRuntime });
+    }
+  }
+  const unknown = (found) => ({ message: `settings.json: defaultJobRuntime: must be claude or codex; found ${found}` });
+  for (const [value, found] of [['antigravity', '"antigravity"'], ['Codex', '"Codex"'], ['', '""'], [null, 'null'], [true, 'true'], [1, '1'], [['codex'], '["codex"]'], [{}, '{}']]) {
+    assert.throws(() => header({ defaultJobRuntime: value }), unknown(found));
+  }
+  const uninstalled = (found) => ({ message: `settings.json: defaultJobRuntime: names a runtime that runtimes leaves out; found "${found}"` });
+  assert.throws(() => header({ runtimes: ['claude'], defaultJobRuntime: 'codex' }), uninstalled('codex'));
+  assert.throws(() => header({ runtimes: ['codex'], defaultJobRuntime: 'claude' }), uninstalled('claude'));
+
+  const besideUnknownKey = (extra) => readSettingsHeader(JSON.stringify({ version: 1, futureKey: true, ...extra }), 'settings.json', { admitUnknownKeys: true });
+  assert.throws(() => besideUnknownKey({ defaultJobRuntime: 'antigravity' }), unknown('"antigravity"'));
+  assert.throws(() => besideUnknownKey({ runtimes: ['claude'], defaultJobRuntime: 'codex' }), uninstalled('codex'));
 });
 
 test('coordinator settings default to opus at medium and refuse any other shape', () => {

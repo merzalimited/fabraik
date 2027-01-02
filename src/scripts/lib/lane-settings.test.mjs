@@ -383,6 +383,47 @@ test('lane: settings-save in seat-files mode claims the settings file with a set
   assert.ok(!JSON.stringify(corrupt.reasons).includes(SENTINEL.slice(0, 4)), 'a refusal quotes nothing of the settings file');
 });
 
+const SETTINGS_MODES = /** @type {[string, Tree, typeof ADOPTER][]} */ ([['render', RENDER_BASE, ADOPTER], ['seat-files', FABRAIK_BASE, FABRAIK]]);
+
+// new behaviour
+test('ANTI-REGRESSION: lane: a change to only defaultJobRuntime is a direct settings save in both modes', () => {
+  for (const [mode, tree, policy] of SETTINGS_MODES) {
+    for (const [from, to] of [[undefined, 'codex'], ['codex', 'claude'], ['codex', undefined]]) {
+      const label = `${mode}: ${from} to ${to}`;
+      const base = edit(tree, { [SETTINGS_PATH]: settingsText({ defaultJobRuntime: from }) });
+      const result = judgeTrees(base, edit(base, { [SETTINGS_PATH]: settingsText({ defaultJobRuntime: to }) }), policy);
+      assert.deepEqual(result.reasons, [], label);
+      assert.deepEqual(verdictOf(result), SAVE_DIRECT, label);
+      assert.deepEqual(result.kinds, ['settings-save'], label);
+    }
+  }
+});
+
+// new behaviour
+test('ANTI-REGRESSION: lane: defaultJobRuntime beside an untiered, Tier 3 or Tier 4 change, or naming an uninstalled runtime, is refused whole in both modes', () => {
+  const rows = /** @type {[string, object, object, RegExp][]} */ ([
+    ['deliveryLane', {}, { deliveryLane: false }, /the tier of deliveryLane is not defined/],
+    ['coordinator', {}, { coordinator: { model: 'sonnet' } }, /the tier of coordinator is not defined/],
+    ['externalReviewUnavailable', {}, { externalReviewUnavailable: true }, /the tier of externalReviewUnavailable is not defined/],
+    ['jobHistory', {}, { jobHistory: true }, /the tier of jobHistory is not defined/],
+    ['securityProfile', {}, { securityProfile: 'personal-tool' }, /the tier of securityProfile is not defined/],
+    ['securityProfiles', {}, { securityProfiles: { R_alpha: 'personal-tool' } }, /the tier of securityProfiles is not defined/],
+    ['a Tier 3 loosening', {}, { waitForOwner: 'when-needed' }, /waitForOwner changes at Tier 3/],
+    ['a Tier 4 add-on', {}, { greptile: true }, /greptile changes at Tier 4/],
+    ['an uninstalled runtime', { runtimes: ['claude'] }, { runtimes: ['claude'] }, /the after side is not a settings file this copy of the shared workflow reads/],
+  ]);
+  for (const [mode, tree, policy] of SETTINGS_MODES) {
+    for (const [name, before, after, reason] of rows) {
+      const label = `${mode}: ${name}`;
+      const base = edit(tree, { [SETTINGS_PATH]: settingsText(before) });
+      const result = judgeTrees(base, edit(base, { [SETTINGS_PATH]: settingsText({ ...after, defaultJobRuntime: 'codex' }) }), policy);
+      assert.deepEqual(verdictOf(result), REFUSED, label);
+      assert.ok(!result.kinds.includes('settings-save'), `${label}: a refused change claims no settings save`);
+      assert.ok(hasReason(result, SETTINGS_PATH, reason), `${label}: ${JSON.stringify(result.reasons)}`);
+    }
+  }
+});
+
 test('lane: a setting-only seat change alone is route seat-only, and beside inert prose is route code', () => {
   const alone = judgeFabraik(recordedSeat(CLAUDE_RETUNED));
   assert.deepEqual(verdictOf(alone), { lane: 'document', route: 'seat-only', direct: true });

@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "83e21d574067fb320b5c59bb881939d527348eaf7866a9b17e12b0f68325d799"
+      "sha256": "4abd9958b5ebe6970743bf43d5bb2b7e340ddcb32e48c86684ed695a806141ac"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1849,7 +1849,7 @@
     },
     {
       "path": "scripts/lib/lane-settings.test.mjs",
-      "sha256": "13c0caa9fab6e7260ea8004f780dbe7eb2f1db48b3cdfc5abd5af3d2fc7279e3"
+      "sha256": "1848082a551025dca855eb575ac873aba853a59f5c36d1da9cb126e53f0ad299"
     },
     {
       "path": "scripts/lib/lane/classify.mjs",
@@ -1997,7 +1997,7 @@
     },
     {
       "path": "scripts/lib/runtimes.test.mjs",
-      "sha256": "fa8e6146431636397e3d7505b9d81d8c107087e71d628d3c3f0ef339c38d6e37"
+      "sha256": "434983c85460e47bb6aa8e0ecb12c50d498f4dc6f4c4e15c825c638d0024da80"
     },
     {
       "path": "scripts/lib/seat-settings.mjs",
@@ -2005,7 +2005,7 @@
     },
     {
       "path": "scripts/lib/seat-settings.test.mjs",
-      "sha256": "ff142551baf5ffe6aaab8997e86a1f55310798ab14ecb57fd6dfbc1130f61a61"
+      "sha256": "0744fe6d77a64641f595306072151c82e456d44c7163ccbd0bfa69a57927e3f1"
     },
     {
       "path": "scripts/lib/settings-policy.test.mjs",
@@ -2021,11 +2021,11 @@
     },
     {
       "path": "scripts/lib/settings-state.test.mjs",
-      "sha256": "9a1bb9eb6d9b4f2215c01a11185365e0d0ae94507e7cebaadd0607247dc74177"
+      "sha256": "921b3797307cba134fb1b46bb544e9fad3746a31bfc618bf63b3867b70bed7ae"
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "62d445a015fe6033acf193506010d7486661c14308d6603edcce832a390ad7b7"
+      "sha256": "ff9320f9e4c0f717eb812ad6ec974639cdf1dfcd0674ad8125d55939267b1b21"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",

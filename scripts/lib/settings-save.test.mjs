@@ -542,6 +542,48 @@ test('settings main refuses an untiered key naming the pull route', () => {
 });
 
 // new behaviour
+test('ANTI-REGRESSION: settings main saves only defaultJobRuntime straight to main when it is set, changed and cleared', () => {
+  withSaveRemote({ canonical: true }, ({ remoteMain, remote, ok, remoteFile, save, assertNothingLeft }) => {
+    for (const [edit, saved] of /** @type {[string, object][]} */ ([
+      ['defaultJobRuntime=codex', { defaultJobRuntime: 'codex' }],
+      ['defaultJobRuntime=claude', { defaultJobRuntime: 'claude' }],
+      ['defaultJobRuntime=default', {}],
+    ])) {
+      const before = remoteMain();
+      const result = save(edit);
+      assert.equal(result.status, 0, `${edit}: ${output(result)}`);
+      const after = remoteMain();
+      assert.equal(ok(remote, ['rev-parse', `${after}^`]), before, `${edit}: one commit on top of main`);
+      assert.equal(ok(remote, ['rev-list', '--count', `${before}..${after}`]), '1', edit);
+      assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH], edit);
+      assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText(saved)), edit);
+      assertNothingLeft(`after ${edit}`);
+    }
+  });
+});
+
+// new behaviour
+test('ANTI-REGRESSION: settings main refuses defaultJobRuntime beside an untiered, Tier 3 or Tier 4 key and writes nothing', () => {
+  withSaveRemote({}, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
+    tripwire();
+    const before = remoteMain();
+    for (const [companion, route] of [
+      ['jobHistory=true', 'jobHistory has no tier: change it with node scripts/settings.mjs pull'],
+      ['waitForOwner=when-needed', LOOSENING],
+      ['greptile=true', ADD_ON],
+    ]) {
+      const result = save('defaultJobRuntime=codex', companion);
+      assert.notEqual(result.status, 0, companion);
+      assert.ok(output(result).includes(route), `${companion}: ${output(result)}`);
+      assert.equal(remoteMain(), before, companion);
+      assert.equal(existsSync(marker('worktree')), false, `${companion}: a worktree was made`);
+      assert.equal(ok(repo, ['status', '--porcelain']), '', companion);
+      assertNothingLeft(`after ${companion}`);
+    }
+  });
+});
+
+// new behaviour
 test('a no-op batch saves nothing', () => {
   withSaveRemote({}, ({ remoteMain, marker, save, tripwire, assertNothingLeft }) => {
     tripwire();
@@ -1530,6 +1572,38 @@ test('settings pull admits a runtime change with its dependent removal', () => {
     openedLines(result, 7, head);
     assert.equal(prCalls(calls, 'create').length, 1, JSON.stringify(calls));
     assertNothingLeft('after the pull');
+  });
+});
+
+// new behaviour
+test('settings pull refuses to drop the runtime defaultJobRuntime names, and opens the draft where the same batch clears it', () => {
+  withSaveRemote({ canonical: true }, ({ repo, remote, ok, remoteFile, advanceMain, pull, assertNothingLeft }) => {
+    const main = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ defaultJobRuntime: 'codex' })));
+    const before = branches(ok, remote);
+    const alone = pull({ number: 7 }, 'runtimes=["claude"]');
+    assert.equal(alone.result.status, 1, output(alone.result));
+    assert.ok(alone.result.stderr.includes('defaultJobRuntime: names a runtime that runtimes leaves out'), output(alone.result));
+    assert.deepEqual(prCalls(alone.calls, 'create'), [], 'a pull request was opened');
+    assert.deepEqual(branches(ok, remote), before, 'a settings branch was pushed');
+    assertNothingLeft('after the refusal');
+
+    for (const [number, edit, saved, effect] of /** @type {[number, string, object, string][]} */ ([
+      [8, 'defaultJobRuntime=default', { runtimes: ['claude'] }, "a fresh job uses its coordinator's runtime"],
+      [9, 'defaultJobRuntime=claude', { runtimes: ['claude'], defaultJobRuntime: 'claude' }, 'a fresh job starts on `claude` unless that start names another runtime or model'],
+    ])) {
+      const held = branches(ok, remote);
+      const { result, calls } = pull({ number }, 'runtimes=["claude"]', edit);
+      assert.equal(result.status, 0, `${edit}: ${output(result)}`);
+      const head = ok(remote, ['rev-parse', `refs/heads/${newSettingsBranch(held, branches(ok, remote))}`]);
+      assert.equal(ok(remote, ['rev-parse', `${head}^`]), main, edit);
+      assert.deepEqual(JSON.parse(remoteFile(head, SETTINGS_PATH)), JSON.parse(settingsText(saved)), edit);
+      openedLines(result, number, head);
+      const created = prCalls(calls, 'create');
+      assert.equal(created.length, 1, JSON.stringify(calls));
+      assert.ok(created[0].args.includes('--draft'), created[0].args.join(' '));
+      assert.ok(String(created[0].body).includes(effect), String(created[0].body));
+      assertNothingLeft(`after ${edit}`);
+    }
   });
 });
 
