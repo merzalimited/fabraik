@@ -1605,7 +1605,7 @@
     },
     {
       "path": "scripts/lib/check-agents.test.mjs",
-      "sha256": "f140ecd7818145fd3b8610756d94fd765d71db0673dcdfeb63dfc5527de0c9d8"
+      "sha256": "882b1580b27f679c06993774653797e565f6182f147317e173bcd34691923b66"
     },
     {
       "path": "scripts/lib/checkout-context.mjs",
@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "8a836cc66a84def64f26a1a543a164991467989337ac5fe8b2a3a1de7f879f4b"
+      "sha256": "62d445a015fe6033acf193506010d7486661c14308d6603edcce832a390ad7b7"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",

@@ -1199,7 +1199,9 @@ function profileHome(t) {
     return { status, stdout, stderr, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line).args) : [] };
   };
   // The project as now listed, judged at `base` under the Home's commit `homeMain`, which is fetched as the command would.
-  const ask = (/** @type {string} */ homeMain, /** @type {string} */ base, { slug = APPROVAL_SLUG, id = 'R_widgets' } = {}) => {
+  // `origin` is the clone's origin during the judgment alone, since homeProjectUse would refuse another repository's.
+  const ask = (/** @type {string} */ homeMain, /** @type {string} */ base,
+    /** @type {{ slug?: string, id?: string, origin?: string }} */ { slug = APPROVAL_SLUG, id = 'R_widgets', origin } = {}) => {
     git(home, 'fetch', '-q', 'origin');
     const calls = /** @type {string[][]} */ ([]);
     const gh = (/** @type {string[]} */ args) => {
@@ -1208,7 +1210,12 @@ function profileHome(t) {
     };
     const use = homeProjectUse({ home, find: { clone, runtimes: RUNTIMES } });
     assert.ok(use.use === 'usable', JSON.stringify(use));
-    return { answer: jobSecurityProfile({ home, entry: use.entry, base, homeMain, gh }), calls };
+    if (origin !== undefined) git(clone, 'remote', 'set-url', 'origin', origin);
+    try {
+      return { answer: jobSecurityProfile({ home, entry: use.entry, base, homeMain, gh }), calls };
+    } finally {
+      if (origin !== undefined) git(clone, 'remote', 'set-url', 'origin', APPROVAL_REMOTE);
+    }
   };
   list();
   return { home, homeMain, clone, git, commitSettings, saveHome, saveProject, startFrom, addJob, list, run, ask, base: saveProject(null) };
@@ -1238,6 +1245,7 @@ test("settings profile: the Home value, the project's own file or the default go
   step('no entry, the default file is removed', { file: null }, ['customer-product', 'default']);
   step('an entry personal-tool is added, no file', { profiles: personal }, ['personal-tool', 'Home settings']);
   step('then a file customer-product is added', { file: projectSettings('customer-product') }, BOTH_APPLY);
+  step('the file becomes personal-tool, as the entry', { file: projectSettings('personal-tool') }, BOTH_APPLY);
   step('the file is removed while the entry waits', { file: null }, ['personal-tool', 'Home settings']);
   step('entry customer-product, no file', { profiles: customer }, ['customer-product', 'Home settings']);
   step('entry, file without the key', { file: projectSettings(undefined) }, BOTH_APPLY);
@@ -1341,6 +1349,8 @@ test('ANTI-REGRESSION: settings profile gives a Home value only to the repositor
   const unasked = fixture.ask(homeMain, base);
   assert.deepEqual(unasked.answer, answered('customer-product', 'default', { base, homeMain }), 'an empty map');
   assert.deepEqual(unasked.calls, [], 'an empty map asks GitHub nothing');
+  assert.deepEqual(fixture.ask(homeMain, base, { origin: `https://${APPROVAL_HOST}/acme/other.git` }).answer,
+    unanswered("the clone's origin is not the listed repository"), "another repository's origin under an empty map");
 });
 
 // new behaviour: card #853, claim 2.3.

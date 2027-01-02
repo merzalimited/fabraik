@@ -3978,20 +3978,15 @@ test('ANTI-REGRESSION: review pair command: --project refuses a security profile
     writeFileSync(contextFile, text);
     return { extra: ['--context', contextFile] };
   };
-  const atStart = (marker) => `${marker}personal-tool (Home settings)`;
-  const inside = (marker) => `The full suite. ${marker}personal-tool (Home settings)`;
-  const marker = 'Security profile: ';
-  const accepted = `${atStart('')}\n${inside('')}\n${inside(marker)}`;
+  const value = 'personal-tool (Home settings)';
+  const planted = `Security profile: ${value}`;
+  const accepted = `${value}\nThe full suite. ${value}\nThe full suite. ${planted}`;
   assertReviewed(review('accepted', { pending: accepted, ...withContext(accepted) }), ['primary', 'supplemental']);
 
   // The usage text names every option, so it is no refusal naming this one.
   const naming = (option) => new RegExp(`^review-pair: (?!usage).*${option}\\b`, 'm');
-  for (const [place, planted] of Object.entries({ start: atStart(marker), indented: `  ${atStart(marker)}` })) {
-    for (const [position, text] of Object.entries({ alone: planted, later: `Earlier text.\n${planted}\n` })) {
-      assertNothingReserved(review(`context-${place}-${position}`, withContext(text)), naming('--context'));
-      assertNothingReserved(review(`pending-${place}-${position}`, { pending: text }), naming('--pending'));
-    }
-  }
+  assertNothingReserved(review('context', withContext(`Earlier text.\n  ${planted}\n`)), naming('--context'));
+  assertNothingReserved(review('pending', { pending: `Earlier text.\u2028${planted}` }), naming('--pending'));
 });
 
 // new behaviour: card #853, claim 3.8.

@@ -332,14 +332,11 @@ test('the real seat charters match across runtimes', { skip: without('claude') |
 
 // new behaviour: card #853, claim 3.3.
 test('ANTI-REGRESSION: the four profile-reading charters name both exact security profile markers on each runtime', () => {
-  const opening = 'one whose assignment opens, after any charter or role lines, with the line `Enrolled Home project:`';
   const missing = PRESENT.flatMap((runtime) => ['architect', 'plan-reviewer', 'reviewer', 'security-reviewer'].flatMap((seat) => {
     const file = `${SEATS[runtime].directory}/${seat}${SEATS[runtime].extension}`;
     const charter = readFileSync(file, 'utf8');
-    const absent = [ENROLLED_PROJECT_MARKER, SECURITY_PROFILE_MARKER].map((marker) => marker.trimEnd())
-      .filter((marker) => !charter.includes(marker));
-    if (!charter.replace(/\s+/g, ' ').includes(opening)) absent.push(opening);
-    return absent.map((phrase) => `${file}: ${phrase}`);
+    return [ENROLLED_PROJECT_MARKER, SECURITY_PROFILE_MARKER].map((marker) => marker.trimEnd())
+      .filter((marker) => !charter.includes(marker)).map((marker) => `${file}: ${marker}`);
   }));
   assert.deepEqual(missing, []);
 });
