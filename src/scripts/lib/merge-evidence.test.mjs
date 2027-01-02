@@ -1777,6 +1777,16 @@ test('coordinator model and effort are read from fetched main', () => {
   assert.throws(() => readCoordinator({ git: fetchedMainGit(settings({ coordinator: { effort: 'huge' } })) }), /pre-approved run setting unavailable on fetched main/);
 });
 
+// new behaviour
+test('776 readCoordinator gives the default job runtime beside the installed runtimes', () => {
+  const coordinator = { runtime: 'claude', model: 'sonnet', effort: 'high' };
+  const saved = fetchedMainGit(JSON.stringify({ version: 1, coordinator, defaultJobRuntime: 'codex' }));
+  const omitted = fetchedMainGit(JSON.stringify({ version: 1, coordinator }));
+  assert.partialDeepStrictEqual(readCoordinator({ git: saved, includeInstalled: true }), { ...coordinator, defaultJobRuntime: 'codex' });
+  assert.partialDeepStrictEqual(readCoordinator({ git: omitted, includeInstalled: true }), { ...coordinator, defaultJobRuntime: null });
+  assert.deepEqual(readCoordinator({ git: saved }), coordinator);
+});
+
 // ── the settings verdict ─────────────────────────────────────────────────────
 // `settingsVerdict` judges the settings file of a head against fetched main's in one real repository, whose main holds
 // the job base's own `runtimes.mjs`. Imported at run time, through unknown, so the type check passes before the export
@@ -1785,10 +1795,10 @@ test('coordinator model and effort are read from fetched main', () => {
 const importSettingsVerdict = async () => /** @type {{ settingsVerdict: (input: SettingsVerdictInput) => { change: string, policy: string } }} */ (
   /** @type {unknown} */ (await import('./merge-evidence.mjs'))).settingsVerdict;
 
-// new behaviour: an entry that is not a regular file holds before any comparison, the verdict reads git's own objects
-// past any local replacement, and a read that fails throws one line that carries none of the bytes it was given.
-test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads past replacement objects and throws a fixed line for an unreadable read', async (t) => {
-  const settingsVerdict = await importSettingsVerdict();
+// A real repository whose fetched main holds the settings text `settings` and the code under test's own classifier:
+// `run` is a git call asserted to succeed, and `git` the reader the verdict is given.
+/** @param {import('node:test').TestContext} t @param {string} settings */
+function verdictRepository(t, settings) {
   const cwd = mkdtempSync(join(tmpdir(), 'settings-verdict-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const environment = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
@@ -1803,17 +1813,24 @@ test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads pa
     if (result.status !== 0) throw new Error(result.stderr);
     return result.stdout;
   };
-  const repository = { id: 'R_project', nameWithOwner: 'example/project' };
   const settingsPath = '.agents/factory-settings.json';
 
   run('init', '-q', '-b', 'main');
   mkdirSync(join(cwd, '.agents'));
   mkdirSync(join(cwd, 'scripts', 'lib'), { recursive: true });
-  writeFileSync(join(cwd, settingsPath), '{"version":1,"waitForOwner":"when-needed"}');
+  writeFileSync(join(cwd, settingsPath), settings);
   writeFileSync(join(cwd, 'scripts', 'lib', 'runtimes.mjs'), readFileSync(new URL('./runtimes.mjs', import.meta.url)));
   run('add', '.');
   run('commit', '-q', '-m', 'main');
   run('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return { cwd, run, git, settingsPath, repository: { id: 'R_project', nameWithOwner: 'example/project' } };
+}
+
+// new behaviour: an entry that is not a regular file holds before any comparison, the verdict reads git's own objects
+// past any local replacement, and a read that fails throws one line that carries none of the bytes it was given.
+test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads past replacement objects and throws a fixed line for an unreadable read', async (t) => {
+  const settingsVerdict = await importSettingsVerdict();
+  const { cwd, run, git, settingsPath, repository } = verdictRepository(t, '{"version":1,"waitForOwner":"when-needed"}');
   const main = run('rev-parse', 'HEAD');
   const blob = run('rev-parse', `${main}:${settingsPath}`);
 
@@ -1852,6 +1869,24 @@ test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads pa
   assert.notEqual(echoing, 'no throw', 'a failing reader throws');
   assert.ok(!echoing.includes('\n') && !echoing.includes(marker) && !echoing.includes('greptile'), `one line without the reader's bytes: ${JSON.stringify(echoing)}`);
   assert.equal(noFetchedMain, echoing, 'a missing fetched main throws the same fixed line');
+});
+
+// new behaviour
+test('ANTI-REGRESSION: a pull request changing only defaultJobRuntime clears the settings hold, and one that also changes another held key keeps it', async (t) => {
+  const settingsVerdict = await importSettingsVerdict();
+  const settingsOf = (extra) => JSON.stringify({ version: 1, waitForOwner: 'when-needed', ...extra });
+  const { cwd, run, git, settingsPath, repository } = verdictRepository(t, settingsOf({}));
+  const main = run('rev-parse', 'HEAD');
+  // The verdict on a head over fetched main, whose settings become `after`.
+  const changeOf = (after) => {
+    run('reset', '-q', '--hard', main);
+    writeFileSync(join(cwd, settingsPath), settingsOf(after));
+    run('commit', '-q', '-am', 'settings');
+    return settingsVerdict({ git, head: run('rev-parse', 'HEAD'), repository }).change;
+  };
+  assert.equal(changeOf({ defaultJobRuntime: 'codex' }), 'clear', 'the key set');
+  assert.equal(changeOf({ defaultJobRuntime: 'codex', greptile: true }), 'held', 'beside an add-on');
+  assert.equal(changeOf({ defaultJobRuntime: 'codex', jobHistory: true }), 'held', 'beside an untiered key');
 });
 
 // existing behaviour: every subprocess the settings hold starts, defaultRunner's git and gh reads and the settings

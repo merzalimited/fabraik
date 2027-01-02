@@ -22,7 +22,7 @@ import { secureHomeGit } from './worker-home.mjs';
 import { prepareWorkerJob } from './worker-preparation.mjs';
 import { CAP_LOCK_URL, OFF_LINUX, OID, settingsText, gitFor, space, withCoordinator, committedRoot, keptLabels, keptTerminal, pinGit, WORKFLOW_CAPABILITIES,
   BOUND_CAPABILITIES, liveRecord, wireFixture, WIRE_COORDINATOR_GET, ENROLLED_OWNER, HOME_KIND_LABELS, homeListing, projectFolder, writeHomeList,
-  NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, enrolledRepository, enrolledHome, homeJobFixture,
+  NO_TERMINALS, NO_EXTENSIONLESS_FAKES, issue, codexExecutable, CODEX_PREFLIGHT_FIXTURE, codex, nativeArgv, addKept, launchesReplacement, resumeOptions, workflowLabels, KEPT_SESSION, enrolledRepository, enrolledHome, homeJobFixture,
   changingCalls, enrolledIssue, enrolledBoardPage, TYPE_EPIC_LABELS, WAKE_PARENT, wakeCoordinatorTab, writable, forwardWatcherRecord, reconciliationFile, wakeHash } from './coordinator-fixtures.mjs';
 
 // The repository ID GitHub gives the enrollment candidate's origin.
@@ -524,6 +524,59 @@ test('coordinator home: a Codex default runtime for an enrolled project is refus
     'Card 5 not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.');
   assert.deepEqual(changingCalls(job), []);
   assert.deepEqual(hooks, [], 'no Codex hooks are checked');
+});
+
+// new behaviour
+test("776 an enrolled project's job follows the Home's default runtime, not its clone's, and off Linux only a fresh Codex job is refused", async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const settings = (defaultJobRuntime) => settingsText({ runtimes: ['claude', 'codex'], defaultJobRuntime, coordinator: { model: 'sonnet', effort: 'high' } });
+  // Card 5's start from a Home and a clone that each save their own default, recording each Codex hook check.
+  const world = (homeDefault, cloneDefault, live = liveRecord({ foregroundPid: 100 }), branches = []) => {
+    const enrolled = enrolledRepository(t, 'enrolled');
+    const home = enrolledHome([enrolled], settings(homeDefault));
+    const job = homeJobFixture({ root: enrolled, home, project: space('spenrolled', 'enrolled', [['tbprojjob5', 'job 5']], null, enrolled), branches });
+    job.details.t0 = { ...live, address: 't0', cwd: home };
+    const hooks = [];
+    const start = (options) => job.start(5, { coordinatorRoot: home, repository: `${ENROLLED_OWNER}/enrolled`,
+      git: gitFor(settings(cloneDefault), [], { root: enrolled, branches, origin: `https://github.com/${ENROLLED_OWNER}/enrolled.git` }),
+      checkCodexHooks: async () => {
+        hooks.push('checked');
+        return { status: 'ready', ...CODEX_PREFLIGHT_FIXTURE, executable: codexExecutable, verifyExecutable: () => {} };
+      },
+      readCodexBinding: () => null, ...options });
+    return { enrolled, home, job, hooks, start };
+  };
+  const programOf = (run) => nativeArgv(run).slice(1).find((word) => !/^\w+=/.test(word));
+
+  const launched = {};
+  for (const [homeDefault, cloneDefault, live] of /** @type {const} */ ([
+    ['codex', 'claude', undefined],
+    ['claude', 'codex', { ...codex, status: { app: 'codex', state: 'working' } }],
+  ])) {
+    const { job, start } = world(homeDefault, cloneDefault, live);
+    assert.equal(await start({ platform: 'linux' }), 0, `Home ${homeDefault}: ${job.lines.join('\n')}`);
+    launched[homeDefault] = job.runs().map(programOf);
+  }
+  assert.deepEqual(launched, { codex: [codexExecutable], claude: ['claude'] }, "the Home's default decides");
+
+  const fresh = world('codex', 'claude');
+  assert.equal(await fresh.start({ platform: 'win32' }), 1, fresh.job.lines.join('\n'));
+  assert.equal(fresh.job.lines.at(-1),
+    'Card 5 not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.');
+  assert.deepEqual(changingCalls(fresh.job), []);
+  assert.deepEqual(fresh.hooks, [], 'no Codex hooks are checked');
+
+  const kept = world('codex', 'claude', undefined, [5]);
+  const scope = { 'fabraik.space': 'spenrolled', 'herdr.space': 'spenrolled', 'herdr.tab': 'tbprojjob5', 'fabraik.repository': 'R_enrolled' };
+  addKept(kept.job, 't11', 5, 'finished', { ...keptLabels(5), ...scope });
+  Object.assign(kept.job.terminals[0], { cwd: kept.enrolled, name: 'enrolled-job-5' });
+  Object.assign(kept.job.details.t11, { cwd: kept.enrolled, name: 'enrolled-job-5' });
+  launchesReplacement(kept.job, 't20', { ...workflowLabels(pinGit(kept.home, 'rev-parse', 'refs/heads/main')), ...scope });
+  assert.equal(await kept.start({ platform: 'win32', ...resumeOptions('file') }), 0, kept.job.lines.join('\n'));
+  assert.equal(kept.job.runs().length, 1);
+  const [run] = kept.job.runs();
+  assert.ok(run.includes('claude') && run.includes('--resume') && run.includes(KEPT_SESSION), run.join(' '));
+  assert.deepEqual(kept.hooks, []);
 });
 
 // new behaviour

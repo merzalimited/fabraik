@@ -2960,6 +2960,19 @@ test('1211 a one-off Claude Code open under a saved Antigravity setting launches
   }
 });
 
+// new behaviour
+test('776 a one-off Claude Code open under a saved Codex model launches opus at medium', async () => {
+  const text = settingsText({ coordinator: { runtime: 'codex', model: 'gpt-6.2-sol', effort: 'high' } });
+  const posix = await opened({ listing: { spaces: [space('spproject1', 'fabraik', [['tb1', '1']], null, ROOT)] }, text, runtime: 'claude' });
+  assert.equal(posix.code, 0, posix.said);
+  assert.deepEqual(newTabs(posix.app).map((args) => flagsOf(args).argv), [argvFor('opus', 'medium', 'owner')]);
+  const winTab = await opened({ listing: windowsSpace(), root: WINDOWS_ROOT, platform: 'win32', node: WINDOWS_NODE, text, runtime: 'claude' });
+  assert.equal(winTab.code, 0, winTab.said);
+  assert.deepEqual(newTabs(winTab.app).map((args) => flagsOf(args).argv), [
+    ['C:\\Program Files\\nodejs\\node.exe', 'C:\\r\\scripts\\coordinator.mjs', 'launch', '--runtime', 'claude', '--login', 'owner', '--model', 'opus', '--effort', 'medium'],
+  ]);
+});
+
 test('1211 the command line accepts an Antigravity open and launch and still refuses an Antigravity start', (t) => {
   if (OFF_LINUX) return t.skip(OFF_LINUX);
   const listing = (name, root) => ({ spaces: [space('spproject1', name, [], null, root)] });

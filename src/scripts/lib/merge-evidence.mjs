@@ -194,14 +194,14 @@ export function authorizedAutoReviewFallback(settings) {
 // Fetched main's wait level, one of WAIT_LEVELS: always where the file or the key is absent.
 export const readWaitLevel = (options) => readFetchedSettings(options).waitForOwner;
 
-// Fetched main's coordinator defaults to Claude with opus at medium. The opener can also read the installed runtimes from the same commit.
+// Fetched main's coordinator defaults to Claude with opus at medium. With `includeInstalled`, the result also holds the installed runtimes and `defaultJobRuntime`, null where the key is absent, from the same commit.
 /** @typedef {{ git: (args: string[]) => string, herdr?: boolean }} CoordinatorRead */
-/** @overload @param {CoordinatorRead & { includeInstalled: true }} options @returns {ReturnType<typeof readFetchedSettings>['coordinator'] & { installed: ReturnType<typeof readFetchedSettings>['runtimes'] }} */
+/** @overload @param {CoordinatorRead & { includeInstalled: true }} options @returns {ReturnType<typeof readFetchedSettings>['coordinator'] & { installed: ReturnType<typeof readFetchedSettings>['runtimes'], defaultJobRuntime: ReturnType<typeof readFetchedSettings>['defaultJobRuntime'] }} */
 /** @overload @param {CoordinatorRead & { includeInstalled?: false }} options @returns {ReturnType<typeof readFetchedSettings>['coordinator']} */
 /** @param {CoordinatorRead & { includeInstalled?: boolean }} options */
 export function readCoordinator(options) {
-  const { coordinator, runtimes } = readFetchedSettings(options);
-  return options.includeInstalled ? { ...coordinator, installed: runtimes } : coordinator;
+  const { coordinator, runtimes, defaultJobRuntime } = readFetchedSettings(options);
+  return options.includeInstalled ? { ...coordinator, installed: runtimes, defaultJobRuntime } : coordinator;
 }
 
 // Fetched main's wait level once it lets finished work merge on its evidence: refuses,

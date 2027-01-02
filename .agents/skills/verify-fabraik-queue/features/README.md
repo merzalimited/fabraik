@@ -36,6 +36,6 @@ for one view.
   Coordinator line and controls, and the Project settings shortcut among them.
 - [Decisions](decisions.md): the rail of waiting cards beside the selected card's reading and proof columns, Handled
   today, the parked cards, a delivery failure, the Lightbox and the Merged today bar.
-- [Settings](settings.md): the cap, saved on this machine, and each project's seats, Review routes, Owner gates and
-  Add-ons, saved to `main` or proposed by pull request, with the stand-in fixture that keeps every save and pull request
+- [Settings](settings.md): the cap, saved on this machine, and each project's seats, Fresh jobs, Review routes, Owner gates
+  and Add-ons, saved to `main` or proposed by pull request, with the stand-in fixture that keeps every save and pull request
   off GitHub.

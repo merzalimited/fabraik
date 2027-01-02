@@ -81,10 +81,10 @@ Inbox and tab. Permission and plan prompts stay in the Coordinator tab. Reserve 
 - **Start.** The owner can ask the coordinator, “Start card N in Codex” or “Start card N in Claude Code.” On Linux,
   on Windows for a Claude Code job, and on macOS for a fresh Claude Code job, run `node scripts/coordinator.mjs start <N> --login <login> [--runtime <claude|codex>] [--model <model> --effort <effort>]`.
   It runs `resume` in a kept child `<folder>-job-<N>` in the project's `job N` tab, bound to that card and run.
-  A fresh job runs on `--runtime`, else its named model's runtime, else the live coordinator's; under an Antigravity
-  coordinator that is Claude Code, or Codex where Claude Code is not installed. A retained job uses its recorded runtime and refuses a
-  conflicting `--runtime`. For a model and effort the owner names for that card, or for every start until he changes or
-  drops it, follow [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides)
+  A fresh job runs on `--runtime`, else its named model's runtime, else `defaultJobRuntime`, else the live
+  coordinator's (under Antigravity, Claude Code, or Codex where that is not installed). A retained job uses its recorded
+  runtime and refuses a conflicting `--runtime`. For a model and effort the owner names for that card, or for every
+  start until he changes or drops it, follow [Job model or effort overrides](coordinator-runtime.md#job-model-or-effort-overrides)
   and add `--model <model> --effort <effort>`. A resumed job keeps any recorded pair.
   Codex job startup requires the versioned executable and hooks the owner has trusted in Codex's `/hooks`.
   `start` admits a startable `Ready` card, a card with a branch, worktree or draft on a `continue` or `stopped` verdict,

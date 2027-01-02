@@ -296,3 +296,23 @@ Guard test:
 - `ANTI-REGRESSION: 607 coordinator home: a Codex job moved to another tab during the observation leaves main untouched` in `scripts/lib/coordinator-home-follow.test.mjs`
 - `ANTI-REGRESSION: 607 coordinator home: a changed root file opened while a Codex job's tab is looked up holds main` in `scripts/lib/coordinator-home-follow.test.mjs`
 - `ANTI-REGRESSION: a settled job's wait timer does not hold main, but a same-parent -wait terminal running real work does` in `scripts/lib/coordinator.test.mjs`
+
+## L87
+
+PR / Card: #776
+
+On card #776 the owner approved that an automatic round advances `main` past an incoming commit whose only settings
+difference is `defaultJobRuntime`, set, changed or cleared, where before any change of `.agents/factory-settings.json`
+held it. This applies to a project's range and to its Home's. Each commit is judged against its first parent, and its
+limits are:
+
+- The settings file is the commit's only changed path. It exists on both sides with the same regular file mode, and
+  both sides pass the strict settings reader.
+- Every other parsed value is equal. A companion key still holds, even one written at its default value.
+- The `src/` form of the settings file still holds.
+- Any other held commit in the range still holds.
+
+Guard test:
+
+- `ANTI-REGRESSION: 776 an automatic round advances past a commit that changes only defaultJobRuntime, and holds on any companion change` in `scripts/lib/coordinator-start.test.mjs`
+- `ANTI-REGRESSION: 776 one monitor registration survives the handoff after a settings-only advance and launches the next job on the configured runtime` in `scripts/lib/coordinator-forward.test.mjs`

@@ -30,7 +30,7 @@ import { COORDINATOR_PROGRAMS, COORDINATOR_TAB, coordinatorTabAddresses, coordin
 import { FULL_COMMIT, JOB_BRANCH, jobBranchCards, oneLine, parseWorktreeList, readOf, registeredJobWorktrees, sameFolder } from './job-cards.mjs';
 import { aclGrantsOthers, changeableAncestor, checkLeadFile, leadStateFolder, lockLeadFile, openLeadFile } from './cap-lock.mjs';
 import { awaitRequiredSet, cardIneligibility, defaultRunner, OriginLookupUnavailable, originRepository, parseRequiredReports, publishCheck,
-  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, redact, requiredCheckArgs, rulesArgs, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
+  readCardMarker, readCoordinator, readFetchedSettings, readOrigin, readSettingsAt, redact, requiredCheckArgs, rulesArgs, settingsModeAt, showFirstAmong, SHOW_FIRST, validRules } from './merge-evidence.mjs';
 import { coordinatedWatchIsLive, defaultStateDir, platformProcessTable, queueNodeId, SETTLE_AFTER_MS, watchRecordPath } from './merge-watch.mjs';
 import { activeCodexJobQuestion } from './owner-menu.mjs';
 import { gitExecutable } from './posix-shell.mjs';
@@ -3055,15 +3055,19 @@ function coordinatorSetting(git) {
 
 // The project space as listed now, its sole running Coordinator terminal and that terminal's runtime, or a throw where
 // terminal `parent` is not the one running Claude, Codex or Antigravity Coordinator in the space of `coordinatorRoot` (see
-// coordinatorTerminals) or the project space is not `space`.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string, freshClaudeStart?: boolean }} options */
-async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform, freshClaudeStart = false }) {
+// coordinatorTerminals) or the project space is not `space`. Where only a fresh Claude Code start would accept that
+// terminal, as for a version-named one on macOS, it throws `claudeStartRemedy` instead where one is given.
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string, freshClaudeStart?: boolean, claudeStartRemedy?: string }} options */
+async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform, freshClaudeStart = false, claudeStartRemedy }) {
   const { space: currentSpace, terminals } = await coordinatorTerminals({ root, coordinatorRoot, herdrApp, hc, platform });
   const running = terminals.filter((terminal) => terminal.running);
   const [coordinator] = running;
-  const runtime = coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(freshClaudeStart ? coordinator?.program : coordinator?.foregroundName);
-  if (currentSpace?.id !== space || running.length !== 1 || ![...COORDINATOR_PROGRAMS.values()].includes(runtime)
-    || coordinator.address !== parent) {
+  const runtimeBy = (field) => coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(coordinator?.[field]);
+  const sole = (runtime) => currentSpace?.id === space && running.length === 1 && [...COORDINATOR_PROGRAMS.values()].includes(runtime)
+    && coordinator.address === parent;
+  const runtime = runtimeBy(freshClaudeStart ? 'program' : 'foregroundName');
+  if (!sole(runtime)) {
+    if (claudeStartRemedy && sole(runtimeBy('program'))) throw new Error(claudeStartRemedy);
     throw new Error(`HC_TERMINAL_ID ${parent} is not the sole running Claude, Codex or Antigravity Coordinator in space ${space}`);
   }
   return { currentSpace, coordinator, runtime };
@@ -5357,6 +5361,11 @@ async function confirmLaunch(journal, { workerReads: { hc, clock }, pause, refus
   return last;
 }
 
+// Whether a fresh start is Codex before the Coordinator's own runtime is known: the request or named model says so, or
+// neither is given and the setting does.
+const freshStartIsCodex = ({ runtimeOverride, jobChoice, defaultJobRuntime }) => runtimeOverride === 'codex' || jobChoice?.runtime === 'codex'
+  || (!runtimeOverride && !jobChoice && defaultJobRuntime === 'codex');
+
 // Starts card `card` of the home's project `entry` fresh, as one Claude Code job on `machine`, the worker the lead file places it on,
 // whose Home is `workerHome`. It returns the start's exit code after printing the line that says why; a throw is a refusal the
 // caller prints. Outside the cap lock it proves the reviewed list entry, the repository's name and ID on GitHub, the card, the owed
@@ -5375,7 +5384,10 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
     return 1;
   };
   if (platform === 'win32') return refuse('a job on a worker cannot be started from Windows.');
-  if (runtimeOverride === 'codex' || jobChoice?.runtime === 'codex') return refuse('a job on a worker runs Claude Code only.');
+  if (freshStartIsCodex({ runtimeOverride, jobChoice, defaultJobRuntime: settings.defaultJobRuntime })) {
+    return refuse(runtimeOverride || jobChoice ? 'a job on a worker runs Claude Code only.'
+      : 'defaultJobRuntime is codex, and a job on a worker runs Claude Code only; start it with --runtime claude.');
+  }
   if (!settings.installed.includes('claude')) return refuse('the job runtime claude is not installed on fetched main');
   if (!login) return refuse('a job on a worker needs --login.');
   if (!workerHome) return refuse(`worker ${machine} has no home in lead.json; set workers.${machine}.home.`);
@@ -5567,7 +5579,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
 
 // Starts card `card`'s job as a kept session running the resume skill, an hc child of terminal `parent`, the coordinator's,
 // in tab `job <card>` of the project's space, opened when it is not. The session starts under the run mark `now()`, the
-// binding to this one card and the coordinated-job mark FABRAIK_COORDINATED_JOB=1; its model and effort are `jobChoice` when the owner names one for a fresh job of either runtime, else fetched main's `coordinator` setting for Claude and Codex's own settings for Codex; a Claude job's `fabraik.model` and `fabraik.effort` labels always record them, a Codex job's only when a choice was named. A `jobChoice` whose model runs on the other runtime is refused (exit 1) before anything starts, and a continued job ignores it. It is not observed: it is reported as starting.
+// binding to this one card and the coordinated-job mark FABRAIK_COORDINATED_JOB=1; its model and effort are `jobChoice` when the owner names one for a fresh job of either runtime, else what `claudeSessionOf` makes of fetched main's `coordinator` setting for Claude and Codex's own settings for Codex; a Claude job's `fabraik.model` and `fabraik.effort` labels always record them, a Codex job's only when a choice was named. A `jobChoice` whose model runs on the other runtime is refused (exit 1) before anything starts, and a continued job ignores it. It is not observed: it is reported as starting.
 // Refused, exit 1, before any GitHub read where `parent` is missing, that setting cannot be read (the cause is printed) or a live terminal of the card is
 // running a program for it. Before any tab, a card with a job branch, worktree or draft pull request (see listUnfinished) starts
 // only on the verdict `continue` or `stopped`, `hostname` naming this machine, and is refused, naming its verdict, on any other or where a
@@ -5576,7 +5588,7 @@ async function startPlacedJob({ machine, workerHome, workers, entry, stateFolder
 // that many of them, first freeing, one at a time until fewer remain, the place of each home job whose merge is verified in its
 // current run (see mergedJob) and naming each whose merge could not be verified; a cap of `off` skips the count. The cap is the one `fleet` gives, or `cap()` for a caller without `fleet`. It verifies the parent is the project's sole running Coordinator on an installed
 // runtime and rereads recorded jobs and registered worktree holders before choosing the runtime. A new job uses the
-// requested runtime, else its named model's runtime, else the live Coordinator's runtime, except that under an Antigravity Coordinator a fresh job runs Claude Code (Codex where Claude Code is not installed) and a Claude job there uses Opus at medium (`jobRuntimeUnder`, `claudeSessionOf`). Existing jobs keep their runtime. A conflicting request refuses
+// requested runtime, else its named model's runtime, else what `jobRuntimeUnder` gives for fetched main's `defaultJobRuntime` and the live Coordinator's runtime. Existing jobs keep their runtime. A conflicting request refuses
 // before any mutation. Launching Codex requires a preflight and binding reader. An unreadable reply, record, cap or
 // lock refuses, naming its cause. Exit 0 started the session.
 // On `stopped` it continues that live terminal under the same cap check: in one `hc label` call it removes the `fabraik.stopped`
@@ -5758,8 +5770,12 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
           return 1;
         }
       }
+      const fresh = !unfinished && earlierRecords.length === 0;
+      const codexByDefault = !runtimeOverride && !jobChoice && settings.defaultJobRuntime === 'codex';
       const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform,
-        freshClaudeStart: !unfinished && earlierRecords.length === 0 && runtimeOverride !== 'codex' && jobChoice?.runtime !== 'codex' });
+        freshClaudeStart: fresh && !freshStartIsCodex({ runtimeOverride, jobChoice, defaultJobRuntime: settings.defaultJobRuntime }),
+        claudeStartRemedy: fresh && codexByDefault && settings.installed.includes('claude')
+          ? 'defaultJobRuntime is codex, and on macOS this Coordinator starts Claude Code jobs only; start it with --runtime claude.' : undefined });
       if (coordinatorRoot === root && !coordinatorRuntimesOf(settings, settings.installed).includes(runtime)) {
         throw new Error(`the Coordinator runtime ${runtime} is not installed on fetched main`);
       }
@@ -5796,7 +5812,7 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
       const recordedRuntime = prebranchCodex || records.some(isCodexJobRecord)
         ? 'codex' : records.length > 0 ? 'claude' : undefined;
       if (coordinatorRoot !== root && platform !== 'linux' && (runtimeOverride === 'codex' || jobChoice?.runtime === 'codex'
-        || (recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings.installed)) === 'codex')) {
+        || (recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings)) === 'codex')) {
         print(`Card ${card} not started: a Codex job in a project the home coordinates cannot bind to its coordinator; start it as a Claude Code job.`);
         return 1;
       }
@@ -5936,7 +5952,7 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
         print(`Card ${card}'s session ${recorded.session} could not be resumed: its record is bound to ${recorded.repository ?? 'no repository'}, not ${repository} (${verified.id}); nothing was started. hc rm ${old.join(' and hc rm ')} lets start begin card ${card} afresh.`);
         return 1;
       }
-      const jobRuntime = recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings.installed);
+      const jobRuntime = recordedRuntime ?? runtimeOverride ?? jobChoice?.runtime ?? jobRuntimeUnder(runtime, settings);
       requireJobRuntime(jobRuntime);
       if (jobChoice && recordedRuntime === undefined && jobChoice.runtime !== jobRuntime) {
         throw new Error(`the model ${jobChoice.model} runs only a ${RUNTIME_NAMES[jobChoice.runtime]} job, not this ${RUNTIME_NAMES[jobRuntime]} job`);
@@ -8139,6 +8155,19 @@ function hashesOnly(git, base, head, names, fetched) {
   return pairs > 0;
 }
 
+// Whether commit `head` changes only the value of `defaultJobRuntime` in the settings file `base` also holds. It compares the
+// parsed objects, because effective values would hide a companion key written at its default. It throws where either side
+// is missing or refused by the strict reader.
+function defaultJobRuntimeOnly(git, base, head) {
+  const [before, after] = [base, head].map((oid) => {
+    const mode = settingsModeAt(git, oid);
+    if (!mode) throw new Error('no settings file');
+    const { defaultJobRuntime, ...others } = readSettingsAt(git, oid).settings;
+    return { mode, defaultJobRuntime, others };
+  });
+  return before.mode === after.mode && before.defaultJobRuntime !== after.defaultJobRuntime && isDeepStrictEqual(before.others, after.others);
+}
+
 function activationHold(git, local, fetched) {
   if (local === fetched) return;
   const commits = git(['rev-list', '--parents', `${local}..${fetched}`]).trim().split('\n');
@@ -8148,6 +8177,13 @@ function activationHold(git, local, fetched) {
     const names = changedFiles(git, base, head);
     for (const name of names) {
       const path = name.replace(/^src\//, '');
+      if (name === SETTINGS_PATH && names.length === 1) {
+        try {
+          if (defaultJobRuntimeOnly(git, base, head)) continue;
+        } catch {
+          // An unreadable side proves nothing, so the hold below stands.
+        }
+      }
       if (GUARD_DEPENDENCIES.has(path) || /^(?:\.claude\/(?:settings[^/]*\.json$|hooks\/)|\.codex\/|\.githooks\/|scripts\/gates\/)/.test(path)) {
         return `guard activation needs judgment for ${name}`;
       }

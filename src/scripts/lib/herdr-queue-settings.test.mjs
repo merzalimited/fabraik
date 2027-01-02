@@ -9,7 +9,7 @@ import { pullDoc, called, isDisabled, loadPanel, flatText, walk, buttonsIn, labe
   control, isCurrent, press, collapsesIn, seatRows, runtimeControl, showRuntime, openSeat, FLOWGAUGE, FALLBACKS, choice, choiceProject, choiceRead,
   printed, refusedWith, choiceScene, optionName, optionsOf, actionsIn, action, ADD_REST, ADD_MAIN, openEditor,
   slimRowOf, MOCKUP, MOCKUP_SHADES, GRAPHITE_SCENE, lastCall, sizeOf, pathTo, colourOf,
-  REVEAL, revealOf, focusablesIn, idsLost, revealProblems, tabWindow, over, contrast, presetScene, PAPER_SCENE } from './herdr-queue-fixtures.mjs';
+  REVEAL, revealOf, focusablesIn, idsLost, revealProblems, tabWindow, over, contrast, presetScene, PAPER_SCENE, flowOf, assertInOrder } from './herdr-queue-fixtures.mjs';
 /** @typedef {import('./herdr-queue-fixtures.mjs').ExecResult} ExecResult */
 /** @typedef {import('./herdr-queue-fixtures.mjs').PanelHost} PanelHost */
 
@@ -1346,6 +1346,110 @@ test('a supplemental reviewer choice saves directly to main and shows its commit
   const other = await projectScene(() => choiceRead({ supplementalReviewer: { runtime: 'antigravity', model: 'gemini-5-pro' } },
     { supplemental: [choice('supplementalReviewer', null, 2, null), choice('supplementalReviewer', 'antigravity', 2, null)] }));
   option(other.render(), GROUP, 'gemini-5-pro on Antigravity');
+});
+
+// A default runtime for fresh jobs. Every expected text is written by hand from the card's third criterion and
+// the approved visual direction.
+const JOBS = 'Default job runtime';
+const JOBS_NOTE = 'The next fresh start reads this.';
+const JOBS_KEPT = "Resumed jobs keep their runtime. A Home's setting covers the projects it runs.";
+const JOBS_UNSET_HELP = `A fresh job uses its coordinator's runtime. Under Antigravity it uses Claude Code, or Codex where Claude Code is not installed. ${JOBS_KEPT}`;
+const jobsHelp = (runtime, limit = '') => `A fresh job starts on ${runtime} unless that start names another runtime or model. ${limit}${JOBS_KEPT}`;
+const CODEX_HELP = jobsHelp('Codex', 'A worker machine runs Claude Code jobs only. ');
+const jobChoice = (value) => choice('defaultJobRuntime', value, 2, null);
+const jobsRead = (value, offered, fields = {}) => choiceRead({ defaultJobRuntime: value, ...(fields.runtimes ? { runtimes: fields.runtimes } : {}) },
+  { jobs: offered.map(jobChoice) }, fields);
+const CODEX_ONLY = { runtimes: ['codex'], seats: CODEX_SEATS };
+const jobOptions = (tree) => optionsOf(tree, JOBS).map(optionName);
+const jobNames = (...labels) => labels.map((label) => `${JOBS}, ${label}`);
+
+// new behaviour
+test('776 Fresh jobs offers Default and the installed runtimes, and each choice saves directly to main', async () => {
+  let main = jobsRead(null, ['claude', 'codex']);
+  const host = await projectScene(() => main, {
+    'settings-save': () => {
+      main = jobsRead('codex', [null, 'claude']);
+      return printed({ saved: REPAIR_COMMIT });
+    },
+  });
+  let tree = host.render();
+  assert.deepEqual(jobOptions(tree), jobNames('Default', 'Claude Code', 'Codex'), 'Default and the installed runtimes, in that order');
+  assertInOrder(flowOf(tree), ['security-reviewer', 'Fresh jobs', JOBS_NOTE, JOBS, 'Review routes'], 'Fresh jobs sits between the seats and Review routes');
+  says(tree, 'Fresh jobs');
+  says(tree, JOBS_NOTE);
+  assert.ok(isCurrent(option(tree, JOBS, 'Default')), 'Default is chosen');
+  says(tree, JOBS_UNSET_HELP);
+  assert.deepEqual(['Default', 'Claude Code', 'Codex'].map((label) => isMarked(option(tree, JOBS, label))), [false, false, false],
+    'no choice needs a pull request');
+
+  await pick(host, JOBS, 'Codex');
+  tree = host.render();
+  says(tree, CODEX_HELP);
+  says(tree, 'Unsaved');
+  says(tree, 'Saves directly to main');
+  saysNot(tree, 'Tightens:');
+  says(tree, 'Default job runtime: Codex.');
+  assert.deepEqual(actionsIn(tree, OPEN), [], 'no pull request is offered');
+  await press(host, action(tree, SAVE));
+  isSent(host, 'settings-save', ['defaultJobRuntime=codex']);
+  tree = host.render();
+  says(tree, SAVED_LINE);
+  assert.ok(isCurrent(option(tree, JOBS, 'Codex')), 'the saved choice is chosen');
+  says(tree, 'Everything is saved');
+  assert.deepEqual(actionsIn(tree, UNDO), [], 'the save offers no Undo');
+  isSent(host, 'settings-pull');
+
+  // Default takes the setting off main.
+  const back = await projectScene(() => jobsRead('codex', [null, 'claude']), { 'settings-save': () => printed({ saved: REPAIR_COMMIT }) });
+  assert.ok(isCurrent(option(back.render(), JOBS, 'Codex')), "main's runtime is chosen");
+  await pick(back, JOBS, 'Default');
+  await press(back, action(back.render(), SAVE));
+  isSent(back, 'settings-save', ['defaultJobRuntime=default']);
+  isSent(back, 'settings-pull');
+
+  const claude = await projectScene(() => jobsRead(null, ['claude', 'codex']));
+  await pick(claude, JOBS, 'Claude Code');
+  says(claude.render(), jobsHelp('Claude Code'));
+
+  const codexOnly = await projectScene(() => jobsRead(null, ['codex'], CODEX_ONLY));
+  assert.deepEqual(jobOptions(codexOnly.render()), jobNames('Default', 'Codex'), 'only the installed runtime is offered');
+});
+
+// new behaviour
+test('776 a reader that gives no default job runtime draws no Fresh jobs, and a Refresh drops a staged runtime it no longer offers', async () => {
+  let main = jobsRead(null, ['claude', 'codex']);
+  const host = await projectScene(() => main);
+  await pick(host, JOBS, 'Claude Code');
+  says(host.render(), '1 unsaved in flowgauge');
+  main = jobsRead(null, ['codex'], CODEX_ONLY);
+  await press(host, refreshControl(host.render()));
+  let tree = host.render();
+  assert.deepEqual(jobOptions(tree), jobNames('Default', 'Codex'), 'Claude Code is not offered');
+  assert.ok(isCurrent(option(tree, JOBS, 'Default')), "main's value is chosen");
+  says(tree, 'Everything is saved');
+  saysNot(tree, 'Unsaved');
+  assert.deepEqual(actionsIn(tree, SAVE), [], 'nothing is left to save');
+
+  // A staged runtime the Refresh still offers stays.
+  let kept = jobsRead(null, ['claude', 'codex']);
+  const still = await projectScene(() => kept);
+  await pick(still, JOBS, 'Claude Code');
+  kept = jobsRead(null, ['claude'], { runtimes: ['claude'], seats: CLAUDE_SEATS });
+  await press(still, refreshControl(still.render()));
+  tree = still.render();
+  assert.deepEqual(jobOptions(tree), jobNames('Default', 'Claude Code'), 'the Refresh was read');
+  assert.ok(isCurrent(option(tree, JOBS, 'Claude Code')), 'the staged runtime stays chosen');
+  says(tree, '1 unsaved in flowgauge');
+  action(tree, SAVE);
+
+  // A reader from before the setting gives no value or choice for it.
+  const older = await projectScene(() => choiceRead());
+  tree = older.render();
+  says(tree, 'Review routes');
+  says(tree, 'Owner gates');
+  says(tree, 'Add-ons');
+  saysNot(tree, 'Fresh jobs');
+  saysNot(tree, JOBS);
 });
 
 // Claim L, protected.

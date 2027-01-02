@@ -2902,6 +2902,37 @@ test("ANTI-REGRESSION: 784 an automatic round starts a placed project's first Re
   });
 });
 
+// new behaviour
+test('776 a configured Codex default refuses a start placed on a worker before any preparation, and a named Claude Code start goes ahead', async (t) => {
+  if (OFF_LINUX) return t.skip(OFF_LINUX);
+  const settings = (coordinator) => settingsText({ runtimes: ['claude', 'codex'], defaultJobRuntime: 'codex', coordinator });
+  const world = placedWorld(t, settings({ model: 'sonnet', effort: 'high' }));
+  const refusal = 'Card 5 not started: defaultJobRuntime is codex, and a job on a worker runs Claude Code only; start it with --runtime claude.';
+
+  const refused = placedJob(world);
+  const { code, lines, events } = await startPlaced(world, refused);
+  assert.deepEqual({ code, lines, prepares: countOf(events, 'prepare'), locks: countOf(events, 'lock'), changes: placedChanges(events, refused), journal: readJournal(world) },
+    { code: 1, lines: [refusal], prepares: 0, locks: 0, changes: [], journal: undefined });
+
+  const automatic = placedJob(world, { pages: boardOf(5) });
+  const round = automaticRound(t, automatic, world.home);
+  const held = await placedRound(world, automatic, round);
+  assert.deepEqual({ code: held.code, launches: held.launches, reports: held.reports, prepares: countOf(held.events, 'prepare'), active: round.file.read().monitor.active },
+    { code: 4, launches: [], reports: [['#5', refusal]], prepares: 0, active: true }, held.lines.join('\n'));
+
+  const codexWorld = placedWorld(t, settings({ runtime: 'codex', model: 'gpt-6.2-sol', effort: 'high' }));
+  for (const [row, home, model, effort] of /** @type {[string, PlacedWorld, string, string][]} */ ([
+    ['a saved Claude model', world, 'sonnet', 'high'],
+    ['a saved Codex model', codexWorld, 'opus', 'medium'],
+  ])) {
+    const job = placedJob(home);
+    const started = await startPlaced(home, job, { options: { runtimeOverride: 'claude' } });
+    const { words, labels, argv } = placedLaunch(home, { model, effort });
+    assert.deepEqual({ code: started.code, launches: job.runs().map(launchedAs) }, { code: 0, launches: [{ words, labels: labelWords(labels), argv }] },
+      `${row}: ${started.lines.join('\n')}`);
+  }
+});
+
 // new behaviour: card #784, criteria 1, 3 and 4. Oracle: the criteria's one first job where the worker has a spare place, a cap never exceeded,
 // owner holds, the placement in force at the launch, herdr-home.md's lines for an unknown and a full worker and its rule for the journals that
 // take a place, the plan's words for an unreadable job list, and the manual-start test's time limits. The control shows the fixture launches;

@@ -1010,8 +1010,8 @@ slide. Opacity: 60 percent on a dragged card while a column would take it, as on
 
 Settings is one scrolling column of the settings the owner may change from the panel, under a pinned scope bar and above
 a fixed seats footer, which is drawn only while it has something to say. Its scopes are "This machine", which holds the
-cap on agents running at once, and each project the read lists. An editable project holds its seats, Review routes,
-Owner gates and Add-ons. Nothing in it is drawn for a value that was not read.
+cap on agents running at once, and each project the read lists. An editable project holds its seats, Fresh jobs, Review
+routes, Owner gates and Add-ons. Nothing in it is drawn for a value that was not read.
 
 #### Theme roles
 
@@ -1108,17 +1108,26 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
   unsaved" while it holds a draft. A project with one runtime shows "<project> runs <Runtime> only." in its place. At
   the right, the outlined toggle "Changed only (<n>)" filters the list to the seats that differ from their release
   default. A project that could not be read has no scope of its own to edit: the scope shows its problem note alone.
-- Under the seat list a project's scope holds three groups, each a section heading with its note over one card, in
-  this order: "Review routes", "Running jobs read this at their next review.", holding Supplemental reviewer and
+- Under the seat list a project's scope holds four groups, each a section heading with its note over one card, in
+  this order: "Fresh jobs", "The next fresh start reads this.", holding Default job runtime, and not drawn, heading
+  included, where the project's release does not give that setting; "Review routes", "Running jobs read this at their next review.", holding Supplemental reviewer and
   Antigravity Claude fallback; "Owner gates", "Running jobs read this at delivery.", holding Wait for you and Plan
   approval; and "Add-ons", "Changed by pull request with your sign-off.", described below. A
-  project whose Fabraik release cannot open settings pull requests from here shows, in place of all three groups, the problem
+  project whose Fabraik release cannot open settings pull requests from here shows, in place of every group, the problem
   note "<folder>'s Home runs a Fabraik release that cannot open settings pull requests from here. Update the Home
   first." where an enrolled Home runs the project, else "<folder> runs a Fabraik release that cannot open settings pull
   requests from here. Update it first.", and its pull requests are not read.
 - A setting card is one `raised` card outlined in `border`, of 10 radius. Each of its settings is separated from the one
   above by a `border` upper edge and holds its name in 13 semibold, the `Unsaved` chip while its choice differs
   from what was read, its toggles and a 12 `muted` help line. Interface font throughout, sentence case, no monospace.
+  - Default job runtime offers "Default" and each runtime the project runs, "Claude Code" then "Codex". Under Default its
+    help line reads "A fresh job uses its coordinator's runtime. Under Antigravity it uses Claude Code, or Codex where
+    Claude Code is not installed. Resumed jobs keep their runtime. A Home's setting covers the projects it runs." With a
+    runtime chosen it reads "A fresh job starts on <Runtime> unless that start names another runtime or model. Resumed
+    jobs keep their runtime. A Home's setting covers the projects it runs." Under Codex, "A worker machine runs Claude
+    Code jobs only." comes before "Resumed". Every choice,
+    Default included, which removes the saved setting, saves directly to main, and its receipt offers no Undo. A Refresh
+    that no longer offers a staged runtime drops it.
   - Supplemental reviewer offers "Default seat" and "<model> on Antigravity", which names the exact saved model,
     `gemini-4-neon-high` where none is saved.
   - Antigravity Claude fallback is two fields with 120 wide labels: Model, with "Off" and each model the project's
@@ -1306,7 +1315,7 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
 |---|---|
 | Before the settings are first read | "Reading settings" under the scope bar's place, below the shared header and the slim row |
 | A project's read refused | "Problem: <folder>: <cause>" as a problem note, which alone stands for that project's scope, the other projects drawn and its pill kept |
-| A project whose release cannot open settings pull requests | The seats, then in place of all three groups "<folder> runs a Fabraik release that cannot open settings pull requests from here. Update it first." ("<folder>'s Home runs ... Update the Home first." for an enrolled project), and no pull request read |
+| A project whose release cannot open settings pull requests | The seats, then in place of every group "<folder> runs a Fabraik release that cannot open settings pull requests from here. Update it first." ("<folder>'s Home runs ... Update the Home first." for an enrolled project), and no pull request read |
 | A project whose Fabraik release has no settings reader | "Problem: <folder>: its Fabraik release has no settings reader; update it to read its settings here" |
 | A cap that cannot be read | "Problem: the cap could not be read: <cause>" in the machine card, with no box |
 | A Home whose project roster cannot be read | "Problem: <Home folder>: <cause>" as a problem note in This machine, and each project an earlier read listed that the read omits kept with its drafts under "Refresh failed: <folder>: <cause>" |

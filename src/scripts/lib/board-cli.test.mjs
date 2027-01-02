@@ -926,9 +926,9 @@ test("ANTI-REGRESSION: board waits holds a Home job's setting-approved stand-in 
 // change holds under `settings` on every route, judged by fetched main's own `runtimes.mjs`, until the commit status
 // fabraik/owner-settings at HEAD approves the policy: the SHA-256 of the repository, main's settings blob id and main's
 // `runtimes.mjs` blob id, one per line. Main holds the job base's tier table (Tier 2 tightens waitForOwner, planApproval
-// and claudeReviewFallback and changes supplementalReviewer; Tier 3 loosens them; every other key is Tier 4; version,
-// deliveryLane, coordinator, externalReviewUnavailable, jobHistory, securityProfile and securityProfiles are untiered),
-// or a variant judging
+// and claudeReviewFallback and changes supplementalReviewer or defaultJobRuntime; Tier 3 loosens them; every other key is
+// Tier 4; version, deliveryLane, coordinator, externalReviewUnavailable, jobHistory, securityProfile and
+// securityProfiles are untiered), or a variant judging
 // supplementalReviewer as Tier 4 where the toolkit's own copy judges it Tier 2. A change that holds nothing reads no status.
 test("ANTI-REGRESSION: board --waits holds a settings change past Tier 2 by fetched main's classifier until the owner's approval covers its repository, head and base policy, on the Herdr verdict too", () => {
   const origin = 'https://github.com/example/project.git';

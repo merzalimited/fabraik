@@ -11,7 +11,7 @@ import { readSettingsHeader, SETTINGS_KEYS } from './runtimes.mjs';
 // not features are listed test-side; `deliveryLane`, like `coordinator`, tunes the Herdr add-on rather than turning a
 // feature on.
 
-const NOT_FEATURES = ['version', 'runtimes', 'seats', 'deliveryLane', 'coordinator', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'securityProfile', 'securityProfiles'];
+const NOT_FEATURES = ['version', 'runtimes', 'seats', 'deliveryLane', 'coordinator', 'defaultJobRuntime', 'externalReviewUnavailable', 'supplementalReviewer', 'claudeReviewFallback', 'securityProfile', 'securityProfiles'];
 const HEADING = 'Optional features. Each one with a key is set in `.agents/factory-settings.json` as the `shared-files` skill says under "Repository settings and requirements":';
 const DOCS_SITE_HOW = 'set `"docsSite": "local"`, or `"online"` to build it on each push to `main` as the build output `docs-site`, run a release update with that change uncommitted. Then write the site profile, and for `online` publish that output with a workflow of your own, as the distribution\'s `docs/INSTALL-DOCS-SITE.md` says';
 const PLAN_HOW = 'add `"planApproval": true` in a commit of its own that reaches `main`';

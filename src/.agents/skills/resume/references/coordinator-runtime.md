@@ -10,8 +10,11 @@ Append `--runtime claude` or `--runtime codex` to choose for one open, or `--run
 where the saved default is `antigravity` and Herdr lists `agy` installed. The opener returns exit 5 for a
 running or starting coordinator. Close that session before choosing again. The opener replaces a verified stopped
 tab. Claude Code uses `coordinator.model` and `coordinator.effort` from fetched `main`, and so does Antigravity,
-defaulting to `gemini-4-neon-high` at `medium`; a Claude Code session started under a saved Antigravity setting uses
-`opus` at `medium` instead. Codex uses its own model and effort settings. Antigravity starts as `agy --mode auto` under
+defaulting to `gemini-4-neon-high` at `medium`. Under a saved Antigravity setting, or a saved Codex one whose model
+`CODEX_MODELS` in `scripts/lib/runtimes.mjs` lists, a Claude Code coordinator or job given no recorded or named model
+uses `opus` at `medium` instead. A Codex coordinator saved with a Codex model missing from `CODEX_MODELS` passes that
+name to a Claude job, as `--runtime claude` does today; add the model to the catalog or save a Claude model.
+Codex uses its own model and effort settings. Antigravity starts as `agy --mode auto` under
 the `fabraik-guard` plugin's git guard, and asks before commands where auto mode is unavailable. Auto mode tries each
 shell command in Antigravity's terminal sandbox first. An Antigravity Coordinator runs each host-only coordination
 command directly with `BypassSandbox: true` instead: `hc`, `herdr-app`, `gh`, `node scripts/coordinator.mjs`, and a
@@ -33,6 +36,17 @@ launch cannot bypass that choice. Leave the monitor unarmed at startup. If alrea
 the retained command through its saved handle, confirm it ended and reconcile outstanding launches
 and notices under [Monitor recovery](#monitor-recovery) before starting manually. Keep the job watches.
 Resume automatic reconciliation only when the override ends, following the startup checks below.
+
+### Default job runtime
+
+Saving `defaultJobRuntime` is a setting, not an override, so keep the monitor armed: the next round advances past a
+[save of that key alone](../../closeout/references/update-local-main.md) and reads it, and parallel judgment batches go
+on. Use the setting to move a whole sprint to Codex. A runtime, model or effort named for one start, or for every start,
+keeps the override rule above.
+
+A job placed on a [worker](herdr-home.md) runs Claude Code only. Under a `codex` default its fresh start is refused,
+never switched to Claude; add `--runtime claude`, as the message says. Off Linux, a Home also refuses a Codex job for an
+enrolled project that runs on this machine, and `--runtime claude` starts a fresh one.
 
 ### Startup
 

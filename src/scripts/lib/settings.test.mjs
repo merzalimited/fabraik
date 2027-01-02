@@ -606,9 +606,25 @@ test('settings state and main through --project and --clone run no committed hoo
   }
 });
 
+// The project `settings.mjs state` prints for the checkout at `root`, its exit asserted 0 and its choices a list.
+async function projectState(root, label) {
+  const printed = [];
+  const errors = [];
+  const code = await main(['state'], {
+    root,
+    env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
+    print: (line) => printed.push(line),
+    printError: (line) => errors.push(line),
+  });
+  assert.equal(code, 0, `${label}: ${[...printed, ...errors].join('\n')}`);
+  const { project } = JSON.parse(printed[0]);
+  assert.ok(Array.isArray(project.choices), `${label}: project.choices is ${JSON.stringify(project.choices)}`);
+  return project;
+}
+
 // Card #105 S1, claim C: the choices the panel offers, each judged against main's saved value. The table is worked by hand
 // from the settings manual: "Changes past Tier 2" gives what is Tier 2 (a tightened waitForOwner,
-// planApproval on, claudeReviewFallback removed, any supplementalReviewer) and "Keys" the values and their defaults.
+// planApproval on, claudeReviewFallback removed, any supplementalReviewer, any defaultJobRuntime) and "Keys" the values and their defaults.
 // new behaviour
 test('settings state: each offered project value carries the classifier\'s tier and direction, and the saved value is left out', async () => {
   const choice = (key, value, tier, direction) => ({ key, value, tier, direction });
@@ -625,6 +641,8 @@ test('settings state: each offered project value carries the classifier\'s tier 
       choice('claudeReviewFallback', 'claude-sonnet-5-5-medium', 3, 'loosen'),
       choice('claudeReviewFallback', 'claude-sonnet-5-5-high', 3, 'loosen'),
       choice('supplementalReviewer', 'antigravity', 2, null),
+      choice('defaultJobRuntime', 'claude', 2, null),
+      choice('defaultJobRuntime', 'codex', 2, null),
     ]],
     ['the gates shut and both review routes set', checkoutWith('always', { settings: {
       planApproval: true,
@@ -641,6 +659,8 @@ test('settings state: each offered project value carries the classifier\'s tier 
       choice('claudeReviewFallback', 'claude-sonnet-5-5-medium', 3, 'change'),
       choice('claudeReviewFallback', 'claude-sonnet-5-5-high', 3, 'change'),
       choice('supplementalReviewer', null, 2, null),
+      choice('defaultJobRuntime', 'claude', 2, null),
+      choice('defaultJobRuntime', 'codex', 2, null),
     ]],
     // "antigravity" stands for its default model, so it is still a change where another model is saved.
     ['the gates open and another reviewer model', checkoutWith('when-needed', { settings: {
@@ -658,24 +678,34 @@ test('settings state: each offered project value carries the classifier\'s tier 
       choice('claudeReviewFallback', 'claude-sonnet-5-5-medium', 3, 'change'),
       choice('supplementalReviewer', null, 2, null),
       choice('supplementalReviewer', 'antigravity', 2, null),
+      choice('defaultJobRuntime', 'claude', 2, null),
+      choice('defaultJobRuntime', 'codex', 2, null),
     ]],
   ];
   // The list is compared whole but in no order, which the contract leaves open.
   const address = ({ key, value }) => JSON.stringify([key, value]);
   const unordered = (choices) => choices.toSorted((a, b) => (address(a) < address(b) ? -1 : 1));
   for (const [label, { root }, expected] of starts) {
-    const printed = [];
-    const errors = [];
-    const code = await main(['state'], {
-      root,
-      env: { XDG_CONFIG_HOME: folder(), XDG_STATE_HOME: folder() },
-      print: (line) => printed.push(line),
-      printError: (line) => errors.push(line),
-    });
-    assert.equal(code, 0, `${label}: ${[...printed, ...errors].join('\n')}`);
-    const { project } = JSON.parse(printed[0]);
-    assert.ok(Array.isArray(project.choices), `${label}: project.choices is ${JSON.stringify(project.choices)}`);
+    const project = await projectState(root, label);
     assert.deepEqual(unordered(project.choices), unordered(expected), label);
+  }
+});
+
+// new behaviour
+test('settings state: defaultJobRuntime offers only the installed runtimes and its removal, each at tier 2', async () => {
+  const both = ['claude', 'codex'];
+  /** @type {[string, { runtimes: string[], defaultJobRuntime?: string }, (string | null)[]][]} */
+  const starts = [
+    ['both runtimes and nothing saved', { runtimes: both }, ['claude', 'codex']],
+    ['both runtimes and codex saved', { runtimes: both, defaultJobRuntime: 'codex' }, [null, 'claude']],
+    ['only claude installed', { runtimes: ['claude'] }, ['claude']],
+    ['only codex installed and saved', { runtimes: ['codex'], defaultJobRuntime: 'codex' }, [null]],
+  ];
+  for (const [label, settings, values] of starts) {
+    const project = await projectState(checkoutWith('on-screen', { settings }).root, label);
+    const offered = project.choices.filter(({ key }) => key === 'defaultJobRuntime');
+    assert.deepEqual(offered, values.map((value) => ({ key: 'defaultJobRuntime', value, tier: 2, direction: null })), label);
+    assert.equal(project.settings.defaultJobRuntime, settings.defaultJobRuntime ?? null, label);
   }
 });
 

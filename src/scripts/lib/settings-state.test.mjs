@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS = {
   docsSite: 'off',
   crossFamilyReview: false,
   coordinator: { runtime: 'claude', model: 'opus', effort: 'medium' },
+  defaultJobRuntime: null,
   externalReviewUnavailable: null,
   jobHistory: false,
   securityProfile: 'customer-product',
@@ -579,6 +580,19 @@ test('settings state: seat overrides and the supplemental reviewer are tier 2', 
   assert.deepEqual(await classified(set, projectChange('supplementalReviewer', undefined)), changed(2));
 });
 
+// new behaviour
+test('settings state: defaultJobRuntime is tier 2 whether it is set, changed or cleared', async () => {
+  const text = (defaultJobRuntime) => JSON.stringify({ version: 1, defaultJobRuntime });
+  for (const [from, to] of [[undefined, 'claude'], [undefined, 'codex'], ['claude', 'codex'], ['codex', 'claude'], ['claude', undefined], ['codex', undefined]]) {
+    const label = `${from} to ${to}`;
+    assert.deepEqual(await classified({ defaultJobRuntime: from }, projectChange('defaultJobRuntime', to)), changed(2), label);
+    assert.deepEqual(settingsChangeTiers(text(from), text(to)), [{ key: 'defaultJobRuntime', tier: 2, direction: null }], label);
+  }
+  for (const same of ['claude', 'codex', undefined]) {
+    assert.deepEqual(await classified({ defaultJobRuntime: same }, projectChange('defaultJobRuntime', same)), { outcome: 'unchanged' }, `${same} kept`);
+  }
+});
+
 test('settings state: tightening waitForOwner, planApproval or claudeReviewFallback is tier 2 and loosening is tier 3', async () => {
   const waits = [
     ['when-needed', 'on-screen', changed(2, 'tighten')],
@@ -733,7 +747,7 @@ const refusedNaming = (settings, proposed, name, options) => assert.rejects(asyn
   return true;
 });
 
-const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles; found "foo"; ${RECOVERY}`;
+const UNKNOWN_KEY = `${SETTINGS}: file: holds a key besides version, runtimes, seats, planApproval, greptile, herdr, deliveryLane, docsSite, crossFamilyReview, waitForOwner, coordinator, defaultJobRuntime, externalReviewUnavailable, supplementalReviewer, claudeReviewFallback, autoReviewFallback, jobHistory, securityProfile and securityProfiles; found "foo"; ${RECOVERY}`;
 
 /** @type {[string, object, object, string][]} */
 const REMOVALS = [

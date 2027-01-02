@@ -2866,6 +2866,81 @@ test('queue settings-read refuses a panel value that is missing or malformed and
 });
 
 // new behaviour
+test('776 queue settings-read passes the default job runtime, reads a project without it, and refuses an unknown or uninstalled one', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const document = JSON.parse(stubState({ cap: 3 }));
+  const PANEL_SETTINGS = {
+    waitForOwner: 'on-screen', planApproval: true, claudeReviewFallback: null, supplementalReviewer: null, greptile: true,
+    herdr: false, docsSite: 'local', crossFamilyReview: true,
+  };
+  const CHOICES = [{ key: 'planApproval', value: false, tier: 3, direction: 'loosen' }];
+  const offer = (value) => ({ key: 'defaultJobRuntime', value, tier: 2, direction: null });
+  const CLAUDE_ONLY = { runtimes: ['claude'], seats: stubSeats(60).filter(({ runtime }) => runtime === 'claude') };
+  // A document whose project holds `held` for the setting, where given, and is offered each of `offered` for it.
+  /** @param {{ held?: unknown, offered?: unknown[], project?: object }} change */
+  const state = ({ held, offered = [], project = {} }) => JSON.stringify({
+    ...document, project: {
+      ...document.project, ...project, settings: { ...PANEL_SETTINGS, ...(held === undefined ? {} : { defaultJobRuntime: held }) },
+      choices: [...CHOICES, ...offered.map(offer)],
+    },
+  });
+  const read = {
+    unset: { held: null, offered: ['claude', 'codex'] },
+    set: { held: 'codex', offered: [null, 'claude'] },
+    older: {},
+    claudeOnly: { project: CLAUDE_ONLY },
+  };
+  const unsupported = {
+    heldAntigravity: { held: 'antigravity' },
+    offeredTrue: { held: null, offered: [true] },
+    heldUninstalled: { held: 'codex', project: CLAUDE_ONLY },
+    offeredUninstalled: { held: null, offered: ['codex'], project: CLAUDE_ONLY },
+  };
+  const folders = Object.entries({ ...read, ...unsupported }).map(([name, change]) => {
+    const folder = join(base, name);
+    installSettingsReader(folder, record, [{ command: 'state', stdout: state(change) }]);
+    return [name, folder];
+  });
+  const pulls = join(base, 'pulls');
+  const change = (number, to) => pullDoc(number, { changes: [{ key: 'defaultJobRuntime', from: null, to }] });
+  const rows = [change(1, 'codex'), change(2, 'antigravity')];
+  mkdirSync(join(pulls, 'scripts'), { recursive: true });
+  writeFileSync(join(pulls, 'scripts', 'settings.mjs'), pullsReader({
+    record: join(base, 'pulls.jsonl'), events: join(base, 'events.log'), list: pullList([]), gate: null,
+    reads: Object.fromEntries(rows.map((row) => [row.number, pullReply(row)])),
+  }));
+  const { home } = releasedHome(t, folders.map(([, folder]) => folder));
+  const { home: pullsHome } = releasedHome(t, [pulls]);
+
+  const done = spawnSync(process.execPath, [QUEUE, 'settings-read', '--home', home], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr);
+  const projects = JSON.parse(done.stdout).projects;
+  const shown = Object.fromEntries(folders.map(([name, folder]) => {
+    const { problem, seats, choices, values } = projects.find(({ repository }) => repository === folder);
+    return [name, { problem, seats, choices, values }];
+  }));
+  const whole = (values, offered, seats = stubSeats(60)) => ({ problem: undefined, seats, choices: [...CHOICES, ...offered.map(offer)], values });
+  const VALUES = { ...PANEL_SETTINGS, runtimes: ['claude', 'codex'] };
+  assert.deepEqual({ unset: shown.unset, set: shown.set }, {
+    unset: whole({ ...VALUES, defaultJobRuntime: null }, ['claude', 'codex']),
+    set: whole({ ...VALUES, defaultJobRuntime: 'codex' }, [null, 'claude']),
+  }, 'the value and its choices are passed through');
+  assert.deepEqual(shown.older, whole(VALUES, []), 'a project without the setting still reads every other value');
+  assert.ok(!Object.hasOwn(shown.older.values, 'defaultJobRuntime'), 'and its values hold none');
+  assert.deepEqual(shown.claudeOnly, whole({ ...PANEL_SETTINGS, runtimes: ['claude'] }, [], CLAUDE_ONLY.seats),
+    'the one-runtime project reads without the setting');
+  const refused = { problem: NO_DOCUMENT, seats: undefined, choices: undefined, values: undefined };
+  assert.deepEqual(Object.fromEntries(Object.keys(unsupported).map((name) => [name, shown[name]])),
+    Object.fromEntries(Object.keys(unsupported).map((name) => [name, refused])), 'each unsupported runtime is its problem line');
+
+  const run = spawnSync(process.execPath, [QUEUE, 'settings-pulls', pulls, '1', '2', '--home', pullsHome], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout).pulls, [rows[0], { number: 2, problem: NO_DOCUMENT }],
+    'a pull request proposing an installed runtime is passed on, and any other value refused');
+});
+
+// new behaviour
 test('queue settings-save and settings-pull map each project choice and refuse any other operand before running anything', (t) => {
   const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
   const record = join(base, 'settings.jsonl');
@@ -2935,6 +3010,35 @@ test('queue settings-save and settings-pull map each project choice and refuse a
     }
   }
   assert.equal(settingsCalls(record).length, expected.length, 'a refused shape runs no settings reader');
+});
+
+// new behaviour
+test('776 queue settings-save and settings-pull map the default job runtime and refuse any other value', (t) => {
+  const base = realpathSync(temporaryFolder(t, 'herdr-queue-settings-'));
+  const record = join(base, 'settings.jsonl');
+  const listed = join(base, 'listed');
+  installSettingsReader(listed, record, [
+    { command: 'main', stdout: 'Nothing to save\n' },
+    { command: 'pull', stdout: openedOutput(7) },
+  ]);
+  const { home } = releasedHome(t, [listed]);
+  const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
+  const COMMANDS = [['settings-save', 'main', 'codex'], ['settings-pull', 'pull', 'default']];
+
+  const expected = [];
+  for (const [command, sent, value] of COMMANDS) {
+    const done = queue(command, listed, `defaultJobRuntime=${value}`);
+    assert.equal(done.status, 0, `${command} ${value}: ${done.stderr}`);
+    expected.push(settingsCall([sent, `defaultJobRuntime=${value}`], listed));
+  }
+  assert.deepEqual(settingsCalls(record), expected.sort(), 'each runtime is sent as typed');
+
+  for (const [command] of COMMANDS) {
+    const refused = queue(command, listed, 'defaultJobRuntime=antigravity');
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+      { status: 2, stdout: '', stderr: QUEUE_USAGE }, command);
+  }
+  assert.equal(settingsCalls(record).length, expected.length, 'a refused value runs no settings reader');
 });
 
 // new behaviour

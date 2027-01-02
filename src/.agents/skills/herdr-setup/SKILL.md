@@ -136,8 +136,9 @@ On Windows it uses the user profile’s default permissions and refuses a state 
 
 Ask the running coordinator, for example, “Start card N in Codex” or “Start card N in Claude Code.” It uses `node
 scripts/coordinator.mjs start <N> --login <login> [--runtime <claude|codex>] [--model <model> --effort <effort>]` and
-opens the job in the same project's `job N` tab. Without a choice, a fresh job uses the live coordinator's runtime, except under an Antigravity coordinator, where it
-runs Claude Code, or Codex where Claude Code is not installed. A
+opens the job in the same project's `job N` tab. A fresh job runs on `--runtime`, else its named model's runtime, else
+`defaultJobRuntime` on fetched `main`, else the live coordinator's runtime; under an Antigravity coordinator that last
+one is Claude Code, or Codex where Claude Code is not installed. A
 retained job keeps its recorded runtime and refuses a conflicting `--runtime`. Ask it to start a card on a named model and
 effort, such as “Start card N on Fable at medium” or “Start card N in Codex on gpt-6.1-terra at high,” and it starts the
 job requesting them and records the request in the job's Herdr labels; Claude Code lowers an effort the model does not

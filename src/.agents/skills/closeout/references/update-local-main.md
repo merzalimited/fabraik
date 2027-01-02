@@ -17,8 +17,10 @@ The automatic check inspects each incoming commit against its first parent, incl
 It refers changes to runtime settings, hooks, gates, shared Codex contracts and guard dependencies for the
 activation judgment in step 3, including their `src/` equivalents. For the generated manifest it needs the
 fetched rebuild declaration and [hash-only proof](../../resume/references/deliver.md#generated-manifest-overlap)
-to judge by the changed sources alone. A referral pauses automatic advancement and fresh starts in scope.
-Apply the existing manual checks below to resolve it.
+to judge by the changed sources alone. A commit's change to `.agents/factory-settings.json` is no activation hold where
+the file is the commit's only change, is on both sides at one mode, both pass the settings check and `defaultJobRuntime`
+is its only difference. Any other guarded change in the range, or anything unreadable or unknown, still holds. A
+referral pauses automatic advancement and fresh starts in scope. Apply the existing manual checks below to resolve it.
 
 1. Use the caller's just-fetched recorded `origin/main` target when available; otherwise fetch with
    `git fetch --no-prune origin main` and record the fetched commit. Load this procedure, `AGENTS.md`, and `resume`
