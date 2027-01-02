@@ -83,6 +83,8 @@ A card snapshot passed with `--card` is read once without a GitHub lookup. To re
 new attempt name, the original attempt's `card.md`, `plan.md` and `settled.md`, the same pending text, context,
 writer, base and head, and `--seats primary` or `--seats supplemental`. Confirm the frozen refs still match before
 retrying. Retain valid peer evidence and any running or finished `security-reviewer` attempt, which a seat retry never starts again, and keep peer findings private from the retry.
+For a coordinated Home project, a manual retry first reruns `profile`, and a retained peer counts with any retry only
+where both seats' `Security profile:` lines agree up to the Home commit; otherwise both seats run again.
 
 If the runner refuses or fails, record the reason and diagnose it. A refusal before an attempt is reserved creates
 no snapshot and leaves no peer result to retain; establish a
@@ -109,8 +111,9 @@ job-directory invocation in `resume` section 3. `<out>` is a distinct attempt fo
 Give each seat its own private `<out>/primary/` or `<out>/supplemental/` output folder and create both before preparing
 prompts. Use a fresh reservation for every attempt.
 
-Read `<branch>` with `git branch --show-current`, `<base>` with `git merge-base origin/main HEAD`, and `<head>` with
-`git rev-parse HEAD`. Use those full commit values in both dispatches, never moving branch names. Both seats inspect
+Read `<branch>` with `git branch --show-current`, `<base>` with
+`git merge-base refs/remotes/origin/main HEAD`, and `<head>` with `git rev-parse HEAD`. Use those full commit values in
+both dispatches, never moving branch names. Both seats inspect
 `git diff <base>...<head>` and files at `<head>`. Capture the card and comments once as `<out>/card.md`:
 
 ```sh
@@ -132,7 +135,13 @@ frozen refs, requirements, pending list and that settled list, and every `review
 dispatch that ledger copy, a native own-family primary dispatch included, so each reviewer reports only on what is
 already settled.
 
+For a coordinated Home project, take **Security profile** in [Job under a home](../resume/references/home-job.md) before
+each dispatch made outside the runner; where it gives no lines, dispatch nothing.
+
 ### Manual fallback
+
+Each Codex, Claude or Antigravity assignment for a coordinated Home project opens with the two lines
+[Freeze the inputs](#freeze-the-inputs) obtains.
 
 For a Codex seat run by hand, use the [named read-only seat
 launcher](../resume/references/codex.md#named-read-only-seat-launcher) once per seat; it refuses an encrypted child

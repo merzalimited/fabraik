@@ -111,11 +111,11 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "6312226f69ef67db260f2636b3c1e69b7364e677468530b0fbf48a9b327a6aca"
+      "sha256": "6282d25e4be175726602367caa147bf2f076941ef38918c193dd8494fad008db"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
-      "sha256": "ee49ef92a4d57f177da003c5dc887e0d72816d395c41eb0f6609e26578784fac"
+      "sha256": "5f1a477d96c742a8a5c3d2edfada88c787dc6f2deb849fc0a8472b9819a499c7"
     },
     {
       "path": ".agents/skills/diagnosing-bugs/SKILL.md",
@@ -247,7 +247,7 @@
     },
     {
       "path": ".agents/skills/resume/SKILL.md",
-      "sha256": "8d10950bf6a01553c1b2a7f24205dc53f18a8b2462fa230434d657504120d7e9"
+      "sha256": "f81b6fd06e679e8455d63df5c4169354cbad7a508c15646d40231d9d2f2cb9ad"
     },
     {
       "path": ".agents/skills/resume/references/batch-review.md",
@@ -315,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "460012d634ded9d62f45a5579ba7e19cb6384edc023f14d104b87a47ea9c3b1d"
+      "sha256": "9bc1c1876236a9cf45dd04d1320343e89c955c879ee93874fa91ef17467aa75e"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -363,7 +363,7 @@
     },
     {
       "path": ".agents/skills/resume/references/plan-review.md",
-      "sha256": "48fb433b42ea507b2305536a1fdf886e11e64dd89afad352668085f6da7af748"
+      "sha256": "10e47021c1ef764f5308748f98d10aa2cdffdb588ecfd440d6c4a761bfc30a4b"
     },
     {
       "path": ".agents/skills/resume/references/pre-approved-deliver.md",
@@ -399,7 +399,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "4852bd805f99256c50fd8832285ba9ba2c90d05161052be40c7b4488c47710cd"
+      "sha256": "d12733380c43fd77f2c0f4d62b8c872f14e9be170ace8c0855e1f6b491d14b6d"
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
@@ -495,7 +495,7 @@
     },
     {
       "path": ".agents/templates/planner-handoff.md",
-      "sha256": "86cba5bdbdfb74a9b6349fb993ce0c7c8028ef37bc37eafd992deb25d946dd1d"
+      "sha256": "0e4bfcc6af5a8ad35337c783f8bf8c9e175e37c410d4e8bff601fb1e25dbef3e"
     },
     {
       "path": ".agents/upstream/anthropics-claude-plugins-official/frontend-design/LICENSE.txt",
@@ -803,11 +803,11 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "6312226f69ef67db260f2636b3c1e69b7364e677468530b0fbf48a9b327a6aca"
+      "sha256": "6282d25e4be175726602367caa147bf2f076941ef38918c193dd8494fad008db"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
-      "sha256": "ee49ef92a4d57f177da003c5dc887e0d72816d395c41eb0f6609e26578784fac"
+      "sha256": "5f1a477d96c742a8a5c3d2edfada88c787dc6f2deb849fc0a8472b9819a499c7"
     },
     {
       "path": ".claude/skills/diagnosing-bugs/SKILL.md",
@@ -939,7 +939,7 @@
     },
     {
       "path": ".claude/skills/resume/SKILL.md",
-      "sha256": "8d10950bf6a01553c1b2a7f24205dc53f18a8b2462fa230434d657504120d7e9"
+      "sha256": "f81b6fd06e679e8455d63df5c4169354cbad7a508c15646d40231d9d2f2cb9ad"
     },
     {
       "path": ".claude/skills/resume/references/batch-review.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "460012d634ded9d62f45a5579ba7e19cb6384edc023f14d104b87a47ea9c3b1d"
+      "sha256": "9bc1c1876236a9cf45dd04d1320343e89c955c879ee93874fa91ef17467aa75e"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1055,7 +1055,7 @@
     },
     {
       "path": ".claude/skills/resume/references/plan-review.md",
-      "sha256": "48fb433b42ea507b2305536a1fdf886e11e64dd89afad352668085f6da7af748"
+      "sha256": "10e47021c1ef764f5308748f98d10aa2cdffdb588ecfd440d6c4a761bfc30a4b"
     },
     {
       "path": ".claude/skills/resume/references/pre-approved-deliver.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "4852bd805f99256c50fd8832285ba9ba2c90d05161052be40c7b4488c47710cd"
+      "sha256": "d12733380c43fd77f2c0f4d62b8c872f14e9be170ace8c0855e1f6b491d14b6d"
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",

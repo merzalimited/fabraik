@@ -7,6 +7,10 @@ dispatch. Discovery supplies completed findings or a bounded unresolved lookup t
 The `Deliverable:` line names the plan file on Claude Code or the full plan in the final reply on Codex.
 For mockup-led cards, [mockup planning](../skills/resume/references/visual.md#plan-from-a-mockup) specifies
 what the existing fields carry for each dispatch. The `resume` skill under "4. Plan" owns result handling.
+
+For a coordinated Home project, first take **Security profile** in
+[Job under a home](../skills/resume/references/home-job.md): its two lines open the prompt, above `Decision:`, and
+where it gives none, dispatch nothing.
 -->
 ---8<---
 Decision: {{DECISION}}

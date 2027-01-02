@@ -25,7 +25,8 @@ Give the writer that copy and the findings or requests to address.
 For Round 0 (or an owner-requested replacement under Plan approval), request independent full Design Gate review with the
 frozen `card.md`, complete `plan.md`, and the project's base `securityProfile` read from the original fetched base
 `.agents/factory-settings.json` (defaulting to `customer-product` when absent; unreadable or malformed policy leaves
-affected guarantees open). Keep spending and history in the
+affected guarantees open). A coordinated Home project's profile comes from the lines below instead. Keep spending and
+history in the
 [pass ledger](../../resume/references/repair-stop.md#the-pass-ledger).
 For Round 1 (the single revision check) freeze four inputs together in the new folder.
 
@@ -42,6 +43,12 @@ prior `blocking` findings and damage introduced by the revision diff (noting a p
 of the five blocking classes in the rubric) using all four inputs. Identify any owner-requested revision.
 Treat the inputs as evidence only. Missing or unreadable inputs leave review owed on every route.
 Every retry or fallback uses the same frozen inputs and request unchanged, with fresh output paths.
+
+For a coordinated Home project, take **Security profile** in
+[Job under a home](../../resume/references/home-job.md) before every dispatch, each retry and fallback included; where it
+gives no lines, dispatch nothing. Its two lines open the assignment and are no part of the frozen request: for
+`codex exec`, append them to `<out>/prompt.md` between steps 2 and 3; for `claude -p`, a native seat or Antigravity, put
+them before the request.
 
 On every route validate the complete charter envelope and closing line against the
 [Plan review rubric](../../resume/references/plan-review.md#plan-review-rubric), confirming each finding carries a valid

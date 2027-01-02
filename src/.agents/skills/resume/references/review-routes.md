@@ -27,7 +27,10 @@ reason. An undeclared single-family review is a skip.
 For each primary-only dispatch here, use `cross-review` section 1's frozen inputs, pending list and validation,
 with one fresh native context and the primary seat's configured settings. For a Codex primary, follow the
 [Codex review routes](codex.md#codex-review-routes) with the frozen review dispatch from
-`cross-review` section 1. These routes proceed on the one validated result.
+`cross-review` section 1. These routes proceed on the one validated result. For a coordinated Home project, every
+dispatch in this file made outside the review runner, a native, single-family or Antigravity one included, first takes
+**Security profile** in [Job under a home](home-job.md) and opens with its two lines; where it gives none, nothing is
+dispatched.
 
 After an evidenced Claude Code primary outage on a Codex-built job, use the [Antigravity Claude
 fallback](#antigravity-claude-fallback) where eligible, then the [Codex primary fallback](#codex-primary-fallback) if
@@ -110,7 +113,8 @@ Antigravity invocation too. Run the installed `.claude/agents/<seat>.md` through
 `stream-json` invocation under [Optional Antigravity supplemental review](#optional-antigravity-supplemental-review).
 For a primary retry with a peer, use the original supplemental output path as `<peer-out>`. Tell the reviewer
 to leave that folder and its findings unread. For a seat with no peer, omit the peer-directory entry from the policy.
-Give the prompt the seat's role and frozen inputs. For `reviewer` use the base,
+Give the prompt the seat's role and frozen inputs, opening with the **Security profile** lines of
+[Job under a home](home-job.md) for a coordinated Home project. For `reviewer` use the base,
 head, card, plan, pending list, settled list and any original context. For `security-reviewer` use the base, head,
 card, plan, pending list and settled list. For `plan-reviewer` reuse the [plan request](#plan-review) with
 all its frozen files, including prior findings with dispositions and the revision diff on Pass 1+.
@@ -277,12 +281,15 @@ attempt folder, and pass that file to the review runner with `--card`, to a manu
 the approved plan at `.claude/worklog/<branch>-plan.md`, where the session first saves its own short plan; a cloud draft
 finished locally has none, so its review stops and goes to the owner, since a verdict without the plan's threat boundary
 judges against an assumed one. Each dispatch gives the job's base as a full commit of the reviewed repository and the
-route's worktree-qualified read forms, for a Home job those of [Job under a home](home-job.md). A scoped repair pass
+route's worktree-qualified read forms, for a Home job those of [Job under a home](home-job.md). For a coordinated Home
+project each dispatch, a scoped repair pass included, first takes **Security profile** there and opens with its two
+lines, or is not made; save the `Security profile:` line it carried beside the envelope, at
+`.claude/worklog/<branch>-security-profile.txt`. A scoped repair pass
 gets that base beside its two commits, and the settled list `cross-review` section 1 defines, every settled security
 advisory included, at `.claude/worklog/<branch>-security-settled.md`. Once `node scripts/job-evidence.mjs --pre-review` exits 0 with the `--evidence` and
-`--pending` text the runner will get, `--pending` naming `security-reviewer`, start `security-reviewer` on base `git
-merge-base origin/main HEAD` and head `git rev-parse HEAD`, then invoke the runner or launch the primary under a fresh
-attempt name, with no fetch or commit in between, so both freeze the same base and head. The pair's barrier does not
+`--pending` text the runner will get, `--pending` naming `security-reviewer`, start `security-reviewer` on base
+`git merge-base refs/remotes/origin/main HEAD` and head `git rev-parse HEAD`, then invoke the runner or launch the
+primary under a fresh attempt name, with no fetch or commit in between, so both freeze the same base and head. The pair's barrier does not
 wait for it, but no repair, edit or commit starts in the job worktree while its attempt runs, so its findings are
 settled with the pair's. Its envelope is validated and saved on its own as this section says, its findings are settled
 as **Repair** in [review-and-push.md](review-and-push.md) says, its repair passes counting under the [Repair
@@ -292,6 +299,14 @@ A security verdict, whichever route gave it, stands only while every base author
 prevails over any rule that carries a review or lets a submission skip a fresh one. Where an authority changed, or the
 comparison cannot be proved, nothing is submitted: a pull request already ready returns to draft as its route says, and
 the security review runs again with that fetched `main` commit as its base.
+
+For a coordinated Home project that comparison includes the security profile. Just before each such step, the session
+reruns the `profile` command of **Security profile** in [Job under a home](home-job.md), which fetches the Home's `main`,
+and compares its line with the saved one. Any difference before the final `; Home main <commit>)`, a project base moved
+by a rebase included, an unresolved result, any nonzero exit or a comparison it cannot prove has the consequence above:
+nothing is submitted and the security review runs again, once `profile` exits 0. A change in the Home commit alone
+changes nothing. The job is rebased onto the fetched `main` commit before that review, because `profile` names only the
+job's merge base.
 
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
 fallback](#antigravity-claude-fallback) first if eligible. When authorization is declined, an outage leaves no other
@@ -309,8 +324,8 @@ Where `.agents/factory-settings.json` sets `"supplementalReviewer": { "runtime":
 The `fabraik-guard` plugin's git guard also runs in the supplemental review and decides nothing else.
 
 For the normal pair, the [review runner](../../cross-review/SKILL.md#run-the-pair) launches and validates this seat.
-A Home job's manual policy prefixes each allowed read with `git -C <worktree>`, as
-[Job under a home](home-job.md) says.
+A Home job's manual policy prefixes each allowed read with `git -C <worktree>`, and a coordinated project's prompt opens
+with the **Security profile** lines, as [Job under a home](home-job.md) says.
 For manual fallback, launch `agy` non-interactively with terminal sandboxing, slash commands disabled and a
 session-only permission policy that allows read-only git inspection and a read-only mount of the repository's git
 common directory, and denies direct file writes, peer-folder file reads and external MCP/URL tools (known limit:
