@@ -221,7 +221,7 @@ Codex-only install. The opener refuses a runtime absent from the installed list;
 **How a repository sets the runtime of fresh jobs.** The same settings file may carry `defaultJobRuntime`, `claude` or
 `codex`; install, update and save refuse an unknown or uninstalled value. Without it a fresh job follows its
 coordinator. [Start](../resume/references/herdr-lead.md#coordinator) gives the precedence. A Home's setting covers the
-projects it runs. It is Tier 2 in both directions, so save it with
+projects it runs. It is Tier 2 in both directions; save it alone, with
 `node scripts/settings.mjs main defaultJobRuntime=codex` or in the Queue panel; the
 [save keeps automatic reconciliation armed](../resume/references/coordinator-runtime.md#default-job-runtime). To remove
 a runtime the key names, clear the key first. Set it only once the installed release knows the key and jobs pinned to an

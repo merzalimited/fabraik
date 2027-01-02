@@ -155,7 +155,8 @@ only the fresh review and the published body show that it is true. A Herdr job i
 ## Changes past Tier 2
 
 A settings change that tightens `waitForOwner`, turns `planApproval` on, turns `autoReviewFallback` off, removes `claudeReviewFallback`, changes
-`supplementalReviewer`, sets, changes or clears `defaultJobRuntime`, or changes a seat override in `seats` is Tier 2, and `main` takes it directly. Every other change, a loosening, an add-on, an untiered
+`supplementalReviewer`, sets, changes or clears `defaultJobRuntime`, or changes a seat override in `seats` is Tier 2, and `main` takes it directly, `defaultJobRuntime` only when
+saved alone. Every other change, a loosening, an add-on, an untiered
 key or an unknown key included, is past Tier 2 and reaches `main` only through a pull request that carries the owner's
 approval of that exact change. A direct push of it is refused. For a key the settings file knows, `node scripts/settings.mjs pull` opens that pull request.
 

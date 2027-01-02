@@ -2037,7 +2037,7 @@ const CHOICE_WORDS = {
   defaultJobRuntime: new Map(/** @type {[string | null, string[]][]} */ ([
     [null, ["Default", `A fresh job uses its coordinator's runtime. Under Antigravity it uses Claude Code, or Codex where Claude Code is not installed. ${JOBS_KEPT}`]],
     ...ADDON_RUNTIMES.map((runtime) => [runtime,
-      [runtimeName(runtime), `A fresh job starts on ${runtimeName(runtime)} unless that start names another runtime or model. ${JOBS_KEPT}`]]),
+      [runtimeName(runtime), `A fresh job starts on ${runtimeName(runtime)} unless that start names another runtime or model. ${runtime === "codex" ? "A worker machine runs Claude Code jobs only. " : ""}${JOBS_KEPT}`]]),
   ])),
   waitForOwner: new Map([["always", ["Always", "Every finished card waits for your yes."]],
     ["on-screen", ["On screen", "A card waits when its change shows on screen. Any other merges on its evidence."]],

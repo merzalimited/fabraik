@@ -3055,15 +3055,19 @@ function coordinatorSetting(git) {
 
 // The project space as listed now, its sole running Coordinator terminal and that terminal's runtime, or a throw where
 // terminal `parent` is not the one running Claude, Codex or Antigravity Coordinator in the space of `coordinatorRoot` (see
-// coordinatorTerminals) or the project space is not `space`.
-/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string, freshClaudeStart?: boolean }} options */
-async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform, freshClaudeStart = false }) {
+// coordinatorTerminals) or the project space is not `space`. Where only a fresh Claude Code start would accept that
+// terminal, as for a version-named one on macOS, it throws `claudeStartRemedy` instead where one is given.
+/** @param {{ root: string, coordinatorRoot?: string, herdrApp: HerdrCommand, hc: HerdrCommand, space: string, parent: string, platform?: string, freshClaudeStart?: boolean, claudeStartRemedy?: string }} options */
+async function soleCoordinator({ root, coordinatorRoot = root, herdrApp, hc, space, parent, platform = process.platform, freshClaudeStart = false, claudeStartRemedy }) {
   const { space: currentSpace, terminals } = await coordinatorTerminals({ root, coordinatorRoot, herdrApp, hc, platform });
   const running = terminals.filter((terminal) => terminal.running);
   const [coordinator] = running;
-  const runtime = coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(freshClaudeStart ? coordinator?.program : coordinator?.foregroundName);
-  if (currentSpace?.id !== space || running.length !== 1 || ![...COORDINATOR_PROGRAMS.values()].includes(runtime)
-    || coordinator.address !== parent) {
+  const runtimeBy = (field) => coordinator?.runtime ?? COORDINATOR_PROGRAMS.get(coordinator?.[field]);
+  const sole = (runtime) => currentSpace?.id === space && running.length === 1 && [...COORDINATOR_PROGRAMS.values()].includes(runtime)
+    && coordinator.address === parent;
+  const runtime = runtimeBy(freshClaudeStart ? 'program' : 'foregroundName');
+  if (!sole(runtime)) {
+    if (claudeStartRemedy && sole(runtimeBy('program'))) throw new Error(claudeStartRemedy);
     throw new Error(`HC_TERMINAL_ID ${parent} is not the sole running Claude, Codex or Antigravity Coordinator in space ${space}`);
   }
   return { currentSpace, coordinator, runtime };
@@ -5766,8 +5770,12 @@ export async function startJob({ automatic, root, coordinatorRoot = root, reposi
           return 1;
         }
       }
+      const fresh = !unfinished && earlierRecords.length === 0;
+      const codexByDefault = !runtimeOverride && !jobChoice && settings.defaultJobRuntime === 'codex';
       const { currentSpace, coordinator, runtime } = await soleCoordinator({ root, coordinatorRoot, herdrApp, hc, space: space.id, parent, platform,
-        freshClaudeStart: !unfinished && earlierRecords.length === 0 && !freshStartIsCodex({ runtimeOverride, jobChoice, defaultJobRuntime: settings.defaultJobRuntime }) });
+        freshClaudeStart: fresh && !freshStartIsCodex({ runtimeOverride, jobChoice, defaultJobRuntime: settings.defaultJobRuntime }),
+        claudeStartRemedy: fresh && codexByDefault && settings.installed.includes('claude')
+          ? 'defaultJobRuntime is codex, and on macOS this Coordinator starts Claude Code jobs only; start it with --runtime claude.' : undefined });
       if (coordinatorRoot === root && !coordinatorRuntimesOf(settings, settings.installed).includes(runtime)) {
         throw new Error(`the Coordinator runtime ${runtime} is not installed on fetched main`);
       }
@@ -8169,7 +8177,7 @@ function activationHold(git, local, fetched) {
     const names = changedFiles(git, base, head);
     for (const name of names) {
       const path = name.replace(/^src\//, '');
-      if (name === SETTINGS_PATH) {
+      if (name === SETTINGS_PATH && names.length === 1) {
         try {
           if (defaultJobRuntimeOnly(git, base, head)) continue;
         } catch {

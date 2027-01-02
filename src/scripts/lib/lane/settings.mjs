@@ -12,7 +12,8 @@
 // and keeps every setting its old text carried, each once in the plain form. A settings save is a regular non-executable
 // file at the pushed commit and absent or one at its parent, which the workflow's settings reader reads on both sides,
 // whose pushed side is the settings save's own serialization, which changes at least one setting, and whose every
-// changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs. Its refusals quote nothing of either text.
+// changed setting is Tier 2 by settingsChangeTiers in runtimes.mjs, with defaultJobRuntime the only change where it
+// changes. Its refusals quote nothing of either text.
 //
 // The recognizers read only through the classifier's context: settingsAt(commit), entryAt(commit, path) and readBlob(oid).
 
@@ -202,11 +203,18 @@ function unreadSettingsSide(before, after) {
   return after === `${JSON.stringify(JSON.parse(after), null, 2)}\n` ? null : 'the after side is not in the form the settings save writes';
 }
 
+// Why a change of `tiers` beside the `companions` paths is refused, or null: defaultJobRuntime is saved only on its own.
+function savedAloneReason(tiers, companions = []) {
+  if (!tiers.some(({ key }) => key === 'defaultJobRuntime') || (tiers.length === 1 && companions.length === 0)) return null;
+  return 'defaultJobRuntime is saved alone';
+}
+
 /**
- * Why a change to the settings file is no settings save, or null where it is one. Each side is the file's text at
- * that commit, undefined where the commit has none and null where its entry is not a regular non-executable file.
+ * Why a change to the settings file beside the `companions` paths is no settings save, or null where it is one. Each
+ * side is the file's text at that commit, undefined where the commit has none and null where its entry is not a regular
+ * non-executable file.
  */
-function settingsRefusalReason({ before, after }) {
+function settingsRefusalReason({ before, after }, companions) {
   if (before === null || after === null) return `not a regular non-executable file on the ${before === null ? 'before' : 'after'} side`;
   if (after === undefined) return 'the after side has no settings file, which the settings save always writes';
   const unread = unreadSettingsSide(before, after);
@@ -220,7 +228,7 @@ function settingsRefusalReason({ before, after }) {
   if (tiers.length === 0) return 'the settings file changes no setting';
   if (tiers.some(({ key }) => key === 'seats')) return 'a change to seats, which this repository makes in its seat files';
   const beyond = tiers.find(({ tier }) => tier !== 2);
-  return beyond ? `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save` : null;
+  return beyond ? `${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save` : savedAloneReason(tiers, companions);
 }
 
 const REGULAR_MODES = ['100644', '100755'];
@@ -264,6 +272,8 @@ function settingsSaveRefusals(paths, parent, commit, { settingsAt, entryAt, byte
   if (tiers.length === 0) return refused('the settings file changes no setting');
   const beyond = tiers.find(({ tier }) => tier !== 2);
   if (beyond) return refused(`${beyond.key} changes at Tier ${beyond.tier}, and only a Tier 2 change is a settings save`);
+  const alone = savedAloneReason(tiers);
+  if (alone) return refused(alone);
 
   const manifestEntry = entryAt(parent, MANIFEST_PATH);
   if (manifestEntry?.mode !== '100644') return refused('the parent commit has no regular manifest to render the seats by');
@@ -307,8 +317,8 @@ function blobsOf({ diff, context }) {
 // The `seat-files` judge: the settings file's own refusal, the refusals of its seat companions, and the companion rule.
 function seatFilesRefusals(paths, scope) {
   const { diff, context } = scope;
-  const reason = settingsRefusalReason({ before: context.settingsAt(diff.base), after: context.settingsAt(diff.head) });
   const companions = paths.filter((path) => path !== SETTINGS_PATH);
+  const reason = settingsRefusalReason({ before: context.settingsAt(diff.base), after: context.settingsAt(diff.head) }, companions);
   const blobs = blobsOf(scope);
   const refusals = [...(reason ? [{ path: SETTINGS_PATH, reason }] : []), ...seatPathRefusals(companions, blobs, () => COMPANION_REASON)];
   return refusals.length === 0 ? companionRefusals(companions, blobs) : refusals;

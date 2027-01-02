@@ -306,11 +306,11 @@ difference is `defaultJobRuntime`, set, changed or cleared, where before any cha
 held it. This applies to a project's range and to its Home's. Each commit is judged against its first parent, and its
 limits are:
 
-- The settings file exists on both sides with the same regular file mode, and both sides pass the strict settings
-  reader.
+- The settings file is the commit's only changed path. It exists on both sides with the same regular file mode, and
+  both sides pass the strict settings reader.
 - Every other parsed value is equal. A companion key still holds, even one written at its default value.
 - The `src/` form of the settings file still holds.
-- Any other guarded path in the commit, and any other held commit in the range, still holds.
+- Any other held commit in the range still holds.
 
 Guard test:
 

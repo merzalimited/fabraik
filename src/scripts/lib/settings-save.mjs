@@ -10,8 +10,8 @@
 // URL that can carry credentials or that a rewrite sends elsewhere for the fetch or the push, and fetches main from it
 // into a private ref, never origin/main and with no tags. It refuses a main with no executable push gate or pre-push
 // hook. It classifies the whole batch against that commit's committed settings, never the machine's, and refuses any
-// change above Tier 2, naming its route, before any worktree or write; a batch that changes nothing saves nothing, and
-// an adopter's change or clear of a stored seat override is a change even where the seat's effective value stays. It
+// change above Tier 2, naming its route, and any batch changing defaultJobRuntime beside another change, before any
+// worktree or write; a batch that changes nothing saves nothing, and an adopter's change or clear of a stored seat override is a change even where the seat's effective value stays. It
 // then makes a detached worktree of that commit in a reserved folder under git's common directory, whose add runs the
 // checkout's own hooks unless it is an enrolled project's, writes the settings there from the pinned commit's settings
 // blob, never the checked-out file, and renders them over the seat files and manifest reset to their pinned blobs (in the canonical repository it
@@ -101,7 +101,7 @@ const EFFECTS = Object.freeze({
   crossFamilyReview: (on) => `${on ? 'records' : 'withdraws'} your authorization of cross-family review`,
   deliveryLane: (on) => `Herdr jobs deliver ${on ? 'one at a time' : "through GitHub's native squash merge queue once GitHub confirms that queue on main"}`,
   coordinator: () => 'sets the Herdr coordinator\'s runtime, model and effort',
-  defaultJobRuntime: (runtime) => (runtime === null ? 'a fresh job uses its coordinator\'s runtime' : `a fresh job starts on \`${runtime}\` unless that start names another runtime or model`),
+  defaultJobRuntime: (runtime) => (runtime === null ? 'a fresh job follows its coordinator again, and under Antigravity that is Claude Code where it is installed' : `a fresh job starts on \`${runtime}\` unless that start names another runtime or model`),
   externalReviewUnavailable: (until) => {
     if (until === null) return 'clears it';
     return until === true ? 'records the external review as unavailable until the key is removed' : `records the external review as unavailable until \`${until}\``;
@@ -261,6 +261,7 @@ async function save(changes, { root, run, blobBytes, git, owned, print, printErr
     else if (verdict.tier !== 2) refusals.push(`${address} is ${ROUTES[Math.min(verdict.tier, 4)]}`);
     return true;
   });
+  if (saved.length > 1 && saved.some(({ proposal }) => proposal.key === 'defaultJobRuntime')) refusals.push('defaultJobRuntime is saved alone: save the other changes separately');
   if (refusals.length > 0) {
     for (const refusal of refusals) printError(`settings: ${refusal}.`);
     printError('settings: the batch was refused whole, so nothing was saved.');

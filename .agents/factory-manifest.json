@@ -11,7 +11,7 @@
     },
     {
       "path": ".agents/herdr/fabraik-queue/main.js",
-      "sha256": "9dcb6b3badbe5074a2877a4e7ae49afe596673c50cb2a141cd944f716dfd831b"
+      "sha256": "a7b0fc454a226eb66faaad3ec55b0f7a9fbbfca271ffeca12985f8b27f308575"
     },
     {
       "path": ".agents/herdr/fabraik-queue/mod.json",
@@ -83,7 +83,7 @@
     },
     {
       "path": ".agents/skills/closeout/references/update-local-main.md",
-      "sha256": "e7dc886000570273745eaeab4e3c366267f9ec7e62e77aa05144a8e3474ed0ea"
+      "sha256": "8fb89f66bb9ca15583078b64f993dd7c85384308db9962b0dca510275243d265"
     },
     {
       "path": ".agents/skills/codebase-design/DEEPENING.md",
@@ -443,7 +443,7 @@
     },
     {
       "path": ".agents/skills/shared-files/SKILL.md",
-      "sha256": "25db65c6a88b5602c8bf5bef9307ecb73fe543e1a8fe1c1e3158689588680339"
+      "sha256": "aca0952226350a1dae84e8cd3106bcbe03d74211a78e7d57baee52bac8c9db2f"
     },
     {
       "path": ".agents/skills/shared-files/references/docs-site.md",
@@ -775,7 +775,7 @@
     },
     {
       "path": ".claude/skills/closeout/references/update-local-main.md",
-      "sha256": "e7dc886000570273745eaeab4e3c366267f9ec7e62e77aa05144a8e3474ed0ea"
+      "sha256": "8fb89f66bb9ca15583078b64f993dd7c85384308db9962b0dca510275243d265"
     },
     {
       "path": ".claude/skills/codebase-design/DEEPENING.md",
@@ -1135,7 +1135,7 @@
     },
     {
       "path": ".claude/skills/shared-files/SKILL.md",
-      "sha256": "25db65c6a88b5602c8bf5bef9307ecb73fe543e1a8fe1c1e3158689588680339"
+      "sha256": "aca0952226350a1dae84e8cd3106bcbe03d74211a78e7d57baee52bac8c9db2f"
     },
     {
       "path": ".claude/skills/shared-files/references/docs-site.md",
@@ -1721,7 +1721,7 @@
     },
     {
       "path": "scripts/lib/coordinator.mjs",
-      "sha256": "008d8853f3dd432dad444c2f03069697146519893eded70ade6ce135b3cfc462"
+      "sha256": "1f8620de8d0f479a98e46a2eeb87cf92afe686ec46ef2cf70a3f42022dba53ab"
     },
     {
       "path": "scripts/lib/coordinator.test.mjs",
@@ -1873,7 +1873,7 @@
     },
     {
       "path": "scripts/lib/lane/settings.mjs",
-      "sha256": "23c86bd31333eda6b05101cd190e4b0603d254a8ced00e6b8cd0a9474d78df38"
+      "sha256": "8fb1e27aef944bf0ab99e2972db85fabea4d5b66910cff438f14140c34d577f9"
     },
     {
       "path": "scripts/lib/light-shadow.mjs",
@@ -2013,7 +2013,7 @@
     },
     {
       "path": "scripts/lib/settings-save.mjs",
-      "sha256": "ef831007b5da4aed1cd4e335ea694d671291b7fe198215c89d185b05813b96d3"
+      "sha256": "3877f6479c7d84327f38c8b12885524e8b335727adecdc9f4fb7999f5cd87ae1"
     },
     {
       "path": "scripts/lib/settings-state.mjs",

@@ -1124,9 +1124,10 @@ Seat names, project paths, model names and commit hashes use Herdr's interface f
     help line reads "A fresh job uses its coordinator's runtime. Under Antigravity it uses Claude Code, or Codex where
     Claude Code is not installed. Resumed jobs keep their runtime. A Home's setting covers the projects it runs." With a
     runtime chosen it reads "A fresh job starts on <Runtime> unless that start names another runtime or model. Resumed
-    jobs keep their runtime. A Home's setting covers the projects it runs." Every choice, Default included, which removes
-    the saved setting, saves directly to main, and its receipt offers no Undo. A Refresh that no longer offers a staged
-    runtime drops it.
+    jobs keep their runtime. A Home's setting covers the projects it runs." Under Codex, "A worker machine runs Claude
+    Code jobs only." comes before "Resumed". Every choice,
+    Default included, which removes the saved setting, saves directly to main, and its receipt offers no Undo. A Refresh
+    that no longer offers a staged runtime drops it.
   - Supplemental reviewer offers "Default seat" and "<model> on Antigravity", which names the exact saved model,
     `gemini-4-neon-high` where none is saved.
   - Antigravity Claude fallback is two fields with 120 wide labels: Model, with "Off" and each model the project's
