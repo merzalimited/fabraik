@@ -12,7 +12,7 @@
 // written under the Home's worklog for the project, and no job history is recorded. Each seat's frozen lines open with the
 // project's name and the one security profile line jobSecurityProfile gives for the frozen base, which the attempt keeps in
 // `security-profile.txt`. A run of one seat whose plan, card or settled file comes from a sibling attempt needs that
-// attempt's line to be the same up to the Home commit. --context and --pending may not hold the line's marker.
+// attempt's line to be the same up to the Home commit. No line of --context or --pending may open with its marker.
 //
 // Before any attempt folder it prints `job-evidence --pre-review --evidence <file|none> --pending <text>`'s report
 // and refuses while the evidence is owed, or where the head it freezes is not the head that report judged.
@@ -1389,8 +1389,8 @@ export async function main(args = process.argv.slice(2), {
     const context = options.context && readInput(resolve(cwd, options.context), 'context');
     if (homeJob) {
       for (const [option, text] of [['--context', context], ['--pending', options.pending]]) {
-        if (text?.includes(SECURITY_PROFILE_MARKER)) {
-          throw new UsageError(`${option} holds "${SECURITY_PROFILE_MARKER}", which only this command may write in a Home review`);
+        if (text?.split(/[\r\n]/).some((line) => line.trimStart().startsWith(SECURITY_PROFILE_MARKER))) {
+          throw new UsageError(`${option} has a line that opens with "${SECURITY_PROFILE_MARKER}", which only this command may write in a Home review`);
         }
       }
     }

@@ -3502,6 +3502,7 @@ function homeReviewFixture(name, pinnedIn) {
   gitIn(home, 'clone', '-q', project, clone);
   const worktree = join(home, 'worktrees', 'proj', 'job-1190');
   gitIn(clone, 'worktree', 'add', '-q', '-b', 'job/1190', worktree, 'origin/job-1190');
+  gitIn(clone, 'remote', 'set-url', 'origin', 'https://github.com/example-owner/example-repo.git');
   return { ...prepared, home, gitIn, project, clone, worktree, listPath, base, head };
 }
 
@@ -3588,7 +3589,7 @@ process.exitCode = await main(args, { cwd, output: console, prepareDirectExec: (
   const pair = run('a1');
   assert.equal(pair.result.status, 0, pair.output);
   const freezeReads = [['--no-optional-locks', 'status', '--porcelain'], ['branch', '--show-current'],
-    ['merge-base', 'refs/remotes/origin/main', 'HEAD'], ['rev-parse', 'HEAD'], ['rev-parse', '--path-format=absolute', '--git-common-dir']];
+    ['show-ref', '--verify', '--hash', 'refs/remotes/origin/main'], ['merge-base', base, 'HEAD'], ['rev-parse', 'HEAD'], ['rev-parse', '--path-format=absolute', '--git-common-dir']];
   assert.deepEqual(freezeReads.map((tail) => {
     const runs = pair.gitCalls.filter(({ args, ppid }) => ppid === pair.result.pid
       && JSON.stringify(args) === JSON.stringify(['-C', worktree, ...tail]));
@@ -3841,7 +3842,7 @@ test('ANTI-REGRESSION: review pair command: --project refuses a Home job worktre
  */
 function homeProfileFixture(name) {
   const prepared = homeReviewFixture(name);
-  const { fixture, home, gitIn, clone } = prepared;
+  const { fixture, home, gitIn } = prepared;
   installFakeAgy(fixture);
   installFakeClaude(fixture);
   writeFileSync(join(fixture.bin, 'gh'), `#!/usr/bin/env node
@@ -3855,7 +3856,6 @@ if (args[0] === 'repo' && !process.env.FAKE_LIVE_ID_FAILS) {
   process.exit(1);
 }
 `, { mode: 0o755 });
-  gitIn(clone, 'remote', 'set-url', 'origin', 'https://github.com/example-owner/example-repo.git');
   /** @param {Record<string, string>} [securityProfiles] */
   const saveHome = (securityProfiles) => {
     const file = join(home, '.agents', 'factory-settings.json');

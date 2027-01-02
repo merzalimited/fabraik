@@ -673,10 +673,14 @@ export function fetchedMainGit(clone, env = fetchedMainEnvironment()) {
 export const ENROLLED_PROJECT_MARKER = 'Enrolled Home project: ';
 export const SECURITY_PROFILE_MARKER = 'Security profile: ';
 
-// The commit the job checkout `git` reads is judged against. The ref is given in full, since a tag named origin/main
-// takes the short name.
+// The commit origin/main names in the repository `git` reads. A revision name, even the full one, falls back to a branch
+// or tag once the ref is absent, and show-ref --verify never does.
 /** @param {(args: string[]) => string} git */
-export const projectBase = (git) => git(['merge-base', 'refs/remotes/origin/main', 'HEAD']).trim();
+const exactOriginMain = (git) => git(['show-ref', '--verify', '--hash', 'refs/remotes/origin/main']).trim();
+
+// The commit the job checkout `git` reads is judged against: where its HEAD left exactOriginMain.
+/** @param {(args: string[]) => string} git */
+export const projectBase = (git) => git(['merge-base', exactOriginMain(git), 'HEAD']).trim();
 
 /**
  * The worktree of the clone at `clone` on `job/<issue>`, as registeredWorktree admits it. None or several throws.
@@ -694,8 +698,9 @@ export function jobWorktree(clone, issue) {
 
 /**
  * The security profile that governs a job of `entry`, a project of the home at `home`, and its finished line; an undefined
- * `value` is unresolved, and the line then gives a fixed cause that quotes no settings. The home's `securityProfiles` value
- * for the project's repository ID governs only where the project has no settings file at `base`; with both, neither does.
+ * `value` is unresolved, and the line then gives a fixed cause that quotes no settings. A clone whose effective origin is
+ * not the listed repository is unresolved whatever the home sets. The home's `securityProfiles` value for the project's
+ * repository ID governs only where the project has no settings file at `base`; with both, neither does.
  * Only `base` and the home's commit are read, so no proposed head can choose its own profile.
  * @param {{ home: string, entry: LaunchableEntry, base: string | null, homeMain?: string | null, gh: (args: string[]) => string }} options
  *   base is the project base, null where it cannot be read; homeMain is the home's fetched main commit, null where the fetch
@@ -708,10 +713,11 @@ export function jobSecurityProfile({ home, entry, base, homeMain, gh }) {
   const homeGit = fetchedMainGit(home);
   let policy;
   try {
-    policy = homeMain === undefined ? readFetchedSettings({ git: homeGit }) : readSettingsAt(homeGit, homeMain);
+    policy = readSettingsAt(homeGit, homeMain ?? exactOriginMain(homeGit));
   } catch {
     return unresolved("the Home's settings on fetched main cannot be read");
   }
+  if (cloneRefusal(entry, entry.path) !== undefined) return unresolved("the clone's origin is not the listed repository");
   if (base === null) return unresolved('the project base cannot be read');
   const { securityProfiles, oid } = policy;
   const { repositoryId } = entry;
