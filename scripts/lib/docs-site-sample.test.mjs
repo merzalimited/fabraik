@@ -63,6 +63,16 @@ const GUIDE = [
   '',
   'See [widget settings](../docs/AI-WORKFLOW-widget.md#widget-settings) for the workflow.',
   '',
+  '![Coil layout](images/wide.svg)',
+  '',
+  'The quillwort marks sit beside each terminal.',
+  '',
+  '![Coil icon](images/icon.svg)',
+  '',
+  'The drawing ![Coil in a sentence](images/wide.svg) shows the winding.',
+  '',
+  '[![Coil with a link](images/wide.svg)](extra.md)',
+  '',
 ].join('\n');
 
 const PROFILE = {
@@ -130,6 +140,8 @@ function writeSample(target, extraFiles) {
   write('AGENTS.md', '# Widget agents\n\n<!-- factory-shared:start -->\nShared rules for agents.\n<!-- factory-shared:end -->\n\nRules for this repository.\n');
   write('docs/AI-WORKFLOW-widget.md', '# Widget workflow\n\n## Widget settings\n\nChoose a coil for the widget.\n');
   write('handbook/guide.md', GUIDE);
+  write('handbook/images/wide.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360"/></svg>\n');
+  write('handbook/images/icon.svg', '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32"/></svg>\n');
   write('handbook/extra.md', '# Extra pages\n\n## Extra notes\n\nSpare notes about widgets.\n');
   write('handbook/releases/v1.0.0.md', '# Widgets v1.0.0\n\nThe first release.\n');
   write('handbook/releases/v1.1.0.md', '# Widgets v1.1.0\n\nThe second release.\n');
@@ -171,6 +183,12 @@ const hasClass = (name) => (element) => (element.attribs.class ?? '').split(/\s+
 const findAll = (test, node) => DomUtils.findAll(test, [node]);
 const findOne = (test, node) => DomUtils.findOne(test, [node]);
 const text = (node) => DomUtils.textContent(node);
+
+// The nearest enclosing element of this name, or null.
+function ancestor(node, name) {
+  for (let above = node.parent; above; above = above.parent) if (DomUtils.isTag(above) && above.name === name) return above;
+  return null;
+}
 
 // Each top-level sidebar group: its label and the addresses it lists, which a collapsed group renders none of.
 function sidebarGroups(page) {
@@ -420,9 +438,25 @@ test('a sample repository builds its own site with its own pages, links and sear
   assert.equal(codeBlocks.length, 1);
   assert.equal(text(findOne((element) => element.name === 'pre', codeBlocks[0])).trim(), 'npm install widget');
 
+  // Only the large image alone in its paragraph expands.
+  const images = findAll((element) => element.name === 'img', guideContent);
+  assert.deepEqual(images.map((image) => image.attribs.alt), ['Coil layout', 'Coil icon', 'Coil in a sentence', 'Coil with a link']);
+  assert.deepEqual(images.filter((image) => ancestor(image, 'button')).map((image) => image.attribs.alt), ['Coil layout']);
+  const [expandable, ...plain] = images;
+  const trigger = /** @type {import('domhandler').Element} */ (ancestor(expandable, 'button'));
+  assert.equal(trigger.attribs['aria-label'], 'Expand image: Coil layout');
+  assert.equal(ancestor(trigger, 'p'), null, 'the expandable image sits in no paragraph');
+  for (const image of plain) assert.ok(ancestor(image, 'p'), `${image.attribs.alt} stays in its paragraph`);
+  // Without JavaScript the built page offers no viewer.
+  assert.ok('disabled' in trigger.attribs, 'the expand button is disabled as built');
+  assert.equal(findOne((element) => element.name === 'dialog', guide), null);
+
   const fragments = pagefindFragments(out);
   assert.deepEqual(fragments.map((fragment) => fragment.url).sort(), [...PAGES].sort());
   assertGuideSearchSection(fragments);
+  const guideRecord = fragments.find((fragment) => fragment.url === '/handbook/guide/');
+  assert.ok(guideRecord.content.includes('quillwort'), 'the sentence beside the expandable image is indexed');
+  assert.ok(!guideRecord.content.includes('Expand'), 'the expand hint is not indexed: ' + guideRecord.content);
 
   const sourceLine = /** @type {NonNullable<ReturnType<typeof findOne>>} */ (findOne(hasClass('page-source'), guide));
   assert.equal(/** @type {NonNullable<ReturnType<typeof findOne>>} */ (findOne((element) => element.name === 'a', sourceLine)).attribs.href, `https://github.com/octocat/widgets/blob/${commit}/handbook/guide.md`);
