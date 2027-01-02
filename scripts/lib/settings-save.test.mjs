@@ -563,14 +563,16 @@ test('ANTI-REGRESSION: settings main saves only defaultJobRuntime straight to ma
 });
 
 // new behaviour
-test('ANTI-REGRESSION: settings main refuses defaultJobRuntime beside an untiered, Tier 3 or Tier 4 key and writes nothing', () => {
-  withSaveRemote({}, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
+test('ANTI-REGRESSION: settings main refuses defaultJobRuntime beside any other change and writes nothing', () => {
+  withSaveRemote({ canonical: true }, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
     tripwire();
     const before = remoteMain();
     for (const [companion, route] of [
       ['jobHistory=true', 'jobHistory has no tier: change it with node scripts/settings.mjs pull'],
       ['waitForOwner=when-needed', LOOSENING],
       ['greptile=true', ADD_ON],
+      ['planApproval=true', 'defaultJobRuntime is saved alone'],
+      ['seat.claude.explorer.model=haiku', 'defaultJobRuntime is saved alone'],
     ]) {
       const result = save('defaultJobRuntime=codex', companion);
       assert.notEqual(result.status, 0, companion);
@@ -1588,7 +1590,7 @@ test('settings pull refuses to drop the runtime defaultJobRuntime names, and ope
     assertNothingLeft('after the refusal');
 
     for (const [number, edit, saved, effect] of /** @type {[number, string, object, string][]} */ ([
-      [8, 'defaultJobRuntime=default', { runtimes: ['claude'] }, "a fresh job uses its coordinator's runtime"],
+      [8, 'defaultJobRuntime=default', { runtimes: ['claude'] }, 'a fresh job follows its coordinator again, and under Antigravity that is Claude Code where it is installed'],
       [9, 'defaultJobRuntime=claude', { runtimes: ['claude'], defaultJobRuntime: 'claude' }, 'a fresh job starts on `claude` unless that start names another runtime or model'],
     ])) {
       const held = branches(ok, remote);

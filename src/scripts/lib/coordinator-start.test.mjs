@@ -1715,13 +1715,14 @@ test('776 a fresh job starts on the configured default runtime under every coord
     launched[row] = job.runs().map(sessionOf);
   }
 
-  // On macOS a version-named Claude Code Coordinator can start no Codex job, the default included.
+  // On macOS a version-named Claude Code Coordinator can start no Codex job, the default included, and says how to start.
   const mac = projectStart(root, 'claude', { ...BOTH_RUNTIMES, defaultJobRuntime: 'codex' });
   mac.job.details.t0 = { ...mac.job.details.t0, ...structuredClone(MAC_CLAUDE) };
   const status = await mac.start({ platform: 'darwin' });
-  const refusal = /is not the sole running Claude, Codex or Antigravity Coordinator/;
-  assert.deepEqual({ ...launched, macOS: { refused: status !== 0 && refusal.test(mac.job.lines.join('\n')), launched: mac.job.runs().map(sessionOf) } },
-    { ...Object.fromEntries(rows.map(([row, , , , session]) => [row, [session]])), macOS: { refused: true, launched: [] } });
+  const remedied = mac.job.lines.some((line) => line.includes('defaultJobRuntime') && line.includes('--runtime claude')
+    && !line.includes('is not the sole running'));
+  assert.deepEqual({ ...launched, macOS: { refused: status !== 0 && remedied, launched: mac.job.runs().map(sessionOf) } },
+    { ...Object.fromEntries(rows.map(([row, , , , session]) => [row, [session]])), macOS: { refused: true, launched: [] } }, mac.job.lines.join('\n'));
 });
 
 // new behaviour
@@ -3079,6 +3080,7 @@ test('ANTI-REGRESSION: 776 an automatic round advances past a commit that change
     ['jobHistory changes too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', jobHistory: true }) }]],
     ['a key at its default value is added too', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', planApproval: false }) }]],
     ['scripts/lib/runtimes.mjs changes too', 'held', omitted, [{ [SETTINGS]: codexDefault, 'scripts/lib/runtimes.mjs': '// runtimes change\n' }]],
+    ['README.md changes too', 'held', omitted, [{ [SETTINGS]: codexDefault, 'README.md': 'a companion change\n' }]],
     ['an uninstalled runtime', 'held', text(claudeOnly), [{ [SETTINGS]: text({ ...claudeOnly, defaultJobRuntime: 'codex' }) }]],
     ['invalid JSON', 'held', omitted, [{ [SETTINGS]: codexDefault.slice(0, -2) }]],
     ['an unknown key', 'held', omitted, [{ [SETTINGS]: text({ defaultJobRuntime: 'codex', futureKey: true }) }]],

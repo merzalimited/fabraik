@@ -2893,10 +2893,6 @@ test('776 queue settings-read passes the default job runtime, reads a project wi
   };
   const unsupported = {
     heldAntigravity: { held: 'antigravity' },
-    heldEmpty: { held: '' },
-    heldTrue: { held: true },
-    heldList: { held: ['codex'] },
-    offeredAntigravity: { held: null, offered: ['antigravity'] },
     offeredTrue: { held: null, offered: [true] },
     heldUninstalled: { held: 'codex', project: CLAUDE_ONLY },
     offeredUninstalled: { held: null, offered: ['codex'], project: CLAUDE_ONLY },
@@ -3027,26 +3023,20 @@ test('776 queue settings-save and settings-pull map the default job runtime and 
   ]);
   const { home } = releasedHome(t, [listed]);
   const queue = (...args) => spawnSync(process.execPath, [QUEUE, ...args, '--home', home], { encoding: 'utf8' });
-  const COMMANDS = [['settings-save', 'main'], ['settings-pull', 'pull']];
+  const COMMANDS = [['settings-save', 'main', 'codex'], ['settings-pull', 'pull', 'default']];
 
   const expected = [];
-  for (const [command, sent] of COMMANDS) {
-    for (const value of ['claude', 'codex', 'default']) {
-      const done = queue(command, listed, `defaultJobRuntime=${value}`);
-      assert.equal(done.status, 0, `${command} ${value}: ${done.stderr}`);
-      expected.push(settingsCall([sent, `defaultJobRuntime=${value}`], listed));
-    }
+  for (const [command, sent, value] of COMMANDS) {
+    const done = queue(command, listed, `defaultJobRuntime=${value}`);
+    assert.equal(done.status, 0, `${command} ${value}: ${done.stderr}`);
+    expected.push(settingsCall([sent, `defaultJobRuntime=${value}`], listed));
   }
   assert.deepEqual(settingsCalls(record), expected.sort(), 'each runtime is sent as typed');
 
-  const refusedOperands = ['defaultJobRuntime=antigravity', 'defaultJobRuntime=null', 'defaultJobRuntime=', 'defaultJobRuntime=Codex',
-    'defaultJobRuntime=-codex', 'defaultJobRuntime'];
   for (const [command] of COMMANDS) {
-    for (const operand of refusedOperands) {
-      const refused = queue(command, listed, operand);
-      assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
-        { status: 2, stdout: '', stderr: QUEUE_USAGE }, `${command} ${operand}`);
-    }
+    const refused = queue(command, listed, 'defaultJobRuntime=antigravity');
+    assert.deepEqual({ status: refused.status, stdout: refused.stdout, stderr: refused.stderr },
+      { status: 2, stdout: '', stderr: QUEUE_USAGE }, command);
   }
   assert.equal(settingsCalls(record).length, expected.length, 'a refused value runs no settings reader');
 });

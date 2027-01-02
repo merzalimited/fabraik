@@ -1354,7 +1354,8 @@ const JOBS = 'Default job runtime';
 const JOBS_NOTE = 'The next fresh start reads this.';
 const JOBS_KEPT = "Resumed jobs keep their runtime. A Home's setting covers the projects it runs.";
 const JOBS_UNSET_HELP = `A fresh job uses its coordinator's runtime. Under Antigravity it uses Claude Code, or Codex where Claude Code is not installed. ${JOBS_KEPT}`;
-const jobsHelp = (runtime) => `A fresh job starts on ${runtime} unless that start names another runtime or model. ${JOBS_KEPT}`;
+const jobsHelp = (runtime, limit = '') => `A fresh job starts on ${runtime} unless that start names another runtime or model. ${limit}${JOBS_KEPT}`;
+const CODEX_HELP = jobsHelp('Codex', 'A worker machine runs Claude Code jobs only. ');
 const jobChoice = (value) => choice('defaultJobRuntime', value, 2, null);
 const jobsRead = (value, offered, fields = {}) => choiceRead({ defaultJobRuntime: value, ...(fields.runtimes ? { runtimes: fields.runtimes } : {}) },
   { jobs: offered.map(jobChoice) }, fields);
@@ -1383,7 +1384,7 @@ test('776 Fresh jobs offers Default and the installed runtimes, and each choice 
 
   await pick(host, JOBS, 'Codex');
   tree = host.render();
-  says(tree, jobsHelp('Codex'));
+  says(tree, CODEX_HELP);
   says(tree, 'Unsaved');
   says(tree, 'Saves directly to main');
   saysNot(tree, 'Tightens:');

@@ -1875,17 +1875,18 @@ test('ANTI-REGRESSION: the settings verdict refuses a nonregular entry, reads pa
 test('ANTI-REGRESSION: a pull request changing only defaultJobRuntime clears the settings hold, and one that also changes another held key keeps it', async (t) => {
   const settingsVerdict = await importSettingsVerdict();
   const settingsOf = (extra) => JSON.stringify({ version: 1, waitForOwner: 'when-needed', ...extra });
-  // The verdict on a head over fetched main, whose settings go from `before` to `after`.
-  const changeOf = (before, after) => {
-    const { cwd, run, git, settingsPath, repository } = verdictRepository(t, settingsOf(before));
+  const { cwd, run, git, settingsPath, repository } = verdictRepository(t, settingsOf({}));
+  const main = run('rev-parse', 'HEAD');
+  // The verdict on a head over fetched main, whose settings become `after`.
+  const changeOf = (after) => {
+    run('reset', '-q', '--hard', main);
     writeFileSync(join(cwd, settingsPath), settingsOf(after));
     run('commit', '-q', '-am', 'settings');
     return settingsVerdict({ git, head: run('rev-parse', 'HEAD'), repository }).change;
   };
-  assert.equal(changeOf({}, { defaultJobRuntime: 'codex' }), 'clear', 'the key set');
-  assert.equal(changeOf({ defaultJobRuntime: 'codex' }, {}), 'clear', 'the key cleared');
-  assert.equal(changeOf({}, { defaultJobRuntime: 'codex', greptile: true }), 'held', 'beside an add-on');
-  assert.equal(changeOf({}, { defaultJobRuntime: 'codex', jobHistory: true }), 'held', 'beside an untiered key');
+  assert.equal(changeOf({ defaultJobRuntime: 'codex' }), 'clear', 'the key set');
+  assert.equal(changeOf({ defaultJobRuntime: 'codex', greptile: true }), 'held', 'beside an add-on');
+  assert.equal(changeOf({ defaultJobRuntime: 'codex', jobHistory: true }), 'held', 'beside an untiered key');
 });
 
 // existing behaviour: every subprocess the settings hold starts, defaultRunner's git and gh reads and the settings

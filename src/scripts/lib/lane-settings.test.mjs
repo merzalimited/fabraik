@@ -400,7 +400,7 @@ test('ANTI-REGRESSION: lane: a change to only defaultJobRuntime is a direct sett
 });
 
 // new behaviour
-test('ANTI-REGRESSION: lane: defaultJobRuntime beside an untiered, Tier 3 or Tier 4 change, or naming an uninstalled runtime, is refused whole in both modes', () => {
+test('ANTI-REGRESSION: lane: defaultJobRuntime beside any other change, or naming an uninstalled runtime, is refused whole in both modes', () => {
   const rows = /** @type {[string, object, object, RegExp][]} */ ([
     ['deliveryLane', {}, { deliveryLane: false }, /the tier of deliveryLane is not defined/],
     ['coordinator', {}, { coordinator: { model: 'sonnet' } }, /the tier of coordinator is not defined/],
@@ -410,6 +410,7 @@ test('ANTI-REGRESSION: lane: defaultJobRuntime beside an untiered, Tier 3 or Tie
     ['securityProfiles', {}, { securityProfiles: { R_alpha: 'personal-tool' } }, /the tier of securityProfiles is not defined/],
     ['a Tier 3 loosening', {}, { waitForOwner: 'when-needed' }, /waitForOwner changes at Tier 3/],
     ['a Tier 4 add-on', {}, { greptile: true }, /greptile changes at Tier 4/],
+    ['a Tier 2 companion', {}, { planApproval: true }, /defaultJobRuntime is saved alone/],
     ['an uninstalled runtime', { runtimes: ['claude'] }, { runtimes: ['claude'] }, /the after side is not a settings file this copy of the shared workflow reads/],
   ]);
   for (const [mode, tree, policy] of SETTINGS_MODES) {
@@ -422,6 +423,12 @@ test('ANTI-REGRESSION: lane: defaultJobRuntime beside an untiered, Tier 3 or Tie
       assert.ok(hasReason(result, SETTINGS_PATH, reason), `${label}: ${JSON.stringify(result.reasons)}`);
     }
   }
+
+  // Only the seat-files judge admits a seat change beside the settings file.
+  const retuned = judgeFabraik({ [SETTINGS_PATH]: settingsText({ defaultJobRuntime: 'codex' }), ...recordedSeat(CLAUDE_RETUNED) });
+  assert.deepEqual(verdictOf(retuned), REFUSED, 'seat-files: a seat companion');
+  assert.ok(!retuned.kinds.includes('settings-save'), 'seat-files: a seat companion: a refused change claims no settings save');
+  assert.ok(hasReason(retuned, SETTINGS_PATH, /defaultJobRuntime is saved alone/), JSON.stringify(retuned.reasons));
 });
 
 test('lane: a setting-only seat change alone is route seat-only, and beside inert prose is route code', () => {

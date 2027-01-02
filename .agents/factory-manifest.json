@@ -1517,11 +1517,11 @@
     },
     {
       "path": "scripts/lib/herdr-queue-settings.test.mjs",
-      "sha256": "ec6f350905cda0c7800fa98df208b8a4251fbcacb582e0cec8f3fee89d46dda7"
+      "sha256": "9b7e25498db29e640d1643730150d20774e8043cd74d50768fd46d222102071f"
     },
     {
       "path": "scripts/lib/herdr-queue.test.mjs",
-      "sha256": "49a2e9de1c521a2fa02c980ae3e51f3efe719d463ff22c3c561db19299cab5e2"
+      "sha256": "2717609abcb193d02d39e22bf73ce7609b3d08306433aff89f3b89392e357a7a"
     },
     {
       "path": "scripts/lib/job-evidence.mjs",
@@ -1537,7 +1537,7 @@
     },
     {
       "path": "scripts/lib/merge-evidence.test.mjs",
-      "sha256": "04afa3b151cd52856ea7f411859b99ff3427cf6c04b735aaeff7227f86bc2a73"
+      "sha256": "991d1e453c3c245b7dc9e9aec5c3cc6f5a929071d8f3001e1e4bc4b5653d7ca8"
     },
     {
       "path": "scripts/lib/board-add.mjs",
@@ -1693,7 +1693,7 @@
     },
     {
       "path": "scripts/lib/coordinator-start.test.mjs",
-      "sha256": "0f897665854d5933b1326fe2be1a5fe34d6c30b0f474a5077f579c990ac46efc"
+      "sha256": "26496983c4d4981327dd8b7a574490bbdfef7cfe3eeebd5308884105e4ed9804"
     },
     {
       "path": "scripts/lib/coordinator-sweep-codex.test.mjs",
@@ -1849,7 +1849,7 @@
     },
     {
       "path": "scripts/lib/lane-settings.test.mjs",
-      "sha256": "1848082a551025dca855eb575ac873aba853a59f5c36d1da9cb126e53f0ad299"
+      "sha256": "9aed0fcf95e1d2cc485d568eb46fa2b76d6fb500be014402528f144374a68643"
     },
     {
       "path": "scripts/lib/lane/classify.mjs",
