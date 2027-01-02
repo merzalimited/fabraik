@@ -1,6 +1,6 @@
 /* Maps the documentation tokens of the design system onto the generator's theme variables and Pagefind's, then
    sets the type scale, the navbar rule, the sidebar active item and the focus outline, caps the prose width, and
-   styles the landing page, the release notice, the source line, the search marker's landing
+   styles the expandable standalone images and their full-screen viewer, the landing page, the release notice, the source line, the search marker's landing
    offset, the search trigger, the build footer and the colour swatch and its inline-code hex value. */
 @import '@fontsource-variable/instrument-sans/wght.css';
 @import '@fontsource-variable/instrument-sans/wght-italic.css';
@@ -134,9 +134,116 @@ h3,
   min-width: 1.5rem;
 }
 
-/* prose-width: tables, code blocks and diagrams keep the full column. */
+/* prose-width: tables, code blocks, diagrams and standalone images keep the full column. */
 .theme-doc-markdown > :is(p, ul, ol, blockquote) {
   max-width: 68ch;
+}
+
+/* An image alone in its paragraph. Nothing is drawn over the picture: the hint sits under its right edge. */
+.expandable-image {
+  margin-bottom: var(--ifm-leading);
+}
+
+.expandable-image > button {
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: zoom-in;
+  display: block;
+  font: inherit;
+  max-width: 100%;
+  padding: 0;
+}
+
+.expandable-image > button > img {
+  display: block;
+}
+
+.expandable-image-hint {
+  color: var(--ifm-color-primary);
+  display: block;
+  font-size: .875rem;
+  margin-top: .25rem;
+  text-align: end;
+  text-decoration: underline;
+}
+
+.expandable-image > button:disabled {
+  cursor: auto;
+}
+
+/* Hidden, not removed, so nothing moves when the button is enabled. */
+.expandable-image > button:disabled > .expandable-image-hint {
+  visibility: hidden;
+}
+
+.image-viewer {
+  background: var(--ifm-background-color);
+  border: 0;
+  color: var(--ifm-font-color-base);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  padding: 0;
+  width: 100%;
+}
+
+/* Only while open, so the layout never shows a closed dialog. */
+.image-viewer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+html:has(.image-viewer) {
+  overflow: hidden;
+}
+
+.image-viewer-controls {
+  border-bottom: 1px solid var(--ifm-color-emphasis-700);
+  display: flex;
+  gap: .5rem;
+  justify-content: flex-end;
+  padding: .5rem;
+}
+
+.image-viewer-controls > button {
+  background: var(--rule-banner-panel);
+  border: 1px solid var(--ifm-color-emphasis-700);
+  border-radius: .5rem;
+  color: var(--ifm-font-color-base);
+  cursor: pointer;
+  font: inherit;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+}
+
+.image-viewer-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: .5rem;
+}
+
+/* The stage meets the screen edge, so its focus outline is drawn inside it. */
+.image-viewer-stage:focus-visible {
+  outline-offset: -3px;
+}
+
+/* Auto margins centre the picture and fall to zero when it overflows, so every edge can be scrolled to. */
+.image-viewer-stage > img {
+  cursor: zoom-in;
+  flex: none;
+  height: auto;
+  margin: auto;
+  max-height: 100%;
+  max-width: 100%;
+}
+
+.image-viewer-stage > img.zoomed {
+  cursor: zoom-out;
+  max-height: none;
+  max-width: none;
 }
 
 /* The landing page: the repository's readme on the site only. The Start here table stays a table, ruled between rows. */
