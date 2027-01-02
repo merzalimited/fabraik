@@ -717,6 +717,9 @@ export function jobSecurityProfile({ home, entry, base, homeMain, gh }) {
   const { repositoryId } = entry;
   const resolved = (value, source) => ({ value,
     line: `${SECURITY_PROFILE_MARKER}${value} (${source}; repository ${repositoryId}; project base ${base}; Home main ${oid})` });
+  const notLive = () => unresolved("the listed repository ID is not the repository's live ID");
+  // A live ID holds no whitespace, and a line break in a listed one would add a forged profile line.
+  if (/\s/.test(repositoryId)) return notLive();
   const git = fetchedMainGit(entry.path);
   if (Object.keys(securityProfiles).length > 0) {
     let live;
@@ -725,7 +728,7 @@ export function jobSecurityProfile({ home, entry, base, homeMain, gh }) {
     } catch {
       return unresolved("the repository's live ID cannot be read");
     }
-    if (live !== repositoryId) return unresolved("the listed repository ID is not the repository's live ID");
+    if (live !== repositoryId) return notLive();
   }
   try {
     if (Object.hasOwn(securityProfiles, repositoryId)) {
