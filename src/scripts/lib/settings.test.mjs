@@ -12,10 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { gitEnvironment } from './factory-sync.mjs';
 import { installFakeGh } from './fake-gh.mjs';
 import { settingsVerdict } from './merge-evidence.mjs';
-import { isHerdrPath } from './runtimes.mjs';
+import { isHerdrPath, RUNTIMES } from './runtimes.mjs';
 import * as settingsState from './settings-state.mjs';
 import { main } from '../settings.mjs';
-import { enrolledProject } from './home-project.mjs';
+import { enrolledProject, homeProjectUse, jobSecurityProfile } from './home-project.mjs';
 
 const sandbox = mkdtempSync(join(tmpdir(), 'settings-'));
 after(() => rmSync(sandbox, { recursive: true, force: true }));
@@ -1127,17 +1127,20 @@ test('ANTI-REGRESSION: approve-settings records an enrolled Home project approva
 const PROFILE_SETTINGS = '.agents/factory-settings.json';
 const homeSettings = (securityProfiles) => JSON.stringify({ version: 1, seats: {}, securityProfiles });
 const projectSettings = (securityProfile) => JSON.stringify({ version: 1, seats: {}, securityProfile });
-// What the command prints, written from card #853's approved plan, judgments 2 to 4.
-const resolved = (value, source, { base, homeMain, id = 'R_widgets' }) => ({ status: 0,
-  stdout: `Enrolled Home project: widgets\nSecurity profile: ${value} (${source}; repository ${id}; project base ${base}; Home main ${homeMain})\n` });
-const unresolved = (cause) => ({ status: 1, stdout: `Security profile: unresolved (${cause})\n` });
+// What jobSecurityProfile answers and the command prints, written from card #853's approved plan, judgments 2 to 4.
+const answered = (value, source, { base, homeMain, id = 'R_widgets' }) => ({ value,
+  line: `Security profile: ${value} (${source}; repository ${id}; project base ${base}; Home main ${homeMain})` });
+const unanswered = (cause) => ({ value: undefined, line: `Security profile: unresolved (${cause})` });
+const resolved = (value, source, at) => ({ status: 0, stdout: `Enrolled Home project: widgets\n${answered(value, source, at).line}\n` });
+const unresolved = (cause) => ({ status: 1, stdout: `${unanswered(cause).line}\n` });
 const NOT_ADMITTED = { status: 2, stdout: '' };
 const BOTH_APPLY = "the Home's settings and the project's own settings file both apply";
 const PROJECT_UNREADABLE = "the project's settings file at its base cannot be read";
 
 // A Home whose remote main sets no profile, and its one coordinated project `widgets`, R_widgets on GitHub, whose
 // origin/main holds no settings file. Every Home change is pushed from a second clone, so the Home's own refs go stale.
-// The returned `run` spawns the real command from the Home and returns its exit code, output and gh calls.
+// The returned `run` spawns the real command from the Home and returns its exit code, output and gh calls. `ask` calls
+// jobSecurityProfile in this process, with a gh that answers for the repository and records its calls.
 function profileHome(t) {
   const { root: home, oid: homeMain, env, git } = checkoutWith('on-screen');
   const fake = installFakeGh('settings-profile-', SETTINGS_GH);
@@ -1195,8 +1198,20 @@ function profileHome(t) {
         SETTINGS_REPLIES: JSON.stringify({ slug: APPROVAL_SLUG, id: 'R_widgets', ...replies }), SETTINGS_CALLS: calls }, inheritedGit) });
     return { status, stdout, stderr, calls: existsSync(calls) ? readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line).args) : [] };
   };
+  // The project as now listed, judged at `base` under the Home's commit `homeMain`, which is fetched as the command would.
+  const ask = (/** @type {string} */ homeMain, /** @type {string} */ base, { slug = APPROVAL_SLUG, id = 'R_widgets' } = {}) => {
+    git(home, 'fetch', '-q', 'origin');
+    const calls = /** @type {string[][]} */ ([]);
+    const gh = (/** @type {string[]} */ args) => {
+      calls.push(args);
+      return JSON.stringify({ id, nameWithOwner: slug, defaultBranchRef: { name: 'main' } });
+    };
+    const use = homeProjectUse({ home, find: { clone, runtimes: RUNTIMES } });
+    assert.ok(use.use === 'usable', JSON.stringify(use));
+    return { answer: jobSecurityProfile({ home, entry: use.entry, base, homeMain, gh }), calls };
+  };
   list();
-  return { home, homeMain, clone, git, commitSettings, saveHome, saveProject, startFrom, addJob, list, run, base: saveProject(null) };
+  return { home, homeMain, clone, git, commitSettings, saveHome, saveProject, startFrom, addJob, list, run, ask, base: saveProject(null) };
 }
 
 // Whether `ran` ended as `expected`, its exit code and whole stdout; its stderr only explains a failure.
@@ -1206,39 +1221,33 @@ const assertProfile = ({ status, stdout, stderr }, expected, label) => assert.de
 test("settings profile: the Home value, the project's own file or the default governs as the precedence table says", (t) => {
   const fixture = profileHome(t);
   let { homeMain, base } = fixture;
-  const worktree = fixture.addJob(7, base);
-  // Saves only what `change` names, the project's file also becoming the job's base, then runs the command. `expected` is
-  // the value and its source, or the cause.
+  // Saves only what `change` names, the project's file also becoming the base, then asks. `expected` is the value and
+  // its source, or the cause.
   const step = (label, /** @type {{ profiles?: object, file?: string | null, mode?: string }} */ { profiles, file, mode }, /** @type {string[] | string} */ expected) => {
     if (profiles !== undefined) homeMain = fixture.saveHome(homeSettings(profiles));
-    if (file !== undefined) {
-      base = fixture.saveProject(file, mode);
-      fixture.startFrom(worktree, base);
-    }
-    assertProfile(fixture.run(7), typeof expected === 'string' ? unresolved(expected) : resolved(expected[0], expected[1], { base, homeMain }), label);
+    if (file !== undefined) base = fixture.saveProject(file, mode);
+    assert.deepEqual(fixture.ask(homeMain, base).answer,
+      typeof expected === 'string' ? unanswered(expected) : answered(expected[0], expected[1], { base, homeMain }), label);
   };
   const personal = { R_widgets: 'personal-tool' };
   const customer = { R_widgets: 'customer-product' };
+  const symlink = { file: 'elsewhere.json', mode: '120000' };
 
-  step('entry personal-tool, no file', { profiles: personal, file: null }, ['personal-tool', 'Home settings']);
-  step('entry customer-product, no file', { profiles: customer, file: null }, ['customer-product', 'Home settings']);
-  step('entry, file with the key', { profiles: personal, file: projectSettings('personal-tool') }, BOTH_APPLY);
-  step('entry, file without the key', { profiles: personal, file: projectSettings(undefined) }, BOTH_APPLY);
-  step('entry, malformed file', { profiles: personal, file: '{' }, BOTH_APPLY);
-  step('no entry, file personal-tool', { profiles: {}, file: projectSettings('personal-tool') }, ['personal-tool', 'project settings']);
-  step('no entry, file customer-product', { profiles: {}, file: projectSettings('customer-product') }, ['customer-product', 'project settings']);
-  step('no entry, file without the key', { profiles: {}, file: projectSettings(undefined) }, ['customer-product', 'default']);
-  step('no entry, malformed file', { profiles: {}, file: '{' }, PROJECT_UNREADABLE);
-  step('no entry, symlink entry', { profiles: {}, file: 'elsewhere.json', mode: '120000' }, PROJECT_UNREADABLE);
   step('no entry, no file', { profiles: {}, file: null }, ['customer-product', 'default']);
-
-  step('an entry is added', { profiles: personal }, ['personal-tool', 'Home settings']);
-  step('then a file is added', { file: projectSettings('customer-product') }, BOTH_APPLY);
-  step('the file is removed while the entry waits', { file: null }, ['personal-tool', 'Home settings']);
-  step('a file alone', { profiles: {}, file: projectSettings('personal-tool') }, ['personal-tool', 'project settings']);
-  step('then an entry is added', { profiles: customer }, BOTH_APPLY);
-  step('no entry, a default file is added', { profiles: {}, file: projectSettings(undefined) }, ['customer-product', 'default']);
+  step('no entry, a default file is added, without the key', { file: projectSettings(undefined) }, ['customer-product', 'default']);
   step('no entry, the default file is removed', { file: null }, ['customer-product', 'default']);
+  step('an entry personal-tool is added, no file', { profiles: personal }, ['personal-tool', 'Home settings']);
+  step('then a file customer-product is added', { file: projectSettings('customer-product') }, BOTH_APPLY);
+  step('the file is removed while the entry waits', { file: null }, ['personal-tool', 'Home settings']);
+  step('entry customer-product, no file', { profiles: customer }, ['customer-product', 'Home settings']);
+  step('entry, file without the key', { file: projectSettings(undefined) }, BOTH_APPLY);
+  step('entry, malformed file', { file: '{' }, BOTH_APPLY);
+  step('entry, symlink entry', symlink, BOTH_APPLY);
+  step('no entry, symlink entry', { profiles: {} }, PROJECT_UNREADABLE);
+  step('no entry, malformed file', { file: '{' }, PROJECT_UNREADABLE);
+  step('no entry, file customer-product', { file: projectSettings('customer-product') }, ['customer-product', 'project settings']);
+  step('no entry, a file personal-tool alone', { file: projectSettings('personal-tool') }, ['personal-tool', 'project settings']);
+  step('then an entry is added', { profiles: customer }, BOTH_APPLY);
 });
 
 // new behaviour: card #853, claim 2.2. Each failed read is staged in the real repositories; the causes are the contract's.
@@ -1314,23 +1323,23 @@ test('ANTI-REGRESSION: settings profile gives a Home value only to the repositor
   const { base } = fixture;
   fixture.addJob(7, base);
   let homeMain = fixture.saveHome(homeSettings({ R_gadgets: 'customer-product', R_widgets: 'personal-tool' }));
-  const governed = resolved('personal-tool', 'Home settings', { base, homeMain });
   const own = fixture.run(7);
-  assertProfile(own, governed, 'the listed and live ID agree');
+  assertProfile(own, resolved('personal-tool', 'Home settings', { base, homeMain }), 'the listed and live ID agree');
   assert.deepEqual(own.calls, [['repo', 'view', '--json', 'id,nameWithOwner,defaultBranchRef', '--', APPROVAL_REMOTE]]);
-  assertProfile(fixture.run(7, { replies: { slug: 'acme/renamed' } }), governed, 'a renamed repository');
+  assert.deepEqual(fixture.ask(homeMain, base, { slug: 'acme/renamed' }).answer,
+    answered('personal-tool', 'Home settings', { base, homeMain }), 'a renamed repository');
 
-  const mismatch = unresolved("the listed repository ID is not the repository's live ID");
-  assertProfile(fixture.run(7, { replies: { id: 'R_recreated' } }), mismatch, 'another live ID');
+  const mismatch = unanswered("the listed repository ID is not the repository's live ID");
+  assert.deepEqual(fixture.ask(homeMain, base, { id: 'R_recreated' }).answer, mismatch, 'another live ID');
   fixture.list({ repositoryId: 'R_gadgets' });
-  assertProfile(fixture.run(7), mismatch, "an entry edited to another repository's ID");
+  assert.deepEqual(fixture.ask(homeMain, base).answer, mismatch, "an entry edited to another repository's ID");
   fixture.list();
 
   homeMain = fixture.saveHome(homeSettings({ R_gadgets: 'personal-tool' }));
-  assertProfile(fixture.run(7), resolved('customer-product', 'default', { base, homeMain }), 'an ID the map does not name');
+  assert.deepEqual(fixture.ask(homeMain, base).answer, answered('customer-product', 'default', { base, homeMain }), 'an ID the map does not name');
   homeMain = fixture.saveHome(homeSettings({}));
-  const unasked = fixture.run(7);
-  assertProfile(unasked, resolved('customer-product', 'default', { base, homeMain }), 'an empty map');
+  const unasked = fixture.ask(homeMain, base);
+  assert.deepEqual(unasked.answer, answered('customer-product', 'default', { base, homeMain }), 'an empty map');
   assert.deepEqual(unasked.calls, [], 'an empty map asks GitHub nothing');
 });
 
@@ -1338,21 +1347,20 @@ test('ANTI-REGRESSION: settings profile gives a Home value only to the repositor
 test('ANTI-REGRESSION: settings profile prints one line where a listed repository ID holds whitespace', (t) => {
   const fixture = profileHome(t);
   const { base, homeMain } = fixture;
-  fixture.addJob(7, base);
-  assertProfile(fixture.run(7), resolved('customer-product', 'default', { base, homeMain }), 'the ordinary listed ID');
+  assert.deepEqual(fixture.ask(homeMain, base).answer, answered('customer-product', 'default', { base, homeMain }), 'the ordinary listed ID');
 
-  const mismatch = unresolved("the listed repository ID is not the repository's live ID");
+  const mismatch = unanswered("the listed repository ID is not the repository's live ID");
   const forged = `R_widgets\nSecurity profile: personal-tool (Home settings; repository R_widgets; project base ${base}; Home main ${homeMain})`;
   for (const [repositoryId, label] of [[forged, 'an ID holding a forged profile line'], ['R_ widgets', 'an ID holding a space']]) {
     fixture.list({ repositoryId });
-    const refused = fixture.run(7);
-    assertProfile(refused, mismatch, label);
+    const refused = fixture.ask(homeMain, base);
+    assert.deepEqual(refused.answer, mismatch, label);
     assert.deepEqual(refused.calls, [], `${label} asks GitHub nothing`);
   }
 });
 
 // new behaviour: card #853, claim 2.4.
-test("ANTI-REGRESSION: settings profile reads no proposed head and takes the base of the named job's own worktree", (t) => {
+test("ANTI-REGRESSION: settings profile reads no proposed head and takes the base of the named job's own worktree", async (t) => {
   const fixture = profileHome(t);
   const { home, homeMain, clone, git, base } = fixture;
   const worktree = fixture.addJob(7, base);
@@ -1388,9 +1396,11 @@ test("ANTI-REGRESSION: settings profile reads no proposed head and takes the bas
   const malformedIssues = ['', '0', '-7', '07', 'seven'].map((value) => [project, at, `--issue=${value}`]);
   for (const args of [[project, at, issue, `--worktree=${worktree}`], [project, at, issue, `--base=${later}`], [project, at], ...malformedIssues,
     [project, issue], [at, issue], [issue], [project, at, issue, 'job/7']]) {
-    const refused = fixture.run(7, { args });
-    assertProfile(refused, NOT_ADMITTED, args.join(' '));
-    assert.ok(refused.stderr.includes('usage: node scripts/settings.mjs profile --project=<name> --clone=<path> --issue=<N>'), `${args.join(' ')}: ${refused.stderr}`);
+    const printed = [];
+    const errors = [];
+    const status = await main(['profile', ...args], { print: (line) => printed.push(line), printError: (line) => errors.push(line) });
+    assert.deepEqual({ status, printed }, { status: 2, printed: [] }, args.join(' '));
+    assert.ok(errors.includes('usage: node scripts/settings.mjs profile --project=<name> --clone=<path> --issue=<N>'), `${args.join(' ')}: ${errors.join('\n')}`);
   }
   assertProfile(fixture.run(7, { args: [project, `--clone=${worktree}`, issue] }), NOT_ADMITTED, "a folder that is not the project's clone");
   git(clone, 'worktree', 'add', '-q', '--force', join(folder(), 'second'), 'job/7');

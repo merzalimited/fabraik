@@ -2025,7 +2025,7 @@
     },
     {
       "path": "scripts/lib/settings.test.mjs",
-      "sha256": "fc2ad23e7f70c793165c6fa786b811c66ff8bdd9ad0683a0e95625b2c1bf8d0e"
+      "sha256": "8a836cc66a84def64f26a1a543a164991467989337ac5fe8b2a3a1de7f879f4b"
     },
     {
       "path": "scripts/lib/test-output-filter.mjs",

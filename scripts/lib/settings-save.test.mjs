@@ -525,28 +525,19 @@ test('settings main refuses an untiered key naming the pull route', () => {
   withSaveRemote({}, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
     tripwire();
     const before = remoteMain();
-    const result = save('jobHistory=true', 'planApproval=true');
-    assert.notEqual(result.status, 0, output(result));
-    assert.ok(output(result).includes('node scripts/settings.mjs pull'), output(result));
-    assert.equal(remoteMain(), before);
-    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
-    assert.equal(ok(repo, ['status', '--porcelain']), '');
-    assertNothingLeft('after an untiered key');
-  });
-});
-
-// new behaviour
-test('settings main refuses securityProfiles naming the pull route', () => {
-  withSaveRemote({}, ({ remoteMain, repo, ok, marker, save, tripwire, assertNothingLeft }) => {
-    tripwire();
-    const before = remoteMain();
-    const result = save('securityProfiles={"R_alpha":"personal-tool"}');
-    assert.notEqual(result.status, 0, output(result));
-    assert.ok(output(result).includes('securityProfiles has no tier: change it with node scripts/settings.mjs pull'), output(result));
-    assert.equal(remoteMain(), before);
-    assert.equal(existsSync(marker('worktree')), false, 'a worktree was made');
-    assert.equal(ok(repo, ['status', '--porcelain']), '');
-    assertNothingLeft('after securityProfiles');
+    const cases = /** @type {[string, string[], string][]} */ ([
+      ['an untiered key', ['jobHistory=true', 'planApproval=true'], 'node scripts/settings.mjs pull'],
+      ['securityProfiles', ['securityProfiles={"R_alpha":"personal-tool"}'], 'securityProfiles has no tier: change it with node scripts/settings.mjs pull'],
+    ]);
+    for (const [label, edits, route] of cases) {
+      const result = save(...edits);
+      assert.notEqual(result.status, 0, `${label}: ${output(result)}`);
+      assert.ok(output(result).includes(route), `${label}: ${output(result)}`);
+      assert.equal(remoteMain(), before, label);
+      assert.equal(existsSync(marker('worktree')), false, `${label}: a worktree was made`);
+      assert.equal(ok(repo, ['status', '--porcelain']), '', label);
+      assertNothingLeft(`after ${label}`);
+    }
   });
 });
 
