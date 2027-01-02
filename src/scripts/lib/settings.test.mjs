@@ -1308,7 +1308,7 @@ test('ANTI-REGRESSION: settings profile gives a Home value only to the repositor
   const fixture = profileHome(t);
   const { base } = fixture;
   fixture.addJob(7, base);
-  let homeMain = fixture.saveHome(homeSettings({ R_widgets: 'personal-tool', R_gadgets: 'personal-tool' }));
+  let homeMain = fixture.saveHome(homeSettings({ R_gadgets: 'customer-product', R_widgets: 'personal-tool' }));
   const governed = resolved('personal-tool', 'Home settings', { base, homeMain });
   const own = fixture.run(7);
   assertProfile(own, governed, 'the listed and live ID agree');
