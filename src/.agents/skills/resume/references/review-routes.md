@@ -306,7 +306,9 @@ and compares its line with the saved one. Any difference before the final `; Hom
 by a rebase included, an unresolved result, any nonzero exit or a comparison it cannot prove has the consequence above:
 nothing is submitted and the security review runs again, once `profile` exits 0. A change in the Home commit alone
 changes nothing. The job is rebased onto the fetched `main` commit before that review, because `profile` names only the
-job's merge base.
+job's merge base. `profile` reads the project's own `.agents/factory-settings.json` only at that base, so the session
+also compares that file's `git ls-tree` entry, its absence included, at the reviewed project base and at the project's
+fetched `main`. A difference, or a read it cannot make, has the same consequence.
 
 Where a Codex-built job's Claude Code dispatch hit a quota, login or service failure, try the [Antigravity Claude
 fallback](#antigravity-claude-fallback) first if eligible. When authorization is declined, an outage leaves no other

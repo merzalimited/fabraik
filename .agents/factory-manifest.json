@@ -111,7 +111,7 @@
     },
     {
       "path": ".agents/skills/cross-review/SKILL.md",
-      "sha256": "6282d25e4be175726602367caa147bf2f076941ef38918c193dd8494fad008db"
+      "sha256": "e857b79c0ac12ae1ab47a0677c82efc4b58089abf2d89f4ea387b25316ec6bb5"
     },
     {
       "path": ".agents/skills/cross-review/references/run-plan-review.md",
@@ -315,7 +315,7 @@
     },
     {
       "path": ".agents/skills/resume/references/home-job.md",
-      "sha256": "9bc1c1876236a9cf45dd04d1320343e89c955c879ee93874fa91ef17467aa75e"
+      "sha256": "80d04ac9c15a00d5aa1c075975b1dab2501a81166b3c8524e343a8cebd591d6d"
     },
     {
       "path": ".agents/skills/resume/references/light-code.md",
@@ -399,7 +399,7 @@
     },
     {
       "path": ".agents/skills/resume/references/review-routes.md",
-      "sha256": "d12733380c43fd77f2c0f4d62b8c872f14e9be170ace8c0855e1f6b491d14b6d"
+      "sha256": "d08ab4090cbe1ebfaf6e703b04347b70179bf6e49bb0f7252beeae5a66173c72"
     },
     {
       "path": ".agents/skills/resume/references/repair-stop.md",
@@ -803,7 +803,7 @@
     },
     {
       "path": ".claude/skills/cross-review/SKILL.md",
-      "sha256": "6282d25e4be175726602367caa147bf2f076941ef38918c193dd8494fad008db"
+      "sha256": "e857b79c0ac12ae1ab47a0677c82efc4b58089abf2d89f4ea387b25316ec6bb5"
     },
     {
       "path": ".claude/skills/cross-review/references/run-plan-review.md",
@@ -1007,7 +1007,7 @@
     },
     {
       "path": ".claude/skills/resume/references/home-job.md",
-      "sha256": "9bc1c1876236a9cf45dd04d1320343e89c955c879ee93874fa91ef17467aa75e"
+      "sha256": "80d04ac9c15a00d5aa1c075975b1dab2501a81166b3c8524e343a8cebd591d6d"
     },
     {
       "path": ".claude/skills/resume/references/light-code.md",
@@ -1091,7 +1091,7 @@
     },
     {
       "path": ".claude/skills/resume/references/review-routes.md",
-      "sha256": "d12733380c43fd77f2c0f4d62b8c872f14e9be170ace8c0855e1f6b491d14b6d"
+      "sha256": "d08ab4090cbe1ebfaf6e703b04347b70179bf6e49bb0f7252beeae5a66173c72"
     },
     {
       "path": ".claude/skills/resume/references/repair-stop.md",

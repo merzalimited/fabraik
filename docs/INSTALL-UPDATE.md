@@ -262,7 +262,9 @@ order:
 3. Only then add the key.
 
 Before any rollback to an older release, remove the key first, with `securityProfiles=default` through
-[`pull`](INSTALL-SETTINGS-REFERENCE.md#propose-a-change-with-pull), and deliver that change.
+[`pull`](INSTALL-SETTINGS-REFERENCE.md#propose-a-change-with-pull), and deliver that change. An empty map already
+stored still holds the key, and `pull securityProfiles=default` takes it as no change, so remove it from the file through
+an ordinary reviewed Home pull request before the rollback.
 
 ## Results and recovery
 

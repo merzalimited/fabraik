@@ -145,6 +145,9 @@ have checked them.
    manual and fallback Antigravity runs, and single-family and owner-approved reviews. From the home root, run:
 
    `node scripts/settings.mjs profile --project=<name> --clone=<path> --issue=<N>`, where `<path>` is the entry's clone.
+   A coordinated job runs it as `node "$FABRAIK_WORKFLOW_ROOT/scripts/settings.mjs" profile` with the same arguments,
+   and a lock-based home with no pinned workflow runs `scripts/settings.mjs profile` with them through the verified
+   launcher, `node "<distribution>/fabraik-run.mjs" run scripts/settings.mjs profile`.
 
    - **Exit 0** prints two lines:
 

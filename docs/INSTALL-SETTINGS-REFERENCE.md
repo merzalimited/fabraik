@@ -98,8 +98,9 @@ Which value governs a job is decided at the project base, the commit the job's w
 | Yes | Any file, readable or not | Unresolved |
 | No | Malformed | Unresolved |
 
-Unresolved stops that project's reviews. Home settings that cannot be read are unresolved too. Only the project base and
-the Home's fetched `main` are read, so no worktree file, project head or Home pull request head chooses the value.
+Unresolved stops that project's reviews. Home settings that cannot be read are unresolved too, and so is a project whose
+clone's effective origin is not the listed repository, whatever the map holds. Only the project base and the Home's
+fetched `main` are read, so no worktree file, project head or Home pull request head chooses the value.
 
 | Cause | Remedy |
 |---|---|
@@ -119,7 +120,8 @@ node scripts/settings.mjs pull 'securityProfiles={"{{REPOSITORY_ID}}":"personal-
 ```
 
 Replace each placeholder with a repository ID. To remove one entry, give the map without it.
-`securityProfiles=default` removes them all.
+`securityProfiles=default` removes them all, and is also how to remove the last entry: never give an empty map, which
+stays in the file as a stored key.
 
 An entry follows the repository ID:
 
@@ -301,7 +303,9 @@ The pair aims a command at the project's settings. [`securityProfiles`](#set-it-
 
 #### Read an enrolled project's security profile
 
-`profile` is a read for a job's reviews. Run it in the Home:
+`profile` is a read for a job's reviews. Run it in the Home; a coordinated job runs the script from
+`$FABRAIK_WORKFLOW_ROOT`, and a lock-based Home with no pinned workflow through the
+[verified launcher](INSTALL-INIT-REFERENCE.md#run-a-verified-command):
 
 ```sh title="Terminal"
 node scripts/settings.mjs profile --project={{PROJECT_NAME}} --clone={{CLONE_PATH}} --issue={{CARD_NUMBER}}
