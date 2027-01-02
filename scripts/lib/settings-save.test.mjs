@@ -543,7 +543,7 @@ test('settings main refuses an untiered key naming the pull route', () => {
 
 // new behaviour
 test('ANTI-REGRESSION: settings main saves only defaultJobRuntime straight to main when it is set, changed and cleared', () => {
-  withSaveRemote({ canonical: true }, ({ remoteMain, remote, ok, remoteFile, save, assertNothingLeft }) => {
+  withSaveRemote({ canonical: true }, ({ repo, remoteMain, remote, ok, remoteFile, save, advanceMain, assertNothingLeft }) => {
     for (const [edit, saved] of /** @type {[string, object][]} */ ([
       ['defaultJobRuntime=codex', { defaultJobRuntime: 'codex' }],
       ['defaultJobRuntime=claude', { defaultJobRuntime: 'claude' }],
@@ -559,6 +559,24 @@ test('ANTI-REGRESSION: settings main saves only defaultJobRuntime straight to ma
       assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText(saved)), edit);
       assertNothingLeft(`after ${edit}`);
     }
+
+    // A proposal equal to main's effective value is never written.
+    const before = advanceMain(() => write(join(repo, SETTINGS_PATH), settingsText({ planApproval: undefined })));
+    const result = save('defaultJobRuntime=codex', 'planApproval=false');
+    assert.equal(result.status, 0, output(result));
+    const after = remoteMain();
+    assert.deepEqual(changedPaths(ok, remote, before, after), [SETTINGS_PATH], 'a batch with an unchanged proposal');
+    assert.deepEqual(JSON.parse(remoteFile(after, SETTINGS_PATH)), JSON.parse(settingsText({ planApproval: undefined, defaultJobRuntime: 'codex' })), 'a batch with an unchanged proposal');
+    assertNothingLeft('after a batch with an unchanged proposal');
+  });
+
+  // An adopter's save of this key renders nothing, even where a render would rewrite main's manifest.
+  withSaveRemote({ gate: 'adopter' }, ({ repo, remoteMain, remote, ok, save, advanceMain, assertNothingLeft }) => {
+    const before = advanceMain(() => write(join(repo, MANIFEST_PATH), JSON.stringify(JSON.parse(manifestText()))));
+    const result = save('defaultJobRuntime=codex');
+    assert.equal(result.status, 0, output(result));
+    assert.deepEqual(changedPaths(ok, remote, before, remoteMain()), [SETTINGS_PATH], 'an adopter with a compact manifest');
+    assertNothingLeft('after an adopter save over a compact manifest');
   });
 });
 

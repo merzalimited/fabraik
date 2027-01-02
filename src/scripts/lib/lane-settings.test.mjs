@@ -146,10 +146,10 @@ const hasReason = (result, path, reason) => result.reasons.some((entry) => entry
 const SAVE_DIRECT = { lane: 'code', route: 'code', direct: true };
 const REFUSED = { lane: 'code', route: 'code', direct: false };
 
+const savedForm = (stored) => `${JSON.stringify(stored, null, 2)}\n`;
 // The base waits at on-screen with plan approval off, so always or plan approval on is a Tier 2 tightening and
 // when-needed a Tier 3 loosening.
-const settingsText = (settings = {}) =>
-  `${JSON.stringify({ version: 1, seats: {}, waitForOwner: 'on-screen', planApproval: false, ...settings }, null, 2)}\n`;
+const settingsText = (settings = {}) => savedForm({ version: 1, seats: {}, waitForOwner: 'on-screen', planApproval: false, ...settings });
 
 // The reader's own refusal of a text would quote the sentinel, so no reason may carry its first four characters.
 const SENTINEL = 'zqxj-sentinel-value';
@@ -384,6 +384,7 @@ test('lane: settings-save in seat-files mode claims the settings file with a set
 });
 
 const SETTINGS_MODES = /** @type {[string, Tree, typeof ADOPTER][]} */ ([['render', RENDER_BASE, ADOPTER], ['seat-files', FABRAIK_BASE, FABRAIK]]);
+const COMPACT_BASE = edit(RENDER_BASE, { [MANIFEST_PATH]: JSON.stringify(JSON.parse(renderManifest())) });
 
 // new behaviour
 test('ANTI-REGRESSION: lane: a change to only defaultJobRuntime is a direct settings save in both modes', () => {
@@ -396,6 +397,22 @@ test('ANTI-REGRESSION: lane: a change to only defaultJobRuntime is a direct sett
       assert.deepEqual(verdictOf(result), SAVE_DIRECT, label);
       assert.deepEqual(result.kinds, ['settings-save'], label);
     }
+  }
+
+  // The settings file is the only change, whatever a render of the parent would change.
+  const unrendered = edit(RENDER_BASE, { [SETTINGS_PATH]: RETUNED });
+  const firstSave = savedForm({ version: 1, seats: {}, defaultJobRuntime: 'codex' });
+  const rows = /** @type {[string, Tree, typeof ADOPTER, string][]} */ ([
+    ['render: a compact parent manifest', COMPACT_BASE, ADOPTER, settingsText({ defaultJobRuntime: 'codex' })],
+    ['render: a parent seat override its seat file does not carry', unrendered, ADOPTER, settingsText({ ...JSON.parse(RETUNED), defaultJobRuntime: 'codex' })],
+    ...SETTINGS_MODES.map(([mode, tree, policy]) => /** @type {[string, Tree, typeof ADOPTER, string]} */ (
+      [`${mode}: a parent with no settings file`, edit(tree, { [SETTINGS_PATH]: null }), policy, firstSave])),
+  ]);
+  for (const [label, base, policy, after] of rows) {
+    const result = judgeTrees(base, edit(base, { [SETTINGS_PATH]: after }), policy);
+    assert.deepEqual(result.reasons, [], label);
+    assert.deepEqual(verdictOf(result), SAVE_DIRECT, label);
+    assert.deepEqual(result.kinds, ['settings-save'], label);
   }
 });
 
@@ -411,6 +428,7 @@ test('ANTI-REGRESSION: lane: defaultJobRuntime beside any other change, or namin
     ['a Tier 3 loosening', {}, { waitForOwner: 'when-needed' }, /waitForOwner changes at Tier 3/],
     ['a Tier 4 add-on', {}, { greptile: true }, /greptile changes at Tier 4/],
     ['a Tier 2 companion', {}, { planApproval: true }, /defaultJobRuntime is saved alone/],
+    ['an omitted key stored at its default', { planApproval: undefined }, {}, /defaultJobRuntime is saved alone/],
     ['an uninstalled runtime', { runtimes: ['claude'] }, { runtimes: ['claude'] }, /the after side is not a settings file this copy of the shared workflow reads/],
   ]);
   for (const [mode, tree, policy] of SETTINGS_MODES) {
@@ -422,6 +440,20 @@ test('ANTI-REGRESSION: lane: defaultJobRuntime beside any other change, or namin
       assert.ok(!result.kinds.includes('settings-save'), `${label}: a refused change claims no settings save`);
       assert.ok(hasReason(result, SETTINGS_PATH, reason), `${label}: ${JSON.stringify(result.reasons)}`);
     }
+  }
+
+  const firstSave = savedForm({ version: 1, seats: {}, planApproval: false, defaultJobRuntime: 'codex' });
+  const companions = /** @type {[string, Tree, typeof ADOPTER, Record<string, string>][]} */ ([
+    ...SETTINGS_MODES.map(([mode, tree, policy]) => /** @type {[string, Tree, typeof ADOPTER, Record<string, string>]} */ (
+      [`${mode}: no parent file and a key stored at its default`, edit(tree, { [SETTINGS_PATH]: null }), policy, { [SETTINGS_PATH]: firstSave }])),
+    ['render: a compact parent manifest rewritten', COMPACT_BASE, ADOPTER, { [SETTINGS_PATH]: settingsText({ defaultJobRuntime: 'codex' }), [MANIFEST_PATH]: renderManifest() }],
+    ['render: empty seats gaining an empty runtime', RENDER_BASE, ADOPTER, { [SETTINGS_PATH]: settingsText({ seats: { codex: {} }, defaultJobRuntime: 'codex' }) }],
+  ]);
+  for (const [label, base, policy, changes] of companions) {
+    const result = judgeTrees(base, edit(base, changes), policy);
+    assert.deepEqual(verdictOf(result), REFUSED, label);
+    assert.ok(!result.kinds.includes('settings-save'), `${label}: a refused change claims no settings save`);
+    assert.ok(hasReason(result, SETTINGS_PATH, /defaultJobRuntime is saved alone/), `${label}: ${JSON.stringify(result.reasons)}`);
   }
 
   // Only the seat-files judge admits a seat change beside the settings file.
